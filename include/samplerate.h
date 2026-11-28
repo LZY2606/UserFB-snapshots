@@ -138,6 +138,30 @@ int src_get_channels (SRC_STATE *state) ;
 int src_reset (SRC_STATE *state) ;
 
 /*
+**	Prepare a sinc state for continuous quality switching.
+**	Must be called on a newly created or freshly reset sinc state, before any
+**	input has been processed. May allocate memory; no audio buffer is
+**	reallocated afterwards, whether during processing or when switching.
+**	Returns non zero on error.
+*/
+
+int src_prepare_sinc_switch (SRC_STATE *state) ;
+
+/*
+**	Switch a prepared sinc state to another sinc quality.
+**	converter_type must be one of SRC_SINC_BEST_QUALITY, SRC_SINC_MEDIUM_QUALITY
+**	or SRC_SINC_FASTEST. With fade_frames == 0 the new quality takes effect on
+**	the next output frame. With fade_frames > 0 the next fade_frames output
+**	frames blend the old and new qualities at the same source position using
+**	the weight j/fade_frames for j = 1 .. fade_frames, identically for every
+**	channel. The conversion ratio and accumulated source position are
+**	unchanged. Returns non zero on error, in which case the state is left as
+**	it was.
+*/
+
+int src_set_sinc_quality (SRC_STATE *state, int converter_type, long fade_frames) ;
+
+/*
 ** Return TRUE if ratio is a valid conversion ratio, FALSE
 ** otherwise.
 */

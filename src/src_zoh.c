@@ -196,6 +196,7 @@ zoh_state_new (int channels, SRC_ERROR *error)
 	}
 
 	state->channels = channels ;
+	state->converter_type = SRC_ZERO_ORDER_HOLD ;
 	state->mode = SRC_MODE_PROCESS ;
 
 	state->private_data = zoh_data_new (state->channels) ;

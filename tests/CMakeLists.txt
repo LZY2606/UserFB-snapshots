@@ -49,6 +49,10 @@ add_executable(clone_test clone_test.c util.c util.h)
 target_link_libraries(clone_test PRIVATE samplerate)
 add_test(NAME clone_test COMMAND clone_test WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/src)
 
+add_executable(sinc_switch_test sinc_switch_test.c ../task_support/check.h ../task_support/driver.c)
+target_link_libraries(sinc_switch_test PRIVATE samplerate m)
+add_test(NAME sinc_switch_test COMMAND sinc_switch_test WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/src)
+
 add_executable(nullptr_test nullptr_test.c util.c util.h)
 target_link_libraries(nullptr_test PRIVATE samplerate)
 add_test(NAME nullptr_test COMMAND nullptr_test WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/src)

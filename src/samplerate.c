@@ -280,6 +280,49 @@ src_reset (SRC_STATE *state)
 } /* src_reset */
 
 /*==============================================================================
+**	Continuous sinc quality switching.
+*/
+
+static int
+src_is_sinc_converter (int converter_type)
+{	switch (converter_type)
+	{	case SRC_SINC_BEST_QUALITY :
+		case SRC_SINC_MEDIUM_QUALITY :
+		case SRC_SINC_FASTEST :
+			return SRC_TRUE ;
+
+		default :
+			break ;
+		} ;
+
+	return SRC_FALSE ;
+} /* src_is_sinc_converter */
+
+int
+src_prepare_sinc_switch (SRC_STATE *state)
+{
+	if (state == NULL)
+		return SRC_ERR_BAD_STATE ;
+
+	if (!src_is_sinc_converter (state->converter_type))
+		return SRC_ERR_BAD_CONVERTER ;
+
+	return (int) sinc_prepare_switch (state) ;
+} /* src_prepare_sinc_switch */
+
+int
+src_set_sinc_quality (SRC_STATE *state, int converter_type, long fade_frames)
+{
+	if (state == NULL)
+		return SRC_ERR_BAD_STATE ;
+
+	if (!src_is_sinc_converter (state->converter_type))
+		return SRC_ERR_BAD_CONVERTER ;
+
+	return (int) sinc_set_quality (state, converter_type, fade_frames) ;
+} /* src_set_sinc_quality */
+
+/*==============================================================================
 **	Control functions.
 */
 
@@ -392,6 +435,14 @@ src_strerror (int error)
 				return "Internal error : Bad length in prepare_data ()." ;
 		case SRC_ERR_BAD_INTERNAL_STATE :
 				return "Error : Someone is trampling on my internal state." ;
+		case SRC_ERR_SINC_SWITCH_NOT_PREPARED :
+				return "src_set_sinc_quality() called without src_prepare_sinc_switch()." ;
+		case SRC_ERR_SINC_SWITCH_BAD_STATE :
+				return "src_prepare_sinc_switch() must be called before any input is processed." ;
+		case SRC_ERR_SINC_SWITCH_IN_PROGRESS :
+				return "A sinc quality fade is already in progress." ;
+		case SRC_ERR_SINC_SWITCH_BAD_FADE :
+				return "Invalid sinc quality fade length." ;
 
 		case SRC_ERR_MAX_ERROR :
 				return "Placeholder. No error defined for this error number." ;

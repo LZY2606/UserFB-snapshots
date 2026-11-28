@@ -11,6 +11,8 @@ src_process				@20
 src_reset				@21
 src_set_ratio			@22
 src_clone				@23
+src_prepare_sinc_switch	@24
+src_set_sinc_quality	@25
 
 src_error				@30
 src_strerror			@31

@@ -207,6 +207,7 @@ linear_state_new (int channels, SRC_ERROR *error)
 	}
 
 	state->channels = channels ;
+	state->converter_type = SRC_LINEAR ;
 	state->mode = SRC_MODE_PROCESS ;
 
 	state->private_data = linear_data_new (state->channels) ;
