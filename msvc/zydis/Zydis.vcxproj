@@ -938,6 +938,7 @@
     <ClCompile Include="..\..\src\Zydis.c" />
     <ClCompile Include="..\..\src\Decoder.c" />
     <ClCompile Include="..\..\src\DecoderData.c" />
+    <ClCompile Include="..\..\src\SymbolSources.c" />
     <ClCompile Include="..\..\src\Formatter.c" />
   </ItemGroup>
   <ItemGroup>
@@ -976,6 +977,7 @@
     <ClInclude Include="..\..\include\Zydis\SharedTypes.h" />
     <ClInclude Include="..\..\include\Zydis\ShortString.h" />
     <ClInclude Include="..\..\include\Zydis\Status.h" />
+    <ClInclude Include="..\..\include\Zydis\SymbolSources.h" />
     <ClInclude Include="..\..\include\Zydis\Utils.h" />
     <ClInclude Include="..\..\include\Zydis\Zydis.h" />
     <ClInclude Include="..\..\include\Zydis\Internal\SharedData.h" />

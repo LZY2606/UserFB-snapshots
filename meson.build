@@ -173,6 +173,7 @@ if decoder.enabled()
   hdrs_common += files(
     'include/Zydis/Decoder.h',
     'include/Zydis/DecoderTypes.h',
+    'include/Zydis/SymbolSources.h',
   )
   hdrs_internal += files(
     'include/Zydis/Internal/DecoderData.h',
@@ -180,6 +181,7 @@ if decoder.enabled()
   src += files(
     'src/Decoder.c',
     'src/DecoderData.c',
+    'src/SymbolSources.c',
   )
 endif
 

@@ -1,0 +1,1 @@
+/usr/bin/cc -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/DisassembleSimple.dir/examples/DisassembleSimple.c.o -o DisassembleSimple  libZydis.a zycore/libZycore.a

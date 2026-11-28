@@ -247,9 +247,11 @@ if (ZYDIS_FEATURE_DECODER)
         PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Decoder.h"
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/DecoderTypes.h"
+            "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/SymbolSources.h"
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/DecoderData.h"
             "src/Decoder.c"
-            "src/DecoderData.c")
+            "src/DecoderData.c"
+            "src/SymbolSources.c")
     if (ZYDIS_FEATURE_ENCODER)
         target_sources("Zydis"
             PRIVATE
@@ -345,6 +347,7 @@ if (ZYDIS_BUILD_EXAMPLES AND NOT ZYAN_NO_LIBC)
         _add_example("Formatter01" "Formatter01.c" "Decoder")
         _add_example("Formatter02" "Formatter02.c" "Decoder")
         _add_example("Formatter03" "Formatter03.c" "Decoder")
+        _add_example("SymbolSources" "SymbolSources.c" "Decoder")
         _add_example("ZydisPerfTest" "ZydisPerfTest.c" "Decoder")
         if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux"
                 OR ${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")

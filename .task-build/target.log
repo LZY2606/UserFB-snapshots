@@ -1,0 +1,24 @@
+CASE MaskDag mask_logic_chain checks=38805
+CASE MaskDag mask_shift_edges checks=38805
+CASE MaskDag mask_k0_allones checks=62
+GROUP MaskDag cases=3 checks=77672 COMPLETE
+CASE LaneRanks compress_expand_512 checks=38805
+CASE LaneRanks self_zeroing checks=38349
+CASE LaneRanks narrow_hi_cleared checks=37842
+CASE LaneRanks merge_keeps_old checks=38805
+CASE LaneRanks all_widths checks=38292
+GROUP LaneRanks cases=5 checks=192093 COMPLETE
+CASE MemoryVersions partial_keep checks=39082
+CASE MemoryVersions overlap_offset checks=39300
+CASE MemoryVersions two_stores checks=39086
+CASE MemoryVersions bad_addressing checks=9
+CASE MemoryVersions bad_mnemonic checks=5
+CASE MemoryVersions range_alignment checks=4
+GROUP MemoryVersions cases=6 checks=117486 COMPLETE
+CASE Composition full_fixture checks=38850
+CASE Composition mixed_story checks=38829
+CASE Composition versions_and_eval checks=1302
+CASE Composition limit_fails_clean checks=1
+CASE Composition graph_structure checks=1465
+GROUP Composition cases=5 checks=80447 COMPLETE
+TARGET_COMPLETE cases=19

@@ -1,0 +1,1 @@
+/usr/bin/cc -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/Formatter01.dir/examples/Formatter01.c.o -o Formatter01  libZydis.a zycore/libZycore.a
