@@ -1,0 +1,6 @@
+bind failed: Operation not permitted
+sendto failed
+sendto failed
+sendto failed
+sendto failed
+FAIL task_tests/multissrc.cpp:244 r.delivered.size() == 4

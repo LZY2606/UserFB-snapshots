@@ -64,6 +64,13 @@ public:
   }
   void deregisterForMultiplexedRTCPPackets() { registerForMultiplexedRTCPPackets(NULL); }
 
+  // Note that RTP receivers will usually not need to call either of the following two functions, because
+  // RTP sequence numbers and timestamps are usually not useful to receivers.
+  // (Our implementation of RTP reception already does all needed handling of RTP sequence numbers and timestamps.)
+  u_int16_t curPacketRTPSeqNum() const { return fCurPacketRTPSeqNum; }
+  u_int32_t curPacketRTPTimestamp() const { return fCurPacketRTPTimestamp; }
+  friend class MediaSubsession; // "MediaSubsession" also needs to see RTP timestamps!
+
   unsigned timestampFrequency() const {return fTimestampFrequency;}
 
   RTPReceptionStatsDB& receptionStatsDB() const {
@@ -87,12 +94,12 @@ public:
 					   handlerClientData);
   }
 
-  // Note that RTP receivers will usually not need to call either of the following two functions, because
-  // RTP sequence numbers and timestamps are usually not useful to receivers.
-  // (Our implementation of RTP reception already does all needed handling of RTP sequence numbers and timestamps.)
-  u_int16_t curPacketRTPSeqNum() const { return fCurPacketRTPSeqNum; }
-private: friend class MediaSubsession; // "MediaSubsession" is the only outside class that ever needs to see RTP timestamps!
-  u_int32_t curPacketRTPTimestamp() const { return fCurPacketRTPTimestamp; }
+protected:
+  // The RTCP instance (if any) that receives RTCP packets multiplexed onto
+  // the same channel as RTP.  Used by subclasses that parse RTP themselves:
+  class RTCPInstance* multiplexedRTCPInstance() const {
+    return fRTCPInstanceForMultiplexedRTCPPackets;
+  }
 
 protected:
   RTPSource(UsageEnvironment& env, Groupsock* RTPgs,

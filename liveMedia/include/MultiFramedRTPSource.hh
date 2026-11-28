@@ -55,9 +55,6 @@ protected:
   // redefined virtual functions:
   virtual void doGetNextFrame();
   virtual void doStopGettingFrames();
-
-private:
-  // redefined virtual functions:
   virtual void setPacketReorderingThresholdTime(unsigned uSeconds);
 
 private:

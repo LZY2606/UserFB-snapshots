@@ -1,0 +1,6 @@
+DBG stapa nals=3
+  [0] ssrc=0000aaaa seq=3
+  [1] ssrc=0000aaaa seq=3
+  [2] ssrc=0000bbbb seq=9
+
+logic harness: 53 checks, 0 failures

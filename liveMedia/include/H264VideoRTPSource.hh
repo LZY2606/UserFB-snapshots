@@ -25,12 +25,28 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #include "MultiFramedRTPSource.hh"
 #endif
 
+class H264MultiSSRCState; // forward
+
 class H264VideoRTPSource: public MultiFramedRTPSource {
 public:
   static H264VideoRTPSource*
   createNew(UsageEnvironment& env, Groupsock* RTPgs,
 	    unsigned char rtpPayloadFormat,
 	    unsigned rtpTimestampFrequency = 90000);
+
+  // Enable/disable reception of several video sources (distinguished by
+  // RTP SSRC) that are interleaved onto the same RTP channel.
+  // This must be called before the first call to "getNextFrame()".
+  // When disabled (the default), behaviour is unchanged: the source
+  // behaves as a single-SSRC receiver.  When enabled, each SSRC gets its
+  // own sequence-number reordering, FU-A reassembly, packet-loss detection
+  // and media timing; complete NAL units are still delivered through the
+  // same "getNextFrame()" callback, in the order in which they become ready.
+  void enableMultiSSRCReception(Boolean enable);
+  Boolean multiSSRCReceptionIsEnabled() const { return fMultiSSRCReceptionEnabled; }
+
+  // The SSRC of the NAL unit most recently delivered to the "getNextFrame()" callback.
+  u_int32_t curPacketSSRC() const { return fCurPacketSSRC; }
 
 protected:
   H264VideoRTPSource(UsageEnvironment& env, Groupsock* RTPgs,
@@ -46,9 +62,23 @@ protected:
                                        unsigned& resultSpecialHeaderSize);
   virtual char const* MIMEtype() const;
 
+  // Used only when multi-SSRC reception is enabled.  In that mode this source
+  // performs the RTP parsing and per-SSRC reassembly itself, rather than using
+  // the single-stream machinery in "MultiFramedRTPSource":
+  virtual void doGetNextFrame();
+  virtual void doStopGettingFrames();
+  virtual void setPacketReorderingThresholdTime(unsigned uSeconds);
+
+  friend class H264MultiSSRCState;
+
 private:
   friend class H264BufferedPacket;
   unsigned char fCurPacketNALUnitType;
+
+  // Multi-SSRC reception state (allocated only when enabled):
+  class H264MultiSSRCState* fMultiSSRCState;
+  Boolean fMultiSSRCReceptionEnabled;
+  u_int32_t fCurPacketSSRC; // SSRC of the NAL unit last delivered to the client
 };
 
 class SPropRecord {

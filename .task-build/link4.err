@@ -1,0 +1,8 @@
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+task_tests/multissrc.cpp:430:12: error: 'setPacketReorderingThresholdTime' is a protected member of 'H264VideoRTPSource'
+  430 |     r.src->setPacketReorderingThresholdTime(0);
+      |            ^
+liveMedia/include/H264VideoRTPSource.hh:70:16: note: declared protected here
+   70 |   virtual void setPacketReorderingThresholdTime(unsigned uSeconds);
+      |                ^
+1 error generated.
