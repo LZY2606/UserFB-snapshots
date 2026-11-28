@@ -41,6 +41,61 @@
 
 #define UNUSED(x) (void)(x)
 
+/*
+ * Read-only frontend regression hooks.  When TASK_FRONTEND_TEST is defined
+ * the encoder offers a single callback fired at fixed frontend stages with
+ * the encoder state pointer and pointers into its existing buffers; it
+ * allocates nothing and keeps no per-frame history of its own.  With the
+ * macro off the hook pointer and all observation code disappear completely
+ * from the translation unit.
+ *
+ * Stage layout (all vectors are Word16, natural frame coordinates):
+ *   0 decim   : L_FRAME+L_FILT raw polyphase outputs (256 real + 12 preview)
+ *   1 hp      : L_FRAME+L_FILT HP50 outputs
+ *   2 preemph : L_FRAME+L_FILT pre-emphasised, Q_new scaled outputs
+ *   3 state   : packed end-of-frame state, see voAWB_task_obs_state layout
+ */
+#ifdef TASK_FRONTEND_TEST
+typedef void (*voAWB_task_obs_fn)(const void *state, int stage,
+                                  const Word16 *data, int length);
+static voAWB_task_obs_fn voAWB_task_hook = 0;
+
+void voAWB_task_set_hook(voAWB_task_obs_fn hook)
+{
+	voAWB_task_hook = hook;
+}
+
+/* packed stage-3 layout, kept in one local array to avoid extra storage */
+#define VOAWB_OBS_MEM_DECIM   0
+#define VOAWB_OBS_MEM_SIG_IN  (2 * L_FILT16k)
+#define VOAWB_OBS_MEM_PREEMPH (VOAWB_OBS_MEM_SIG_IN + 6)
+#define VOAWB_OBS_Q_OLD       (VOAWB_OBS_MEM_PREEMPH + 1)
+#define VOAWB_OBS_Q_MAX       (VOAWB_OBS_Q_OLD + 1)
+#define VOAWB_OBS_Q_NEW       (VOAWB_OBS_Q_MAX + 2)
+#define VOAWB_OBS_OLD_SPEECH  (VOAWB_OBS_Q_NEW + 1)
+#define VOAWB_OBS_STATE_LEN   (VOAWB_OBS_OLD_SPEECH + (L_TOTAL - L_FRAME))
+
+static void voAWB_task_obs_state(Coder_State *st, Word16 q_new)
+{
+	Word16 buf[VOAWB_OBS_STATE_LEN];
+	if (voAWB_task_hook == 0)
+		return;
+	Copy(st->mem_decim, buf + VOAWB_OBS_MEM_DECIM, 2 * L_FILT16k);
+	Copy(st->mem_sig_in, buf + VOAWB_OBS_MEM_SIG_IN, 6);
+	buf[VOAWB_OBS_MEM_PREEMPH] = st->mem_preemph;
+	buf[VOAWB_OBS_Q_OLD] = st->Q_old;
+	buf[VOAWB_OBS_Q_MAX] = st->Q_max[0];
+	buf[VOAWB_OBS_Q_MAX + 1] = st->Q_max[1];
+	buf[VOAWB_OBS_Q_NEW] = q_new;
+	Copy(st->old_speech, buf + VOAWB_OBS_OLD_SPEECH, L_TOTAL - L_FRAME);
+	voAWB_task_hook(st, 3, buf, VOAWB_OBS_STATE_LEN);
+}
+#define VOAWB_TASK_OBS(st, stage, ptr, len) \
+	do { if (voAWB_task_hook) voAWB_task_hook((st), (stage), (ptr), (len)); } while (0)
+#else
+#define VOAWB_TASK_OBS(st, stage, ptr, len) do {} while (0)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -259,6 +314,7 @@ void coder(
 	Copy(st->mem_decim, code, 2 * L_FILT16k);
 	Set_zero(error, L_FILT16k);            /* set next sample to zero */
 	Decim_12k8(error, L_FILT16k, new_speech + L_FRAME, code);
+	VOAWB_TASK_OBS(st, 0, new_speech, L_FRAME + L_FILT);
 
 	/*---------------------------------------------------------------*
 	 * Perform 50Hz HP filtering of input signal.                    *
@@ -269,6 +325,7 @@ void coder(
 	/* last L_FILT samples for autocorrelation window */
 	Copy(st->mem_sig_in, code, 6);
 	HP50_12k8(new_speech + L_FRAME, L_FILT, code);
+	VOAWB_TASK_OBS(st, 1, new_speech, L_FRAME + L_FILT);
 
 	/*---------------------------------------------------------------*
 	 * Perform fixed preemphasis through 1 - g z^-1                  *
@@ -343,6 +400,7 @@ void coder(
 	new_speech[0] = vo_round(L_tmp);
 
 	st->mem_preemph = tmp;
+	VOAWB_TASK_OBS(st, 2, new_speech, L_FRAME + L_FILT);
 
 	/* scale previous samples and memory */
 
@@ -1318,6 +1376,9 @@ void coder(
 	Copy(&old_speech[L_FRAME], st->old_speech, L_TOTAL - L_FRAME);
 	Copy(&old_wsp[L_FRAME / OPL_DECIM], st->old_wsp, PIT_MAX / OPL_DECIM);
 	Copy(&old_exc[L_FRAME], st->old_exc, PIT_MAX + L_INTERPOL);
+#ifdef TASK_FRONTEND_TEST
+	voAWB_task_obs_state(st, Q_new);
+#endif
 	return;
 }
 
