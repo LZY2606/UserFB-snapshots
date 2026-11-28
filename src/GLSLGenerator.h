@@ -101,6 +101,11 @@ private:
 
     void OutputBuffer(int indent, HLSLBuffer* buffer);
 
+    /** Emits an explicitly lowered rectangular matrix multiplication. */
+    void OutputRectangularMatrixMul(HLSLFunctionCall* functionCall);
+    /** Emits a matrix constructor, reordering row-major HLSL components into column-major GLSL order. */
+    void OutputMatrixConstructor(HLSLConstructorExpression* constructorExpression);
+
     HLSLFunction* FindFunction(HLSLRoot* root, const char* name);
     HLSLStruct* FindStruct(HLSLRoot* root, const char* name);
 

@@ -58,7 +58,11 @@ enum HLSLTypeDimension
     HLSLTypeDimension_Matrix3x3,
     HLSLTypeDimension_Matrix4x4,
     HLSLTypeDimension_Matrix4x3,
-    HLSLTypeDimension_Matrix4x2
+    HLSLTypeDimension_Matrix4x2,
+    HLSLTypeDimension_Matrix2x3,
+    HLSLTypeDimension_Matrix2x4,
+    HLSLTypeDimension_Matrix3x2,
+    HLSLTypeDimension_Matrix3x4
 };
     
 enum HLSLBaseType
@@ -75,6 +79,10 @@ enum HLSLBaseType
     HLSLBaseType_Float4x4,
     HLSLBaseType_Float4x3,
     HLSLBaseType_Float4x2,
+    HLSLBaseType_Float2x3,
+    HLSLBaseType_Float2x4,
+    HLSLBaseType_Float3x2,
+    HLSLBaseType_Float3x4,
     HLSLBaseType_Half,
     HLSLBaseType_Half2,
     HLSLBaseType_Half3,
@@ -139,9 +147,105 @@ inline bool IsSamplerType(HLSLBaseType baseType)
 
 inline bool IsMatrixType(HLSLBaseType baseType)
 {
-    return baseType == HLSLBaseType_Float3x3 || baseType == HLSLBaseType_Float4x4 || baseType == HLSLBaseType_Float4x3 || baseType == HLSLBaseType_Float4x2 ||
-        baseType == HLSLBaseType_Half3x3 || baseType == HLSLBaseType_Half4x4 || baseType == HLSLBaseType_Half4x3 || baseType == HLSLBaseType_Half4x2;
+    return (baseType >= HLSLBaseType_Float2x2 && baseType <= HLSLBaseType_Float3x4) ||
+        (baseType >= HLSLBaseType_Half2x2 && baseType <= HLSLBaseType_Half4x2);
 }
+
+// Returns the number of rows of a matrix type (0 if not a matrix).
+inline int GetMatrixRows(HLSLBaseType baseType)
+{
+    if (!IsMatrixType(baseType))
+        return 0;
+    if (baseType >= HLSLBaseType_Half)
+        baseType = HLSLBaseType(baseType - (HLSLBaseType_Half - HLSLBaseType_Float));
+    switch (baseType)
+    {
+    case HLSLBaseType_Float2x2:
+    case HLSLBaseType_Float2x3:
+    case HLSLBaseType_Float2x4:
+        return 2;
+    case HLSLBaseType_Float3x3:
+    case HLSLBaseType_Float3x2:
+    case HLSLBaseType_Float3x4:
+        return 3;
+    case HLSLBaseType_Float4x4:
+    case HLSLBaseType_Float4x3:
+    case HLSLBaseType_Float4x2:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+// Returns the number of columns of a matrix type (0 if not a matrix).
+inline int GetMatrixCols(HLSLBaseType baseType)
+{
+    if (!IsMatrixType(baseType))
+        return 0;
+    if (baseType >= HLSLBaseType_Half)
+        baseType = HLSLBaseType(baseType - (HLSLBaseType_Half - HLSLBaseType_Float));
+    switch (baseType)
+    {
+    case HLSLBaseType_Float2x2:
+    case HLSLBaseType_Float3x2:
+    case HLSLBaseType_Float4x2:
+        return 2;
+    case HLSLBaseType_Float3x3:
+    case HLSLBaseType_Float2x3:
+    case HLSLBaseType_Float4x3:
+        return 3;
+    case HLSLBaseType_Float4x4:
+    case HLSLBaseType_Float2x4:
+    case HLSLBaseType_Float3x4:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+// Builds a float (or half) matrix type for R rows and C columns. Returns Unknown
+// for unsupported dimensions.
+inline HLSLBaseType MakeMatrixType(int rows, int cols, HLSLBaseType scalarType)
+{
+    if (rows < 2 || rows > 4 || cols < 2 || cols > 4)
+        return HLSLBaseType_Unknown;
+    HLSLBaseType type;
+    switch (rows * 10 + cols)
+    {
+    case 22: type = HLSLBaseType_Float2x2; break;
+    case 33: type = HLSLBaseType_Float3x3; break;
+    case 44: type = HLSLBaseType_Float4x4; break;
+    case 43: type = HLSLBaseType_Float4x3; break;
+    case 42: type = HLSLBaseType_Float4x2; break;
+    case 23: type = HLSLBaseType_Float2x3; break;
+    case 24: type = HLSLBaseType_Float2x4; break;
+    case 32: type = HLSLBaseType_Float3x2; break;
+    case 34: type = HLSLBaseType_Float3x4; break;
+    default: return HLSLBaseType_Unknown;
+    }
+    if (scalarType == HLSLBaseType_Half)
+        type = HLSLBaseType(type + (HLSLBaseType_Half - HLSLBaseType_Float));
+    return type;
+}
+
+// The row/vector type produced by indexing a row of the matrix.
+inline HLSLBaseType GetMatrixRowType(HLSLBaseType baseType)
+{
+    int cols = GetMatrixCols(baseType);
+    if (cols == 0)
+        return HLSLBaseType_Unknown;
+    HLSLBaseType scalar = ScalarBaseType[baseType];
+    return HLSLBaseType(scalar + (cols - 1));   // Float + 1..3 maps to Float2..Float4
+}
+
+// A vector type with the given component count (2..4) for a scalar base type.
+inline HLSLBaseType MakeVectorType(int components, HLSLBaseType scalarType)
+{
+    if (components < 2 || components > 4)
+        return HLSLBaseType_Unknown;
+    return HLSLBaseType(scalarType + (components - 1));
+}
+
 
 inline bool IsScalarType( HLSLBaseType baseType )
 {

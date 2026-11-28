@@ -112,6 +112,14 @@ private:
     /** Finds the overloaded function that matches the specified call. */
     const HLSLFunction* MatchFunctionCall(const HLSLFunctionCall* functionCall, const char* name);
 
+    /** Exact-shape matching for the matrix "mul" and "transpose" intrinsics. These
+    never rely on the truncating overload table, so incompatible dimensions fail. */
+    const HLSLFunction* MatchMatrixMultiply(const HLSLFunctionCall* functionCall);
+    const HLSLFunction* MatchTranspose(const HLSLFunctionCall* functionCall);
+
+    /** Allocates a synthetic intrinsic function node for the given result type. */
+    const HLSLFunction* BuildSyntheticIntrinsic(const char* name, const HLSLFunctionCall* functionCall, HLSLBaseType returnType);
+
     /** Gets the type of the named field on the specified object type (fieldName can also specify a swizzle. ) */
     bool GetMemberType(const HLSLType& objectType, HLSLMemberAccess * memberAccess);
 

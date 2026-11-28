@@ -50,6 +50,13 @@ static const char* GetTypeName(const HLSLType& type)
 	case HLSLBaseType_Float2x2:     return "mat2";
     case HLSLBaseType_Float3x3:     return "mat3";
     case HLSLBaseType_Float4x4:     return "mat4";
+    // HLSL floatRxC is stored column major, mirroring GLSL's matCxR.
+    case HLSLBaseType_Float4x3:     return "mat3x4";
+    case HLSLBaseType_Float4x2:     return "mat2x4";
+    case HLSLBaseType_Float2x3:     return "mat3x2";
+    case HLSLBaseType_Float2x4:     return "mat4x2";
+    case HLSLBaseType_Float3x2:     return "mat2x3";
+    case HLSLBaseType_Float3x4:     return "mat4x3";
     case HLSLBaseType_Half:         return "float";
     case HLSLBaseType_Half2:        return "vec2";
     case HLSLBaseType_Half3:        return "vec3";
@@ -84,6 +91,53 @@ static const char* GetTypeName(const HLSLType& type)
 static bool GetCanImplicitCast(const HLSLType& srcType, const HLSLType& dstType)
 {
     return srcType.baseType == dstType.baseType;
+}
+
+// Transpose-storage GLSL matrix name (used while building constructors): matRxC.
+// The stored (identity column-major) type is matCxR, produced by GetTypeName.
+static void GetGlslTransposeMatrixName(HLSLBaseType baseType, char* buffer, size_t size)
+{
+    const int rows = GetMatrixRows(baseType);
+    const int cols = GetMatrixCols(baseType);
+    String_Printf(buffer, (int)size, "mat%dx%d", rows, cols);
+}
+
+// The four rectangular matrix types added for affine transforms. The legacy
+// square and 4x3/4x2 matrices keep their historical code path untouched.
+static bool IsNewRectangularMatrix(HLSLBaseType baseType)
+{
+    return baseType == HLSLBaseType_Float2x3 ||
+           baseType == HLSLBaseType_Float2x4 ||
+           baseType == HLSLBaseType_Float3x2 ||
+           baseType == HLSLBaseType_Float3x4;
+}
+
+// GLSL floating point vector name ("vec2".."vec4").
+static void GetGlslFloatVectorName(int components, char* buffer, size_t size)
+{
+    String_Printf(buffer, (int)size, "vec%d", components);
+}
+
+// Scans the whole tree for any use of the newly added rectangular matrix types.
+class RectangularMatrixDetector : public HLSLTreeVisitor
+{
+public:
+    bool found;
+    RectangularMatrixDetector() : found(false) {}
+
+    virtual void VisitType(HLSLType& type)
+    {
+        if (IsNewRectangularMatrix(type.baseType))
+            found = true;
+        HLSLTreeVisitor::VisitType(type);
+    }
+};
+
+static bool TreeUsesRectangularMatrices(HLSLTree* tree)
+{
+    RectangularMatrixDetector detector;
+    detector.VisitRoot(tree->GetRoot());
+    return detector.found;
 }
 
 static int GetFunctionArguments(HLSLFunctionCall* functionCall, HLSLExpression* expression[], int maxArguments)
@@ -184,6 +238,16 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
     if (entryFunction == NULL)
     {
         Error("Entry point '%s' doesn't exist", m_entryName);
+        return false;
+    }
+
+    // The new rectangular matrices are not supported by the legacy packing and
+    // constant buffer emulation paths; reject them explicitly instead of
+    // producing a shader that looks correct but has wrong memory layout.
+    if (TreeUsesRectangularMatrices(m_tree) &&
+        (m_options.flags & (Flag_EmulateConstantBuffer | Flag_PackMatrixRowMajor)))
+    {
+        Error("Rectangular (non-square) matrices are not supported with constant buffer emulation or row-major packing");
         return false;
     }
 
@@ -466,6 +530,111 @@ const HLSLType* commonScalarType(const HLSLType& lhs, const HLSLType& rhs)
     return NULL;
 }
 
+void GLSLGenerator::OutputMatrixConstructor(HLSLConstructorExpression* constructorExpression)
+{
+    // HLSL fills the R x C matrix row by row. We build a temporary matRxC whose
+    // columns correspond to the HLSL rows, then transpose it into the identity
+    // column-major storage matCxR (M[c][r] = HLSL m[r][c]). Component order is
+    // preserved, so mixed scalar/vector arguments fill the temporary correctly.
+    const HLSLBaseType baseType = constructorExpression->type.baseType;
+    char transposeName[32];
+    GetGlslTransposeMatrixName(baseType, transposeName, sizeof(transposeName));
+
+    m_writer.Write("transpose(%s(", transposeName);
+    OutputExpressionList(constructorExpression->argument);
+    m_writer.Write("))");
+}
+
+void GLSLGenerator::OutputRectangularMatrixMul(HLSLFunctionCall* functionCall)
+{
+    // Explicit dot/sum lowering. Matrices use identity column-major storage, so
+    // the GLSL matrix M (matCxR) has column k = M[k] holding HLSL column k.
+    HLSLExpression* arg0 = functionCall->argument;
+    HLSLExpression* arg1 = arg0->nextExpression;
+    const HLSLBaseType t0 = arg0->expressionType.baseType;
+    const HLSLBaseType t1 = arg1->expressionType.baseType;
+
+    const bool m0 = IsMatrixType(t0);
+    const bool m1 = IsMatrixType(t1);
+    const bool s0 = IsScalarType(t0);
+    const bool s1 = IsScalarType(t1);
+
+    if (s0 || s1)
+    {
+        // Scalar scaling preserves the matrix/vector shape.
+        m_writer.Write("((");
+        OutputExpression(arg0);
+        m_writer.Write(")*(");
+        OutputExpression(arg1);
+        m_writer.Write("))");
+    }
+    else if (m0 && !m1)
+    {
+        // matrix(R x C) * vector(C) -> vector(R): sum_k M[k] * v[k]
+        const int cols = GetMatrixCols(t0);
+        m_writer.Write("(");
+        for (int k = 0; k < cols; ++k)
+        {
+            if (k > 0) m_writer.Write(" + ");
+            OutputExpression(arg0);
+            m_writer.Write("[%d]*(", k);
+            OutputExpression(arg1);
+            m_writer.Write(")[%d]", k);
+        }
+        m_writer.Write(")");
+    }
+    else if (!m0 && m1)
+    {
+        // vector(R) * matrix(R x C) -> vector(C): component c = dot(M[c], v)
+        const int rows = GetMatrixRows(t1);
+        const int cols = GetMatrixCols(t1);
+        char vecName[16];
+        GetGlslFloatVectorName(cols, vecName, sizeof(vecName));
+        m_writer.Write("%s(", vecName);
+        for (int c = 0; c < cols; ++c)
+        {
+            if (c > 0) m_writer.Write(", ");
+            m_writer.Write("dot(");
+            OutputExpression(arg1);
+            m_writer.Write("[%d], (", c);
+            OutputExpression(arg0);
+            m_writer.Write("))");
+        }
+        m_writer.Write(")");
+        (void)rows;
+    }
+    else
+    {
+        // matrix(R0 x C0) * matrix(C0 x C1) -> matrix(R0 x C1), stored matC1xR0.
+        // GLSL column c1 is vecR0 where component r = dot(transpose(A)[r], B[c1]).
+        const int r0 = GetMatrixRows(t0);
+        const int c0 = GetMatrixCols(t0);
+        const int c1 = GetMatrixCols(t1);
+        char resultName[32];
+        String_Printf(resultName, sizeof(resultName), "mat%dx%d", c1, r0);
+        char vecName[16];
+        GetGlslFloatVectorName(r0, vecName, sizeof(vecName));
+        m_writer.Write("%s(", resultName);
+        for (int col = 0; col < c1; ++col)
+        {
+            if (col > 0) m_writer.Write(", ");
+            m_writer.Write("%s(", vecName);
+            for (int r = 0; r < r0; ++r)
+            {
+                if (r > 0) m_writer.Write(", ");
+                m_writer.Write("dot(transpose(");
+                OutputExpression(arg0);
+                m_writer.Write(")[%d], (", r);
+                OutputExpression(arg1);
+                m_writer.Write(")[%d])", col);
+            }
+            m_writer.Write(")");
+        }
+        m_writer.Write(")");
+        (void)c0;
+    }
+}
+
 void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType* dstType)
 {
 
@@ -496,9 +665,16 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
     else if (expression->nodeType == HLSLNodeType_ConstructorExpression)
     {
         HLSLConstructorExpression* constructorExpression = static_cast<HLSLConstructorExpression*>(expression);
-        m_writer.Write("%s(", GetTypeName(constructorExpression->type));
-        OutputExpressionList(constructorExpression->argument);
-        m_writer.Write(")");
+        if (IsNewRectangularMatrix(constructorExpression->type.baseType))
+        {
+            OutputMatrixConstructor(constructorExpression);
+        }
+        else
+        {
+            m_writer.Write("%s(", GetTypeName(constructorExpression->type));
+            OutputExpressionList(constructorExpression->argument);
+            m_writer.Write(")");
+        }
     }
     else if (expression->nodeType == HLSLNodeType_CastingExpression)
     {
@@ -692,12 +868,7 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             OutputExpression(memberAccess->object);
             m_writer.Write(")");
 
-			if( memberAccess->object->expressionType.baseType == HLSLBaseType_Float2x2 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Float3x3 ||
-                memberAccess->object->expressionType.baseType == HLSLBaseType_Float4x4 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half2x2 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half3x3 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half4x4 )
+			if( IsMatrixType(memberAccess->object->expressionType.baseType) )
             {
                 // Handle HLSL matrix "swizzling".
                 // TODO: Properly handle multiple element selection such as _m00_m12
@@ -741,20 +912,28 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
         HLSLArrayAccess* arrayAccess = static_cast<HLSLArrayAccess*>(expression);
 
         if (!arrayAccess->array->expressionType.array &&
-			(arrayAccess->array->expressionType.baseType == HLSLBaseType_Float2x2 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Float3x3 ||
-             arrayAccess->array->expressionType.baseType == HLSLBaseType_Float4x4 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half2x2 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half3x3 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half4x4 ) )
+            IsMatrixType(arrayAccess->array->expressionType.baseType))
         {
-            // GLSL access a matrix as m[c][r] while HLSL is m[r][c], so use our
-            // special row access function to convert.
-            m_writer.Write("%s(", m_matrixRowFunction);
-            OutputExpression(arrayAccess->array);
-            m_writer.Write(",");
-            OutputExpression(arrayAccess->index);
-            m_writer.Write(")");
+            if (IsNewRectangularMatrix(arrayAccess->array->expressionType.baseType))
+            {
+                // M is stored column major (matCxR); transpose(M)[r] yields the
+                // HLSL row r as a length-C vector.
+                m_writer.Write("transpose(");
+                OutputExpression(arrayAccess->array);
+                m_writer.Write(")[");
+                OutputExpression(arrayAccess->index);
+                m_writer.Write("]");
+            }
+            else
+            {
+                // GLSL accesses a matrix as m[c][r] while HLSL is m[r][c], so use
+                // our special row access function to convert.
+                m_writer.Write("%s(", m_matrixRowFunction);
+                OutputExpression(arrayAccess->array);
+                m_writer.Write(",");
+                OutputExpression(arrayAccess->index);
+                m_writer.Write(")");
+            }
         }
         else
         {
@@ -785,27 +964,49 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             const HLSLType& type0 = functionCall->function->argument->type;
             const HLSLType& type1 = functionCall->function->argument->nextArgument->type;
 
-            const char* prefix = (m_options.flags & Flag_LowerMatrixMultiplication) ? m_matrixMulFunction : "";
-            const char* infix = (m_options.flags & Flag_LowerMatrixMultiplication) ? "," : "*";
+            const bool rectangular =
+                IsNewRectangularMatrix(argument[0]->expressionType.baseType) ||
+                IsNewRectangularMatrix(argument[1]->expressionType.baseType);
 
-            if (m_options.flags & Flag_PackMatrixRowMajor)
+            if (rectangular)
             {
-                m_writer.Write("%s((", prefix);
-                OutputExpression(argument[1], &type1);
-                m_writer.Write(")%s(", infix);
-                OutputExpression(argument[0], &type0);
-                m_writer.Write("))");
+                if (m_options.flags & Flag_PackMatrixRowMajor)
+                {
+                    Error("PackMatrixRowMajor is not supported for rectangular matrices");
+                    return;
+                }
+                // Under identity column-major storage only matrix*vector maps
+                // directly to the GLSL '*' operator; vector*matrix and
+                // matrix*matrix need explicit dot/transpose lowering to keep the
+                // row/column order correct. We lower every rectangular product
+                // explicitly so both output paths are numerically identical.
+                OutputRectangularMatrixMul(functionCall);
+                handled = true;
             }
             else
             {
-                m_writer.Write("%s((", prefix);
-                OutputExpression(argument[0], &type0);
-                m_writer.Write(")%s(", infix);
-                OutputExpression(argument[1], &type1);
-                m_writer.Write("))");
-            }
+                const char* prefix = (m_options.flags & Flag_LowerMatrixMultiplication) ? m_matrixMulFunction : "";
+                const char* infix = (m_options.flags & Flag_LowerMatrixMultiplication) ? "," : "*";
 
-            handled = true;
+                if (m_options.flags & Flag_PackMatrixRowMajor)
+                {
+                    m_writer.Write("%s((", prefix);
+                    OutputExpression(argument[1], &type1);
+                    m_writer.Write(")%s(", infix);
+                    OutputExpression(argument[0], &type0);
+                    m_writer.Write("))");
+                }
+                else
+                {
+                    m_writer.Write("%s((", prefix);
+                    OutputExpression(argument[0], &type0);
+                    m_writer.Write(")%s(", infix);
+                    OutputExpression(argument[1], &type1);
+                    m_writer.Write("))");
+                }
+
+                handled = true;
+            }
         }
         else if (String_Equal(functionName, "saturate"))
         {
