@@ -9,7 +9,7 @@ ar rcs .task-build/libtgl.a ./*.o
 rm -f ./*.o
 if [[ $mode == target ]]; then
   cc -std=c99 -O1 -I. -Iinclude -Isrc task_support/driver.c task_tests/log_depth.c .task-build/libtgl.a -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp .task-build/run.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

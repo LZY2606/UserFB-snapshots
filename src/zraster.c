@@ -6,6 +6,7 @@
 static void gl_vertex_transform_raster(GLVertex* v) {
 	GLContext* c = gl_get_context();
 
+	v->distw = 0.0f;
 	{
 		/* no eye coordinates needed, no normal */
 		/* NOTE: W = 1 is assumed */
@@ -28,6 +29,8 @@ static void gl_vertex_transform_raster(GLVertex* v) {
 	}
 
 	v->clip_code = gl_clipcode(v->pc.X, v->pc.Y, v->pc.Z, v->pc.W);
+	if (c->zb->log_depth != NULL && v->pc.W != 0.0f)
+		v->distw = (-v->ec.Z) / v->pc.W;
 }
 
 void glRasterPos4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
@@ -53,6 +56,10 @@ void glopRasterPos(GLParam* p) {
 			v.zp.x = (GLint)(v.pc.X * winv * c->viewport.scale.X + c->viewport.trans.X);
 			v.zp.y = (GLint)(v.pc.Y * winv * c->viewport.scale.Y + c->viewport.trans.Y);
 			v.zp.z = (GLint)(v.pc.Z * winv * c->viewport.scale.Z + c->viewport.trans.Z);
+			if (c->zb->log_depth != NULL) {
+				v.zp.winv = winv;
+				v.zp.dist = v.distw * v.pc.W;
+			}
 		}
 		c->rasterpos.v[0] = v.zp.x;
 		c->rasterpos.v[1] = v.zp.y;
@@ -138,6 +145,36 @@ void glopDrawPixels(GLParam* p) {
 		return;
 	}
 #endif
+
+	if (zb->log_depth != NULL) {
+		/* logarithmic depth contract for pixel rectangles: the single
+		   raster position distance applies to every written fragment */
+		GLfloat logd = c->rastervertex.zp.dist;
+		if (logd >= zb->log_near && logd <= zb->log_far) {
+			GLfloat D = ZB_logEncode(zb, logd);
+			for (sy = 0; sy < h; sy++)
+				for (sx = 0; sx < w; sx++) {
+					PIXEL col = d[sy * w + sx];
+					V4 rastoffset;
+					rastoffset.v[0] = rastpos.v[0] + (GLfloat)sx * pzoomx;
+					rastoffset.v[1] = rastpos.v[1] - ((GLfloat)(h - sy) * pzoomy);
+					rastoffset.v[2] = rastoffset.v[0] + pzoomx;
+					rastoffset.v[3] = rastpos.v[1] - pzoomy;
+
+					for (ty = rastoffset.v[1]; (GLfloat)ty > rastoffset.v[3]; ty--)
+						for (tx = rastoffset.v[0]; (GLfloat)tx < rastoffset.v[2]; tx++)
+							if (CLIPTEST(tx, ty, tw, th)) {
+								GLfloat* pz = zb->log_depth + (ty * tw + tx);
+								if (!zbdt || D >= *pz) {
+									pbuf[tx + ty * tw] = col;
+									if (zbdw)
+										*pz = D;
+								}
+							}
+				}
+		}
+		return;
+	}
 
 #if TGL_FEATURE_MULTITHREADED_DRAWPIXELS == 1
 

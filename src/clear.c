@@ -15,12 +15,15 @@ void glopClearDepth(GLParam* p) {
 void glopClear(GLParam* p) {
 	GLContext* c = gl_get_context();
 	GLint mask = p[1].i;
-	GLint z = 0;
+	GLfloat z = 0;
 	GLint r = (GLint)(c->clear_color.v[0] * COLOR_MULT_MASK);
 	GLint g = (GLint)(c->clear_color.v[1] * COLOR_MULT_MASK);
 	GLint b = (GLint)(c->clear_color.v[2] * COLOR_MULT_MASK);
 
-	/* TODO : correct value of Z */
+	/* integer depth keeps its fixed zero clear; logarithmic depth turns
+	   glClearDepth(v) into the stored value 1-clamp(v,0,1). */
+	if (c->zb->log_depth != NULL)
+		z = ZB_logClearValue(c->clear_depth);
 
 	ZB_clear(c->zb, mask & GL_DEPTH_BUFFER_BIT, z, mask & GL_COLOR_BUFFER_BIT, r, g, b);
 }

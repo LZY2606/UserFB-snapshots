@@ -37,6 +37,14 @@ Things to keep in mind:
 #ifdef INTERP_Z
 	GLint z1, dzdx, dzdy, dzdl_min, dzdl_max;
 #endif
+	/* logarithmic depth channel: screen-space affine interpolation of
+	   1/clip-w and d/clip-w carried on each vertex. liw/lq are the per
+	   scanline cursors, diwdx/dqdx the per pixel steps. */
+	GLfloat liw1 = 0.0f, dliwdl_min = 0.0f, dliwdl_max = 0.0f;
+	GLfloat lq1 = 0.0f, dlqdl_min = 0.0f, dlqdl_max = 0.0f;
+	GLfloat diwdx = 0.0f, diwdy = 0.0f, dqdx = 0.0f, dqdy = 0.0f;
+	GLfloat zlog_d, zlog_D;
+	GLfloat* plg1;
 #ifdef INTERP_RGB
 	GLint r1, drdx, drdy, drdl_min, drdl_max;
 	GLint g1, dgdx, dgdy, dgdl_min, dgdl_max;
@@ -94,10 +102,22 @@ Things to keep in mind:
 		GLfloat d1, d2;
 #ifdef INTERP_Z
 		{
-			d1 = p1->z - p0->z; 
+			d1 = p1->z - p0->z;
 			d2 = p2->z - p0->z;
 			dzdx = (GLint)(fdy2 * d1 - fdy1 * d2);
 			dzdy = (GLint)(fdx1 * d2 - fdx2 * d1);
+		}
+		/* logarithmic depth: affine screen-space gradients of 1/w and
+		   d/w, from the eye distance and clip w carried on the vertices */
+		if (zb->log_depth != NULL) {
+			GLfloat iw0 = p0->winv, iw1 = p1->winv, iw2 = p2->winv;
+			GLfloat q0 = p0->dist * p0->winv;
+			GLfloat q1 = p1->dist * p1->winv;
+			GLfloat q2 = p2->dist * p2->winv;
+			diwdx = fdy2 * (iw1 - iw0) - fdy1 * (iw2 - iw0);
+			diwdy = fdx1 * (iw2 - iw0) - fdx2 * (iw1 - iw0);
+			dqdx = fdy2 * (q1 - q0) - fdy1 * (q2 - q0);
+			dqdy = fdx1 * (q2 - q0) - fdx2 * (q1 - q0);
 		}
 #endif
 
@@ -166,11 +186,14 @@ Things to keep in mind:
 	} 
 	/* screen coordinates */
 
-	pp1 = (PIXEL*)(zb->pbuf) + zb->xsize * p0->y; 
+	pp1 = (PIXEL*)(zb->pbuf) + zb->xsize * p0->y;
 #if TGL_FEATURE_POLYGON_STIPPLE == 1
 	the_y = p0->y;
 #endif
 	pz1 = zb->zbuf + p0->y * zb->xsize;
+	plg1 = zb->log_depth;
+	if (plg1)
+		plg1 += p0->y * zb->xsize;
 
 	DRAW_INIT();
 	/*
@@ -239,6 +262,14 @@ Things to keep in mind:
 				dzdl_min = (dzdy + dzdx * dxdy_min);
 				dzdl_max = dzdl_min + dzdx;
 #endif
+				if (zb->log_depth != NULL) {
+					liw1 = l1->winv;
+					lq1 = l1->dist * l1->winv;
+					dliwdl_min = (diwdy + diwdx * dxdy_min);
+					dliwdl_max = dliwdl_min + diwdx;
+					dlqdl_min = (dqdy + dqdx * dxdy_min);
+					dlqdl_max = dlqdl_min + dqdx;
+				}
 #ifdef INTERP_RGB
 				r1 = l1->r;
 				drdl_min = (drdy + drdx * dxdy_min);
@@ -299,16 +330,20 @@ Things to keep in mind:
 				register GLuint s, t;
 #endif
 #ifdef INTERP_STZ
-				
+
 #endif
+				GLfloat* plg = plg1;
+				GLfloat liw_s = liw1, lq_s = lq1;
 
 				n = (x2 >> 16) - x1;
-				
+
 				pp = (PIXEL*)pp1 + x1;
 #ifdef INTERP_Z
 				pz = pz1 + x1;
 				z = z1;
 #endif
+				if (plg)
+					plg = plg1 + x1;
 #ifdef INTERP_RGB
 				or1 = r1;
 				og1 = g1;
@@ -330,16 +365,20 @@ Things to keep in mind:
 #ifdef INTERP_Z
 					pz += 4;
 #endif
-					
+					if (plg)
+						plg += 4;
+
 					pp += 4;
 					n -= 4;
 				}
 				while (n >= 0) {
 					PUT_PIXEL(0); /*the_x++;*/
 #ifdef INTERP_Z
-					
+
 					pz++;
 #endif
+					if (plg)
+						plg++;
 					/*pp = (PIXEL*)((GLbyte*)pp + PS_ZB);*/
 					pp++;
 					n--;
@@ -370,6 +409,10 @@ Things to keep in mind:
 				sz1 += dszdl_max;
 				tz1 += dtzdl_max;
 #endif
+				if (zb->log_depth != NULL) {
+					liw1 += dliwdl_max;
+					lq1 += dlqdl_max;
+				}
 			} else {
 				x1 += dxdy_min;
 #ifdef INTERP_Z
@@ -388,6 +431,10 @@ Things to keep in mind:
 				sz1 += dszdl_min;
 				tz1 += dtzdl_min;
 #endif
+				if (zb->log_depth != NULL) {
+					liw1 += dliwdl_min;
+					lq1 += dlqdl_min;
+				}
 			}
 
 			/* right edge */
@@ -400,6 +447,8 @@ Things to keep in mind:
 			the_y++;
 #endif
 			pz1 += zb->xsize;
+			if (plg1)
+				plg1 += zb->xsize;
 		}
 	}
 }

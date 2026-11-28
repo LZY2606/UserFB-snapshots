@@ -134,6 +134,10 @@ typedef struct GLVertex {
 	V4 ec;			 /* eye coordinates */
 	V4 pc;			 /* coordinates in the normalized volume */
 	ZBufferPoint zp; /* GLinteger coordinates for the rasterization */
+	/* log depth carry: eye distance over clip w (d / pc.W). Linear in
+	   clip space, so it interpolates correctly through clipping; the
+	   per-fragment distance is rebuilt as distw / (1/w). */
+	GLfloat distw;
 	GLint clip_code; /* clip code */
 	GLint edge_flag;
 } GLVertex;

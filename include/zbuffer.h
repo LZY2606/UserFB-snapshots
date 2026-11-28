@@ -7,6 +7,7 @@
 
 #include "zfeatures.h"
 #include "GL/gl.h"
+#include <math.h>
 
 
 #define ZB_Z_BITS 16
@@ -250,7 +251,14 @@ typedef struct {
     GLushort *zbuf;
     PIXEL *pbuf;
     PIXEL *current_texture;
-    
+
+	/* optional floating point logarithmic depth buffer.
+	   Non NULL while ZB_setLogDepth() has log depth enabled. */
+    GLfloat *log_depth;
+    GLfloat log_near;     /* eye-space near distance used to encode log depth */
+    GLfloat log_far;      /* eye-space far distance used to encode log depth */
+    GLfloat log_invrange; /* 1 / log(far/near), cached for the encode */
+
 
 	/* point size*/
     GLfloat pointsize;
@@ -279,8 +287,14 @@ typedef struct {
   GLint x,y,z;     /* integer coordinates in the zbuffer */
   GLint s,t;       /* coordinates for the mapping */
   GLint r,g,b;     /* color indexes */
-  
+
   GLfloat sz,tz;   /* temporary coordinates for mapping */
+
+  /* log depth channel, only meaningful while log_depth is enabled.
+     dist  = eye-space distance d = -eye.z, carried (never the log value)
+     winv  = 1 / clip w, used to rebuild d per fragment with perspective
+             interpolation instead of reusing the integer window z. */
+  GLfloat dist, winv;
 } ZBufferPoint;
 
 /* zbuffer.c */
@@ -294,8 +308,16 @@ ZBuffer *ZB_open(int xsize,int ysize,int mode,
 
 void ZB_close(ZBuffer *zb);
 
+/* Enable the floating point logarithmic depth buffer using the given
+   eye-space near/far distances. Both must be finite, strictly positive and
+   near_distance < far_distance. Passing 0.0 for both switches back to the
+   default 16 bit integer depth. Any other combination leaves the current
+   state untouched and returns 0. A successful call returns 1 and resets the
+   depth contents (colour buffer is preserved). */
+int ZB_setLogDepth(ZBuffer *zb, float near_distance, float far_distance);
+
 void ZB_resize(ZBuffer *zb,void *frame_buffer,GLint xsize,GLint ysize);
-void ZB_clear(ZBuffer *zb,GLint clear_z,GLint z,
+void ZB_clear(ZBuffer *zb,GLint clear_z,GLfloat z,
 	      GLint clear_color,GLint r,GLint g,GLint b);
 /* linesize is in BYTES */
 void ZB_copyFrameBuffer(ZBuffer *zb,void *buf,GLint linesize);
@@ -347,6 +369,23 @@ typedef void (*ZB_fillTriangleFunc)(ZBuffer  *,
 	    ZBufferPoint *,ZBufferPoint *,ZBufferPoint *);
 
 /* memory.c */
+
+/* Encode an eye-space distance d = -eye.z into the logarithmic depth value
+   stored per fragment. Near geometry produces the larger values, so the
+   existing "greater or equal passes" depth rule is preserved. */
+static inline float ZB_logEncode(ZBuffer *zb, float d) {
+	return 1.0f - logf(d / zb->log_near) * zb->log_invrange;
+}
+
+/* glClearDepth(v) mapping for the logarithmic buffer: clear to 1-clamp(v). */
+static inline float ZB_logClearValue(GLfloat v) {
+	if (v < 0.0f)
+		v = 0.0f;
+	else if (v > 1.0f)
+		v = 1.0f;
+	return 1.0f - v;
+}
+
 #if TGL_FEATURE_CUSTOM_MALLOC == 1
 void gl_free(void *p);
 void *gl_malloc(GLint size);

@@ -139,6 +139,12 @@ static void gl_transform_to_viewport_vertex_c(GLVertex* v) {
 		v->zp.x = (GLint)(v->pc.X * winv * c->viewport.scale.X + c->viewport.trans.X);
 		v->zp.y = (GLint)(v->pc.Y * winv * c->viewport.scale.Y + c->viewport.trans.Y);
 		v->zp.z = (GLint)(v->pc.Z * winv * c->viewport.scale.Z + c->viewport.trans.Z);
+		if (c->zb->log_depth != NULL) {
+			/* carry eye distance and clip w; do not touch the window z
+			   channel for log depth reconstruction */
+			v->zp.winv = winv;
+			v->zp.dist = v->distw * v->pc.W;
+		}
 	}
 
 	v->zp.r = (GLint)(v->color.v[0] * COLOR_CORRECTED_MULT_MASK + COLOR_MIN_MULT) & COLOR_MASK;
@@ -154,6 +160,8 @@ static void gl_transform_to_viewport_vertex_c(GLVertex* v) {
 static void gl_vertex_transform(GLVertex* v) {
 	GLfloat* m;
 	GLContext* c = gl_get_context();
+
+	v->distw = 0.0f;
 
 	if (c->lighting_enabled)
 
@@ -198,9 +206,24 @@ static void gl_vertex_transform(GLVertex* v) {
 		} else {
 			v->pc.W = (v->coord.X * m[12] + v->coord.Y * m[13] + v->coord.Z * m[14] + m[15]);
 		}
+
+		/* logarithmic depth needs the eye-space distance d = -eye.z even
+		   when lighting is disabled. */
+		if (c->zb->log_depth != NULL) {
+			m = &c->matrix_stack_ptr[0]->m[0][0];
+			v->ec.X = (v->coord.X * m[0] + v->coord.Y * m[1] + v->coord.Z * m[2] + m[3]);
+			v->ec.Y = (v->coord.X * m[4] + v->coord.Y * m[5] + v->coord.Z * m[6] + m[7]);
+			v->ec.Z = (v->coord.X * m[8] + v->coord.Y * m[9] + v->coord.Z * m[10] + m[11]);
+			v->ec.W = (v->coord.X * m[12] + v->coord.Y * m[13] + v->coord.Z * m[14] + m[15]);
+		}
 	}
 
 	v->clip_code = gl_clipcode(v->pc.X, v->pc.Y, v->pc.Z, v->pc.W);
+
+	if (c->zb->log_depth != NULL && v->pc.W != 0.0f) {
+		/* d = -eye.z; d/w is linear in clip space for the clipping stage */
+		v->distw = (-v->ec.Z) / v->pc.W;
+	}
 }
 
 void glopVertex(GLParam* p) {

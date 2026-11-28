@@ -59,10 +59,63 @@ ZBuffer* ZB_open(GLint xsize, GLint ysize, GLint mode,
 
 	zb->current_texture = NULL;
 
+	/* integer depth is the default mode; no log depth storage yet */
+	zb->log_depth = NULL;
+	zb->log_near = 0.0f;
+	zb->log_far = 0.0f;
+	zb->log_invrange = 0.0f;
+
 	return zb;
 error:
 	gl_free(zb);
 	return NULL;
+}
+
+static void ZB_resetIntegerDepth(ZBuffer* zb) {
+	memset(zb->zbuf, 0, zb->xsize * zb->ysize * sizeof(GLushort));
+}
+
+static void ZB_resetLogDepth(ZBuffer* zb) {
+	memset(zb->log_depth, 0, zb->xsize * zb->ysize * sizeof(GLfloat));
+}
+
+int ZB_setLogDepth(ZBuffer* zb, float near_distance, float far_distance) {
+	GLint n;
+
+	if (near_distance == 0.0f && far_distance == 0.0f) {
+		/* switch back to the default integer depth, keeping colour */
+		if (zb->log_depth != NULL) {
+			gl_free(zb->log_depth);
+			zb->log_depth = NULL;
+			zb->log_near = 0.0f;
+			zb->log_far = 0.0f;
+			zb->log_invrange = 0.0f;
+			ZB_resetIntegerDepth(zb);
+		}
+		return 1;
+	}
+
+	if (!isfinite(near_distance) || !isfinite(far_distance))
+		return 0;
+	if (!(near_distance > 0.0f) || !(far_distance > 0.0f) ||
+		!(near_distance < far_distance))
+		return 0;
+
+	n = zb->xsize * zb->ysize;
+	if (zb->log_depth == NULL) {
+		zb->log_depth = gl_malloc(n * sizeof(GLfloat));
+		if (zb->log_depth == NULL)
+			return 0;
+	}
+
+	zb->log_near = near_distance;
+	zb->log_far = far_distance;
+	zb->log_invrange = 1.0f / logf(far_distance / near_distance);
+
+	/* depth is reset to 0, colour stays untouched */
+	ZB_resetLogDepth(zb);
+	ZB_resetIntegerDepth(zb);
+	return 1;
 }
 
 void ZB_close(ZBuffer* zb) {
@@ -70,12 +123,15 @@ void ZB_close(ZBuffer* zb) {
 	if (zb->frame_buffer_allocated)
 		gl_free(zb->pbuf);
 
+	if (zb->log_depth)
+		gl_free(zb->log_depth);
 	gl_free(zb->zbuf);
 	gl_free(zb);
 }
 
 void ZB_resize(ZBuffer* zb, void* frame_buffer, GLint xsize, GLint ysize) {
 	GLint size;
+	GLint log_active = (zb->log_depth != NULL);
 
 	/* xsize must be a multiple of 4 */
 	xsize = xsize & ~3;
@@ -90,6 +146,17 @@ void ZB_resize(ZBuffer* zb, void* frame_buffer, GLint xsize, GLint ysize) {
 	zb->zbuf = gl_malloc(size);
 	if (zb->zbuf == NULL)
 		exit(1);
+	memset(zb->zbuf, 0, size);
+
+	if (log_active) {
+		gl_free(zb->log_depth);
+		zb->log_depth = gl_malloc(zb->xsize * zb->ysize * sizeof(GLfloat));
+		if (zb->log_depth == NULL)
+			exit(1);
+		/* current mode and range are preserved, the new depth is cleared */
+		memset(zb->log_depth, 0, zb->xsize * zb->ysize * sizeof(GLfloat));
+	}
+
 	if (zb->frame_buffer_allocated)
 		gl_free(zb->pbuf);
 
@@ -355,12 +422,19 @@ static void memset_l(void* adr, GLint val, GLint count) {
 		*p++ = val;
 }
 
-void ZB_clear(ZBuffer* zb, GLint clear_z, GLint z, GLint clear_color, GLint r, GLint g, GLint b) {
+void ZB_clear(ZBuffer* zb, GLint clear_z, GLfloat z, GLint clear_color, GLint r, GLint g, GLint b) {
 	GLuint color;
 	GLint y;
 	PIXEL* pp;
 	if (clear_z) {
-		memset_s(zb->zbuf, z, zb->xsize * zb->ysize);
+		if (zb->log_depth != NULL) {
+			/* logarithmic depth: honour glClearDepth via 1-clamp(v) */
+			GLint i, n = zb->xsize * zb->ysize;
+			for (i = 0; i < n; i++)
+				zb->log_depth[i] = z;
+		} else {
+			memset_s(zb->zbuf, (GLint)z, zb->xsize * zb->ysize);
+		}
 	}
 	if (clear_color) {
 		pp = zb->pbuf;

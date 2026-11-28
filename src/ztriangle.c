@@ -44,6 +44,26 @@ static GLfloat edgeFunction(GLfloat ax, GLfloat ay, GLfloat bx, GLfloat by, GLfl
 #define ZCMP(z, zpix, _a, c) (((!zbdt) || (z >= zpix)) STIPTEST(_a) NODRAWTEST(c))
 #define ZCMPSIMP(z, zpix, _a, crabapple) (((!zbdt) || (z >= zpix)) STIPTEST(_a))
 
+/* Shared logarithmic depth per-fragment contract. Rebuilds the eye distance
+   from the perspective-interpolated 1/w and d/w cursors, rejects fragments
+   outside [near,far], encodes only once a fragment is actually produced, and
+   keeps the legacy "greater or equal passes" rule. The trailing else falls
+   through to the original integer block when log depth is not enabled. */
+#define LOGDEPTH_BLOCK(_a, _c, COLOR_WRITE)                                                                                                                     \
+	if (zb->log_depth) {                                                                                                                                         \
+		zlog_d = lq_s / liw_s;                                                                                                                                   \
+		if (zlog_d >= zb->log_near && zlog_d <= zb->log_far) {                                                                                                  \
+			zlog_D = ZB_logEncode(zb, zlog_d);                                                                                                                   \
+			if ((!zbdt || zlog_D >= plg[_a]) STIPTEST(_a) NODRAWTEST(_c)) {                                                                                      \
+				COLOR_WRITE                                                                                                                                      \
+				if (zbdw)                                                                                                                                         \
+					plg[_a] = zlog_D;                                                                                                                            \
+			}                                                                                                                                                   \
+		}                                                                                                                                                       \
+		liw_s += diwdx;                                                                                                                                          \
+		lq_s += dqdx;                                                                                                                                            \
+	} else
+
 void ZB_fillTriangleFlat(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBufferPoint* p2) {
 	GLubyte zbdt = zb->depth_test;
 	GLubyte zbdw = zb->depth_write;
@@ -64,6 +84,7 @@ void ZB_fillTriangleFlat(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBuffe
 
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { TGL_BLEND_FUNC(color, (pp[_a])); })                                                                                            \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, color)) {                                                                                                             \
@@ -94,6 +115,7 @@ void ZB_fillTriangleFlatNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1,
 
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { pp[_a] = color; })                                                                                                            \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -129,6 +151,7 @@ void ZB_fillTriangleSmooth(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBuf
 	{}
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { TGL_BLEND_FUNC_RGB(or1, og1, ob1, (pp[_a])); })                                                                               \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -152,6 +175,7 @@ void ZB_fillTriangleSmooth(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBuf
 
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { TGL_BLEND_FUNC_RGB(or1, og1, ob1, (pp[_a])); })                                                                               \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -171,7 +195,7 @@ void ZB_fillTriangleSmooth(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBuf
 #endif
 
 #include "ztriangle.h"
-} 
+}
 
 void ZB_fillTriangleSmoothNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p1, ZBufferPoint* p2) {
 
@@ -191,6 +215,7 @@ void ZB_fillTriangleSmoothNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p
 #if TGL_FEATURE_NO_DRAW_COLOR != 1
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { pp[_a] = RGB_TO_PIXEL(or1, og1, ob1); })                                                                                      \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -207,6 +232,7 @@ void ZB_fillTriangleSmoothNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p
 #else
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { pp[_a] = RGB_TO_PIXEL(or1, og1, ob1); })                                                                                      \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			/*c = RGB_TO_PIXEL(or1, og1, ob1);*/                                                                                                               \
@@ -230,6 +256,7 @@ void ZB_fillTriangleSmoothNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p
 
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { pp[_a] = RGB_TO_PIXEL(or1, og1, ob1); })                                                                                      \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -248,7 +275,7 @@ void ZB_fillTriangleSmoothNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoint* p
 #endif
 /* End of 16 bit mode stuff*/
 #include "ztriangle.h"
-} 
+}
 
 /*
 
@@ -273,11 +300,15 @@ void ZB_setTexture(ZBuffer* zb, PIXEL* texture) { zb->current_texture = texture;
 		register GLint n;                                                                                                                                      \
 		OR1OG1OB1DECL                                                                                                                                          \
 		GLfloat sz, tz, fzl, zinv;                                                                                                                             \
+		GLfloat* plg = plg1;                                                                                                                                   \
+		GLfloat liw_s = liw1, lq_s = lq1;                                                                                                                      \
 		n = (x2 >> 16) - x1;                                                                                                                                   \
 		fzl = (GLfloat)z1;                                                                                                                                     \
 		zinv = 1.0 / fzl;                                                                                                                                      \
 		pp = (PIXEL*)((GLbyte*)pp1 + x1 * PSZB);                                                                                                               \
 		pz = pz1 + x1;                                                                                                                                         \
+		if (plg)                                                                                                                                               \
+			plg = plg1 + x1;                                                                                                                                   \
 		z = z1;                                                                                                                                                \
 		sz = sz1;                                                                                                                                              \
 		tz = tz1;                                                                                                                                              \
@@ -303,6 +334,8 @@ void ZB_setTexture(ZBuffer* zb, PIXEL* texture) { zb->current_texture = texture;
 			PUT_PIXEL(6); /*the_x++;*/                                                                                                                         \
 			PUT_PIXEL(7); /*the_x-=7;*/                                                                                                                        \
 			pz += NB_INTERP;                                                                                                                                   \
+			if (plg)                                                                                                                                           \
+				plg += NB_INTERP;                                                                                                                              \
 			pp += NB_INTERP; /*the_x+=NB_INTERP * PSZB;*/                                                                                                      \
 			n -= NB_INTERP;                                                                                                                                    \
 			sz += ndszdx;                                                                                                                                      \
@@ -322,6 +355,8 @@ void ZB_setTexture(ZBuffer* zb, PIXEL* texture) { zb->current_texture = texture;
 			while (n >= 0) {                                                                                                                                   \
 				PUT_PIXEL(0);                                                                                                                                  \
 				pz += 1;                                                                                                                                       \
+				if (plg)                                                                                                                                       \
+					plg += 1;                                                                                                                                  \
 				/*pp = (PIXEL*)((GLbyte*)pp + PSZB);*/                                                                                                         \
 				pp++;                                                                                                                                          \
 				n -= 1;                                                                                                                                        \
@@ -372,6 +407,7 @@ void ZB_fillTriangleMappingPerspective(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoi
 
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { TGL_BLEND_FUNC(RGB_MIX_FUNC(or1, og1, ob1, (TEXTURE_SAMPLE(texture, s, t))), (pp[_a])); })                                    \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -389,9 +425,10 @@ void ZB_fillTriangleMappingPerspective(ZBuffer* zb, ZBufferPoint* p0, ZBufferPoi
 #else
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		PIXEL c = TEXTURE_SAMPLE(texture, s, t);                                                                                                               \
+		LOGDEPTH_BLOCK(_a, c, { TGL_BLEND_FUNC(RGB_MIX_FUNC(or1, og1, ob1, c), (pp[_a])); })                                                                  \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
-			PIXEL c = TEXTURE_SAMPLE(texture, s, t);                                                                                                           \
 			if (ZCMP(zz, pz[_a], _a, c)) {                                                                                                                     \
 				TGL_BLEND_FUNC(RGB_MIX_FUNC(or1, og1, ob1, c), (pp[_a]));                                                                                      \
 				if (zbdw)                                                                                                                                      \
@@ -450,6 +487,7 @@ void ZB_fillTriangleMappingPerspectiveNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBu
 #if TGL_FEATURE_NO_DRAW_COLOR != 1
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		LOGDEPTH_BLOCK(_a, 0, { pp[_a] = RGB_MIX_FUNC(or1, og1, ob1, TEXTURE_SAMPLE(texture, s, t)); })                                                       \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
 			if (ZCMPSIMP(zz, pz[_a], _a, 0)) {                                                                                                                 \
@@ -466,9 +504,10 @@ void ZB_fillTriangleMappingPerspectiveNOBLEND(ZBuffer* zb, ZBufferPoint* p0, ZBu
 #else
 #define PUT_PIXEL(_a)                                                                                                                                          \
 	{                                                                                                                                                          \
+		PIXEL c = TEXTURE_SAMPLE(texture, s, t);                                                                                                               \
+		LOGDEPTH_BLOCK(_a, c, { pp[_a] = RGB_MIX_FUNC(or1, og1, ob1, c); })                                                                                   \
 		{                                                                                                                                                      \
 			register GLuint zz = z >> ZB_POINT_Z_FRAC_BITS;                                                                                                    \
-			PIXEL c = TEXTURE_SAMPLE(texture, s, t);                                                                                                           \
 			if (ZCMP(zz, pz[_a], _a, c)) {                                                                                                                     \
 				pp[_a] = RGB_MIX_FUNC(or1, og1, ob1, c);                                                                                                       \
 				/*TGL_BLEND_FUNC(RGB_MIX_FUNC(or1, og1, ob1, c), (pp[_a]));*/                                                                                  \
