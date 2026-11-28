@@ -16,7 +16,6 @@ package frameheader
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/hajimehoshi/go-mp3/internal/consts"
@@ -187,6 +186,11 @@ func (f FrameHeader) Bitrate() int {
 }
 
 func (f FrameHeader) FrameSize() (int, error) {
+	if f.BitrateIndex() == 0 {
+		// Free-format frames have no table-defined size; the size must be
+		// discovered from the stream and passed to FreeFrameSize instead.
+		return 0, errors.New("mp3: free bitrate frame has no table-defined frame size")
+	}
 	freq, err := f.SamplingFrequencyValue()
 	if err != nil {
 		return 0, err
@@ -194,6 +198,22 @@ func (f FrameHeader) FrameSize() (int, error) {
 	size := ((144*f.Bitrate())/freq +
 		int(f.PaddingBit())) >> uint(f.LowSamplingFrequency())
 	return size, nil
+}
+
+// FreeFormat reports whether the header uses the MPEG free-format (free
+// bitrate, bitrate index 0).
+func (f FrameHeader) FreeFormat() bool {
+	return f.BitrateIndex() == 0
+}
+
+// FreeFrameSize returns the size in bytes of a free-format frame.
+//
+// frameSize is the constant frame length measured without the padding slot;
+// the per-frame padding bit decides whether the one-byte padding slot is
+// present. Free-format frames never use the MPEG-1/2 bitrate tables, so the
+// measured size is used as-is instead of being derived from a bitrate.
+func (f FrameHeader) FreeFrameSize(frameSize int) int {
+	return frameSize + int(f.PaddingBit())
 }
 
 func (f FrameHeader) SideInfoSize() int {
@@ -264,9 +284,9 @@ func Read(source FullReader, position int64) (h FrameHeader, startPosition int64
 	// If we get here we've found the sync word, and can decode the header
 	// which is in the low 20 bits of the 32-bit sync+header word.
 
-	if header.BitrateIndex() == 0 {
-		return 0, 0, fmt.Errorf("mp3: free bitrate format is not supported. Header word is 0x%08x at position %d",
-			header, position)
-	}
+	// Bitrate index 0 is the MPEG free-format ("free bitrate") mode. Its
+	// frame size is not defined by the bitrate table and has to be
+	// determined from the stream itself (see package mp3's free-format
+	// framing), so FrameSize must not be called on such a header.
 	return header, position, nil
 }

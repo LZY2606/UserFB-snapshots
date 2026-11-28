@@ -35,11 +35,19 @@ type Decoder struct {
 	frame         *frame.Frame
 	pos           int64
 	bytesPerFrame int64
+
+	// Free-format (free bitrate) state. freeBaseSize is the constant,
+	// padding-free frame length measured while locking the stream; zero
+	// means the source uses an ordinary bitrate-table frame size.
+	// freeLockPos is the logical offset (after any tags) of the first real
+	// frame header the lock settled on.
+	freeBaseSize int
+	freeLockPos  int64
 }
 
 func (d *Decoder) readFrame() error {
 	var err error
-	d.frame, _, err = frame.Read(d.source, d.source.pos, d.frame)
+	d.frame, _, err = frame.Read(d.source, d.source.pos, d.frame, d.freeBaseSize)
 	if err != nil {
 		if err == io.EOF {
 			return io.EOF
@@ -149,6 +157,13 @@ func (d *Decoder) ensureFrameStartsAndLength() error {
 	if err := d.source.skipTags(); err != nil {
 		return err
 	}
+	// A free-format stream may carry a non-frame lead before the first
+	// locked header; start the scan at that header instead of byte zero.
+	if d.freeBaseSize > 0 && d.freeLockPos > 0 {
+		if _, err := d.source.Seek(d.freeLockPos, io.SeekStart); err != nil {
+			return err
+		}
+	}
 	l := int64(0)
 	for {
 		h, pos, err := frameheader.Read(d.source, d.source.pos)
@@ -162,21 +177,35 @@ func (d *Decoder) ensureFrameStartsAndLength() error {
 			}
 			return err
 		}
-		d.frameStarts = append(d.frameStarts, pos)
-		d.bytesPerFrame = int64(h.BytesPerFrame())
-		l += d.bytesPerFrame
 
-		framesize, err := h.FrameSize()
-		if err != nil {
-			return err
+		var framesize int
+		if h.FreeFormat() {
+			if d.freeBaseSize <= 0 {
+				return errors.New("mp3: free bitrate frame without a measured frame size")
+			}
+			framesize = h.FreeFrameSize(d.freeBaseSize)
+		} else {
+			fs, err := h.FrameSize()
+			if err != nil {
+				return err
+			}
+			framesize = fs
 		}
+
 		buf := make([]byte, framesize-4)
 		if _, err := d.source.ReadFull(buf); err != nil {
+			// A truncated final frame contributes no PCM and is not
+			// counted: stop here without recording this frame.
 			if err == io.EOF {
 				break
 			}
 			return err
 		}
+
+		// Commit the frame only once its whole body was available.
+		d.frameStarts = append(d.frameStarts, pos)
+		d.bytesPerFrame = int64(h.BytesPerFrame())
+		l += d.bytesPerFrame
 	}
 	d.length = l
 
@@ -211,6 +240,14 @@ func NewDecoder(r io.Reader) (*Decoder, error) {
 	}
 
 	if err := s.skipTags(); err != nil {
+		return nil, err
+	}
+	// Free-format streams carry no bitrate-table frame size; lock the frame
+	// length from the headers before the first frame is decoded.
+	if err := d.detectFreeFormat(); err != nil {
+		if err == io.EOF {
+			return nil, io.EOF
+		}
 		return nil, err
 	}
 	// TODO: Is readFrame here really needed?

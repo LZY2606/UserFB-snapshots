@@ -63,7 +63,7 @@ func readCRC(source FullReader) error {
 	return nil
 }
 
-func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPosition int64, err error) {
+func Read(source FullReader, position int64, prev *Frame, freeFrameSize int) (frame *Frame, startPosition int64, err error) {
 	h, pos, err := frameheader.Read(source, position)
 	if err != nil {
 		return nil, 0, err
@@ -82,7 +82,18 @@ func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPo
 		return nil, 0, fmt.Errorf("mp3: only layer3 (want %d; got %d) is supported", consts.Layer3, h.Layer())
 	}
 
-	si, err := sideinfo.Read(source, h)
+	// Normal frames derive their size from the bitrate table. Free-format
+	// frames have no table entry: the size measured during framing is used
+	// together with this frame's own padding bit.
+	frameSize := 0
+	if h.FreeFormat() {
+		if freeFrameSize <= 0 {
+			return nil, 0, fmt.Errorf("mp3: free bitrate frame without a measured frame size")
+		}
+		frameSize = h.FreeFrameSize(freeFrameSize)
+	}
+
+	si, err := sideinfo.Read(source, h, frameSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -94,7 +105,7 @@ func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPo
 	if prev != nil {
 		prevM = prev.mainDataBits
 	}
-	md, mdb, err := maindata.Read(source, prevM, h, si)
+	md, mdb, err := maindata.Read(source, prevM, h, si, frameSize)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -25,13 +25,38 @@ type source struct {
 	pos    int64
 }
 
+// Seek moves the logical read position.
+//
+// Bytes already pulled from the underlying reader but not consumed yet (the
+// free-format look-ahead) live in buf, so the logical position s.pos trails
+// the underlying reader's physical position by len(buf). A position query
+// therefore reports the logical position without discarding the look-ahead,
+// while an actual seek drops buf and addresses the underlying reader at the
+// requested logical offset.
 func (s *source) Seek(position int64, whence int) (int64, error) {
 	seeker, ok := s.reader.(io.Seeker)
 	if !ok {
 		return 0, errors.New("mp3: source must be io.Seeker")
 	}
+	if whence == io.SeekCurrent && position == 0 {
+		return s.pos, nil
+	}
+	target := position
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		target = s.pos + position
+	case io.SeekEnd:
+		// Resolve an end-relative seek to an absolute offset up front so it
+		// is independent of the underlying reader's physical position.
+		end, err := seeker.Seek(0, io.SeekEnd)
+		if err != nil {
+			return 0, err
+		}
+		target = end + position
+	}
 	s.buf = nil
-	n, err := seeker.Seek(position, whence)
+	n, err := seeker.Seek(target, io.SeekStart)
 	if err != nil {
 		return 0, err
 	}
@@ -103,6 +128,9 @@ func (s *source) ReadFull(buf []byte) (int, error) {
 		} else {
 			s.buf = nil
 		}
+		// Buffered bytes are stream bytes too: advance the logical
+		// position so s.pos always equals the next unconsumed offset.
+		s.pos += int64(read)
 		if len(buf) == read {
 			return read, nil
 		}

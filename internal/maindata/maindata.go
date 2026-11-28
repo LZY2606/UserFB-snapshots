@@ -79,14 +79,21 @@ func initSlen() (nSlen2 [512]int) {
 	return
 }
 
-func Read(source FullReader, prev *bits.Bits, header frameheader.FrameHeader, sideInfo *sideinfo.SideInfo) (*MainData, *bits.Bits, error) {
+func Read(source FullReader, prev *bits.Bits, header frameheader.FrameHeader, sideInfo *sideinfo.SideInfo, frameSize int) (*MainData, *bits.Bits, error) {
 	nch := header.NumberOfChannels()
 	// Calculate header audio data size
-	framesize, err := header.FrameSize()
-	if err != nil {
-		return nil, nil, err
+	framesize := frameSize
+	if framesize <= 0 {
+		var err error
+		framesize, err = header.FrameSize()
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	if framesize > 2000 {
+	// The largest legal free-format frame is a 2000-byte base length plus
+	// one padding byte.
+	const maxFrameSize = 2001
+	if framesize > maxFrameSize {
 		return nil, nil, fmt.Errorf("mp3: framesize = %d", framesize)
 	}
 	sideinfo_size := header.SideInfoSize()
@@ -270,7 +277,7 @@ func getScaleFactorsMpeg1(nch int, m *bits.Bits, header frameheader.FrameHeader,
 }
 
 func read(source FullReader, prev *bits.Bits, size int, offset int) (*bits.Bits, error) {
-	if size > 1500 {
+	if size > 2000 {
 		return nil, fmt.Errorf("mp3: size = %d", size)
 	}
 	// Check that there's data available from previous frames if needed

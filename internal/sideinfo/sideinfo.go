@@ -62,13 +62,20 @@ var sideInfoBitsToRead = [2][4]int{
 	},
 }
 
-func Read(source FullReader, header frameheader.FrameHeader) (*SideInfo, error) {
+func Read(source FullReader, header frameheader.FrameHeader, frameSize int) (*SideInfo, error) {
 	nch := header.NumberOfChannels()
-	framesize, err := header.FrameSize()
-	if err != nil {
-		return nil, err
+	framesize := frameSize
+	if framesize <= 0 {
+		var err error
+		framesize, err = header.FrameSize()
+		if err != nil {
+			return nil, err
+		}
 	}
-	if framesize > 2000 {
+	// The largest legal free-format frame is a 2000-byte base length plus
+	// one padding byte.
+	const maxFrameSize = 2001
+	if framesize > maxFrameSize {
 		return nil, fmt.Errorf("mp3: framesize = %d\n", framesize)
 	}
 	sideinfo_size := header.SideInfoSize()
