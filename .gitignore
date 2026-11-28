@@ -3,3 +3,5 @@ qemu-prof
 *.gcda
 *.gcno
 *.gcov
+.task-build/
+.twopass_tmp_*.txt

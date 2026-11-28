@@ -6,6 +6,7 @@
 #define MINIH264_IMPLEMENTATION
 //#define MINIH264_ONLY_SIMD
 #include "minih264e.h"
+#include "minih264e_2pass.h"
 
 #define DEFAULT_GOP 20
 #define DEFAULT_QP 33
@@ -114,6 +115,9 @@ struct
 {
     const char *input_file;
     const char *output_file;
+    const char *pass1_path;     // -pass1<stats file>: write pass-1 statistics
+    const char *pass2_path;     // -pass2<stats file>: plan pass 2 from statistics
+    long target_bytes;          // -targetbytes<N>: pass-2 total byte target
     int gen, gop, qp, kbps, max_frames, threads, speed, denoise, stats, psnr;
 } cmdline[1];
 
@@ -175,6 +179,15 @@ static int read_cmdline_options(int argc, char *argv[])
             } else if (str_equal(("psnr"), &p))
             {
                 cmdline->psnr = 1;
+            } else if (str_equal(("pass1"), &p))
+            {
+                cmdline->pass1_path = p;
+            } else if (str_equal(("pass2"), &p))
+            {
+                cmdline->pass2_path = p;
+            } else if (str_equal(("targetbytes"), &p))
+            {
+                cmdline->target_bytes = atol(p);
             } else
             {
                 printf("ERROR: Unknown option %s\n", p - 1);
@@ -208,7 +221,10 @@ static int read_cmdline_options(int argc, char *argv[])
                "    -speed<n>       - speed [0..10], 0 means best quality\n"
                "    -denoise        - use temporal noise supression\n"
                "    -stats          - print frame statistics\n"
-               "    -psnr           - print psnr statistics\n");
+               "    -psnr           - print psnr statistics\n"
+               "    -pass1<file>    - two-pass mode, pass 1: encode and write stats to <file>\n"
+               "    -pass2<file>    - two-pass mode, pass 2: encode using stats from <file>\n"
+               "    -targetbytes<N> - pass 2 total byte target (used with -pass2)\n");
         return 0;
     }
     return 1;
@@ -522,8 +538,73 @@ int main(int argc, char *argv[])
         if (fin)
             fseek(fin, 0, SEEK_SET);
 
+        // ---- two-pass mode --------------------------------------------------
+        // -pass1<file>: encode normally (legacy rate control) and accumulate
+        //               per-frame measurement records to write when done.
+        // -pass2<file>: read the records, plan a constant QP per frame against
+        //               -targetbytes<N>, and encode in a fresh process.
+        minih264e_2pass_stats_t tp_stats;
+        minih264e_2pass_planner_t tp_planner;
+        H264E_mb_stats_t *tp_mb = NULL;
+        H264E_twopass_stats_t tp_meas;
+        int tp_active = 0, tp_pass2 = 0;
+
+        if (cmdline->pass1_path && cmdline->pass2_path)
+        {
+            printf("ERROR: -pass1 and -pass2 are mutually exclusive\n");
+            return 1;
+        }
+        if (cmdline->pass2_path && cmdline->target_bytes <= 0)
+        {
+            printf("ERROR: -pass2 requires a positive -targetbytes<N>\n");
+            return 1;
+        }
+        if (cmdline->pass1_path)
+        {
+            int nmb = ((g_w + 15) >> 4) * ((g_h + 15) >> 4);
+            tp_mb = (H264E_mb_stats_t *)calloc((size_t)nmb, sizeof(*tp_mb));
+            if (!tp_mb)
+            {
+                printf("ERROR: not enough memory for pass-1 stats\n");
+                return 1;
+            }
+            minih264e_2pass_stats_init(&tp_stats);
+            tp_stats.gop = cmdline->gop;
+            tp_active = 1;
+        }
+        else if (cmdline->pass2_path)
+        {
+            int rc = minih264e_2pass_stats_read(cmdline->pass2_path, &tp_stats);
+            if (rc)
+            {
+                printf("ERROR: cannot read pass-2 statistics '%s' (error %d)\n",
+                       cmdline->pass2_path, rc);
+                return 1;
+            }
+            if (tp_stats.width != g_w || tp_stats.height != g_h)
+            {
+                printf("ERROR: statistics are %dx%d, input is %dx%d\n",
+                       tp_stats.width, tp_stats.height, g_w, g_h);
+                return 1;
+            }
+            rc = minih264e_2pass_planner_init(&tp_planner, &tp_stats,
+                                              cmdline->target_bytes, 10, 51);
+            if (rc)
+            {
+                printf("ERROR: cannot init pass-2 planner (error %d)\n", rc);
+                return 1;
+            }
+            tp_active = 1;
+            tp_pass2 = 1;
+        }
+
         for (i = 0; cmdline->max_frames; i++)
         {
+            minih264e_2pass_plan_t tp_plan;
+            minih264e_2pass_diag_t tp_diag;
+            int tp_have_plan = 0;
+            int is_idr;
+
             if (!fin)
             {
                 if (i > 300) break;
@@ -550,6 +631,32 @@ int main(int argc, char *argv[])
             } else
             {
                 run_param.qp_min = run_param.qp_max = cmdline->qp;
+            }
+
+            if (tp_pass2)
+            {
+                // Verify identity/class against the record and pick this
+                // frame's constant QP before spending any bits.
+                is_idr = (i == 0) || (cmdline->gop > 0 && (i % cmdline->gop) == 0);
+                error = minih264e_2pass_planner_next(&tp_planner, i, is_idr,
+                                                     &yuv, g_w, g_h,
+                                                     &tp_plan, &tp_diag);
+                if (error)
+                {
+                    printf("ERROR: pass-2 record mismatch at frame %d (error %d)\n",
+                           i, error);
+                    return 1;
+                }
+                run_param.qp_min = run_param.qp_max = tp_plan.qp;
+                // One constant QP per frame, applied through mode decision,
+                // quantization, reconstruction and deblocking.
+                H264E_twopass_set_fixed_qp(enc, tp_plan.qp);
+                tp_have_plan = 1;
+            }
+            else if (tp_active)
+            {
+                minih264e_2pass_measure_begin(enc, &tp_meas, tp_mb,
+                    ((g_w + 15) >> 4) * ((g_h + 15) >> 4));
             }
 
 #if ENABLE_TEMPORAL_SCALABILITY
@@ -586,7 +693,47 @@ int main(int argc, char *argv[])
             }
 #endif
             error = H264E_encode(enc, scratch, &run_param, &yuv, &coded_data, &sizeof_coded_data);
+            if (tp_active && error)
+            {
+                // A failed frame must neither advance the stats cursor nor be
+                // charged against the byte target.
+                if (tp_have_plan)
+                    minih264e_2pass_planner_abort(&tp_planner);
+                printf("ERROR: two-pass encode failed at frame %d (error %d)\n", i, error);
+                return 1;
+            }
             assert(!error);
+
+            if (tp_have_plan)
+            {
+                // Diagnostic uses the *actual* bytes returned by the encoder,
+                // never the plan values.
+                minih264e_2pass_planner_commit(&tp_planner, &tp_plan,
+                                               sizeof_coded_data, &tp_diag);
+                printf("pass2 frame=%d rec=%d qp=%d pred_bits=%.3f actual_bits=%ld "
+                       "remaining_bits=%.1f a_i=%.6f a_p=%.6f saturated=%d\n",
+                       i, tp_diag.input_index, tp_diag.qp, tp_diag.predicted_bits,
+                       tp_diag.actual_bits, tp_diag.remaining_bits,
+                       tp_diag.a_i, tp_diag.a_p, tp_diag.saturated);
+            }
+            else if (tp_active)
+            {
+                minih264e_2pass_record_t rec;
+                int rc = minih264e_2pass_measure_finish(enc, &rec, &tp_meas, i,
+                                                        coded_data, sizeof_coded_data,
+                                                        &yuv, g_w, g_h);
+                if (rc)
+                {
+                    printf("ERROR: pass-1 measurement failed at frame %d (error %d)\n", i, rc);
+                    return 1;
+                }
+                rc = minih264e_2pass_stats_append(&tp_stats, &rec);
+                if (rc)
+                {
+                    printf("ERROR: pass-1 stats append failed (error %d)\n", rc);
+                    return 1;
+                }
+            }
 
             if (i)
             {
@@ -610,6 +757,34 @@ int main(int argc, char *argv[])
                 psnr_add(buf_save, buf_in, g_w, g_h, sizeof_coded_data);
         }
         //fprintf(stderr, "%d avr = %6d  [%6d %6d]\n", qp, sum_bytes/299, min_bytes, max_bytes);
+
+        if (cmdline->pass1_path)
+        {
+            int rc = minih264e_2pass_stats_write(cmdline->pass1_path, &tp_stats);
+            if (rc)
+            {
+                printf("ERROR: cannot write pass-1 statistics '%s' (error %d)\n",
+                       cmdline->pass1_path, rc);
+                return 1;
+            }
+            printf("pass1 wrote %d frame records to %s\n",
+                   tp_stats.num_frames, cmdline->pass1_path);
+        }
+        if (cmdline->pass2_path)
+        {
+            if (!minih264e_2pass_planner_done(&tp_planner))
+            {
+                printf("ERROR: pass 2 ended with %d unconsumed record(s)\n",
+                       tp_stats.num_frames - tp_planner.cursor);
+                return 1;
+            }
+            printf("pass2 target=%ld actual=%ld frames=%d\n",
+                   cmdline->target_bytes, tp_planner.consumed_bytes,
+                   tp_planner.cursor);
+        }
+        if (tp_active)
+            minih264e_2pass_stats_free(&tp_stats);
+        free(tp_mb);
 
         if (cmdline->psnr)
             psnr_print(psnr_get());

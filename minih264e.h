@@ -311,6 +311,70 @@ void H264E_set_vbv_state(
     int vbv_fullness_bytes              ///< New VBV fulness, -1 = no change
 );
 
+/**
+*   Public per-macroblock statistics, produced by the two-pass measurement
+*   extension (minih264e_2pass.h/.c).
+*
+*   Lifetime: valid from the moment H264E_encode() returns until the next
+*   H264E_encode() call or the next H264E_twopass_stats_reset(). The encoder
+*   only borrows the buffer; the caller owns it.
+*
+*   bits_mb is the number of VCL syntax bits committed to the bit writer for
+*   the macroblock (mb_type/mb_skip_run, MVD, intra modes, CBP, delta-QP and
+*   residual VLC), excluding NAL/slice headers, the rbsp stop bit, byte
+*   alignment and emulation-prevention bytes.
+*
+*   mb_skip_run is a delayed syntax element: its bits belong to the last
+*   macroblock of the run, encoded with that macroblock's qp. The same rule
+*   applies to the skip run that terminates a slice.
+*/
+typedef struct H264E_mb_stats_tag
+{
+    int qp;                             ///< QP actually used for this macroblock
+    int bits_mb;                        ///< VCL syntax bits committed by this MB
+    int mb_type;                        ///< mb_type actually written (-1 = skipped)
+} H264E_mb_stats_t;
+typedef struct H264E_twopass_stats_tag
+{
+    H264E_mb_stats_t *mb;               ///< [capacity] per-MB records, raster order
+    int capacity;                       ///< Maximum number of MB records the buffer holds
+    int count;                          ///< Number of MBs recorded in the last encode
+} H264E_twopass_stats_t;
+
+/**
+*   Attach a caller-owned per-MB measurement buffer to the encoder.
+*
+*   When set (non-NULL, capacity >= number of macroblocks), every
+*   H264E_encode() also records the QP and VCL bits of each macroblock.
+*   Passing NULL disables measurement. Does not alter the produced bitstream.
+*/
+void H264E_twopass_stats_enable(H264E_persist_t *enc, H264E_twopass_stats_t *stats);
+
+/**
+*   Reset the per-encode cursor (count = 0). Call before H264E_encode() if
+*   reusing a stats structure across frames without re-enabling.
+*/
+void H264E_twopass_stats_reset(H264E_persist_t *enc);
+
+/**
+*   Force a constant QP for every macroblock of the next H264E_encode() calls.
+*
+*   qp is clamped to [10,51] and to the run-time qp_min/qp_max. When enabled the
+*   encoder uses exactly this QP for mode decision, quantization, reconstruction
+*   and deblocking, and the fine-grain rate control / QP smoothing is bypassed.
+*   Calling with qp = -1 disables the mode. Default is disabled.
+*/
+void H264E_twopass_set_fixed_qp(H264E_persist_t *enc, int qp);
+
+/**
+*   Classify the frame just encoded by the last H264E_encode() call.
+*
+*   Returns 1 if the encoder committed an IDR/Intra picture (I class) and 0 if
+*   it committed a P picture. `frame_type_requested` is the run_param.frame_type
+*   that was passed to the call (use H264E_FRAME_TYPE_DEFAULT if frame_type==0).
+*/
+int H264E_twopass_frame_is_idr(const H264E_persist_t *enc, int frame_type_requested);
+
 #ifdef __cplusplus
 }
 #endif
@@ -770,6 +834,13 @@ typedef struct H264E_persist_tag
     void *enc_next;
 #endif
 
+    // Two-pass measurement/per-MB-QP extension (see minih264e_2pass.h).
+    // Both fields are zero-initialized, so all pre-existing behaviour is
+    // untouched unless the application explicitly opts in.
+    int fixed_qp_flag;                    // If set: use rc.qp as-is, for every MB, no smoothing
+    int fixed_qp;                         // QP forced by H264E_twopass_set_fixed_qp()
+    void *twopass_stats;                  // Opaque: H264E_twopass_stats_t*
+    int tps_pending;                      // Frame-global macroblock cursor for two-pass stats
 } h264e_enc_t;
 
 #ifdef __cplusplus
@@ -9185,6 +9256,39 @@ static void mb_write(h264e_enc_t *enc, int enc_type, int base_mode)
     uint8_t *nnz_top = enc->nnz + 8 + enc->mb.x*8;
     uint8_t *nnz_left = enc->nnz;
 
+    // Two-pass bit accounting.
+    //   tp_start_bits   VCL bit position before this MB's syntax
+    //   tp_slot         frame-global MB index (-1 if no stats buffer / overflow)
+    //   tps             optional caller-owned per-MB output buffer
+    // Every MB reaches this function exactly once (a skipped MB too, whose call
+    // just bumps mb.skip_run). Its record is created here; the delayed
+    // mb_skip_run code is later charged to the record of the last skipped MB.
+    H264E_twopass_stats_t *tps = (H264E_twopass_stats_t *)enc->twopass_stats;
+    unsigned int tp_start_bits = 0;     // VCL bits before this MB's syntax
+    int tp_qp = enc->rc.qp;
+    int tp_slot = -1;
+    if (tps)
+    {
+        tp_start_bits = h264e_bs_get_pos_bits(enc->bs) + enc->out_pos*8;
+        tp_slot = enc->tps_pending;     // reused as the frame-global MB cursor
+        if (tp_slot >= 0 && tp_slot < tps->capacity)
+        {
+            H264E_mb_stats_t *r = tps->mb + tp_slot;
+            r->qp = tp_qp;
+            r->bits_mb = 0;
+            r->mb_type = enc->mb.type;
+            if (tp_slot == tps->count)
+            {
+                tps->count = tp_slot + 1;
+            }
+        }
+        else
+        {
+            tp_slot = -1;
+        }
+        enc->tps_pending++;
+    }
+
     if (enc->mb.type != 5)
     {
         enc->i4x4mode[0] = enc->i4x4mode[enc->mb.x + 1] = 0x02020202;
@@ -9313,8 +9417,30 @@ l_skip:
 
         if (enc->slice.type != SLICE_TYPE_I)
         {
-            UE(enc->mb.skip_run);
-            enc->mb.skip_run = 0;
+            if (tps && enc->mb.skip_run > 0)
+            {
+                // The run-length code emitted here describes the preceding
+                // chain of skipped macroblocks, so it is charged to the record
+                // of the *last skipped* macroblock, i.e. the macroblock right
+                // before this one, encoded with that macroblock's QP. This is
+                // deliberately not the next macroblock with a residual.
+                unsigned int run_end;
+                int last = tp_slot - 1;     // tp_slot is this MB's index
+                UE(enc->mb.skip_run);
+                run_end = h264e_bs_get_pos_bits(enc->bs) + enc->out_pos*8;
+                if (last >= 0 && last < tps->count)
+                {
+                    tps->mb[last].bits_mb += (int)(run_end - tp_start_bits);
+                }
+                // This macroblock's own syntax starts after the run code.
+                tp_start_bits = run_end;
+                enc->mb.skip_run = 0;
+            }
+            else
+            {
+                UE(enc->mb.skip_run);
+                enc->mb.skip_run = 0;
+            }
         }
 
         (void)enc_type;
@@ -9487,6 +9613,16 @@ l_skip:
         {
             *(uint32_t*)(nnz_top+4) = *(uint32_t*)(nnz_left+4) = 0; // set chroma NNZ to 0
         }
+    }
+
+    // Settle this macroblock's VCL syntax bits (skip-run code excluded: it was
+    // charged above to the last skipped MB; for a skipped MB it is charged
+    // later by whoever flushes the run). Skip records carry QP/bits=0 here and
+    // receive the run code at flush time.
+    if (tps && tp_slot >= 0)
+    {
+        unsigned int tp_end_bits = h264e_bs_get_pos_bits(enc->bs) + enc->out_pos*8;
+        tps->mb[tp_slot].bits_mb += (int)(tp_end_bits - tp_start_bits);
     }
 
     // Save top & left lines
@@ -10640,6 +10776,12 @@ static void rc_set_qp(h264e_enc_t *enc, int qp)
     qp = MIN(qp, enc->run_param.qp_max);
     qp = MAX(qp, enc->run_param.qp_min);
     qp = MIN(qp, 51);   // avoid VC2010 static analyzer warning
+    if (enc->fixed_qp_flag)
+    {
+        // Two-pass constant-QP mode: no smoothing, no clamping to the caller's
+        // window beyond what the run-time qp_min/qp_max already imposes.
+        qp = enc->fixed_qp;
+    }
 
     if (enc->rc.qp != qp)
     {
@@ -10859,6 +11001,19 @@ static int rc_frame_start(h264e_enc_t *enc, int is_intra, int is_refers_to_long_
     }
 
     enc->rc.qp = 0; // force
+    if (enc->fixed_qp_flag)
+    {
+        // Constant-QP (two-pass pass 2): the estimator above is irrelevant and
+        // must not feed the per-MB/QP smoothing state. rc_set_qp() clamps to the
+        // run-time window and (re)builds the quantizer tables.
+        qp = enc->fixed_qp;
+        rc_set_qp(enc, qp);
+        qp = enc->rc.qp;
+        enc->rc.prev_qp = qp;
+        enc->rc.qp_smooth = qp << 8;
+        enc->rc.dqp_smooth = 0;
+        return (enc->rc.vbv_bits > enc->param.vbv_size_bytes*8);
+    }
     rc_set_qp(enc, qp);
     qp = enc->rc.qp;
 
@@ -11229,7 +11384,7 @@ static void encode_slice(h264e_enc_t *enc, int frame_type, int long_term_idx_use
             enc->dec.yuv[2] += 8;
 
             enc->mb.num++;  // before rc_mb_end
-            if (enc->param.fine_rate_control_flag)
+            if (enc->param.fine_rate_control_flag && !enc->fixed_qp_flag)
             {
                 rc_mb_end(enc);
             }
@@ -11249,7 +11404,24 @@ static void encode_slice(h264e_enc_t *enc, int frame_type, int long_term_idx_use
 
     if (enc->mb.skip_run)
     {
-        UE(enc->mb.skip_run);
+        H264E_twopass_stats_t *tps = (H264E_twopass_stats_t *)enc->twopass_stats;
+        if (tps)
+        {
+            // Slice-terminating skip run: charged to the last skipped MB of the
+            // run (the last recorded MB here), with that macroblock's QP.
+            unsigned int before = h264e_bs_get_pos_bits(enc->bs) + enc->out_pos*8;
+            int last = enc->tps_pending - 1;    // frame-global index of last MB
+            UE(enc->mb.skip_run);
+            if (last >= 0 && last < tps->count)
+            {
+                tps->mb[last].bits_mb +=
+                    (int)(h264e_bs_get_pos_bits(enc->bs) + enc->out_pos*8 - before);
+            }
+        }
+        else
+        {
+            UE(enc->mb.skip_run);
+        }
     }
 
     nal_end(enc);
@@ -11499,6 +11671,7 @@ int H264E_encode(H264E_persist_t *enc, H264E_scratch_t *scratch, const H264E_run
 #endif
 
     enc->out_pos = 0;   // reset output bitbuffer position
+    enc->tps_pending = 0;   // reset frame-global MB cursor for two-pass stats
 
     if (opt)
     {
@@ -11660,6 +11833,53 @@ int H264E_encode(H264E_persist_t *enc, H264E_scratch_t *scratch, const H264E_run
     *sizeof_coded_data = enc->out_pos;
     *coded_data = enc->out;
     return H264E_STATUS_SUCCESS;
+}
+
+/**
+*   Two-pass measurement / constant-QP extension. See the declarations in the
+*   public header section. The state lives inside the encoder object; enabling
+*   measurement never changes the produced bitstream.
+*/
+void H264E_twopass_stats_enable(H264E_persist_t *enc, H264E_twopass_stats_t *stats)
+{
+    enc->twopass_stats = stats;
+    enc->tps_pending = 0;
+    if (stats)
+    {
+        stats->count = 0;
+    }
+}
+
+void H264E_twopass_stats_reset(H264E_persist_t *enc)
+{
+    H264E_twopass_stats_t *stats = (H264E_twopass_stats_t *)enc->twopass_stats;
+    enc->tps_pending = 0;
+    if (stats)
+    {
+        stats->count = 0;
+    }
+}
+
+void H264E_twopass_set_fixed_qp(H264E_persist_t *enc, int qp)
+{
+    if (qp < 0)
+    {
+        enc->fixed_qp_flag = 0;
+        enc->fixed_qp = 0;
+        return;
+    }
+    enc->fixed_qp = MIN(MAX(qp, MIN_QP), 51);
+    enc->fixed_qp_flag = 1;
+}
+
+int H264E_twopass_frame_is_idr(const H264E_persist_t *enc, int frame_type_requested)
+{
+    if (frame_type_requested == H264E_FRAME_TYPE_KEY ||
+        frame_type_requested == H264E_FRAME_TYPE_I)
+        return 1;
+    if (frame_type_requested == H264E_FRAME_TYPE_DEFAULT)
+        return enc && enc->frame.num == 0;
+    return 0;
 }
 
 /**
