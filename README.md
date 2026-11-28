@@ -148,6 +148,68 @@ Alternatively, you can build and install Bento4 using [vcpkg](https://github.com
 
 The Bento4 port in vcpkg is kept up to date by Microsoft team members and community contributors. If the version is out of date, please [create an issue or pull request](https://github.com/Microsoft/vcpkg) on the vcpkg repository.
 
+Fragmented MP4 preview positioning
+----------------------------------
+
+For an unencrypted fragmented MP4 that carries a movie fragment random
+access index (`mfra`/`tfra`), `AP4_LinearReader::SeekTo` positions every
+enabled track on the exact sample named by that track's own `tfra` entry
+(the last entry whose time is not later than the requested time). Each
+track is resolved independently from its own index, time base and anchor
+fragment, so tracks may start at different fragments. After `SeekTo`
+returns, the next read delivers the selected sample itself, not merely
+the first sample of its `moof`. Reading then continues in storage order,
+and skipped prefix samples still keep each fragment's decode timeline
+intact. The call only consults the index, box headers and the needed
+`moof`; it never reads media payload up front.
+
+```cpp
+#include "Ap4.h"
+#include "Ap4LinearReader.h"
+
+// 'stream' is an AP4_ByteStream over the fragmented MP4 (moof/mdat
+// fragments followed by an mfra), and 'movie' its parsed AP4_Movie.
+AP4_LinearReader reader(*movie, &stream);
+
+// enable only the tracks this preview needs; disabled tracks are not
+// required to carry a tfra
+reader.EnableTrack(video_track_id);
+reader.EnableTrack(audio_track_id);
+
+AP4_UI32 actual_time_ms = 0;
+AP4_Result result = reader.SeekTo(request_time_ms, &actual_time_ms);
+if (AP4_FAILED(result)) {
+    // no usable index (e.g. missing mfra/tfra for an enabled track),
+    // no entry at or before the requested time, or an invalid tfra
+    // coordinate: the reader state is left unchanged
+    return result;
+}
+
+// actual_time_ms is the earliest selected entry time across the tracks,
+// rounded down to whole milliseconds
+for (;;) {
+    AP4_Sample     sample;
+    AP4_DataBuffer sample_data;
+    AP4_UI32       track_id = 0;
+
+    result = reader.ReadNextSample(sample, sample_data, track_id);
+    if (AP4_FAILED(result)) break; // AP4_ERROR_EOS at the end
+
+    // this is the tfra-selected sample first, then every following
+    // sample in storage order; DTS/CTS/duration/description and the
+    // payload (sample_data) are those of the actual fragment samples
+    AP4_UI64 dts = sample.GetDts();
+    const AP4_Byte* payload = sample_data.GetData();
+    (void)dts; (void)payload;
+}
+```
+
+The per-track `ReadNextSample(track_id, ...)`, the any-track
+`ReadNextSample(sample, data, track_id)` and `GetNextSample(...)` all
+consume the same positioning state, so they can be mixed freely. Seeking
+again after some samples have been read discards everything already
+queued and restarts at the newly selected samples.
+
 Release Notes
 -------------
 

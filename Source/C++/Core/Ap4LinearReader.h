@@ -43,6 +43,8 @@
 +---------------------------------------------------------------------*/
 class AP4_Track;
 class AP4_MovieFragment;
+class AP4_ContainerAtom;
+class AP4_TfraAtom;
 
 /*----------------------------------------------------------------------
 |   constants
@@ -111,11 +113,12 @@ protected:
         Tracker(AP4_Track* track) :
             m_Eos(false),
             m_Track(track),
-            m_SampleTable(NULL), 
+            m_SampleTable(NULL),
             m_SampleTableIsOwned(false),
             m_NextSample(NULL),
             m_NextSampleIndex(0),
             m_NextDts(0),
+            m_SkipSampleCount(0),
             m_Reader(NULL) {
                 m_SeekPoint.m_Pending      = false;
                 m_SeekPoint.m_Time         = 0;
@@ -124,7 +127,7 @@ protected:
                 m_SeekPoint.m_TrunNumber   = 0;
                 m_SeekPoint.m_SampleNumber = 0;
             }
-        Tracker(const Tracker& other) : 
+        Tracker(const Tracker& other) :
             m_Eos(other.m_Eos),
             m_Track(other.m_Track),
             m_SampleTable(other.m_SampleTable),
@@ -132,6 +135,7 @@ protected:
             m_NextSample(NULL),
             m_NextSampleIndex(other.m_NextSampleIndex),
             m_NextDts(other.m_NextDts),
+            m_SkipSampleCount(other.m_SkipSampleCount),
             m_Reader(other.m_Reader) {
                 m_SeekPoint = other.m_SeekPoint;
             } // don't copy samples
@@ -143,6 +147,7 @@ protected:
         AP4_Sample*            m_NextSample;
         AP4_Ordinal            m_NextSampleIndex;
         AP4_UI64               m_NextDts;
+        AP4_Ordinal            m_SkipSampleCount;
         AP4_List<SampleBuffer> m_Samples;
         SampleReader*          m_Reader;
         struct {
@@ -154,23 +159,37 @@ protected:
             unsigned int m_SampleNumber;
         } m_SeekPoint;
     };
-    
+
     // methods that can be overridden
     virtual AP4_Result ProcessTrack(AP4_Track* track);
-    virtual AP4_Result ProcessMoof(AP4_ContainerAtom* moof, 
-                                   AP4_Position       moof_offset, 
+    virtual AP4_Result ProcessMoof(AP4_ContainerAtom* moof,
+                                   AP4_Position       moof_offset,
                                    AP4_Position       mdat_payload_offset);
-    
+
     // methods
     Tracker*   FindTracker(AP4_UI32 track_id);
     AP4_Result Advance(bool read_data = true);
     AP4_Result AdvanceFragment();
     bool       PopSample(Tracker* tracker, AP4_Sample& sample, AP4_DataBuffer* sample_data);
-    AP4_Result ReadNextSample(AP4_Sample&     sample, 
+    AP4_Result ReadNextSample(AP4_Sample&     sample,
                               AP4_DataBuffer* sample_data,
                               AP4_UI32&       track_id);
     void       FlushQueue(Tracker* tracker);
     void       FlushQueues();
+    AP4_Result LoadMfra();
+    AP4_TfraAtom* FindTfra(AP4_UI32 track_id);
+    AP4_Result ResolveSeekPoint(Tracker*              tracker,
+                                AP4_TfraAtom*         tfra,
+                                AP4_UI32              time_ms,
+                                AP4_UI32*             actual_time_ms);
+    AP4_Result CountTrafTrunSamples(AP4_ContainerAtom* moof,
+                                    AP4_UI32            track_id,
+                                    unsigned int        traf_number,
+                                    unsigned int        trun_number,
+                                    unsigned int        sample_number,
+                                    AP4_Ordinal&        samples_before);
+    void       ResetTrackerForSeek(Tracker* tracker);
+    void       ClearSeekPoints();
     
     // members
     AP4_Movie&          m_Movie;
@@ -183,6 +202,7 @@ protected:
     AP4_Size            m_BufferFullness;
     AP4_Size            m_BufferFullnessPeak;
     AP4_ContainerAtom*  m_Mfra;
+    bool                m_SeekActive;
 };
 
 /*----------------------------------------------------------------------
