@@ -50,6 +50,10 @@ type Session struct {
 	remoteIndex,
 	conflictIndex uint32
 
+	// paced holds the manually advanced send queues, indexed by output stream index.
+	// It is only used through ConfigurePacing/QueuePaced/PumpPaced/CancelPaced.
+	paced map[uint32]*pacedStream
+
 	weSent            bool // is true if an output stream sent some RTP data
 	rtcpServiceActive bool // true if an input stream received RTP packets after last RR
 	rtcpCtrlChan      rtcpCtrlChan
@@ -263,6 +267,11 @@ func (rs *Session) StartSession() (err error) {
 // closes the receiver transports,
 //
 func (rs *Session) CloseSession() {
+	// Release queued media copies even when the RTCP service was never started.
+	for idx := range rs.paced {
+		rs.removePaced(idx)
+	}
+
 	if !rs.rtcpServiceActive {
 		return
 	}
@@ -391,6 +400,8 @@ func (rs *Session) SsrcStreamClose() {
 //   streamindex - the index of the output stream as returned by NewSsrcStreamOut
 //
 func (rs *Session) SsrcStreamCloseForIndex(streamIndex uint32) {
+	// Closing a stream drops its paced queue without turning unsent packets into sent ones.
+	rs.removePaced(streamIndex)
 	if rs.rtcpServiceActive {
 		str := rs.streamsOut[streamIndex]
 		rc := rs.buildRtcpByePkt(str, "Go RTP says good-bye")

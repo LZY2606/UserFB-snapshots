@@ -2,12 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-baseline}
-cache_root=$(mktemp -d)
+: "${TMPDIR:=/tmp}"
+cache_root=$(mktemp -d "$TMPDIR/rtp.XXXXXX")
 export GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOMODCACHE="$cache_root/mod" GOCACHE="$cache_root/build"
 go build .
 if [[ $mode == target ]]; then
   test -s pacing_test.go
-  output_log=$(mktemp)
+  output_log=$(mktemp "$TMPDIR/rtp-test.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test -count=1 -v . -run '^(TestPacedTimeline|TestPacedDelivery|TestPacedReports)$' >"$output_log" 2>&1
