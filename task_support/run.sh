@@ -7,7 +7,7 @@ mkdir -p .task-build
 make -s -j4 -f task_support/production.mk
 if [[ $mode == target ]]; then
   bash task_support/link.sh .task-build/target task_support/driver.c task_tests/deadline_tcp.cpp
-  output_log=$(mktemp)
+  output_log="${TMPDIR:-/tmp}/task_tests_output.$$.log"; : >"$output_log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

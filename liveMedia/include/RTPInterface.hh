@@ -35,6 +35,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #ifndef _STREAM_ROLE_HH
 #include "StreamRole.hh"
 #endif
+#include <stdint.h>
 
 // Typedef for an optional auxilliary handler function, to be called
 // when each new packet is read:
@@ -45,6 +46,11 @@ typedef void ServerRequestAlternativeByteHandler(void* instance, u_int8_t reques
 // A hack that allows a handler for RTP/RTCP packets received over TCP to process RTSP commands that may also appear within
 // the same TCP connection.  A RTSP server implementation would supply a function like this - as a parameter to
 // "ServerMediaSubsession::startStream()".
+
+class RTPInterfaceSendQueue; // defined in RTPInterface.cpp (implementation detail)
+
+// One registered member of a shared queue: the interface plus the channel its frames carry.
+struct RTPInterfaceSendQueueMember;
 
 class RTPInterface {
 public:
@@ -77,6 +83,60 @@ public:
 
   void stopNetworkReading();
 
+  // ---- Opt-in, deadline-aware send queue for interleaved RTP/RTCP over TCP ----
+  //
+  // This is for connections that an APPLICATION manages and that carry ONLY RTP/RTCP
+  // ('$'-interleaved frames on one plaintext TCP socket). It is deliberately NOT offered for
+  // TLS, SRTP, or RTSP control responses: a queue that reorders/suppresses frames is only
+  // correct when every byte on the socket is an independent RTP/RTCP frame.
+  //
+  // When enabled, every RTPInterface on the same socket shares ONE FIFO queue, in submission
+  // order, and each entry is a complete '$' + channel + uint16 size + payload frame. A
+  // successful sendPacket() in this mode means the payload was COPIED and the queue took
+  // ownership of it; the caller may reuse or overwrite the source buffer immediately.
+  // UDP, and any interface that has not opted in, keep their existing behaviour.
+  //
+  // Returns False (and leaves the interface's state unchanged) when the mode cannot be
+  // enabled: no stream socket yet, a TLS stream, a channel that already registers an
+  // alternative-byte handler, or a non-positive byte cap.
+  Boolean enableSendQueue(unsigned connectionByteLimit);
+  Boolean sendQueueEnabled() const { return fSendQueueEnabled; }
+
+  // Per-interface playback clock, for entries that carry a media deadline. All three are
+  // set BEFORE the first queued packet; "rate" (Hz) must be positive. The deadline of a packet
+  // whose RTP timestamp is "ts" is computed, in MICROSECONDS on the monotonic clock, as
+  //
+  //   localBaseUs + playoutBufferUs + floor(signed32(ts - rtpBaseTimestamp) * 1000000 / rate)
+  //
+  // Inputs are assumed to lie within the same continuous timestamp span (the signed 32-bit
+  // difference is less than half a wrap), so the wrap itself is handled correctly. Fragments
+  // of one timestamp share a deadline. Interfaces with no media clock configured (e.g. the
+  // ones used to send RTCP) get no deadline, but STILL share the same FIFO.
+  // Returns False (state unchanged) if the rate is not positive, or if the media clock is set
+  // after packets have been queued.
+  Boolean setSendQueueMediaClock(unsigned clockRate, u_int32_t rtpBaseTimestamp,
+				 int64_t localBaseUs, int64_t playoutBufferUs);
+
+  // Deterministic hooks for in-memory replay (and for the unit tests). They do not replace
+  // the defaults: unless overridden, the clock is the real monotonic microsecond clock, the
+  // low-level writer is a non-blocking send() on the socket, and the queue is advanced from
+  // the existing TaskScheduler (no polling or sleeping).
+  typedef int64_t (*SendQueueClockFn)(void* clientData); // monotonic MICROSECONDS
+  typedef int (*SendQueueWriterFn)(void* clientData, int socketNum,
+				   unsigned char const* data, unsigned bytes); // -1 + errno on failure
+  static void setSendQueueClock(UsageEnvironment& env, SendQueueClockFn clockFn, void* clientData);
+  static void setSendQueueWriter(UsageEnvironment& env, SendQueueWriterFn writerFn, void* clientData);
+  // Push the shared queue for 'socketNum' forward once, as the scheduler would: write what
+  // the socket accepts, then arm the write handler / nearest-deadline task as needed.
+  // Returns the bytes written during this call.
+  static unsigned sendQueueStep(UsageEnvironment& env, int socketNum);
+  // Is there still queued data / a pending wait on 'socketNum'? (Used by replay harnesses to
+  // know when the queue has fully drained.)
+  static Boolean sendQueuePending(UsageEnvironment& env, int socketNum);
+  // Bytes queued on 'socketNum' that the writer has NOT yet accepted (the figure the byte cap
+  // counts against). Zero when no queue exists.
+  static unsigned sendQueueOwedBytes(UsageEnvironment& env, int socketNum);
+
   UsageEnvironment& envir() const { return fOwner->envir(); }
 
   void setAuxilliaryReadHandler(AuxHandlerFunc* handlerFunc,
@@ -105,6 +165,33 @@ public:
     // also clear fStoredReadFd so stopNetworkReading() won't turn off the shared fd's
     // handler (which belongs to the other reader) via our stored-fd fallback.
 
+  // ---- Send-queue implementation hooks (see the public API above) ----
+  // The queue itself is per (socket), shared by every RTPInterface on it; these members are
+  // the per-interface half: whether this interface opted in, its playback clock, and a pointer
+  // to the shared queue it joined. The queue is also reachable from the environment-wide
+  // socket -> queue table, so the static "sendQueueStep()" entry point can find it by fd alone.
+  Boolean fSendQueueEnabled;
+  Boolean fSendQueueHasMediaClock;
+  unsigned fSendQueueClockRate;
+  u_int32_t fSendQueueRtpBaseTimestamp;
+  int64_t fSendQueueLocalBaseUs;
+  int64_t fSendQueuePlayoutBufferUs;
+  int fSendQueueSocketNum;         // the one stream socket queue-mode entries go to (-1: none)
+  RTPInterfaceSendQueueMember* fSendQueueMember; // membership record in the shared queue
+  unsigned char fSendQueueChannelId; // the interleaved channel for this interface's frames
+  Boolean fSendQueueQueuedAnything; // guards "set the media clock before the first packet"
+  Boolean fSendQueueConflictLogged; // once-per-interface warning when an alt handler is added late
+  RTPInterfaceSendQueue* fSendQueue; // non-NULL iff this interface joined the shared queue
+
+  // Remove this interface's not-started frames from the shared queue (used by
+  // removeStreamSocket()), then detach: when the last interface leaves, the queue cancels all
+  // of its scheduler tasks/handlers and destroys itself, freeing every byte it owned.
+  void sendQueueDetach();
+  // Is 'sockNum' one of this interface's stream sockets, and is its TLS state active?
+  Boolean sendQueueSocketIsTLS(int sockNum) const;
+  // Queue one packet on the shared queue (assumes send mode already validated).
+  Boolean sendQueueEnqueue(unsigned char* packet, unsigned packetSize);
+
 private:
   // Helper functions for sending a RTP or RTCP packet over a TCP connection:
   Boolean sendRTPorRTCPPacketOverTCP(unsigned char* packet, unsigned packetSize,
@@ -116,6 +203,7 @@ private:
 
 private:
   friend class SocketDescriptor;
+  friend class RTPInterfaceSendQueue; // the shared per-socket FIFO (RTPInterface.cpp)
   Medium* fOwner;
   Groupsock* fGS;
   // UPSTREAM (we receive from the camera) vs DOWNSTREAM (we send to a local

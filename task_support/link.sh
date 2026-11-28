@@ -2,7 +2,7 @@
 set -euo pipefail
 output=$1
 shift
-inc=(-I. -IliveMedia/include -Igroupsock/include -IBasicUsageEnvironment/include -IUsageEnvironment/include)
+inc=(-I. -Itask_support -IliveMedia/include -Igroupsock/include -IBasicUsageEnvironment/include -IUsageEnvironment/include)
 if [[ $(uname -s) == Darwin ]]; then
   libs=(-Wl,-all_load .task-build/production.a)
 else

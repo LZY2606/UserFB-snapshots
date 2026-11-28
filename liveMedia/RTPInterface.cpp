@@ -21,6 +21,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 // Implementation
 
 #include "RTPInterface.hh"
+#include "RTPPlayoutDeadline.hh" // pure deadline / framing / admission arithmetic (header-only, unit-tested)
 #include "MonotonicTime.hh" // monotonicSeconds() -- ALL elapsed-time gates, never time(NULL)
 #include "RateLimitedLog.hh"
 #include "RTPTcpTeardown.hh" // probeTcpClose() + classifyTcpTeardown() + isTcpTeardownErrno() (header-only, unit-tested)
@@ -237,6 +238,22 @@ public:
     fServerRequestAlternativeByteHandlerClientData = clientData;
   }
 
+  // Write-readiness routing for the opt-in send queue. The scheduler stores ONE handler per fd,
+  // and this descriptor already uses it to read interleaved RTP. So when a send queue wants to
+  // know when the fd drains, it hands us a callback instead of installing its own handler; we
+  // extend the condition set to include SOCKET_WRITABLE and dispatch through tcpReadHandler (which
+  // calls the callback on the WRITABLE bit). Clearing the callback drops SOCKET_WRITABLE again.
+  void setSendQueueWriteReadyCallback(void (*cb)(void*), void* clientData, Boolean enable) {
+    fSendQueueWriteReadyCb = enable ? cb : NULL;
+    fSendQueueWriteReadyData = enable ? clientData : NULL;
+    reinstallBackgroundHandling();
+  }
+  void dispatchSendQueueWritable() {
+    if (fSendQueueWriteReadyCb != NULL) (*fSendQueueWriteReadyCb)(fSendQueueWriteReadyData);
+  }
+  Boolean sendQueueWritableWanted() const { return fSendQueueWriteReadyCb != NULL; }
+  Boolean hasServerRequestAlternativeByteHandler() const { return fServerRequestAlternativeByteHandler != NULL; }
+
   // Disconnect an evicted downstream consumer for real.
   //
   // Removing our tcpStreamRecords only stops us SENDING to it. The consumer's RTSP session stays
@@ -262,6 +279,7 @@ public:
 private:
   static void tcpReadHandler(SocketDescriptor*, int mask);
   Boolean tcpReadHandler1(int mask);
+  void reinstallBackgroundHandling();
   // Flag this TCP connection as broken and stop handling it: the caller should `return` this so the
   // read loop unwinds and the descriptor is torn down (its background read handler removed) instead
   // of spinning on a dead/desynced socket. Callers log their own specific reason first.
@@ -283,6 +301,10 @@ private:
   HashTable* fSubChannelHashTable;
   ServerRequestAlternativeByteHandler* fServerRequestAlternativeByteHandler;
   void* fServerRequestAlternativeByteHandlerClientData;
+  // Optional send-queue write-readiness callback; when set, this descriptor also asks select()
+  // for SOCKET_WRITABLE and routes that bit to the callback (see setSendQueueWriteReadyCallback).
+  void (*fSendQueueWriteReadyCb)(void*);
+  void* fSendQueueWriteReadyData;
   u_int8_t fStreamChannelId, fSizeByte1;
   Boolean fReadErrorOccurred, fDeleteMyselfNext, fAreInReadHandlerLoop;
   ReadState fTCPReadingState; // RTPInterleavedFraming::ReadState -- the tested model's own type
@@ -413,6 +435,505 @@ static void removeSocketDescription(UsageEnvironment& env, int sockNum) {
 }
 
 
+////////// Send queue for interleaved RTP/RTCP over TCP - Definition //////////
+//
+// One queue per TCP socket, shared by every RTPInterface registered on that socket. Entries are
+// submitted in order and each is a COMPLETE '$'+channel+uint16-length+payload frame. Everything a
+// player needs to enjoy low latency under back-pressure lives here:
+//
+//   * a connection-wide byte cap, counted against bytes NOT yet handed to the kernel;
+//   * a media deadline per entry (or none, for RTCP), so a frame whose playout time has passed is
+//     discarded before it wastes any socket capacity;
+//   * a strict "expire only before any byte is written" rule, so an in-progress frame is always
+//     finished and never leaves a truncated payload followed by the next frame's bytes;
+//   * a background WRITE handler (EAGAIN waits for writability) and a single nearest-deadline
+//     delayed task, both on the existing TaskScheduler. No polling, no sleep, and never a blocking
+//     send on this path.
+
+using namespace RTPPlayoutDeadline;
+
+// Environment-wide socket -> queue table. The table pointer lives in 'groupsockPriv' (the per-
+// environment slot liveMedia does not otherwise use), so it can never be confused with the
+// socketTable / mediaTable bookkeeping in 'liveMediaPriv'. It maps the socket number to a raw
+// queue pointer; the queue removes its own entry in its destructor, so a reused fd can never find
+// a stale queue.
+static HashTable* sendQueueTable(UsageEnvironment& env, Boolean createIfNotPresent) {
+  if (createIfNotPresent && env.groupsockPriv == NULL) {
+    env.groupsockPriv = HashTable::create(ONE_WORD_HASH_KEYS);
+  }
+  return (HashTable*)env.groupsockPriv;
+}
+
+static RTPInterfaceSendQueue* lookupSendQueue(UsageEnvironment& env, int sockNum, Boolean createIfNotPresent);
+// Route write-readiness for 'sockNum' through the SocketDescriptor that already owns the fd's
+// background handling (defined after SocketDescriptor). Declared here so the queue can use it
+// without depending on that class's definition order.
+static void sendQueueSetWriteReady(UsageEnvironment& env, int sockNum,
+                                   void (*cb)(void*), void* clientData, Boolean enable);
+
+// The shared queue's client-data faces for the two scheduler tasks and the write handler; they
+// are static thunks so the queue type stays local to this file.
+class RTPInterfaceSendQueue {
+public:
+  RTPInterfaceSendQueue(UsageEnvironment& env, int sockNum, unsigned connectionByteLimit);
+  virtual ~RTPInterfaceSendQueue();
+
+  // Queue lifecycle: an interface joins (once) and leaves (once). The queue is refcounted by
+  // membership so its last interface destroys it.
+  void addMember(RTPInterfaceSendQueueMember* m);
+  void removeMember(RTPInterfaceSendQueueMember* m); // may delete 'this' via the caller
+
+  // Abandon every not-started entry belonging to 'iface'. In-progress entries stay (their owner
+  // may already be gone, so they are marked orphaned and simply finished, never expired).
+  void abandonUnstartedFor(RTPInterface* iface);
+
+  // Enqueue one complete frame. Returns False if the frame is oversized, expired at 'nowUs', or
+  // would exceed the byte cap. On True the payload has been COPIED and is owned by the queue.
+  Boolean enqueue(RTPInterface* iface, unsigned char* payload, unsigned payloadSize,
+                  RTPInterfaceSendQueueMember* member, int64_t nowUs);
+
+  unsigned step();      // one push: write what fits; returns bytes written this call
+  void onDeadline() {
+    fDeadlineTaskArmed = False;
+    fDeadlineTask = NULL;
+    step();
+  }
+
+  // The SocketDescriptor that owns this fd's background handling routes writability here (it must
+  // NOT install its own write handler, or it would displace the socket's read handler).
+  // Register/clear the callback the descriptor calls when the fd is writable.
+  void setWriteReadyCallback(void (*cb)(void*), void* clientData) {
+    fWriteReadyCb = cb; fWriteReadyData = clientData;
+  }
+  void onWritable() { if (!fDead) { fWriteArmed = False; step(); } }
+
+  Boolean hasWork() const { return fHead != NULL; }
+  unsigned owedBytes() const { return fOwedBytes; }
+
+private:
+  struct Entry {
+    Entry* next;
+    RTPInterface* owner;        // may become NULL if the interface detached mid-frame
+    unsigned char channelId;
+    unsigned char* frame;       // header (4 bytes) followed by payload, one allocation
+    unsigned frameSize;         // header + payload
+    unsigned offset;            // bytes already written to the socket
+    bool hasDeadline;
+    int64_t deadline;
+    bool inProgress;            // offset > 0 at any point == never expirable again
+    int64_t submitOrder;
+  };
+
+  void destroySelf();
+  void armWriteHandler();
+  void disarmWriteHandler();
+  void scheduleNearestDeadline();
+  void cancelDeadlineTask();
+  void finishEntryAtHead();   // pop the head after it is fully written
+  void freeEntry(Entry* e);
+  void writeAsMuchAsPossible(unsigned& bytesWritten);
+  void terminateForError();
+  void expireNotStartedEntries(int64_t nowUs);
+  int64_t nearestDeadlineUs() const; // INT64_MAX if none pending
+
+  static void deadlineTaskThunk(void* clientData);
+  static void destroyThunk(void* clientData);
+  static void writeReadyThunk(void* clientData);
+
+  UsageEnvironment& fEnv;
+  int fSockNum;
+  unsigned fLimit;
+  unsigned fOwedBytes;        // bytes in the queue not yet accepted by the writer
+  int64_t fNextOrder;
+  Entry* fHead;
+  Entry* fTail;
+  RTPInterfaceSendQueueMember* fMembers;
+  void (*fWriteReadyCb)(void*);
+  void* fWriteReadyData;
+  Boolean fWriteArmed;        // is the fd currently registered SOCKET_WRITABLE?
+  Boolean fDeadlineTaskArmed;
+  TaskToken fDeadlineTask;
+  Boolean fWriting;           // reentrancy guard around writeAsMuchAsPossible()
+  Boolean fDead;              // hands-off flag once destroyed/terminated
+  Boolean fDestroyPending;    // a deferred destructor has been scheduled
+};
+
+// One member record per RTPInterface that joined the queue. Linked into the queue's own list so
+// membership survives independently of the interfaces' 'tcpStreamRecord' fan-out list.
+struct RTPInterfaceSendQueueMember {
+  RTPInterfaceSendQueueMember* next;
+  RTPInterface* iface;
+  int sockNum;
+  unsigned char channelId;
+};
+
+// Static default clock: the real monotonic clock, in MICROSECONDS (the units the model expects).
+static int64_t defaultSendQueueClock(void* /*clientData*/) {
+  struct timespec ts;
+#if defined(CLOCK_MONOTONIC)
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#endif
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+// Static default writer: a NON-BLOCKING send() (MSG_NOSIGNAL so a peer reset cannot raise SIGPIPE).
+static int defaultSendQueueWriter(void* /*clientData*/, int socketNum,
+                                  unsigned char const* data, unsigned bytes) {
+  return (int)send(socketNum, (char const*)data, bytes, MSG_NOSIGNAL);
+}
+
+// Per-environment overrides for the clock and the low-level writer. The event loop is
+// single-threaded (as everywhere else in this file), so a plain map needs no lock; the entries
+// live for the life of the environment, which is the same lifetime the queues themselves have.
+struct SendQueueOverrides {
+  RTPInterface::SendQueueClockFn clockFn;
+  void* clockData;
+  RTPInterface::SendQueueWriterFn writerFn;
+  void* writerData;
+};
+static std::map<UsageEnvironment*, SendQueueOverrides>& sendQueueOverrides() {
+  static std::map<UsageEnvironment*, SendQueueOverrides> s;
+  return s;
+}
+
+static int64_t sendQueueNow(UsageEnvironment& env) {
+  std::map<UsageEnvironment*, SendQueueOverrides>& o = sendQueueOverrides();
+  auto it = o.find(&env);
+  if (it != o.end() && it->second.clockFn != NULL) return it->second.clockFn(it->second.clockData);
+  return defaultSendQueueClock(NULL);
+}
+
+static int sendQueueWrite(UsageEnvironment& env, int sockNum, unsigned char const* data, unsigned bytes) {
+  std::map<UsageEnvironment*, SendQueueOverrides>& o = sendQueueOverrides();
+  auto it = o.find(&env);
+  if (it != o.end() && it->second.writerFn != NULL)
+    return it->second.writerFn(it->second.writerData, sockNum, data, bytes);
+  return defaultSendQueueWriter(NULL, sockNum, data, bytes);
+}
+
+
+////////// RTPInterfaceSendQueue - Implementation //////////
+
+static RTPInterfaceSendQueue* lookupSendQueue(UsageEnvironment& env, int sockNum, Boolean createIfNotPresent) {
+  HashTable* table = sendQueueTable(env, createIfNotPresent);
+  if (table == NULL) return NULL;
+  return (RTPInterfaceSendQueue*)(table->Lookup((char const*)(long)sockNum));
+}
+
+RTPInterfaceSendQueue::RTPInterfaceSendQueue(UsageEnvironment& env, int sockNum, unsigned connectionByteLimit)
+  : fEnv(env), fSockNum(sockNum), fLimit(connectionByteLimit), fOwedBytes(0), fNextOrder(0),
+    fHead(NULL), fTail(NULL), fMembers(NULL),
+    fWriteReadyCb(NULL), fWriteReadyData(NULL),
+    fWriteArmed(False), fDeadlineTaskArmed(False), fDeadlineTask(NULL),
+    fWriting(False), fDead(False), fDestroyPending(False) {
+  sendQueueTable(env, True)->Add((char const*)(long)sockNum, this);
+}
+
+RTPInterfaceSendQueue::~RTPInterfaceSendQueue() {
+  // Mark dead FIRST: a scheduler callback in flight (or one that fires during the teardown of the
+  // objects below) must see this and do nothing rather than touch freed memory.
+  fDead = True;
+
+  // Cancel our deadline task and unhook the descriptor's write-readiness callback. This is the
+  // "last interface left" path: nothing may still refer to this object by fd afterwards.
+  cancelDeadlineTask();
+  disarmWriteHandler();
+
+  // Detach from the environment-wide table, so a later fd reuse cannot rediscover this queue.
+  HashTable* table = sendQueueTable(fEnv, False);
+  if (table != NULL) table->Remove((char const*)(long)fSockNum);
+
+  // Free all remaining entries and their owned copies.
+  Entry* e = fHead; fHead = fTail = NULL;
+  while (e != NULL) { Entry* n = e->next; freeEntry(e); e = n; }
+  fOwedBytes = 0;
+
+  // Free the membership records (the interfaces themselves are NOT owned by the queue).
+  RTPInterfaceSendQueueMember* m = fMembers; fMembers = NULL;
+  while (m != NULL) { RTPInterfaceSendQueueMember* n = m->next; delete m; m = n; }
+}
+
+void RTPInterfaceSendQueue::addMember(RTPInterfaceSendQueueMember* m) {
+  m->next = fMembers; fMembers = m;
+}
+
+void RTPInterfaceSendQueue::removeMember(RTPInterfaceSendQueueMember* m) {
+  RTPInterfaceSendQueueMember** p = &fMembers;
+  while (*p != NULL && *p != m) p = &(*p)->next;
+  if (*p == m) *p = m->next;
+  delete m;
+  // Still in use by other interfaces? Then stay alive and keep draining what they queued.
+  if (fMembers != NULL) return;
+  destroySelf();
+}
+
+void RTPInterfaceSendQueue::destroySelf() {
+  // Last interface gone. Tear the queue down (cancel tasks/handlers, free every byte) but only on
+  // a fresh call stack: a step()/onDeadline() currently running cannot resume into a freed object.
+  // Setting fDead FIRST silences any callback that would otherwise look at this object in the
+  // window before the deferred delete runs.
+  if (fDestroyPending) return;
+  fDestroyPending = True;
+  fDead = True;
+  if (fWriting) {
+    // A writer step is on our stack. Defer the delete with a zero-delay task; the step checks
+    // fDead before touching members again and merely unwinds.
+    fEnv.taskScheduler().scheduleDelayedTask(0, &RTPInterfaceSendQueue::destroyThunk, this);
+    return;
+  }
+  delete this;
+}
+
+void RTPInterfaceSendQueue::destroyThunk(void* clientData) {
+  RTPInterfaceSendQueue* q = (RTPInterfaceSendQueue*)clientData;
+  if (q == NULL || q->fDead == False) return; // sanity; only deferred-destruction reaches here
+  delete q;
+}
+
+void RTPInterfaceSendQueue::abandonUnstartedFor(RTPInterface* iface) {
+  // Drop this interface's not-started frames; an in-progress frame must still finish exactly (its
+  // bytes are already partly on the wire), so it stays and is only orphaned.
+  Entry** p = &fHead;
+  while (*p != NULL) {
+    Entry* e = *p;
+    if (e->owner == iface && !e->inProgress) {
+      *p = e->next;
+      fOwedBytes -= e->frameSize;
+      freeEntry(e);
+    } else {
+      p = &e->next;
+    }
+  }
+  // Recompute tail (the loop above may have removed it).
+  fTail = NULL;
+  for (Entry* e = fHead; e != NULL; e = e->next) fTail = e;
+  // Any entry still owned by this interface is in progress; orphan it so nothing reaches a
+  // departing interface.
+  for (Entry* e = fHead; e != NULL; e = e->next) if (e->owner == iface) e->owner = NULL;
+  scheduleNearestDeadline();
+  armWriteHandler();
+}
+
+Boolean RTPInterfaceSendQueue::enqueue(RTPInterface* iface, unsigned char* payload, unsigned payloadSize,
+                                       RTPInterfaceSendQueueMember* member, int64_t nowUs) {
+  if (fDead) return False;
+  Admission a = admitFrame(fOwedBytes, fLimit, payloadSize);
+  if (!a.accept) return False; // oversized, or would exceed the byte cap
+
+  // A packet gets a deadline only when it is RTP on a media interface (the channel equality test
+  // is the RTCP/media discriminator, set up at enable time). RTCP is never expired.
+  QueueDeadline d = (iface->fSendQueueHasMediaClock && iface->fSendQueueChannelId == member->channelId)
+    ? queueDeadlineFor(true, true, rtpTimestampOf(payload, payloadSize),
+                       iface->fSendQueueRtpBaseTimestamp, iface->fSendQueueClockRate,
+                       iface->fSendQueueLocalBaseUs, iface->fSendQueuePlayoutBufferUs)
+    : queueDeadlineFor(false, false, 0, 0, 0, 0, 0);
+  if (d.hasDeadline && isExpired(nowUs, d.deadline)) return False; // already too late to be useful
+
+  Entry* e = new Entry;
+  e->next = NULL;
+  e->owner = iface;
+  e->channelId = member->channelId;
+  e->frame = new unsigned char[a.frameBytes];
+  e->frameSize = a.frameBytes;
+  e->offset = 0;
+  e->hasDeadline = d.hasDeadline;
+  e->deadline = d.deadline;
+  e->inProgress = false;
+  e->submitOrder = fNextOrder++;
+  unsigned char hdr[FRAMING_HEADER_BYTES];
+  framingHeader(member->channelId, payloadSize, hdr);
+  memcpy(e->frame, hdr, FRAMING_HEADER_BYTES);
+  if (payloadSize > 0) memcpy(e->frame + FRAMING_HEADER_BYTES, payload, payloadSize);
+
+  if (fTail == NULL) fHead = fTail = e; else { fTail->next = e; fTail = e; }
+  fOwedBytes += a.frameBytes;
+
+  // Do NOT write inline: the queue exists to absorb back-pressure, and the actual push happens
+  // either from the scheduler (when the socket becomes writable) or from the explicit single-step
+  // entry point "RTPInterface::sendQueueStep()". We only ARM what is needed now:
+  //   * writability, so the low-level writer runs as soon as the peer can take bytes (no polling);
+  //   * the nearest not-started deadline, so a frame that cannot be sent in time is expired and
+  //     its capacity freed without waiting for the socket.
+  armWriteHandler();
+  scheduleNearestDeadline();
+  return True;
+}
+
+void RTPInterfaceSendQueue::deadlineTaskThunk(void* clientData) {
+  RTPInterfaceSendQueue* q = (RTPInterfaceSendQueue*)clientData;
+  if (q->fDead) return;
+  q->onDeadline();
+}
+
+unsigned RTPInterfaceSendQueue::step() {
+  if (fDead || fWriting) return 0; // reentrant push from a writer callback: the outer step continues
+  fWriting = True;
+  unsigned bytesWritten = 0;
+  writeAsMuchAsPossible(bytesWritten);
+  fWriting = False;
+  if (fDead) return bytesWritten; // a fatal write tore the queue down
+
+  if (fHead == NULL) {
+    disarmWriteHandler();
+    cancelDeadlineTask();
+    return bytesWritten;
+  }
+  // A not-started frame (the head, or one behind a blocked head) needs a wake at its deadline so
+  // its capacity is freed promptly even if the socket never drains. Schedule it whenever any
+  // not-started deadline exists.
+  scheduleNearestDeadline();
+  // Request writability for whatever is still queued, so the low-level writer moves bytes the
+  // moment the peer drains — whether the head is blocked mid-frame or merely waiting its turn.
+  armWriteHandler();
+  return bytesWritten;
+}
+
+void RTPInterfaceSendQueue::armWriteHandler() {
+  if (fHead == NULL || fDead) return;
+  if (fWriteArmed) return;
+  // Route writability through the SocketDescriptor that OWNS this fd's background handling (it is
+  // already watching SOCKET_READABLE for the RTP read path). Installing our own handler here would
+  // replace that read handler (the scheduler has one handler per fd), silently killing RTP-over-TCP
+  // reception for the whole connection. The descriptor calls us back only while we ask it to.
+  fWriteReadyCb = &RTPInterfaceSendQueue::writeReadyThunk;
+  fWriteReadyData = this;
+  sendQueueSetWriteReady(fEnv, fSockNum, fWriteReadyCb, fWriteReadyData, True);
+  fWriteArmed = True;
+}
+
+void RTPInterfaceSendQueue::disarmWriteHandler() {
+  if (!fWriteArmed) return;
+  fWriteArmed = False;
+  sendQueueSetWriteReady(fEnv, fSockNum, NULL, NULL, False);
+}
+
+void RTPInterfaceSendQueue::writeReadyThunk(void* clientData) {
+  RTPInterfaceSendQueue* q = (RTPInterfaceSendQueue*)clientData;
+  if (q->fDead) return;
+  q->onWritable();
+}
+
+void RTPInterfaceSendQueue::scheduleNearestDeadline() {
+  int64_t const nearest = nearestDeadlineUs();
+  if (nearest == INT64_MAX) { cancelDeadlineTask(); return; }
+  int64_t nowUs = sendQueueNow(fEnv);
+  int64_t delay = nearest - nowUs;
+  if (delay < 0) delay = 0;
+  if (fDeadlineTaskArmed) {
+    fEnv.taskScheduler().rescheduleDelayedTask(fDeadlineTask, delay,
+                                               &RTPInterfaceSendQueue::deadlineTaskThunk, this);
+  } else {
+    fDeadlineTask = fEnv.taskScheduler().scheduleDelayedTask(delay,
+                                                             &RTPInterfaceSendQueue::deadlineTaskThunk, this);
+    fDeadlineTaskArmed = True;
+  }
+}
+
+void RTPInterfaceSendQueue::cancelDeadlineTask() {
+  if (!fDeadlineTaskArmed) return;
+  fEnv.taskScheduler().unscheduleDelayedTask(fDeadlineTask);
+  fDeadlineTaskArmed = False;
+}
+
+int64_t RTPInterfaceSendQueue::nearestDeadlineUs() const {
+  // Only NOT-STARTED entries can expire, so only their deadlines matter. A not-started frame
+  // BEHIND a blocked started head also holds capacity, and the spec insists that capacity be
+  // freed promptly even while the head is stuck on EAGAIN — so scan the whole queue, not just
+  // the head.
+  int64_t best = INT64_MAX;
+  for (Entry* e = fHead; e != NULL; e = e->next) {
+    if (!e->inProgress && e->hasDeadline && e->deadline < best) best = e->deadline;
+  }
+  return best;
+}
+
+void RTPInterfaceSendQueue::expireNotStartedEntries(int64_t nowUs) {
+  Entry** p = &fHead;
+  while (*p != NULL) {
+    Entry* e = *p;
+    if (e->offset == 0 && e->hasDeadline && isExpired(nowUs, e->deadline)) {
+      // Whole frame never started: drop it and reclaim its capacity. This is the ONLY expiry rule:
+      // a started frame is never removed, no matter how late, so its payload is always finished.
+      *p = e->next;
+      fOwedBytes -= e->frameSize;
+      freeEntry(e);
+    } else {
+      p = &e->next;
+    }
+  }
+  fTail = NULL;
+  for (Entry* e = fHead; e != NULL; e = e->next) fTail = e;
+}
+
+void RTPInterfaceSendQueue::writeAsMuchAsPossible(unsigned& bytesWritten) {
+  bytesWritten = 0;
+  int64_t nowUs = sendQueueNow(fEnv);
+
+  // Expire every not-started frame whose deadline has passed BEFORE writing anything: dropping a
+  // frame we have not touched keeps framing intact (nothing was sent for it), and frees capacity
+  // so new frames can be admitted even while the head is stuck on EAGAIN.
+  expireNotStartedEntries(nowUs);
+
+  while (fHead != NULL && !fDead) {
+    Entry* e = fHead;
+    unsigned remaining = e->frameSize - e->offset;
+    int w = sendQueueWrite(fEnv, fSockNum, e->frame + e->offset, remaining);
+    if (w > 0) {
+      unsigned const wu = (unsigned)w;
+      unsigned const take = wu > remaining ? remaining : wu; // defensive: never over-advance
+      e->offset += take;
+      e->inProgress = true;
+      fOwedBytes -= take;
+      bytesWritten += take;
+      if (e->offset >= e->frameSize) {
+        finishEntryAtHead();
+        continue; // more entries may follow
+      }
+      // SHORT write: resume from the new offset. A partial accept is progress and makes this
+      // frame in-progress (never expirable); keep pushing while the writer accepts.
+      continue;
+    }
+    // w <= 0: classify. A zero-byte "success" is treated as EAGAIN (no progress).
+    int const err = fEnv.getErrno();
+    WriteOutcome const oc = classifyWriteResult(w == 0 ? 0 : -1, w == 0 ? EAGAIN : err);
+    if (oc == WRITE_INTR) continue; // retry immediately, consuming nothing
+    if (oc == WRITE_AGAIN) break;   // wait for the socket to become writable
+    // WRITE_FATAL: terminate THIS connection's queue only. Cancel callbacks, free every byte;
+    // later pushes no-op. Other sockets are untouched.
+    terminateForError();
+    return;
+  }
+}
+
+void RTPInterfaceSendQueue::terminateForError() {
+  // Unhook the fd's write-readiness registration and the deadline task NOW (so a stale fd cannot
+  // later re-enter this object or a reused fd), then release all owned data. The object may live
+  // on while interfaces still hold membership, but it is dead for I/O: fDead suppresses every
+  // future enqueue/step, and no callback remains registered.
+  disarmWriteHandler();
+  cancelDeadlineTask();
+  Entry* e = fHead; fHead = fTail = NULL;
+  while (e != NULL) { Entry* n = e->next; freeEntry(e); e = n; }
+  fOwedBytes = 0;
+  fDead = True;
+}
+
+void RTPInterfaceSendQueue::finishEntryAtHead() {
+  Entry* e = fHead;
+  fHead = e->next;
+  if (fHead == NULL) fTail = NULL;
+  freeEntry(e);
+}
+
+void RTPInterfaceSendQueue::freeEntry(Entry* e) {
+  delete[] e->frame;
+  delete e;
+}
+
+
 ////////// RTPInterface - Implementation //////////
 
 RTPInterface::RTPInterface(Medium* owner, Groupsock* gs)
@@ -429,7 +950,12 @@ RTPInterface::RTPInterface(Medium* owner, Groupsock* gs)
     fStoredReadFd(-1),
     fAuxReadHandlerFunc(NULL), fAuxReadHandlerClientData(NULL),
     fFarEndCloseProven(False),
-    fSendRateAccumBytes(0), fSendBytesPerSec(0.0) {
+    fSendRateAccumBytes(0), fSendBytesPerSec(0.0),
+    fSendQueueEnabled(False), fSendQueueHasMediaClock(False), fSendQueueClockRate(0),
+    fSendQueueRtpBaseTimestamp(0), fSendQueueLocalBaseUs(0), fSendQueuePlayoutBufferUs(0),
+    fSendQueueSocketNum(-1), fSendQueueChannelId(0xFF), fSendQueueMember(NULL),
+    fSendQueueQueuedAnything(False), fSendQueueConflictLogged(False),
+    fSendQueue(0) {
   fSendRateWindowStart.tv_sec = 0; fSendRateWindowStart.tv_usec = 0;
   // Make the socket non-blocking, even though it will be read from only asynchronously, when packets arrive.
   // The reason for this is that, in some OSs, reads on a blocking socket can (allegedly) sometimes block,
@@ -440,6 +966,9 @@ RTPInterface::RTPInterface(Medium* owner, Groupsock* gs)
 }
 
 RTPInterface::~RTPInterface() {
+  // Detach from any shared send queue first: this drops our not-started frames and, if we were the
+  // last interface on the socket, cancels the queue's tasks/handlers and frees every byte.
+  sendQueueDetach();
   stopNetworkReading();
   delete fTCPStreams;
 }
@@ -505,6 +1034,16 @@ static void deregisterSocket(UsageEnvironment& env, int sockNum, unsigned char s
 
 void RTPInterface::removeStreamSocket(int sockNum,
 				      unsigned char streamChannelId) {
+  // Removing the stream socket(s) drops this interface's not-started queue entries FIRST (the
+  // cascade below deregisters the SocketDescriptor and may delete it, and the queue must not try
+  // to reach a descriptor that is already gone). Started frames still finish (abandonUnstartedFor
+  // keeps them and orphans them so they cannot reach this soon-to-be-removed interface).
+  Boolean removingAll = (streamChannelId == 0xFF);
+  Boolean removingQueuedSocket = (fSendQueue != NULL
+    && fSendQueueSocketNum == sockNum
+    && (removingAll || streamChannelId == fSendQueueChannelId));
+  if (removingQueuedSocket) sendQueueDetach();
+
   // Remove - from our list of 'TCP streams' - the record of the (sockNum,streamChannelId) pair.
   // (However "streamChannelId" == 0xFF is a special case, meaning remove all
   //  (sockNum,*) pairs.)
@@ -540,6 +1079,22 @@ void RTPInterface::setServerRequestAlternativeByteHandler(UsageEnvironment& env,
   SocketDescriptor* socketDescriptor = lookupSocketDescriptor(env, socketNum, NULL, False);
 
   if (socketDescriptor != NULL) socketDescriptor->setServerRequestAlternativeByteHandler(handler, clientData);
+
+  // A send queue and a control-byte handler are MUTUALLY EXCLUSIVE: the queue reorders and
+  // suppresses '$'-frames by deadline, which is only sound when the socket carries nothing but
+  // RTP/RTCP. Registering a handler AFTER enabling the queue cannot be refused through this static
+  // API (the queue is already live), so record it explicitly rather than silently mixing the two
+  // paths. (Enabling first checks the same condition and refuses, leaving state unchanged.)
+  if (handler != NULL) {
+    RTPInterfaceSendQueue* q = lookupSendQueue(env, socketNum, False);
+    if (q != NULL) {
+      env << TX_CODE_UNEXPECTED << " RTPInterface: an alternative-byte handler was registered on"
+             " socket " << socketNum << " AFTER a send queue was enabled there. The queue and an"
+             " interleaved control flow cannot share a connection; they are now MUTUALLY EXCLUSIVE:"
+             " the control handler will never be fed from this socket while queue mode is on."
+             " Disable queue mode or use a separate connection.\n";
+    }
+  }
 }
 
 void RTPInterface::clearServerRequestAlternativeByteHandler(UsageEnvironment& env, int socketNum) {
@@ -547,6 +1102,11 @@ void RTPInterface::clearServerRequestAlternativeByteHandler(UsageEnvironment& en
 }
 
 Boolean RTPInterface::sendPacket(unsigned char* packet, unsigned packetSize) {
+  // Opt-in send-queue mode replaces the whole send path for this interface: the packet is COPIED
+  // into the per-socket FIFO (which takes ownership) and success means it was accepted, not that
+  // it reached the wire. UDP output is unaffected (queue mode is TCP-only).
+  if (fSendQueueEnabled) return sendQueueEnqueue(packet, packetSize);
+
   Boolean success = True; // we'll return False instead if any of the sends fail
 
   // Normal case: Send as a UDP packet:
@@ -719,6 +1279,127 @@ Boolean RTPInterface::sendPacket(unsigned char* packet, unsigned packetSize) {
 
   return success;
 }
+
+////////// Send queue - RTPInterface-side entry points //////////
+
+Boolean RTPInterface::sendQueueSocketIsTLS(int sockNum) const {
+  for (tcpStreamRecord* s = fTCPStreams; s != NULL; s = s->fNext) {
+    if (s->fStreamSocketNum == sockNum)
+      return (s->fTLSState != NULL && s->fTLSState->isNeeded) ? True : False;
+  }
+  return False;
+}
+
+Boolean RTPInterface::sendQueueEnqueue(unsigned char* packet, unsigned packetSize) {
+  if (fSendQueue == NULL) return False; // interface was detached: nothing to send into
+  int64_t const nowUs = sendQueueNow(envir());
+  Boolean const ok = fSendQueue->enqueue(this, packet, packetSize, fSendQueueMember, nowUs);
+  if (ok) fSendQueueQueuedAnything = True;
+  return ok;
+}
+
+Boolean RTPInterface::enableSendQueue(unsigned connectionByteLimit) {
+  if (fSendQueueEnabled) return True;                 // idempotent
+  if (connectionByteLimit == 0) return False;         // the byte cap must be non-zero
+  // Queue mode is TCP-only and exactly one stream socket (the application-managed connection).
+  if (fTCPStreams == NULL || fTCPStreams->fNext != NULL) return False;
+  int const sockNum = fTCPStreams->fStreamSocketNum;
+  unsigned char const channelId = fTCPStreams->fStreamChannelId;
+  if (sendQueueSocketIsTLS(sockNum)) return False;    // not for TLS
+
+  // Refuse to enable on a connection that already routes non-'$' control bytes: a queue that
+  // reorders/suppresses frames must not share a stream with an interleaved control flow.
+  SocketDescriptor* d = lookupSocketDescriptor(envir(), sockNum, NULL, False);
+  if (d != NULL && d->hasServerRequestAlternativeByteHandler()) {
+    envir() << TX_CODE_UNEXPECTED << " RTPInterface: send queue REFUSED on socket " << sockNum
+            << " because an alternative-byte handler is registered there (the connection carries"
+               " RTSP control as well as interleaved RTP/RTCP). Send queue mode is for"
+               " application-managed RTP/RTCP-only connections. State unchanged.\n";
+    return False;
+  }
+
+  // Join (or create) the shared per-socket queue, then register this interface as a member.
+  RTPInterfaceSendQueue* q = lookupSendQueue(envir(), sockNum, True);
+  if (q == NULL) {
+    q = new RTPInterfaceSendQueue(envir(), sockNum, connectionByteLimit);
+  }
+  RTPInterfaceSendQueueMember* m = new RTPInterfaceSendQueueMember;
+  m->next = NULL;
+  m->iface = this;
+  m->sockNum = sockNum;
+  m->channelId = channelId;
+  q->addMember(m);
+
+  fSendQueue = q;
+  fSendQueueMember = m;
+  fSendQueueSocketNum = sockNum;
+  fSendQueueChannelId = channelId;
+  fSendQueueEnabled = True;
+  return True;
+}
+
+Boolean RTPInterface::setSendQueueMediaClock(unsigned clockRate, u_int32_t rtpBaseTimestamp,
+                                             int64_t localBaseUs, int64_t playoutBufferUs) {
+  // The rate must be positive: zero would make a deadline non-computable and the model treats it
+  // as "no offset". This must be set before the first queued packet so every entry is stamped
+  // under the same clock baseline.
+  if (fSendQueueHasMediaClock || fSendQueueQueuedAnything) {
+    envir() << TX_CODE_UNEXPECTED << " RTPInterface: setSendQueueMediaClock called after packets"
+               " were already queued on this interface; REJECTED (state unchanged) so all queued"
+               " deadlines stay consistent with one clock baseline.\n";
+    return False;
+  }
+  if (clockRate == 0) return False;
+  fSendQueueClockRate = clockRate;
+  fSendQueueRtpBaseTimestamp = rtpBaseTimestamp;
+  fSendQueueLocalBaseUs = localBaseUs;
+  fSendQueuePlayoutBufferUs = playoutBufferUs;
+  fSendQueueHasMediaClock = True;
+  return True;
+}
+
+void RTPInterface::sendQueueDetach() {
+  if (fSendQueue == NULL) return;
+  RTPInterfaceSendQueue* q = fSendQueue;
+  fSendQueue = NULL;
+  // Drop this interface's not-started frames; in-progress frames keep finishing (they belong to
+  // the CONNECTION, not to an interface that may be about to die).
+  q->abandonUnstartedFor(this);
+  // removeMember may delete the queue when this was the last member (cancelling its tasks and
+  // handlers and freeing all remaining state).
+  q->removeMember(fSendQueueMember);
+  fSendQueueMember = NULL;
+  // Do NOT reset fSendQueueEnabled: an interface explicitly opted in; a later removal of the
+  // stream socket should not silently turn the mode off. But with no queue, sendPacket's queue
+  // branch would find fSendQueue == NULL and fail — which is correct: nothing is connected.
+}
+
+void RTPInterface::setSendQueueClock(UsageEnvironment& env, SendQueueClockFn clockFn, void* clientData) {
+  SendQueueOverrides& o = sendQueueOverrides()[&env];
+  o.clockFn = clockFn; o.clockData = clientData;
+}
+
+void RTPInterface::setSendQueueWriter(UsageEnvironment& env, SendQueueWriterFn writerFn, void* clientData) {
+  SendQueueOverrides& o = sendQueueOverrides()[&env];
+  o.writerFn = writerFn; o.writerData = clientData;
+}
+
+unsigned RTPInterface::sendQueueStep(UsageEnvironment& env, int sockNum) {
+  RTPInterfaceSendQueue* q = lookupSendQueue(env, sockNum, False);
+  if (q == NULL) return 0;
+  return q->step();
+}
+
+Boolean RTPInterface::sendQueuePending(UsageEnvironment& env, int sockNum) {
+  RTPInterfaceSendQueue* q = lookupSendQueue(env, sockNum, False);
+  return (q != NULL && q->hasWork()) ? True : False;
+}
+
+unsigned RTPInterface::sendQueueOwedBytes(UsageEnvironment& env, int sockNum) {
+  RTPInterfaceSendQueue* q = lookupSendQueue(env, sockNum, False);
+  return q != NULL ? q->owedBytes() : 0;
+}
+
 
 void RTPInterface
 ::startNetworkReading(TaskScheduler::BackgroundHandlerProc* handlerProc) {
@@ -1009,6 +1690,7 @@ SocketDescriptor::SocketDescriptor(UsageEnvironment& env, int socketNum, TLSStat
   : fEnv(env), fOurSocketNum(socketNum), fTLSState(tlsState),
     fSubChannelHashTable(HashTable::create(ONE_WORD_HASH_KEYS)),
    fServerRequestAlternativeByteHandler(NULL), fServerRequestAlternativeByteHandlerClientData(NULL),
+   fSendQueueWriteReadyCb(NULL), fSendQueueWriteReadyData(NULL),
    fReadErrorOccurred(False), fDeleteMyselfNext(False), fAreInReadHandlerLoop(False), fTCPReadingState(AWAITING_DOLLAR),
    fSkipBytesRemaining(0), fFrameChannelRegistered(False),
    fBytesSinceFrame(0), fEverSawFrame(False), fPacketStallCount(0), fStallPeek(TCP_PEEK_NONE),
@@ -1139,12 +1821,20 @@ void SocketDescriptor::registerRTPInterface(unsigned char streamChannelId,
   }
 
   if (isFirstRegistration) {
-    // Arrange to handle reads on this TCP socket:
-    TaskScheduler::BackgroundHandlerProc* handler
-      = (TaskScheduler::BackgroundHandlerProc*)&tcpReadHandler;
-    fEnv.taskScheduler().
-      setBackgroundHandling(fOurSocketNum, SOCKET_READABLE|SOCKET_EXCEPTION, handler, this);
+    reinstallBackgroundHandling();
   }
+}
+
+void SocketDescriptor::reinstallBackgroundHandling() {
+  if (fOurSocketNum < 0) return; // a closed/invalid socket must never be added to the fd set
+  // One handler per fd: reads/exceptions always, plus writability only while a send queue wants
+  // it. Recomputing the whole condition set on every reinstall keeps the two in step (adding the
+  // send queue later must not drop readability, and a cleared send queue must drop only writability).
+  int conditionSet = SOCKET_READABLE | SOCKET_EXCEPTION;
+  if (fSendQueueWriteReadyCb != NULL) conditionSet |= SOCKET_WRITABLE;
+  TaskScheduler::BackgroundHandlerProc* handler
+    = (TaskScheduler::BackgroundHandlerProc*)&tcpReadHandler;
+  fEnv.taskScheduler().setBackgroundHandling(fOurSocketNum, conditionSet, handler, this);
 }
 
 RTPInterface* SocketDescriptor
@@ -1187,14 +1877,25 @@ void SocketDescriptor::tcpReadHandler(SocketDescriptor* socketDescriptor, int ma
                               "deregistering it to stop a zero-syscall pselect CPU busy-loop.\n";
   }
 
-  // Call the read handler until it returns false, with a limit to avoid starving other sockets
+  // Call the read handler until it returns false, with a limit to avoid starving other sockets.
+  // When the fd became ready ONLY for writing (a send-queue drain), do NOT run the read state
+  // machine: select() did not say there is data, and a read path entered on a writable-only dispatch
+  // could block its payload read waiting for bytes that are not there.
   unsigned count = 2000;
   Boolean areInRecursiveCall = socketDescriptor->fAreInReadHandlerLoop;
+  Boolean const mayRead = (mask & (SOCKET_READABLE | SOCKET_EXCEPTION)) != 0;
 
   socketDescriptor->fAreInReadHandlerLoop = True;
-  while (!socketDescriptor->fDeleteMyselfNext && socketDescriptor->tcpReadHandler1(mask) && --count > 0) {}
+  if (mayRead) {
+    while (!socketDescriptor->fDeleteMyselfNext && socketDescriptor->tcpReadHandler1(mask) && --count > 0) {}
+  }
   if (!areInRecursiveCall) {
     socketDescriptor->fAreInReadHandlerLoop = False;
+    // Send-queue write-readiness: if the fd became writable, push the queue once. Do this BEFORE
+    // the delete test so an in-flight write path can finish a started frame; the queue's callback
+    // guards against a dead queue, and the descriptor does not touch its own members afterwards.
+    if ((mask & SOCKET_WRITABLE) != 0 && socketDescriptor->fSendQueueWriteReadyCb != NULL)
+      socketDescriptor->dispatchSendQueueWritable();
     if (socketDescriptor->fDeleteMyselfNext) delete socketDescriptor;
   }
 }
@@ -1572,6 +2273,19 @@ Boolean SocketDescriptor::tcpReadHandler1(int mask) {
   }
 
   return callAgain;
+}
+
+
+static void sendQueueSetWriteReady(UsageEnvironment& env, int sockNum,
+                                   void (*cb)(void*), void* clientData, Boolean enable) {
+  // Find the descriptor that already owns this fd's background handling. If there is none yet
+  // (registration happens on addStreamSocket / startNetworkReading), silently doing nothing is
+  // safe: the queue re-arms on its next step, and it can only have entries before the descriptor
+  // exists if the application enqueued before connecting — in which case the step that runs after
+  // the descriptor appears re-arms.
+  SocketDescriptor* d = lookupSocketDescriptor(env, sockNum, NULL, False);
+  if (d == NULL) return;
+  d->setSendQueueWriteReadyCallback(cb, clientData, enable);
 }
 
 
