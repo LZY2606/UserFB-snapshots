@@ -114,6 +114,49 @@ extern struct backtrace_state *backtrace_create_state (
     const char *filename, int threaded,
     backtrace_error_callback error_callback, void *data);
 
+/* Create an offline backtrace state.  Unlike backtrace_create_state,
+   this state is not associated with the running program: it never opens
+   the current executable, enumerates loaded libraries, searches /proc or
+   the global debug directories, or follows debuglink/altlink references.
+   It only reads the contents of the files registered with
+   backtrace_offline_add_module, and the registered data is kept in
+   memory, so renaming or deleting those files after registration does
+   not affect later backtrace_pcinfo or backtrace_syminfo queries.
+
+   FLAGS uses the same bits as backtrace_create_state (1 for THREADED,
+   2 for MOREDATA); offline registration and querying are not performed
+   concurrently, but the bits are preserved so callbacks see the same
+   MOREDATA layout as for an ordinary state.
+
+   The returned state may be passed to backtrace_pcinfo and
+   backtrace_syminfo.  Returns a state pointer on success, NULL on
+   error; on error ERROR_CALLBACK is called before returning.  */
+
+extern struct backtrace_state *backtrace_create_offline_state (
+    int flags, backtrace_error_callback error_callback, void *data);
+
+/* Register one ELF module with offline STATE.  FILENAME names an
+   ET_EXEC or ET_DYN ELF file of the same ELF class as this build of the
+   library.  The module occupies the half-open runtime range
+   [RUNTIME_LOW, RUNTIME_HIGH); LINK_LOW is the link address that
+   corresponds to RUNTIME_LOW.  Internal lookups translate a runtime PC
+   to a link PC as (PC - RUNTIME_LOW) + LINK_LOW, but callbacks always
+   receive the original runtime PC, and symbol values are reported back
+   in runtime coordinates with their original size.
+
+   The range must be non-empty, the address translation must not
+   overflow, and it must not overlap an already registered range
+   (adjacent ranges are fine).  Only the file's own symbol table and
+   DWARF information are read; no external debug files are consulted and
+   no relocations are applied.  Returns 1 on success.  On failure
+   returns 0 after calling ERROR_CALLBACK; already registered modules
+   remain usable.  */
+
+extern int backtrace_offline_add_module (
+    struct backtrace_state *state, const char *filename,
+    uintptr_t runtime_low, uintptr_t runtime_high, uintptr_t link_low,
+    backtrace_error_callback error_callback, void *data);
+
 /* The type of the callback argument to the backtrace_full function.
    DATA is either the argument passed to backtrace_full (if the MOREDATA
    flag was not set when calling backtrace_create_state) or a pointer to

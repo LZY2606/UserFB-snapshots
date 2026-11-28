@@ -159,11 +159,27 @@ struct backtrace_state
   void *syminfo_data;
   /* Whether initializing the file/line information failed.  */
   int fileline_initialization_failed;
+  /* Non-zero if this is an offline module state created by
+     backtrace_create_offline_state.  An offline state never inspects the
+     running process: it only answers queries for the modules registered
+     with backtrace_offline_add_module.  */
+  int offline;
+  /* The list of registered offline modules, a struct
+     backtrace_offline_module *.  Only used when OFFLINE is non-zero.  */
+  void *offline_modules;
   /* The lock for the freelist.  */
   int lock_alloc;
   /* The freelist when using mmap.  */
   struct backtrace_freelist_struct *freelist;
 };
+
+/* Allocate and initialize a backtrace state.  OFFLINE selects between a
+   normal state and an offline module state.  Implemented in state.c and
+   shared by the two public state creation entry points.  */
+
+extern struct backtrace_state *backtrace_alloc_state (
+    int flags, int offline, backtrace_error_callback error_callback,
+    void *data);
 
 /* Open a file for reading.  Returns -1 on error.  If DOES_NOT_EXIST
    is not NULL, *DOES_NOT_EXIST will be set to 0 normally and set to 1
@@ -301,6 +317,27 @@ extern int backtrace_initialize (struct backtrace_state *state,
 				 void *data,
 				 fileline *fileline_fn);
 
+/* Offline module state.  These entry points are implemented in
+   offline.c and dispatch backtrace_pcinfo and backtrace_syminfo for a
+   state created by backtrace_create_offline_state.  */
+
+/* Offline replacement for backtrace_pcinfo.  */
+
+extern int backtrace_offline_pcinfo (struct backtrace_state *state,
+					    uintptr_t pc,
+					    backtrace_full_callback callback,
+					    backtrace_error_callback error_callback,
+					    void *data);
+
+/* Offline replacement for backtrace_syminfo.  */
+
+extern int backtrace_offline_syminfo (struct backtrace_state *state,
+					     uintptr_t pc,
+					     backtrace_syminfo_callback callback,
+					     backtrace_error_callback
+					     error_callback,
+					     void *data);
+
 /* An enum for the DWARF sections we care about.  */
 
 enum dwarf_section
@@ -374,6 +411,25 @@ extern int backtrace_dwarf_add (struct backtrace_state *state,
 				backtrace_error_callback error_callback,
 				void *data, fileline *fileline_fn,
 				struct dwarf_data **fileline_entry);
+
+/* Read the symbol table and DWARF information of one offline ELF
+   module.  This is a restricted wrapper around the ELF backend: unlike
+   backtrace_initialize it never enumerates loaded objects and never
+   opens external debug files (no build-id directory, no debuglink or
+   altlink lookups); it rejects anything that is not an ET_EXEC or
+   ET_DYN file of the configured ELF class.  It opens FILENAME itself
+   and always closes the descriptor.  BASE_ADDRESS is the bias applied
+   to the module's link addresses.  Returns 1 on success, 0 on failure.
+   On success *FOUND_SYM is non-zero if a symbol table was read and
+   *FOUND_DWARF is non-zero if DWARF information was read; on success
+   *FILELINE_FN is set to the DWARF fileline function if DWARF was
+   found, otherwise it is left unchanged.  */
+
+extern int backtrace_elf_add_offline (
+    struct backtrace_state *state, const char *filename,
+    struct libbacktrace_base_address base_address,
+    backtrace_error_callback error_callback, void *data,
+    fileline *fileline_fn, int *found_sym, int *found_dwarf);
 
 /* A data structure to pass to backtrace_syminfo_to_full.  */
 

@@ -39,13 +39,15 @@ POSSIBILITY OF SUCH DAMAGE.  */
 #include "backtrace-supported.h"
 #include "internal.h"
 
-/* Create the backtrace state.  This will then be passed to all the
-   other routines.  */
+/* Allocate and initialize a backtrace state.  OFFLINE selects between a
+   normal state and an offline module state.  This is shared by
+   backtrace_create_state and backtrace_create_offline_state so that the
+   flag validation and threading checks live in exactly one place.  */
 
 struct backtrace_state *
-backtrace_create_state (const char *filename, int flags,
-			backtrace_error_callback error_callback,
-			void *data)
+backtrace_alloc_state (int flags, int offline,
+			      backtrace_error_callback error_callback,
+			      void *data)
 {
   int threaded;
   int moredata;
@@ -69,15 +71,34 @@ backtrace_create_state (const char *filename, int flags,
 #endif
 
   memset (&init_state, 0, sizeof init_state);
-  init_state.filename = filename;
+  init_state.filename = NULL;
   init_state.threaded = threaded;
   init_state.moredata = moredata;
+  init_state.offline = offline;
+  init_state.offline_modules = NULL;
 
   state = ((struct backtrace_state *)
-	   backtrace_alloc (&init_state, sizeof *state, error_callback, data));
+		   backtrace_alloc (&init_state, sizeof *state, error_callback, data));
   if (state == NULL)
     return NULL;
   *state = init_state;
+
+  return state;
+}
+
+/* Create the backtrace state.  This will then be passed to all the
+   other routines.  */
+
+struct backtrace_state *
+backtrace_create_state (const char *filename, int flags,
+				backtrace_error_callback error_callback,
+				void *data)
+{
+  struct backtrace_state *state;
+
+  state = backtrace_alloc_state (flags, 0, error_callback, data);
+  if (state != NULL)
+    state->filename = filename;
 
   return state;
 }

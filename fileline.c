@@ -388,6 +388,12 @@ backtrace_pcinfo (struct backtrace_state *state, uintptr_t pc,
 		  backtrace_full_callback callback,
 		  backtrace_error_callback error_callback, void *data)
 {
+  /* An offline state answers entirely from its registered module
+     table and never initializes from the running program.  */
+  if (state->offline)
+    return backtrace_offline_pcinfo (state, pc, callback, error_callback,
+					     data);
+
   if (!fileline_initialize (state, error_callback, data))
     return 0;
 
@@ -404,6 +410,12 @@ backtrace_syminfo (struct backtrace_state *state, uintptr_t pc,
 		   backtrace_syminfo_callback callback,
 		   backtrace_error_callback error_callback, void *data)
 {
+  /* An offline state answers entirely from its registered module
+     table and never reads the running program's symbol table.  */
+  if (state->offline)
+    return backtrace_offline_syminfo (state, pc, callback, error_callback,
+					      data);
+
   if (!fileline_initialize (state, error_callback, data))
     return 0;
 
@@ -440,3 +452,35 @@ backtrace_syminfo_to_full_error_callback (void *data, const char *msg,
 
   bdata->full_error_callback (bdata->full_data, msg, errnum);
 }
+
+/* Weak fallbacks for the offline dispatchers.  When offline.c is linked
+   in it supplies strong definitions that override these.  A build that
+   omits offline.c can never create an offline state (state->offline is
+   only set by backtrace_create_offline_state), so these are unreachable
+   in practice; they exist solely so the library links on its own.  */
+
+#if defined (__GNUC__) || defined (__clang__)
+
+int __attribute__ ((weak))
+backtrace_offline_pcinfo (struct backtrace_state *state ATTRIBUTE_UNUSED,
+			  uintptr_t pc ATTRIBUTE_UNUSED,
+			  backtrace_full_callback callback ATTRIBUTE_UNUSED,
+			  backtrace_error_callback error_callback,
+			  void *data)
+{
+  error_callback (data, "offline support not linked in", 0);
+  return 0;
+}
+
+int __attribute__ ((weak))
+backtrace_offline_syminfo (struct backtrace_state *state ATTRIBUTE_UNUSED,
+			   uintptr_t pc ATTRIBUTE_UNUSED,
+			   backtrace_syminfo_callback callback ATTRIBUTE_UNUSED,
+			   backtrace_error_callback error_callback,
+			   void *data)
+{
+  error_callback (data, "offline support not linked in", 0);
+  return 0;
+}
+
+#endif

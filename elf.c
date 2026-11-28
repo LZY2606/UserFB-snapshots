@@ -252,6 +252,7 @@ typedef struct {
 
 #define EV_CURRENT 1
 
+#define ET_EXEC 2
 #define ET_DYN 3
 
 #define EM_PPC64 21
@@ -6600,7 +6601,13 @@ backtrace_uncompress_lzma (struct backtrace_state *state,
    0 on failure (in both cases descriptor is closed) or -1 if exe
    is non-zero and the ELF file is ET_DYN, which tells the caller that
    elf_add will need to be called on the descriptor again after
-   base_address is determined.  */
+   base_address is determined.
+
+   If OFFLINE is non-zero the file must be an ET_EXEC or ET_DYN object
+   of the configured ELF class, and external debug information is never
+   consulted: build-id lookups, debuglink/altlink resolution and
+   .gnu_debugdata processing are all skipped so that only the contents
+   of the file itself are read.  */
 
 static int
 elf_add (struct backtrace_state *state, const char *filename, int descriptor,
@@ -6610,7 +6617,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	 backtrace_error_callback error_callback, void *data,
 	 fileline *fileline_fn, int *found_sym, int *found_dwarf,
 	 struct dwarf_data **fileline_entry, int exe, int debuginfo,
-	 const char *with_buildid_data, uint32_t with_buildid_size)
+	 const char *with_buildid_data, uint32_t with_buildid_size,
+	 int offline)
 {
   struct elf_view ehdr_view;
   b_elf_ehdr ehdr;
@@ -6734,11 +6742,28 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
       goto fail;
     }
 
-  /* If the executable is ET_DYN, it is either a PIE, or we are running
-     directly a shared library with .interp.  We need to wait for
-     dl_iterate_phdr in that case to determine the actual base_address.  */
-  if (exe && ehdr.e_type == ET_DYN)
-    return -1;
+  if (offline)
+    {
+      /* Offline modules may be either an executable or a shared
+	 object; anything else (relocatable object, core, ...) is
+	 rejected.  The link base address is supplied by the caller, so
+	 unlike the exe case we do not need dl_iterate_phdr to resolve
+	 an ET_DYN base.  */
+      if (ehdr.e_type != ET_EXEC && ehdr.e_type != ET_DYN)
+	{
+	  error_callback (data,
+			  "offline module is not ET_EXEC or ET_DYN", 0);
+	  goto fail;
+	}
+    }
+  else if (exe && ehdr.e_type == ET_DYN)
+    {
+      /* If the executable is ET_DYN, it is either a PIE, or we are running
+	 directly a shared library with .interp.  We need to wait for
+	 dl_iterate_phdr in that case to determine the actual
+	 base_address.  */
+      return -1;
+    }
 
   shoff = ehdr.e_shoff;
   shnum = ehdr.e_shnum;
@@ -6866,7 +6891,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
       /* Read the build ID if present.  This could check for any
 	 SHT_NOTE section with the right note name and type, but gdb
 	 looks for a specific section name.  */
-      if ((!debuginfo || with_buildid_data != NULL)
+      if (!offline
+	  && (!debuginfo || with_buildid_data != NULL)
 	  && !buildid_view_valid
 	  && strcmp (name, ".note.gnu.build-id") == 0)
 	{
@@ -6898,8 +6924,10 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    }
 	}
 
-      /* Read the debuglink file if present.  */
-      if (!debuginfo
+      /* Read the debuglink file if present.  Offline states never
+	 follow a debuglink to an external debug file.  */
+      if (!offline
+	  && !debuginfo
 	  && !debuglink_view_valid
 	  && strcmp (name, ".gnu_debuglink") == 0)
 	{
@@ -6922,7 +6950,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    }
 	}
 
-      if (!debugaltlink_view_valid
+      if (!offline
+	  && !debugaltlink_view_valid
 	  && strcmp (name, ".gnu_debugaltlink") == 0)
 	{
 	  const char *debugaltlink_data;
@@ -6948,7 +6977,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    }
 	}
 
-      if (!debuginfo
+      if (!offline
+	  && !debuginfo
 	  && !gnu_debugdata_view_valid
 	  && strcmp (name, ".gnu_debugdata") == 0)
 	{
@@ -7065,7 +7095,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  ret = elf_add (state, "", d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 1, NULL, 0);
+			 found_dwarf, NULL, 0, 1, NULL, 0, 0);
 	  if (ret < 0)
 	    backtrace_close (d, error_callback, data);
 	  else if (descriptor >= 0)
@@ -7096,7 +7126,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  ret = elf_add (state, "", d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 1, NULL, 0);
+			 found_dwarf, NULL, 0, 1, NULL, 0, 0);
 	  if (ret < 0)
 	    backtrace_close (d, error_callback, data);
 	  else if (descriptor >= 0)
@@ -7125,7 +7155,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	  ret = elf_add (state, filename, d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
 			 found_dwarf, &fileline_altlink, 0, 1,
-			 debugaltlink_buildid_data, debugaltlink_buildid_size);
+			 debugaltlink_buildid_data, debugaltlink_buildid_size,
+			 0);
 	  elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  debugaltlink_view_valid = 0;
 	  if (ret < 0)
@@ -7161,7 +7192,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	  ret = elf_add (state, filename, -1, gnu_debugdata_uncompressed,
 			 gnu_debugdata_uncompressed_size, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 0, NULL, 0);
+			 found_dwarf, NULL, 0, 0, NULL, 0, 0);
 	  if (ret >= 0 && descriptor >= 0)
 	    backtrace_close(descriptor, error_callback, data);
 	  return ret;
@@ -7489,7 +7520,7 @@ phdr_callback (struct dl_phdr_info *info, size_t size ATTRIBUTE_UNUSED,
   base_address.m = info->dlpi_addr;
   if (elf_add (pd->state, filename, descriptor, NULL, 0, base_address, NULL,
 	       pd->error_callback, pd->data, &elf_fileline_fn, pd->found_sym,
-	       &found_dwarf, NULL, 0, 0, NULL, 0))
+	       &found_dwarf, NULL, 0, 0, NULL, 0, 0))
     {
       if (found_dwarf)
 	{
@@ -7526,7 +7557,7 @@ backtrace_initialize (struct backtrace_state *state, const char *filename,
       memset (&zero_base_address, 0, sizeof zero_base_address);
       ret = elf_add (state, filename, descriptor, NULL, 0, zero_base_address,
 		     NULL, error_callback, data, &elf_fileline_fn, &found_sym,
-		     &found_dwarf, NULL, 1, 0, NULL, 0);
+		     &found_dwarf, NULL, 1, 0, NULL, 0, 0);
       if (!ret)
 	return 0;
     }
@@ -7568,3 +7599,71 @@ backtrace_initialize (struct backtrace_state *state, const char *filename,
 
   return 1;
 }
+
+/* Add the backtrace data for one offline ELF module.  This opens
+   FILENAME, reads only its own symbol table and DWARF sections through
+   elf_add with OFFLINE set, and closes the descriptor.  It never
+   enumerates loaded objects and never opens an external debug file.
+   Returns 1 on success, 0 on failure (an error callback has been
+   called).  On success *FOUND_SYM and *FOUND_DWARF report what was
+   found and *FILELINE_FN is set to the DWARF fileline function when
+   DWARF information is available.  */
+
+int
+backtrace_elf_add_offline (struct backtrace_state *state,
+				  const char *filename,
+				  struct libbacktrace_base_address base_address,
+				  backtrace_error_callback error_callback,
+				  void *data, fileline *fileline_fn,
+				  int *found_sym, int *found_dwarf)
+{
+  int descriptor;
+  int does_not_exist;
+  int ret;
+  fileline elf_fileline_fn = NULL;
+
+  descriptor = backtrace_open (filename, error_callback, data,
+				      &does_not_exist);
+  if (descriptor < 0)
+    {
+      if (does_not_exist)
+	error_callback (data, filename, ENOENT);
+      return 0;
+    }
+
+  *found_sym = 0;
+  *found_dwarf = 0;
+
+  /* exe=0 so an ET_DYN file is accepted using the caller supplied
+     base_address.  offline=1 disables all external debug file
+     handling.  elf_add always closes DESCRIPTOR.  */
+  ret = elf_add (state, filename, descriptor, NULL, 0, base_address, NULL,
+		 error_callback, data, &elf_fileline_fn, found_sym,
+		 found_dwarf, NULL, 0, 0, NULL, 0, 1);
+  if (ret <= 0)
+    return 0;
+
+  /* elf_add populates the symbol data but, as in backtrace_initialize,
+     the state's syminfo_fn is selected here.  */
+  if (!state->threaded)
+    {
+      if (*found_sym)
+	state->syminfo_fn = elf_syminfo;
+      else if (state->syminfo_fn == NULL)
+	state->syminfo_fn = elf_nosyms;
+    }
+  else
+    {
+      if (*found_sym)
+	backtrace_atomic_store_pointer (&state->syminfo_fn, elf_syminfo);
+      else
+	(void) __sync_bool_compare_and_swap (&state->syminfo_fn, NULL,
+					     elf_nosyms);
+    }
+
+  if (*found_dwarf)
+    *fileline_fn = elf_fileline_fn;
+
+  return 1;
+}
+
