@@ -75,18 +75,23 @@
 #define speex_resampler_get_output_latency CAT_PREFIX(RANDOM_PREFIX,_resampler_get_output_latency)
 #define speex_resampler_skip_zeros CAT_PREFIX(RANDOM_PREFIX,_resampler_skip_zeros)
 #define speex_resampler_reset_mem CAT_PREFIX(RANDOM_PREFIX,_resampler_reset_mem)
+#define speex_resampler_enable_precise_clock CAT_PREFIX(RANDOM_PREFIX,_resampler_enable_precise_clock)
+#define speex_resampler_get_precise_clock CAT_PREFIX(RANDOM_PREFIX,_resampler_get_precise_clock)
 #define speex_resampler_strerror CAT_PREFIX(RANDOM_PREFIX,_resampler_strerror)
 
 #define spx_int16_t short
 #define spx_int32_t int
 #define spx_uint16_t unsigned short
 #define spx_uint32_t unsigned int
+#define spx_uint64_t unsigned long long
 
 #define speex_assert(cond)
 
 #else /* OUTSIDE_SPEEX */
 
 #include "speexdsp_types.h"
+
+typedef uint64_t spx_uint64_t;
 
 #endif /* OUTSIDE_SPEEX */
 
@@ -329,6 +334,61 @@ int speex_resampler_skip_zeros(SpeexResamplerState *st);
  * @param st Resampler state
  */
 int speex_resampler_reset_mem(SpeexResamplerState *st);
+
+/** Enable the optional precise-clock mode.
+ *
+ * In precise-clock mode the resampler keeps its nominal source cursor as an
+ * exact rational number (64 fractional bits) instead of a per-ratio
+ * denominator.  Changing the ratio then changes only how far the cursor
+ * advances after each output frame; already accumulated fractional positions
+ * are kept.  A sequence of ratio changes that produces no output is exactly
+ * equivalent to never having changed the ratio, both for the cursor and for
+ * the audio that follows.
+ *
+ * The mode is only available in floating-point builds and can only be
+ * enabled on a newly created instance or immediately after
+ * speex_resampler_reset_mem(), before any input has been processed.  Once
+ * enabled it cannot be disabled.  In this mode set_rate/set_rate_frac accept
+ * ratios whose reduced numerator and denominator are both at most 1000000
+ * and whose ratio lies in [0.5, 2]; other ratios are rejected without
+ * touching the state.  The quality may only be changed while no input has
+ * been processed (new instance or after reset_mem).  set_rate/set_rate_frac
+ * remain callable at any time in precise mode (including mid-stream); a
+ * rejected call leaves the ratio, the cursor and the output history intact.
+ *
+ * Programs that never call this function keep the original behaviour and
+ * bit-identical PCM output.
+ *
+ * @param st Resampler state
+ * @return RESAMPLER_ERR_SUCCESS, or RESAMPLER_ERR_BAD_STATE when the mode
+ * cannot be enabled in the current state (including fixed-point builds).
+ */
+int speex_resampler_enable_precise_clock(SpeexResamplerState *st);
+
+/** Query the precise-clock source cursor of a channel.
+ *
+ * The cursor U is expressed in input frames as
+ *   U = *whole + *fraction / 2^64.
+ * It is the nominal position of the next output frame, excluding the
+ * start-up filter delay (which skip_zeros does not change for the cursor).
+ * It starts at 0 on a new instance and after reset_mem, and is advanced by
+ * exactly ratio_num/ratio_den for every output frame actually generated.
+ * Querying, setting the ratio, a zero output capacity or a call that
+ * produces no output never advance it.  Each channel has its own cursor;
+ * interleaved processing advances all channels by the same frame step.
+ *
+ * @param st Resampler state
+ * @param channel Channel index
+ * @param whole Whole input frames of the cursor
+ * @param fraction Fractional part of the cursor, in units of 2^-64 frames
+ * @return RESAMPLER_ERR_SUCCESS; RESAMPLER_ERR_BAD_STATE when precise-clock
+ * mode is not enabled; RESAMPLER_ERR_INVALID_ARG for a bad channel or NULL
+ * output pointer.
+ */
+int speex_resampler_get_precise_clock(SpeexResamplerState *st,
+                                      spx_uint32_t channel,
+                                      spx_uint64_t *whole,
+                                      spx_uint64_t *fraction);
 
 /** Returns the English meaning for an error code
  * @param err Error code

@@ -78,6 +78,8 @@ static void speex_free(void *ptr) {free(ptr);}
 #include "os_support.h"
 #endif /* OUTSIDE_SPEEX */
 
+#include "resample_clock.h"
+
 #include <math.h>
 #include <limits.h>
 
@@ -130,6 +132,9 @@ struct SpeexResamplerState_ {
    spx_uint32_t oversample;
    int          initialised;
    int          started;
+   /* Set once actual input is processed; cleared by reset_mem.  Gates
+      precise-clock enabling and quality changes. */
+   int          input_seen;
 
    /* These are per-channel */
    spx_int32_t  *last_sample;
@@ -143,6 +148,9 @@ struct SpeexResamplerState_ {
 
    int    in_stride;
    int    out_stride;
+
+   /* Optional precise-clock mode (floating point only). */
+   SpxResampleClock *clock;
 } ;
 
 static const double kaiser12_table[68] = {
@@ -558,6 +566,140 @@ static int resampler_basic_interpolate_double(SpeexResamplerState *st, spx_uint3
 }
 #endif
 
+#ifndef FIXED_POINT
+/* Number of bits to shift a 64-bit fraction to get the oversample grid index.
+   oversample is always a power of two. */
+static int clock_oversample_shift(int oversample)
+{
+   int shift = 0;
+   while ((1 << shift) < oversample)
+      shift++;
+   return shift;
+}
+
+/* Precise-clock kernels.  They read the FIR window and interpolation phase
+   from the precise clock instead of samp_frac_num.  The nominal cursor U is
+   only advanced after an output frame has actually been produced. */
+static int resampler_basic_precise_double(SpeexResamplerState *st, spx_uint32_t channel_index, const spx_word16_t *in, spx_uint32_t *in_len, spx_word16_t *out, spx_uint32_t *out_len)
+{
+   const int N = st->filt_len;
+   const int out_stride = st->out_stride;
+   const int oversample = st->oversample;
+   const int shift = clock_oversample_shift(oversample);
+   int out_sample = 0;
+   int64_t local = spx_clock_local(st->clock, channel_index);
+   double sum;
+
+   while (local < (int64_t)*in_len && out_sample < (spx_int32_t)*out_len)
+   {
+      const spx_word16_t *iptr = & in[local];
+      uint64_t f = spx_clock_fraction(st->clock, channel_index);
+      uint64_t scaled;
+      int offset;
+      spx_word16_t frac;
+      spx_word16_t interp[4];
+
+      if (shift == 0)
+      {
+         offset = 0;
+         scaled = f;
+      } else {
+         offset = (int)(f >> (64 - shift));
+         scaled = f << shift;
+      }
+      frac = (spx_word16_t)((double)scaled * (1.0 / 18446744073709551616.0));
+
+#ifndef OVERRIDE_INTERPOLATE_PRODUCT_DOUBLE
+      {
+         int j;
+         double accum[4] = {0,0,0,0};
+
+         for(j=0;j<N;j++) {
+           const double curr_in=iptr[j];
+           accum[0] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset-2]);
+           accum[1] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset-1]);
+           accum[2] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset]);
+           accum[3] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset+1]);
+         }
+
+         cubic_coef(frac, interp);
+         sum = MULT16_32_Q15(interp[0],accum[0]) + MULT16_32_Q15(interp[1],accum[1]) + MULT16_32_Q15(interp[2],accum[2]) + MULT16_32_Q15(interp[3],accum[3]);
+      }
+#else
+      cubic_coef(frac, interp);
+      sum = interpolate_product_double(iptr, st->sinc_table + oversample + 4 - offset - 2, N, oversample, interp);
+#endif
+
+      out[out_stride * out_sample++] = PSHR32(sum,15);
+      spx_clock_advance(st->clock, channel_index);
+      local = spx_clock_local(st->clock, channel_index);
+   }
+
+   st->last_sample[channel_index] = (spx_int32_t)local;
+   return out_sample;
+}
+
+static int resampler_basic_precise_single(SpeexResamplerState *st, spx_uint32_t channel_index, const spx_word16_t *in, spx_uint32_t *in_len, spx_word16_t *out, spx_uint32_t *out_len)
+{
+   const int N = st->filt_len;
+   const int out_stride = st->out_stride;
+   const int oversample = st->oversample;
+   const int shift = clock_oversample_shift(oversample);
+   int out_sample = 0;
+   int64_t local = spx_clock_local(st->clock, channel_index);
+   spx_word32_t sum;
+
+   while (local < (int64_t)*in_len && out_sample < (spx_int32_t)*out_len)
+   {
+      const spx_word16_t *iptr = & in[local];
+      uint64_t f = spx_clock_fraction(st->clock, channel_index);
+      uint64_t scaled;
+      int offset;
+      spx_word16_t frac;
+      spx_word16_t interp[4];
+
+      if (shift == 0)
+      {
+         offset = 0;
+         scaled = f;
+      } else {
+         offset = (int)(f >> (64 - shift));
+         scaled = f << shift;
+      }
+      frac = (spx_word16_t)((double)scaled * (1.0 / 18446744073709551616.0));
+
+#ifndef OVERRIDE_INTERPOLATE_PRODUCT_SINGLE
+      {
+         int j;
+         spx_word32_t accum[4] = {0,0,0,0};
+
+         for(j=0;j<N;j++) {
+           const spx_word16_t curr_in=iptr[j];
+           accum[0] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset-2]);
+           accum[1] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset-1]);
+           accum[2] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset]);
+           accum[3] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*oversample-offset+1]);
+         }
+
+         cubic_coef(frac, interp);
+         sum = MULT16_32_Q15(interp[0],accum[0]) + MULT16_32_Q15(interp[1],accum[1]) + MULT16_32_Q15(interp[2],accum[2]) + MULT16_32_Q15(interp[3],accum[3]);
+         sum = SATURATE32PSHR(sum, 15, 32767);
+      }
+#else
+      cubic_coef(frac, interp);
+      sum = interpolate_product_single(iptr, st->sinc_table + oversample + 4 - offset - 2, N, oversample, interp);
+#endif
+
+      out[out_stride * out_sample++] = sum;
+      spx_clock_advance(st->clock, channel_index);
+      local = spx_clock_local(st->clock, channel_index);
+   }
+
+   st->last_sample[channel_index] = (spx_int32_t)local;
+   return out_sample;
+}
+#endif /* !FIXED_POINT */
+
 /* This resampler is used to produce zero output in situations where memory
    for the filter could not be allocated.  The expected numbers of input and
    output samples are still processed so that callers failing to check error
@@ -602,6 +744,26 @@ static int multiply_frac(spx_uint32_t *result, spx_uint32_t value, spx_uint32_t 
    return RESAMPLER_ERR_SUCCESS;
 }
 
+/* Re-anchor each precise clock channel so its integer read index matches a
+   legacy window position.  Used while the filter memory is rearranged.  U is
+   never changed by this adjustment. */
+#ifndef FIXED_POINT
+static void precise_clock_reanchor(SpeexResamplerState *st, spx_uint32_t channel, spx_int32_t local)
+{
+   if (st->clock)
+      spx_clock_set_local(st->clock, channel, (int64_t)local);
+}
+
+static void precise_clock_note_consume(SpeexResamplerState *st, spx_uint32_t channel, spx_uint32_t n)
+{
+   if (st->clock)
+      spx_clock_consume(st->clock, channel, n);
+}
+#else
+#define precise_clock_reanchor(st,channel,local) ((void)0)
+#define precise_clock_note_consume(st,channel,n) ((void)0)
+#endif
+
 static int update_filter(SpeexResamplerState *st)
 {
    spx_uint32_t old_length = st->filt_len;
@@ -609,6 +771,10 @@ static int update_filter(SpeexResamplerState *st)
    int use_direct;
    spx_uint32_t min_sinc_table_length;
    spx_uint32_t min_alloc_size;
+   /* The precise clock always uses the interpolated sinc table: its read
+      window comes from an exact 64-bit fraction rather than a per-ratio
+      denominator, so table memory never grows with ratio_den. */
+   int precise = st->clock != NULL;
 
    st->int_advance = st->num_rate/st->den_rate;
    st->frac_advance = st->num_rate%st->den_rate;
@@ -647,6 +813,8 @@ static int update_filter(SpeexResamplerState *st)
    use_direct = st->filt_len*st->den_rate <= st->filt_len*st->oversample+8
                 && INT_MAX/sizeof(spx_word16_t)/st->den_rate >= st->filt_len;
 #endif
+   if (precise)
+      use_direct = 0;
    if (use_direct)
    {
       min_sinc_table_length = st->filt_len*st->den_rate;
@@ -692,7 +860,15 @@ static int update_filter(SpeexResamplerState *st)
 #ifdef FIXED_POINT
       st->resampler_ptr = resampler_basic_interpolate_single;
 #else
-      if (st->quality>8)
+      if (precise)
+      {
+         /* Fixed coefficient-interpolation path; table size depends only on
+            quality and oversampling, never on ratio_den. */
+         if (st->quality>8)
+            st->resampler_ptr = resampler_basic_precise_double;
+         else
+            st->resampler_ptr = resampler_basic_precise_single;
+      } else if (st->quality>8)
          st->resampler_ptr = resampler_basic_interpolate_double;
       else
          st->resampler_ptr = resampler_basic_interpolate_single;
@@ -783,6 +959,18 @@ static int update_filter(SpeexResamplerState *st)
          st->magic_samples[i] += old_magic;
       }
    }
+#ifndef FIXED_POINT
+   if (st->clock)
+   {
+      /* The filter memory has been rearranged to the new window length.  The
+         precise clock's local read index follows the same adjustment the
+         legacy path applies to last_sample; the nominal cursor U is not
+         changed and the accumulated fraction is not lost. */
+      spx_uint32_t i;
+      for (i=0;i<st->nb_channels;i++)
+         precise_clock_reanchor(st, i, st->last_sample[i]);
+   }
+#endif
    return RESAMPLER_ERR_SUCCESS;
 
 fail:
@@ -819,6 +1007,7 @@ EXPORT SpeexResamplerState *speex_resampler_init_frac(spx_uint32_t nb_channels, 
    }
    st->initialised = 0;
    st->started = 0;
+   st->input_seen = 0;
    st->in_rate = 0;
    st->out_rate = 0;
    st->num_rate = 0;
@@ -829,6 +1018,7 @@ EXPORT SpeexResamplerState *speex_resampler_init_frac(spx_uint32_t nb_channels, 
    st->filt_len = 0;
    st->mem = 0;
    st->resampler_ptr = 0;
+   st->clock = 0;
 
    st->cutoff = 1.f;
    st->nb_channels = nb_channels;
@@ -870,6 +1060,7 @@ fail:
 
 EXPORT void speex_resampler_destroy(SpeexResamplerState *st)
 {
+   spx_clock_destroy(st->clock);
    speex_free(st->mem);
    speex_free(st->sinc_table);
    speex_free(st->last_sample);
@@ -877,7 +1068,6 @@ EXPORT void speex_resampler_destroy(SpeexResamplerState *st)
    speex_free(st->samp_frac_num);
    speex_free(st);
 }
-
 static int speex_resampler_process_native(SpeexResamplerState *st, spx_uint32_t channel_index, spx_uint32_t *in_len, spx_word16_t *out, spx_uint32_t *out_len)
 {
    int j=0;
@@ -900,6 +1090,12 @@ static int speex_resampler_process_native(SpeexResamplerState *st, spx_uint32_t 
 
    for(j=0;j<N-1;++j)
      mem[j] = mem[j+ilen];
+
+   /* The precise clock follows the consumed history: the memory slid by
+      `ilen` input frames, so the local read index shifts back by the same
+      amount.  This is not a cursor advance; U is only touched when an output
+      frame is produced. */
+   precise_clock_note_consume(st, channel_index, ilen);
 
    return RESAMPLER_ERR_SUCCESS;
 }
@@ -937,6 +1133,12 @@ EXPORT int speex_resampler_process_float(SpeexResamplerState *st, spx_uint32_t c
    const int filt_offs = st->filt_len - 1;
    const spx_uint32_t xlen = st->mem_alloc_size - filt_offs;
    const int istride = st->in_stride;
+
+   if (channel_index >= st->nb_channels)
+      return RESAMPLER_ERR_INVALID_ARG;
+
+   if (in != NULL)
+      st->input_seen = 1;
 
    if (st->magic_samples[channel_index])
       olen -= speex_resampler_magic(st, channel_index, &out, olen);
@@ -986,7 +1188,13 @@ EXPORT int speex_resampler_process_int(SpeexResamplerState *st, spx_uint32_t cha
    spx_word16_t ystack[FIXED_STACK_ALLOC];
 #endif
 
+   if (channel_index >= st->nb_channels)
+      return RESAMPLER_ERR_INVALID_ARG;
+
    st->out_stride = 1;
+
+   if (in != NULL)
+      st->input_seen = 1;
 
    while (ilen && olen) {
      spx_word16_t *y = ystack;
@@ -1112,25 +1320,44 @@ EXPORT int speex_resampler_set_rate_frac(SpeexResamplerState *st, spx_uint32_t r
    spx_uint32_t fact;
    spx_uint32_t old_den;
    spx_uint32_t i;
+   spx_uint32_t new_num, new_den;
 
    if (ratio_num == 0 || ratio_den == 0)
       return RESAMPLER_ERR_INVALID_ARG;
 
-   if (st->in_rate == in_rate && st->out_rate == out_rate && st->num_rate == ratio_num && st->den_rate == ratio_den)
+   if (st->clock)
+   {
+      /* Precise mode accepts only well-formed rational ratios. Validate
+         before touching any state so a rejected call is side-effect free. */
+      if (!spx_clock_ratio_reduce(ratio_num, ratio_den, &new_num, &new_den))
+         return RESAMPLER_ERR_INVALID_ARG;
+   } else {
+      new_num = ratio_num;
+      new_den = ratio_den;
+   }
+
+   if (st->in_rate == in_rate && st->out_rate == out_rate && st->num_rate == new_num && st->den_rate == new_den)
       return RESAMPLER_ERR_SUCCESS;
 
    old_den = st->den_rate;
    st->in_rate = in_rate;
    st->out_rate = out_rate;
-   st->num_rate = ratio_num;
-   st->den_rate = ratio_den;
+   st->num_rate = new_num;
+   st->den_rate = new_den;
 
    fact = compute_gcd(st->num_rate, st->den_rate);
 
    st->num_rate /= fact;
    st->den_rate /= fact;
 
-   if (old_den > 0)
+   if (st->clock)
+   {
+      /* Only the next frame's advance changes.  The accumulated fractional
+         cursor is deliberately left alone: it is not re-expressed on the new
+         denominator.  A rejected ratio above never reaches this point. */
+      spx_clock_set_ratio(st->clock, st->num_rate, st->den_rate);
+   }
+   else if (old_den > 0)
    {
       for (i=0;i<st->nb_channels;i++)
       {
@@ -1153,12 +1380,71 @@ EXPORT void speex_resampler_get_ratio(SpeexResamplerState *st, spx_uint32_t *rat
    *ratio_den = st->den_rate;
 }
 
+EXPORT int speex_resampler_enable_precise_clock(SpeexResamplerState *st)
+{
+   if (!st)
+      return RESAMPLER_ERR_INVALID_ARG;
+   if (st->clock)
+   {
+      /* Already enabled; enabling is idempotent but it can never be undone. */
+      return RESAMPLER_ERR_SUCCESS;
+   }
+#ifdef FIXED_POINT
+   /* The precise clock is defined only for floating-point builds. */
+   return RESAMPLER_ERR_BAD_STATE;
+#else
+   /* Only a brand-new instance, or one that was reset_mem'd and has not
+      processed any input yet, may switch modes. */
+   if (st->input_seen)
+      return RESAMPLER_ERR_BAD_STATE;
+   if (!spx_clock_ratio_reduce(st->num_rate, st->den_rate, NULL, NULL))
+      return RESAMPLER_ERR_INVALID_ARG;
+   st->clock = spx_clock_create(st->nb_channels);
+   if (!st->clock)
+      return RESAMPLER_ERR_ALLOC_FAILED;
+   spx_clock_set_ratio(st->clock, st->num_rate, st->den_rate);
+   /* Fresh history: every channel's cursor starts at U = 0. */
+   spx_clock_reset(st->clock);
+   /* Rebuild the filter with the precise-clock kernel.  This must not fail
+      for a valid ratio; if it does, release the clock and report it. */
+   if (update_filter(st) != RESAMPLER_ERR_SUCCESS)
+   {
+      spx_clock_destroy(st->clock);
+      st->clock = 0;
+      return RESAMPLER_ERR_ALLOC_FAILED;
+   }
+   return RESAMPLER_ERR_SUCCESS;
+#endif
+}
+
+EXPORT int speex_resampler_get_precise_clock(SpeexResamplerState *st, spx_uint32_t channel, spx_uint64_t *whole, spx_uint64_t *fraction)
+{
+   if (!st || !st->clock)
+      return RESAMPLER_ERR_BAD_STATE;
+   if (channel >= st->nb_channels || !whole || !fraction)
+      return RESAMPLER_ERR_INVALID_ARG;
+#ifndef FIXED_POINT
+   spx_clock_get(st->clock, channel, whole, fraction);
+   return RESAMPLER_ERR_SUCCESS;
+#else
+   return RESAMPLER_ERR_BAD_STATE;
+#endif
+}
+
 EXPORT int speex_resampler_set_quality(SpeexResamplerState *st, int quality)
 {
    if (quality > 10 || quality < 0)
       return RESAMPLER_ERR_INVALID_ARG;
    if (st->quality == quality)
       return RESAMPLER_ERR_SUCCESS;
+   if (st->clock)
+   {
+      /* In precise mode the quality may only change while the cursor is
+         still at U = 0 (new instance or right after reset_mem) and no input
+         has been processed. */
+      if (spx_clock_input_seen(st->clock) || st->input_seen)
+         return RESAMPLER_ERR_BAD_STATE;
+   }
    st->quality = quality;
    if (st->initialised)
       return update_filter(st);
@@ -1205,6 +1491,16 @@ EXPORT int speex_resampler_skip_zeros(SpeexResamplerState *st)
    spx_uint32_t i;
    for (i=0;i<st->nb_channels;i++)
       st->last_sample[i] = st->filt_len/2;
+#ifndef FIXED_POINT
+   if (st->clock)
+   {
+      /* Skipping the start-up zeros only changes where the filter window
+         begins; it does not move the nominal cursor U.  All channels start
+         at the same half-filter offset. */
+      for (i=0;i<st->nb_channels;i++)
+         spx_clock_set_local(st->clock, i, st->filt_len/2);
+   }
+#endif
    return RESAMPLER_ERR_SUCCESS;
 }
 
@@ -1219,6 +1515,17 @@ EXPORT int speex_resampler_reset_mem(SpeexResamplerState *st)
    }
    for (i=0;i<st->nb_channels*(st->filt_len-1);i++)
       st->mem[i] = 0;
+   /* A fresh stream: enabling and quality changes become legal again. */
+   st->input_seen = 0;
+#ifndef FIXED_POINT
+   if (st->clock)
+   {
+      /* Fresh history: U = 0 for every channel.  The enabled state and the
+         current ratio survive, and input may be processed again. */
+      spx_clock_reset(st->clock);
+      st->started = 0;
+   }
+#endif
    return RESAMPLER_ERR_SUCCESS;
 }
 

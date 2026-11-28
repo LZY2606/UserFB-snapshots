@@ -356,6 +356,10 @@
 				>
 			</File>
 			<File
+				RelativePath="..\..\..\libspeexdsp\resample_clock.c"
+				>
+			</File>
+			<File
 				RelativePath="..\..\..\libspeexdsp\scal.c"
 				>
 			</File>

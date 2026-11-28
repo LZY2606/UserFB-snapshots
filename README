@@ -1,3 +1,100 @@
 See INSTALL file for instructions on how to install SpeexDSP.
 
 SpeexDSP is a patent-free, Open Source/Free Software DSP library.
+
+Precise clock mode for the resampler (floating-point builds)
+------------------------------------------------------------
+
+The resampler normally stores its fractional source position as
+`samp_frac_num / den_rate`, tied to the denominator of the current ratio.
+Repeatedly retargeting the ratio therefore re-expresses the accumulated
+position on the new denominator, which can shift an existing position onto a
+different grid.  For offline transcode/retiming work where the ratio is
+adjusted often (and where adjustments that produce no output must be
+undoable), the optional *precise clock* mode keeps the nominal source cursor
+as an exact rational number instead:
+
+    U = whole + fraction / 2^64      (in input frames)
+
+Each generated output frame advances U by exactly the current
+`ratio_num / ratio_den`.  Setting a new ratio only changes the advance of the
+next frame; the accumulated fractional position is never lost.  A sequence
+of ratio changes that produces no output is exactly equivalent to never
+having changed the ratio, both for the cursor and for the audio that follows.
+The clock drives the actual FIR read position and interpolation phase, not a
+separate ledger.
+
+Enable it with `speex_resampler_enable_precise_clock()`.  This is allowed
+only on a newly created instance or immediately after
+`speex_resampler_reset_mem()`, before any input has been processed, and
+cannot be undone.  Fixed-point builds reject it.  In this mode
+`set_rate`/`set_rate_frac` accept only ratios whose reduced numerator and
+denominator are both at most 1000000 and whose value is in [0.5, 2]; other
+values are rejected and leave the state untouched.  Quality may be changed
+only while no input has been processed.  Programs that do not enable the
+mode keep the original behaviour and produce the same PCM as before.
+
+Query the cursor for one channel with
+
+    int speex_resampler_get_precise_clock(SpeexResamplerState *st,
+                                          spx_uint32_t channel,
+                                          spx_uint64_t *whole,
+                                          spx_uint64_t *fraction);
+
+where `U = *whole + *fraction / 2^64`.  U is 0 on a new instance and after
+`speex_resampler_reset_mem()`.  Only frames that are actually generated
+advance it: querying, setting the ratio, a zero output capacity or a call
+that produces no output do not.  Each channel has its own cursor;
+interleaved processing advances all channels by the same per-frame step.
+Over any generation of up to 2^20 frames the absolute error against exact
+rational arithmetic stays below 2^-40 input frames.
+
+U is the *nominal* next-output cursor and excludes the start-up filter
+delay.  `speex_resampler_skip_zeros()` keeps its original meaning (skip the
+leading zeros so an audio file keeps its length) and does not move U.  The
+FIR window for an output frame sits at `U - D`, where `D` is
+`speex_resampler_get_input_latency()`; the delay is a property of the
+filter, the cursor is not.
+
+Example:
+
+    #include <stdio.h>
+    #include "speex/speex_resampler.h"
+
+    int main(void)
+    {
+        int err = 0, i;
+        SpeexResamplerState *st = speex_resampler_init(1, 48000, 48000, 8, &err);
+        float in[1024], out[2048];
+        spx_uint32_t il, ol;
+        spx_uint64_t whole, frac;
+
+        if (!st || err)
+            return 1;
+        /* Enable before any input is processed. */
+        if (speex_resampler_enable_precise_clock(st))
+            return 2;
+
+        for (i = 0; i < 1024; i++)
+            in[i] = 0.f;
+
+        /* First output frame at 2/3 speed. */
+        speex_resampler_set_rate_frac(st, 2, 3, 32000, 48000);
+        il = 1024; ol = 1;
+        speex_resampler_process_float(st, 0, in, &il, out, &ol);
+
+        /* Retarget to 5/7; nothing accumulated is lost. */
+        speex_resampler_set_rate_frac(st, 5, 7, 24000, 48000);
+
+        if (speex_resampler_get_precise_clock(st, 0, &whole, &frac))
+            return 3;
+        printf("next output cursor: %llu + %llu/2^64 frames\n",
+               (unsigned long long)whole, (unsigned long long)frac);
+
+        speex_resampler_destroy(st);
+        return 0;
+    }
+
+The same mode is carried by `speex_resampler_process_int`, both interleaved
+entry points and the input/output stride setters, for 1, 2 or 6 channels.
+See doc/precise_clock.txt for the full description.
