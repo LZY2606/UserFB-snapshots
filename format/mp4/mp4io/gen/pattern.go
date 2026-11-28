@@ -95,11 +95,13 @@ func dref_DataRefer() {
 	uint24(Flags)
 	int32(_childrenNR)
 	atom(Url, DataReferUrl)
+	_ordered(Entries)
 }
 
 func url__DataReferUrl() {
 	uint8(Version)
 	uint24(Flags)
+	bytesleft(Location)
 }
 
 func smhd_SoundMediaInfo() {
@@ -133,6 +135,7 @@ func stsd_SampleDesc() {
 	atom(AVC1Desc, AVC1Desc)
 	atom(MP4ADesc, MP4ADesc)
 	_unknowns()
+	_ordered(Entries)
 }
 
 func mp4a_MP4ADesc() {

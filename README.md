@@ -67,6 +67,79 @@ Support codec and container parsers:
 - MP4 Atoms parser ([doc](https://godoc.org/github.com/nareix/joy4/format/mp4/mp4io))
 - FLV AMF0 object parser ([doc](https://godoc.org/github.com/nareix/joy4/format/flv/flvio))
 
+# Reading MP4 files with external media
+
+Some editors export an MP4 whose `moov` index references sample data stored in
+separate media files. `mp4.NewDemuxer` reads self-contained files only; to read
+such a file, provide a resolver that maps each location string to an
+`io.ReadSeeker`. The demuxer passes the location through unchanged and never
+opens paths or touches the network itself. Streams are resolved lazily, on the
+first sample actually read from the resource, and successful readers are
+cached per location.
+
+```go
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/nareix/joy4/format/mp4"
+)
+
+func main() {
+	f, err := os.Open("reference.mp4")
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+
+	// The index refers to these locations by the string stored in its url
+	// entries, e.g. "media-A.bin". Here they are served from memory.
+	resources := map[string][]byte{
+		"media-A.bin": mustReadFile("media-A.bin"),
+		"media-B.bin": mustReadFile("media-B.bin"),
+	}
+
+	resolve := func(location string) (io.ReadSeeker, error) {
+		data, ok := resources[location]
+		if !ok {
+			return nil, fmt.Errorf("unknown media location %q", location)
+		}
+		return bytes.NewReader(data), nil
+	}
+
+	d := mp4.NewDemuxerWithResolver(f, resolve)
+	streams, err := d.Streams()
+	if err != nil {
+		panic(err)
+	}
+	for _, s := range streams {
+		fmt.Println("stream", s.Type())
+	}
+	for {
+		pkt, err := d.ReadPacket()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			panic(err)
+		}
+		_ = pkt
+	}
+}
+
+func mustReadFile(name string) []byte {
+	b, err := os.ReadFile(name)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+```
+
 # Requirements
 
 Go version >= 1.6

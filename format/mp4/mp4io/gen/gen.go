@@ -1,14 +1,13 @@
-
 package main
 
 import (
-	"strings"
 	"fmt"
-	"os"
 	"go/ast"
 	"go/parser"
-	"go/token"
 	"go/printer"
+	"go/token"
+	"os"
+	"strings"
 )
 
 func getexprs(e ast.Expr) string {
@@ -19,6 +18,17 @@ func getexprs(e ast.Expr) string {
 		return ident.Name
 	}
 	return ""
+}
+
+// parseStmts parses statements from source text. It keeps the ordered-child
+// bookkeeping in the generator readable instead of assembling it node by node.
+func parseStmts(src string) (stmts []ast.Stmt) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "", "package p\nfunc _gen(){\n"+src+"\n}", 0)
+	if err != nil {
+		panic(err)
+	}
+	return f.Decls[0].(*ast.FuncDecl).Body.List
 }
 
 func genatomdecl(origfn *ast.FuncDecl, origname, origtag string) (decls []ast.Decl) {
@@ -37,7 +47,16 @@ func genatomdecl(origfn *ast.FuncDecl, origname, origtag string) (decls []ast.De
 			if typ == "_unknowns" {
 				fieldslist.List = append(fieldslist.List, &ast.Field{
 					Names: []*ast.Ident{ast.NewIdent("Unknowns")},
-					Type: ast.NewIdent("[]Atom"),
+					Type:  ast.NewIdent("[]Atom"),
+				})
+			} else if typ == "_ordered" {
+				// _ordered(Field): keep every child atom (recognized or not)
+				// in file order. atom(...) fields declared in the same pattern
+				// remain pointers to the first child of that type, so existing
+				// single-description code keeps working.
+				fieldslist.List = append(fieldslist.List, &ast.Field{
+					Names: []*ast.Ident{ast.NewIdent(getexprs(callexpr.Args[0]))},
+					Type:  ast.NewIdent("[]Atom"),
 				})
 			}
 			continue
@@ -67,24 +86,24 @@ func genatomdecl(origfn *ast.FuncDecl, origname, origtag string) (decls []ast.De
 		case "bytesleft":
 			typ = "[]byte"
 		case "bytes":
-			typ = "["+name2+"]byte"
+			typ = "[" + name2 + "]byte"
 		case "uint24":
 			typ = "uint32"
 		case "time64", "time32":
 			typ = "time.Time"
 		case "atom":
-			typ = "*"+name2
+			typ = "*" + name2
 		case "atoms":
-			typ = "[]*"+name2
+			typ = "[]*" + name2
 		case "slice":
-			typ = "[]"+name2
+			typ = "[]" + name2
 		case "array":
-			typ = "["+len3+"]"+name2
+			typ = "[" + len3 + "]" + name2
 		}
 
 		fieldslist.List = append(fieldslist.List, &ast.Field{
 			Names: []*ast.Ident{ast.NewIdent(name)},
-			Type: ast.NewIdent(typ),
+			Type:  ast.NewIdent(typ),
 		})
 	}
 
@@ -135,7 +154,7 @@ func typegetlen(typ string) (n int) {
 func typegetlens(typ string) string {
 	n := typegetlen(typ)
 	if n == 0 {
-		return "Len"+typ
+		return "Len" + typ
 	} else {
 		return fmt.Sprint(n)
 	}
@@ -187,7 +206,7 @@ func typegetputfn(typ string) (fn string) {
 	case "fixed16":
 		fn = "PutFixed16"
 	default:
-		fn = "Put"+typ
+		fn = "Put" + typ
 	}
 	return
 }
@@ -218,7 +237,7 @@ func typegetgetfn(typ string) (fn string) {
 	case "fixed16":
 		fn = "GetFixed16"
 	default:
-		fn = "Get"+typ
+		fn = "Get" + typ
 	}
 	return
 }
@@ -237,14 +256,14 @@ func addn(n int) (stmts []ast.Stmt) {
 	return addns(fmt.Sprint(n))
 }
 
-func simplecall(fun string, args... string) *ast.ExprStmt {
+func simplecall(fun string, args ...string) *ast.ExprStmt {
 	_args := []ast.Expr{}
 	for _, s := range args {
 		_args = append(_args, ast.NewIdent(s))
 	}
 	return &ast.ExprStmt{
 		X: &ast.CallExpr{
-			Fun: ast.NewIdent(fun),
+			Fun:  ast.NewIdent(fun),
 			Args: _args,
 		},
 	}
@@ -283,7 +302,7 @@ func newdecl(origname, name string, params, res []*ast.Field, stmts []ast.Stmt) 
 			List: []*ast.Field{
 				&ast.Field{
 					Names: []*ast.Ident{ast.NewIdent("self")},
-					Type: ast.NewIdent(origname),
+					Type:  ast.NewIdent(origname),
 				},
 			},
 		},
@@ -319,7 +338,7 @@ func getstructputgetlenfn(origfn *ast.FuncDecl, origname string) (decls []ast.De
 	getstmts = append(getstmts, &ast.ReturnStmt{})
 
 	decls = append(decls, &ast.FuncDecl{
-		Name: ast.NewIdent("Get"+origname),
+		Name: ast.NewIdent("Get" + origname),
 		Type: &ast.FuncType{
 			Params: &ast.FieldList{
 				List: []*ast.Field{
@@ -336,7 +355,7 @@ func getstructputgetlenfn(origfn *ast.FuncDecl, origname string) (decls []ast.De
 	})
 
 	decls = append(decls, &ast.FuncDecl{
-		Name: ast.NewIdent("Put"+origname),
+		Name: ast.NewIdent("Put" + origname),
 		Type: &ast.FuncType{
 			Params: &ast.FieldList{
 				List: []*ast.Field{
@@ -352,7 +371,7 @@ func getstructputgetlenfn(origfn *ast.FuncDecl, origname string) (decls []ast.De
 		Tok: token.CONST,
 		Specs: []ast.Spec{
 			&ast.ValueSpec{
-				Names: []*ast.Ident{ast.NewIdent("Len"+origname)},
+				Names:  []*ast.Ident{ast.NewIdent("Len" + origname)},
 				Values: []ast.Expr{ast.NewIdent(fmt.Sprint(totlen))},
 			},
 		},
@@ -371,7 +390,7 @@ func cc4decls(name string) (decls []ast.Decl) {
 				},
 				Values: []ast.Expr{
 					&ast.CallExpr{
-						Fun: ast.NewIdent("Tag"),
+						Fun:  ast.NewIdent("Tag"),
 						Args: []ast.Expr{&ast.BasicLit{Kind: token.INT, Value: fmt.Sprintf("0x%x", []byte(name))}},
 					},
 				},
@@ -431,7 +450,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 
 	callmarshal := func(name string) (stmts []ast.Stmt) {
 		callexpr := &ast.CallExpr{
-			Fun: ast.NewIdent(name+".Marshal"),
+			Fun:  ast.NewIdent(name + ".Marshal"),
 			Args: []ast.Expr{ast.NewIdent("b[n:]")},
 		}
 		assign := &ast.AssignStmt{
@@ -446,7 +465,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	callputstruct := func(typ, name string) (stmts []ast.Stmt) {
 		stmts = append(stmts, &ast.ExprStmt{
 			X: &ast.CallExpr{
-				Fun: ast.NewIdent(typegetputfn(typ)),
+				Fun:  ast.NewIdent(typegetputfn(typ)),
 				Args: []ast.Expr{ast.NewIdent("b[n:]"), ast.NewIdent(name)},
 			},
 		})
@@ -459,7 +478,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	}
 
 	calllenstruct := func(typ, name string) (stmts []ast.Stmt) {
-		inc := typegetlens(typ)+"*len("+name+")"
+		inc := typegetlens(typ) + "*len(" + name + ")"
 		stmts = append(stmts, &ast.AssignStmt{
 			Tok: token.ADD_ASSIGN,
 			Lhs: []ast.Expr{ast.NewIdent("n")},
@@ -470,7 +489,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 
 	calllen := func(name string) (stmts []ast.Stmt) {
 		callexpr := &ast.CallExpr{
-			Fun: ast.NewIdent(name+".Len"),
+			Fun:  ast.NewIdent(name + ".Len"),
 			Args: []ast.Expr{},
 		}
 		assign := &ast.AssignStmt{
@@ -484,13 +503,13 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 
 	foreach := func(name, field string, block []ast.Stmt) (stmts []ast.Stmt) {
 		rangestmt := &ast.RangeStmt{
-			Key: ast.NewIdent("_"),
+			Key:   ast.NewIdent("_"),
 			Value: ast.NewIdent(name),
 			Body: &ast.BlockStmt{
 				List: block,
 			},
 			Tok: token.DEFINE,
-			X: ast.NewIdent(field),
+			X:   ast.NewIdent(field),
 		}
 		stmts = append(stmts, rangestmt)
 		return
@@ -511,7 +530,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 				List: block,
 			},
 			Tok: token.DEFINE,
-			X: ast.NewIdent(field),
+			X:   ast.NewIdent(field),
 		}
 		stmts = append(stmts, rangestmt)
 		return
@@ -571,10 +590,22 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	var atomarrtypes []string
 	slicenamemap := map[string]string{}
 
+	// _ordered(Field) keeps every child in file order. The field is used
+	// for unmarshaling and children; when empty, marshaling falls back to
+	// the individually declared atom fields so existing writers still work.
+	orderedField := ""
+	for _, _stmt := range origfn.Body.List {
+		stmt := _stmt.(*ast.ExprStmt)
+		callexpr := stmt.X.(*ast.CallExpr)
+		if getexprs(callexpr.Fun) == "_ordered" {
+			orderedField = getexprs(callexpr.Args[0])
+		}
+	}
+
 	unmarshalatom := func(typ, init string) (stmts []ast.Stmt) {
 		return []ast.Stmt{
 			&ast.AssignStmt{Tok: token.DEFINE,
-				Lhs: []ast.Expr{ast.NewIdent("atom")}, Rhs: []ast.Expr{ast.NewIdent("&"+typ+"{"+init+"}")},
+				Lhs: []ast.Expr{ast.NewIdent("atom")}, Rhs: []ast.Expr{ast.NewIdent("&" + typ + "{" + init + "}")},
 			},
 			&ast.IfStmt{
 				Init: &ast.AssignStmt{
@@ -591,10 +622,10 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	unmrashalatoms := func() (stmts []ast.Stmt) {
 		blocks := []ast.Stmt{}
 
-		blocks = append(blocks, &ast.AssignStmt{ Tok: token.DEFINE, Lhs: []ast.Expr{ast.NewIdent("tag")},
+		blocks = append(blocks, &ast.AssignStmt{Tok: token.DEFINE, Lhs: []ast.Expr{ast.NewIdent("tag")},
 			Rhs: []ast.Expr{ast.NewIdent("Tag(pio.U32BE(b[n+4:]))")},
 		})
-		blocks = append(blocks, &ast.AssignStmt{ Tok: token.DEFINE, Lhs: []ast.Expr{ast.NewIdent("size")},
+		blocks = append(blocks, &ast.AssignStmt{Tok: token.DEFINE, Lhs: []ast.Expr{ast.NewIdent("size")},
 			Rhs: []ast.Expr{ast.NewIdent("int(pio.U32BE(b[n:]))")},
 		})
 		blocks = append(blocks, &ast.IfStmt{
@@ -604,17 +635,32 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 
 		cases := []ast.Stmt{}
 
+		// appendOrdered appends atom to the ordered list when one is declared.
+		appendOrdered := func() (stmts []ast.Stmt) {
+			if orderedField == "" {
+				return
+			}
+			stmts = append(stmts, &ast.AssignStmt{
+				Tok: token.ASSIGN,
+				Lhs: []ast.Expr{ast.NewIdent("self." + orderedField)},
+				Rhs: []ast.Expr{ast.NewIdent("append(self." + orderedField + ", atom)")},
+			})
+			return
+		}
+
 		for i, atom := range atomnames {
 			cases = append(cases, &ast.CaseClause{
 				List: []ast.Expr{ast.NewIdent(strings.ToUpper(struct2tag(atomtypes[i])))},
 				Body: []ast.Stmt{&ast.BlockStmt{
-					List: append(unmarshalatom(atomtypes[i], ""), simpleassign(token.ASSIGN, "self."+atom, "atom")),
+					List: append(append(unmarshalatom(atomtypes[i], ""),
+						simpleassign(token.ASSIGN, "self."+atom, "atom")),
+						appendOrdered()...),
 				}},
 			})
 		}
 
 		for i, atom := range atomarrnames {
-			selfatom := "self."+atom
+			selfatom := "self." + atom
 			cases = append(cases, &ast.CaseClause{
 				List: []ast.Expr{ast.NewIdent(strings.ToUpper(struct2tag(atomarrtypes[i])))},
 				Body: []ast.Stmt{&ast.BlockStmt{
@@ -624,7 +670,16 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 			})
 		}
 
-		if hasunknowns {
+		if orderedField != "" {
+			// Any unrecognized child is still kept, in file order.
+			init := "Tag_: tag, Data: b[n:n+size]"
+			cases = append(cases, &ast.CaseClause{
+				Body: []ast.Stmt{&ast.BlockStmt{
+					List: append(unmarshalatom("Dummy", init),
+						appendOrdered()...),
+				}},
+			})
+		} else if hasunknowns {
 			init := "Tag_: tag, Data: b[n:n+size]"
 			selfatom := "self.Unknowns"
 			cases = append(cases, &ast.CaseClause{
@@ -635,7 +690,7 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 		}
 
 		blocks = append(blocks, &ast.SwitchStmt{
-			Tag: ast.NewIdent("tag"),
+			Tag:  ast.NewIdent("tag"),
 			Body: &ast.BlockStmt{List: cases},
 		})
 
@@ -659,9 +714,9 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	ifnotnil := func(name string, block []ast.Stmt) (stmts []ast.Stmt) {
 		stmts = append(stmts, &ast.IfStmt{
 			Cond: &ast.BinaryExpr{
-				X: ast.NewIdent(name),
+				X:  ast.NewIdent(name),
 				Op: token.NEQ,
-				Y: ast.NewIdent("nil"),
+				Y:  ast.NewIdent("nil"),
 			},
 			Body: &ast.BlockStmt{List: block},
 		})
@@ -674,6 +729,19 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 			Lhs: []ast.Expr{ast.NewIdent(name)},
 			Rhs: []ast.Expr{ast.NewIdent("0")},
 		})
+		if orderedField != "" {
+			// Count the ordered list, or the legacy fields when it is empty.
+			src := "if len(self." + orderedField + ") > 0 {\n" +
+				name + " += len(self." + orderedField + ")\n} else {\n"
+			for _, atom := range atomnames {
+				src += "if self." + atom + " != nil { " + name + "++ }\n"
+			}
+			if hasunknowns {
+				src += name + " += len(self.Unknowns)\n"
+			}
+			stmts = append(stmts, parseStmts(src+"}")...)
+			return
+		}
 		for _, atom := range atomnames {
 			stmts = append(stmts, ifnotnil("self."+atom, []ast.Stmt{
 				&ast.IncDecStmt{X: ast.NewIdent(name), Tok: token.INC},
@@ -693,9 +761,9 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	checkcurlen := func(inc, debug string) (stmts []ast.Stmt) {
 		stmts = append(stmts, &ast.IfStmt{
 			Cond: &ast.BinaryExpr{
-				X: ast.NewIdent("len(b)"),
+				X:  ast.NewIdent("len(b)"),
 				Op: token.LSS,
-				Y: ast.NewIdent("n+"+inc),
+				Y:  ast.NewIdent("n+" + inc),
 			},
 			Body: &ast.BlockStmt{List: parseerrreturn(debug)},
 		})
@@ -710,20 +778,20 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 	}
 
 	checkstructlendo := func(typ, name, debug string,
-		foreach func(string,[]ast.Stmt)[]ast.Stmt,
+		foreach func(string, []ast.Stmt) []ast.Stmt,
 	) (stmts []ast.Stmt) {
-		inc := typegetlens(typ)+"*len("+name+")"
+		inc := typegetlens(typ) + "*len(" + name + ")"
 		stmts = append(stmts, checkcurlen(inc, debug)...)
 		stmts = append(stmts, foreach(name, append(
 			[]ast.Stmt{
 				&ast.AssignStmt{
 					Tok: token.ASSIGN,
 					Lhs: []ast.Expr{
-						ast.NewIdent(name+"[i]"),
+						ast.NewIdent(name + "[i]"),
 					},
 					Rhs: []ast.Expr{
 						&ast.CallExpr{
-							Fun: ast.NewIdent(typegetgetfn(typ)),
+							Fun:  ast.NewIdent(typegetgetfn(typ)),
 							Args: []ast.Expr{ast.NewIdent("b[n:]")},
 						},
 					},
@@ -869,10 +937,36 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 		}
 
 		if strings.HasPrefix(typ, "_") {
-			if typ == "_unknowns" {
+			if typ == "_unknowns" && orderedField == "" {
 				marstmts = append(marstmts, foreachunknowns(callmarshal("atom"))...)
 				lenstmts = append(lenstmts, foreachunknowns(calllen("atom"))...)
 				childrenstmts = append(childrenstmts, simpleassign(token.ASSIGN, "r", "append(r, self.Unknowns...)"))
+			}
+			if typ == "_ordered" {
+				field := name
+				// Prefer the ordered list when populated; otherwise fall back to
+				// the legacy atom fields so hand-built atoms marshal as before.
+				mars := "if len(self." + field + ") > 0 {\nfor _, atom := range self." + field + " { n += atom.Marshal(b[n:]) }\n} else {\n"
+				lens := "if len(self." + field + ") > 0 {\nfor _, atom := range self." + field + " { n += atom.Len() }\n} else {\n"
+				kids := "if len(self." + field + ") > 0 {\nr = append(r, self." + field + "...)\n} else {\n"
+				for _, adecl := range atomnames {
+					mars += "if self." + adecl + " != nil { n += self." + adecl + ".Marshal(b[n:]) }\n"
+					lens += "if self." + adecl + " != nil { n += self." + adecl + ".Len() }\n"
+					kids += "if self." + adecl + " != nil { r = append(r, self." + adecl + ") }\n"
+				}
+				for _, adecl := range atomarrnames {
+					mars += "for _, atom := range self." + adecl + " { n += atom.Marshal(b[n:]) }\n"
+					lens += "for _, atom := range self." + adecl + " { n += atom.Len() }\n"
+					kids += "r = append(r, self." + adecl + "...)\n"
+				}
+				if hasunknowns {
+					mars += "for _, atom := range self.Unknowns { n += atom.Marshal(b[n:]) }\n"
+					lens += "for _, atom := range self.Unknowns { n += atom.Len() }\n"
+					kids += "r = append(r, self.Unknowns...)\n"
+				}
+				marstmts = append(marstmts, parseStmts(mars+"}")...)
+				lenstmts = append(lenstmts, parseStmts(lens+"}")...)
+				childrenstmts = append(childrenstmts, parseStmts(kids+"}")...)
 			}
 			if typ == "_skip" {
 				marstmts = append(marstmts, addns(name)...)
@@ -905,6 +999,13 @@ func getatommarshalfn(origfn *ast.FuncDecl,
 			unmarstmts = append(unmarstmts, addn(typegetlen(typ))...)
 			unmarstmts = append(unmarstmts, makeslice("self."+field, slicenamemap[field], name)...)
 			continue
+		}
+
+		// With _ordered, the child atoms are serialized through the ordered
+		// list (falling back to the legacy fields inside that block), so the
+		// per-field default statements must not be emitted again.
+		if orderedField != "" && (typ == "atom" || typ == "atoms") {
+			defmarstmts, deflenstmts, defunmarstmts, defchildrenstmts = nil, nil, nil, nil
 		}
 
 		marstmts = append(marstmts, defmarstmts...)
@@ -1054,4 +1155,3 @@ func main() {
 		genatoms(os.Args[2], os.Args[3])
 	}
 }
-
