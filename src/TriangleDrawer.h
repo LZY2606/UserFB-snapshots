@@ -41,9 +41,27 @@ public:
   , depthBuffer(depthBuffer)
   , color(0)
   , textureImageData(0)
+  , scissorEnabled_(false)
+  , scissorX0_(0), scissorX1_(0), scissorY0_(0), scissorY1_(0)
   {
     lightDirection = G3D::normalize(lightDirection);
   }
+
+  // Half-open scissor rectangle [x0,x1) x [y0,y1). Disabled by default.
+  // When enabled every fill path only reads or writes color/depth and only
+  // samples the material inside the rectangle; coordinate sampling and
+  // interpolation advancement are otherwise unchanged.
+  void setScissor(int x0, int x1, int y0, int y1)
+  {
+    scissorEnabled_ = true;
+    scissorX0_ = x0;
+    scissorX1_ = x1;
+    scissorY0_ = y0;
+    scissorY1_ = y1;
+  }
+
+  void clearScissor() { scissorEnabled_ = false; }
+  bool scissorEnabled() const { return scissorEnabled_; }
 
   void wireframeTriangle(ImageData& imageData,
                          const Triangle& triangle,
@@ -77,6 +95,17 @@ public:
   void barycentricO2(ImageData& imageData, const Triangle& triangle);
 
 private:
+
+  bool scissorEnabled_;
+  int scissorX0_, scissorX1_, scissorY0_, scissorY1_;
+
+  // True when the pixel may be written under the current scissor.
+  bool insideScissor(int x, int y) const
+  {
+    return !scissorEnabled_ ||
+           (x >= scissorX0_ && x < scissorX1_ &&
+            y >= scissorY0_ && y < scissorY1_);
+  }
 
 
     // Used by scanlineTriangle

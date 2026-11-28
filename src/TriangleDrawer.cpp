@@ -36,8 +36,18 @@ inline void TriangleDrawer::scanline(ImageData& imageData,
   const int dx = rightx - leftx;
   if (dx) {
     const Vertex4f scanlinestep = (right-left)/dx;
-    const int xstart = std::max(0, leftx);
-    const int xend   = std::min((int)imageData.width()-1, rightx) ;
+    int xstart = std::max(0, leftx);
+    int xend   = std::min((int)imageData.width()-1, rightx) ;
+    if (scissorEnabled_) {
+      if (y < scissorY0_ || y >= scissorY1_) {
+        return;
+      }
+      xstart = std::max(xstart, scissorX0_);
+      xend   = std::min(xend, scissorX1_ - 1);
+      if (xstart > xend) {
+        return;
+      }
+    }
     for (int x=xstart; x<=xend; x++) {
       const int xsteps = x-leftx;
       const Vertex4f tex = left + scanlinestep * xsteps;
@@ -152,9 +162,13 @@ scanlineTriangle(ImageData& imageData, const Triangle& triangle)
   if (dytopmid) {
     const Vertex4f leftStep  = isMidLeft ? (mid-top)/dytopmid : topbotstep;
     const Vertex4f rightStep = isMidLeft ? topbotstep : (mid-top)/dytopmid;
-    const int ystart = std::max(0, topy);
-    const int yend   = std::min((int)imageData.height()-1, midy);
-    for (int y=ystart; y<=yend; y++) {
+    int ystart = std::max(0, topy);
+    int yend   = std::min((int)imageData.height()-1, midy);
+    if (scissorEnabled_) {
+      ystart = std::max(ystart, scissorY0_);
+      yend   = std::min(yend, scissorY1_ - 1);
+    }
+    if (ystart <= yend) for (int y=ystart; y<=yend; y++) {
       const int ysteps = y - topy;
       const Vertex4f left = top + leftStep * ysteps;
       const Vertex4f right = top + rightStep * ysteps;
@@ -186,9 +200,13 @@ scanlineTriangle(ImageData& imageData, const Triangle& triangle)
     }
     const Vertex4f leftStep  = isMidLeft ? (bot-mid)/dymidbot : topbotstep;
     const Vertex4f rightStep = isMidLeft ? topbotstep : (bot-mid2)/dymidbot;
-    const int ystart = std::max(0, midy);
-    const int yend   = std::min((int)imageData.height()-1, boty);
-    for (int y=ystart; y<=yend; y++) {
+    int ystart = std::max(0, midy);
+    int yend   = std::min((int)imageData.height()-1, boty);
+    if (scissorEnabled_) {
+      ystart = std::max(ystart, scissorY0_);
+      yend   = std::min(yend, scissorY1_ - 1);
+    }
+    if (ystart <= yend) for (int y=ystart; y<=yend; y++) {
       const int ysteps  = y - midy;
       const Vertex4f left = mid + leftStep * ysteps;
       const Vertex4f right = mid2 + rightStep * ysteps;
@@ -204,6 +222,9 @@ void TriangleDrawer::barycentricPixel(ImageData& imageData,
                                       float alp, float bet, float gam,
                                       double w)
 {
+  if (!insideScissor(x, y)) {
+    return;
+  }
   const Vertex4f& a = t.vertices[0];
   const Vertex4f& b = t.vertices[1];
   const Vertex4f& c = t.vertices[2];
@@ -295,10 +316,19 @@ barycentricTriangle(ImageData& imageData, const Triangle& triangle)
   const float minXf = std::min(a.x(), std::min(b.x(), c.x()));
   const float maxYf = std::max(a.y(), std::max(b.y(), c.y()));
   const float minYf = std::min(a.y(), std::min(b.y(), c.y()));
-  const int maxX = std::min(std::ceil(maxXf), (float)w);
+  int maxX = std::min(std::ceil(maxXf), (float)w);
   int minX = std::max((int)std::floor(minXf), 0);
-  const int maxY = std::min(std::ceil(maxYf), (float)h);
-  const int minY = std::max((int)std::floor(minYf), 0);
+  int maxY = std::min(std::ceil(maxYf), (float)h);
+  int minY = std::max((int)std::floor(minYf), 0);
+  if (scissorEnabled_) {
+    minX = std::max(minX, scissorX0_);
+    maxX = std::min(maxX, scissorX1_);
+    minY = std::max(minY, scissorY0_);
+    maxY = std::min(maxY, scissorY1_);
+    if (minX >= maxX || minY >= maxY) {
+      return;
+    }
+  }
 
   double area = G3D::crossProduct2D(a.pos, b.pos, c.pos);
 
@@ -366,10 +396,19 @@ barycentricO1(ImageData& imageData, const Triangle& triangle)
   const double minXf = std::min(a.x(), std::min(b.x(), c.x()));
   const double maxYf = std::max(a.y(), std::max(b.y(), c.y()));
   const double minYf = std::min(a.y(), std::min(b.y(), c.y()));
-  const int maxX = std::min(std::ceil(maxXf), (double)w);
-  const int minX = std::max(std::floor(minXf), 0.0);
-  const int maxY = std::min(std::ceil(maxYf), (double)h);
-  const int minY = std::max(std::floor(minYf), 0.0);
+  int maxX = std::min(std::ceil(maxXf), (double)w);
+  int minX = std::max(std::floor(minXf), 0.0);
+  int maxY = std::min(std::ceil(maxYf), (double)h);
+  int minY = std::max(std::floor(minYf), 0.0);
+  if (scissorEnabled_) {
+    minX = std::max(minX, scissorX0_);
+    maxX = std::min(maxX, scissorX1_);
+    minY = std::max(minY, scissorY0_);
+    maxY = std::min(maxY, scissorY1_);
+    if (minX >= maxX || minY >= maxY) {
+      return;
+    }
+  }
 
   double area = G3D::crossProduct2D(a.pos, b.pos, c.pos);
 
@@ -449,8 +488,18 @@ inline int TriangleDrawer::barycentricScanline(ImageData& imageData,
   int newMinX = -1;
   int finalX = 0;
   bool wasInside = false;
-  const int xstart = std::max(0, leftx);
-  const int xend   = std::min((int)imageData.width()-1, rightx) ;
+  int xstart = std::max(0, leftx);
+  int xend   = std::min((int)imageData.width()-1, rightx) ;
+  if (scissorEnabled_) {
+    if (y < scissorY0_ || y >= scissorY1_) {
+      return leftx;
+    }
+    xstart = std::max(xstart, scissorX0_);
+    xend   = std::min(xend, scissorX1_ - 1);
+    if (xstart > xend) {
+      return leftx;
+    }
+  }
   const Vector4f p(xstart + 0.5f , y + 0.5f);
   double w0 = G3D::crossProduct2D(b.pos, c.pos, p);
   double w1 = G3D::crossProduct2D(c.pos, a.pos, p);

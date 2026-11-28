@@ -37,6 +37,61 @@ displayed with [SetDIBitsToDevice](https://learn.microsoft.com/en-us/windows/win
 - Z Buffer
 - Flat and Smooth/Gourand Lighting
 
+## Retained mode and local redraw
+
+[RetainedRenderer](src/RetainedRenderer.h) keeps a scene of named objects and
+repaints only the 8x8 tiles affected by a change, instead of redrawing the
+whole canvas or erasing whole objects (which would also wipe whatever lies
+behind them). Objects are copied on `set()`, including their texture, so the
+caller can reuse or free the originals. The actual triangle filling still
+goes through the existing `TriangleDrawer` paths.
+
+```cpp
+#include "RetainedRenderer.h"
+using namespace al::graphics;
+
+// Fixed-size canvas, one rasterization algorithm, one background color.
+RetainedRenderer renderer(320, 240, TriangleDrawer::BARYCENTRIC_O1,
+                          ImageData::makePixel(0, 0, 0, 255));
+
+// A solid, unlit material. Pass an ImageData* as the last argument to make
+// the material own a texture snapshot (DRAW_PERSPECTIVE / DRAW_AFFINE).
+Material material(TriangleDrawer::DRAW_SOLID,
+                  TriangleDrawer::LIGHTS_STYLE_NONE,
+                  Vector3f(1.0f, 0.0f, 1.0f), 0 /* no texture */);
+
+std::vector<Triangle> triangles;
+triangles.push_back(Triangle(10, 10, 0, 10, 60, 0, 70, 10, 0,
+                             ImageData::makePixel(220, 20, 20, 255)));
+
+// Publish (or replace) object 7. New ids draw after existing ones; replacing
+// an id keeps its draw order. Triangles and the material are copied.
+renderer.set(7, triangles, material);
+renderer.flush();                       // first flush initializes the canvas
+
+renderer.set(7, movedTriangles, material); // move the object
+renderer.erase(3);                          // or delete one
+renderer.flush();   // only the union of old and new coverage is repainted
+
+const ImageData& image = renderer.image();  // read-only color buffer
+const ZBuffer& depth  = renderer.depth();   // read-only depth buffer
+RenderStats stats     = renderer.stats();   // last flush: dirty_tiles,
+                                            // candidate_visits, raster_calls
+renderer.flush();   // no pending changes: zero raster work, bytes untouched
+```
+
+`TriangleDrawer` also has an optional, half-open scissor rectangle
+`[x0,x1) x [y0,y1]`, disabled by default. All four fill paths and their
+direct entry points honor it; outside the rectangle no color/depth is read
+or written and no material is sampled, while coordinate sampling and
+interpolation steps stay unchanged.
+
+```cpp
+TriangleDrawer drawer(&depthBuffer);
+drawer.setScissor(16, 32, 8, 24);   // clip every triangle to this rectangle
+drawer.clearScissor();              // back to drawing the whole canvas
+```
+
 ## Libraries Used
 
 - [lodepng](https://github.com/lvandeve/lodepng) for PNG loading
