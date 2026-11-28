@@ -43,11 +43,18 @@ type File struct {
 	binds       types.Binds
 	rebases     []types.Rebase
 	rebasesDone bool
+	// dyldInfoStreamsDone marks that both the rebase and bind LC_DYLD_INFO
+	// streams (including threaded chains) have been parsed together once.
+	dyldInfoStreamsDone bool
 
 	dyldInfoCacheBuilt    bool
 	dyldInfoRebaseTargets map[uint64]uint64
 	dyldInfoRebaseValues  map[uint64]struct{}
-	dyldInfoBindsByAddr   map[uint64]types.Bind
+	// dyldInfoThreadedRebaseByRaw maps an encoded threaded slot value to its
+	// decoded target VM address. Classic rebase values stay in
+	// dyldInfoRebaseValues so their raw value is also the target.
+	dyldInfoThreadedRebaseByRaw map[uint64]uint64
+	dyldInfoBindsByAddr         map[uint64]types.Bind
 
 	objc         *objcreader.Reader
 	swift        map[uint64]any
@@ -1794,9 +1801,11 @@ func (f *File) ResetFixupsCache() {
 	f.binds = nil
 	f.rebases = nil
 	f.rebasesDone = false
+	f.dyldInfoStreamsDone = false
 	f.dyldInfoCacheBuilt = false
 	f.dyldInfoRebaseTargets = nil
 	f.dyldInfoRebaseValues = nil
+	f.dyldInfoThreadedRebaseByRaw = nil
 	f.dyldInfoBindsByAddr = nil
 	if f.vma != nil {
 		f.vma.ChainedPointerFormat = 0
@@ -1892,6 +1901,7 @@ func (f *File) buildDyldInfoFixupsCache() error {
 
 	f.dyldInfoRebaseTargets = make(map[uint64]uint64)
 	f.dyldInfoRebaseValues = make(map[uint64]struct{})
+	f.dyldInfoThreadedRebaseByRaw = make(map[uint64]uint64)
 	f.dyldInfoBindsByAddr = make(map[uint64]types.Bind)
 
 	rebases, err := f.GetRebaseInfo()
@@ -1900,6 +1910,13 @@ func (f *File) buildDyldInfoFixupsCache() error {
 	}
 	for _, rebase := range rebases {
 		addr := rebase.Start + rebase.Offset
+		if rebase.Threaded != nil {
+			// A threaded slot's raw bits are an encoding, not the target.
+			target := f.normalizeDyldInfoPointer(rebase.Threaded.Target)
+			f.dyldInfoRebaseTargets[addr] = target
+			f.dyldInfoThreadedRebaseByRaw[rebase.Value] = target
+			continue
+		}
 		f.dyldInfoRebaseTargets[addr] = f.normalizeDyldInfoPointer(rebase.Value)
 		f.dyldInfoRebaseValues[rebase.Value] = struct{}{}
 	}
@@ -1952,6 +1969,9 @@ func (f *File) decodeDyldInfoPointer(value uint64) (uint64, bool) {
 
 	if err := f.buildDyldInfoFixupsCache(); err != nil {
 		return 0, false
+	}
+	if target, ok := f.dyldInfoThreadedRebaseByRaw[value]; ok {
+		return target, true
 	}
 	if _, ok := f.dyldInfoRebaseValues[value]; !ok {
 		return 0, false
@@ -3388,78 +3408,12 @@ func (f *File) GetBindInfo() (types.Binds, error) {
 	if f.binds != nil {
 		return f.binds, nil
 	}
-	if dinfo := f.DyldInfo(); dinfo != nil {
-		if dinfo.BindSize > 0 {
-			dat := make([]byte, dinfo.BindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.BindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.BIND_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-		if dinfo.WeakBindSize > 0 {
-			dat := make([]byte, dinfo.WeakBindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.WeakBindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read weak bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.WEAK_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-		if dinfo.LazyBindSize > 0 {
-			dat := make([]byte, dinfo.LazyBindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.LazyBindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read lazy bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.LAZY_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-	} else if dinfo := f.DyldInfoOnly(); dinfo != nil {
-		if dinfo.BindSize > 0 {
-			dat := make([]byte, dinfo.BindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.BindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.BIND_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-		if dinfo.WeakBindSize > 0 {
-			dat := make([]byte, dinfo.WeakBindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.WeakBindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read weak bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.WEAK_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-		if dinfo.LazyBindSize > 0 {
-			dat := make([]byte, dinfo.LazyBindSize)
-			if _, err := f.cr.ReadAt(dat, int64(dinfo.LazyBindOff)); err != nil {
-				return nil, fmt.Errorf("failed to read lazy bind info: %v", err)
-			}
-			bs, err := f.parseBinds(bytes.NewReader(dat), types.LAZY_KIND)
-			if err != nil {
-				return nil, err
-			}
-			f.binds = append(f.binds, bs...)
-		}
-	} else {
+	if f.DyldInfo() == nil && f.DyldInfoOnly() == nil {
 		return nil, ErrMachODyldInfoNotFound
 	}
-
+	if err := f.parseDyldInfoStreams(); err != nil {
+		return nil, err
+	}
 	return f.binds, nil
 }
 
@@ -3467,41 +3421,12 @@ func (f *File) GetRebaseInfo() ([]types.Rebase, error) {
 	if f.rebasesDone {
 		return f.rebases, nil
 	}
-	var (
-		rebaseOff  uint32
-		rebaseSize uint32
-	)
-
-	switch {
-	case f.DyldInfo() != nil:
-		dinfo := f.DyldInfo()
-		rebaseOff = dinfo.RebaseOff
-		rebaseSize = dinfo.RebaseSize
-	case f.DyldInfoOnly() != nil:
-		dinfo := f.DyldInfoOnly()
-		rebaseOff = dinfo.RebaseOff
-		rebaseSize = dinfo.RebaseSize
-	default:
+	if f.DyldInfo() == nil && f.DyldInfoOnly() == nil {
 		return nil, ErrMachODyldInfoNotFound
 	}
-
-	if rebaseSize == 0 {
-		f.rebasesDone = true
-		return nil, nil
-	}
-
-	dat := make([]byte, rebaseSize)
-	if _, err := f.cr.ReadAt(dat, int64(rebaseOff)); err != nil {
-		return nil, fmt.Errorf("failed to read rebase info: %v", err)
-	}
-
-	rebases, err := f.parseRebase(bytes.NewReader(dat))
-	if err != nil {
+	if err := f.parseDyldInfoStreams(); err != nil {
 		return nil, err
 	}
-
-	f.rebases = rebases
-	f.rebasesDone = true
 	return f.rebases, nil
 }
 
@@ -3529,11 +3454,14 @@ func (f *File) GetExports() ([]trie.TrieExport, error) {
 	return nil, nil
 }
 
-func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, error) {
+func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, []types.Rebase, error) {
 	var binds []types.Bind
+	var threadedRebases []types.Rebase
 	var ordinalTable []types.Bind
-	var ordinalTableSize uint64
 	var segOffset uint64
+	// threadedSegment names the segment the next THREADED APPLY walks. It is
+	// only used to locate slots; ordinal-table templates never take it.
+	var threadedSegment string
 
 	useThreadedRebaseBind := false
 	bind := types.Bind{Kind: kind}
@@ -3545,7 +3473,7 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		imm := ptr & types.BIND_IMMEDIATE_MASK
@@ -3554,7 +3482,7 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		switch opcode {
 		case types.BIND_OPCODE_DONE:
 			if kind != types.LAZY_KIND {
-				return binds, nil
+				return binds, threadedRebases, nil
 			}
 			bind = types.Bind{Kind: kind}
 		case types.BIND_OPCODE_SET_DYLIB_ORDINAL_IMM:
@@ -3562,7 +3490,7 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		case types.BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB:
 			i, err := trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			bind.Dylib = f.LibraryOrdinalName(int(i))
 		case types.BIND_OPCODE_SET_DYLIB_SPECIAL_IMM:
@@ -3574,7 +3502,7 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		case types.BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM:
 			s, err := readString(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			bind.Name = strings.Trim(s, "\x00")
 			bind.Flags = imm
@@ -3583,26 +3511,40 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		case types.BIND_OPCODE_SET_ADDEND_SLEB:
 			add, err := trie.ReadSleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			bind.Addend = add
 		case types.BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB:
 			segOffset, err = trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			bind.Start = f.Segments()[imm].Addr
-			bind.Segment = f.Segments()[imm].Name
-			bind.SegStart = f.Segments()[imm].Offset
+			if int(imm) >= len(f.Segments()) {
+				return nil, nil, fmt.Errorf("bind segment index %d out of range", imm)
+			}
+			seg := f.Segments()[imm]
+			bind.Start = seg.Addr
+			bind.Segment = seg.Name
+			bind.SegStart = seg.Offset
+			threadedSegment = seg.Name
 		case types.BIND_OPCODE_ADD_ADDR_ULEB:
 			out, err := trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			segOffset += out
 		case types.BIND_OPCODE_DO_BIND:
 			if useThreadedRebaseBind {
-				ordinalTable = append(ordinalTable, bind)
+				// The ordinal table only stores symbol/dylib/flags/addend
+				// templates. Slot location is decided at each THREADED APPLY.
+				ordinalTable = append(ordinalTable, types.Bind{
+					Name:   bind.Name,
+					Type:   bind.Type,
+					Kind:   kind,
+					Flags:  bind.Flags,
+					Addend: bind.Addend,
+					Dylib:  bind.Dylib,
+				})
 			} else {
 				if sec := f.FindSectionForVMAddr(f.Segment(bind.Segment).Addr + segOffset); sec != nil {
 					bind.Section = sec.Name
@@ -3619,7 +3561,7 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 			binds = append(binds, bind)
 			off, err := trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			segOffset += off + f.pointerSize()
 		case types.BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED:
@@ -3632,11 +3574,11 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		case types.BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB:
 			count, err := trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			skip, err := trie.ReadUleb128(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for i := uint64(0); i < count; i++ {
 				if sec := f.FindSectionForVMAddr(f.Segment(bind.Segment).Addr + segOffset); sec != nil {
@@ -3649,68 +3591,27 @@ func (f *File) parseBinds(r *bytes.Reader, kind types.BindKind) ([]types.Bind, e
 		case types.BIND_OPCODE_THREADED:
 			switch imm {
 			case types.BIND_SUBOPCODE_THREADED_SET_BIND_ORDINAL_TABLE_SIZE_ULEB:
-				ordinalTableSize, err = trie.ReadUleb128(r)
-				if err != nil {
-					return nil, err
+				if _, err = trie.ReadUleb128(r); err != nil { // ordinal table size
+					return nil, nil, err
 				}
 				useThreadedRebaseBind = true
 			case types.BIND_SUBOPCODE_THREADED_APPLY: // parse chain
-				delta := uint64(0)
-				for {
-					var ptr uint64
-					f.cr.Seek(int64(f.Segment(bind.Segment).Offset+segOffset), io.SeekStart)
-					if err := binary.Read(f.cr, f.ByteOrder, &ptr); err != nil {
-						return nil, fmt.Errorf("failed to read pointer: %v", err)
-					}
-					if (ptr & (1 << 62)) == 0 { // isRebase TODO: handle rebases
-						if (ptr & (1 << 63)) != 0 { // isAuthenticated
-							// uint16_t diversity = (uint16_t)(value >> 32);
-							// bool hasAddressDiversity = (value & (1ULL << 48)) != 0;
-							// uint8_t key = (uint8_t)((value >> 49) & 0x3);
-							// static const char* keyNames[] = {
-							// 	"IA", "IB", "DA", "DB"
-							// };
-							// printf("%-7s %-16s 0x%08llX %10s  %5lld %-16s %s%s with value 0x%016llX (JOP: diversity %d, address %s, %s)\n", segName, sectionName(segIndex, segStartAddr+segOffset), segStartAddr+segOffset, typeName, addend, fromDylib, symbolName, weak_import, value, diversity, hasAddressDiversity ? "true" : "false", keyNames[key]);
-						} else {
-							// // Regular pointer which needs to fit in 51-bits of value.
-							// // C++ RTTI uses the top bit, so we'll allow the whole top-byte
-							// // and the signed-extended bottom 43-bits to be fit in to 51-bits.
-							// uint64_t top8Bits = value & 0x0007F80000000000ULL;
-							// uint64_t bottom43Bits = value & 0x000007FFFFFFFFFFULL;
-							// uint64_t targetValue = ( top8Bits << 13 ) | (((intptr_t)(bottom43Bits << 21) >> 21) & 0x00FFFFFFFFFFFFFF);
-							// targetValue = targetValue + slide;
-							// *(uint64_t*)address = targetValue;
-						}
-					} else {
-						// the ordinal is bits [0..15]
-						ord := ptr & 0xFFFF
-						// XXX: there is a note in LIEF source about adding +1 to ordinalTableSize
-						// when parsing it because of ld64 - I haven't investigated yet - fG!
-						if ord > ordinalTableSize { // TODO: make sure this is right
-							return nil, fmt.Errorf("bind ordinal is out of range")
-						}
-						ordinalTable[ord].Value = ptr
-						ordinalTable[ord].SegOffset = segOffset
-						binds = append(binds, ordinalTable[ord])
-					}
-					// The delta is bits [51..61]
-					// And bit 62 is to tell us if we are a rebase (0) or bind (1)
-					ptr &= ^uint64(1 << 62)
-					delta = (ptr & 0x3FF8000000000000) >> 51
-					segOffset += delta * f.pointerSize()
-					if delta == 0 {
-						break
-					}
+				chainBinds, chainRebases, applyErr := f.applyThreadedChain(
+					ordinalTable, kind, threadedSegment, segOffset)
+				if applyErr != nil {
+					return nil, nil, applyErr
 				}
+				binds = append(binds, chainBinds...)
+				threadedRebases = append(threadedRebases, chainRebases...)
 			default:
-				return nil, fmt.Errorf("bad threaded bind subopcode %#02x", imm)
+				return nil, nil, fmt.Errorf("bad threaded bind subopcode %#02x", imm)
 			}
 		default:
-			return nil, fmt.Errorf("bad bind opcode %#02x", opcode)
+			return nil, nil, fmt.Errorf("bad bind opcode %#02x", opcode)
 		}
 	}
 
-	return binds, nil
+	return binds, threadedRebases, nil
 }
 
 func (f *File) parseRebase(r *bytes.Reader) ([]types.Rebase, error) {

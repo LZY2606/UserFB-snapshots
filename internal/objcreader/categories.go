@@ -31,8 +31,15 @@ func (f *Reader) GetObjCCategories() ([]objc.Category, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, ptr := range ptrs {
-			category, err := f.readObjCCategory(f.ConvertPointer(ptr))
+		for idx := range ptrs {
+			// Resolve each entry from its source slot so threaded fixup
+			// encodings are not mistaken for a category address.
+			slot := sec.Addr + uint64(idx)*f.PointerSize()
+			vmaddr, err := f.GetSlidPointerAtAddress(slot)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read category pointer at %#x: %w", slot, err)
+			}
+			category, err := f.readObjCCategory(vmaddr)
 			if err != nil {
 				return nil, err
 			}
@@ -71,16 +78,33 @@ func (f *Reader) readObjCCategory(vmaddr uint64) (*objc.Category, error) {
 		return nil, fmt.Errorf("failed to read %T: %v", ptr, err)
 	}
 	category := &objc.Category{VMAddr: vmaddr}
-	ptr.NameVMAddr = f.ConvertPointer(ptr.NameVMAddr)
+
+	// Resolve the name and class fields from their source slots rather than
+	// treating encoded fixup bits as addresses. A threaded rebase decodes to
+	// its target; an external bind keeps its raw value and is resolved by name
+	// through the slot address.
+	nameSlot := vmaddr + uint64(unsafe.Offsetof(ptr.NameVMAddr))
+	nameAddr, err := f.GetSlidPointerAtAddress(nameSlot)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read category name pointer at %#x: %w", nameSlot, err)
+	}
+	ptr.NameVMAddr = nameAddr
 	category.Name, err = f.GetCString(ptr.NameVMAddr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read cstring: %v", err)
 	}
+
+	classSlot := vmaddr + uint64(unsafe.Offsetof(ptr.ClsVMAddr))
 	hasClass := ptr.ClsVMAddr != 0
+	classAddr := ptr.ClsVMAddr
 	if hasClass {
-		ptr.ClsVMAddr = f.ConvertPointer(ptr.ClsVMAddr)
+		classAddr, err = f.GetSlidPointerAtAddress(classSlot)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read category class pointer at %#x: %w", classSlot, err)
+		}
+		ptr.ClsVMAddr = classAddr
 	}
-	category.Class, err = f.objcCategoryClass(vmaddr, ptr.ClsVMAddr, hasClass)
+	category.Class, err = f.objcCategoryClass(classSlot, classAddr, hasClass)
 	if err != nil {
 		return nil, err
 	}
@@ -138,11 +162,10 @@ func (f *Reader) readObjCCategoryMethods(category *objc.Category, ptr *objc.Cate
 }
 
 func (f *Reader) objcCategoryClass(
-	categoryAddr, classAddr uint64, hasClass bool,
+	classSlot, classAddr uint64, hasClass bool,
 ) (*objc.Class, error) {
 	if !hasClass {
-		var ptr objc.CategoryT
-		return f.objcCategoryBind(categoryAddr+uint64(unsafe.Offsetof(ptr.ClsVMAddr)), nil)
+		return f.objcCategoryBind(classSlot, nil)
 	}
 	if value, ok := f.GetObjC(classAddr); ok {
 		return value.(*objc.Class), nil
@@ -155,7 +178,7 @@ func (f *Reader) objcCategoryClass(
 	if !f.HasFixups() {
 		return &objc.Class{}, nil
 	}
-	return f.objcCategoryBind(classAddr, err)
+	return f.objcCategoryBind(classSlot, err)
 }
 
 func (f *Reader) objcCategoryBind(addr uint64, classErr error) (*objc.Class, error) {
@@ -190,8 +213,14 @@ func (f *Reader) GetObjCNonLazyCategories() ([]objc.Category, error) {
 				if err != nil {
 					return nil, err
 				}
-				for _, ptr := range ptrs {
-					ptr = f.ConvertPointer(ptr)
+				for idx := range ptrs {
+					// Resolve each entry from its source slot so threaded
+					// fixup encodings are not mistaken for a category address.
+					slot := sec.Addr + uint64(idx)*f.PointerSize()
+					ptr, err := f.GetSlidPointerAtAddress(slot)
+					if err != nil {
+						return nil, fmt.Errorf("failed to read non-lazy category pointer at %#x: %w", slot, err)
+					}
 					if c, ok := f.GetObjC(ptr); ok {
 						cats = append(cats, *c.(*objc.Category))
 					} else {
@@ -221,8 +250,24 @@ func (f *Reader) parseCategory(vmaddr uint64) (*objc.Category, error) {
 		return nil, fmt.Errorf("failed to read %T: %v", categoryPtr, err)
 	}
 
-	categoryPtr.NameVMAddr = f.ConvertPointer(categoryPtr.NameVMAddr)
-	categoryPtr.ClsVMAddr = f.ConvertPointer(categoryPtr.ClsVMAddr)
+	// Resolve the name and class fields from their source slots so encoded
+	// fixup bits are never treated as addresses or bind slots.
+	nameSlot := vmaddr + uint64(unsafe.Offsetof(categoryPtr.NameVMAddr))
+	nameAddr, err := f.GetSlidPointerAtAddress(nameSlot)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read non-lazy category name pointer at %#x: %w", nameSlot, err)
+	}
+	categoryPtr.NameVMAddr = nameAddr
+	classSlot := vmaddr + uint64(unsafe.Offsetof(categoryPtr.ClsVMAddr))
+	hasClass := categoryPtr.ClsVMAddr != 0
+	var classAddr uint64
+	if hasClass {
+		classAddr, err = f.GetSlidPointerAtAddress(classSlot)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read non-lazy category class pointer at %#x: %w", classSlot, err)
+		}
+		categoryPtr.ClsVMAddr = classAddr
+	}
 	categoryPtr.InstanceMethodsVMAddr = f.ConvertPointer(categoryPtr.InstanceMethodsVMAddr)
 	categoryPtr.ClassMethodsVMAddr = f.ConvertPointer(categoryPtr.ClassMethodsVMAddr)
 	categoryPtr.ProtocolsVMAddr = f.ConvertPointer(categoryPtr.ProtocolsVMAddr)
@@ -233,9 +278,15 @@ func (f *Reader) parseCategory(vmaddr uint64) (*objc.Category, error) {
 		return nil, fmt.Errorf("failed to read cstring: %v", err)
 	}
 
+	class, err := f.objcCategoryClass(classSlot, classAddr, hasClass)
+	if err != nil {
+		return nil, err
+	}
+
 	return &objc.Category{
 		Name:      name,
 		VMAddr:    vmaddr,
+		Class:     class,
 		CategoryT: categoryPtr,
 	}, nil
 }

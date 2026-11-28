@@ -30,6 +30,9 @@ type Rebase struct {
 	Start   uint64
 	Offset  uint64
 	Value   uint64
+	// Threaded is set for slots produced by a legacy arm64e THREADED fixup
+	// chain (BIND_OPCODE_THREADED). It is nil for classic rebase opcodes.
+	Threaded *ThreadedPointerInfo
 }
 
 func (r Rebase) String() string {
@@ -120,6 +123,34 @@ type Bind struct {
 	Start     uint64
 	Dylib     string
 	Value     uint64
+	// Threaded is set for slots produced by a legacy arm64e THREADED fixup
+	// chain (BIND_OPCODE_THREADED). It is nil for classic bind opcodes.
+	Threaded *ThreadedPointerInfo
+}
+
+// ThreadedPointerInfo describes a single slot of a legacy arm64e THREADED
+// fixup chain encoded through LC_DYLD_INFO_ONLY (no LC_DYLD_CHAINED_FIXUPS).
+// The fields only interpret the source slot's raw bits; no pointer
+// authentication is performed or validated.
+type ThreadedPointerInfo struct {
+	// Target is the decoded target VM address for a rebase (image base
+	// relative for authenticated rebases), or zero for a bind.
+	Target uint64
+	// Ordinal is the bind ordinal-table index for a bind slot, or zero for a
+	// rebase. It selects the template entry in the bind ordinal table.
+	Ordinal uint64
+	// Authenticated reports whether the slot uses the authenticated arm64e
+	// encoding (auth bit set).
+	Authenticated bool
+	// Key is the PAC key selector (0=IA, 1=IB, 2=DA, 3=DB). It is only
+	// meaningful when Authenticated is true.
+	Key uint8
+	// Diversity is the raw 16-bit discriminator (bits 32..47), only
+	// meaningful when Authenticated is true.
+	Diversity uint16
+	// AddressDiversity reports the address-discriminator bit (bit 48), only
+	// meaningful when Authenticated is true.
+	AddressDiversity bool
 }
 
 func (b Bind) Offset() uint64 {
