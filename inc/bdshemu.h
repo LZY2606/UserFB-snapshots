@@ -250,6 +250,10 @@ typedef struct _SHEMU_CONTEXT
     // Optional context to be passed to Log. Can be NULL.
     void                *LogContext;
 
+    // Internal use only. Reserved for the graph builder state while #ShemuEmulateGraph runs. Must be NULL on input;
+    // use #ShemuGraphGetOptions to read the options in effect during a graph run.
+    void                *GraphContext;
+
 } SHEMU_CONTEXT, *PSHEMU_CONTEXT;
 
 
@@ -397,6 +401,130 @@ typedef enum SHEMU_FLAG_ID
 
 
 //
+// Dynamic instruction graph.
+//
+// A graph describes only the instructions which were actually executed during one #ShemuEmulateGraph run. No
+// static scanning is performed: instructions which were not executed (for example, the not-taken side of a branch)
+// are never present in the graph.
+//
+// A node is identified by the original RIP, the decoded instruction length and the complete instruction bytes
+// captured before the instruction was executed. Executing the exact same instruction again (same address, same
+// length, same bytes) increments the node's execution count instead of creating a new node. If self-modifying code
+// changes the bytes at the same address, a new node is created, even if the length did not change. The node keeps a
+// copy of the bytes, so later self-modifications do not alter already-created nodes.
+//
+// Nodes and edges have outer instruction dispatch granularity: a repeated string operation (REP MOVS & co.) is one
+// node and one execution, even if the emulator internally performed several iterations.
+//
+// An edge is recorded only between two instructions which both completed successfully. Edges distinguish the actual
+// control transfer: sequential fall-through, conditional branch taken, conditional branch not taken, unconditional
+// branch, call and return. The kind of a conditional edge is based on the branch outcome, not on whether the target
+// happens to equal the sequential next address - a conditional branch which jumps to the very next address is still
+// reported as taken.
+//
+// If emulation stops before an instruction completes successfully (unsupported instruction, invalid decoding,
+// rejected memory access, RIP outside the code area, instruction limit, and so on), no node is created for that
+// instruction and no edge points to it. A single termination record instead keeps the attempted address, the
+// original SHEMU_STATUS and the next RIP left by the last successfully completed instruction. The graph built for
+// the successfully executed prefix remains fully queryable.
+//
+// The graph owns all of its storage, including instruction byte copies. It can be read after the emulation context
+// and all of its input buffers have been released, until #ShemuGraphFree is called. #ShemuGraphFree accepts NULL.
+//
+
+// Node transfer category - the static class of the instruction stored by the node.
+#define SHEMU_GRAPH_NODE_SEQUENTIAL       0     // Ordinary instruction; execution continues at the next address.
+#define SHEMU_GRAPH_NODE_CONDITIONAL      1     // Conditional branch (Jcc, JRCXZ, LOOP & co).
+#define SHEMU_GRAPH_NODE_UNCONDITIONAL    2     // Unconditional branch (JMP).
+#define SHEMU_GRAPH_NODE_CALL             3     // Call.
+#define SHEMU_GRAPH_NODE_RETURN           4     // Return.
+
+// Edge kind - the control transfer which actually took place between two successfully executed instructions.
+#define SHEMU_GRAPH_EDGE_SEQUENTIAL         0   // Fall-through to the next instruction.
+#define SHEMU_GRAPH_EDGE_CONDITIONAL_TAKEN  1   // Conditional branch which was taken.
+#define SHEMU_GRAPH_EDGE_CONDITIONAL_NOT_TAKEN 2 // Conditional branch which was not taken.
+#define SHEMU_GRAPH_EDGE_UNCONDITIONAL      3   // Unconditional branch.
+#define SHEMU_GRAPH_EDGE_CALL               4   // Call to the target.
+#define SHEMU_GRAPH_EDGE_RETURN             5   // Return to the caller.
+
+// Termination reason.
+#define SHEMU_GRAPH_STOP_INSTRUCTION_LIMIT      1   // MaxInstructionsCount was reached normally.
+#define SHEMU_GRAPH_STOP_UNSUPPORTED_INSTRUCTION 2  // Unsupported instruction/operand/addressing/register.
+#define SHEMU_GRAPH_STOP_DECODE_ERROR           3   // Instruction could not be fetched or decoded.
+#define SHEMU_GRAPH_STOP_MEMORY_ACCESS_DENIED   4   // A load/store was rejected.
+#define SHEMU_GRAPH_STOP_RIP_OUTSIDE            5   // Execution left the emulated code area.
+#define SHEMU_GRAPH_STOP_CANT_EMULATE           6   // Valid instruction which cannot be emulated (INT, SYSCALL...).
+#define SHEMU_GRAPH_STOP_NO_PRIVILEGE           7   // Privileged instruction in user mode.
+#define SHEMU_GRAPH_STOP_SHELLCODE_DETECTED     8   // Stopped because of SHEMU_OPT_STOP_ON_EXPLOIT.
+#define SHEMU_GRAPH_STOP_OTHER                  9   // Any other abort reason.
+
+typedef struct _SHEMU_GRAPH_NODE
+{
+    // Original RIP of the instruction (linear address, before execution).
+    ND_UINT64   Rip;
+
+    // Decoded instruction length, in bytes.
+    ND_UINT32   Length;
+
+    // One of SHEMU_GRAPH_NODE_*.
+    ND_UINT32   Transfer;
+
+    // Number of times this exact instruction (address + length + bytes) was executed.
+    ND_UINT64   ExecutionCount;
+
+    // Instruction bytes copied at decode time. Only the first Length bytes are meaningful.
+    ND_UINT8    InstructionBytes[ND_MAX_INSTRUCTION_LENGTH];
+
+} SHEMU_GRAPH_NODE, *PSHEMU_GRAPH_NODE;
+
+typedef struct _SHEMU_GRAPH_EDGE
+{
+    // Index of the source node (in the node array).
+    ND_UINT64   Source;
+
+    // Index of the target node (in the node array).
+    ND_UINT64   Target;
+
+    // One of SHEMU_GRAPH_EDGE_*.
+    ND_UINT32   Kind;
+
+    // Reserved, always 0.
+    ND_UINT32   Reserved;
+
+    // Number of times this edge was traversed.
+    ND_UINT64   Count;
+
+} SHEMU_GRAPH_EDGE, *PSHEMU_GRAPH_EDGE;
+
+typedef struct _SHEMU_GRAPH_TERMINATION
+{
+    // Non-zero if emulation stopped with a recorded termination. Querying the graph of a still running or
+    // successfully completed prefix is always possible.
+    ND_BOOL     Present;
+
+    // Address which was attempted when emulation stopped. For a normal instruction-limit stop, this is the next
+    // RIP which was not executed. No node and no edge describes this attempted instruction.
+    ND_UINT64   AttemptedRip;
+
+    // Original status returned by the emulation.
+    SHEMU_STATUS Status;
+
+    // One of SHEMU_GRAPH_STOP_*.
+    ND_UINT32   Reason;
+
+    // Reserved, always 0.
+    ND_UINT32   Reserved;
+
+    // Next RIP left behind by the last successfully completed instruction.
+    ND_UINT64   LastSuccessNextRip;
+
+} SHEMU_GRAPH_TERMINATION, *PSHEMU_GRAPH_TERMINATION;
+
+// Opaque graph object.
+typedef struct _SHEMU_GRAPH SHEMU_GRAPH, *PSHEMU_GRAPH;
+
+
+//
 // Emulation thresholds.
 //
 
@@ -484,6 +612,76 @@ ShemuX86Emulate(
 SHEMU_STATUS
 ShemuEmulate(
     SHEMU_CONTEXT *Context
+    );
+
+//
+// Emulate exactly like #ShemuEmulate, while also building a dynamic instruction graph owned by the caller.
+//
+// The regular emulation context and the returned status are identical to #ShemuEmulate: the same side effects
+// happen, the same registers, memory, flags and detection bits are updated, and nothing is rolled back.
+// *Graph receives an independent object which owns all of its storage (nodes, edges, termination record and
+// instruction byte copies). It stays valid after the SHEMU_CONTEXT and its input buffers are released, and must be
+// released with #ShemuGraphFree. On failure, *Graph is set to NULL.
+//
+// GraphContext inside the SHEMU_CONTEXT is used internally by the builder and must be NULL on input; it is restored
+// to NULL before the function returns. When a graph is requested, the SHEMU_OPT_DIRECT_MAPPED_SHELL option is still
+// honored exactly as in #ShemuEmulate - in particular, self-writes remain forced to bypass, so a direct mapped
+// emulation observes a single version of each instruction. Building a graph never changes these behaviors.
+//
+// The graph is only built for successful outer instruction dispatches. If emulation stops early, the already built
+// prefix remains queryable and the termination record describes the attempted instruction.
+//
+SHEMU_STATUS
+ShemuEmulateGraph(
+    SHEMU_CONTEXT *Context,
+    PSHEMU_GRAPH *Graph
+    );
+
+//
+// Release a graph returned by #ShemuEmulateGraph. Passing NULL or a NULL object is allowed and does nothing.
+//
+void
+ShemuGraphFree(
+    PSHEMU_GRAPH Graph
+    );
+
+//
+// Query helpers. All of them accept NULL and return zero/NULL in that case.
+//
+ND_UINT64
+ShemuGraphNodeCount(
+    const SHEMU_GRAPH *Graph
+    );
+
+ND_UINT64
+ShemuGraphEdgeCount(
+    const SHEMU_GRAPH *Graph
+    );
+
+const SHEMU_GRAPH_NODE *
+ShemuGraphGetNode(
+    const SHEMU_GRAPH *Graph,
+    ND_UINT64 Index
+    );
+
+const SHEMU_GRAPH_EDGE *
+ShemuGraphGetEdge(
+    const SHEMU_GRAPH *Graph,
+    ND_UINT64 Index
+    );
+
+const SHEMU_GRAPH_TERMINATION *
+ShemuGraphGetTermination(
+    const SHEMU_GRAPH *Graph
+    );
+
+//
+// Informational accessor. Returns the SHEMU_OPT_* mask in effect during the run, after all validation, including the
+// self-write bypass forced by SHEMU_OPT_DIRECT_MAPPED_SHELL. This never changes emulation.
+//
+ND_UINT64
+ShemuGraphGetOptions(
+    const SHEMU_GRAPH *Graph
     );
 
 #ifdef __cplusplus 

@@ -4,6 +4,7 @@
  */
 #include "bdshemu.h"
 #include "include/bdshemu_common.h"
+#include "include/bdshemu_graph.h"
 #include "../bddisasm/include/bddisasm_crt.h"
 
 #ifndef UNREFERENCED_PARAMETER
@@ -545,3 +546,64 @@ ShemuEmulate(
         return SHEMU_ABORT_INVALID_PARAMETER;
     }
 }
+
+
+//
+// ShemuEmulateGraph
+//
+SHEMU_STATUS
+ShemuEmulateGraph(
+    SHEMU_CONTEXT *Context,
+    PSHEMU_GRAPH *Graph
+    )
+{
+    void *builder;
+    SHEMU_STATUS status;
+
+    if (ND_NULL == Graph)
+    {
+        return SHEMU_ABORT_INVALID_PARAMETER;
+    }
+
+    *Graph = ND_NULL;
+
+    if (ND_NULL == Context)
+    {
+        return SHEMU_ABORT_INVALID_PARAMETER;
+    }
+
+    // The graph builder is addressed through the emulation context, so a caller-provided value would be clobbered.
+    if (ND_NULL != Context->GraphContext)
+    {
+        return SHEMU_ABORT_INVALID_PARAMETER;
+    }
+
+    builder = ShemuGraphBuilderCreate();
+    if (ND_NULL == builder)
+    {
+        return SHEMU_ABORT_INVALID_PARAMETER;
+    }
+
+    Context->GraphContext = builder;
+    status = ShemuEmulate(Context);
+    Context->GraphContext = ND_NULL;
+
+    *Graph = ShemuGraphBuilderFinish(builder);
+
+    // The graph is complete even if the emulation aborted: whatever prefix executed successfully is available, and
+    // the termination record explains the stop. The status is exactly the one returned by ShemuEmulate.
+    return status;
+}
+
+
+//
+// ShemuGraphFree
+//
+void
+ShemuGraphFree(
+    PSHEMU_GRAPH Graph
+    )
+{
+    ShemuGraphBuilderFree(Graph);
+}
+

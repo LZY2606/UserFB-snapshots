@@ -9,6 +9,7 @@
 #include "../inc/bdshemu.h"
 #include "../bddisasm/include/bddisasm_crt.h"
 #include "include/bdshemu_common.h"
+#include "include/bdshemu_graph.h"
 
 #if defined(ND_ARCH_X64) || defined(ND_ARCH_X86)
 #ifdef __clang__
@@ -80,7 +81,7 @@ enum
     shstatus = ShemuX86GetOperandValue(ctx, op, val);                                                                  \
     if (SHEMU_SUCCESS != shstatus)                                                                                     \
     {                                                                                                                  \
-        return shstatus;                                                                                               \
+        goto graph_abort;                                                                                              \
     }                                                                                                                  \
 }
 
@@ -88,7 +89,7 @@ enum
     shstatus = ShemuX86SetOperandValue(ctx, op, val);                                                                  \
     if (SHEMU_SUCCESS != shstatus)                                                                                     \
     {                                                                                                                  \
-        return shstatus;                                                                                               \
+        goto graph_abort;                                                                                              \
     }                                                                                                                  \
 }
 
@@ -1865,6 +1866,162 @@ ShemuX86PrintContext(
 
 
 //
+// Graph helpers. All of them do nothing unless an graph builder is attached to the context by ShemuEmulateGraph.
+//
+
+//
+// ShemuX86GraphNodeTransfer - static transfer class of an instruction, used for node identity metadata.
+//
+static ND_UINT32
+ShemuX86GraphNodeTransfer(
+    const INSTRUX *Instrux
+    )
+{
+    switch (Instrux->Category)
+    {
+    case ND_CAT_CALL:
+        return SHEMU_GRAPH_NODE_CALL;
+
+    case ND_CAT_RET:
+        return SHEMU_GRAPH_NODE_RETURN;
+
+    case ND_CAT_UNCOND_BR:
+        return SHEMU_GRAPH_NODE_UNCONDITIONAL;
+
+    case ND_CAT_COND_BR:
+        return SHEMU_GRAPH_NODE_CONDITIONAL;
+
+    default:
+        return SHEMU_GRAPH_NODE_SEQUENTIAL;
+    }
+}
+
+
+//
+// ShemuX86GraphEdgeKind - control transfer which actually took place, as reported by the emulation.
+//
+static ND_UINT32
+ShemuX86GraphEdgeKind(
+    const INSTRUX *Instrux,
+    ND_BOOL Taken
+    )
+{
+    switch (Instrux->Category)
+    {
+    case ND_CAT_CALL:
+        return SHEMU_GRAPH_EDGE_CALL;
+
+    case ND_CAT_RET:
+        return SHEMU_GRAPH_EDGE_RETURN;
+
+    case ND_CAT_UNCOND_BR:
+        return SHEMU_GRAPH_EDGE_UNCONDITIONAL;
+
+    case ND_CAT_COND_BR:
+        // The outcome decides, not the comparison of the two addresses: a conditional branch which lands exactly
+        // on the sequential next address is still reported as taken.
+        return Taken ? SHEMU_GRAPH_EDGE_CONDITIONAL_TAKEN : SHEMU_GRAPH_EDGE_CONDITIONAL_NOT_TAKEN;
+
+    default:
+        return SHEMU_GRAPH_EDGE_SEQUENTIAL;
+    }
+}
+
+
+//
+// ShemuX86GraphRecord - record a successfully executed instruction, if graph building is enabled.
+//
+static void
+ShemuX86GraphRecord(
+    SHEMU_CONTEXT *Context,
+    ND_UINT64 Rip,
+    ND_BOOL Taken
+    )
+{
+    void *builder = Context->GraphContext;
+
+    if (ND_NULL == builder)
+    {
+        return;
+    }
+
+    if (!ShemuGraphRecordInstruction(builder, Rip, &Context->Arch.X86.Instruction,
+                                     ShemuX86GraphNodeTransfer(&Context->Arch.X86.Instruction),
+                                     ShemuX86GraphEdgeKind(&Context->Arch.X86.Instruction, Taken)))
+    {
+        // If the graph can no longer be extended, stop at the last successfully recorded instruction. Whatever
+        // prefix was recorded stays queryable, and the emulation status is left untouched.
+        ShemuGraphRecordTermination(builder, Rip, SHEMU_SUCCESS, SHEMU_GRAPH_STOP_OTHER,
+                                    Rip + Context->Arch.X86.Instruction.Length);
+    }
+}
+
+
+//
+// ShemuX86GraphRecordError - record a failed instruction dispatch, if graph building is enabled. LastSuccessNextRip
+// is the RIP value left behind by the last successfully completed instruction (it is NOT read from the live
+// register, which the failing instruction may already have modified).
+//
+static void
+ShemuX86GraphRecordError(
+    SHEMU_CONTEXT *Context,
+    ND_UINT64 AttemptedRip,
+    SHEMU_STATUS Status,
+    ND_UINT32 Reason,
+    ND_UINT64 LastSuccessNextRip
+    )
+{
+    if (ND_NULL == Context->GraphContext)
+    {
+        return;
+    }
+
+    ShemuGraphRecordTermination(Context->GraphContext, AttemptedRip, Status, Reason, LastSuccessNextRip);
+}
+
+
+//
+// ShemuX86GraphReason - map an emulation status to a SHEMU_GRAPH_STOP_* reason.
+//
+static ND_UINT32
+ShemuX86GraphReason(
+    SHEMU_STATUS Status
+    )
+{
+    switch (Status)
+    {
+    case SHEMU_ABORT_INSTRUX_NOT_SUPPORTED:
+    case SHEMU_ABORT_OPERAND_NOT_SUPPORTED:
+    case SHEMU_ABORT_ADDRESSING_NOT_SUPPORTED:
+    case SHEMU_ABORT_REGISTER_NOT_SUPPORTED:
+        return SHEMU_GRAPH_STOP_UNSUPPORTED_INSTRUCTION;
+
+    case SHEMU_ABORT_RIP_OUTSIDE:
+        return SHEMU_GRAPH_STOP_RIP_OUTSIDE;
+
+    case SHEMU_ABORT_DECODE_ERROR:
+    case SHEMU_ABORT_FETCH_ERROR:
+        return SHEMU_GRAPH_STOP_DECODE_ERROR;
+
+    case SHEMU_ABORT_GLA_OUTSIDE:
+        return SHEMU_GRAPH_STOP_MEMORY_ACCESS_DENIED;
+
+    case SHEMU_ABORT_CANT_EMULATE:
+        return SHEMU_GRAPH_STOP_CANT_EMULATE;
+
+    case SHEMU_ABORT_NO_PRIVILEGE:
+        return SHEMU_GRAPH_STOP_NO_PRIVILEGE;
+
+    case SHEMU_ABORT_SHELLCODE_DETECTED:
+        return SHEMU_GRAPH_STOP_SHELLCODE_DETECTED;
+
+    default:
+        return SHEMU_GRAPH_STOP_OTHER;
+    }
+}
+
+
+//
 // ShemuX86Emulate
 //
 SHEMU_STATUS
@@ -1877,6 +2034,11 @@ ShemuX86Emulate(
     ND_BOOL stop = ND_FALSE, cf, sled = ND_TRUE, taken = ND_FALSE;
     ND_UINT16 cs = 0;
     ND_UINT64 tsc = 0x1248fe7a5c30;
+
+    // Next RIP left behind by the last successfully completed instruction, and the RIP of that instruction. Kept
+    // separately from the live register because a failing instruction may already have modified the register.
+    ND_UINT64 lastSuccessNextRip = 0;
+    ND_BOOL haveLastSuccess = ND_FALSE;
 
     if (ND_NULL == Context)
     {
@@ -1951,11 +2113,17 @@ ShemuX86Emulate(
         decodeCtx.FeatMode |= ND_FEAT_APX;
     }
 
+    // Internal graph building is passive: it only observes, and must be told the validated options in effect.
+    ShemuGraphBuilderSetOptions(Context->GraphContext, Context->Options);
+
     while (Context->InstructionsCount++ < Context->MaxInstructionsCount)
     {
-        SHEMU_STATUS shstatus;
+        // Declared outside of the loop body on purpose: the operand macros below may leave it via goto on emulation
+        // errors, and the graph termination has to see the instruction address and status from the current dispatch.
+        SHEMU_STATUS shstatus = SHEMU_SUCCESS;
         NDSTATUS ndstatus;
         ND_UINT64 rip;          // Offset, not actual linear address.
+        ND_UINT64 instRip;      // Linear address of the instruction, before execution.
         ND_UINT32 i, ilen;
         ND_UINT8 ibytes[16];
         ND_BOOL hasNd = ND_FALSE;
@@ -1967,17 +2135,21 @@ ShemuX86Emulate(
         nd_memzero(&dst, sizeof(dst));
         nd_memzero(&src, sizeof(src));
 
+        instRip = Context->Arch.X86.Registers.RegRip;
+
         // If we already have a detection and we wish to stop on detections, do so now.
         if ((0 != Context->Flags) && (0 != (Context->Options & SHEMU_OPT_STOP_ON_EXPLOIT)))
         {
-            return SHEMU_ABORT_SHELLCODE_DETECTED;
+            shstatus = SHEMU_ABORT_SHELLCODE_DETECTED;
+            goto graph_abort;
         }
 
         // Make sure the RIP is pointing in the right area. We test only 1 byte - the decoder will make sure it can
         // access as many bytes as needed and return error in case it can't.
         if (!ShemuIsShellcodePtr(Context, Context->Arch.X86.Registers.RegRip, 1))
         {
-            return SHEMU_ABORT_RIP_OUTSIDE;
+            shstatus = SHEMU_ABORT_RIP_OUTSIDE;
+            goto graph_abort;
         }
 
         // Get the offset inside the shellcode buffer.
@@ -1990,7 +2162,7 @@ ShemuX86Emulate(
         shstatus = ShemuMemFetch(Context, Context->Arch.X86.Registers.RegRip, ilen, ibytes);
         if (SHEMU_SUCCESS != shstatus)
         {
-            return shstatus;
+            goto graph_abort;
         }
 
         // Decode the next instruction.
@@ -1999,24 +2171,27 @@ ShemuX86Emulate(
         {
             if (ND_STATUS_BUFFER_TOO_SMALL == ndstatus)
             {
-                return SHEMU_ABORT_RIP_OUTSIDE;
+                shstatus = SHEMU_ABORT_RIP_OUTSIDE;
             }
             else
             {
-                return SHEMU_ABORT_DECODE_ERROR;
+                shstatus = SHEMU_ABORT_DECODE_ERROR;
             }
+
+            goto graph_abort;
         }
 
         shstatus = ShemuX86InstruxChecks(Context);
         if (SHEMU_SUCCESS != shstatus)
         {
-            return shstatus;
+            goto graph_abort;
         }
 
         // Paranoid check...
         if (!ShemuIsShellcodePtr(Context, Context->Arch.X86.Registers.RegRip, Context->Arch.X86.Instruction.Length))
         {
-            return SHEMU_ABORT_RIP_OUTSIDE;
+            shstatus = SHEMU_ABORT_RIP_OUTSIDE;
+            goto graph_abort;
         }
 
         // Check if this is a new, unique, address being executed.
@@ -2054,17 +2229,22 @@ ShemuX86Emulate(
         // The RIP is incremented BEFORE actually emulating the instruction. This is what the CPU does as well.
         Context->Arch.X86.Registers.RegRip += Context->Arch.X86.Instruction.Length;
 
+        // Whether a conditional branch was taken is reported per dispatch; never carry the previous outcome over.
+        taken = ND_FALSE;
+
         // Bail out early if we encounter a privileged instruction.
         if (Context->Arch.X86.Instruction.ValidModes.Ring3 == 0 && Context->Arch.X86.Ring == 3)
         {
-            return SHEMU_ABORT_NO_PRIVILEGE;
+            shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+            goto graph_abort;
         }
 
         // Some instruction types are unssuported.
         if (Context->Arch.X86.Instruction.Category == ND_CAT_IO ||
             Context->Arch.X86.Instruction.Category == ND_CAT_IOSTRINGOP)
         {
-            return SHEMU_ABORT_INSTRUX_NOT_SUPPORTED;
+            shstatus = SHEMU_ABORT_INSTRUX_NOT_SUPPORTED;
+            goto graph_abort;
         }
 
         // There are two important aspects of a NOP sled:
@@ -2142,7 +2322,8 @@ ShemuX86Emulate(
         case ND_INS_MOV_CR:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             // Fall through.
@@ -3195,7 +3376,8 @@ check_far_branch:
         case ND_INS_STI:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             SET_FLAG(Context, NDR_RFLAG_IF, 1);
@@ -3204,7 +3386,8 @@ check_far_branch:
         case ND_INS_CLI:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             SET_FLAG(Context, NDR_RFLAG_IF, 0);
@@ -3641,7 +3824,8 @@ check_far_branch:
         case ND_INS_SWAPGS:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             Context->Flags |= SHEMU_FLAG_SWAPGS;
@@ -3651,7 +3835,8 @@ check_far_branch:
         case ND_INS_RDMSR:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             // Fetch ECX value.
@@ -3669,7 +3854,8 @@ check_far_branch:
         case ND_INS_WRMSR:
             if (Context->Arch.X86.Ring != 0)
             {
-                return SHEMU_ABORT_NO_PRIVILEGE;
+                shstatus = SHEMU_ABORT_NO_PRIVILEGE;
+                goto graph_abort;
             }
 
             // Fetch ECX value.
@@ -3758,7 +3944,8 @@ check_far_branch:
             break;
 
         default:
-            return SHEMU_ABORT_INSTRUX_NOT_SUPPORTED;
+            shstatus = SHEMU_ABORT_INSTRUX_NOT_SUPPORTED;
+            goto graph_abort;
 
             break;
         }
@@ -3768,8 +3955,34 @@ post_emulate:
         // emulated (for example, SYSCALL, INT, system instructions, etc).
         if (stop)
         {
-            return SHEMU_ABORT_CANT_EMULATE;
+            shstatus = SHEMU_ABORT_CANT_EMULATE;
+            goto graph_abort;
         }
+
+        // The instruction completed successfully. It is only now that the dynamic graph learns about it, so an
+        // instruction which aborts part-way through never becomes a node and never receives an incoming edge.
+        lastSuccessNextRip = Context->Arch.X86.Registers.RegRip;
+        haveLastSuccess = ND_TRUE;
+        ShemuX86GraphRecord(Context, instRip, taken);
+        continue;
+
+    graph_abort:
+        // A dispatch did not complete. Record it as a single termination record: attempted address, the original
+        // status and the RIP left behind by the last successful instruction. No fabricated successor node/edge.
+        ShemuX86GraphRecordError(Context, instRip, shstatus, ShemuX86GraphReason(shstatus),
+                                 haveLastSuccess ? lastSuccessNextRip : 0);
+
+        return shstatus;
+    }
+
+    // The instruction budget was exhausted normally. The next RIP was never attempted, so it is reported as the
+    // termination's attempted address, without a node or an incoming edge. The number of successful nodes is never
+    // derived from InstructionsCount, which also counts repeated string iterations.
+    if (ND_NULL != Context->GraphContext && !ShemuGraphHasTermination(Context->GraphContext))
+    {
+        ShemuGraphRecordTermination(Context->GraphContext, Context->Arch.X86.Registers.RegRip,
+                                    SHEMU_SUCCESS, SHEMU_GRAPH_STOP_INSTRUCTION_LIMIT,
+                                    haveLastSuccess ? lastSuccessNextRip : 0);
     }
 
     // Minimum percent of the instructions were NOPs => consider we have a NOP sled. Note that we get here only if

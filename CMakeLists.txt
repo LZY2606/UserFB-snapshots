@@ -208,9 +208,11 @@ add_library(bddisasm::bddisasm ALIAS bddisasm)
 add_library(
     bdshemu STATIC
     bdshemu/bdshemu.c
+    bdshemu/bdshemu_graph.c
     bdshemu/bdshemu_x86.c
     # Add the headers so they will show up in IDEs.
     bdshemu/include/bdshemu_common.h
+    bdshemu/include/bdshemu_graph.h
     "${BDSHEMU_PUBLIC_HEADERS}")
 
 set_target_properties(
@@ -257,6 +259,12 @@ endif ()
 # If this is the master project (and if the user requested it) add isagenerator.
 if ((${CMAKE_PROJECT_NAME} STREQUAL ${PROJECT_NAME}) AND BDD_INCLUDE_ISAGENERATOR_X86)
     add_subdirectory(isagenerator)
+endif ()
+
+# Example for the dynamic instruction graph API.
+if (${CMAKE_PROJECT_NAME} STREQUAL ${PROJECT_NAME})
+    add_executable(shemu_graph_example examples/shemu_graph_example.c)
+    target_link_libraries(shemu_graph_example PRIVATE bddisasm::bdshemu)
 endif ()
 
 if ((${CMAKE_PROJECT_NAME} STREQUAL ${PROJECT_NAME}) AND BDD_INCLUDE_FUZZERS)

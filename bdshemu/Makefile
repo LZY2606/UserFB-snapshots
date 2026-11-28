@@ -1,6 +1,6 @@
 .PHONY: clean
 
-SRC_FILES := bdshemu.c bdshemu_x86.c
+SRC_FILES := bdshemu.c bdshemu_graph.c bdshemu_x86.c
 
 OBJECTS := $(SRC_FILES:.c=.o)
 
