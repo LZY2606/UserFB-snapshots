@@ -1,0 +1,209 @@
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:230:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  230 |     SHIFT_IN_BITS_VALUE(buffer[0], 8u, 0xffu);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:232:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  232 |     SHIFT_IN_BITS_VALUE(buffer[1], 3u, 7);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:233:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  233 |     SHIFT_IN_BITS_VALUE(buffer[1], 1u, (cfg->samplerate_out < 16000) ? 0 : 1);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:234:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  234 |     SHIFT_IN_BITS_VALUE(buffer[1], 1u, cfg->version);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:235:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  235 |     SHIFT_IN_BITS_VALUE(buffer[1], 2u, 4 - 3);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:236:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  236 |     SHIFT_IN_BITS_VALUE(buffer[1], 1u, (!cfg->error_protection) ? 1 : 0);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:238:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  238 |     SHIFT_IN_BITS_VALUE(buffer[2], 4u, eov->bitrate_index);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:239:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  239 |     SHIFT_IN_BITS_VALUE(buffer[2], 2u, cfg->samplerate_index);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:240:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  240 |     SHIFT_IN_BITS_VALUE(buffer[2], 1u, 0);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:241:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  241 |     SHIFT_IN_BITS_VALUE(buffer[2], 1u, cfg->extension);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:243:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  243 |     SHIFT_IN_BITS_VALUE(buffer[3], 2u, cfg->mode);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:244:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  244 |     SHIFT_IN_BITS_VALUE(buffer[3], 2u, eov->mode_ext);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:245:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  245 |     SHIFT_IN_BITS_VALUE(buffer[3], 1u, cfg->copyright);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:246:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  246 |     SHIFT_IN_BITS_VALUE(buffer[3], 1u, cfg->original);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:247:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  247 |     SHIFT_IN_BITS_VALUE(buffer[3], 2u, cfg->emphasis);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:221:68: note: expanded from macro 'SHIFT_IN_BITS_VALUE'
+  221 | #define SHIFT_IN_BITS_VALUE(x,n,v) ( x = (x << (n)) | ( (v) & ~(-1 << (n)) ) )
+      |                                                                 ~~ ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/VbrTag.c:397:23: warning: comparison of array 'pTagData->toc' not equal to a null pointer is always true [-Wtautological-pointer-compare]
+  397 |         if (pTagData->toc != NULL) {
+      |             ~~~~~~~~~~^~~    ~~~~
+16 warnings generated.
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:647:13: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  647 |         if (EQ(gfp->compression_ratio, 0))
+      |             ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:647:13: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:647:13: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  647 |         if (EQ(gfp->compression_ratio, 0))
+      |             ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:647:13: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:1617:13: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+ 1617 |         if (NEQ(RadioGain, GAIN_NOT_ENOUGH_SAMPLES)) {
+      |             ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:177:20: note: expanded from macro 'NEQ'
+  177 | #define NEQ(a,b) (!EQ(a,b))
+      |                    ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:1617:13: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:177:20: note: expanded from macro 'NEQ'
+  177 | #define NEQ(a,b) (!EQ(a,b))
+      |                    ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:1617:13: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+ 1617 |         if (NEQ(RadioGain, GAIN_NOT_ENOUGH_SAMPLES)) {
+      |             ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:177:20: note: expanded from macro 'NEQ'
+  177 | #define NEQ(a,b) (!EQ(a,b))
+      |                    ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/lame.c:1617:13: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:177:20: note: expanded from macro 'NEQ'
+  177 | #define NEQ(a,b) (!EQ(a,b))
+      |                    ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+4 warnings generated.
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:170:5: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  170 |     SET_OPTION(quant_comp, set->quant_comp, -1);
+      |     ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:170:5: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:171:5: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  171 |     SET_OPTION(quant_comp_short, set->quant_comp_s, -1);
+      |     ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:171:5: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:284:5: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  284 |     SET_OPTION(quant_comp, abr_switch_map[r].quant_comp, -1);
+      |     ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:284:5: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:285:5: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+  285 |     SET_OPTION(quant_comp_short, abr_switch_map[r].quant_comp_s, -1);
+      |     ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:285:5: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/presets.c:36:16: note: expanded from macro 'SET_OPTION'
+   36 |     else if (!(fabs(lame_get_##opt(gfp) - def) > 0)) \
+      |                ^
+4 warnings generated.
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/set_get.c:1726:72: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+ 1726 |         assert((0 <= gfp->interChRatio && gfp->interChRatio <= 1.0) || EQ(gfp->interChRatio, -1));
+      |                                                                        ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/set_get.c:1726:72: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:170:12: note: expanded from macro 'EQ'
+  170 | (fabs(a) > fabs(b)) \
+      |            ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/set_get.c:1726:72: warning: using floating point absolute value function 'fabs' when argument is of integer type [-Wabsolute-value]
+ 1726 |         assert((0 <= gfp->interChRatio && gfp->interChRatio <= 1.0) || EQ(gfp->interChRatio, -1));
+      |                                                                        ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/set_get.c:1726:72: note: use function 'abs' instead
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ2007/attempts/20261128T165233129331Z/repo/libmp3lame/machine.h:172:23: note: expanded from macro 'EQ'
+  172 |  : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+      |                       ^
+2 warnings generated.

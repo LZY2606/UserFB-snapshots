@@ -110,6 +110,11 @@ struct lame_global_struct {
                                 normaly, it will be violated for analog
                                 silence                                 */
 
+    /* ABR closed-loop feedback, see lame_set_abr_feedback().
+       Only meaningful before lame_init_params(); the running ledger
+       lives in the internal flags. */
+    int     abr_feedback;    /* request to enable ABR feedback         */
+
 
     /* resampling and filtering */
     int     lowpassfreq;     /* freq in Hz. 0=lame choses.

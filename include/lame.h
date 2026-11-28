@@ -26,6 +26,8 @@
 
 /* for size_t typedef */
 #include <stddef.h>
+/* for uint64_t typedef */
+#include <stdint.h>
 /* for va_list typedef */
 #include <stdarg.h>
 /* for FILE typedef, TODO: remove when removing lame_mp3_tags_fid */
@@ -456,6 +458,70 @@ int CDECL lame_get_VBR_max_bitrate_kbps(const lame_global_flags *);
 */
 int CDECL lame_set_VBR_hard_min(lame_global_flags *, int);
 int CDECL lame_get_VBR_hard_min(const lame_global_flags *);
+
+/*********************************************************************
+ * ABR closed-loop feedback
+ *
+ * Optional feedback path for ABR (VBR == vbr_abr) encoding.  When
+ * enabled, the encoder keeps a signed ledger of the bits actually
+ * emitted in the physical MP3 frames versus the bit budget implied by
+ * the current target bitrate, and uses the accumulated error to correct
+ * the quantization budget of the following audio frames.  The ordinary
+ * psychoacoustic model, MDCT and bit reservoir state are kept intact,
+ * so the stream stays variable bitrate, it only tracks the requested
+ * average more closely.
+ *********************************************************************/
+
+/*
+  Running ABR feedback statistics.  Signed error of the stream is
+    encoded_bits * output_samplerate - budget_bit_samples
+  (positive: the stream spent more bits than the budget allowed).
+*/
+typedef struct {
+    /* number of physical audio frames actually submitted to the stream,
+       including the padding frames emitted by lame_encode_flush() */
+    uint64_t frames;
+    /* total bits of those physical frames: frame header, CRC, side
+       information, main data and padding.  ID3 tags and Xing/info frames
+       are not counted */
+    uint64_t encoded_bits;
+    /* per frame: target_kbps * 1000 * samples_per_frame, accumulated
+       without per-frame division by the sample rate */
+    uint64_t budget_bit_samples;
+    /* target bitrate in kbps currently in effect */
+    int target_kbps;
+} lame_abr_feedback_stats;
+
+/*
+  Enable (1) or disable (0) the ABR closed-loop feedback.  Must be
+  called before lame_init_params(); any other value, or a call after
+  successful initialization, is rejected with -1 and leaves the state
+  unchanged.  Default is 0.
+  Feedback is only supported together with VBR == vbr_abr; enabling it
+  with any other VBR mode makes lame_init_params() fail.
+*/
+int CDECL lame_set_abr_feedback(lame_global_flags *, int enable);
+
+/*
+  Change the ABR target bitrate on a running, feedback enabled encoder.
+  Only valid after a successful lame_init_params(), while feedback is
+  enabled and before lame_encode_flush() ended the instance.  kbps has
+  to be within the VBR minimum/maximum bitrates established during
+  initialization.  A legal change takes effect starting with the next
+  audio frame that is actually encoded; several changes before that
+  frame collapse into the last one.  Sample rate, channel layout,
+  filter bandwidth and the accumulated bit reservoir/ledger are not
+  modified, and the encoding core is not reinitialized.
+  Returns 0 on success, -1 on an illegal call (state unchanged).
+*/
+int CDECL lame_set_abr_target(lame_t, int kbps);
+
+/*
+  Copy the current ABR feedback ledger into *stats.  Returns 0 on
+  success, or -1 if stats is NULL or the instance is not in feedback
+  mode.
+*/
+int CDECL lame_get_abr_feedback_stats(lame_t, lame_abr_feedback_stats * stats);
 
 /* for preset */
 #if DEPRECATED_OR_OBSOLETE_CODE_REMOVED

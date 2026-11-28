@@ -46,6 +46,7 @@
 #include "version.h"
 #include "VbrTag.h"
 #include "tables.h"
+#include "abr_feedback.h"
 
 
 #if defined(__FreeBSD__) && !defined(__alpha__)
@@ -570,6 +571,11 @@ lame_init_params(lame_global_flags * gfp)
     }
 
     cfg = &gfc->cfg;
+
+    /* ABR closed-loop feedback is only defined for vbr_abr; reject every
+       other mode instead of silently dropping the request */
+    if (gfp->abr_feedback && gfp->VBR != vbr_abr)
+        return -1;
 
     cfg->enforce_min_bitrate = gfp->VBR_hard_min;
     cfg->analysis = gfp->analysis;
@@ -1309,6 +1315,11 @@ lame_init_params(lame_global_flags * gfp)
         hip_set_msgf(gfc->hip, gfp->report.msgf);
     }
 #endif
+    /* initialize the optional ABR feedback ledger now that the VBR
+       min/max bitrates and the output sample rate are final */
+    if (gfp->abr_feedback)
+        abr_feedback_init(gfc);
+
     /* updating lame internal flags finished successful */
     gfc->lame_init_params_successful = 1;
     return 0;
@@ -2229,6 +2240,9 @@ lame_encode_flush(lame_global_flags * gfp, unsigned char *mp3buffer, int mp3buff
         }
         mp3count += imp3;
     }
+    /* the instance is finished: no further audio frame can be produced,
+       so runtime target changes are rejected from now on */
+    abr_feedback_mark_ended(gfc);
 #if 0
     {
         int const ed = gfc->ov_enc.encoder_delay;
@@ -2436,6 +2450,8 @@ lame_init_old(lame_global_flags * gfp)
     gfp->VBR_min_bitrate_kbps = 0;
     gfp->VBR_max_bitrate_kbps = 0;
     gfp->VBR_hard_min = 0;
+
+    gfp->abr_feedback = 0;
 
     gfp->quant_comp = -1;
     gfp->quant_comp_short = -1;

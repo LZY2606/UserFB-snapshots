@@ -37,6 +37,7 @@
 #include "bitstream.h"
 #include "vbrquantize.h"
 #include "quantize.h"
+#include "abr_feedback.h"
 #ifdef HAVE_XMMINTRIN_H
 #include "vector/lame_intrin.h"
 #endif
@@ -1786,12 +1787,30 @@ calc_target_bits(lame_internal_flags * gfc,
     mean_bits = getframebits(gfc) - cfg->sideinfo_len * 8;
     analog_silence_bits = mean_bits / (cfg->mode_gr * cfg->channels_out);
 
-    mean_bits = cfg->vbr_avg_bitrate_kbps * framesize * 1000;
+    /* in feedback mode the runtime target may have been changed with
+       lame_set_abr_target(); it takes effect from this frame's budget */
+    {
+        int const budget_kbps = gfc->abr_feedback.enabled
+            ? gfc->abr_feedback.target_kbps
+            : cfg->vbr_avg_bitrate_kbps;
+        mean_bits = budget_kbps * framesize * 1000;
+    }
     if (gfc->sv_qnt.substep_shaping & 1)
         mean_bits *= 1.09;
     mean_bits /= cfg->samplerate_out;
     mean_bits -= cfg->sideinfo_len * 8;
     mean_bits /= (cfg->mode_gr * cfg->channels_out);
+
+    /* ABR closed loop: steer the per-frame quantization budget with the
+       signed ledger error of the frames already emitted.  Only the mean
+       budget is scaled -- the PE based redistribution, the bit reservoir
+       and the resulting VBR rate selection all keep working, so this
+       never turns the stream into CBR. */
+    if (gfc->abr_feedback.enabled) {
+        mean_bits = (int) (mean_bits * abr_feedback_budget_factor(gfc));
+        if (mean_bits < 1)
+            mean_bits = 1;
+    }
 
     /*
        res_factor is the percentage of the target bitrate that should

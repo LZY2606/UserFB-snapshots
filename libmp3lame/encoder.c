@@ -42,6 +42,7 @@
 #include "VbrTag.h"
 #include "quantize.h"
 #include "quantize_pvt.h"
+#include "abr_feedback.h"
 
 
 
@@ -542,6 +543,13 @@ lame_encode_mp3_frame(       /* Output */
 
     /*  write the frame to the bitstream  */
     (void) format_bitstream(gfc);
+
+    /* ABR feedback ledger: one entry per physical audio frame only.
+       Deliberately placed here instead of around copy_buffer(), so
+       reservoir borrowing and delayed delivery never move an expense
+       onto another frame, and calls which produce no frame do not
+       advance the ledger. */
+    abr_feedback_frame_end(gfc);
 
     /* copy mp3 bit buffer into array */
     mp3count = copy_buffer(gfc, mp3buf, mp3buf_size, 1);

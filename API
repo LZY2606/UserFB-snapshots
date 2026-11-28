@@ -105,3 +105,34 @@ will be all 0's.
 void lame_close(lame_global_flags *); 
 
 
+
+
+========================================================================
+9. Optional ABR closed-loop feedback (vbr_abr only)
+
+   int lame_set_abr_feedback(lame_global_flags *gfp, int enable);
+       enable must be 0 or 1, call only before lame_init_params().
+       Default 0.  When 1, lame_init_params() rejects every mode except
+       vbr_abr.
+
+   int lame_set_abr_target(lame_t gfp, int kbps);
+       Change the ABR target on a running, feedback enabled encoder.
+       Valid only after successful lame_init_params(), before flush ends
+       the instance, and inside the VBR min/max bitrates from init.
+       Returns 0 on success, -1 on an illegal call (state unchanged).
+       Applies from the next really encoded audio frame; repeated calls
+       before that frame take the last value.  Does not reinitialize the
+       encoder and does not touch sample rate, channels, filter bandwidth,
+       reservoir or accumulated ledger.
+
+   int lame_get_abr_feedback_stats(lame_t gfp,
+                                   lame_abr_feedback_stats *stats);
+       Copy the feedback ledger.  Returns -1 on NULL stats or when the
+       instance is not in feedback mode.  The signed stream error is:
+           encoded_bits * output_sample_rate - budget_bit_samples
+       The error is kept across target changes and steers later frame
+       budgets.  Only real audio frames settle the ledger; ID3/Xing
+       frames, reservoir borrowing and delayed copy_buffer() delivery
+       do not book a frame, and a repeated flush books nothing twice.
+
+   See examples/abr_feedback.c for a runnable example.

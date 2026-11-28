@@ -1,0 +1,129 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+        "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+ <head>
+  <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+  <link rel="stylesheet" type="text/css" href="styles/lame.css" />
+    <title>LAME MP3 Encoder :: ABR Closed-Loop Feedback</title>
+ </head>
+ <body>
+<div id="menu">
+    <ul>
+        <li><a href="index.html">Index page</a></li>
+        <li><a href="about.html">About LAME</a></li>
+        <li><a style="border: 0" href="introduction.html">Intro to encoding</a>
+    <div id="submenu">
+        <ul>
+            <li><a href="cbr.html">CBR </a></li>
+            <li><a href="abr.html">ABR </a></li>
+        <li><a href="abr_feedback.html">ABR feedback </a></li>
+        <li><a href="vbr.html">VBR </a></li>
+        <li><a style="border: 0" href="ms_stereo.html">M/S Stereo</a></li>
+        </ul>
+    </div>
+    </li>
+        <li><a href="usage.html">Usage of LAME</a></li>
+        <li><a href="history.html">Version history</a></li>
+        <li><a href="contributors.html">Coders of LAME</a></li>
+        <li><a href="contact.html">Contact LAME</a></li>
+        <li><a style="border: 0" href="links.html">LAME links</a></li>
+    </ul>
+</div>
+<div id="container">
+<div id="content">
+    <div align="center">
+        <img src="images/logo.gif" width="358" height="231" alt="LAME Official Logo" />
+        <h2 class="hilight">LAME - ABR Closed-Loop Feedback</h2>
+    </div>
+    <p>
+        Standard ABR picks each frame's quantization budget from a fixed
+        response factor and the requested average bitrate. Recordings that mix
+        tonal and noisy material can therefore drift away from the requested
+        average. The optional closed-loop feedback path corrects the budget of
+        the frames that follow from the bits actually emitted so far, while
+        keeping the ordinary psychoacoustic model, MDCT and bit reservoir
+        unchanged. The stream stays variable bitrate: frames are never forced
+        to a single rate, and silence is not padded up to the target.
+    </p>
+
+    <h3>Enabling feedback</h3>
+    <blockquote class="code">
+int lame_set_abr_feedback(lame_global_flags *gfp, int enable);
+    </blockquote>
+    <p>
+        Accepts only <code>0</code> or <code>1</code> and must be called before
+        <code>lame_init_params()</code>; any other value, or a call after
+        successful initialization, is rejected with <code>-1</code>. The
+        default is <code>0</code>. Feedback is only supported with
+        <code>vbr_abr</code>; enabling it together with any other VBR mode
+        makes <code>lame_init_params()</code> fail.
+    </p>
+
+    <h3>Changing the target while recording</h3>
+    <blockquote class="code">
+int lame_set_abr_target(lame_t gfp, int kbps);
+    </blockquote>
+    <p>
+        Only valid on an instance that initialized successfully, has feedback
+        enabled and has not yet been finished by
+        <code>lame_encode_flush()</code>. <code>kbps</code> must be within the
+        VBR minimum and maximum bitrates established during initialization.
+        A legal change takes effect from the next audio frame that is really
+        encoded; several changes before that frame collapse into the last one.
+        Sample rate, channel layout, filter bandwidth, the bit reservoir and
+        the accumulated ledger are not modified, and the encoding core is not
+        reinitialized. Returns <code>0</code> on success and <code>-1</code>
+        on an illegal call without changing any state.
+    </p>
+
+    <h3>Reading the ledger</h3>
+    <blockquote class="code">
+int lame_get_abr_feedback_stats(lame_t gfp,
+                                lame_abr_feedback_stats *stats);
+    </blockquote>
+    <p>
+        The structure reports the number of physical audio frames actually
+        submitted (including the padding frames emitted by flush), their total
+        bits including frame header, CRC, side information and padding but
+        excluding ID3 and Xing/info frames, the accumulated
+        <code>target_kbps * 1000 * frame_samples</code> budget kept without
+        per-frame division, and the target currently in effect. The signed
+        stream error is
+    </p>
+    <blockquote class="code">
+encoded_bits * output_sample_rate - budget_bit_samples
+    </blockquote>
+    <p>
+        It is preserved across target changes and drives the quantization
+        budget of later frames. Returns <code>-1</code> for a NULL argument or
+        when the instance is not in feedback mode.
+    </p>
+    <p>
+        Reservoir borrowing and the delayed delivery of
+        <code>copy_buffer()</code> never move an expense onto another frame:
+        the ledger advances exactly once per produced audio frame, calls that
+        produce no frame do not advance it, and a repeated flush does not
+        settle anything twice.
+    </p>
+    <p>
+        A complete, runnable example is provided in
+        <code>examples/abr_feedback.c</code>.
+    </p>
+</div>
+<div id="footer">
+
+<a href="http://sourceforge.net/projects/lame"><img src="images/sflogo.gif"
+ alt="Get LAME (Lame Aint an MP3 Encoder) at SourceForge.net. Fast, secure and Free Open Source software downloads"
+ border="0" height="30" width="120" /></a>
+
+<a href="http://www.w3.org/MarkUp/"><img src="images/valid-xhtml10.png"
+ alt="Valid XHTML 1.0 Transitional" border="0" height="31" width="88" /></a>
+
+<a href="http://jigsaw.w3.org/css-validator/"><img src="images/valid-css.png"
+ alt="Valid CSS!" border="0" height="31" width="88" /></a>
+
+</div>
+</div>
+
+</body>
+</html>

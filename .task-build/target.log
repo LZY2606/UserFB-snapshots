@@ -1,0 +1,21 @@
+CASE ledger basic checks=132
+CASE ledger tags_excluded checks=79
+CASE ledger no_frame_no_settlement checks=14
+CASE ledger chunk_equivalence checks=105
+CASE ledger reservoir_not_double_booked checks=87
+GROUP ledger cases=5 checks=417 COMPLETE
+SEG 0 target=96 actual=96.125 distinct=4
+SEG 1 target=160 actual=159.625 distinct=4
+SEG 2 target=80 actual=80.062 distinct=3
+CASE feedback three_segments checks=1552
+CASE feedback target_api checks=45
+MIXED silence target=96 actual=34.000
+MIXED active target=140 actual=159.667 distinct=3
+CASE feedback recovery_mixed checks=525
+GROUP feedback cases=3 checks=2122 COMPLETE
+CASE compatibility disabled_identical checks=207
+CASE compatibility crc_xing_441 checks=156
+CASE compatibility chunked_48_no_tags checks=257
+CASE compatibility repeated_flush checks=40
+GROUP compatibility cases=4 checks=660 COMPLETE
+TARGET_COMPLETE cases=12

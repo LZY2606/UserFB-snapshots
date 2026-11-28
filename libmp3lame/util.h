@@ -23,6 +23,8 @@
 #ifndef LAME_UTIL_H
 #define LAME_UTIL_H
 
+#include <stdint.h>
+
 #include "l3side.h"
 #include "id3tag.h"
 #include "lame_global_flags.h"
@@ -339,6 +341,24 @@ extern  "C" {
     } QntStateVar_t;
 
 
+    /*
+     * ABR closed-loop feedback state.
+     * The ledger only moves when a physical audio frame is produced;
+     * reservoir borrowing and delayed copy_buffer() delivery do not
+     * count as a frame's expense on their own.
+     */
+    typedef struct {
+        int     enabled;        /* feedback is active (ABR only)          */
+        int     ended;          /* lame_encode_flush() finished the job   */
+        int     target_kbps;    /* target applied to the next frame       */
+        int     min_kbps;       /* VBR min/max bitrates after init        */
+        int     max_kbps;
+        uint64_t frames;        /* physical audio frames submitted        */
+        uint64_t encoded_bits;  /* bits of those frames, tags excluded    */
+        uint64_t budget_bit_samples; /* sum target*1000*frame samples     */
+    } AbrFeedback_t;
+
+
     typedef struct {
         replaygain_t *rgdata;
         /* ReplayGain */
@@ -501,6 +521,7 @@ extern  "C" {
         EncStateVar_t sv_enc; /* DATA FROM ENCODER.C */
         EncResult_t ov_enc;
         QntStateVar_t sv_qnt; /* DATA FROM QUANTIZE.C */
+        AbrFeedback_t abr_feedback; /* ABR closed-loop feedback ledger */
 
         RpgStateVar_t sv_rpg;
         RpgResult_t ov_rpg;
