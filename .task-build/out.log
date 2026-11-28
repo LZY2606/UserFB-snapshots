@@ -1,0 +1,20 @@
+CASE metric unfolding_vs_chord checks=10
+CASE metric folded_quadrilateral checks=5
+CASE metric rejected_handles checks=8
+CASE metric invalid_construction checks=2
+GROUP metric cases=4 checks=25 COMPLETE
+CASE projection diamond_analytic checks=7
+CASE projection constant_and_linear checks=10
+CASE projection generic_residual checks=5
+CASE projection bad_arguments checks=7
+GROUP projection cases=4 checks=29 COMPLETE
+CASE history multi_flip_transfer checks=7
+CASE history repeated_and_swapped_source checks=13
+CASE history flip_back_identity checks=6
+GROUP history cases=3 checks=26 COMPLETE
+CASE state deep_copy_and_properties checks=6
+CASE state garbage_and_isolated_vertices checks=7
+CASE state multi_component_isolation checks=5
+CASE state failed_flip_is_atomic checks=6
+GROUP state cases=4 checks=24 COMPLETE
+TARGET_COMPLETE cases=15

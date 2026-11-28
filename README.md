@@ -47,6 +47,59 @@ int main()
 }
 ```
 
+## Intrinsic edge-flip transfer
+
+`pmp::IntrinsicTransfer` (see
+`src/pmp/algorithms/intrinsic_transfer.h`) supports editing a triangle
+surface through intrinsic edge flips while keeping a continuous piecewise
+linear scalar field consistent with the original surface.
+
+The session owns a deep copy of the input mesh, including all custom
+properties. Its **intrinsic metric** is defined by the initial 3D edge
+lengths: every edge stores an intrinsic length that is independent of the
+frozen 3D vertex positions. On `flip()` the two triangles adjacent to an
+interior edge are unfolded into a common plane. When the unfolded
+quadrilateral is non-degenerate and strictly convex, the diagonal is
+flipped and the new edge is assigned the distance between the two opposite
+vertices measured in that unfolding — never their 3D chord length.
+
+The **source field** is a continuous piecewise linear function defined once
+by the initial triangles and a vector of per-vertex values. `project()`
+solves the consistent (full) mass-matrix L2 projection
+
+```
+M_current * u = b
+```
+
+on the current intrinsic triangulation. `M` is built from the current linear
+hat functions and `b` pairs them with the source field. All areas and
+integrals use intrinsic triangles, and the right-hand side is integrated
+exactly for piecewise linear integrands on the common refinement of the old
+and new triangulations — there is no mass lumping, nearest-point lookup,
+nodal copy, or fixed resampling. Because the source always refers to the
+initial surface, repeated projections do not accumulate diffusion, flipping
+an edge back restores the original field, constants are preserved, and each
+connected component conserves its integral independently.
+
+```cpp
+#include <pmp/algorithms/intrinsic_transfer.h>
+
+pmp::IntrinsicTransfer session(mesh);          // deep-copies mesh and metric
+
+if (session.flip(edge))                        // intrinsic edge flip
+{
+    double len = session.edge_length(edge);   // unfolded diagonal length
+}
+
+// values indexed by the initial vertex handles
+std::vector<double> values(mesh.vertices_size(), 0.0);
+// ... fill values at the living vertices ...
+std::vector<double> projected = session.project(values);
+```
+
+Input/output arrays use the initial `vertices_size()` layout: deleted vertex
+slots read back as zero and isolated living vertices keep their input value.
+
 ## Read the Docs
 
 The [user guide](https://www.pmp-library.org/guide.html) contains all you need to get started using PMP, including a [tutorial](https://www.pmp-library.org/tutorial.html) covering mesh processing basics.

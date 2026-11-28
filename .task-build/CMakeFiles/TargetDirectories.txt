@@ -1,0 +1,8 @@
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/pmp_contract.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/gtest_contract.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/baseline.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/old_tests.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/metric_baseline.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/transfer_target.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ1790/attempts/20261128T164738504207Z/repo/.task-build/CMakeFiles/rebuild_cache.dir
