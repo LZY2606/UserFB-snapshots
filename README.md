@@ -20,6 +20,59 @@ Documentation provided by GoDoc.
 [flac/frame]: http://pkg.go.dev/github.com/mewkiz/flac/frame
 [flac/meta]: http://pkg.go.dev/github.com/mewkiz/flac/meta
 
+## Encoder
+
+`NewEncoder` writes an independent FLAC stream starting at the **current output
+position** of the writer. This makes it safe to append a FLAC stream to a file
+that already contains data: bytes preceding the current position are never
+read or modified.
+
+### Ownership and state
+
+- The encoder owns the bytes of the stream it writes. It does not retain the
+  caller's `io.Writer` beyond normal writes, and it never touches data outside
+  `[stream start, audio end)`.
+- The caller continues to own the `frame.Frame` and its `frame.Subframe`
+  objects. A failed `WriteFrame` leaves them byte-for-byte unchanged; on
+  success only the frame header's `Num` field is assigned automatically. All
+  other header fields, subframe metadata, nested Rice partitions and samples
+  keep their original values.
+- The encoder owns the `meta.StreamInfo` pointer it is given: on `Close` it
+  updates its running totals (sample count, MD5 checksum, block/frame size
+  extrema) in place when backfilling.
+- If the writer implements `io.WriteSeeker`, `Close` seeks relative to the
+  stream start, backfills only this stream's STREAMINFO block, and restores the
+  cursor to the end of the stream's audio. A plain `io.Writer` is fully
+  supported; in that case no backfill is attempted.
+- If the writer implements `io.Closer`, its `Close` is called at most once,
+  including when finalization fails. Repeated calls to `Encoder.Close` return
+  the result of the first call without performing any additional work.
+
+### Frame validation and retry
+
+`WriteFrame` validates and encodes the complete frame in a bounded, in-memory
+workspace before touching the output. Malformed frames (bad block size, sample
+width, prediction order, FIR coefficients, Rice partition coverage,
+non-recoverable wasted bits, or residuals outside the signed 32-bit range or
+the declared escape width) are rejected without writing a half frame,
+advancing the frame number, changing the MD5/statistics or mutating the
+caller's objects. The corrected frame can then be retried, and a retried
+sequence is byte-identical to one that never saw the rejected frame.
+
+When the exact predicted frame size would exceed the 24-bit STREAMINFO limit
+of 16777215 bytes, `WriteFrame` returns `ErrFrameTooLarge`. The size is derived
+arithmetically from the actual warm-up samples, coefficients, partition
+parameters and Rice unary/escape lengths, so the error is raised before any
+long unary string is generated; the error is retryable.
+
+### I/O error handling
+
+Once the underlying writer reports an error or a short write, the encoder
+records the first such error. Every later `WriteFrame` and `Close` returns it
+without writing further data and without attempting a STREAMINFO backfill. A
+`WriteFrame` called after `Close` also returns an error.
+
+
 ## Changes
 
 * Version 1.0.14 (2026-08-19)

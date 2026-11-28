@@ -7,7 +7,6 @@ import (
 
 	"github.com/icza/bitio"
 	"github.com/mewkiz/flac/frame"
-	"github.com/mewkiz/flac/internal/hashutil/crc16"
 	"github.com/mewkiz/flac/internal/hashutil/crc8"
 	"github.com/mewkiz/flac/internal/utf8"
 	"github.com/mewkiz/pkg/errutil"
@@ -15,104 +14,81 @@ import (
 
 // --- [ Frame ] ---------------------------------------------------------------
 
-// WriteFrame encodes the given audio frame to the output stream. The Num field
-// of the frame header is automatically calculated by the encoder.
+// WriteFrame encodes the given audio frame to the output stream.
+//
+// The frame is fully validated and encoded in a bounded, in-memory workspace
+// before the output writer is touched: malformed frames produce an error
+// without writing a single byte, without changing the frame number, MD5
+// checksum or statistics, and without mutating the caller's Frame or its
+// Subframes. The Num field of the frame header is assigned automatically, and
+// only once the complete frame has reached the underlying writer.
+//
+// If the encoded frame would exceed the 24-bit frame size limit of the
+// STREAMINFO block, ErrFrameTooLarge is returned before any unary code is
+// generated; the caller may adjust the frame and retry.
+//
+// Once the underlying writer reports a short write or an I/O error, the
+// encoder records the first such error and every subsequent WriteFrame (and
+// Close) returns it without writing further data.
 func (enc *Encoder) WriteFrame(f *frame.Frame) error {
-	// Sanity checks.
-	nchannels := int(enc.Info.NChannels)
-	if nchannels != len(f.Subframes) {
-		return errutil.Newf("subframe and channel count mismatch; expected %d, got %d", nchannels, len(f.Subframes))
+	// A poisoned encoder never writes again; Close finalization is likewise
+	// skipped. A closed encoder rejects new frames outright.
+	if enc.err != nil {
+		return enc.err
 	}
-	nsamplesPerChannel := f.Subframes[0].NSamples
-	for i, subframe := range f.Subframes {
-		if nsamplesPerChannel != len(subframe.Samples) {
-			return errutil.Newf("invalid number of samples in channel %d; expected %d, got %d", i, nsamplesPerChannel, len(subframe.Samples))
-		}
-	}
-	if nchannels != f.Channels.Count() {
-		return errutil.Newf("channel count mismatch; expected %d, got %d", nchannels, f.Channels.Count())
+	if enc.closed {
+		return errutil.Newf("flac.WriteFrame: encoder is already closed")
 	}
 
-	// Create a new CRC-16 hash writer which adds the data from all write
-	// operations to a running hash.
-	h := crc16.NewIBM()
-	hw := io.MultiWriter(h, enc.w)
+	// All validation, analysis and rendering happens off the output stream.
+	plan, err := enc.prepareFrame(f)
+	if err != nil {
+		return err
+	}
 
-	// Encode frame header.
-	f.Num = enc.curNum
+	// Commit the complete frame in a single write. Nothing observable changes
+	// before this point, so a failure leaves the encoder ready for a retry.
+	n, werr := enc.w.Write(plan.data)
+	if werr != nil {
+		enc.err = errutil.Err(werr)
+		return enc.err
+	}
+	if n != len(plan.data) {
+		enc.err = io.ErrShortWrite
+		return enc.err
+	}
+
+	// The full frame reached the output: only now commit the frame number,
+	// statistics and the MD5 of the original interleaved PCM.
+	f.Num = plan.num
 	if f.HasFixedBlockSize {
 		enc.curNum++
 	} else {
-		enc.curNum += uint64(nsamplesPerChannel)
+		enc.curNum += uint64(plan.blockSize)
 	}
-	enc.nsamples += uint64(nsamplesPerChannel)
-	blockSize := uint16(nsamplesPerChannel)
+	enc.nsamples += uint64(plan.blockSize)
+
+	blockSize := plan.blockSize
 	if enc.blockSizeMin == 0 || blockSize < enc.blockSizeMin {
 		enc.blockSizeMin = blockSize
 	}
-	if enc.blockSizeMax == 0 || blockSize > enc.blockSizeMax {
+	if blockSize > enc.blockSizeMax {
 		enc.blockSizeMax = blockSize
 	}
-	// TODO: track number of bytes written to hw, to update values of
-	// frameSizeMin and frameSizeMax.
-	// Add unencoded audio samples to running MD5 hash.
-	f.Hash(enc.md5sum)
-	if err := enc.encodeFrameHeader(hw, f.Header); err != nil {
-		return errutil.Err(err)
+	frameSize := uint32(len(plan.data))
+	if enc.frameSizeMin == 0 || frameSize < enc.frameSizeMin {
+		enc.frameSizeMin = frameSize
 	}
-
-	// Inter-channel decorrelation of subframe samples.
-	f.Decorrelate()
-	defer f.Correlate() // NOTE: revert decorrelation of audio samples after encoding is done (to make encode non-destructive).
-
-	// Encode subframes.
-	bw := bitio.NewWriter(hw)
-	for channel, subframe := range f.Subframes {
-		// The side channel requires an extra bit per sample when using
-		// inter-channel decorrelation.
-		bps := uint(f.BitsPerSample)
-		switch f.Channels {
-		case frame.ChannelsSideRight:
-			// channel 0 is the side channel.
-			if channel == 0 {
-				bps++
-			}
-		case frame.ChannelsLeftSide, frame.ChannelsMidSide:
-			// channel 1 is the side channel.
-			if channel == 1 {
-				bps++
-			}
-		}
-
-		// optional prediction analysis
-		//
-		// (leave subframe as-is if AnalysisEnabled is false)
-		if enc.AnalysisEnabled {
-			switch subframe.Pred {
-			case frame.PredVerbatim:
-				analyzeSubframe(subframe, bps)
-			}
-		}
-
-		if err := encodeSubframe(bw, f.Header, subframe, bps); err != nil {
-			return errutil.Err(err)
-		}
+	if frameSize > enc.frameSizeMax {
+		enc.frameSizeMax = frameSize
 	}
-
-	// Zero-padding to byte alignment.
-	// Flush pending writes to subframe.
-	if _, err := bw.Align(); err != nil {
-		return errutil.Err(err)
+	if _, err := enc.md5sum.Write(plan.pcm); err != nil {
+		// hash.Hash.Write never fails for md5, but keep the error contract
+		// explicit.
+		enc.err = errutil.Err(err)
+		return enc.err
 	}
-
-	// CRC-16 (polynomial = x^16 + x^15 + x^2 + x^0, initialized with 0) of
-	// everything before the crc, back to and including the frame header sync
-	// code.
-	crc := h.Sum16()
-	if err := binary.Write(enc.w, binary.BigEndian, crc); err != nil {
-		return errutil.Err(err)
-	}
-
+	enc.audioEnd += int64(len(plan.data))
 	return nil
 }
 
