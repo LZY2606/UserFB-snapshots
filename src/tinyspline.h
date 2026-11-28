@@ -690,13 +690,14 @@ typedef struct
  */
 /**
  * Represents a B-Spline, which may also be used for NURBS, Bezier curves,
- * lines, and points. NURBS use homogeneous coordinates to store their control
- * points (i.e. the last component of a control point stores the weight).
- * Bezier curves are B-Splines with 'num_control_points == order' and a
- * clamped knot vector, which lets them pass through their first and last
- * control point (a property which does not necessarily apply to B-Splines and
- * NURBS). Lines and points, on that basis, are Bezier curves of degree 1
- * (lines) and 0 (points).
+ * lines, and points. Rational curves (NURBS) store the weights of their
+ * control points separately (see ::ts_bspline_weights_ptr and
+ * ::ts_bspline_set_weights) while the control points themselves keep their
+ * euclidean meaning. Bezier curves are B-Splines with
+ * 'num_control_points == order' and a clamped knot vector, which lets them
+ * pass through their first and last control point (a property which does
+ * not necessarily apply to B-Splines and NURBS). Lines and points, on that
+ * basis, are Bezier curves of degree 1 (lines) and 0 (points).
  *
  * Two dimensional control points are stored as follows:
  *
@@ -706,13 +707,12 @@ typedef struct
  *
  *     [x_0, y_0, z_0, x_1, y_1, z_1, ..., x_n-1, y_n-1, z_n-1]
  *
- * ... and so on. As already mentioned, NURBS use homogeneous coordinates to
- * store their control points. For example, a NURBS in 2D stores its control
- * points as follows:
- *
- *     [x_0*w_0, y_0*w_0, w_0, x_1*w_1, y_1*w_1, w_1, ...]
- *
- * where 'w_i' is the weight of the i'th control point.
+ * ... and so on. The control points always describe euclidean coordinates,
+ * even for rational splines: the homogeneous representation
+ * <tt>[x_i*w_i, y_i*w_i, w_i]</tt> used internally is never exposed to the
+ * caller. The corresponding weights, <tt>w_0, ..., w_n-1</tt>, are accessed
+ * with ::ts_bspline_weights_ptr. Splines with all weights set to \c 1 behave
+ * exactly like ordinary (non-rational) B-Splines.
  */
 typedef struct
 {
@@ -897,6 +897,55 @@ ts_bspline_set_control_point_at(tsBSpline *spline,
                                 size_t index,
                                 const tsReal *ctrlp,
                                 tsStatus *status);
+
+/**
+ * Returns the pointer to the weight array of \p spline. The array has
+ * ::ts_bspline_num_control_points entries, one (positive) weight per
+ * control point. Splines without explicitly assigned weights expose an
+ * array filled with \c 1.0 (that is, the ordinary, non-rational case).
+ *
+ * As with ::ts_bspline_control_points_ptr, the returned pointer is \c const:
+ * use ::ts_bspline_set_weights to change the weights.
+ *
+ * @param[in] spline
+ * 	The spline whose pointer to the weight array is returned.
+ * @return
+ * 	Pointer to the weight array of \p spline.
+ */
+const tsReal TINYSPLINE_API *
+ts_bspline_weights_ptr(const tsBSpline *spline);
+
+/**
+ * Sets the weights of \p spline. Creates a deep copy of \p weights. The
+ * number of weights must match ::ts_bspline_num_control_points and every
+ * weight must be finite and strictly greater than \c 0. If the validation
+ * fails, ::TS_NO_RESULT is returned and \p spline remains unchanged.
+ *
+ * Note that the weights are stored separately from the (euclidean) control
+ * points. Scaling all weights with the same positive factor does not change
+ * the geometry of the spline.
+ *
+ * @param[out] spline
+ * 	The spline whose weights are set.
+ * @param[in] weights
+ * 	The new weights.
+ * @param[in] count
+ * 	The number of entries in \p weights.
+ * @param[out] status
+ * 	The status of this function. May be NULL.
+ * @return TS_SUCCESS
+ * 	On success.
+ * @return TS_NO_RESULT
+ * 	If \p count does not match the number of control points, or if a
+ * 	weight is not finite or not strictly positive.
+ * @return TS_MALLOC
+ * 	If allocating memory failed.
+ */
+tsError TINYSPLINE_API
+ts_bspline_set_weights(tsBSpline *spline,
+                       const tsReal *weights,
+                       size_t count,
+                       tsStatus *status);
 
 /**
  * Returns the number of knots of \p spline.
@@ -1258,8 +1307,9 @@ ts_bspline_free(tsBSpline *spline);
  *
  *     [x_0, y_0, z_0, x_1, y_1, z_1, ..., x_n-1, y_n-1, z_n-1]
  *
- * ... and so on. The output also supports homogeneous coordinates
- * (cf. ::tsBSpline).
+ * ... and so on. All points (including those of rational splines) are
+ * euclidean: the homogeneous weight component is consumed internally and is
+ * never part of a DeBoorNet (cf. ::tsBSpline).
  *
  * There is a special case in which the evaluation of a knot \c u returns two
  * results instead of one. It occurs when the multiplicity of \c u (\c s(u)) is
@@ -1815,6 +1865,51 @@ ts_bspline_sample(const tsBSpline *spline,
                   tsReal **points,
                   size_t *actual_num,
                   tsStatus *status);
+
+/**
+ * Evaluates the position (order 0) and the first \p order derivatives of
+ * \p spline at \p u using the analytic derivative formulas of (rational)
+ * B-Splines. No finite differences are used.
+ *
+ * On success, \p values receives a \c malloc'ed array of
+ * <tt>(order + 1) * ts_bspline_dimension(spline)</tt> euclidean values,
+ * arranged as position, first derivative, ..., \p order'th derivative (each
+ * with ::ts_bspline_dimension entries). It is the responsibility of the
+ * caller to \c free the array. On failure, \p values is set to NULL.
+ *
+ * The derivatives are one-sided at the endpoints of the domain. At an
+ * interior knot, the curve is \c C^k continuous only up to
+ * <tt>k = degree - multiplicity(knot)</tt>. If the requested \p order
+ * exceeds this continuity order, ::TS_NO_RESULT is returned (with \p values
+ * set to NULL).
+ *
+ * @param[in] spline
+ * 	The spline to evaluate.
+ * @param[in] u
+ * 	The knot to evaluate \p spline at.
+ * @param[in] order
+ * 	The highest derivative order to compute. Supported are \c 0, \c 1,
+ * 	and \c 2.
+ * @param[out] values
+ * 	The output array. Set to NULL on failure.
+ * @param[out] status
+ * 	The status of this function. May be NULL.
+ * @return TS_SUCCESS
+ * 	On success.
+ * @return TS_U_UNDEFINED
+ * 	If \p spline is not defined at \p u.
+ * @return TS_NO_RESULT
+ * 	If \p order is greater than \c 2, or if the requested derivative is
+ * 	not defined at \p u.
+ * @return TS_MALLOC
+ * 	If allocating memory failed.
+ */
+tsError TINYSPLINE_API
+ts_bspline_eval_derivatives(const tsBSpline *spline,
+                            tsReal u,
+                            size_t order,
+                            tsReal **values,
+                            tsStatus *status);
 
 /**
  * Tries to find a point P on \p spline such that:

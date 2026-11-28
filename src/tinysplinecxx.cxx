@@ -1039,6 +1039,14 @@ tinyspline::BSpline::controlPoints() const
 	return std::vector<real>(ctrlps, ctrlps + len);
 }
 
+std::vector<tinyspline::real>
+tinyspline::BSpline::weights() const
+{
+	const real *w = ts_bspline_weights_ptr(&m_spline);
+	const size_t num = ts_bspline_num_control_points(&m_spline);
+	return std::vector<real>(w, w + num);
+}
+
 tinyspline::Vec2
 tinyspline::BSpline::controlPointVec2At(size_t idx) const
 {
@@ -1100,6 +1108,21 @@ tinyspline::BSpline::eval(real knot) const
 	if (ts_bspline_eval(&m_spline, knot, &net, &status))
 		throw std::runtime_error(status.message);
 	return tinyspline::DeBoorNet(net);
+}
+
+std::vector<tinyspline::real>
+tinyspline::BSpline::evalDerivatives(real u, size_t order) const
+{
+	tinyspline::real *values = nullptr;
+	tsStatus status;
+	if (ts_bspline_eval_derivatives(&m_spline, u, order,
+	                                 &values, &status)) {
+		throw std::runtime_error(status.message);
+	}
+	std::vector<real> result(values,
+	                          values + (order + 1) * dimension());
+	std::free(values);
+	return result;
 }
 
 tinyspline::std_real_vector_out
@@ -1312,6 +1335,15 @@ tinyspline::BSpline::setControlPoints(
 	}
 	tsStatus status;
 	if (ts_bspline_set_control_points(&m_spline, ctrlp.data(), &status))
+		throw std::runtime_error(status.message);
+}
+
+void
+tinyspline::BSpline::setWeights(const std::vector<tinyspline::real> &weights)
+{
+	tsStatus status;
+	if (ts_bspline_set_weights(&m_spline, weights.data(),
+	                           weights.size(), &status))
 		throw std::runtime_error(status.message);
 }
 

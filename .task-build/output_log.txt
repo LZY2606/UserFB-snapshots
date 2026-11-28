@@ -1,0 +1,12 @@
+CASE rational_eval quarter_circle checks=111
+CASE rational_eval continuity checks=7
+GROUP rational_eval cases=2 checks=118 COMPLETE
+CASE rational_edit weights_validation checks=25
+CASE rational_edit operations checks=19
+CASE rational_edit lifecycle_and_json checks=13
+CASE rational_edit c_api checks=37
+GROUP rational_edit cases=4 checks=94 COMPLETE
+CASE rational_sweep rmf checks=163
+CASE rational_sweep c_api checks=35
+GROUP rational_sweep cases=2 checks=198 COMPLETE
+TARGET_COMPLETE cases=8

@@ -37,6 +37,17 @@
  */
 /**
  * Stores the private data of ::tsBSpline.
+ *
+ * The data is stored in a single contiguous memory block with the following
+ * layout (in this order):
+ *
+ *   struct tsBSplineImpl | control points (n_ctrlp * dim tsReal) |
+ *   weights (n_ctrlp tsReal) | knots (n_knots tsReal)
+ *
+ * The control points always store euclidean coordinates. Rational splines
+ * carry their weights in the dedicated weight array; the homogeneous
+ * coordinates (coordinate * weight) only exist transiently during
+ * evaluation and the geometric transformations.
  */
 struct tsBSplineImpl
 {
@@ -66,10 +77,23 @@ ts_int_bspline_init(tsBSpline *spline)
 }
 
 size_t
+ts_int_bspline_len_weights(const tsBSpline *spline)
+{
+	return ts_bspline_num_control_points(spline);
+}
+
+size_t
+ts_int_bspline_sof_weights(const tsBSpline *spline)
+{
+	return ts_int_bspline_len_weights(spline) * sizeof(tsReal);
+}
+
+size_t
 ts_int_bspline_sof_state(const tsBSpline *spline)
 {
 	return sizeof(struct tsBSplineImpl) +
 	       ts_bspline_sof_control_points(spline) +
+	       ts_int_bspline_sof_weights(spline) +
 	       ts_bspline_sof_knots(spline);
 }
 
@@ -80,11 +104,43 @@ ts_int_bspline_access_ctrlp(const tsBSpline *spline)
 }
 
 tsReal *
-ts_int_bspline_access_knots(const tsBSpline *spline)
+ts_int_bspline_access_weights(const tsBSpline *spline)
 {
 	return ts_int_bspline_access_ctrlp(spline) +
 	       ts_bspline_len_control_points(spline);
 }
+
+tsReal *
+ts_int_bspline_access_knots(const tsBSpline *spline)
+{
+	return ts_int_bspline_access_weights(spline) +
+	       ts_int_bspline_len_weights(spline);
+}
+
+/**
+ * Returns 1 if all weights of \p spline are equal to 1.0 (i.e. the spline
+ * is an ordinary, non-rational B-Spline), 0 otherwise.
+ */
+int
+ts_int_bspline_weights_are_unit(const tsBSpline *spline)
+{
+	const tsReal *weights = ts_int_bspline_access_weights(spline);
+	const size_t num = ts_bspline_num_control_points(spline);
+	size_t i;
+	for (i = 0; i < num; i++) {
+		if (weights[i] != (tsReal) 1.0) return 0;
+	}
+	return 1;
+}
+
+/* Forward declarations of the homogeneous helpers, which are defined in the
+ * transformation section but used by the query functions as well. */
+tsError ts_int_bspline_to_homogeneous(const tsBSpline *spline,
+                                      tsBSpline *homogeneous,
+                                      tsStatus *status);
+tsError ts_int_bspline_from_homogeneous(const tsBSpline *homogeneous,
+                                        tsBSpline *spline,
+                                        tsStatus *status);
 
 tsError
 ts_int_bspline_access_ctrlp_at(const tsBSpline *spline,
@@ -258,6 +314,41 @@ ts_bspline_set_control_point_at(tsBSpline *spline,
 		size = ts_bspline_dimension(spline) * sizeof(tsReal);
 		memcpy(to, ctrlp, size);
 	TS_END_TRY_RETURN(err)
+}
+
+const tsReal *
+ts_bspline_weights_ptr(const tsBSpline *spline)
+{
+	return ts_int_bspline_access_weights(spline);
+}
+
+tsError
+ts_bspline_set_weights(tsBSpline *spline,
+                       const tsReal *weights,
+                       size_t count,
+                       tsStatus *status)
+{
+	const size_t num = ts_bspline_num_control_points(spline);
+	tsReal *current;
+	size_t i;
+	if (count != num) {
+		TS_RETURN_2(status, TS_NO_RESULT,
+		            "num(weights) (%lu) != num(control_points) (%lu)",
+		            (unsigned long) count,
+		            (unsigned long) num)
+	}
+	for (i = 0; i < count; i++) {
+		if (!isfinite(weights[i]) || weights[i] <= (tsReal) 0.0) {
+			TS_RETURN_1(status, TS_NO_RESULT,
+			            "weight at index %lu is not finite and positive",
+			            (unsigned long) i)
+		}
+	}
+	/* Only touch the spline after the full validation so that the
+	 * object stays unchanged on failure. */
+	current = ts_int_bspline_access_weights(spline);
+	memcpy(current, weights, count * sizeof(tsReal));
+	TS_RETURN_SUCCESS(status)
 }
 
 size_t
@@ -470,8 +561,10 @@ ts_bspline_new(size_t num_control_points,
 	const size_t sof_real = sizeof(tsReal);
 	const size_t sof_impl = sizeof(struct tsBSplineImpl);
 	const size_t sof_ctrlp_vec = len_ctrlp * sof_real;
+	const size_t sof_weights_vec = num_control_points * sof_real;
 	const size_t sof_knots_vec = num_knots * sof_real;
-	const size_t sof_spline = sof_impl + sof_ctrlp_vec + sof_knots_vec;
+	const size_t sof_spline = sof_impl + sof_ctrlp_vec +
+	                          sof_weights_vec + sof_knots_vec;
 	tsError err;
 
 	ts_int_bspline_init(spline);
@@ -493,11 +586,18 @@ ts_bspline_new(size_t num_control_points,
 
 	spline->pImpl = (struct tsBSplineImpl *) malloc(sof_spline);
 	if (!spline->pImpl) TS_RETURN_0(status, TS_MALLOC, "out of memory")
+	/* Zero the whole block so every region (including the weight array)
+	 * has a defined value before it is filled explicitly. */
+	memset(spline->pImpl, 0, sof_spline);
 
 	spline->pImpl->deg = degree;
 	spline->pImpl->dim = dimension;
 	spline->pImpl->n_ctrlp = num_control_points;
 	spline->pImpl->n_knots = num_knots;
+
+	/* New splines are non-rational by default: all weights are 1.0. */
+	ts_arr_fill(ts_int_bspline_access_weights(spline),
+	            num_control_points, (tsReal) 1.0);
 
 	TS_TRY(try, err, status)
 		TS_CALL(try, err, ts_int_bspline_generate_knots(
@@ -698,11 +798,11 @@ ts_deboornet_init(void)
 }
 
 tsError
-ts_int_deboornet_new(const tsBSpline *spline,
-                     tsDeBoorNet *net,
-                     tsStatus *status)
+ts_int_deboornet_new_dim(const tsBSpline *spline,
+                         size_t dim,
+                         tsDeBoorNet *net,
+                         tsStatus *status)
 {
-	const size_t dim = ts_bspline_dimension(spline);
 	const size_t deg = ts_bspline_degree(spline);
 	const size_t order = ts_bspline_order(spline);
 	const size_t num_points = (size_t)(order * (order+1) * 0.5f);
@@ -724,6 +824,19 @@ ts_int_deboornet_new(const tsBSpline *spline,
 	net->pImpl->dim = dim;
 	net->pImpl->n_points = fixed_num_points;
 	TS_RETURN_SUCCESS(status)
+}
+
+tsError
+ts_int_deboornet_new(const tsBSpline *spline,
+                     tsDeBoorNet *net,
+                     tsStatus *status)
+{
+	/* By default, a net stores euclidean points of the spline's
+	 * dimensionality. Rational evaluation allocates a net with one extra
+	 * (homogeneous) component and projects it back before it is exposed. */
+	return ts_int_deboornet_new_dim(spline,
+	                               ts_bspline_dimension(spline),
+	                               net, status);
 }
 
 void
@@ -1230,19 +1343,37 @@ ts_int_bspline_find_knot(const tsBSpline *spline,
 	TS_RETURN_SUCCESS(status)
 }
 
+/**
+ * Runs De Boor's algorithm on \p net. The working dimension is taken from
+ * the net itself:
+ *
+ * - \c dim (the euclidean dimension): the euclidean control points are
+ *   processed directly. This is the ordinary, non-rational evaluation and
+ *   reproduces the legacy behavior.
+ * - \c dim + 1 (the homogeneous dimension): the euclidean control points are
+ *   lifted with their weights on the fly. Every stored point is homogeneous,
+ *   the last component being the weight. All weights are strictly positive,
+ *   so the homogeneous weight never vanishes.
+ *
+ * This function never changes \p spline; weights are not normalized in
+ * place.
+ */
 tsError
-ts_int_bspline_eval_woa(const tsBSpline *spline,
-                        tsReal u,
-                        tsDeBoorNet *net,
-                        tsStatus *status)
+ts_int_bspline_eval_homogeneous(const tsBSpline *spline,
+                                tsReal u,
+                                tsDeBoorNet *net,
+                                tsStatus *status)
 {
 	const size_t deg = ts_bspline_degree(spline);
 	const size_t order = ts_bspline_order(spline);
 	const size_t dim = ts_bspline_dimension(spline);
+	const size_t wdim = ts_deboornet_dimension(net);
 	const size_t num_knots = ts_bspline_num_knots(spline);
-	const size_t sof_ctrlp = dim * sizeof(tsReal);
+	const size_t sof_wpoint = wdim * sizeof(tsReal);
+	const int homogeneous = wdim == dim + 1;
 
 	const tsReal *ctrlp = ts_int_bspline_access_ctrlp(spline);
+	const tsReal *weights = ts_int_bspline_access_weights(spline);
 	const tsReal *knots = ts_int_bspline_access_knots(spline);
 	tsReal *points = NULL;  /**< Pointer to the points of \p net. */
 
@@ -1261,6 +1392,7 @@ ts_int_bspline_eval_woa(const tsBSpline *spline,
 	size_t r, i, d;  /**< Used in for loop. */
 	tsReal ui;       /**< Knot value at index i. */
 	tsReal a, a_hat; /**< Weighting factors of control points. */
+	size_t cp;       /**< Index of the currently copied control point. */
 
 	tsError err;
 
@@ -1291,13 +1423,29 @@ ts_int_bspline_eval_woa(const tsBSpline *spline,
 		/* only one of the two control points exists */
 		if (k == deg || /* only the first */
 		    k == num_knots - 1) { /* only the last */
-			from = k == deg ? 0 : (k-s) * dim;
+			cp = k == deg ? 0 : k-s;
 			net->pImpl->n_points = 1;
-			memcpy(points, ctrlp + from, sof_ctrlp);
+			if (homogeneous) {
+				for (d = 0; d < dim; d++)
+					points[d] = ctrlp[cp*dim + d] * weights[cp];
+				points[dim] = weights[cp];
+			} else {
+				memcpy(points, ctrlp + cp*dim, sof_wpoint);
+			}
 		} else {
-			from = (k-s) * dim;
 			net->pImpl->n_points = 2;
-			memcpy(points, ctrlp + from, 2 * sof_ctrlp);
+			if (homogeneous) {
+				for (i = 0; i < 2; i++) {
+					cp = (k-s) + i;
+					for (d = 0; d < dim; d++)
+						points[i*wdim + d] =
+							ctrlp[cp*dim + d] * weights[cp];
+					points[i*wdim + dim] = weights[cp];
+				}
+			} else {
+				from = (k-s) * dim;
+				memcpy(points, ctrlp + from, 2 * sof_wpoint);
+			}
 		}
 	} else { /* by 3a) s <= deg (order = deg+1) */
 		fst = k-deg; /* by 1. k >= deg */
@@ -1307,11 +1455,21 @@ ts_int_bspline_eval_woa(const tsBSpline *spline,
 		net->pImpl->n_points = (size_t)(N * (N+1) * 0.5f);
 
 		/* copy initial values to output */
-		memcpy(points, ctrlp + fst*dim, N * sof_ctrlp);
+		if (homogeneous) {
+			for (i = 0; i < N; i++) {
+				cp = fst + i;
+				for (d = 0; d < dim; d++)
+					points[i*wdim + d] =
+						ctrlp[cp*dim + d] * weights[cp];
+				points[i*wdim + dim] = weights[cp];
+			}
+		} else {
+			memcpy(points, ctrlp + fst*dim, N * sof_wpoint);
+		}
 
 		lidx = 0;
-		ridx = dim;
-		tidx = N*dim; /* N >= 1 implies tidx > 0 */
+		ridx = wdim;
+		tidx = N*wdim; /* N >= 1 implies tidx > 0 */
 		r = 1;
 		for (;r <= ts_deboornet_num_insertions(net); r++) {
 			i = fst + r;
@@ -1321,17 +1479,93 @@ ts_int_bspline_eval_woa(const tsBSpline *spline,
 					(knots[i+deg-r+1] - ui);
 				a_hat = 1.f-a;
 
-				for (d = 0; d < dim; d++) {
+				for (d = 0; d < wdim; d++) {
 					points[tidx++] =
 						a_hat * points[lidx++] +
 						a     * points[ridx++];
 				}
 			}
-			lidx += dim;
-			ridx += dim;
+			lidx += wdim;
+			ridx += wdim;
 		}
 	}
 	TS_RETURN_SUCCESS(status)
+}
+
+/**
+ * Projects a single homogeneous point (dim + 1 components) to euclidean
+ * space (dim components) by dividing through its (positive) weight.
+ */
+void
+ts_int_bspline_project_homogeneous(const tsReal *homogeneous,
+                                   size_t dim,
+                                   tsReal *euclidean)
+{
+	const tsReal w = homogeneous[dim];
+	size_t d;
+	for (d = 0; d < dim; d++)
+		euclidean[d] = homogeneous[d] / w;
+}
+
+tsError
+ts_int_bspline_eval_woa(const tsBSpline *spline,
+                        tsReal u,
+                        tsDeBoorNet *net,
+                        tsStatus *status)
+{
+	const size_t dim = ts_bspline_dimension(spline);
+	tsDeBoorNet homogeneous = ts_deboornet_init();
+	tsError err;
+
+	ts_int_deboornet_init(net);
+
+	/* Non-rational fast path: weights are all 1, so the homogeneous
+	 * coordinates equal the euclidean ones. Evaluating directly with the
+	 * euclidean dimension preserves the original behavior bit-for-bit. */
+	if (ts_int_bspline_weights_are_unit(spline)) {
+		TS_TRY(fast, err, status)
+			TS_CALL(fast, err, ts_int_deboornet_new(
+			        spline, net, status))
+			TS_CALL(fast, err, ts_int_bspline_eval_homogeneous(
+			        spline, u, net, status))
+		TS_CATCH(err)
+			ts_deboornet_free(net);
+		TS_END_TRY_RETURN(err)
+	}
+
+	/* Rational path: evaluate in homogeneous space, then project the whole
+	 * net back to euclidean space. The spline itself is never modified and
+	 * the homogeneous component is never exposed. */
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_int_deboornet_new_dim(
+		        spline, dim + 1, &homogeneous, status))
+		TS_CALL(try, err, ts_int_bspline_eval_homogeneous(
+		        spline, u, &homogeneous, status))
+		TS_CALL(try, err, ts_int_deboornet_new_dim(
+		        spline, dim, net, status))
+		{
+			const tsReal *from =
+				ts_int_deboornet_access_points(&homogeneous);
+			tsReal *to = ts_int_deboornet_access_points(net);
+			const size_t num_points =
+				ts_deboornet_num_points(&homogeneous);
+			size_t i;
+			net->pImpl->u = homogeneous.pImpl->u;
+			net->pImpl->k = homogeneous.pImpl->k;
+			net->pImpl->s = homogeneous.pImpl->s;
+			net->pImpl->h = homogeneous.pImpl->h;
+			net->pImpl->n_points = num_points;
+			for (i = 0; i < num_points; i++) {
+				ts_int_bspline_project_homogeneous(
+					from + i * (dim + 1),
+					dim, to + i * dim);
+			}
+		}
+	TS_CATCH(err)
+		ts_deboornet_free(net);
+	TS_FINALLY
+		ts_deboornet_free(&homogeneous);
+	TS_END_TRY_RETURN(err)
 }
 
 tsError
@@ -1412,6 +1646,145 @@ ts_bspline_sample(const tsBSpline *spline,
 		        spline, knots, num, points, status))
 	TS_FINALLY
 		free(knots);
+	TS_END_TRY_RETURN(err)
+}
+
+/**
+ * Evaluates the euclidean De Boor result of \p spline at \p u and stores a
+ * freshly allocated copy of its \c dim components in \p out. Used by the
+ * analytic derivative computation.
+ */
+static tsError
+ts_int_eval_values(const tsBSpline *spline,
+                   tsReal u,
+                   tsReal **out,
+                   tsStatus *status)
+{
+	tsDeBoorNet net = ts_deboornet_init();
+	tsError err;
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_bspline_eval(
+		        spline, u, &net, status))
+		TS_CALL(try, err, ts_deboornet_result(
+		        &net, out, status))
+	TS_FINALLY
+		ts_deboornet_free(&net);
+	TS_END_TRY_RETURN(err)
+}
+
+tsError
+ts_bspline_eval_derivatives(const tsBSpline *spline,
+                            tsReal u,
+                            size_t order,
+                            tsReal **values,
+                            tsStatus *status)
+{
+	const size_t dim = ts_bspline_dimension(spline);
+	const size_t deg = ts_bspline_degree(spline);
+	tsReal min, max;
+	size_t k = 0, mult = 0;
+	size_t cont_order;
+	tsBSpline lifted = ts_bspline_init();
+	tsBSpline deriv1 = ts_bspline_init();
+	tsBSpline deriv2 = ts_bspline_init();
+	tsReal *h0 = NULL, *h1 = NULL, *h2 = NULL;
+	tsReal w, a1, a2;
+	size_t d;
+	tsError err;
+
+	*values = NULL;
+
+	if (order > 2) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "derivative order greater than 2 is not supported")
+	}
+
+	/* Locate u and determine the continuity order at interior knots. */
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_int_bspline_find_knot(
+		        spline, &u, &k, &mult, status))
+		ts_bspline_domain(spline, &min, &max);
+		if (!ts_knots_equal(u, min) && !ts_knots_equal(u, max)) {
+			/* Interior knot: a B-Spline is C^(deg-mult) there. The
+			 * rational projection preserves the continuity because
+			 * the homogeneous weight is strictly positive. A knot
+			 * with multiplicity > degree (e.g. a Bezier join) is
+			 * discontinuous, so only the position is defined. */
+			if (mult > 0) {
+				cont_order = mult > deg ? 0 : deg - mult;
+				if (order > cont_order) {
+					TS_THROW_1(try, err, status, TS_NO_RESULT,
+					           "derivative of order %lu is not "
+					           "defined at this knot",
+					           (unsigned long) order)
+				}
+			}
+		}
+
+		/* Work in homogeneous space. The lifted spline has unit weights,
+		 * so its ordinary derivative splines are the homogeneous
+		 * derivatives H', H''. Endpoints are handled one-sided by De
+		 * Boor's algorithm automatically. */
+		TS_CALL(try, err, ts_int_bspline_to_homogeneous(
+		        spline, &lifted, status))
+		TS_CALL(try, err, ts_int_eval_values(
+		        &lifted, u, &h0, status))
+		if (order >= 1) {
+			TS_CALL(try, err, ts_bspline_derive(
+			        &lifted, 1, (tsReal) -1.0,
+			        &deriv1, status))
+			TS_CALL(try, err, ts_int_eval_values(
+			        &deriv1, u, &h1, status))
+		}
+		if (order >= 2) {
+			TS_CALL(try, err, ts_bspline_derive(
+			        &lifted, 2, (tsReal) -1.0,
+			        &deriv2, status))
+			TS_CALL(try, err, ts_int_eval_values(
+			        &deriv2, u, &h2, status))
+		}
+
+		*values = (tsReal *) malloc(
+			(order + 1) * dim * sizeof(tsReal));
+		if (!*values) {
+			TS_THROW_0(try, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+
+		/* H = [C, w] with C = P*w. Recover the euclidean derivatives with
+		 * the analytic quotient rule, not finite differences. */
+		w = h0[dim];
+		for (d = 0; d < dim; d++)
+			(*values)[0*dim + d] = h0[d] / w;            /* P   */
+
+		if (order >= 1) {
+			a1 = h1[dim];
+			for (d = 0; d < dim; d++)
+				(*values)[1*dim + d] =
+					h1[d] / w -
+					(*values)[0*dim + d] * (a1 / w);  /* P'  */
+		}
+		if (order >= 2) {
+			a1 = h1[dim];
+			a2 = h2[dim];
+			for (d = 0; d < dim; d++)
+				(*values)[2*dim + d] =
+					h2[d] / w -
+					(tsReal) 2.0 * (*values)[1*dim + d] * (a1 / w) -
+					(*values)[0*dim + d] * (a2 / w);  /* P'' */
+		}
+	TS_CATCH(err)
+		if (*values) {
+			free(*values);
+			*values = NULL;
+		}
+	TS_FINALLY
+		ts_bspline_free(&lifted);
+		ts_bspline_free(&deriv1);
+		ts_bspline_free(&deriv2);
+		if (h0) free(h0);
+		if (h1) free(h1);
+		if (h2) free(h2);
 	TS_END_TRY_RETURN(err)
 }
 
@@ -1545,20 +1918,28 @@ ts_bspline_compute_rmf(const tsBSpline *spline,
 	size_t i;
 	tsReal fx, fy, fz, fmin;
 	tsReal xc[3], xn[3], v1[3], c1, v2[3], c2, rL[3], tL[3];
-	tsBSpline deriv = ts_bspline_init();
+	tsReal *dvalues = NULL;
 	tsDeBoorNet curr = ts_deboornet_init();
 	tsDeBoorNet next = ts_deboornet_init();
 
 	if (num < 1)
 		TS_RETURN_SUCCESS(status);
 
+	/* The double reflection method walks the curve in strict parameter
+	 * order. */
+	for (i = 1; i < num; i++) {
+		if (!(knots[i] > knots[i-1])) {
+			TS_RETURN_1(status, TS_KNOTS_DECR,
+			            "knots must be strictly increasing at index %lu",
+			            (unsigned long) i)
+		}
+	}
+
 	TS_TRY(try, err, status)
 		TS_CALL(try, err, ts_int_deboornet_new(
 		        spline, &curr, status))
 		TS_CALL(try, err, ts_int_deboornet_new(
 		        spline, &next, status))
-		TS_CALL(try, err, ts_bspline_derive(
-		        spline, 1, (tsReal) -1.0, &deriv, status))
 
 		/* Set position. */
 		TS_CALL(try, err, ts_int_bspline_eval_woa(
@@ -1566,12 +1947,18 @@ ts_bspline_compute_rmf(const tsBSpline *spline,
 		ts_vec3_set(frames[0].position,
 		            ts_int_deboornet_access_result(&curr),
 		            ts_bspline_dimension(spline));
-		/* Set tangent. */
-		TS_CALL(try, err, ts_int_bspline_eval_woa(
-		        &deriv, knots[0], &curr, status))
-		ts_vec3_set(frames[0].tangent,
-		            ts_int_deboornet_access_result(&curr),
-		            ts_bspline_dimension(&deriv));
+		/* Set tangent via the analytic (rational-aware) derivative. */
+		TS_CALL(try, err, ts_bspline_eval_derivatives(
+		        spline, knots[0], 1, &dvalues, status))
+		ts_vec3_set(frames[0].tangent, dvalues +
+		            ts_bspline_dimension(spline),
+		            ts_bspline_dimension(spline));
+		free(dvalues);
+		dvalues = NULL;
+		if (ts_vec_mag(frames[0].tangent, 3) < TS_LENGTH_ZERO) {
+			TS_THROW_1(try, err, status, TS_NO_RESULT,
+			           "tangent is zero at knot: %f", knots[0])
+		}
 		ts_vec_norm(frames[0].tangent, 3, frames[0].tangent);
 		/* Set normal. */
 		if (!has_first_normal) {
@@ -1652,13 +2039,23 @@ ts_bspline_compute_rmf(const tsBSpline *spline,
 			ts_vec_mul(v1, 3, tL[2], tL);
 			ts_vec_sub(frames[i].tangent, tL, 3, tL);
 
-			/* Compute reflection vector of R_{2}. */
-			TS_CALL(try, err, ts_int_bspline_eval_woa(
-			        &deriv, knots[i+1], &next, status))
+			/* Compute the next, normalized rational tangent with the
+			 * analytic derivative path. */
+			TS_CALL(try, err, ts_bspline_eval_derivatives(
+			        spline, knots[i+1], 1, &dvalues, status))
 			ts_vec3_set(xn, /* xn is now the next tangent */
-			            ts_int_deboornet_access_result(&next),
-			            ts_bspline_dimension(&deriv));
+			            dvalues + ts_bspline_dimension(spline),
+			            ts_bspline_dimension(spline));
+			free(dvalues);
+			dvalues = NULL;
+			if (ts_vec_mag(xn, 3) < TS_LENGTH_ZERO) {
+				TS_THROW_1(try, err, status, TS_NO_RESULT,
+				           "tangent is zero at knot: %f",
+				           knots[i+1])
+			}
 			ts_vec_norm(xn, 3, xn);
+			/* Remember the normalized tangent for frame i+1. */
+			ts_vec3_set(frames[i+1].tangent, xn, 3);
 			ts_vec_sub(xn, tL, 3, v2);
 			c2 = ts_vec_dot(v2, v2, 3);
 
@@ -1673,14 +2070,16 @@ ts_bspline_compute_rmf(const tsBSpline *spline,
 			ts_vec_norm(xc, 3, xc);
 
 			/* Compute vector s_{i+1} of U_{i+1}. */
-			ts_vec3_cross(xn, xc, frames[i+1].binormal);
+			ts_vec3_cross(frames[i+1].tangent, xc,
+			              frames[i+1].binormal);
 
-			/* Set vectors t_{i+1} and r_{i+1} of U_{i+1}. */
-			ts_vec3_set(frames[i+1].tangent, xn, 3);
+			/* Set normal r_{i+1} of U_{i+1}. */
 			ts_vec3_set(frames[i+1].normal, xc, 3);
 		}
+	TS_CATCH(err)
+		if (dvalues) free(dvalues);
 	TS_FINALLY
-		ts_bspline_free(&deriv);
+		if (dvalues) free(dvalues);
 		ts_deboornet_free(&curr);
 		ts_deboornet_free(&next);
 	TS_END_TRY_RETURN(err)
@@ -1747,23 +2146,24 @@ ts_bspline_sub_spline(const tsBSpline *spline,
                       tsStatus *status)
 {
 	int reverse; /* reverse `spline`? (if `knot0 > knot1`) */
-	tsReal *tmp = NULL; /* a buffer to swap control points */
 	tsReal min, max; /* domain of `spline` */
 	size_t dim, deg, order; /* properties of `spline` (and `sub`) */
 	tsBSpline worker; /* stores the result of the `split' operations */
-	tsReal *ctrlp, *knots; /* control points and knots of `worker` */
+	tsBSpline built; /* the weight-aware sub-spline handed to `sub` */
+	const tsReal *w_ctrlp, *w_weights, *w_knots;
+	tsReal *to_ctrlp, *to_weights, *to_knots;
 	size_t k0, k1; /* indices returned by the `split' operations */
-	size_t c0, c1; /* indices of the control points to be moved */
+	size_t c0; /* index of the first control point to keep */
 	size_t nc, nk; /* number of control points and knots of `sub` */
-	size_t i; /* for various needs */
+	size_t i, d, src; /* for various needs */
+	tsReal swapped; /* swaps knot0 and knot1 in `reverse mode' */
 	tsError err; /* for local try-catch block */
 
-	/* Make sure that `worker` points to `NULL'. This allows us to call
-	 * `ts_bspline_free` in `TS_CATCH` without further checks. Also, `NULL'
-	 * serves as an indicator of whether `ts_bspline_split` has been called
-	 * on `spline` at least once (if not, `worker` needs to be initialized
-	 * manually). */
+	/* Make sure that `worker` and `built` point to `NULL'. This allows us
+	 * to call `ts_bspline_free` in `TS_CATCH`/`TS_FINALLY` without further
+	 * checks. */
 	ts_int_bspline_init(&worker);
+	ts_int_bspline_init(&built);
 	INIT_OUT_BSPLINE(spline, sub)
 
 	ts_bspline_domain(spline, &min, &max);
@@ -1778,16 +2178,14 @@ ts_bspline_sub_spline(const tsBSpline *spline,
 		            "empty domain")
 	}
 
-	/* Check for `reverse mode'. Reverse mode means that the copied sequence
-	 * of (sub) control points need to be reversed, forming a `backwards'
-	 * spline. */
+	/* Check for `reverse mode'. Reverse mode means that the copied
+	 * sequence of (sub) control points (and their weights) needs to be
+	 * reversed, forming a `backwards' spline. */
 	reverse = knot0 > knot1;
 	if (reverse) { /* swap `knot0` and `knot1` */
-		tmp = (tsReal *) malloc(dim * sizeof(tsReal));
-		if (!tmp) TS_RETURN_0(status, TS_MALLOC, "out of memory");
-		*tmp = knot0; /* `tmp` can  hold at least one value */
+		swapped = knot0;
 		knot0 = knot1;
-		knot1 = *tmp;
+		knot1 = swapped;
 	}
 
 	TS_TRY(try, err, status)
@@ -1812,63 +2210,45 @@ ts_bspline_sub_spline(const tsBSpline *spline,
 		if (!worker.pImpl) { /* => no split applied */
 			TS_CALL(try, err, ts_bspline_copy(
 			        spline, &worker, status))
-			/* Needed in `reverse mode'. */
-			ctrlp = ts_int_bspline_access_ctrlp(&worker);
-			knots = ts_int_bspline_access_knots(&worker);
-			nc = ts_bspline_num_control_points(&worker);
-		} else {
-			c0 = (k0-deg) * dim;
-			c1 = (k1-order) * dim;
-			nc = ((c1-c0) / dim) + 1;
-			nk = (k1-k0) + order;
-
-			/* Also needed in `reverse mode'. */
-			ctrlp = ts_int_bspline_access_ctrlp(&worker);
-			knots = ts_int_bspline_access_knots(&worker);
-
-			/* Move control points. */
-			memmove(ctrlp,
-			        ctrlp + c0,
-			        nc * dim * sizeof(tsReal));
-			/* Move knots. */
-			memmove(ctrlp + nc * dim,
-			        knots + (k0-deg),
-			        nk * sizeof(tsReal));
-
-			/* Remove superfluous control points and knots from
-			 * the memory of `worker`. */
-			worker.pImpl->n_knots = nk;
-			worker.pImpl->n_ctrlp = nc;
-			i = ts_int_bspline_sof_state(&worker);
-			worker.pImpl = realloc(worker.pImpl, i);
-			if (worker.pImpl == NULL) { /* unlikely to fail */
-				TS_THROW_0(try, err, status, TS_MALLOC,
-				           "out of memory")
-			}
 		}
 
-		/* Reverse control points (if necessary). */
-		if (reverse) {
-			for (i = 0; i < nc / 2; i++) {
-				memcpy(tmp,
-				       ctrlp  +     i      * dim,
-				       dim * sizeof(tsReal));
-				memmove(ctrlp +     i      * dim,
-				        ctrlp + (nc-1 - i) * dim,
-				        dim * sizeof(tsReal));
-				memcpy(ctrlp  + (nc-1 - i) * dim,
-				       tmp,
-				       dim * sizeof(tsReal));
-			}
-		}
+		/* Ranges to keep. Splitting preserves the weights, so the
+		 * selected control points, weights, and knots stay aligned. */
+		c0 = k0 - deg;
+		nc = (k1 - order) - c0 + 1;
+		nk = (k1 - k0) + order;
 
-		/* Move `worker' to output parameter. */
+		w_ctrlp = ts_int_bspline_access_ctrlp(&worker);
+		w_weights = ts_int_bspline_access_weights(&worker);
+		w_knots = ts_int_bspline_access_knots(&worker);
+
+		/* Build the sub-spline explicitly instead of reshaping the block
+		 * in place: the storage now interleaves a dedicated weight
+		 * array between the control points and the knots. */
+		TS_CALL(try, err, ts_bspline_new(
+		        nc, dim, deg, TS_OPENED, &built, status))
+		to_ctrlp = ts_int_bspline_access_ctrlp(&built);
+		to_weights = ts_int_bspline_access_weights(&built);
+		to_knots = ts_int_bspline_access_knots(&built);
+
+		for (i = 0; i < nc; i++) {
+			src = reverse ? c0 + (nc - 1 - i) : c0 + i;
+			for (d = 0; d < dim; d++)
+				to_ctrlp[i*dim + d] = w_ctrlp[src*dim + d];
+			to_weights[i] = w_weights[src];
+		}
+		memcpy(to_knots, w_knots + (k0 - deg),
+		       nk * sizeof(tsReal));
+
+		/* Move `built' to output parameter. */
 		if (spline == sub) ts_bspline_free(sub);
-		ts_bspline_move(&worker, sub);
+		ts_bspline_move(&built, sub);
 	TS_CATCH(err)
 		ts_bspline_free(&worker);
+		ts_bspline_free(&built);
 	TS_FINALLY
-		if (tmp) free(tmp);
+		ts_bspline_free(&worker);
+		ts_bspline_free(&built);
 	TS_END_TRY_RETURN(err)
 }
 
@@ -1927,6 +2307,123 @@ ts_bspline_equidistant_knot_seq(const tsBSpline *spline,
  *
  * @{
  */
+
+/**
+ * Lifts the euclidean \p spline into a homogeneous B-Spline of dimension
+ * \c dim + 1. The control points of \p homogeneous store
+ * <tt>[x_i*w_i, ..., w_i]</tt>; the knot vector is copied unchanged.
+ * Homogeneous B-Spline operations (knot insertion, splitting, Bezier
+ * decomposition, ...) preserve the rational curve exactly.
+ */
+tsError
+ts_int_bspline_to_homogeneous(const tsBSpline *spline,
+                              tsBSpline *homogeneous,
+                              tsStatus *status)
+{
+	const size_t dim = ts_bspline_dimension(spline);
+	const size_t num = ts_bspline_num_control_points(spline);
+	const tsReal *ctrlp = ts_int_bspline_access_ctrlp(spline);
+	const tsReal *weights = ts_int_bspline_access_weights(spline);
+	const tsReal *knots = ts_int_bspline_access_knots(spline);
+	tsReal *h_ctrlp, *h_knots;
+	size_t i, d;
+	tsError err;
+
+	ts_int_bspline_init(homogeneous);
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_bspline_new(
+		        num, dim + 1, ts_bspline_degree(spline),
+		        TS_OPENED, homogeneous, status))
+		h_ctrlp = ts_int_bspline_access_ctrlp(homogeneous);
+		for (i = 0; i < num; i++) {
+			for (d = 0; d < dim; d++)
+				h_ctrlp[i*(dim+1) + d] =
+					ctrlp[i*dim + d] * weights[i];
+			h_ctrlp[i*(dim+1) + dim] = weights[i];
+		}
+		h_knots = ts_int_bspline_access_knots(homogeneous);
+		memcpy(h_knots, knots,
+		       ts_bspline_num_knots(spline) * sizeof(tsReal));
+	TS_END_TRY_RETURN(err)
+}
+
+/**
+ * Projects a homogeneous B-Spline (dimension \c dim + 1, last component
+ * stores the weight) back to an euclidean, weighted B-Spline of dimension
+ * \c dim. The weights are recovered as the last homogeneous component and
+ * the euclidean control points are the projected coordinates.
+ */
+tsError
+ts_int_bspline_from_homogeneous(const tsBSpline *homogeneous,
+                                tsBSpline *spline,
+                                tsStatus *status)
+{
+	const size_t hdim = ts_bspline_dimension(homogeneous);
+	const size_t dim = hdim - 1;
+	const size_t num = ts_bspline_num_control_points(homogeneous);
+	const tsReal *h_ctrlp =
+		ts_int_bspline_access_ctrlp(homogeneous);
+	const tsReal *knots = ts_int_bspline_access_knots(homogeneous);
+	tsReal *ctrlp, *weights, *out_knots;
+	size_t i, d;
+	tsError err;
+
+	ts_int_bspline_init(spline);
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_bspline_new(
+		        num, dim, ts_bspline_degree(homogeneous),
+		        TS_OPENED, spline, status))
+		ctrlp = ts_int_bspline_access_ctrlp(spline);
+		weights = ts_int_bspline_access_weights(spline);
+		for (i = 0; i < num; i++) {
+			const tsReal w = h_ctrlp[i*hdim + dim];
+			weights[i] = w;
+			for (d = 0; d < dim; d++)
+				ctrlp[i*dim + d] = h_ctrlp[i*hdim + d] / w;
+		}
+		out_knots = ts_int_bspline_access_knots(spline);
+		memcpy(out_knots, knots,
+		       ts_bspline_num_knots(homogeneous) * sizeof(tsReal));
+	TS_END_TRY_RETURN(err)
+}
+
+/**
+ * Runs a transformation that is exact in homogeneous space. \p spline is
+ * lifted, \p transform is applied to the homogeneous spline, and the result
+ * is projected back. \p transform receives the homogeneous input and must
+ * write its homogeneous output to the second argument; in-place operation
+ * (input == output) is supported. On failure, \p out is left untouched.
+ */
+tsError
+ts_int_bspline_homogeneous_transform(
+	const tsBSpline *spline,
+	tsBSpline *out,
+	tsError (*transform)(const tsBSpline *, tsBSpline *, tsStatus *),
+	tsStatus *status)
+{
+	tsBSpline lifted = ts_bspline_init();
+	tsBSpline h_result = ts_bspline_init();
+	tsBSpline euclidean = ts_bspline_init();
+	tsError err;
+
+	TS_TRY(try, err, status)
+		TS_CALL(try, err, ts_int_bspline_to_homogeneous(
+		        spline, &lifted, status))
+		TS_CALL(try, err, transform(&lifted, &h_result, status))
+		TS_CALL(try, err, ts_int_bspline_from_homogeneous(
+		        &h_result, &euclidean, status))
+		/* In-place output: the input spline was already copied into
+		 * `lifted`, so its storage can be released safely. */
+		if (spline == out)
+			ts_bspline_free(out);
+		ts_bspline_move(&euclidean, out);
+	TS_FINALLY
+		ts_bspline_free(&lifted);
+		ts_bspline_free(&h_result);
+		ts_bspline_free(&euclidean);
+	TS_END_TRY_RETURN(err)
+}
+
 tsError
 ts_int_bspline_resize(const tsBSpline *spline,
                       int n,
@@ -1947,11 +2444,14 @@ ts_int_bspline_resize(const tsBSpline *spline,
 
 	const size_t sof_min_num_ctrlp = min_num_ctrlp_vec * dim * sof_real;
 	const size_t sof_min_num_knots = min_num_knots_vec * sof_real;
+	const size_t sof_min_num_weights = min_num_ctrlp_vec * sof_real;
 
 	tsBSpline tmp; /**< Temporarily stores the result. */
 	const tsReal* from_ctrlp = ts_int_bspline_access_ctrlp(spline);
+	const tsReal* from_weights = ts_int_bspline_access_weights(spline);
 	const tsReal* from_knots = ts_int_bspline_access_knots(spline);
 	tsReal* to_ctrlp = NULL; /**< Pointer to the control points of tmp. */
+	tsReal* to_weights = NULL; /**< Pointer to the weights of tmp. */
 	tsReal* to_knots = NULL; /**< Pointer to the knots of tmp. */
 
 	tsError err;
@@ -1963,18 +2463,22 @@ ts_int_bspline_resize(const tsBSpline *spline,
 	            nnum_ctrlp, dim, deg, TS_OPENED,
 	            &tmp, status))
 	to_ctrlp = ts_int_bspline_access_ctrlp(&tmp);
+	to_weights = ts_int_bspline_access_weights(&tmp);
 	to_knots = ts_int_bspline_access_knots(&tmp);
 
-	/* Copy control points and knots. */
+	/* Copy control points, weights, and knots. */
 	if (!back && n < 0) {
 		memcpy(to_ctrlp, from_ctrlp - n*dim, sof_min_num_ctrlp);
+		memcpy(to_weights, from_weights - n, sof_min_num_weights);
 		memcpy(to_knots, from_knots - n    , sof_min_num_knots);
 	} else if (!back && n > 0) {
 		memcpy(to_ctrlp + n*dim, from_ctrlp, sof_min_num_ctrlp);
+		memcpy(to_weights + n, from_weights, sof_min_num_weights);
 		memcpy(to_knots + n    , from_knots, sof_min_num_knots);
 	} else {
 		/* n != 0 implies back == true */
 		memcpy(to_ctrlp, from_ctrlp, sof_min_num_ctrlp);
+		memcpy(to_weights, from_weights, sof_min_num_weights);
 		memcpy(to_knots, from_knots, sof_min_num_knots);
 	}
 
@@ -2010,6 +2514,15 @@ ts_bspline_derive(const tsBSpline *spline,
 
 	tsBSpline swap; /**< Used to swap worker and derivative. */
 	tsError err;
+
+	/* The homogeneous derivative of a rational curve is generally not the
+	 * representation of the euclidean derivative curve, so deriving a
+	 * weighted spline cannot silently drop the weights. Analytic evaluation
+	 * of derivatives is provided by ts_bspline_eval_derivatives. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "derive is not supported for non-constant weights")
+	}
 
 	INIT_OUT_BSPLINE(spline, deriv)
 	TS_CALL_ROE(err, ts_bspline_copy(spline, &worker, status))
@@ -2217,6 +2730,36 @@ ts_bspline_insert_knot(const tsBSpline *spline,
 {
 	tsDeBoorNet net;
 	tsError err;
+
+	if (k) *k = 0;
+
+	/* Rational splines are edited exactly in homogeneous space. The
+	 * homogeneous control points already fold in the weights (all set to
+	 * 1), so the ordinary insertion machinery can be reused. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		tsBSpline lifted = ts_bspline_init();
+		tsBSpline h_result = ts_bspline_init();
+		tsBSpline euclidean = ts_bspline_init();
+		size_t h_k = 0;
+		INIT_OUT_BSPLINE(spline, result)
+		TS_TRY(rat, err, status)
+			TS_CALL(rat, err, ts_int_bspline_to_homogeneous(
+			        spline, &lifted, status))
+			TS_CALL(rat, err, ts_bspline_insert_knot(
+			        &lifted, knot, num, &h_result, &h_k, status))
+			TS_CALL(rat, err, ts_int_bspline_from_homogeneous(
+			        &h_result, &euclidean, status))
+			if (spline == result)
+				ts_bspline_free(result);
+			ts_bspline_move(&euclidean, result);
+			if (k) *k = h_k;
+		TS_FINALLY
+			ts_bspline_free(&lifted);
+			ts_bspline_free(&h_result);
+			ts_bspline_free(&euclidean);
+		TS_END_TRY_RETURN(err)
+	}
+
 	INIT_OUT_BSPLINE(spline, result)
 	ts_int_deboornet_init(&net);
 	TS_TRY(try, err, status)
@@ -2227,9 +2770,9 @@ ts_bspline_insert_knot(const tsBSpline *spline,
 		ts_deboornet_free(&net);
 		TS_CALL(try, err, ts_bspline_eval(
 		        result, knot, &net, status))
-		*k = ts_deboornet_index(&net);
+		if (k) *k = ts_deboornet_index(&net);
 	TS_CATCH(err)
-		*k = 0;
+		if (k) *k = 0;
 	TS_FINALLY
 		ts_deboornet_free(&net);
 	TS_END_TRY_RETURN(err)
@@ -2244,6 +2787,35 @@ ts_bspline_split(const tsBSpline *spline,
 {
 	tsDeBoorNet net;
 	tsError err;
+
+	if (k) *k = 0;
+
+	/* See ts_bspline_insert_knot: splitting a rational spline is exact in
+	 * homogeneous space and the result is projected back afterwards. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		tsBSpline lifted = ts_bspline_init();
+		tsBSpline h_split = ts_bspline_init();
+		tsBSpline euclidean = ts_bspline_init();
+		size_t h_k = 0;
+		INIT_OUT_BSPLINE(spline, split)
+		TS_TRY(rat, err, status)
+			TS_CALL(rat, err, ts_int_bspline_to_homogeneous(
+			        spline, &lifted, status))
+			TS_CALL(rat, err, ts_bspline_split(
+			        &lifted, knot, &h_split, &h_k, status))
+			TS_CALL(rat, err, ts_int_bspline_from_homogeneous(
+			        &h_split, &euclidean, status))
+			if (spline == split)
+				ts_bspline_free(split);
+			ts_bspline_move(&euclidean, split);
+			if (k) *k = h_k;
+		TS_FINALLY
+			ts_bspline_free(&lifted);
+			ts_bspline_free(&h_split);
+			ts_bspline_free(&euclidean);
+		TS_END_TRY_RETURN(err)
+	}
+
 	INIT_OUT_BSPLINE(spline, split)
 	ts_int_deboornet_init(&net);
 	TS_TRY(try, err, status)
@@ -2253,17 +2825,17 @@ ts_bspline_split(const tsBSpline *spline,
 		    == ts_bspline_order(spline)) {
 			TS_CALL(try, err, ts_bspline_copy(
 			        spline, split, status))
-			*k = ts_deboornet_index(&net);
+			if (k) *k = ts_deboornet_index(&net);
 		} else {
 			TS_CALL(try, err, ts_int_bspline_insert_knot(
 			        spline, &net,
 			        ts_deboornet_num_insertions(&net) + 1,
 			        split, status))
-			*k = ts_deboornet_index(&net) +
+			if (k) *k = ts_deboornet_index(&net) +
 			     ts_deboornet_num_insertions(&net) + 1;
 		}
 	TS_CATCH(err)
-		*k = 0;
+		if (k) *k = 0;
 	TS_FINALLY
 		ts_deboornet_free(&net);
 	TS_END_TRY_RETURN(err)
@@ -2282,9 +2854,16 @@ ts_bspline_tension(const tsBSpline *spline,
 
 	tsReal s; /**< The straightening factor. */
 	tsReal *ctrlp; /**< Pointer to the control points of `out'. */
-	size_t i, d; /**< Used in for loops. */
+	size_t i, d;
 	tsReal vec; /**< Straightening vector. */
 	tsError err;
+
+	/* Straightening interpolates euclidean control points and would
+	 * silently discard the rational weights. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "tension is not supported for non-constant weights")
+	}
 
 	TS_CALL_ROE(err, ts_bspline_copy(spline, out, status))
 	ctrlp = ts_int_bspline_access_ctrlp(out);
@@ -2320,6 +2899,14 @@ ts_bspline_to_beziers(const tsBSpline *spline,
 	size_t num_knots; /**< Number of knots in tmp. */
 
 	tsError err;
+
+	/* Rational Bezier decomposition is exact in homogeneous space: the
+	 * homogeneous spline has unit weights and is decomposed with the
+	 * ordinary algorithm before it is projected back. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		return ts_int_bspline_homogeneous_transform(
+			spline, beziers, ts_bspline_to_beziers, status);
+	}
 
 	INIT_OUT_BSPLINE(spline, beziers)
 	TS_CALL_ROE(err, ts_bspline_copy(spline, &tmp, status))
@@ -2380,10 +2967,13 @@ ts_bspline_elevate_degree(const tsBSpline *spline,
                           tsBSpline *elevated,
                           tsStatus * status)
 {
-	tsBSpline worker;
+	tsBSpline beziers = ts_bspline_init();
+	tsBSpline result = ts_bspline_init();
 	size_t dim, order;
-	tsReal *ctrlp, *knots;
+	tsReal *ctrlp = NULL, *knots = NULL;
+	size_t cap_ctrlp, cap_knots;
 	size_t num_beziers, i, a, c, d, offset, idx;
+	size_t n_ctrlp, n_knots;
 	tsReal f, f_hat, *first, *last;
 	tsError err;
 
@@ -2391,240 +2981,142 @@ ts_bspline_elevate_degree(const tsBSpline *spline,
 	if (amount == 0)
 		return ts_bspline_copy(spline, elevated, status);
 
-	/* An overview of this algorithm can be found at:
-	 * https://pages.mtu.edu/~shene/COURSES/cs3621/LAB/curve/elevation.html */
+	/* Degree elevation operates on the euclidean control polygon and
+	 * cannot be applied without dropping the (non-constant) weights. */
+	if (!ts_int_bspline_weights_are_unit(spline)) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "elevate_degree is not supported for "
+		            "non-constant weights")
+	}
+
 	INIT_OUT_BSPLINE(spline, elevated);
-	worker = ts_bspline_init();
+
+	/* An overview of this algorithm can be found at:
+	 * https://pages.mtu.edu/~shene/COURSES/cs3621/LAB/curve/elevation.html
+	 *
+	 * The control points, weights and knots occupy distinct storage
+	 * regions, so the in-place block surgery of the legacy implementation
+	 * is performed on detached buffers. The supported inputs are
+	 * non-rational, hence the rebuilt spline simply keeps the default unit
+	 * weights. */
 	TS_TRY(try, err, status)
-		/* Decompose `spline' into a sequence of bezier curves and make
-		 * space for the additional control points and knots that are
-		 * to be inserted. Results are stored in `worker'. */
 		TS_CALL(try, err, ts_bspline_to_beziers(
-		        spline, &worker, status));
-		num_beziers = ts_bspline_num_control_points(&worker) /
-		              ts_bspline_order(&worker);
-		TS_CALL(try, err, ts_int_bspline_resize(
-		        /* Resize by the number of knots to be inserted. Note
-		         * that this creates too many control points (due to
-		         * increasing the degree), which are removed at the end
-		         * of this function. */
-		        &worker, (int) ((num_beziers+1) * amount), 1, &worker,
-		        status));
-		dim = ts_bspline_dimension(&worker);
-		order = ts_bspline_order(&worker);
-		ctrlp = ts_int_bspline_access_ctrlp(&worker);
-		knots = ts_int_bspline_access_knots(&worker);
+		        spline, &beziers, status))
+		dim = ts_bspline_dimension(&beziers);
+		order = ts_bspline_order(&beziers);
+		num_beziers = ts_bspline_num_control_points(&beziers) / order;
 
-		/* Move all but the first bezier curve to their new location in
-		 * the control point array so that the additional control
-		 * points can be inserted without overwriting the others. Note
-		 * that iteration must run backwards. Otherwise, the moved
-		 * values overwrite each other. */
+		/* Capacity includes the values inserted during elevation. */
+		cap_ctrlp = num_beziers * order +
+		            (num_beziers + 1) * amount;
+		cap_knots = (num_beziers + 1) * order +
+		            (num_beziers + 1) * amount;
+		ctrlp = (tsReal *) malloc(cap_ctrlp * dim * sizeof(tsReal));
+		knots = (tsReal *) malloc(cap_knots * sizeof(tsReal));
+		if (!ctrlp || !knots) {
+			TS_THROW_0(try, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+		n_ctrlp = num_beziers * order;
+		n_knots = (num_beziers + 1) * order;
+		memcpy(ctrlp, ts_int_bspline_access_ctrlp(&beziers),
+		       n_ctrlp * dim * sizeof(tsReal));
+		memcpy(knots, ts_int_bspline_access_knots(&beziers),
+		       n_knots * sizeof(tsReal));
+
+		/* Move all but the first bezier curve backwards so the extra
+		 * control points can be inserted without overwriting. */
 		for (i = num_beziers - 1; i > 0; i--) {
-			/* `i' can be interpreted as the number of bezier
-			 * curves before the current bezier curve. */
-
-			/* Location of current bezier curve. */
 			offset = i * order * dim;
-			/* Each elevation inserts an additional control point
-			 * into every bezier curve. `i * amount' is the total
-			 * number of control points to be inserted before the
-			 * current bezier curve. */
 			memmove(ctrlp + offset + (i * amount * dim),
 			        ctrlp + offset,
 			        dim * order * sizeof(tsReal));
 		}
 
-		/* Move all but the first group of knots to their new location
-		 * in the knot vector so that the additional knots can be
-		 * inserted without overwriting the others. Note that iteration
-		 * must run backwards. Otherwise, the moved values overwrite
-		 * each other. */
+		/* Move all but the first knot group for the same reason. */
 		for (i = num_beziers; i > 0; i--) {
-			/* Note that the number of knot groups is one more than
-			 * the number of bezier curves. `i' can be interpreted
-			 * as the number of knot groups before the current
-			 * group. */
-
-			/* Location of current knot group. */
 			offset = i * order;
-			/* Each elevation inserts an additional knot into every
-			 * group of knots. `i * amount' is the total number of
-			 * knots to be inserted before the current knot
-			 * group. */
 			memmove(knots + offset + (i * amount),
 			        knots + offset,
 			        order * sizeof(tsReal));
 		}
 
-		/* `worker' is now fully set up.
-		 * The following formulas are based on:
-		 * https://pages.mtu.edu/~shene/COURSES/cs3621/NOTES/spline/Bezier/bezier-elev.html */
 		for (a = 0; a < amount; a++) {
-			/* For each bezier curve... */
 			for (i = 0; i < num_beziers; i++) {
-				/* ... 1) Insert and update control points. */
-
-				/* Location of current bezier curve. Each
-				 * elevation (`a') inserts an additional
-				 * control point into every bezier curve and
-				 * increases the degree (`order') by one. The
-				 * location is thus made up of two parts:
-				 *
-				 * i) `i * order', which is the location taking
-				 * into account the increasing order but
-				 * neglecting the control points that are to be
-				 * inserted before the current bezier curve. It
-				 * can be seen as some sort of base location:
-				 * Where would the bezier curve be (with
-				 * respect to the current value of `order') if
-				 * no additional control points had to be
-				 * inserted?
-				 *
-				 * ii) `i * (amount - a)', which is the total
-				 * number of control points to be inserted
-				 * before the current bezier curve
-				 * (`i * amount') taking into account the
-				 * increasing order (`order' and `a' are
-				 * increased equally, thus, `a' compensates for
-				 * the increasing value of `order'). This part
-				 * adds the necessary offset to the base
-				 * location (`i * order'). */
 				offset = (i * order + i * (amount - a)) * dim;
-				/* Duplicate last control point to the new end
-				 * position (next control point). */
-				memmove(ctrlp + offset + ((order) * dim),
-				        ctrlp + offset + ((order-1) * dim),
+				/* Duplicate the last control point. */
+				memmove(ctrlp + offset + (order * dim),
+				        ctrlp + offset + ((order - 1) * dim),
 				        dim * sizeof(tsReal));
-				/* All but the outer control points must be
-				 * recalculated (domain: [1, order - 1]). By
-				 * traversing backwards, control points can be
-				 * modified in-place. */
+				/* Recalculate the inner control points. */
 				for (c = order - 1; c > 0; c--) {
-					/* Location of current control point
-					 * within current bezier curve. */
 					idx = offset + c * dim;
 					f = (tsReal) c / (tsReal) (order);
 					f_hat = 1 - f;
 					for (d = 0; d < dim; d++) {
-						/* For the sake of space, we
-						 * increment idx by d and
-						 * decrement it at the end of
-						 * this loop. */
 						idx += d;
 						ctrlp[idx] =
 							f * ctrlp[idx - dim] +
 							f_hat * ctrlp[idx];
-						/* Reset idx. */
 						idx -= d;
 					}
 				}
 
-				/* ...2) Increase the multiplicity of the
-				 * second knot group (maximum of the domain of
-				 * the current bezier curve) by one. Note that
-				 * this loop misses the last knot group (the
-				 * group of the last bezier curve) as there is
-				 * one more knot group than bezier curves to
-				 * process. Thus, the last group must be
-				 * increased separately after this loop. */
-
-				/* Location of current knot group. Each
-				 * elevation (`a') inserts an additional
-				 * knot into the knot vector of every bezier
-				 * curve and increases the degree (`order') by
-				 * one. The location is thus made up of two
-				 * parts:
-				 *
-				 * i) `i * order', which is the location taking
-				 * into account the increasing order but
-				 * neglecting the knots that are to be inserted
-				 * before the current knot group. It can be
-				 * seen as some sort of base location: Where
-				 * would the knot group be (with respect to the
-				 * current value of `order') if no additional
-				 * knots had to be inserted?
-				 *
-				 * ii) `i * (amount - a)', which is the total
-				 * number of knots to be inserted before the
-				 * current knot group (`i * amount') taking
-				 * into account the increasing order (`order'
-				 * and `a' are increased equally, thus, `a'
-				 * compensates for the increasing value of
-				 * `order'). This part adds the necessary
-				 * offset to the base location
-				 * (`i * order'). */
+				/* Duplicate the knot of the second group. */
 				offset = i * order + i * (amount - a);
-				/* Duplicate knot. */
 				knots[offset + order] = knots[offset];
 			}
 
 			/* Increase the multiplicity of the very last knot
-			 * group (the second group of the last bezier curve)
-			 * by one. For more details, see knot duplication in
-			 * previous loop. */
+			 * group by one. */
 			offset = num_beziers * order +
 			         num_beziers * (amount - a);
 			knots[offset + order] = knots[offset];
 
-			/* Elevated by one. */
 			order++;
 		}
 
 		/* Combine bezier curves. */
-		d = 0; /* Number of removed knots/control points. */
+		d = 0;
 		for (i = 0; i < num_beziers - 1; i++) {
-			/* Is the last control point of bezier curve `i' equal
-			 * to the first control point of bezier curve `i+1'? */
 			last = ctrlp + (
-				i * order /* base location of `i' */
-				- d /* minus the number of removed values */
-				+ (order - 1) /* jump to last control point */
-				) * dim;
-			first = last + dim; /* next control point */
+				i * order - d + (order - 1)) * dim;
+			first = last + dim;
 			if (ts_distance(last, first, dim) <= epsilon) {
-				/* Move control points. */
 				memmove(last, first, (num_beziers - 1 - i) *
 				        order * dim * sizeof(tsReal));
-
-				/* Move knots. `last' is the last knot of the
-				 * second knot group of bezier curve `i'.
-				 * `first' is the first knot of the first knot
-				 * group of bezier curve `i+1'. The
-				 * calculations are quite similar to those for
-				 * the control points `last' and `first' (see
-				 * above). */
-				last = knots + i * order - d + (2 * order - 1);
+				last = knots + i * order - d +
+				       (2 * order - 1);
 				first = last + 1;
 				memmove(last, first, (num_beziers - 1 - i) *
 				        order * sizeof(tsReal));
-
-				/* Removed one knot/control point. */
 				d++;
 			}
 		}
 
-		/* Repair internal state. */
-		worker.pImpl->deg = order - 1;
-		worker.pImpl->n_knots -= d;
-		worker.pImpl->n_ctrlp = ts_bspline_num_knots(&worker) - order;
-		memmove(ts_int_bspline_access_knots(&worker),
-		        knots, ts_bspline_sof_knots(&worker));
-		worker.pImpl = realloc(worker.pImpl,
-		                       ts_int_bspline_sof_state(&worker));
-		if (worker.pImpl == NULL) {
-			TS_THROW_0(try, err, status, TS_MALLOC,
-			           "out of memory")
-		}
+		n_knots = (num_beziers + 1) * order - d;
+		n_ctrlp = n_knots - order;
+		TS_CALL(try, err, ts_bspline_new(
+		        n_ctrlp, dim, order - 1, TS_OPENED,
+		        &result, status))
+		memcpy(ts_int_bspline_access_ctrlp(&result),
+		       ctrlp, n_ctrlp * dim * sizeof(tsReal));
+		memcpy(ts_int_bspline_access_knots(&result),
+		       knots, n_knots * sizeof(tsReal));
 
-		/* Move `worker' to output parameter. */
 		if (spline == elevated)
 			ts_bspline_free(elevated);
-		ts_bspline_move(&worker, elevated);
+		ts_bspline_move(&result, elevated);
+	TS_CATCH(err)
+		ts_bspline_free(&result);
 	TS_FINALLY
-		ts_bspline_free(&worker);
+		ts_bspline_free(&beziers);
+		ts_bspline_free(&result);
+		if (ctrlp) free(ctrlp);
+		if (knots) free(knots);
 	TS_END_TRY_RETURN(err)
 }
+
 
 tsError
 ts_bspline_align(const tsBSpline *s1,
@@ -2639,6 +3131,14 @@ ts_bspline_align(const tsBSpline *s1,
 	size_t i, missing, remaining;
 	tsReal min, max, shift, nextKnot;
 	tsError err;
+
+	/* Alignment relies on degree elevation and euclidean knot insertion;
+	 * it must not silently discard rational weights. */
+	if (!ts_int_bspline_weights_are_unit(s1) ||
+	    !ts_int_bspline_weights_are_unit(s2)) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "align is not supported for non-constant weights")
+	}
 
 	INIT_OUT_BSPLINE(s1, s1_out)
 	INIT_OUT_BSPLINE(s2, s2_out)
@@ -2747,6 +3247,14 @@ ts_bspline_morph(const tsBSpline *origin,
 	size_t i, offset, d;
 	tsError err;
 
+	/* Morphing interpolates euclidean control points and would silently
+	 * discard rational weights. */
+	if (!ts_int_bspline_weights_are_unit(origin) ||
+	    !ts_int_bspline_weights_are_unit(target)) {
+		TS_RETURN_0(status, TS_NO_RESULT,
+		            "morph is not supported for non-constant weights")
+	}
+
 	origin_al = ts_bspline_init();
 	target_al = ts_bspline_init();
 	TS_TRY(try, err, status)
@@ -2832,19 +3340,23 @@ ts_int_bspline_to_json(const tsBSpline *spline,
 	const size_t dim = ts_bspline_dimension(spline);
 	const size_t len_ctrlp = ts_bspline_len_control_points(spline);
 	const size_t len_knots = ts_bspline_num_knots(spline);
+	const size_t len_weights = ts_bspline_num_control_points(spline);
 	const tsReal *ctrlp = ts_int_bspline_access_ctrlp(spline);
+	const tsReal *weights = ts_int_bspline_access_weights(spline);
 	const tsReal *knots = ts_int_bspline_access_knots(spline);
 
 	size_t i; /**< Used in loops */
 	tsError err;
 
 	JSON_Value  *ctrlp_value;
+	JSON_Value  *weights_value;
 	JSON_Value  *knots_value;
 	JSON_Object *spline_object;
 	JSON_Array  *ctrlp_array;
+	JSON_Array  *weights_array;
 	JSON_Array  *knots_array;
 
-	*value = ctrlp_value = knots_value = NULL;
+	*value = ctrlp_value = weights_value = knots_value = NULL;
 	TS_TRY(values, err, status)
 		/* Init memory. */
 		*value = json_value_init_object();
@@ -2854,6 +3366,11 @@ ts_int_bspline_to_json(const tsBSpline *spline,
 		}
 		ctrlp_value = json_value_init_array();
 		if (!ctrlp_value) {
+			TS_THROW_0(values, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+		weights_value = json_value_init_array();
+		if (!weights_value) {
 			TS_THROW_0(values, err, status, TS_MALLOC,
 			           "out of memory")
 		}
@@ -2908,6 +3425,28 @@ ts_int_bspline_to_json(const tsBSpline *spline,
 			}
 		}
 
+		/* Set weights. Always serialized (even when all weights are 1)
+		 * so the round trip is lossless; old files without this member
+		 * are read as all-ones by the parser. */
+		if (JSONSuccess != json_object_set_value(spline_object,
+		                                         "weights",
+		                                         weights_value)) {
+			TS_THROW_0(values, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+		weights_array = json_array(weights_value);
+		if (!weights_array) {
+			TS_THROW_0(values, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+		for (i = 0; i < len_weights; i++) {
+			if (JSONSuccess != json_array_append_number(
+				    weights_array, (double) weights[i])) {
+				TS_THROW_0(values, err, status, TS_MALLOC,
+				           "out of memory")
+			}
+		}
+
 		/* Set knots. */
 		if (JSONSuccess != json_object_set_value(spline_object,
 		                                         "knots",
@@ -2932,6 +3471,8 @@ ts_int_bspline_to_json(const tsBSpline *spline,
 			json_value_free(*value);
 		if (ctrlp_value && !json_value_get_parent(ctrlp_value))
 			json_value_free(ctrlp_value);
+		if (weights_value && !json_value_get_parent(weights_value))
+			json_value_free(weights_value);
 		if (knots_value && !json_value_get_parent(knots_value))
 			json_value_free(knots_value);
 		*value = NULL;
@@ -2951,10 +3492,12 @@ ts_int_bspline_parse_json(const JSON_Value *spline_value,
 	JSON_Value *dim_value;
 	JSON_Value *ctrlp_value;
 	JSON_Array *ctrlp_array;
+	JSON_Value *weights_value;
+	JSON_Array *weights_array;
 	JSON_Value *knots_value;
 	JSON_Array *knots_array;
 	JSON_Value *real_value;
-	size_t i;
+	size_t i, num_weights;
 	tsError err;
 
 	ts_int_bspline_init(spline);
@@ -3013,6 +3556,28 @@ ts_int_bspline_parse_json(const JSON_Value *spline_value,
 	knots_array = json_value_get_array(knots_value);
 	num_knots = json_array_get_count(knots_array);
 
+	/* Read the optional weight array. Files written by older versions do
+	 * not contain it; such splines are read as non-rational (all weights
+	 * default to 1.0). */
+	weights_value = json_object_get_value(spline_object, "weights");
+	weights_array = NULL;
+	num_weights = 0;
+	if (weights_value != NULL &&
+	    json_value_get_type(weights_value) != JSONNull) {
+		if (json_value_get_type(weights_value) != JSONArray) {
+			TS_RETURN_0(status, TS_PARSE_ERROR,
+			            "weights is not an array")
+		}
+		weights_array = json_value_get_array(weights_value);
+		num_weights = json_array_get_count(weights_array);
+		if (num_weights != len_ctrlp / dim) {
+			TS_RETURN_2(status, TS_PARSE_ERROR,
+			            "len(weights) (%lu) != num(control_points) (%lu)",
+			            (unsigned long) num_weights,
+			            (unsigned long) (len_ctrlp / dim))
+		}
+	}
+
 	/* Create spline. */
 	TS_TRY(try, err, status)
 		TS_CALL(try, err, ts_bspline_new(
@@ -3036,6 +3601,26 @@ ts_int_bspline_parse_json(const JSON_Value *spline_value,
 		}
 		TS_CALL(try, err, ts_bspline_set_control_points(
 		        spline, ctrlp, status))
+
+		/* Set weights (if present). ts_bspline_set_weights guarantees that
+		 * only finite, strictly positive values are accepted. */
+		if (weights_array) {
+			tsReal *weights = ts_int_bspline_access_weights(spline);
+			for (i = 0; i < num_weights; i++) {
+				real_value = json_array_get_value(weights_array, i);
+				if (json_value_get_type(real_value) != JSONNumber)
+					TS_THROW_1(try, err, status, TS_PARSE_ERROR,
+					  "weights: value at index %lu is not a number",
+					           (unsigned long) i)
+				weights[i] = (tsReal)
+					json_value_get_number(real_value);
+			}
+			if (ts_bspline_set_weights(spline, weights,
+			                           num_weights, status)) {
+				TS_THROW_0(try, err, status, TS_PARSE_ERROR,
+				           "weights must be finite and positive")
+			}
+		}
 
 		/* Set knots. */
 		knots = ts_int_bspline_access_knots(spline);

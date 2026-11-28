@@ -612,6 +612,7 @@ public:
 	size_t order() const;
 	size_t dimension() const;
 	std::vector<real> controlPoints() const;
+	std::vector<real> weights() const;
 	Vec2 controlPointVec2At(size_t idx) const;
 	Vec3 controlPointVec3At(size_t idx) const;
 	Vec4 controlPointVec4At(size_t idx) const;
@@ -621,6 +622,7 @@ public:
 	/* Query */
 	size_t numControlPoints() const;
 	DeBoorNet eval(real knot) const;
+	std::vector<real> evalDerivatives(real u, size_t order) const;
 	std_real_vector_out evalAll(std_real_vector_in knots) const;
 	std_real_vector_out sample(size_t num = 0) const;
 	DeBoorNet bisect(real value,
@@ -646,6 +648,7 @@ public:
 
 	/* Modifications */
 	void setControlPoints(const std::vector<real> &ctrlp);
+	void setWeights(const std::vector<real> &weights);
 	void setControlPointVec2At(size_t idx, Vec2 &cp);
 	void setControlPointVec3At(size_t idx, Vec3 &cp);
 	void setControlPointVec4At(size_t idx, Vec4 &cp);
