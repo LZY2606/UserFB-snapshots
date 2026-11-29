@@ -41,6 +41,19 @@ typedef struct {
     unsigned int input_used, output_generated;
 } ResampleResult;
 
+// Per-output-frame clock hook for clock-tracking (servo) resampling. The same hook is driven
+// by both the planar and interleaved servo processing functions, so a single frame clock is
+// shared across layouts. begin_frame() is called immediately before a frame is convolved, and
+// end_frame() is called after that convolution with *step receiving the number of source frames
+// the position advances before the next output. Neither is invoked for frames that are not
+// actually produced, so zero output capacity or insufficient history never consumes an event.
+
+typedef struct {
+    void *ctx;
+    void (*begin_frame) (void *ctx);
+    void (*end_frame) (void *ctx, double *step);
+} ResampleFrameHook;
+
 typedef struct resample {
     int numChannels, numSamples, numFilters, numTaps, inputIndex, flags;
     double *tempFilter, outputOffset, fixedRatio, lowpassRatio;
@@ -65,6 +78,13 @@ Resample *resampleInit (int numChannels, int numTaps, int numFilters, double low
 Resample *resampleFixedRatioInit (int numChannels, int numTaps, int maxFilters, double sourceRate, double destinRate, int lowpassFreq, int flags);
 ResampleResult resampleProcess (Resample *cxt, const artsample_t *const *input, int numInputFrames, artsample_t *const *output, int numOutputFrames, double ratio);
 ResampleResult resampleProcessInterleaved (Resample *cxt, const artsample_t *input, int numInputFrames, artsample_t *output, int numOutputFrames, double ratio);
+
+// Servo-driven variants: the per-frame step is supplied by the hook instead of 1/ratio. The
+// supplied ratio only governs how many source frames are pre-read, never the generated audio.
+// A NULL hook falls back to the original fixed-step behavior above.
+
+ResampleResult resampleProcessServo (Resample *cxt, const artsample_t *const *input, int numInputFrames, artsample_t *const *output, int numOutputFrames, double ratio, const ResampleFrameHook *hook);
+ResampleResult resampleProcessServoInterleaved (Resample *cxt, const artsample_t *input, int numInputFrames, artsample_t *output, int numOutputFrames, double ratio, const ResampleFrameHook *hook);
 ResampleResult resampleProcessAndFlush (Resample *cxt, const artsample_t *const *input, int numInputFrames, artsample_t *const *output, int numOutputFrames, double ratio);
 ResampleResult resampleProcessAndFlushInterleaved (Resample *cxt, const artsample_t *input, int numInputFrames, artsample_t *output, int numOutputFrames, double ratio);
 unsigned int resampleGetRequiredSamples (Resample *cxt, int numOutputFrames, double ratio);

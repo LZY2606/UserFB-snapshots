@@ -191,3 +191,120 @@ on limited-resource systems.
 *not* passed to the output file, and pipes are not supported.
 - The command-line program is not very restrictive about the option parameters, so it's very easy to
 get bad results or even crashes with crazy input.
+
+## Clock-Tracking Bridge (servo ASRC)
+
+When a capture device and a playback device run from independent sample clocks, their nominal rates
+are only approximately equal. The clock bridge (`task_src/clock_bridge.[ch]`) wraps the unchanged
+sinc FIR loop with a feedback servo that continuously trims the conversion speed from paired hardware
+frame-counter observations. The original fixed-ratio API (`resampleProcess()` and
+`resampleProcessInterleaved()`) is untouched; when the servo hook is unused the new processing entry
+points are bit-identical to those functions.
+
+An observation is a triple `(k, s, p)`: `k` is the absolute output frame number (counted from
+creation) before which the event must take effect, and `s` and `p` are the capture and playback
+cumulative frame counters read at the same instant. Counters may start near `2^60`: differences are
+always taken in the integer domain first and only the differences become doubles, so large absolute
+counters are never folded into a floating-point position.
+
+Up to 64 events may be queued ahead. After an event becomes effective it joins a window of at most
+the eight most recent observations; an ordinary least-squares fit of `s` against `p` *with an
+intercept* produces a slope that is clamped to `q0 * [0.998, 1.002]` to form the target `T`
+(`q0 = Fs/Fd`; with fewer than two pairs the target is `q0`). Evicting the oldest pair reselects an
+integer base for the fit. All queues, the window and the estimator workspace are bounded.
+
+For each frame that is actually produced, the bridge applies that frame's events, runs the original
+FIR convolution at the nominal position `U_k` (the resampler keeps its half-tap startup delay,
+coefficient interpolation and convolution order), then applies
+
+```
+q_next = q + clamp((T - q) / 64, -q0*1e-6, +q0*1e-6)
+U_next = U_k + q_next
+```
+
+with `U_0 = 0`. The integer and fractional parts of `U` are stored separately, so the large integer
+is never accumulated inside a double. Only frames that are really produced consume events, window
+slots or servo steps; zero output capacity or insufficient history never applies a pending event,
+and output may continue from stored history with no further input while the history lasts. There is
+no EOF/flush step — append explicit zero frames to drain the tail.
+
+Supported configuration: `PATH_WIDTH=64`, 1–8 channels, integer nominal rates from 8000 to 192000
+with `Fs/Fd` in `[0.25, 4]`, and an event capacity from 1 to 64. The lowpass is fixed at creation to
+`min(1, Fd / (Fs * 1.002))` and the coefficient table is never rebuilt. The standard 32-bit and
+64-bit fixed-ratio conversions keep working exactly as before.
+
+The public entry points are: create, submit an observation, planar and interleaved processing,
+status query, reset and free. A complete, device-free example (the hardware counters are simulated
+in software) is in `probes/clock_bridge_example.c`:
+
+```c
+#include "clock_bridge.h"
+#include <stdio.h>
+
+#define CHANNELS 2
+#define FS       48000
+#define FD       44100
+
+int main (void)
+{
+    ClockBridgeFilterConfig cfg = { 32, 16, SUBSAMPLE_INTERPOLATE | BLACKMAN_HARRIS };
+    ClockBridge *cb = clock_bridge_create (CHANNELS, FS, FD, &cfg, 32);
+    if (!cb) return 1;
+
+    /* counters are allowed to start near 2^60; only integer differences are used */
+    uint64_t s = (UINT64_C (1) << 60) + 1000;
+    uint64_t p = (UINT64_C (1) << 60) + 200;
+
+    artsample_t in [97 * CHANNELS], out [89 * CHANNELS];
+
+    for (int fed = 0; fed < 4096; ) {
+        int n = 4096 - fed;
+        if (n > 97) n = 97;
+
+        for (int i = 0; i < n; ++i) {                 /* synthesize a stereo block */
+            long m = fed + i;
+            artsample_t v = (artsample_t) (0.4 * sin (0.05 * m) + 0.2 * cos (0.013 * m));
+            in [i * CHANNELS]     = v;
+            in [i * CHANNELS + 1] = -v;
+        }
+
+        p += (uint64_t) (n * 97);                     /* simulated playback counter */
+        s += (uint64_t) ((n * 97) * ((double) FS / FD) * 1.0004);   /* capture, slight drift */
+
+        ClockBridgeStatus st;
+        clock_bridge_query (cb, &st);
+        ClockBridgeEvent ev = { st.output_frames + 64, s, p };   /* effective 64 frames ahead */
+        if (clock_bridge_submit (cb, &ev) != CLOCK_BRIDGE_OK) return 1;
+
+        ResampleResult r = clock_bridge_process_interleaved (cb, in, n, out, 89);
+        fed += r.input_used;
+    }
+
+    ClockBridgeStatus st;
+    clock_bridge_query (cb, &st);
+    printf ("frames=%llu U=%llu+%.6f q=%.9f T=%.9f window=%d\n",
+            (unsigned long long) st.output_frames,
+            (unsigned long long) st.position_integer, st.position_fraction,
+            st.q, st.target, st.window_size);
+
+    clock_bridge_reset (cb);     /* clear history, events and window; back to q0, U = 0 */
+    clock_bridge_free (cb);
+    return 0;
+}
+```
+
+Build and run it without any audio hardware:
+
+```
+cc -std=c99 -O2 -DPATH_WIDTH=64 -I. -Itask_src \
+   probes/clock_bridge_example.c resampler.c task_src/clock_bridge.c -lm -o cb_example
+./cb_example
+```
+
+The task test suite (clock, audio and streaming groups) is built and run with:
+
+```
+bash task_support/run.sh target
+```
+
+and the original raw-ratio probe still builds with `bash task_support/run.sh baseline`.

@@ -657,6 +657,137 @@ ResampleResult resampleProcessInterleaved (Resample *cxt, const artsample_t *inp
 #endif
 }
 
+// Servo-driven versions of the two processing functions above. They use the exact same FIR
+// sampling loop (same startup delay history, coefficient interpolation and convolution order),
+// but the source-position advance after each generated frame is provided by a per-frame hook
+// instead of the fixed 1/ratio increment. With a NULL hook the step is 1/ratio, so the output
+// is bit-identical to the original functions. There is no flush path here; callers append
+// silence frames explicitly if they need to drain the startup delay.
+
+ResampleResult resampleProcessServo (Resample *cxt, const artsample_t *const *input, int numInputFrames, artsample_t *const *output, int numOutputFrames, double ratio, const ResampleFrameHook *hook)
+{
+    int half_taps = cxt->numTaps / 2, i;
+    ResampleResult res = { 0, 0 };
+    double offset2 = 0.0;
+
+    if (numInputFrames < 0)
+        numInputFrames = 0;
+
+    while (numOutputFrames > 0) {
+        if (cxt->outputOffset + offset2 >= cxt->inputIndex - half_taps) {
+            if (numInputFrames > 0) {
+                if (cxt->inputIndex == cxt->numSamples) {
+                    for (i = 0; i < cxt->numChannels; ++i)
+                        memmove (cxt->buffers [i], cxt->buffers [i] + cxt->numSamples - cxt->numTaps, cxt->numTaps * sizeof (artsample_t));
+
+                    cxt->outputOffset -= cxt->numSamples - cxt->numTaps;
+                    cxt->inputIndex -= cxt->numSamples - cxt->numTaps;
+                }
+
+                for (i = 0; i < cxt->numChannels; ++i)
+                    cxt->buffers [i] [cxt->inputIndex] = input [i] [res.input_used];
+
+                cxt->inputIndex++;
+                res.input_used++;
+                numInputFrames--;
+            }
+            else
+                break;
+        }
+        else {
+            if (hook && hook->begin_frame)
+                hook->begin_frame (hook->ctx);
+
+            for (i = 0; i < cxt->numChannels; ++i)
+                output [i] [res.output_generated] = cxt->subsample (cxt, cxt->buffers [i], cxt->outputOffset + offset2);
+
+            if (hook && hook->end_frame) {
+                // servo mode: the per-frame step is variable, so accumulate it
+                double step = 1.0 / ratio;
+                hook->end_frame (hook->ctx, &step);
+                offset2 += step;
+                res.output_generated++;
+            }
+            else {
+                // no hook: reproduce the original fixed-ratio accumulation bit for bit
+                offset2 = ++res.output_generated / ratio;
+            }
+
+            numOutputFrames--;
+        }
+    }
+
+    cxt->outputOffset += offset2;
+
+    if (cxt->flags & RESAMPLER_SNAP_OFFSET)
+        cxt->outputOffset = floor (cxt->outputOffset) +
+            floor ((cxt->outputOffset - floor (cxt->outputOffset)) * cxt->numFilters + 0.5) / cxt->numFilters;
+
+    return res;
+}
+
+ResampleResult resampleProcessServoInterleaved (Resample *cxt, const artsample_t *input, int numInputFrames, artsample_t *output, int numOutputFrames, double ratio, const ResampleFrameHook *hook)
+{
+    int half_taps = cxt->numTaps / 2, i;
+    ResampleResult res = { 0, 0 };
+    double offset2 = 0.0;
+
+    if (numInputFrames < 0)
+        numInputFrames = 0;
+
+    while (numOutputFrames > 0) {
+        if (cxt->outputOffset + offset2 >= cxt->inputIndex - half_taps) {
+            if (numInputFrames > 0) {
+                if (cxt->inputIndex == cxt->numSamples) {
+                    for (i = 0; i < cxt->numChannels; ++i)
+                        memmove (cxt->buffers [i], cxt->buffers [i] + cxt->numSamples - cxt->numTaps, cxt->numTaps * sizeof (artsample_t));
+
+                    cxt->outputOffset -= cxt->numSamples - cxt->numTaps;
+                    cxt->inputIndex -= cxt->numSamples - cxt->numTaps;
+                }
+
+                for (i = 0; i < cxt->numChannels; ++i)
+                    cxt->buffers [i] [cxt->inputIndex] = *input++;
+
+                cxt->inputIndex++;
+                res.input_used++;
+                numInputFrames--;
+            }
+            else
+                break;
+        }
+        else {
+            if (hook && hook->begin_frame)
+                hook->begin_frame (hook->ctx);
+
+            for (i = 0; i < cxt->numChannels; ++i)
+                *output++ = cxt->subsample (cxt, cxt->buffers [i], cxt->outputOffset + offset2);
+
+            if (hook && hook->end_frame) {
+                // servo mode: the per-frame step is variable, so accumulate it
+                double step = 1.0 / ratio;
+                hook->end_frame (hook->ctx, &step);
+                offset2 += step;
+                res.output_generated++;
+            }
+            else {
+                // no hook: reproduce the original fixed-ratio accumulation bit for bit
+                offset2 = ++res.output_generated / ratio;
+            }
+
+            numOutputFrames--;
+        }
+    }
+
+    cxt->outputOffset += offset2;
+
+    if (cxt->flags & RESAMPLER_SNAP_OFFSET)
+        cxt->outputOffset = floor (cxt->outputOffset) +
+            floor ((cxt->outputOffset - floor (cxt->outputOffset)) * cxt->numFilters + 0.5) / cxt->numFilters;
+
+    return res;
+}
+
 // This is where we flush the resampler by simulating enough input (half the number of filter taps) to align
 // the output. We may fill with zeros, or extrapolate the most recent samples if that option is selected.
 
