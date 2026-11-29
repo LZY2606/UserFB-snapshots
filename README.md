@@ -15,6 +15,69 @@ Definitions and functions shared between [gortsplib](https://github.com/bluenvir
 
 Go &ge; 1.26 is required.
 
+## Example: recording a fMP4 file across restarts
+
+The `fmp4.Recorder` appends samples to a single fMP4 file. If the process is
+restarted, reopening the same file preserves the parts that were completely
+written and rolls back the trailing partially-written one:
+
+```go
+package main
+
+import (
+	"os"
+
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
+)
+
+func main() {
+	// open (or create) the recording file; closing it is up to the caller
+	f, err := os.OpenFile("recording.mp4", os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+
+	init := &fmp4.Init{
+		Tracks: []*fmp4.InitTrack{
+			{
+				ID:        1,
+				TimeScale: 90000,
+				Codec: &codecs.H264{
+					SPS: sps, // []byte
+					PPS: pps, // []byte
+				},
+			},
+		},
+	}
+
+	// on an empty file, the init segment is written; on an existing file,
+	// complete moof/mdat groups are validated and kept, while an incomplete
+	// trailing group is truncated away
+	r, err := fmp4.OpenRecorder(f, init)
+	if err != nil {
+		panic(err)
+	}
+
+	// queue a sample; the DTS of each track must be contiguous, also across
+	// restarts
+	err = r.WriteSample(1, 0, &fmp4.Sample{
+		Duration: 3000,
+		Payload:  avccAccessUnit, // []byte
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// write queued samples to disk as a single moof/mdat group
+	err = r.Commit()
+	if err != nil {
+		panic(err)
+	}
+}
+```
+
 ## Specifications
 
 | name                                                                                                                                                                                                        | area                              |

@@ -110,13 +110,9 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 					return nil, fmt.Errorf("unexpected trun")
 				}
 
-				// prevent RAM exhaustion due to unlimited Trun unmarshaling
-				rawBox := byts[h.BoxInfo.Offset:]
-				if len(rawBox) >= 16 {
-					sampleCount := uint32(rawBox[12])<<24 | uint32(rawBox[13])<<16 | uint32(rawBox[14])<<8 | uint32(rawBox[15])
-					if sampleCount > maxSamplesPerTrun {
-						return nil, fmt.Errorf("sample count (%d) exceeds maximum (%d)", sampleCount, maxSamplesPerTrun)
-					}
+				err := checkTrunSampleCount(byts[h.BoxInfo.Offset:])
+				if err != nil {
+					return nil, err
 				}
 
 				box, _, err := h.ReadPayload()
@@ -125,62 +121,36 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 				}
 				trun := box.(*amp4.Trun)
 
-				if len(trun.Entries) != 0 {
-					trunFlags := uint16(trun.Flags[1])<<8 | uint16(trun.Flags[2])
-					if (trunFlags & trunFlagDataOffsetPreset) == 0 {
-						return nil, fmt.Errorf("unsupported flags")
-					}
+				entries, err := parseTrunEntries(trun, tfhd)
+				if err != nil {
+					return nil, err
+				}
 
+				if len(entries) != 0 {
 					existing := len(curTrack.Samples)
-					tmp := make([]*Sample, existing+len(trun.Entries))
+					tmp := make([]*Sample, existing+len(entries))
 					copy(tmp, curTrack.Samples)
 					curTrack.Samples = tmp
 
-					pos := uint64(trun.DataOffset) + moofOffset
+					pos := trunDataOffset(moofOffset, trun)
 					if uint64(len(byts)) < pos {
 						return nil, fmt.Errorf("invalid data_offset / moof_offset")
 					}
 
 					ptr := byts[pos:]
 
-					for i, e := range trun.Entries {
-						s := &Sample{}
-
-						if (trunFlags & trunFlagSampleDurationPresent) != 0 {
-							s.Duration = e.SampleDuration
-						} else {
-							s.Duration = tfhd.DefaultSampleDuration
-						}
-
-						if trun.Version == 0 {
-							s.PTSOffset = int32(e.SampleCompositionTimeOffsetV0)
-						} else {
-							s.PTSOffset = e.SampleCompositionTimeOffsetV1
-						}
-
-						var sampleFlags uint32
-						if (trunFlags & trunFlagSampleFlagsPresent) != 0 {
-							sampleFlags = e.SampleFlags
-						} else {
-							sampleFlags = tfhd.DefaultSampleFlags
-						}
-						s.IsNonSyncSample = ((sampleFlags & sampleFlagIsNonSyncSample) != 0)
-
-						var size uint32
-						if (trunFlags & trunFlagSampleSizePresent) != 0 {
-							size = e.SampleSize
-						} else {
-							size = tfhd.DefaultSampleSize
-						}
-
-						if size == 0 || len(ptr) < int(size) {
+					for i, e := range entries {
+						if e.size == 0 || len(ptr) < int(e.size) {
 							return nil, fmt.Errorf("invalid sample size")
 						}
 
-						s.Payload = ptr[:size]
-						ptr = ptr[size:]
-
-						curTrack.Samples[existing+i] = s
+						curTrack.Samples[existing+i] = &Sample{
+							Duration:        e.duration,
+							PTSOffset:       e.ptsOffset,
+							IsNonSyncSample: e.isNonSync,
+							Payload:         ptr[:e.size],
+						}
+						ptr = ptr[e.size:]
 					}
 				}
 
