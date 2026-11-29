@@ -146,3 +146,57 @@ Bug reports
 Bug reports can be filed in the libwebm issue tracker:
 https://issues.webmproject.org/.
 For security reports, select 'Security report' from the Template dropdown.
+
+
+Multi-track Cues
+
+By default the muxer builds a Cues index for a single track (the video track,
+or the first track when there is no video). A multi-track Cue mode is available
+for files that carry several independently seekable tracks, for example a
+video track plus commentary and original-sound audio tracks. In this mode every
+selected audio or video track gets its own Cue entry for each cluster.
+
+Call Segment::SetCuesTracks() after all tracks have been added and before any
+frame is added (i.e. before the segment header is written). Pass a non-empty
+list of existing, distinct audio/video track numbers. The call fails (and the
+previous configuration is left unchanged) on a null pointer, a zero count, an
+unknown or non-audio/video track, a duplicate, or when it is made too late:
+
+  mkvmuxer::MkvWriter writer;
+  writer.Open("output.webm");
+  mkvmuxer::Segment segment;
+  segment.Init(&writer);
+  const uint64_t video = segment.AddVideoTrack(320, 240, 1);
+  const uint64_t commentary = segment.AddAudioTrack(48000, 2, 2);
+  const uint64_t original = segment.AddAudioTrack(48000, 2, 3);
+  const uint64_t indexed[] = {video, commentary, original};
+  if (!segment.SetCuesTracks(indexed, 3)) {
+    // Invalid configuration; handle the error.
+  }
+  // ... add frames with segment.AddFrame() as usual, then segment.Finalize().
+
+For each cluster, a selected audio track is indexed at its first block that is
+actually written, while a selected video track waits for its first key frame;
+leading non-key video frames do not consume the track's registration. A track
+with no suitable block in a cluster simply has no Cue for that cluster, and
+different tracks registering at the same timecode produce separate CuePoint
+elements. CueTime is the block timestamp divided by TimecodeScale, and
+CueClusterPosition/CueBlockNumber identify the final cluster and the 1-based
+physical block within it. Registrations are made on the live muxing path while
+blocks are written, not by scanning the finished file.
+
+Multi-track Cue mode requires a seekable writer in Segment::kFile mode. It is
+not supported with chunking (Segment::SetChunking), in Segment::kLive mode, or
+together with Segment::AccurateClusterDuration; those combinations are rejected
+before the header is written. Calling Segment::CuesTrack() with a valid track
+switches back to the default single-track behavior, and
+Segment::OutputCues(false) still disables the automatic Cues element entirely.
+
+When reading a file back, mkvparser::Cues::Find(time_ns, track, ...) searches
+the loaded CuePoints for the requested track and returns the nearest point
+whose time is not later than the request. A request earlier than the track's
+first point returns that first point; only a track that has no point at all
+fails. This means a globally nearer CuePoint belonging to another track never
+hides the requested track's predecessor, and separate CuePoint elements may
+share one timecode for different tracks.
+

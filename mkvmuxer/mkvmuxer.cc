@@ -2569,6 +2569,7 @@ Cluster::Cluster(uint64_t timecode, int64_t cues_pos, uint64_t timecode_scale,
       timecode_(timecode),
       timecode_scale_(timecode_scale),
       write_last_frame_with_duration_(write_last_frame_with_duration),
+      multi_track_cue_observer_(NULL),
       writer_(NULL) {}
 
 Cluster::~Cluster() {
@@ -2770,6 +2771,11 @@ bool Cluster::DoWriteFrame(const Frame* const frame) {
 
   PostWriteBlock(element_size);
   last_block_timestamp_[frame->track_number()] = frame->timestamp();
+  if (multi_track_cue_observer_) {
+    multi_track_cue_observer_->OnBlockWritten(
+        frame->track_number(), static_cast<uint64_t>(blocks_added_),
+        frame->timestamp(), frame->is_key());
+  }
   return true;
 }
 
@@ -3164,6 +3170,7 @@ Segment::Segment()
       cluster_list_size_(0),
       cues_position_(kAfterClusters),
       cues_track_(0),
+      multi_cue_error_(false),
       force_new_cluster_(false),
       frames_(NULL),
       frames_capacity_(0),
@@ -3614,6 +3621,11 @@ bool Segment::AddGenericFrame(const Frame* frame) {
   if (!CheckHeaderInfo())
     return false;
 
+  // In multi-track Cue mode a sticky bookkeeping failure (e.g. OOM while
+  // registering a Cue) makes all further frame operations fail.
+  if (MultiCueMode() && multi_cue_error_)
+    return false;
+
   // Check for non-monotonically increasing timestamps.
   if (frame->timestamp() < last_timestamp_)
     return false;
@@ -3687,6 +3699,11 @@ bool Segment::AddGenericFrame(const Frame* frame) {
   if (!cluster->AddFrame(frame))
     return false;
 
+  // The cluster may have just registered (or failed to register) a
+  // multi-track Cue while writing the frame.
+  if (MultiCueMode() && multi_cue_error_)
+    return false;
+
   if (new_cuepoint_ && cues_track_ == frame->track_number()) {
     // Only add a cue point at the start of a cluster if the frame is a
     // keyframe.
@@ -3718,6 +3735,11 @@ void Segment::UseFixedSizeClusterTimecode(bool fixed_size_cluster_timecode) {
 }
 
 bool Segment::SetChunking(bool chunking, const char* filename) {
+  // Chunking is incompatible with multi-track Cue mode; reject it before the
+  // header is written rather than producing invalid Cue positions.
+  if (chunking && MultiCueMode())
+    return false;
+
   if (chunk_count_ > 0)
     return false;
 
@@ -3797,8 +3819,116 @@ bool Segment::CuesTrack(uint64_t track_number) {
   if (!track)
     return false;
 
+  // A successful single-track selection always restores the default
+  // single-track Cue mode.
+  multi_cue_tracks_.clear();
+  multi_cue_pending_.clear();
   cues_track_ = track_number;
   return true;
+}
+
+bool Segment::SetCuesTracks(const uint64_t* tracks, size_t count) {
+  // The configuration must be finalized before the header is written.
+  if (header_written_)
+    return false;
+
+  if (!tracks || count == 0)
+    return false;
+
+  // Validate first so a failed call leaves the existing configuration intact.
+  std::vector<uint64_t> selected;
+  selected.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const uint64_t track_number = tracks[i];
+    const Track* const track = GetTrackByNumber(track_number);
+    if (!track)
+      return false;
+
+    // Only audio and video tracks are indexed.
+    if (!tracks_.TrackIsAudio(track_number) &&
+        !tracks_.TrackIsVideo(track_number)) {
+      return false;
+    }
+
+    if (std::find(selected.begin(), selected.end(), track_number) !=
+        selected.end()) {
+      return false;
+    }
+    selected.push_back(track_number);
+  }
+
+  // Multi-track Cue mode requires a seekable writer in kFile mode, and cannot
+  // be combined with chunking or accurate cluster durations. These
+  // incompatibilities are rejected before the header is written.
+  if (!MultiCueConfigurationValid(true))
+    return false;
+
+  multi_cue_tracks_.swap(selected);
+  multi_cue_pending_.clear();
+  multi_cue_error_ = false;
+  // The old single-track selection is superseded; CheckHeaderInfo() must not
+  // auto-pick another track while multi-track mode is active.
+  cues_track_ = 0;
+  return true;
+}
+
+bool Segment::MultiCueConfigurationValid(bool mode_active) const {
+  if (!mode_active)
+    return true;
+
+  return mode_ == kFile && !chunking_ && !accurate_cluster_duration_ &&
+         writer_header_ != NULL && writer_header_->Seekable();
+}
+
+void Segment::BeginMultiCueCluster(Cluster* cluster) {
+  if (!MultiCueMode() || !output_cues_)
+    return;
+
+  cluster->set_multi_track_cue_observer(this);
+  multi_cue_pending_ = multi_cue_tracks_;
+}
+
+void Segment::OnBlockWritten(uint64_t track_number, uint64_t block_number,
+                             uint64_t timestamp_ns, bool is_key) {
+  if (!MultiCueMode())
+    return;
+
+  // A track registers at most one Cue per cluster.
+  std::vector<uint64_t>::iterator it =
+      std::find(multi_cue_pending_.begin(), multi_cue_pending_.end(),
+                track_number);
+  if (it == multi_cue_pending_.end())
+    return;
+
+  // Audio tracks register their first written block; video tracks wait for
+  // the first key frame so leading non-key frames do not consume the track's
+  // single registration for the cluster.
+  if (tracks_.TrackIsVideo(track_number) && !is_key)
+    return;
+
+  const Cluster* const cluster = cluster_list_[cluster_list_size_ - 1];
+  if (!cluster) {
+    multi_cue_error_ = true;
+    return;
+  }
+
+  CuePoint* const cue = new (std::nothrow) CuePoint();  // NOLINT
+  if (!cue) {
+    multi_cue_error_ = true;
+    return;
+  }
+
+  cue->set_time(timestamp_ns / segment_info_.timecode_scale());
+  cue->set_track(track_number);
+  cue->set_cluster_pos(cluster->position_for_cues());
+  cue->set_block_number(block_number);
+  if (!cues_.AddCue(cue)) {
+    delete cue;
+    multi_cue_error_ = true;
+    return;
+  }
+
+  multi_cue_pending_.erase(it);
 }
 
 void Segment::ForceNewClusterOnNextFrame() { force_new_cluster_ = true; }
@@ -4025,6 +4155,8 @@ bool Segment::MakeNewCluster(uint64_t frame_timestamp_ns) {
   if (!cluster->Init(writer_cluster_))
     return false;
 
+  BeginMultiCueCluster(cluster);
+
   cluster_list_size_ = new_size;
   return true;
 }
@@ -4063,13 +4195,18 @@ bool Segment::DoNewClusterProcessing(uint64_t track_number,
 
 bool Segment::CheckHeaderInfo() {
   if (!header_written_) {
+    // Reject unsupported multi-track Cue combinations before any header bytes
+    // are written.
+    if (!MultiCueConfigurationValid(MultiCueMode()))
+      return false;
+
     if (!WriteSegmentHeader())
       return false;
 
     if (!seek_head_.AddSeekEntry(libwebm::kMkvCluster, MaxOffset()))
       return false;
 
-    if (output_cues_ && cues_track_ == 0) {
+    if (output_cues_ && cues_track_ == 0 && !MultiCueMode()) {
       // Check for a video track
       for (uint32_t i = 0; i < tracks_.track_entries_size(); ++i) {
         const Track* const track = tracks_.GetTrackByIndex(i);
@@ -4202,14 +4339,26 @@ int Segment::WriteFramesAll() {
     if (frame->discard_padding() != 0)
       doc_type_version_ = 4;
     if (!cluster->AddFrame(frame)) {
+      // In multi-track Cue mode a failed write must fail Finalize() rather
+      // than being swallowed, since the caller relies on every reported Cue
+      // pointing at an actually written block.
+      if (MultiCueMode())
+        return -1;
       delete frame;
       continue;
     }
+
+    if (MultiCueMode() && multi_cue_error_)
+      return -1;
 
     if (new_cuepoint_ && cues_track_ == frame->track_number()) {
       // Only add a cue point at the start of a cluster if the frame is a
       // keyframe.
       if (frame->is_key() && !AddCuePoint(frame->timestamp(), cues_track_)) {
+        if (MultiCueMode()) {
+          delete frame;
+          return -1;
+        }
         delete frame;
         continue;
       } else {
@@ -4258,13 +4407,22 @@ bool Segment::WriteFramesLessThan(uint64_t timestamp) {
       if (frame_prev->discard_padding() != 0)
         doc_type_version_ = 4;
       if (!cluster->AddFrame(frame_prev)) {
+        // In multi-track Cue mode a failed write cannot be skipped, as the
+        // resulting file could contain a Cue pointing at a missing block.
+        if (MultiCueMode())
+          return false;
         delete frame_prev;
         ++shift_left;
         continue;
       }
 
+      if (MultiCueMode() && multi_cue_error_)
+        return false;
+
       if (new_cuepoint_ && cues_track_ == frame_prev->track_number()) {
         if (!AddCuePoint(frame_prev->timestamp(), cues_track_)) {
+          if (MultiCueMode())
+            return false;
           delete frame_prev;
           ++shift_left;
           continue;

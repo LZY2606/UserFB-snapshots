@@ -1232,6 +1232,24 @@ class Tags {
 //  |Init| must be called before any other method in this class.
 class Cluster {
  public:
+  // Interface used by |Segment| to observe every block the cluster actually
+  // writes out. Multi-track Cue mode uses this to register, per selected
+  // track, the first locatable block of each cluster. The observer is notified
+  // only after the block has been successfully written, so it can never record
+  // a block that never made it to the output.
+  class MultiTrackCueObserver {
+   public:
+    virtual ~MultiTrackCueObserver() {}
+
+    // Called after a block for |track_number| has been written. |block_number|
+    // is the 1-based physical position of the block within the cluster,
+    // |timestamp_ns| is the absolute timestamp of the written frame in
+    // nanoseconds, and |is_key| reports whether the written frame is a key
+    // frame.
+    virtual void OnBlockWritten(uint64_t track_number, uint64_t block_number,
+                                uint64_t timestamp_ns, bool is_key) = 0;
+  };
+
   // |timecode| is the absolute timecode of the cluster. |cues_pos| is the
   // position for the cluster within the segment that should be written in
   // the cues element. |timecode_scale| is the timecode scale of the segment.
@@ -1352,6 +1370,13 @@ class Cluster {
     return write_last_frame_with_duration_;
   }
 
+  // Sets the observer notified after each block is written. Ownership is not
+  // transferred; the caller must keep |observer| alive for the lifetime of the
+  // cluster. Pass NULL to detach an observer.
+  void set_multi_track_cue_observer(MultiTrackCueObserver* observer) {
+    multi_track_cue_observer_ = observer;
+  }
+
  private:
   // Iterator type for the |stored_frames_| map.
   typedef std::map<uint64_t, std::list<Frame*> >::iterator FrameMapIterator;
@@ -1415,6 +1440,10 @@ class Cluster {
   // Map from track number to the timestamp of the last block written for that
   // track.
   std::map<uint64_t, uint64_t> last_block_timestamp_;
+
+  // Optional observer notified after every block is written. Used by Segment
+  // in multi-track Cue mode. Not owned by this class.
+  MultiTrackCueObserver* multi_track_cue_observer_;
 
   // Pointer to the writer object. Not owned by this class.
   IMkvWriter* writer_;
@@ -1528,7 +1557,7 @@ class SegmentInfo {
 //
 // Notes:
 //  |Init| must be called before any other method in this class.
-class Segment {
+class Segment : private Cluster::MultiTrackCueObserver {
  public:
   enum Mode { kLive = 0x1, kFile = 0x2 };
 
@@ -1667,8 +1696,21 @@ class Segment {
 
   // Sets which track to use for the Cues element. Must have added the track
   // before calling this function. Returns true on success. |track_number| is
-  // returned by the Add track functions.
+  // returned by the Add track functions. A successful call restores the
+  // default single-track Cue mode, cancelling any earlier SetCuesTracks()
+  // configuration.
   bool CuesTrack(uint64_t track_number);
+
+  // Enables multi-track Cue mode, where every track in |tracks| gets its own
+  // Cue entry for each cluster instead of only one track being indexed. Call
+  // after all tracks have been added and before the segment header has been
+  // written (i.e. before any frame or metadata is added). |tracks| must be
+  // non-NULL, |count| must be non-zero, and every entry must be the number of
+  // an existing audio or video track, with no duplicates. Multi-track Cue mode
+  // is only supported by a seekable writer in kFile mode; it cannot be combined
+  // with chunking or AccurateClusterDuration. Returns false and leaves any
+  // existing configuration untouched on failure.
+  bool SetCuesTracks(const uint64_t* tracks, size_t count);
 
   // This will force the muxer to create a new Cluster when the next frame is
   // added.
@@ -1794,6 +1836,24 @@ class Segment {
   // reflect the correct offsets.
   void MoveCuesBeforeClusters();
 
+  // Returns true when the segment is configured for multi-track Cue mode.
+  bool MultiCueMode() const { return !multi_cue_tracks_.empty(); }
+
+  // Returns true when multi-track Cue mode is off, or on with a compatible
+  // writer configuration (seekable kFile writer, no chunking, no accurate
+  // cluster duration). |mode_active| reports whether the mode should be
+  // treated as active while a SetCuesTracks() call is still validating its
+  // arguments.
+  bool MultiCueConfigurationValid(bool mode_active) const;
+
+  // Attaches this segment as the multi-track Cue observer of |cluster| and
+  // marks every selected track as pending for the new cluster.
+  void BeginMultiCueCluster(Cluster* cluster);
+
+  // Cluster::MultiTrackCueObserver interface.
+  void OnBlockWritten(uint64_t track_number, uint64_t block_number,
+                      uint64_t timestamp_ns, bool is_key) override;
+
   // This function recursively computes the correct cluster offsets (this is
   // done to move the Cues before Clusters). It recursively updates the change
   // in size (which indicates a change in cluster offset) until no sizes change.
@@ -1858,6 +1918,18 @@ class Segment {
 
   // Track number that is associated with the cues element for this segment.
   uint64_t cues_track_;
+
+  // Track numbers indexed by the Cues element in multi-track Cue mode. Empty
+  // in the default single-track mode.
+  std::vector<uint64_t> multi_cue_tracks_;
+
+  // Selected tracks that have not registered a Cue for the current cluster
+  // yet. Reset whenever a new cluster is created.
+  std::vector<uint64_t> multi_cue_pending_;
+
+  // Sticky failure flag for multi-track Cue bookkeeping. Once set, frame
+  // operations fail instead of silently dropping Cue registrations.
+  bool multi_cue_error_;
 
   // Tells the muxer to force a new cluster on the next Block.
   bool force_new_cluster_;

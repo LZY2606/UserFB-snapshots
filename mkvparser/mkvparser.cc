@@ -2014,64 +2014,57 @@ bool Cues::Find(long long time_ns, const Track* pTrack, const CuePoint*& pCP,
   if (time_ns < 0 || pTrack == NULL || m_cue_points == NULL || m_count == 0)
     return false;
 
-  CuePoint** const ii = m_cue_points;
-  CuePoint** i = ii;
+  // Search every loaded CuePoint for one that applies to |pTrack|. A track's
+  // CuePoints can be sparse relative to the global list (other tracks may have
+  // points in clusters where this track had no locatable block), so the
+  // nearest global CuePoint cannot be assumed to carry this track.
+  const CuePoint* pFirst = NULL;
+  const CuePoint::TrackPosition* pFirstTP = NULL;
+  const CuePoint* pBest = NULL;
+  const CuePoint::TrackPosition* pBestTP = NULL;
+  long long best_time = -1;
 
-  CuePoint** const jj = ii + m_count;
-  CuePoint** j = jj;
+  for (long idx = 0; idx < m_count; ++idx) {
+    const CuePoint* const pCurr = m_cue_points[idx];
+    if (pCurr == NULL || pCurr->GetTimeCode() < 0)
+      return false;
 
-  pCP = *i;
-  if (pCP == NULL)
-    return false;
+    const CuePoint::TrackPosition* const pCurrTP = pCurr->Find(pTrack);
+    if (pCurrTP == NULL)
+      continue;
 
-  if (time_ns <= pCP->GetTime(m_pSegment)) {
-    pTP = pCP->Find(pTrack);
-    return (pTP != NULL);
+    if (pFirst == NULL) {
+      pFirst = pCurr;
+      pFirstTP = pCurrTP;
+    }
+
+    const long long t = pCurr->GetTime(m_pSegment);
+
+    // CuePoints are visited in file order, so replacing only on a strictly
+    // greater time keeps the earlier CuePoint when several points for this
+    // track share the same time.
+    if (t <= time_ns && t > best_time) {
+      pBest = pCurr;
+      pBestTP = pCurrTP;
+      best_time = t;
+    }
   }
 
-  while (i < j) {
-    // INVARIANT:
-    //[ii, i) <= time_ns
-    //[i, j)  ?
-    //[j, jj) > time_ns
-
-    CuePoint** const k = i + (j - i) / 2;
-    if (k >= jj)
-      return false;
-
-    CuePoint* const pCP = *k;
-    if (pCP == NULL)
-      return false;
-
-    const long long t = pCP->GetTime(m_pSegment);
-
-    if (t <= time_ns)
-      i = k + 1;
-    else
-      j = k;
-
-    if (i > j)
-      return false;
+  if (pBest != NULL) {
+    pCP = pBest;
+    pTP = pBestTP;
+    return true;
   }
 
-  if (i != j || i > jj || i <= ii)
-    return false;
+  // The request precedes every point for this track: return the track's first
+  // point. Only a track with no point at all fails.
+  if (pFirst != NULL) {
+    pCP = pFirst;
+    pTP = pFirstTP;
+    return true;
+  }
 
-  pCP = *--i;
-
-  if (pCP == NULL || pCP->GetTime(m_pSegment) > time_ns)
-    return false;
-
-  // TODO: here and elsewhere, it's probably not correct to search
-  // for the cue point with this time, and then search for a matching
-  // track.  In principle, the matching track could be on some earlier
-  // cue point, and with our current algorithm, we'd miss it.  To make
-  // this bullet-proof, we'd need to create a secondary structure,
-  // with a list of cue points that apply to a track, and then search
-  // that track-based structure for a matching cue point.
-
-  pTP = pCP->Find(pTrack);
-  return (pTP != NULL);
+  return false;
 }
 
 const CuePoint* Cues::GetFirst() const {
