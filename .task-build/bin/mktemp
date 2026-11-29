@@ -1,0 +1,4 @@
+#!/bin/bash
+f=".task-build/tmp/mktemp.$$.$RANDOM"
+touch "$f" || exit 1
+echo "$f"

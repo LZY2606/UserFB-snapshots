@@ -22,6 +22,7 @@
 
 
 #include "frei0r.h"
+#include "camera_motion.h"
 #include <stdlib.h>
 #include <assert.h>
 #include <math.h>
@@ -37,14 +38,20 @@ typedef struct vertigo_instance
   double zoomrate;
   double tfactor;
   uint32_t *current_buffer, *alt_buffer;
-  
+
   uint32_t *buffer;
   uint8_t is_buffer_init;
   int dx, dy;
   int sx, sy;
-  
+
   int pixels;
   double phase;
+
+  double camera_compensation;
+  double last_compensation;
+  uint8_t have_prev;
+  uint32_t *prev_frame;
+  uint32_t *shift_tmp;
 } vertigo_instance_t;
 
 
@@ -68,7 +75,7 @@ void f0r_get_plugin_info(f0r_plugin_info_t* vertigoInfo)
   vertigoInfo->frei0r_version = FREI0R_MAJOR_VERSION;
   vertigoInfo->major_version = 1;
   vertigoInfo->minor_version = 2;
-  vertigoInfo->num_params =  2;
+  vertigoInfo->num_params =  3;
   vertigoInfo->explanation = "alpha blending with zoomed and rotated images";
 }
 
@@ -86,6 +93,11 @@ void f0r_get_param_info(f0r_param_info_t* info, int param_index)
     info->type = F0R_PARAM_DOUBLE;
     info->explanation = "Zoomrate";
     break;
+  case 2:
+    info->name = "Camera Compensation";
+    info->type = F0R_PARAM_BOOL;
+    info->explanation = "Move the feedback buffer with the camera translation estimated from consecutive input frames";
+    break;
   }
 }
 
@@ -98,7 +110,12 @@ f0r_instance_t f0r_construct(unsigned int width, unsigned int height)
   inst->pixels = width*height;
 
   inst->buffer = (uint32_t*)calloc(inst->pixels*2, sizeof(uint32_t));
-  if(inst->buffer == NULL) {
+  inst->prev_frame = (uint32_t*)calloc(inst->pixels ? inst->pixels : 1, sizeof(uint32_t));
+  inst->shift_tmp = (uint32_t*)calloc(inst->pixels ? inst->pixels : 1, sizeof(uint32_t));
+  if(inst->buffer == NULL || inst->prev_frame == NULL || inst->shift_tmp == NULL) {
+    free(inst->buffer);
+    free(inst->prev_frame);
+    free(inst->shift_tmp);
     free(inst);
     return 0;
   }
@@ -122,7 +139,9 @@ f0r_instance_t f0r_construct(unsigned int width, unsigned int height)
 void f0r_destruct(f0r_instance_t instance)
 {
   vertigo_instance_t* inst = (vertigo_instance_t*)instance;
-  free(inst->buffer); 
+  free(inst->buffer);
+  free(inst->prev_frame);
+  free(inst->shift_tmp);
   free(instance);
 }
 
@@ -143,6 +162,10 @@ void f0r_set_param_value(f0r_instance_t instance,
     inst->zoomrate = *((double*)param) * 5;
     inst->tfactor = (inst->xc+inst->yc) * inst->zoomrate;
     break;
+  case 2:
+    /* camera compensation */
+    inst->camera_compensation = *((double*)param);
+    break;
   }
 }
 
@@ -161,6 +184,10 @@ void f0r_get_param_value(f0r_instance_t instance,
   case 1:
     /* zoomrate */
     *((double*)param) = (double) (inst->zoomrate) / 5.;
+    break;
+  case 2:
+    /* camera compensation */
+    *((double*)param) = (double) (inst->camera_compensation);
     break;
   }
 }
@@ -187,6 +214,55 @@ void f0r_update(f0r_instance_t instance, double time,
 
   double vx, vy;
   double dizz;
+
+  int comp = inst->camera_compensation > 0.5;
+  int restart = (comp != (inst->last_compensation > 0.5));
+  if (comp && !inst->have_prev)
+    restart = 1;
+  if (comp && !restart)
+  {
+    int tdx = 0, tdy = 0;
+    if (f0r_camera_translation(inst->prev_frame, inframe, w, h, &tdx, &tdy))
+    {
+      /* move the feedback into the current frame's coordinates before
+         the rotation/zoom sampling below reads it */
+      int xx, yy;
+      for (yy = 0; yy < (int)h; yy++)
+      {
+        int sy = yy - tdy;
+        for (xx = 0; xx < (int)w; xx++)
+        {
+          int sx = xx - tdx;
+          uint32_t v = 0;
+          if (sx >= 0 && sx < (int)w && sy >= 0 && sy < (int)h)
+            v = inst->current_buffer[sy*(int)w + sx];
+          inst->shift_tmp[yy*(int)w + xx] = v;
+        }
+      }
+      memcpy(inst->current_buffer, inst->shift_tmp, inst->pixels*sizeof(uint32_t));
+    }
+    else
+    {
+      restart = 1;
+    }
+  }
+  if (restart)
+  {
+    memcpy(inst->current_buffer, inframe, inst->pixels*sizeof(uint32_t));
+    memcpy(inst->alt_buffer, inframe, inst->pixels*sizeof(uint32_t));
+    inst->phase = 0.0;
+    inst->is_buffer_init = 1;
+  }
+  if (comp)
+  {
+    memcpy(inst->prev_frame, inframe, inst->pixels*sizeof(uint32_t));
+    inst->have_prev = 1;
+  }
+  else
+  {
+    inst->have_prev = 0;
+  }
+  inst->last_compensation = comp ? 1.0 : 0.0;
 
   dizz = sin(inst->phase) * 10 + sin(inst->phase*1.9+5) * 5;
 

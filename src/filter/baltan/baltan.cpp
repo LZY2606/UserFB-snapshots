@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include <frei0r.hpp>
+#include "camera_motion.h"
 
 #define PLANES 32
 
@@ -59,21 +60,37 @@ private:
   ScreenGeometry geo;
 
   void _init(int wdt, int hgt);
-  
+  void shift_planes(int dx, int dy);
+
   uint32_t *planebuf;
   uint32_t *planetable[PLANES];
   int plane;
   int pixels;
+
+  bool camera_compensation;
+  bool last_compensation;
+  bool have_prev;
+  uint32_t *prev_frame;
+  uint32_t *shift_tmp;
 };
 
 Baltan::Baltan(int wdt, int hgt) {
   int i;
-    
+
   _init(wdt, hgt);
   pixels = geo.w*geo.h;
-  
-  planebuf =  (uint32_t*)calloc(geo.size, PLANES);
-    
+
+  camera_compensation = false;
+  last_compensation = false;
+  have_prev = false;
+  register_param(camera_compensation,
+                 "Camera Compensation",
+                 "Move the feedback history with the camera translation estimated from consecutive input frames");
+
+  planebuf =  (uint32_t*)calloc(geo.size ? geo.size : 1, PLANES);
+  prev_frame = (uint32_t*)calloc(pixels ? pixels : 1, sizeof(uint32_t));
+  shift_tmp = (uint32_t*)calloc(pixels ? pixels : 1, sizeof(uint32_t));
+
   for(i=0;i<PLANES;i++)
     planetable[i] = &planebuf[pixels*i];
 
@@ -82,6 +99,29 @@ Baltan::Baltan(int wdt, int hgt) {
 
 Baltan::~Baltan() {
   free(planebuf);
+  free(prev_frame);
+  free(shift_tmp);
+}
+
+void Baltan::shift_planes(int dx, int dy) {
+  int w = geo.w;
+  int h = geo.h;
+  int p, x, y;
+
+  for(p=0; p<PLANES; p++) {
+    uint32_t *plane_pixels = planetable[p];
+    for(y=0; y<h; y++) {
+      int sy = y - dy;
+      for(x=0; x<w; x++) {
+        int sx = x - dx;
+        uint32_t v = 0;
+        if(sx>=0 && sx<w && sy>=0 && sy<h)
+          v = plane_pixels[sy*w + sx];
+        shift_tmp[y*w + x] = v;
+      }
+    }
+    memcpy(plane_pixels, shift_tmp, pixels*sizeof(uint32_t));
+  }
 }
 
 void Baltan::update(double time,
@@ -92,7 +132,30 @@ void Baltan::update(double time,
   uint32_t *src = (uint32_t*)in;
   uint32_t *dst = (uint32_t*)out;
 
-  
+  bool comp = camera_compensation;
+  bool restart = (comp != last_compensation);
+  if(comp && !have_prev)
+    restart = true;
+  if(comp && !restart) {
+    int dx = 0, dy = 0;
+    if(f0r_camera_translation(prev_frame, in,
+                              (unsigned)geo.w, (unsigned)geo.h, &dx, &dy))
+      shift_planes(dx, dy);
+    else
+      restart = true;
+  }
+  if(restart) {
+    memset(planebuf, 0, (size_t)geo.size*PLANES);
+    plane = 0;
+  }
+  if(comp) {
+    memcpy(prev_frame, in, geo.size);
+    have_prev = true;
+  } else {
+    have_prev = false;
+  }
+  last_compensation = comp;
+
   for(i=0; i<pixels; i++)
     planetable[plane][i] = (src[i] & 0xfcfcfc)>>2;
   

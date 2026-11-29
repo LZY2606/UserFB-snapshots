@@ -111,6 +111,41 @@ Official macOS release artifacts are distributed from the releases page.
 
 If you are new to frei0r, start with the [project documentation](https://frei0r.dyne.org/documentation). The [frei0r header](/include/frei0r.h) is the API specification, and the [generated API reference](https://frei0r.dyne.org/codedoc/html/) is available for browsing online.
 
+## Camera-compensated feedback (Baltan and Vertigo)
+
+The **Baltan** and **Vertigo** filters each carry an additional boolean
+parameter **Camera Compensation** (Baltan: index 0, Vertigo: index 2, default
+off). When enabled, the filter estimates the integer camera translation
+between the previous and the current raw input frame — with the shared helper
+`f0r_camera_translation()` from
+[src/filter/common/camera_motion.c](/src/filter/common/camera_motion.c) — and
+moves its feedback history into the current frame's coordinates before
+applying the usual feedback recurrence, so trails follow the scene instead of
+sticking to the screen. Baltan transports all 32 of its history planes;
+Vertigo transports its current feedback buffer before the rotation/zoom
+sampling reads it.
+
+Direction: a result `(dx, dy)` means `current(x, y)` corresponds to
+`prev(x - dx, y - dy)`; the stored feedback is resampled as
+`old(x - dx, y - dy)` with zeros filled in outside the frame.
+
+A new effect segment starts from the current frame — Baltan clears its
+history and zeroes the plane counter, Vertigo reinitializes both feedback
+buffers from the input and zeroes its phase — on the first frame, on a frame
+whose match is not trustworthy (average difference above 12, luma range of
+the scene below 16, or frames smaller than 9x9), and on the frame after the
+switch is toggled. All other parameters are preserved, and with compensation
+off the output is frame-for-frame identical to the original filters.
+
+Example producing 40 Baltan frames followed by 40 Vertigo frames (64x48
+RGBA8888 each) with compensation enabled:
+
+```sh
+bash task_support/run.sh target        # builds plugins, tests and the example
+.task-build/example camera.rgba        # writes 80 frames, prints CAMERA_EXAMPLE_OK
+```
+
+
 
 ## C++ Filter example 
 
