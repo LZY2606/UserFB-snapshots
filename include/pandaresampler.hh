@@ -6,6 +6,8 @@
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
+#include <cstddef>
 
 /* ------------------------ configuration ---------------------------- */
 
@@ -354,6 +356,87 @@ protected:
   void
   init_stage (std::unique_ptr<Impl>& impl,
               uint                   stage_ratio);
+};
+
+/**
+ * \brief Periodic, seamless-loop IIR resampling plan (scalar path)
+ *
+ * A PeriodicPlan resamples a planar PCM source loop that repeats forever.
+ * During construction it solves the periodic boundary equations of every
+ * allpass stage (using the real production IIR coefficients and the hiir
+ * state topology), so the very first output sample already equals the
+ * steady-state response of the loop repeating since the infinite past.
+ *
+ * There is no warm-up: no fixed number of priming rounds, no iteration to an
+ * error threshold, no crossfades and no copied-around output ring. The
+ * preparation cost is a finite, bounded boundary computation proportional to
+ * the loop length, the ratio and the filter order.
+ *
+ * Only the scalar (FPU) IIR path is used. Supported ratios are 2, 4 and 8,
+ * and the supported precision levels are PREC_48DB, PREC_96DB and
+ * PREC_144DB. The filter's own causal delay is preserved (no extra group
+ * delay compensation); the output phase matches Resampler2::process_block()
+ * fed from source frame 0.
+ *
+ * After one full output period every stage state returns to its solved
+ * initial state, independently of how render() splits the work into blocks.
+ */
+class PeriodicPlan {
+  class Impl;
+  std::unique_ptr<Impl> impl_;
+public:
+  /**
+   * \param mode       UP or DOWN resampling
+   * \param ratio      2, 4 or 8
+   * \param precision  PREC_48DB, PREC_96DB or PREC_144DB
+   * \param n_channels 1..8 planar channels
+   * \param source     n_channels pointers, each to N frames (1 <= N <= 65536);
+   *                   the loop data is copied, the caller may free it afterwards
+   * \param frames     N frames per channel
+   *
+   * Throws std::invalid_argument on non-finite input, zero channels, an
+   * unsupported configuration or a null pointer. A throwing construction
+   * leaves every other, independently constructed converter untouched.
+   */
+  PeriodicPlan (Resampler2::Mode       mode,
+                uint                   ratio,
+                Resampler2::Precision  precision,
+                uint                   n_channels,
+                const float * const   *source,
+                size_t                 frames);
+  ~PeriodicPlan();
+
+  PeriodicPlan (const PeriodicPlan&) = delete;
+  PeriodicPlan& operator= (const PeriodicPlan&) = delete;
+
+  /** Number of output frames in one fully closed period (P). */
+  size_t
+  period() const;
+
+  /**
+   * Produce the next \a frames output frames, continuing the global stream.
+   *
+   * \param output  n_channels planar output buffers
+   * \param frames  number of output frames; 0 advances nothing
+   *
+   * The result is independent of the block size and of the length of the
+   * final partial block. No heap memory is allocated or released during
+   * rendering; the working set does not depend on \a frames.
+   */
+  void
+  render (float * const *output, size_t frames);
+
+  /**
+   * Position the next output at global frame \a frame of the periodic
+   * stream. Cost is independent of the absolute position (the position is
+   * reduced modulo the period with integer arithmetic).
+   */
+  void
+  seek (uint64_t frame);
+
+  /** Return to the solved start-of-period state (global frame 0). */
+  void
+  reset();
 };
 
 } /* namespace PandaResampler */

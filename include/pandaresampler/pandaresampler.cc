@@ -1,5 +1,6 @@
 // This Source Code Form is licensed MPL-2.0: http://mozilla.org/MPL/2.0
 #include "pandaresampler.hh"
+#include "pandaresampler/iir_coeffs.hh"
 #include "pandaresampler/hiir/Downsampler2xFpu.h"
 #include "pandaresampler/hiir/Upsampler2xFpu.h"
 #ifdef __SSE__
@@ -1228,140 +1229,43 @@ public:
 template<bool USE_SSE> Resampler2::Impl*
 Resampler2::create_impl_iir (uint stage_ratio)
 {
+  // Coefficients and group delays live in iir_coeffs.hh so the periodic
+  // boundary code (PeriodicPlan) uses exactly the same production data.
   // START generated code
-  constexpr std::array<double,3> coeffs2_8 = {
-    0.13533476491166646,
-    0.44459059808236606,
-    0.80006724816152464,
-  };
   if (stage_ratio == 2 && precision_ == PREC_48DB)
-    return create_impl_iir_with_coeffs (coeffs2_8, 1.749694);
-
-  constexpr std::array<double,2> coeffs4_8 = {
-    0.12564829488677751,
-    0.56413565549879052,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs2_8,  iir_stage_group_delay (2, PREC_48DB));
   if (stage_ratio == 4 && precision_ == PREC_48DB)
-    return create_impl_iir_with_coeffs (coeffs4_8, 1.554290);
-
-  constexpr std::array<double,1> coeffs8_8 = {
-    0.34210403268814876,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs4_8,  iir_stage_group_delay (4, PREC_48DB));
   if (stage_ratio == 8 && precision_ == PREC_48DB)
-    return create_impl_iir_with_coeffs (coeffs8_8, 0.980631);
+    return create_impl_iir_with_coeffs (iir_coeffs8_8,  iir_stage_group_delay (8, PREC_48DB));
 
-  constexpr std::array<double,5> coeffs2_12 = {
-    0.057369561854075074,
-    0.2095436081316879,
-    0.41352768544651608,
-    0.6351349011042412,
-    0.86943780167618079,
-  };
   if (stage_ratio == 2 && precision_ == PREC_72DB)
-    return create_impl_iir_with_coeffs (coeffs2_12, 2.758511);
-
-  constexpr std::array<double,3> coeffs4_12 = {
-    0.063242386110162196,
-    0.26520245698601469,
-    0.66713594063634607,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs2_12, iir_stage_group_delay (2, PREC_72DB));
   if (stage_ratio == 4 && precision_ == PREC_72DB)
-    return create_impl_iir_with_coeffs (coeffs4_12, 2.162389);
-
-  constexpr std::array<double,2> coeffs8_12 = {
-    0.11010398332301433,
-    0.53640535169046299,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs4_12, iir_stage_group_delay (4, PREC_72DB));
   if (stage_ratio == 8 && precision_ == PREC_72DB)
-    return create_impl_iir_with_coeffs (coeffs8_12, 1.603448);
+    return create_impl_iir_with_coeffs (iir_coeffs8_12, iir_stage_group_delay (8, PREC_72DB));
 
-  constexpr std::array<double,6> coeffs2_16 = {
-    0.041451595119442179,
-    0.15510356876083609,
-    0.31565680487417447,
-    0.49770230748789734,
-    0.68754139898746236,
-    0.88864894857989574,
-  };
   if (stage_ratio == 2 && precision_ == PREC_96DB)
-    return create_impl_iir_with_coeffs (coeffs2_16, 3.258518);
-
-  constexpr std::array<double,3> coeffs4_16 = {
-    0.063242386110162196,
-    0.26520245698601469,
-    0.66713594063634607,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs2_16, iir_stage_group_delay (2, PREC_96DB));
   if (stage_ratio == 4 && precision_ == PREC_96DB)
-    return create_impl_iir_with_coeffs (coeffs4_16, 2.162389);
-
-  constexpr std::array<double,2> coeffs8_16 = {
-    0.11010398332301433,
-    0.53640535169046299,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs4_16, iir_stage_group_delay (4, PREC_96DB));
   if (stage_ratio == 8 && precision_ == PREC_96DB)
-    return create_impl_iir_with_coeffs (coeffs8_16, 1.603448);
+    return create_impl_iir_with_coeffs (iir_coeffs8_16, iir_stage_group_delay (8, PREC_96DB));
 
-  constexpr std::array<double,8> coeffs2_20 = {
-    0.024474822059978408,
-    0.094054346501929856,
-    0.19872162695194262,
-    0.32597599445882591,
-    0.46482603848881743,
-    0.60862663328164524,
-    0.75647898374965283,
-    0.91392075106875681,
-  };
   if (stage_ratio == 2 && precision_ == PREC_120DB)
-    return create_impl_iir_with_coeffs (coeffs2_20, 4.258575);
-
-  constexpr std::array<double,4> coeffs4_20 = {
-    0.03806054747623356,
-    0.15621232623983866,
-    0.37118048037198415,
-    0.73087698794653666,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs2_20, iir_stage_group_delay (2, PREC_120DB));
   if (stage_ratio == 4 && precision_ == PREC_120DB)
-    return create_impl_iir_with_coeffs (coeffs4_20, 2.771786);
-
-  constexpr std::array<double,3> coeffs8_20 = {
-    0.054591151801747943,
-    0.23954799102035762,
-    0.64335720472138391,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs4_20, iir_stage_group_delay (4, PREC_120DB));
   if (stage_ratio == 8 && precision_ == PREC_120DB)
-    return create_impl_iir_with_coeffs (coeffs8_20, 2.227224);
+    return create_impl_iir_with_coeffs (iir_coeffs8_20, iir_stage_group_delay (8, PREC_120DB));
 
-  constexpr std::array<double,9> coeffs2_24 = {
-    0.01964694276744065,
-    0.076088803821783499,
-    0.16263241326637887,
-    0.2704225137521028,
-    0.39083229614395837,
-    0.51740920918216626,
-    0.6470358330763375,
-    0.7804624622392915,
-    0.92268241849452293,
-  };
   if (stage_ratio == 2 && precision_ == PREC_144DB)
-    return create_impl_iir_with_coeffs (coeffs2_24, 4.758752);
-
-  constexpr std::array<double,5> coeffs4_24 = {
-    0.025414320818611134,
-    0.10332655701804375,
-    0.24011358015046655,
-    0.45161232259950512,
-    0.77416388521132473,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs2_24, iir_stage_group_delay (2, PREC_144DB));
   if (stage_ratio == 4 && precision_ == PREC_144DB)
-    return create_impl_iir_with_coeffs (coeffs4_24, 3.382479);
-
-  constexpr std::array<double,3> coeffs8_24 = {
-    0.054591151801747943,
-    0.23954799102035762,
-    0.64335720472138391,
-  };
+    return create_impl_iir_with_coeffs (iir_coeffs4_24, iir_stage_group_delay (4, PREC_144DB));
   if (stage_ratio == 8 && precision_ == PREC_144DB)
-    return create_impl_iir_with_coeffs (coeffs8_24, 2.227224);
+    return create_impl_iir_with_coeffs (iir_coeffs8_24, iir_stage_group_delay (8, PREC_144DB));
   // END generated code
   return 0;
 }

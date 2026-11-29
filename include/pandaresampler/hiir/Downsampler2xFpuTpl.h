@@ -73,6 +73,15 @@ public:
 
 	void           clear_buffers ();
 
+	// Direct access to the production allpass stage array (coefs + memory).
+	// Used by the periodic boundary solver; layout matches StageProcFpu.
+	StageDataFpu <DataType> *
+	               filter_state ()       { return _filter.data (); }
+	const StageDataFpu <DataType> *
+	               filter_state () const { return _filter.data (); }
+	static constexpr int
+	               filter_size ()        { return NBR_COEFS + 2; }
+
 
 
 /*\\\ PROTECTED \\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\*/
