@@ -95,16 +95,20 @@ func GetCommentHeader(in io.Reader) (vorbis.CommentHeader, error) {
 	return dec.CommentHeader, nil
 }
 
-// GetLength returns the length of the file in samples and the audio format.
+// GetLength returns the length of the file in frames and the audio format.
+// For a chained file the length is the sum of the trimmed lengths of all
+// segments and the format is taken from the first segment.
 func GetLength(in io.ReadSeeker) (int64, *Format, error) {
-	r := oggReader{source: in, seeker: in}
-	var dec vorbis.Decoder
-	p, err := r.NextPacket()
+	idx, err := buildIndex(in)
 	if err != nil {
 		return 0, nil, err
 	}
-	err = dec.ReadHeader(p)
-	if err != nil {
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return 0, nil, err
+	}
+	var dec vorbis.Decoder
+	seg := &idx.segments[0]
+	if err := dec.ReadHeader(seg.idHeader); err != nil {
 		return 0, nil, err
 	}
 	format := &Format{
@@ -112,6 +116,5 @@ func GetLength(in io.ReadSeeker) (int64, *Format, error) {
 		Channels:   dec.Channels(),
 		Bitrate:    dec.Bitrate,
 	}
-	length, err := r.LastPosition()
-	return length, format, err
+	return idx.length, format, nil
 }
