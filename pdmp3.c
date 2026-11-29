@@ -143,7 +143,22 @@ typedef struct
   unsigned *side_info_ptr;  /* Pointer into the reservoir */
   unsigned side_info_idx;  /* Index into the current byte(0-7) */
 
-  char new_header;
+  /* History used by the synthesis stages. These must live in the handle so
+   * that two interleaved streams cannot disturb each other. */
+  float hsynth_store[2][32][18];   /* IMDCT overlap-add history */
+  float synth_v[2][1024];          /* Polyphase synthesis history */
+
+  /* Output format state. active_* is the format the caller has confirmed;
+   * pending_* is a format change discovered at a completed frame boundary
+   * that still needs to be confirmed with pdmp3_getformat(). */
+  int  have_active;
+  long active_rate;
+  int  active_channels;
+  int  active_encoding;
+  int  pending_format;
+  long pending_rate;
+  int  pending_channels;
+  unsigned out_channels;   /* channels of the PCM currently in out/ostart */
 }
 pdmp3_handle;
 
@@ -1063,8 +1078,10 @@ static unsigned Get_Inbuf_Filled(pdmp3_handle *id) {
   return (id->istart<=id->iend)?(id->iend-id->istart):(INBUF_SIZE-id->istart+id->iend);
 }
 
+/* One slot is kept free so that istart==iend always means "empty", even after
+ * the write pointer has wrapped past the end of the buffer. */
 static unsigned Get_Inbuf_Free(pdmp3_handle *id) {
-  return  (id->iend<id->istart)?(id->istart-id->iend):(INBUF_SIZE-id->iend+id->istart);
+  return INBUF_SIZE - 1 - Get_Inbuf_Filled(id);
 }
 
 
@@ -1315,7 +1332,6 @@ static int Read_Header(pdmp3_handle *id) {
   }
   id->g_frame_header.layer = 4 - id->g_frame_header.layer;
   /* DBG("Header         =   0x%08x\n",header); */
-  if(!id->new_header) id->new_header = 1;
   return(PDMP3_OK);  /* Done */
 }
 
@@ -1752,13 +1768,13 @@ static void L3_Frequency_Inversion(pdmp3_handle *id,unsigned gr,unsigned ch){
 static void L3_Hybrid_Synthesis(pdmp3_handle *id,unsigned gr,unsigned ch){
   unsigned sb,i,j,bt;
   float rawout[36];
-  static float store[2][32][18];
+  float (*store)[18] = id->hsynth_store[ch];
 
   if(id->hsynth_init) { /* Clear stored samples vector. OPT? use memset */
     for(j = 0; j < 2; j++) {
       for(sb = 0; sb < 32; sb++) {
         for(i = 0; i < 18; i++) {
-          store[j][sb][i] = 0.0;
+          id->hsynth_store[j][sb][i] = 0.0;
         }
       }
     }
@@ -1772,8 +1788,8 @@ static void L3_Hybrid_Synthesis(pdmp3_handle *id,unsigned gr,unsigned ch){
     /* Do the inverse modified DCT and windowing */
     IMDCT_Win(&(id->g_main_data.is[gr][ch][sb*18]),rawout,bt);
     for(i = 0; i < 18; i++) { /* Overlapp add with stored vector into main_data vector */
-      id->g_main_data.is[gr][ch][sb*18 + i] = rawout[i] + store[ch][sb][i];
-      store[ch][sb][i] = rawout[i + 18];
+      id->g_main_data.is[gr][ch][sb*18 + i] = rawout[i] + store[sb][i];
+      store[sb][i] = rawout[i + 18];
     } /* end for(i... */
   } /* end for(sb... */
   return; /* Done */
@@ -1980,7 +1996,8 @@ static void L3_Subband_Synthesis(pdmp3_handle *id,unsigned gr,unsigned ch,unsign
   int32_t samp;
   static unsigned init = 1;
   unsigned i,j,ss,nch;
-  static float g_synth_n_win[64][32],v_vec[2 /* ch */][1024];
+  static float g_synth_n_win[64][32];
+  float *v_vec = id->synth_v[ch];
 
   /* Number of channels(1 for mono and 2 for stereo) */
   nch =(id->g_frame_header.mode == mpeg1_mode_single_channel) ? 1 : 2 ;
@@ -1991,31 +2008,29 @@ static void L3_Subband_Synthesis(pdmp3_handle *id,unsigned gr,unsigned ch,unsign
       for(j = 0; j < 32; j++) /*TODO: put in lookup table*/
         g_synth_n_win[i][j] = cos(((float)(16+i)*(2*j+1)) *(C_PI/64.0));
     }
-    for(i = 0; i < 2; i++) /* Setup the v_vec intermediate vector */
-      for(j = 0; j < 1024; j++) v_vec[i][j] = 0.0; /*TODO: memset */
     init = 0;
   } /* end if(init) */
 
   if(id->synth_init) {
     for(i = 0; i < 2; i++) /* Setup the v_vec intermediate vector */
-      for(j = 0; j < 1024; j++) v_vec[i][j] = 0.0; /*TODO: memset*/
+      for(j = 0; j < 1024; j++) id->synth_v[i][j] = 0.0; /*TODO: memset*/
     id->synth_init = 0;
   } /* end if(synth_init) */
 
   for(ss = 0; ss < 18; ss++){ /* Loop through 18 samples in 32 subbands */
     for(i = 1023; i > 63; i--)  /* Shift up the V vector */
-      v_vec[ch][i] = v_vec[ch][i-64];
+      v_vec[i] = v_vec[i-64];
     for(i = 0; i < 32; i++) /* Copy next 32 time samples to a temp vector */
       s_vec[i] =((float) id->g_main_data.is[gr][ch][i*18 + ss]);
     for(i = 0; i < 64; i++){ /* Matrix multiply input with n_win[][] matrix */
       sum = 0.0;
       for(j = 0; j < 32; j++) sum += g_synth_n_win[i][j] * s_vec[j];
-      v_vec[ch][i] = sum;
+      v_vec[i] = sum;
     } /* end for(i... */
     for(i = 0; i < 8; i++) { /* Build the U vector */
       for(j = 0; j < 32; j++) { /* <<7 == *128 */
-        u_vec[(i << 6) + j]      = v_vec[ch][(i << 7) + j];
-        u_vec[(i << 6) + j + 32] = v_vec[ch][(i << 7) + j + 96];
+        u_vec[(i << 6) + j]      = v_vec[(i << 7) + j];
+        u_vec[(i << 6) + j + 32] = v_vec[(i << 7) + j + 96];
       }
     } /* end for(i... */
     for(i = 0; i < 512; i++) /* Window by u_vec[i] with g_synth_dtbl[i] */
@@ -2032,9 +2047,9 @@ static void L3_Subband_Synthesis(pdmp3_handle *id,unsigned gr,unsigned ch,unsign
       if(ch == 0) {  /* This function must be called for channel 0 first */
         /* We always run in stereo mode,& duplicate channels here for mono */
         if(nch == 1) {
-          outdata[32*ss + i] =(samp << 16) |(samp);
+          outdata[32*ss + i] =((unsigned)samp << 16) | samp;
         }else{
-          outdata[32*ss + i] = samp << 16;
+          outdata[32*ss + i] =(unsigned)samp << 16;
         }
       }else{
         outdata[32*ss + i] |= samp;
@@ -2310,7 +2325,7 @@ static void Convert_Frame_S16(pdmp3_handle *id,unsigned char *outbuf,size_t bufl
   unsigned lo,hi,nsamps,framesz;
   int q,i,nch,gr;
 
-  nch = (id->g_frame_header.mode == mpeg1_mode_single_channel ? 1 : 2);
+  nch = (int)id->out_channels;
   framesz = sizeof(short)*nch;
 
   nsamps = buflen / framesz;
@@ -2344,12 +2359,126 @@ static void Convert_Frame_S16(pdmp3_handle *id,unsigned char *outbuf,size_t bufl
   }
 }
 
+/* --------------------------------------------------------------------------
+ * Format barrier helpers
+ *
+ * A physical frame is only accepted once its header, side info and main data
+ * are all present in the ring buffer. A rate or channel-count change (AS
+ * opposed to a bitrate/padding/CRC/joint-stereo change) is published as a
+ * PDMP3_NEW_FORMAT event; PCM from the previous format is always drained
+ * before the event is returned. Confirming the event with pdmp3_getformat()
+ * resets only this handle's reservoir/synthesis history.
+ * ------------------------------------------------------------------------ */
+static unsigned Frame_Channels(pdmp3_handle *id){
+  return (id->g_frame_header.mode == mpeg1_mode_single_channel) ? 1u : 2u;
+}
+
+/* Find the next complete physical frame without touching decoder state.
+ * id->istart is left at the frame header so the caller can consume it.
+ * Returns PDMP3_OK with *span set to the full frame size, PDMP3_NEED_MORE if a
+ * truncated frame remains in the buffer, or PDMP3_ERR if no header was found. */
+static int Peek_Frame(pdmp3_handle *id,unsigned *span){
+  unsigned hdr[4],i,header;
+  unsigned start = id->istart, avail = Get_Inbuf_Filled(id);
+  int scanned = 0;
+
+  while(avail > 4) {
+    for(i = 0; i < 4; i++) hdr[i] = id->in[(start + i) % INBUF_SIZE];
+    header = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+    while((header & 0xfff00000u) != C_SYNC) {
+      start = (start + 1) % INBUF_SIZE;
+      avail--;
+      if(avail <= 4) return PDMP3_NEED_MORE;
+      hdr[0] = hdr[1]; hdr[1] = hdr[2]; hdr[2] = hdr[3];
+      hdr[3] = id->in[(start + 3) % INBUF_SIZE];
+      header = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+      if(++scanned > (2*576)) return PDMP3_ERR;
+    }
+    {
+      unsigned layer   = (header & 0x00060000) >> 17;
+      unsigned bitrate = (header & 0x0000f000) >> 12;
+      unsigned sfreq   = (header & 0x00000c00) >> 10;
+      unsigned id_bit  = (header & 0x00080000) >> 19;
+      unsigned padding = (header & 0x00000200) >> 9;
+      if(id_bit == 1 && bitrate >= 1 && bitrate <= 14 && sfreq != 3 && layer != 0) {
+        unsigned size = (144 * g_mpeg1_bitrates[4 - layer - 1][bitrate]) /
+          g_sampling_frequency[sfreq] + padding;
+        if(size < 4) return PDMP3_ERR;
+        if(Get_Inbuf_Filled(id) < size) return PDMP3_NEED_MORE;
+        id->istart = start;
+        *span = size;
+        return PDMP3_OK;
+      }
+    }
+    start = (start + 1) % INBUF_SIZE;
+    avail--;
+    if(++scanned > (2*576)) return PDMP3_ERR;
+  }
+  return PDMP3_NEED_MORE;
+}
+
+/* Parse the header matching the peeked frame and recover its side info so the
+ * caller can classify the frame before committing any decoder state. */
+static int Peek_Header(pdmp3_handle *id,int *lnch){
+  unsigned size;
+  unsigned istart, iend;
+  size_t processed;
+  int status;
+  if(Peek_Frame(id,&size) != PDMP3_OK) return PDMP3_NEED_MORE;
+  /* Parse header and side info from the ring buffer without consuming it.
+   * Read_Audio_L3 only reads bits through Get_Side_Bits after Get_Sideinfo
+   * has loaded side_info_vec, so the cursor is simply saved and restored. */
+  istart = id->istart;
+  iend = id->iend;
+  processed = id->processed;
+  status = Read_Header(id);
+  if(status != PDMP3_OK) goto restore;
+  /* Read_Header stores 4-raw_layer_bits; value 3 means MPEG-1 Layer III. */
+  if(id->g_frame_header.layer != 3) { status = PDMP3_ERR; goto restore; }
+  if((id->g_frame_header.protection_bit == 0) && (Read_CRC(id) != PDMP3_OK)) {
+    status = PDMP3_ERR;
+    goto restore;
+  }
+  Read_Audio_L3(id);
+restore:
+  id->istart = istart;
+  id->iend = iend;
+  id->processed = processed;
+  if(status == PDMP3_OK && lnch)
+    *lnch = (id->g_frame_header.mode == mpeg1_mode_single_channel ? 1 : 2);
+  return status;
+}
+
+/* Reset only this handle's format-dependent history. */
+static void Reset_Format_History(pdmp3_handle *id){
+  id->g_main_data_top = 0;
+  id->g_main_data_ptr = &id->g_main_data_vec[0];
+  id->g_main_data_idx = 0;
+  id->hsynth_init = 1;
+  id->synth_init = 1;
+}
+
 /**Description: Create a new streaming handle
 * Parameters: None
 * Return value: Stream handle
 * Author: Erik Hofman(erik@ehofman.com) **/
+static void Reset_Handle(pdmp3_handle *id){
+  memset(id,0,sizeof(*id));
+  id->g_main_data_ptr = &id->g_main_data_vec[0];
+  id->side_info_ptr = &id->side_info_vec[0];
+  id->hsynth_init = 1;
+  id->synth_init = 1;
+  id->have_active = 0;
+  id->pending_format = 0;
+  id->out_channels = 2;
+}
+
 pdmp3_handle* pdmp3_new(const char *decoder,int *error){
-  return malloc(sizeof(pdmp3_handle));
+  pdmp3_handle *id = malloc(sizeof(pdmp3_handle));
+  (void)decoder;
+  if(error) *error = id ? PDMP3_OK : PDMP3_ERR;
+  if(id) Reset_Handle(id);
+  return id;
 }
 
 
@@ -2362,22 +2491,13 @@ void pdmp3_delete(pdmp3_handle *id){
 }
 
 
-/**Description: Resets the stream handle.
+/**Description: Resets the stream handle, starting a fresh stream.
 * Parameters: Stream handle
 * Return value: PDMP3_OK or PDMP3_ERR
 * Author: Erik Hofman(erik@ehofman.com) **/
 int pdmp3_open_feed(pdmp3_handle *id){
   if(id) {
-    id->ostart = 0;
-    id->istart = 0;
-    id->iend = 0;
-    id->processed = 0;
-    id->new_header = 0;
-
-    id->hsynth_init = 1;
-    id->synth_init = 1;
-    id->g_main_data_top = 0;
-
+    Reset_Handle(id);
     return(PDMP3_OK);
   }
   return(PDMP3_ERR);
@@ -2389,35 +2509,34 @@ int pdmp3_open_feed(pdmp3_handle *id){
 * Return value: PDMP3_OK or an error
 * Author: Erik Hofman(erik@ehofman.com) **/
 int pdmp3_feed(pdmp3_handle *id,const unsigned char *in,size_t size){
-  if(id && in && size) {
-    int free = Get_Inbuf_Free(id);
-    if(size<=free)
+  if(id) {
+    int free;
+    if(size == 0) return(PDMP3_OK);
+    if(in == NULL) return(PDMP3_ERR);
+    free = Get_Inbuf_Free(id);
+    if(size > (size_t)free) return(PDMP3_NO_SPACE);
     {
       int res;
-      if(id->iend<id->istart)
-      {
+      if(id->iend<id->istart) {
          res = id->istart-id->iend;
-         if(size<res) res=size;
+         if(size<(size_t)res) res=size;
          memcpy(id->in+id->iend,in,res);
          id->iend += res;
-      }
-      else
-      {
+      } else {
          res = INBUF_SIZE-id->iend;
-         if(size<res) res=size;
+         if(size<(size_t)res) res=size;
          if(res) {
             memcpy(id->in+id->iend,in,res);
             id->iend += res;
-            size-= res;
+            size -= res;
          }
          if(size) {
             memcpy(id->in,in+res,size);
             id->iend = size;
          }
       }
-      return(PDMP3_OK);
     }
-    return(PDMP3_NO_SPACE);
+    return(PDMP3_OK);
   }
   return(PDMP3_ERR);
 }
@@ -2429,55 +2548,98 @@ int pdmp3_feed(pdmp3_handle *id,const unsigned char *in,size_t size){
 * Return value: PDMP3_OK or an error.
 * Author: Erik Hofman(erik@ehofman.com) **/
 int pdmp3_read(pdmp3_handle *id,unsigned char *outmemory,size_t outsize,size_t *done){
-  if(id && outmemory && outsize && done) {
-    *done = 0;
-    if(outsize) {
-      int res = PDMP3_ERR;
+  size_t produced = 0;
+  unsigned char *outp = outmemory;
 
-      if (id->ostart) {
-        Convert_Frame_S16(id,outmemory,outsize,done);
-        outmemory += *done;
-        outsize -= *done;
-        res = PDMP3_OK;
-      }
+  if(id == NULL || done == NULL || (outmemory == NULL && outsize != 0))
+    return(PDMP3_ERR);
+  *done = 0;
 
-      while(outsize) {
-        if (Get_Inbuf_Filled(id) >= (2*576)) {
-          size_t pos = id->processed;
-          unsigned mark = id->istart;
-
-          res = Read_Frame(id);
-          if(res == PDMP3_OK || res == PDMP3_NEW_FORMAT) {
-            size_t batch;
-
-            Decode_L3(id);
-            Convert_Frame_S16(id,outmemory,outsize,&batch);
-            outmemory += batch;
-            outsize -= batch;
-            *done += batch;
-          }
-          else {
-            id->processed = pos;
-            id->istart = mark;
-            break;
-          }
-        }
-        else {
-          res = PDMP3_NEED_MORE;
-          break;
-        }
-      } /* outsize */
-      if(id->new_header == 1 && res == PDMP3_OK) {
-        res = PDMP3_NEW_FORMAT;
-      }
-      return(res);
+  /* A pending format change is a barrier: drain any PCM from the old format
+   * first, then report the event without decoding the new segment. */
+  if(id->pending_format) {
+    if(id->ostart) {
+      size_t framesz = (size_t)id->out_channels * sizeof(short);
+      if(outsize < framesz) return(PDMP3_NO_SPACE);
+      Convert_Frame_S16(id,outp,outsize,done);
+      if(*done) return(PDMP3_OK);
     }
-    else if(outsize < (2*576)) {
-      return(PDMP3_NO_SPACE);
-    }
-    return(PDMP3_NEED_MORE);
+    return(PDMP3_NEW_FORMAT);
   }
-  return(PDMP3_ERR);
+
+  /* Deliver PCM buffered from the previously decoded physical frame. */
+  if(id->ostart) {
+    size_t framesz = (size_t)id->out_channels * sizeof(short);
+    if(outsize < framesz) return(PDMP3_NO_SPACE);
+    Convert_Frame_S16(id,outp,outsize,done);
+    produced += *done;
+    outp += *done;
+    outsize -= *done;
+    if(*done) return(PDMP3_OK);
+  }
+
+  for(;;) {
+    unsigned span;
+    size_t pos;
+    unsigned mark;
+    int pr;
+    int lnch;
+    long rate;
+    int channels;
+
+    pr = Peek_Frame(id,&span);
+    if(pr == PDMP3_NEED_MORE)
+      return(produced ? PDMP3_OK : PDMP3_NEED_MORE);
+    if(pr != PDMP3_OK)
+      return(produced ? PDMP3_OK : PDMP3_ERR);
+
+    /* Classify the completed physical frame. Header/side-info fragments were
+     * already rejected by Peek_Frame, so no partial frame can publish a
+     * format change. */
+    if(Peek_Header(id,&lnch) != PDMP3_OK)
+      return(produced ? PDMP3_OK : PDMP3_ERR);
+    rate = g_sampling_frequency[id->g_frame_header.sampling_frequency];
+    channels = (int)Frame_Channels(id);
+
+    if(!id->have_active ||
+       rate != id->active_rate || channels != id->active_channels) {
+      id->pending_format = 1;
+      id->pending_rate = rate;
+      id->pending_channels = channels;
+      return(produced ? PDMP3_OK : PDMP3_NEW_FORMAT);
+    }
+
+    /* Without a pending event and no old PCM left, a buffer that cannot hold
+     * one whole output sample frame cannot make progress. Report it without
+     * touching decoder state. */
+    if(outsize < (size_t)channels * sizeof(short))
+      return(produced ? PDMP3_OK : PDMP3_NO_SPACE);
+
+    pos = id->processed;
+    mark = id->istart;
+    pr = Read_Frame(id);
+    if(pr != PDMP3_OK) {
+      id->processed = pos;
+      id->istart = mark;
+      return(produced ? PDMP3_OK : pr);
+    }
+    Decode_L3(id);
+    id->out_channels = Frame_Channels(id);
+
+    {
+      size_t batch;
+      Convert_Frame_S16(id,outp,outsize,&batch);
+      *done += batch;
+      produced += batch;
+      outp += batch;
+      outsize -= batch;
+    }
+    /* If the whole frame did not fit, finish draining it on the next call.
+     * Do not decode another frame into a buffer that cannot hold one sample. */
+    if(id->ostart || outsize < (size_t)id->out_channels * sizeof(short))
+      break;
+  }
+  return(produced ? PDMP3_OK : PDMP3_NEED_MORE);
 }
 
 /**Description: Feed new data to the MP3 decoder and optionally convert it
@@ -2490,33 +2652,41 @@ int pdmp3_read(pdmp3_handle *id,unsigned char *outmemory,size_t outsize,size_t *
 * Author: Erik Hofman(erik@ehofman.com) **/
 int pdmp3_decode(pdmp3_handle *id,const unsigned char *in,size_t insize,unsigned char *out,size_t outsize,size_t *done)
 {
-  int free = Get_Inbuf_Free(id);
+  int free;
   int res;
 
+  if(id == NULL || done == NULL) return(PDMP3_ERR);
   *done = 0;
-  if(free > insize) free = insize;
-  res = pdmp3_feed(id,in,free);
-
-  if(res == PDMP3_OK)
-  {
-    size_t avail;
-    if(out && outsize) {
-      res = pdmp3_read(id,out,outsize,&avail);
-      *done = avail;
-    }
-    else if(Get_Filepos(id) == 0) {
-      unsigned pos = id->processed;
-      unsigned mark = id->istart;
-      res = Search_Header(id);
-      id->processed = pos;
-      id->istart = mark;
-
-      if(id->new_header == 1) {
-          res = PDMP3_NEW_FORMAT;
-      }
-    }
+  free = Get_Inbuf_Free(id);
+  if(insize > (size_t)free) insize = free;
+  if(insize) {
+    res = pdmp3_feed(id,in,insize);
+    if(res != PDMP3_OK) return res;
   }
-  return res;
+
+  if(out && outsize) {
+    size_t avail = 0;
+    res = pdmp3_read(id,out,outsize,&avail);
+    *done = avail;
+    return res;
+  }
+
+  /* No output buffer: still surface a pending event, otherwise report state. */
+  if(id->pending_format) return(PDMP3_NEW_FORMAT);
+  *done = 0;
+  if(!id->have_active) {
+    unsigned span;
+    int pr = Peek_Frame(id,&span);
+    if(pr == PDMP3_OK && Peek_Header(id,NULL) == PDMP3_OK) {
+      id->pending_format = 1;
+      id->pending_rate = g_sampling_frequency[id->g_frame_header.sampling_frequency];
+      id->pending_channels = (int)Frame_Channels(id);
+      return(PDMP3_NEW_FORMAT);
+    }
+    if(pr == PDMP3_NEED_MORE) return(PDMP3_NEED_MORE);
+    if(pr == PDMP3_ERR) return(PDMP3_ERR);
+  }
+  return(PDMP3_NEED_MORE);
 }
 
 /**Description: Get the current output format written to the addresses given.
@@ -2525,10 +2695,24 @@ int pdmp3_decode(pdmp3_handle *id,const unsigned char *in,size_t insize,unsigned
 * Author: Erik Hofman(erik@ehofman.com) **/
 int pdmp3_getformat(pdmp3_handle *id,long *rate,int *channels,int *encoding){
   if(id && rate && channels && encoding) {
-    *encoding = PDMP3_ENC_SIGNED_16;
-    *rate = g_sampling_frequency[id->g_frame_header.sampling_frequency];
-    *channels = (id->g_frame_header.mode == mpeg1_mode_single_channel ? 1 : 2);
-    id->new_header = -1;
+    if(id->pending_format) {
+      /* Confirm the announced format change and drop format-dependent
+       * decoder history for this handle only. */
+      id->active_rate = id->pending_rate;
+      id->active_channels = id->pending_channels;
+      id->active_encoding = PDMP3_ENC_SIGNED_16;
+      id->have_active = 1;
+      id->pending_format = 0;
+      Reset_Format_History(id);
+      *rate = id->active_rate;
+      *channels = id->active_channels;
+      *encoding = id->active_encoding;
+      return(PDMP3_OK);
+    }
+    if(!id->have_active) return(PDMP3_NEED_MORE);
+    *rate = id->active_rate;
+    *channels = id->active_channels;
+    *encoding = id->active_encoding;
     return(PDMP3_OK);
   }
   return(PDMP3_ERR);
