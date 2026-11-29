@@ -234,12 +234,16 @@ int rtmp_meta(struct rtmp_stream *strm)
 /**
  * Send audio packet on the RTMP Stream
  *
+ * The payload is copied into the sender queue, so the caller may release it
+ * on return. A zero return means acceptance; under a peer bandwidth limit
+ * the message can remain queued until an acknowledgement provides credit.
+ *
  * @param strm      RTMP Stream
  * @param timestamp Timestamp in [milliseconds]
  * @param pld       Audio payload
  * @param len       Payload length
  *
- * @return 0 if success, otherwise errorcode
+ * @return 0 if accepted, otherwise errorcode
  */
 int rtmp_send_audio(struct rtmp_stream *strm, uint32_t timestamp,
 		    const uint8_t *pld, size_t len)
@@ -259,12 +263,17 @@ int rtmp_send_audio(struct rtmp_stream *strm, uint32_t timestamp,
 /**
  * Send video packet on the RTMP Stream
  *
+ * The payload is copied into the sender queue, so the caller may release it
+ * on return. A large message is emitted one chunk at a time and pauses at a
+ * chunk boundary when the peer window is exhausted, resuming after an
+ * acknowledgement without retransmission.
+ *
  * @param strm      RTMP Stream
  * @param timestamp Timestamp in [milliseconds]
  * @param pld       Video payload
  * @param len       Payload length
  *
- * @return 0 if success, otherwise errorcode
+ * @return 0 if accepted, otherwise errorcode
  */
 int rtmp_send_video(struct rtmp_stream *strm, uint32_t timestamp,
 		    const uint8_t *pld, size_t len)

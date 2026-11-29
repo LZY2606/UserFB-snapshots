@@ -9,7 +9,7 @@ if [[ $mode == target ]]; then
   rm -f .task-build/cmake/CMakeFiles/task_target.dir/test/peer_bandwidth.c.o .task-build/cmake/CMakeFiles/task_target.dir/task_support/driver.c.o .task-build/cmake/task_target
 if ! cmake --build .task-build/cmake --target task_target -j 4 >>.task-build/build.log 2>&1; then tail -30 .task-build/build.log; exit 1; fi
 cp .task-build/cmake/task_target .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/rtmp-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

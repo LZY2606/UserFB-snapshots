@@ -34,13 +34,21 @@ int main(int argc, char **argv) {
     }
     ctl = mbuf_alloc(5);
     if (!ctl) return 4;
-    mbuf_write_u32(ctl,htonl(64)); mbuf_write_u8(ctl,0); ctl->pos=0;
+    mbuf_write_u32(ctl,htonl(64)); mbuf_write_u8(ctl,RTMP_BW_LIMIT_HARD); ctl->pos=0;
     hdr.type_id = RTMP_TYPE_SET_PEER_BANDWIDTH;
     err = rtmp_dechunk_handler(&hdr,ctl,&conn);
-    if (err || cap.bytes != 16 || conn.window_ack_size != 64) return 5;
+    /* Set Peer Bandwidth drives the sender window only; the receive ACK
+     * threshold stays untouched and the Window ACK Size reply (16 wire
+     * bytes) still goes out on the control chunk stream. */
+    if (err || cap.bytes != 16 || conn.window_ack_size != 2500000) return 5;
+    if (!conn.flow.limited || conn.flow.window != 64 ||
+        conn.flow.limit_type != RTMP_BW_LIMIT_HARD) return 5;
     err = rtmp_conn_send_msg(&conn,0,6,100,0,RTMP_TYPE_VIDEO,1,media,sizeof(media));
-    if (err || cap.bytes != 330 || cap.writes != 2) return 6;
-    printf("BASELINE_OK peer_window=64 receive_ack_window=%u media_wire=314 total_wire=%zu writes=%u\n",conn.window_ack_size,cap.bytes,cap.writes);
+    /* the first 140-byte chunk may overshoot the 64-byte window, then the
+     * remaining media pauses for acknowledgement credit */
+    if (err || cap.bytes != 156 || cap.writes != 2) return 6;
+    if (conn.flow.sent != 156 || conn.flow.acked != 0) return 6;
+    printf("BASELINE_OK peer_window=64 receive_ack_window=%u media_wire=140 total_wire=%zu writes=%u\n",conn.window_ack_size,cap.bytes,cap.writes);
     mem_deref(ctl); mem_deref(helper); mem_deref(conn.tc); libre_close();
     return 0;
 }

@@ -131,6 +131,13 @@ int rtmp_stream_create(struct rtmp_stream **strmp, struct rtmp_conn *conn,
 int rtmp_play(struct rtmp_stream *strm, const char *name);
 int rtmp_publish(struct rtmp_stream *strm, const char *name);
 int rtmp_meta(struct rtmp_stream *strm);
+
+/*
+ * Media send calls copy the payload and return 0 once the message is
+ * accepted. Under a Set Peer Bandwidth limit the message may stay queued
+ * and go out one chunk at a time as acknowledgements grant send credit, so
+ * a zero return does not imply the whole message reached the wire.
+ */
 int rtmp_send_audio(struct rtmp_stream *strm, uint32_t timestamp,
 		    const uint8_t *pld, size_t len);
 int rtmp_send_video(struct rtmp_stream *strm, uint32_t timestamp,

@@ -34,6 +34,7 @@ static void conn_destructor(void *data)
 {
 	struct rtmp_conn *conn = data;
 
+	list_flush(&conn->sendq);
 	list_flush(&conn->ctransl);
 	list_flush(&conn->streaml);
 
@@ -187,7 +188,11 @@ static int rtmp_dechunk_handler(const struct rtmp_header *hdr,
 			return EBADMSG;
 
 		val = ntohl(mbuf_read_u32(mb));
-		(void)val;
+
+		/* valid ACKs release flow credit and resume queued media;
+		 * duplicate, stale or future ACKs are ignored */
+		if (!rtmp_flow_ack(&conn->flow, val))
+			err = rtmp_conn_pump(conn);
 		break;
 
 	case RTMP_TYPE_AMF0:
@@ -198,6 +203,8 @@ static int rtmp_dechunk_handler(const struct rtmp_header *hdr,
 		if (mbuf_get_left(mb) < 4)
 			return EBADMSG;
 
+		/* only governs when this side sends receive ACKs; it must
+		 * not release sender flow credit */
 		was = ntohl(mbuf_read_u32(mb));
 		if (was != 0)
 			conn->window_ack_size = was;
@@ -209,13 +216,20 @@ static int rtmp_dechunk_handler(const struct rtmp_header *hdr,
 
 		was = ntohl(mbuf_read_u32(mb));
 		limit = mbuf_read_u8(mb);
-		(void)limit;
 
-		if (was != 0)
-			conn->window_ack_size = was;
+		/* invalid window/limit is a protocol error: the existing
+		 * window and the receive ACK threshold stay untouched */
+		err = rtmp_flow_set_bandwidth(&conn->flow, was, limit);
+		if (err)
+			return err;
 
 		err = rtmp_control(conn, RTMP_TYPE_WINDOW_ACK_SIZE,
 				   (uint32_t)WINDOW_ACK_SIZE);
+		if (err)
+			return err;
+
+		/* a larger window may let queued media proceed */
+		err = rtmp_conn_pump(conn);
 		break;
 
 	case RTMP_TYPE_USER_CONTROL_MSG:
@@ -276,6 +290,9 @@ static struct rtmp_conn *rtmp_conn_alloc(bool is_client,
 	conn->send_chunk_size = RTMP_DEFAULT_CHUNKSIZE;
 	conn->window_ack_size = WINDOW_ACK_SIZE;
 
+	list_init(&conn->sendq);
+	rtmp_flow_reset(&conn->flow);
+
 	err = rtmp_dechunker_alloc(&conn->dechunk, RTMP_DEFAULT_CHUNKSIZE,
 				   rtmp_dechunk_handler, conn);
 	if (err)
@@ -324,6 +341,9 @@ static int send_packet(struct rtmp_conn *conn, const uint8_t *pkt, size_t len)
 	if (err)
 		goto out;
 
+	/* the handshake counts towards the cumulative send position */
+	rtmp_flow_account_sent(&conn->flow, len);
+
  out:
 	mem_deref(mb);
 
@@ -361,6 +381,9 @@ static void conn_close(struct rtmp_conn *conn, int err)
 {
 	rtmp_close_h *closeh;
 
+	/* release anything still waiting for flow credit */
+	list_flush(&conn->sendq);
+
 	conn->sc = mem_deref(conn->sc);
 	conn->tc = mem_deref(conn->tc);
 	conn->dnsq6 = mem_deref(conn->dnsq6);
@@ -396,12 +419,18 @@ int rtmp_send_amf_command(const struct rtmp_conn *conn,
 			  uint32_t msg_stream_id,
 			  const uint8_t *cmd, size_t len)
 {
+	struct rtmp_conn *c = (struct rtmp_conn *)conn;
+	int err;
+
 	if (!conn || !cmd || !len)
 		return EINVAL;
 
-	return rtmp_chunker(format, chunk_id, 0, 0, type_id, msg_stream_id,
-			    cmd, len, conn->send_chunk_size,
-			    conn->tc);
+	err = rtmp_sendq_enqueue(c, format, chunk_id, 0, 0, type_id,
+				 msg_stream_id, cmd, len);
+	if (err)
+		return err;
+
+	return rtmp_conn_pump(c);
 }
 
 
@@ -695,6 +724,9 @@ static int req_connect(struct rtmp_conn *conn)
 		conn->sc = mem_deref(conn->sc);
 		conn->tc = mem_deref(conn->tc);
 
+		list_flush(&conn->sendq);
+		rtmp_flow_reset(&conn->flow);
+
 		rtmp_dechunker_set_chunksize(conn->dechunk,
 					     RTMP_DEFAULT_CHUNKSIZE);
 
@@ -958,13 +990,19 @@ int rtmp_conn_send_msg(const struct rtmp_conn *conn,
 		       uint8_t msg_type_id, uint32_t msg_stream_id,
 		       const uint8_t *payload, size_t payload_len)
 {
+	struct rtmp_conn *c = (struct rtmp_conn *)conn;
+	int err;
+
 	if (!conn || !payload || !payload_len)
 		return EINVAL;
 
-	return rtmp_chunker(format, chunk_id, timestamp, timestamp_delta,
-			    msg_type_id, msg_stream_id, payload, payload_len,
-			    conn->send_chunk_size,
-			    conn->tc);
+	err = rtmp_sendq_enqueue(c, format, chunk_id, timestamp,
+				 timestamp_delta, msg_type_id, msg_stream_id,
+				 payload, payload_len);
+	if (err)
+		return err;
+
+	return rtmp_conn_pump(c);
 }
 
 
@@ -1062,6 +1100,16 @@ int rtmp_conn_debug(struct re_printf *pf, const struct rtmp_conn *conn)
 	err |= re_hprintf(pf, "bytes:         %zu\n", conn->total_bytes);
 	err |= re_hprintf(pf, "streams:       %u\n",
 			  list_count(&conn->streaml));
+
+	if (conn->flow.limited) {
+		err |= re_hprintf(pf,
+				  "peer window:   %u (type %u) sent=%llu acked=%llu\n",
+				  conn->flow.window, conn->flow.limit_type,
+				  (unsigned long long)conn->flow.sent,
+				  (unsigned long long)conn->flow.acked);
+	}
+	err |= re_hprintf(pf, "send queue:    %u\n",
+			  list_count(&conn->sendq));
 
 	if (conn->is_client) {
 		err |= re_hprintf(pf, "uri:           %s\n", conn->uri);

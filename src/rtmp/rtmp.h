@@ -18,6 +18,83 @@ enum {
 	RTMP_CHUNK_ID_CONN     = 3,
 };
 
+/* Set Peer Bandwidth limit types (RTMP spec) */
+enum rtmp_bw_limit {
+	RTMP_BW_LIMIT_HARD    = 0,
+	RTMP_BW_LIMIT_SOFT    = 1,
+	RTMP_BW_LIMIT_DYNAMIC = 2,
+};
+
+/** Largest valid send window; the effective window must stay below 2^31 */
+enum {
+	RTMP_FLOW_WINDOW_MAX = 0x7fffffff,
+};
+
+struct rtmp_header {
+	unsigned format:2;           /* type 0-3 */
+	uint32_t chunk_id;           /* from 3-65599 */
+
+	uint32_t timestamp;          /* 24-bit or 32-bit */
+	uint32_t timestamp_delta;    /* 24-bit */
+	uint32_t timestamp_ext;
+	uint32_t length;             /* 24-bit */
+	uint8_t type_id;             /* enum rtmp_packet_type */
+	uint32_t stream_id;
+	bool ext_ts;
+};
+
+/**
+ * Sender-side flow control state, driven by Set Peer Bandwidth and
+ * Acknowledgement messages. Byte counters start at connection
+ * establishment and include the handshake plus every RTMP header and
+ * payload byte successfully handed to TCP.
+ */
+struct rtmp_flow {
+	bool limited;            /**< A peer bandwidth limit is in effect   */
+	uint8_t limit_type;      /**< Currently effective limit type        */
+	uint32_t window;         /**< Effective peer bandwidth window       */
+	uint64_t sent;           /**< Cumulative send position              */
+	uint64_t acked;          /**< Cumulative acknowledgement position   */
+};
+
+void rtmp_flow_reset(struct rtmp_flow *flow);
+int  rtmp_flow_set_bandwidth(struct rtmp_flow *flow, uint32_t window,
+			     uint8_t limit);
+int  rtmp_flow_ack(struct rtmp_flow *flow, uint32_t ack32);
+void rtmp_flow_account_sent(struct rtmp_flow *flow, size_t num_bytes);
+bool rtmp_flow_blocked(const struct rtmp_flow *flow);
+
+
+/**
+ * One message being emitted as a sequence of RTMP chunks. The chunker
+ * advances one chunk at a time so flow control can pause between chunks.
+ */
+struct rtmp_chunk_send {
+	struct rtmp_header hdr;  /**< Header for the next chunk             */
+	const uint8_t *payload;  /**< Message payload (not owned)           */
+	size_t len;              /**< Total message payload length          */
+	size_t off;              /**< Payload offset already chunked        */
+	size_t chunk_sz;         /**< Negotiated send chunk size            */
+	size_t last_wire;        /**< Wire size of the last emitted chunk   */
+};
+
+void rtmp_chunk_send_init(struct rtmp_chunk_send *cs, unsigned format,
+			  uint32_t chunk_id, uint32_t timestamp,
+			  uint32_t timestamp_delta, uint8_t type_id,
+			  uint32_t msg_stream_id, const uint8_t *payload,
+			  size_t len, size_t max_chunk_sz);
+int  rtmp_chunk_send_step(struct rtmp_chunk_send *cs, struct tcp_conn *tc);
+bool rtmp_chunk_send_done(const struct rtmp_chunk_send *cs);
+
+
+/** Queued message waiting for flow-control credit */
+struct rtmp_sendq_ent {
+	struct le le;
+	struct mbuf *mb;        /**< Owned payload copy                    */
+	struct rtmp_chunk_send cs;
+	bool control;           /**< Protocol control message (types 1-6)  */
+};
+
 /** Defines the RTMP Handshake State */
 enum rtmp_handshake_state {
 	RTMP_STATE_UNINITIALIZED = 0,
@@ -47,6 +124,11 @@ struct rtmp_conn {
 	rtmp_command_h *cmdh;
 	rtmp_close_h *closeh;
 	void *arg;
+
+	/* sender-side flow control and pending media queue */
+	struct rtmp_flow flow;
+	struct list sendq;              /* struct rtmp_sendq_ent, FIFO */
+	bool pump_active;               /**< Re-entrancy guard for draining */
 
 	/* client specific: */
 	struct dnsc *dnsc;
@@ -84,18 +166,7 @@ struct rtmp_stream {
 	void *arg;
 };
 
-struct rtmp_header {
-	unsigned format:2;           /* type 0-3 */
-	uint32_t chunk_id;           /* from 3-65599 */
-
-	uint32_t timestamp;          /* 24-bit or 32-bit */
-	uint32_t timestamp_delta;    /* 24-bit */
-	uint32_t timestamp_ext;
-	uint32_t length;             /* 24-bit */
-	uint8_t type_id;             /* enum rtmp_packet_type */
-	uint32_t stream_id;
-	bool ext_ts;
-};
+struct rtmp_header;
 
 
 /* Command */
@@ -115,6 +186,12 @@ int rtmp_send_amf_command(const struct rtmp_conn *conn,
 			  uint8_t type_id,
 			  uint32_t msg_stream_id,
 			  const uint8_t *cmd, size_t len);
+int rtmp_sendq_enqueue(struct rtmp_conn *conn, unsigned format,
+		       uint32_t chunk_id, uint32_t timestamp,
+		       uint32_t timestamp_delta, uint8_t type_id,
+		       uint32_t msg_stream_id, const uint8_t *payload,
+		       size_t len);
+int rtmp_conn_pump(struct rtmp_conn *conn);
 unsigned rtmp_conn_assign_chunkid(struct rtmp_conn *conn);
 uint64_t rtmp_conn_assign_tid(struct rtmp_conn *conn);
 
@@ -126,17 +203,6 @@ struct rtmp_ctrans;
 
 int  rtmp_ctrans_response(const struct list *ctransl,
 			  const struct odict *msg);
-
-
-/*
- * RTMP Chunk
- */
-
-int rtmp_chunker(unsigned format, uint32_t chunk_id,
-		 uint32_t timestamp, uint32_t timestamp_delta,
-		 uint8_t msg_type_id, uint32_t msg_stream_id,
-		 const uint8_t *payload, size_t payload_len,
-		 size_t max_chunk_sz, struct tcp_conn *tc);
 
 
 /*
