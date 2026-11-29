@@ -38,3 +38,6 @@ misc/gen_crc
 misc/gen_pat
 misc/gen_pmt
 misc/test_dr
+
+# task harness build output
+.task-build/

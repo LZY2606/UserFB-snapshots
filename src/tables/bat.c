@@ -365,7 +365,6 @@ void dvbpsi_bat_sections_gather(dvbpsi_t *p_dvbpsi,
                               dvbpsi_decoder_t *p_decoder,
                               dvbpsi_psi_section_t * p_section)
 {
-    dvbpsi_demux_t *p_demux = (dvbpsi_demux_t *) p_dvbpsi->p_decoder;
     dvbpsi_bat_decoder_t * p_bat_decoder = (dvbpsi_bat_decoder_t *) p_decoder;
 
     assert(p_dvbpsi);
@@ -378,11 +377,10 @@ void dvbpsi_bat_sections_gather(dvbpsi_t *p_dvbpsi,
     }
 
     /* We have a valid BAT section */
-    if (p_demux->b_discontinuity)
+    if (p_bat_decoder->b_discontinuity)
     {
         dvbpsi_ReInitBAT(p_bat_decoder, true);
         p_bat_decoder->b_discontinuity = false;
-        p_demux->b_discontinuity = false;
     }
     else
     {

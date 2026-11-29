@@ -5,7 +5,7 @@ pkgincludedir = $(includedir)/dvbpsi
 lib_LTLIBRARIES = libdvbpsi.la
 
 libdvbpsi_la_SOURCES = dvbpsi.c dvbpsi_private.h \
-                       psi.c \
+                       psi.c psi_epoch.c psi_epoch.h \
                        demux.c \
                        descriptor.c \
                        $(tables_src) \

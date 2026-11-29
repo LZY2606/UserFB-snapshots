@@ -27,7 +27,6 @@
 
 #include "config.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
@@ -92,7 +91,8 @@ bool dvbpsi_sdt_attach(dvbpsi_t *p_dvbpsi, uint8_t i_table_id, uint16_t i_extens
     /* SDT decoder information */
     p_sdt_decoder->pf_sdt_callback = pf_callback;
     p_sdt_decoder->p_cb_data = p_cb_data;
-    p_sdt_decoder->p_building_sdt = NULL;
+    dvbpsi_epoch_init(&p_sdt_decoder->epochs[0]);
+    dvbpsi_epoch_init(&p_sdt_decoder->epochs[1]);
 
     return true;
 }
@@ -124,9 +124,8 @@ void dvbpsi_sdt_detach(dvbpsi_t *p_dvbpsi, uint8_t i_table_id, uint16_t i_extens
 
     dvbpsi_sdt_decoder_t* p_sdt_decoder;
     p_sdt_decoder = (dvbpsi_sdt_decoder_t*)p_subdec->p_decoder;
-    if (p_sdt_decoder->p_building_sdt)
-        dvbpsi_sdt_delete(p_sdt_decoder->p_building_sdt);
-    p_sdt_decoder->p_building_sdt = NULL;
+    dvbpsi_epoch_destroy(&p_sdt_decoder->epochs[0]);
+    dvbpsi_epoch_destroy(&p_sdt_decoder->epochs[1]);
 
     /* Free sub table decoder */
     dvbpsi_DetachDemuxSubDecoder(p_demux, p_subdec);
@@ -267,78 +266,21 @@ static void dvbpsi_ReInitSDT(dvbpsi_sdt_decoder_t* p_decoder, const bool b_force
 
     dvbpsi_decoder_reset(DVBPSI_DECODER(p_decoder), b_force);
 
-    /* Force redecoding */
     if (b_force)
     {
-        /* Free structures */
-        if (p_decoder->p_building_sdt)
-            dvbpsi_sdt_delete(p_decoder->p_building_sdt);
+        dvbpsi_epoch_reset(&p_decoder->epochs[0]);
+        dvbpsi_epoch_reset(&p_decoder->epochs[1]);
     }
-    p_decoder->p_building_sdt = NULL;
+    else
+    {
+        dvbpsi_epoch_clear(&p_decoder->epochs[0]);
+        dvbpsi_epoch_clear(&p_decoder->epochs[1]);
+    }
 }
 
-static bool dvbpsi_CheckSDT(dvbpsi_t *p_dvbpsi, dvbpsi_sdt_decoder_t *p_sdt_decoder,
-                            dvbpsi_psi_section_t *p_section)
+static void dvbpsi_SDTDeleteTable(void *p_table)
 {
-    bool b_reinit = false;
-    assert(p_dvbpsi);
-    assert(p_sdt_decoder);
-
-    if (p_sdt_decoder->p_building_sdt->i_extension != p_section->i_extension)
-    {
-        /* transport_stream_id */
-        dvbpsi_error(p_dvbpsi, "SDT decoder",
-                "'transport_stream_id' differs"
-                " whereas no TS discontinuity has occured");
-        b_reinit = true;
-    }
-    else if (p_sdt_decoder->p_building_sdt->i_version != p_section->i_version)
-    {
-        /* version_number */
-        dvbpsi_error(p_dvbpsi, "SDT decoder",
-                "'version_number' differs"
-                " whereas no discontinuity has occured");
-        b_reinit = true;
-    }
-    else if (p_sdt_decoder->i_last_section_number != p_section->i_last_number)
-    {
-        /* last_section_number */
-        dvbpsi_error(p_dvbpsi, "SDT decoder",
-                "'last_section_number' differs"
-                " whereas no discontinuity has occured");
-        b_reinit = true;
-    }
-
-    return b_reinit;
-}
-
-static bool dvbpsi_AddSectionSDT(dvbpsi_t *p_dvbpsi, dvbpsi_sdt_decoder_t *p_sdt_decoder,
-                                 dvbpsi_psi_section_t* p_section)
-{
-    assert(p_dvbpsi);
-    assert(p_sdt_decoder);
-    assert(p_section);
-
-    /* Initialize the structures if it's the first section received */
-    if (!p_sdt_decoder->p_building_sdt)
-    {
-        p_sdt_decoder->p_building_sdt =
-                dvbpsi_sdt_new(p_section->i_table_id, p_section->i_extension,
-                             p_section->i_version, p_section->b_current_next,
-                             ((uint16_t)(p_section->p_payload_start[0]) << 8)
-                                         | p_section->p_payload_start[1]);
-
-        if (p_sdt_decoder->p_building_sdt == NULL)
-            return false;
-        p_sdt_decoder->i_last_section_number = p_section->i_last_number;
-    }
-
-    /* Add to linked list of sections */
-    if (dvbpsi_decoder_psi_section_add(DVBPSI_DECODER(p_sdt_decoder), p_section))
-        dvbpsi_debug(p_dvbpsi, "SDT decoder", "overwrite section number %d",
-                     p_section->i_number);
-
-    return true;
+    dvbpsi_sdt_delete((dvbpsi_sdt_t *)p_table);
 }
 
 /*****************************************************************************
@@ -364,68 +306,79 @@ void dvbpsi_sdt_sections_gather(dvbpsi_t *p_dvbpsi,
     }
 
     /* We have a valid SDT section */
-    dvbpsi_demux_t *p_demux = (dvbpsi_demux_t *)p_dvbpsi->p_decoder;
     dvbpsi_sdt_decoder_t *p_sdt_decoder
                         = (dvbpsi_sdt_decoder_t*)p_private_decoder;
 
-    /* TS discontinuity check */
-    if (p_demux->b_discontinuity)
+    /* TS discontinuity: this subdecoder loses its half table and the record
+     * of what was delivered.  When the gap was seen by the shared demux, the
+     * demux has already invalidated every subdecoder, so this is typically
+     * already done by the time the first post-gap section arrives. */
+    if (p_sdt_decoder->b_discontinuity)
     {
         dvbpsi_ReInitSDT(p_sdt_decoder, true);
         p_sdt_decoder->b_discontinuity = false;
-        p_demux->b_discontinuity = false;
-    }
-    else
-    {
-        /* Perform a few sanity checks */
-        if (p_sdt_decoder->p_building_sdt)
-        {
-            if (dvbpsi_CheckSDT(p_dvbpsi, p_sdt_decoder, p_section))
-                dvbpsi_ReInitSDT(p_sdt_decoder, true);
-        }
-        else
-        {
-            if(    (p_sdt_decoder->b_current_valid)
-                && (p_sdt_decoder->current_sdt.i_version == p_section->i_version)
-                && (p_sdt_decoder->current_sdt.b_current_next == p_section->b_current_next))
-            {
-                /* Don't decode since this version is already decoded */
-                dvbpsi_debug(p_dvbpsi, "SDT decoder",
-                             "ignoring already decoded section %d",
-                             p_section->i_number);
-                dvbpsi_DeletePSISections(p_section);
-                return;
-            }
-        }
     }
 
-    /* Add section to SDT */
-    if (!dvbpsi_AddSectionSDT(p_dvbpsi, p_sdt_decoder, p_section))
+    dvbpsi_epoch_t *p_epoch =
+        &p_sdt_decoder->epochs[p_section->b_current_next ? 1 : 0];
+
+    /* Remember table-level values before the section is consumed. */
+    uint16_t i_network_id =
+        ((uint16_t)(p_section->p_payload_start[0]) << 8)
+        | p_section->p_payload_start[1];
+
+    const uint8_t i_section_number = p_section->i_number;
+
+    bool b_started = false;
+    dvbpsi_epoch_result_t result =
+        dvbpsi_epoch_add(p_epoch, p_section, &b_started);
+
+    if (result == DVBPSI_EPOCH_IGNORED)
     {
-        dvbpsi_error(p_dvbpsi, "SDT decoder", "failed decoding section %d",
-                     p_section->i_number);
-        dvbpsi_DeletePSISections(p_section);
+        dvbpsi_debug(p_dvbpsi, "SDT decoder",
+                     "ignoring section %d for a completed or invalid identity",
+                     i_section_number);
         return;
     }
 
-    /* Check if we have all the sections */
-    if (dvbpsi_decoder_psi_sections_completed(DVBPSI_DECODER(p_sdt_decoder)))
+    if (b_started)
     {
-        assert(p_sdt_decoder->pf_sdt_callback);
-
-        /* Save the current information */
-        p_sdt_decoder->current_sdt = *p_sdt_decoder->p_building_sdt;
-        p_sdt_decoder->b_current_valid = true;
-        /* Decode the sections */
-        dvbpsi_sdt_sections_decode(p_sdt_decoder->p_building_sdt,
-                                   p_sdt_decoder->p_sections);
-        /* signal the new SDT */
-        p_sdt_decoder->pf_sdt_callback(p_sdt_decoder->p_cb_data,
-                                       p_sdt_decoder->p_building_sdt);
-        /* Delete sections and Reinitialize the structures */
-        dvbpsi_ReInitSDT(p_sdt_decoder, false);
-        assert(p_sdt_decoder->p_sections == NULL);
+        dvbpsi_sdt_t *p_sdt = dvbpsi_sdt_new(p_epoch->i_table_id,
+                                             p_epoch->i_extension,
+                                             p_epoch->i_version,
+                                             p_epoch->b_current_next,
+                                             i_network_id);
+        if (p_sdt == NULL)
+        {
+            dvbpsi_epoch_clear(p_epoch);
+            return;
+        }
+        dvbpsi_epoch_attach_table(p_epoch, p_sdt, dvbpsi_SDTDeleteTable);
     }
+
+    if (result == DVBPSI_EPOCH_DUPLICATE)
+    {
+        dvbpsi_debug(p_dvbpsi, "SDT decoder", "overwrite section %d", i_section_number);
+        return;
+    }
+
+    if (result != DVBPSI_EPOCH_COMPLETE)
+        return;
+
+    /* Decode every section of this generation into the table built for it. */
+    dvbpsi_sdt_t *p_sdt = (dvbpsi_sdt_t *)p_epoch->p_table;
+    if (p_sdt == NULL)
+    {
+        dvbpsi_epoch_clear(p_epoch);
+        return;
+    }
+    dvbpsi_sdt_sections_decode(p_sdt, p_epoch->p_sections);
+
+    dvbpsi_epoch_mark_delivered(p_epoch);
+    p_sdt = (dvbpsi_sdt_t *)dvbpsi_epoch_take_table(p_epoch);
+
+    /* The callback owns the table and may delete it immediately. */
+    p_sdt_decoder->pf_sdt_callback(p_sdt_decoder->p_cb_data, p_sdt);
 }
 
 /*****************************************************************************

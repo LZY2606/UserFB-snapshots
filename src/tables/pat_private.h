@@ -27,6 +27,7 @@
 #ifndef _DVBPSI_PAT_PRIVATE_H_
 #define _DVBPSI_PAT_PRIVATE_H_
 
+#include "../psi_epoch.h"
 
 /*****************************************************************************
  * dvbpsi_pat_decoder_t
@@ -40,8 +41,9 @@ typedef struct dvbpsi_pat_decoder_s
     dvbpsi_pat_callback           pf_pat_callback;
     void *                        p_cb_data;
 
-    dvbpsi_pat_t                  current_pat;
-    dvbpsi_pat_t *                p_building_pat;
+    /* One gathering lane per current_next_indicator value.  Lane 0 is
+     * current, lane 1 is next; they are never merged. */
+    dvbpsi_epoch_t                epochs[2];
 
 } dvbpsi_pat_decoder_t;
 

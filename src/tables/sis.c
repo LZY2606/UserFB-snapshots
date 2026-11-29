@@ -342,7 +342,6 @@ void dvbpsi_sis_sections_gather(dvbpsi_t *p_dvbpsi,
     }
 
     /* */
-    dvbpsi_demux_t *p_demux = (dvbpsi_demux_t *) p_dvbpsi->p_decoder;
     dvbpsi_sis_decoder_t * p_sis_decoder = (dvbpsi_sis_decoder_t*)p_decoder;
 
     if (p_section->b_private_indicator)
@@ -355,11 +354,10 @@ void dvbpsi_sis_sections_gather(dvbpsi_t *p_dvbpsi,
     }
 
     /* TS discontinuity check */
-    if (p_demux->b_discontinuity)
+    if (p_sis_decoder->b_discontinuity)
     {
         dvbpsi_ReInitSIS(p_sis_decoder, true);
         p_sis_decoder->b_discontinuity = false;
-        p_demux->b_discontinuity = false;
     }
     else
     {

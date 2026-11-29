@@ -28,6 +28,8 @@
 #ifndef _DVBPSI_SDT_PRIVATE_H_
 #define _DVBPSI_SDT_PRIVATE_H_
 
+#include "../psi_epoch.h"
+
 /*****************************************************************************
  * dvbpsi_sdt_decoder_t
  *****************************************************************************
@@ -40,8 +42,9 @@ typedef struct dvbpsi_sdt_decoder_s
     dvbpsi_sdt_callback           pf_sdt_callback;
     void *                        p_cb_data;
 
-    dvbpsi_sdt_t                  current_sdt;
-    dvbpsi_sdt_t *                p_building_sdt;
+    /* One gathering lane per current_next_indicator value.  Lane 0 is
+     * current, lane 1 is next; they are never merged. */
+    dvbpsi_epoch_t                epochs[2];
 
 } dvbpsi_sdt_decoder_t;
 

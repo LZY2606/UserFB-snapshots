@@ -27,7 +27,6 @@
 
 #include "config.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 
@@ -95,6 +94,26 @@ dvbpsi_demux_subdec_t * dvbpsi_demuxGetSubDec(dvbpsi_demux_t * p_demux,
 }
 
 /*****************************************************************************
+ * dvbpsi_DemuxInvalidateSubDecoders
+ *****************************************************************************
+ * A continuity gap was seen while receiving this demux.  Every subdecoder
+ * must drop its half-built table so that a post-gap section cannot complete a
+ * table (or be deduplicated against a delivery) from before the gap.  The
+ * flag is per subdecoder so that the first post-gap section of any one
+ * subtable cannot consume the invalidation on behalf of the others.
+ *****************************************************************************/
+static void dvbpsi_DemuxInvalidateSubDecoders(dvbpsi_demux_t *p_demux)
+{
+    dvbpsi_demux_subdec_t *p_subdec;
+
+    for (p_subdec = p_demux->p_first_subdec; p_subdec; p_subdec = p_subdec->p_next)
+    {
+        if (p_subdec->p_decoder)
+            p_subdec->p_decoder->b_discontinuity = true;
+    }
+}
+
+/*****************************************************************************
  * dvbpsi_Demux
  *****************************************************************************
  * Sends a PSI section to the right subtable decoder
@@ -105,6 +124,15 @@ void dvbpsi_Demux(dvbpsi_t *p_dvbpsi, dvbpsi_psi_section_t *p_section)
     assert(p_dvbpsi->p_decoder);
 
     dvbpsi_demux_t * p_demux = (dvbpsi_demux_t *)p_dvbpsi->p_decoder;
+
+    /* The demux itself detected the gap: propagate the invalidation to all
+     * subdecoders before this section is handed to any of them. */
+    if (p_demux->b_discontinuity)
+    {
+        dvbpsi_DemuxInvalidateSubDecoders(p_demux);
+        p_demux->b_discontinuity = false;
+    }
+
     dvbpsi_demux_subdec_t * p_subdec = dvbpsi_demuxGetSubDec(p_demux, p_section->i_table_id,
                                                              p_section->i_extension);
     if (p_subdec == NULL)

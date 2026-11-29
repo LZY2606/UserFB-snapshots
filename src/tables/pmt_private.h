@@ -28,6 +28,8 @@
 #ifndef _DVBPSI_PMT_PRIVATE_H_
 #define _DVBPSI_PMT_PRIVATE_H_
 
+#include "../psi_epoch.h"
+
 /*****************************************************************************
  * dvbpsi_pmt_decoder_t
  *****************************************************************************
@@ -40,10 +42,11 @@ typedef struct dvbpsi_pmt_decoder_s
     dvbpsi_pmt_callback           pf_pmt_callback;
     void *                        p_cb_data;
 
-    dvbpsi_pmt_t                  current_pmt;
-    dvbpsi_pmt_t *                p_building_pmt;
-
     uint16_t                      i_program_number;
+
+    /* One gathering lane per current_next_indicator value.  Lane 0 is
+     * current, lane 1 is next; they are never merged. */
+    dvbpsi_epoch_t                epochs[2];
 
 } dvbpsi_pmt_decoder_t;
 

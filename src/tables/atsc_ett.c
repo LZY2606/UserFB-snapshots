@@ -331,7 +331,6 @@ static void dvbpsi_atsc_GatherETTSections(dvbpsi_t* p_dvbpsi,
     }
 
     /* We have a valid ETT section */
-    dvbpsi_demux_t *p_demux = (dvbpsi_demux_t *) p_dvbpsi->p_decoder;
     dvbpsi_atsc_ett_decoder_t* p_ett_decoder = (dvbpsi_atsc_ett_decoder_t*)p_decoder;
     if (!p_ett_decoder)
     {
@@ -341,11 +340,10 @@ static void dvbpsi_atsc_GatherETTSections(dvbpsi_t* p_dvbpsi,
     }
 
     /* TS discontinuity check */
-    if (p_demux->b_discontinuity)
+    if (p_ett_decoder->b_discontinuity)
     {
         dvbpsi_ReInitETT(p_ett_decoder, true);
         p_ett_decoder->b_discontinuity = false;
-        p_demux->b_discontinuity = false;
     }
     else
     {

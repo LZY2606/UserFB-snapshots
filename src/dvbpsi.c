@@ -304,6 +304,15 @@ bool dvbpsi_packet_push(dvbpsi_t *p_dvbpsi, uint8_t* p_data)
                 dvbpsi_DeletePSISections(p_decoder->p_current_section);
                 p_decoder->p_current_section = NULL;
             }
+            /* A partial section cannot span a continuity gap.  Tables
+             * gathered by this decoder itself are invalidated through
+             * b_discontinuity; the demux also needs its in-progress
+             * sections dropped so that no subdecoder can inherit them. */
+            if (p_decoder->p_sections)
+            {
+                dvbpsi_DeletePSISections(p_decoder->p_sections);
+                p_decoder->p_sections = NULL;
+            }
         }
     }
 

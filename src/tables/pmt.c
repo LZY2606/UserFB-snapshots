@@ -27,7 +27,6 @@
 
 #include "config.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
@@ -70,7 +69,8 @@ bool dvbpsi_pmt_attach(dvbpsi_t *p_dvbpsi, uint16_t i_program_number,
     p_pmt_decoder->i_program_number = i_program_number;
     p_pmt_decoder->pf_pmt_callback = pf_callback;
     p_pmt_decoder->p_cb_data = p_cb_data;
-    p_pmt_decoder->p_building_pmt = NULL;
+    dvbpsi_epoch_init(&p_pmt_decoder->epochs[0]);
+    dvbpsi_epoch_init(&p_pmt_decoder->epochs[1]);
 
     return true;
 }
@@ -87,9 +87,8 @@ void dvbpsi_pmt_detach(dvbpsi_t *p_dvbpsi)
 
     dvbpsi_pmt_decoder_t* p_pmt_decoder;
     p_pmt_decoder = (dvbpsi_pmt_decoder_t*)p_dvbpsi->p_decoder;
-    if (p_pmt_decoder->p_building_pmt)
-        dvbpsi_pmt_delete(p_pmt_decoder->p_building_pmt);
-    p_pmt_decoder->p_building_pmt = NULL;
+    dvbpsi_epoch_destroy(&p_pmt_decoder->epochs[0]);
+    dvbpsi_epoch_destroy(&p_pmt_decoder->epochs[1]);
 
     dvbpsi_decoder_delete(p_dvbpsi->p_decoder);
     p_dvbpsi->p_decoder = NULL;
@@ -248,70 +247,21 @@ static void dvbpsi_ReInitPMT(dvbpsi_pmt_decoder_t* p_decoder, const bool b_force
 
     dvbpsi_decoder_reset(DVBPSI_DECODER(p_decoder), b_force);
 
-    /* Force redecoding */
     if (b_force)
     {
-        /* Free structures */
-        if (p_decoder->p_building_pmt)
-            dvbpsi_pmt_delete(p_decoder->p_building_pmt);
+        dvbpsi_epoch_reset(&p_decoder->epochs[0]);
+        dvbpsi_epoch_reset(&p_decoder->epochs[1]);
     }
-    p_decoder->p_building_pmt = NULL;
+    else
+    {
+        dvbpsi_epoch_clear(&p_decoder->epochs[0]);
+        dvbpsi_epoch_clear(&p_decoder->epochs[1]);
+    }
 }
 
-static bool dvbpsi_CheckPMT(dvbpsi_t *p_dvbpsi, dvbpsi_psi_section_t *p_section)
+static void dvbpsi_PMTDeleteTable(void *p_table)
 {
-    bool b_reinit = false;
-    assert(p_dvbpsi->p_decoder);
-
-    dvbpsi_pmt_decoder_t* p_pmt_decoder;
-    p_pmt_decoder = (dvbpsi_pmt_decoder_t *)p_dvbpsi->p_decoder;
-
-    if (p_pmt_decoder->p_building_pmt->i_version != p_section->i_version)
-    {
-        /* version_number */
-        dvbpsi_error(p_dvbpsi, "PMT decoder",
-                        "'version_number' differs"
-                        " whereas no discontinuity has occured");
-        b_reinit = true;
-    }
-    else if (p_pmt_decoder->i_last_section_number != p_section->i_last_number)
-    {
-        /* last_section_number */
-        dvbpsi_error(p_dvbpsi, "PMT decoder",
-                        "'last_section_number' differs"
-                        " whereas no discontinuity has occured");
-        b_reinit = true;
-    }
-
-    return b_reinit;
-}
-
-static bool dvbpsi_AddSectionPMT(dvbpsi_t *p_dvbpsi, dvbpsi_pmt_decoder_t *p_pmt_decoder,
-                                 dvbpsi_psi_section_t* p_section)
-{
-    assert(p_dvbpsi);
-    assert(p_pmt_decoder);
-    assert(p_section);
-
-    /* Initialize the structures if it's the first section received */
-    if (p_pmt_decoder->p_building_pmt == NULL)
-    {
-        p_pmt_decoder->p_building_pmt = dvbpsi_pmt_new(p_pmt_decoder->i_program_number,
-                              p_section->i_version, p_section->b_current_next,
-                              ((uint16_t)(p_section->p_payload_start[0] & 0x1f) << 8)
-                                          | p_section->p_payload_start[1]);
-        if (p_pmt_decoder->p_building_pmt == NULL)
-            return false;
-
-        p_pmt_decoder->i_last_section_number = p_section->i_last_number;
-    }
-
-    /* Add to linked list of sections */
-    if (dvbpsi_decoder_psi_section_add(DVBPSI_DECODER(p_pmt_decoder), p_section))
-        dvbpsi_debug(p_dvbpsi, "PMT decoder", "overwrite section number %d",
-                     p_section->i_number);
-
-    return true;
+    dvbpsi_pmt_delete((dvbpsi_pmt_t *)p_table);
 }
 
 /*****************************************************************************
@@ -344,63 +294,73 @@ void dvbpsi_pmt_sections_gather(dvbpsi_t *p_dvbpsi, dvbpsi_psi_section_t* p_sect
         return;
     }
 
-    /* TS discontinuity check */
+    /* TS discontinuity: both lanes lose their half table and the record of
+     * what was delivered.  Sections after the gap start afresh. */
     if (p_pmt_decoder->b_discontinuity)
     {
         dvbpsi_ReInitPMT(p_pmt_decoder, true);
         p_pmt_decoder->b_discontinuity = false;
     }
-    else
-    {
-        /* Perform some few sanity checks */
-        if (p_pmt_decoder->p_building_pmt)
-        {
-            if (dvbpsi_CheckPMT(p_dvbpsi, p_section))
-                dvbpsi_ReInitPMT(p_pmt_decoder, true);
-        }
-        else
-        {
-            if(    (p_pmt_decoder->b_current_valid)
-                && (p_pmt_decoder->current_pmt.i_version == p_section->i_version)
-                && (p_pmt_decoder->current_pmt.b_current_next ==
-                                               p_section->b_current_next))
-            {
-                /* Don't decode since this version is already decoded */
-                dvbpsi_debug(p_dvbpsi, "PMT decoder",
-                             "ignoring already decoded section %d",
-                             p_section->i_number);
-                dvbpsi_DeletePSISections(p_section);
-                return;
-            }
-        }
-    }
 
-    /* Add section to PMT */
-    if (!dvbpsi_AddSectionPMT(p_dvbpsi, p_pmt_decoder, p_section))
+    dvbpsi_epoch_t *p_epoch =
+        &p_pmt_decoder->epochs[p_section->b_current_next ? 1 : 0];
+
+    /* Remember table-level values before the section is consumed. */
+    uint16_t i_pcr_pid =
+        ((uint16_t)(p_section->p_payload_start[0] & 0x1f) << 8)
+        | p_section->p_payload_start[1];
+
+    const uint8_t i_section_number = p_section->i_number;
+
+    bool b_started = false;
+    dvbpsi_epoch_result_t result =
+        dvbpsi_epoch_add(p_epoch, p_section, &b_started);
+
+    if (result == DVBPSI_EPOCH_IGNORED)
     {
-        dvbpsi_error(p_dvbpsi, "PMT decoder", "failed decoding section %d",
-                     p_section->i_number);
-        dvbpsi_DeletePSISections(p_section);
+        dvbpsi_debug(p_dvbpsi, "PMT decoder",
+                     "ignoring section %d for a completed or invalid identity",
+                     i_section_number);
         return;
     }
 
-    if (dvbpsi_decoder_psi_sections_completed(DVBPSI_DECODER(p_pmt_decoder)))
+    if (b_started)
     {
-        assert(p_pmt_decoder->pf_pmt_callback);
-
-        /* Save the current information */
-        p_pmt_decoder->current_pmt = *p_pmt_decoder->p_building_pmt;
-        p_pmt_decoder->b_current_valid = true;
-        /* Decode the sections */
-        dvbpsi_pmt_sections_decode(p_pmt_decoder->p_building_pmt,
-                                   p_pmt_decoder->p_sections);
-        /* signal the new PMT */
-        p_pmt_decoder->pf_pmt_callback(p_pmt_decoder->p_cb_data,
-                                       p_pmt_decoder->p_building_pmt);
-        /* Delete sections and Reinitialize the structures */
-        dvbpsi_ReInitPMT(p_pmt_decoder, false);
-        assert(p_pmt_decoder->p_sections == NULL);
+        dvbpsi_pmt_t *p_pmt = dvbpsi_pmt_new(p_pmt_decoder->i_program_number,
+                                             p_epoch->i_version,
+                                             p_epoch->b_current_next,
+                                             i_pcr_pid);
+        if (p_pmt == NULL)
+        {
+            dvbpsi_epoch_clear(p_epoch);
+            return;
+        }
+        dvbpsi_epoch_attach_table(p_epoch, p_pmt, dvbpsi_PMTDeleteTable);
     }
+
+    if (result == DVBPSI_EPOCH_DUPLICATE)
+    {
+        dvbpsi_debug(p_dvbpsi, "PMT decoder", "overwrite section %d", i_section_number);
+        return;
+    }
+
+    if (result != DVBPSI_EPOCH_COMPLETE)
+        return;
+
+    /* Decode every section of this generation into the table built for it. */
+    dvbpsi_pmt_t *p_pmt = (dvbpsi_pmt_t *)p_epoch->p_table;
+    if (p_pmt == NULL)
+    {
+        dvbpsi_epoch_clear(p_epoch);
+        return;
+    }
+    dvbpsi_pmt_sections_decode(p_pmt, p_epoch->p_sections);
+
+    dvbpsi_epoch_mark_delivered(p_epoch);
+    p_pmt = (dvbpsi_pmt_t *)dvbpsi_epoch_take_table(p_epoch);
+
+    /* The callback owns the table and may delete it immediately. */
+    p_pmt_decoder->pf_pmt_callback(p_pmt_decoder->p_cb_data, p_pmt);
 }
 
 /*****************************************************************************
