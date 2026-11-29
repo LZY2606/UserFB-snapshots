@@ -323,6 +323,9 @@ barycentricTriangle(ImageData& imageData, const Triangle& triangle)
 
       const double w = 1 / (a.w()*alp + b.w()*bet + c.w()*gam);
       const double depth = w;
+      if (fragmentCapture) {
+        fragmentCapture->emit(fragmentCapture->userData, x, y);
+      }
       if (depthBuffer) {
         if (depth>=depthBuffer->unsafeGet(x,y)) {
           continue;

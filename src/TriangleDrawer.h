@@ -26,6 +26,17 @@ public:
   enum LightsStyle {
     LIGHTS_STYLE_NONE, LIGHTS_STYLE_FLAT, LIGHTS_STYLE_SMOOTH
   };
+  // Optional fragment hook. When set, every candidate fragment accepted by
+  // the barycentric coverage rule (before the alpha and depth rejection that
+  // follows it) is reported to the callback. The normal colour, depth and
+  // texture paths are unchanged.
+  struct FragmentCapture
+  {
+    void (*emit)(void* userData, int x, int y) = 0;
+    void* userData = 0;
+  };
+  FragmentCapture* fragmentCapture = 0;
+
   Algo algo = SCANLINE;
   DrawMode drawMode;
   LightsStyle lightsStyle;

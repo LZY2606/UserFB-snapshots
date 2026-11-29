@@ -18,7 +18,7 @@ mkdir -p .task-build/images
 rm -f .task-build/images/aperture.ppm .task-build/images/propagated.ppm
 .task-build/example .task-build/images
 .task-build/check_ppm .task-build/images/aperture.ppm .task-build/images/propagated.ppm
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null || mktemp .task-build/target-output.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
