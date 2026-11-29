@@ -4,23 +4,12 @@
  * Copyright (C) 2010 Creytiv.com
  */
 #include <string.h>
-#include <re_types.h>
-#include <re_fmt.h>
-#include <re_list.h>
-#include <re_mbuf.h>
-#include <re_mem.h>
-#include <re_rtp.h>
-#include <re_jbuf.h>
+#include "jbuf.h"
 
 
 #define DEBUG_MODULE "jbuf"
 #define DEBUG_LEVEL 5
 #include <re_dbg.h>
-
-
-#ifndef RELEASE
-#define JBUF_STAT 1  /**< Jitter buffer statistics */
-#endif
 
 
 #if JBUF_STAT
@@ -37,28 +26,6 @@ struct frame {
 	struct le le;           /**< Linked list element       */
 	struct rtp_header hdr;  /**< RTP Header                */
 	void *mem;              /**< Reference counted pointer */
-};
-
-
-/**
- * Defines a jitter buffer
- *
- * The jitter buffer is for incoming RTP packets, which are sorted by
- * sequence number.
- */
-struct jbuf {
-	struct list pooll;   /**< List of free frames in pool               */
-	struct list framel;  /**< List of buffered frames                   */
-	uint32_t n;          /**< [# frames] Current # of frames in buffer  */
-	uint32_t min;        /**< [# frames] Minimum # of frames to buffer  */
-	uint32_t max;        /**< [# frames] Maximum # of frames to buffer  */
-	uint16_t seq_put;    /**< Sequence number for last jbuf_put()       */
-	bool running;        /**< Jitter buffer is running                  */
-
-#if JBUF_STAT
-	uint16_t seq_get;      /**< Timestamp of last played frame */
-	struct jbuf_stat stat; /**< Jitter buffer Statistics       */
-#endif
 };
 
 
@@ -112,9 +79,15 @@ static void frame_deref(struct jbuf *jb, struct frame *f)
 }
 
 
-static void jbuf_destructor(void *data)
+void jbuf_destructor(void *data)
 {
 	struct jbuf *jb = data;
+
+	if (jb->red) {
+		jbuf_red_flush(jb);
+		mem_deref(jb->slot);
+		return;
+	}
 
 	jbuf_flush(jb);
 
@@ -142,8 +115,6 @@ int jbuf_alloc(struct jbuf **jbp, uint32_t min, uint32_t max)
 		return EINVAL;
 
 	DEBUG_INFO("alloc: delay=%u-%u frames\n", min, max);
-
-	/* self-test: x < y (also handle wrap around) */
 	if (!seq_less(10, 20) || seq_less(20, 10) || !seq_less(65535, 0)) {
 		DEBUG_WARNING("seq_less() is broken\n");
 		return ENOSYS;
@@ -197,6 +168,9 @@ int jbuf_put(struct jbuf *jb, const struct rtp_header *hdr, void *mem)
 	int err = 0;
 
 	if (!jb || !hdr)
+		return EINVAL;
+
+	if (jb->red)
 		return EINVAL;
 
 	seq = hdr->seq;
@@ -287,6 +261,9 @@ int jbuf_get(struct jbuf *jb, struct rtp_header *hdr, void **mem)
 	if (!jb || !hdr || !mem)
 		return EINVAL;
 
+	if (jb->red)
+		return EINVAL;
+
 	STAT_INC(n_get);
 
 	if (jb->n <= jb->min || !jb->framel.head) {
@@ -343,6 +320,11 @@ void jbuf_flush(struct jbuf *jb)
 
 	if (!jb)
 		return;
+
+	if (jb->red) {
+		jbuf_red_flush(jb);
+		return;
+	}
 
 	if (jb->framel.head) {
 		DEBUG_INFO("flush: %u frames\n", jb->n);

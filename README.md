@@ -292,3 +292,108 @@ https://github.com/creytiv/re
 
 http://lists.creytiv.com/mailman/listinfo/re-devel
 
+
+## RFC 2198 redundant audio receive path
+
+The jitter buffer has an optional receive mode for
+[RFC 2198](https://tools.ietf.org/html/rfc2198) redundant audio (RED).
+It is scoped to a single SSRC, a fixed sample rate and a fixed packet
+time; DTX, RTX and feedback generation are out of scope. The input is an
+RTP header and an `mbuf` already in memory - there is no network, sound
+card or real timer, and the playout clock is a caller supplied monotonic
+microsecond counter.
+
+### Parsing
+
+`red_msg_decode()` parses the RED payload starting at the current `mbuf`
+position. Redundant blocks use the four-byte header chain and the primary
+block uses a single-byte header; payloads follow the headers in the same
+order. Each `red_block` reports its payload type, timestamp offset and
+payload range (`start`, `len`) inside the `mbuf`, and the last block is
+always the primary block with `ts_offset == 0`. The complete header
+chain, every block length and the remaining primary payload are checked,
+empty audio blocks and packets carrying more than `max_depth` redundant
+generations are rejected, and the `mbuf` position is left untouched.
+Release a parsed message with `red_msg_deinit()`.
+
+### Configuration and receive loop
+
+Configure a RED jitter buffer with `jbuf_alloc_red()` through
+`struct jbuf_red_conf`: the SSRC, plain audio payload type, RED payload
+type, clock `rate`, timestamp ticks per packet (`ptime_ticks`), playout
+`delay_us`, accepted `history_depth` and the slot `window` (a positive
+value below 32768). The first accepted primary packet establishes the
+fixed-step timeline anchor; slot `k` then has sequence `S+k`, timestamp
+`T+k*ptime_ticks` and deadline
+`A+delay_us+floor(k*ptime_ticks*1000000/rate)`.
+
+```c
+struct jbuf *jb = NULL;
+struct jbuf_red_conf conf;
+struct rtp_header hdr;
+struct jbuf_frame frame;
+struct mbuf *mb;                 /* positioned at the RTP payload */
+uint64_t now_us;                 /* caller driven monotonic clock */
+
+memset(&conf, 0, sizeof(conf));
+conf.ssrc          = ssrc;
+conf.audio_pt      = 96;
+conf.red_pt        = 122;
+conf.rate          = 8000;
+conf.ptime_ticks   = 160;       /* 20 ms packets */
+conf.delay_us      = 60000;
+conf.history_depth = 2;
+conf.window        = 8;
+err = jbuf_alloc_red(&jb, &conf);
+if (err)
+	return err;
+
+/* Receive side: one RTP packet per iteration, plain audio or RED. */
+rtp_hdr_decode(&hdr, mb);
+err = jbuf_put_red(jb, &hdr, mb, now_us);
+/* On success the input may be reused or released immediately: every
+   accepted payload is copied into an independent mbuf internally. */
+
+/* Playout side: drain the current slot whenever it is due. */
+err = jbuf_get_red(jb, now_us, &frame);
+if (0 == err) {
+	/* frame.hdr uses the audio PT; frame.redundant tells whether the
+	   block was restored from RED. Release frame.mb when done. */
+	mem_deref(frame.mb);
+}
+```
+
+### Return codes
+
+`jbuf_put_red()`:
+
+* `0` - packet accepted and committed atomically
+* `EINVAL` - bad arguments, wrong SSRC/payload type, wrong mode, or a RED
+  block whose payload type is not the configured audio type
+* `EBADMSG` - malformed RED encoding, empty block, or a timeline/offset
+  that does not match the fixed packet time
+* `EOVERFLOW` - a redundant generation exceeds `history_depth`
+* `ERANGE` - the primary packet lies outside the slot window
+* `ETIMEDOUT` - the primary slot has already been played
+* `EALREADY` - an identical primary slot is already buffered
+* `ENOMEM` - the window is full or memory allocation failed
+
+`jbuf_get_red()`:
+
+* `0` - one audio block returned; ownership of `frame.mb` is transferred
+* `EAGAIN` - the current slot is not due yet
+* `ENOENT` - the current slot is beyond the primary front edge, or no
+  anchor exists
+* `ENODATA` - the slot is due but empty; it is advanced by one and no
+  future packet is waited for
+* `EINVAL` - bad arguments or a legacy jitter buffer
+
+Output parameters are never modified on an error return. A late primary
+packet replaces a previously restored redundant copy before playout,
+while the first accepted copy of equal precedence wins. `jbuf_flush()`
+releases every slot and rebuilds the anchor from the next packet while
+keeping the configuration. The legacy `jbuf_alloc()/jbuf_put()/jbuf_get()`
+interface keeps its original behaviour; mixing it with the RED entry
+points on the same object returns `EINVAL` without changing state.
+
+

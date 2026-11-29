@@ -8,6 +8,7 @@ SRCS	+= rtp/fb.c
 SRCS	+= rtp/member.c
 SRCS	+= rtp/ntp.c
 SRCS	+= rtp/pkt.c
+SRCS	+= rtp/red.c
 SRCS	+= rtp/rr.c
 SRCS	+= rtp/rtcp.c
 SRCS	+= rtp/rtp.c

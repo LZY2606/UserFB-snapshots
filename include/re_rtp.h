@@ -31,6 +31,21 @@ struct rtp_header {
 	} x;
 };
 
+
+/** RFC 2198 redundant audio block (one generation inside a RED packet) */
+struct red_block {
+	uint8_t  pt;         /**< Payload type of the block                */
+	uint16_t ts_offset;  /**< RTP timestamp offset; 0 for primary block */
+	size_t   start;      /**< Payload start position inside the mbuf    */
+	size_t   len;        /**< Number of payload bytes                   */
+};
+
+/** Parsed RFC 2198 RED message; release with red_msg_deinit() */
+struct red_msg {
+	struct red_block *blockv;  /**< Blocks in wire order; primary is last */
+	size_t count;              /**< Number of blocks, at least one         */
+};
+
 /** RTCP Packet Types */
 enum rtcp_type {
 	RTCP_FIR   = 192,  /**< Full INTRA-frame Request (RFC 2032)    */
@@ -237,3 +252,7 @@ int   rtcp_msg_print(struct re_printf *pf, const struct rtcp_msg *msg);
 int   rtcp_sdes_encode(struct mbuf *mb, uint32_t src, uint32_t itemc, ...);
 const char *rtcp_type_name(enum rtcp_type type);
 const char *rtcp_sdes_name(enum rtcp_sdes_type sdes);
+
+/* RFC 2198 redundant audio (RED) */
+int  red_msg_decode(struct red_msg *msg, struct mbuf *mb, uint16_t max_depth);
+void red_msg_deinit(struct red_msg *msg);
