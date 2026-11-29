@@ -72,8 +72,13 @@
 #ifndef SoundTouch_H
 #define SoundTouch_H
 
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 #include "FIFOSamplePipe.h"
 #include "STTypes.h"
+#include "SourceTrace.h"
 
 namespace soundtouch
 {
@@ -162,9 +167,36 @@ private:
     /// Flag: Has sample rate been set?
     BOOL  bSrateSet;
 
-    /// Calculates effective rate & tempo valuescfrom 'virtualRate', 'virtualTempo' and 
+    /// Source contribution tracing state.
+    bool traceActive;          ///< Whether tracing is currently switched on.
+    bool traceInputSeen;       ///< Whether a non-empty input was fed after enable/clear.
+    uint64_t traceFirstFrame;  ///< Frame number assigned to the first real input frame.
+    uint64_t traceNextFrame;   ///< Number that would be assigned to the next real input frame.
+    bool traceNumberExhausted; ///< Set once the uint64 number space has been fully used.
+
+    /// Calculates effective rate & tempo valuescfrom 'virtualRate', 'virtualTempo' and
     /// 'virtualPitch' parameters.
     void calcEffectiveRateAndTempo();
+
+    /// Validates the current configuration against the tracing feature and
+    /// throws std::invalid_argument if it is unsupported.
+    void validateTraceConfiguration() const;
+
+    /// Throws std::logic_error if a parameter change is attempted while the
+    /// traced stream configuration must remain fixed.
+    void assertTraceNotLocked() const;
+
+    /// Internal traced feed: assigns frame numbers and dispatches the samples
+    /// and their rows through the rate/tempo stage ordering in use.
+    void putTracedSamples(const SAMPLETYPE *samples, uint numSamples);
+
+    /// Internal feed for padding silence (used by flush): the frames carry
+    /// empty rows and consume no source frame numbers.
+    void putTracedSilence(const SAMPLETYPE *samples, uint numSamples);
+
+    /// Returns the trace pipe that currently backs the public output,
+    /// i.e. the last stage in the active rate/tempo ordering.
+    class TracePipe *finalTracePipe() const;
 
 protected :
     /// Number of channels
@@ -243,6 +275,36 @@ public:
     /// Clears all the samples in the object's output and internal processing
     /// buffers.
     virtual void clear();
+
+    /// Enables source contribution tracing. May only be called once the sample
+    /// rate and channel count are configured and before any non-empty input
+    /// has been supplied (i.e. directly after construction or clear()).
+    /// Repeating the call before the stream starts replaces the base frame
+    /// number. Throws std::invalid_argument if the current configuration is
+    /// not supported by this tracing implementation.
+    void enableSourceTrace(uint64_t firstFrame);
+
+    /// Reads output samples together with the source contribution rows.
+    /// Reads at most 'capacity' frames; 'rows' is entirely replaced by exactly
+    /// as many rows as frames returned, one row per frame for all channels.
+    /// Throws std::logic_error if source tracing is not enabled.
+    uint receiveSamples(SAMPLETYPE *pcm, uint capacity,
+                        std::vector<SourceRow> &rows);
+
+    /// Legacy read: when tracing is enabled the matching rows are removed in
+    /// lock-step so later traced reads never get misaligned.
+    virtual uint receiveSamples(SAMPLETYPE *output, uint maxSamples);
+
+    /// Legacy discard-only read, likewise keeping PCM and rows aligned.
+    virtual uint receiveSamples(uint maxSamples);
+
+    /// Trims the output count; when tracing, rows are trimmed as well.
+    virtual uint adjustAmountOfSamples(uint numSamples);
+
+    /// Number of SourceWeight terms currently held inside the object for
+    /// pending/undelivered frames. Rows already handed out to callers are not
+    /// counted.
+    size_t getTraceStorageTerms() const;
 
     /// Changes a setting controlling the processing system behaviour. See the
     /// 'SETTING_...' defines for available setting ID's.

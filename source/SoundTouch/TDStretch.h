@@ -48,6 +48,7 @@
 #include "STTypes.h"
 #include "RateTransposer.h"
 #include "FIFOSamplePipe.h"
+#include "TracePipe.h"
 
 namespace soundtouch
 {
@@ -123,9 +124,18 @@ protected:
     int slopingDivider;
     float nominalSkip;
     float skipFract;
-    FIFOSampleBuffer outputBuffer;
-    FIFOSampleBuffer inputBuffer;
+    TracePipe outputPipe;
+    TracePipe inputPipe;
     BOOL bQuickSeek;
+
+    /// Source identity rows for the overlap mid buffer, one entry per frame
+    /// in pMidBuffer. Only maintained while source tracing is enabled.
+    std::vector<SourceRow> midBufferRows;
+
+    /// Whether source contribution tracing is active in this stage.
+    BOOL bTraceEnabled;
+
+    void processSamplesTraced();
 
     int sampleRate;
     int sequenceMs;
@@ -175,10 +185,32 @@ public:
     static TDStretch *newInstance();
     
     /// Returns the output buffer object
-    FIFOSamplePipe *getOutput() { return &outputBuffer; };
+    FIFOSamplePipe *getOutput() { return &outputPipe.pcm(); };
 
     /// Returns the input buffer object
-    FIFOSamplePipe *getInput() { return &inputBuffer; };
+    FIFOSamplePipe *getInput() { return &inputPipe.pcm(); };
+
+    /// Returns the traced output pipe.
+    TracePipe *getTraceOutput() { return &outputPipe; }
+
+    /// Returns the traced input pipe.
+    TracePipe *getTraceInput() { return &inputPipe; }
+
+    /// Enables/disables parallel source contribution tracing.
+    void setTraceEnabled(BOOL enabled);
+
+    /// Traced input entry, one source row per incoming frame.
+    void putTracedSamples(const SAMPLETYPE *samples, uint nSamples,
+                          const SourceRow *frameRows);
+
+    /// Moves all frames (PCM and rows) from another pipe into this stage.
+    void moveTracedFrom(TracePipe &src);
+
+    /// Whether tracing is currently active.
+    BOOL isTraceEnabled() const { return bTraceEnabled; }
+
+    /// Number of SourceWeight terms held in the stage's trace storage.
+    size_t getTraceStorageTerms() const;
 
     /// Sets new target tempo. Normal tempo = 'SCALE', smaller values represent slower 
     /// tempo, larger faster tempo.
@@ -202,7 +234,6 @@ public:
 
     /// Sets routine control parameters. These control are certain time constants
     /// defining how the sound is stretched to the desired duration.
-    //
     /// 'sampleRate' = sample rate of the sound
     /// 'sequenceMS' = one processing sequence length in milliseconds
     /// 'seekwindowMS' = seeking window length for scanning the best overlapping 
@@ -218,6 +249,12 @@ public:
     /// Any of the parameters to this function can be NULL, in such case corresponding parameter
     /// value isn't returned.
     void getParameters(int *pSampleRate, int *pSequenceMs, int *pSeekWindowMs, int *pOverlapMs) const;
+
+    /// Current sample rate the routine was configured with.
+    int getSettingSampleRate() const { return sampleRate; }
+
+    /// Current overlap length in frames.
+    int getOverlapLength() const { return overlapLength; }
 
     /// Adds 'numsamples' pcs of samples from the 'samples' memory position into
     /// the input of the object.

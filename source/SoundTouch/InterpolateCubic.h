@@ -46,20 +46,25 @@ class InterpolateCubic : public TransposerBase
 {
 protected:
     virtual void resetRegisters();
-    virtual int transposeMono(SAMPLETYPE *dest, 
-                        const SAMPLETYPE *src, 
+    virtual int transposeMono(SAMPLETYPE *dest,
+                        const SAMPLETYPE *src,
                         int &srcSamples);
-    virtual int transposeStereo(SAMPLETYPE *dest, 
-                        const SAMPLETYPE *src, 
+    virtual int transposeStereo(SAMPLETYPE *dest,
+                        const SAMPLETYPE *src,
                         int &srcSamples);
-    virtual int transposeMulti(SAMPLETYPE *dest, 
-                        const SAMPLETYPE *src, 
+    virtual int transposeMulti(SAMPLETYPE *dest,
+                        const SAMPLETYPE *src,
                         int &srcSamples);
 
     float fract;
 
 public:
     InterpolateCubic();
+
+    /// Traced cubic transposition, mirroring the PCM arithmetic and the
+    /// fractional position bookkeeping exactly while attaching one merged
+    /// source row per produced frame.
+    virtual int transposeTraced(TracePipe &dest, TracePipe &src);
 };
 
 }

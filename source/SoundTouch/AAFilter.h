@@ -46,6 +46,7 @@
 
 #include "STTypes.h"
 #include "FIFOSampleBuffer.h"
+#include "TracePipe.h"
 
 namespace soundtouch
 {
@@ -78,6 +79,11 @@ public:
 
     uint getLength() const;
 
+    /// Read-only access to the designed FIR coefficients and the output
+    /// scale (1/resultDivider), used to independently verify trace rows.
+    const SAMPLETYPE *getFIRCoefficients() const;
+    double getFIRScaler() const;
+
     /// Applies the filter to the given sequence of samples. 
     /// Note : The amount of outputted samples is by value of 'filter length' 
     /// smaller than the amount of input samples.
@@ -87,11 +93,16 @@ public:
                   uint numChannels) const;
 
     /// Applies the filter to the given src & dest pipes, so that processed amount of
-    /// samples get removed from src, and produced amount added to dest 
-    /// Note : The amount of outputted samples is by value of 'filter length' 
+    /// samples get removed from src, and produced amount added to dest
+    /// Note : The amount of outputted samples is by value of 'filter length'
     /// smaller than the amount of input samples.
-    uint evaluate(FIFOSampleBuffer &dest, 
+    uint evaluate(FIFOSampleBuffer &dest,
                   FIFOSampleBuffer &src) const;
+
+    /// Traced counterpart of evaluate(dest, src): PCM is filtered with the
+    /// same FIR routine, while each produced frame gets a row combining the
+    /// exact FIR coefficients and the output scale over 'length' input rows.
+    uint evaluateTraced(TracePipe &dest, TracePipe &src) const;
 
 };
 

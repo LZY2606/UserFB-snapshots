@@ -35,8 +35,10 @@
 
 #include <stddef.h>
 #include <math.h>
+#include <vector>
 #include "InterpolateCubic.h"
 #include "STTypes.h"
+#include "TracePipe.h"
 
 using namespace soundtouch;
 
@@ -197,4 +199,81 @@ int InterpolateCubic::transposeMulti(SAMPLETYPE *pdest,
     }
     srcSamples = srcCount;
     return i;
+}
+
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Source-tracing variant.
+//
+// The PCM output is produced by the untouched transpose() routine (which
+// dispatches to the exact transposeMono/transposeStereo/transposeMulti
+// expressions), so traced and non-traced runs are bit-identical by
+// construction. In parallel a deterministic replay of the fractional
+// position walk, starting from the batch-entry value of 'fract', derives
+// for every produced frame the exact four cubic coefficients (y0..y3) and
+// the four source frames they act upon. Rows are channel independent.
+//
+int InterpolateCubic::transposeTraced(TracePipe &dest, TracePipe &src)
+{
+    const int numSrcSamples = (int)src.numSamples();
+
+    // Capture the position state the PCM routine starts this batch with.
+    const float entryFract = fract;
+
+    // 1) Untouched PCM path on the PCM side of the pipes. This advances the
+    //    member 'fract' and consumes the source frames the rows must cover.
+    const int numOutput = transpose(dest.pcm(), src.pcm());
+    if (numOutput == 0)
+    {
+        return 0;
+    }
+
+    // The PCM routine removed this many whole source frames.
+    const int consumed = numSrcSamples - (int)src.pcm().numSamples();
+
+    // 2) Replay the position walk from the same entry value to build one row
+    //    per produced frame, using the identical float coefficient math.
+    std::vector<SourceRow> outRows;
+    outRows.reserve((size_t)numOutput);
+
+    int walkCount = 0;
+    float f = entryFract;
+    for (int i = 0; i < numOutput; ++i)
+    {
+        const float x3 = 1.0f;
+        const float x2 = f;
+        const float x1 = x2 * x2;
+        const float x0 = x1 * x2;
+        float y0, y1, y2, y3;
+
+        assert(f < 1.0f);
+
+        y0 =  _coeffs[0] * x0 +  _coeffs[1] * x1 +  _coeffs[2] * x2 +  _coeffs[3] * x3;
+        y1 =  _coeffs[4] * x0 +  _coeffs[5] * x1 +  _coeffs[6] * x2 +  _coeffs[7] * x3;
+        y2 =  _coeffs[8] * x0 +  _coeffs[9] * x1 + _coeffs[10] * x2 + _coeffs[11] * x3;
+        y3 = _coeffs[12] * x0 + _coeffs[13] * x1 + _coeffs[14] * x2 + _coeffs[15] * x3;
+
+        SourceRow row;
+        const float ys[4] = {y0, y1, y2, y3};
+        for (int k = 0; k < 4; ++k)
+        {
+            rowMergeScaled(row, src.rowAt((uint)(walkCount + k)), (double)ys[k]);
+        }
+        outRows.push_back(std::move(row));
+
+        f += rate;
+        int whole = (int)f;
+        f -= whole;
+        walkCount += whole;
+    }
+
+    // The replayed walk must describe exactly the frames transpose() used.
+    assert(walkCount == consumed);
+
+    // PCM was already committed/consumed by transpose(); attach the rows and
+    // drop the matching source rows so PCM and row storage stay aligned.
+    dest.commitRows((uint)numOutput, outRows.data());
+    src.consumeRowsOnly((uint)walkCount);
+    return numOutput;
 }

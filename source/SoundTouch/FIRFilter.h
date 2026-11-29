@@ -95,8 +95,15 @@ public:
 
     uint getLength() const;
 
-    virtual void setCoefficients(const SAMPLETYPE *coeffs, 
-                                 uint newLength, 
+    /// Read-only access to the FIR coefficients and the output scale. Used
+    /// by source contribution tracing, which must combine the exact same
+    /// coefficients the PCM path applies.
+    const SAMPLETYPE *getCoefficients() const { return filterCoeffs; }
+    uint getResultDivFactor() const { return resultDivFactor; }
+    SAMPLETYPE getResultDivider() const { return resultDivider; }
+
+    virtual void setCoefficients(const SAMPLETYPE *coeffs,
+                                 uint newLength,
                                  uint uResultDivFactor);
 };
 

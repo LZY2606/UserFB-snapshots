@@ -208,8 +208,8 @@ uint AAFilter::evaluate(SAMPLETYPE *dest, const SAMPLETYPE *src, uint numSamples
 
 
 /// Applies the filter to the given src & dest pipes, so that processed amount of
-/// samples get removed from src, and produced amount added to dest 
-/// Note : The amount of outputted samples is by value of 'filter length' 
+/// samples get removed from src, and produced amount added to dest
+/// Note : The amount of outputted samples is by value of 'filter length'
 /// smaller than the amount of input samples.
 uint AAFilter::evaluate(FIFOSampleBuffer &dest, FIFOSampleBuffer &src) const
 {
@@ -234,7 +234,58 @@ uint AAFilter::evaluate(FIFOSampleBuffer &dest, FIFOSampleBuffer &src) const
 }
 
 
+/// Traced counterpart of evaluate(dest, src). The PCM filtering is the same
+/// FIR routine; in parallel each produced frame is described by the exact FIR
+/// coefficients divided by the FIR output scale, combining the rows of the
+/// 'length' input frames the convolution actually reads.
+uint AAFilter::evaluateTraced(TracePipe &dest, TracePipe &src) const
+{
+    uint numSrcSamples = src.numSamples();
+    int numChannels = src.getChannels();
+    uint len = pFIR->getLength();
+
+    if (numSrcSamples < len) return 0;
+
+    // PCM path, identical to evaluate(FIFOSampleBuffer&, ...).
+    SAMPLETYPE *pdest = dest.ptrEnd(numSrcSamples);
+    uint result = pFIR->evaluate(pdest, src.pcm().ptrBegin(),
+                                 numSrcSamples, (uint)numChannels);
+
+    const SAMPLETYPE *coeffs = pFIR->getCoefficients();
+    const double scaler = 1.0 / (double)pFIR->getResultDivider();
+
+    std::vector<SourceRow> outRows(result);
+    for (uint j = 0; j < result; ++j)
+    {
+        SourceRow &row = outRows[j];
+        for (uint i = 0; i < len; ++i)
+        {
+            const double weight = (double)coeffs[i] * scaler;
+            rowMergeScaled(row, src.rowAt(j + i), weight);
+        }
+    }
+
+    dest.commit(result, outRows.data());
+    // Mirror evaluate(): only the consumed prefix is removed; the final
+    // 'len' frames stay in the source pipe together with their rows.
+    src.receiveSamples(result);
+    return result;
+}
+
+
 uint AAFilter::getLength() const
 {
     return pFIR->getLength();
+}
+
+
+const SAMPLETYPE *AAFilter::getFIRCoefficients() const
+{
+    return pFIR->getCoefficients();
+}
+
+
+double AAFilter::getFIRScaler() const
+{
+    return 1.0 / (double)pFIR->getResultDivider();
 }

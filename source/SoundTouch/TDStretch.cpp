@@ -82,8 +82,11 @@ static const short _scanOffsets[5][24]={
  *****************************************************************************/
 
 
-TDStretch::TDStretch() : FIFOProcessor(&outputBuffer)
+TDStretch::TDStretch()
 {
+    // Bind the output pipe after the TracePipe member is constructed.
+    setOutPipe(&outputPipe.pcm());
+
     bQuickSeek = FALSE;
     channels = 2;
 
@@ -96,6 +99,8 @@ TDStretch::TDStretch() : FIFOProcessor(&outputBuffer)
 
 //    outDebt = 0;
     skipFract = 0;
+
+    bTraceEnabled = FALSE;
 
     tempo = 1.0f;
     setParameters(44100, DEFAULT_SEQUENCE_MS, DEFAULT_SEEKWINDOW_MS, DEFAULT_OVERLAP_MS);
@@ -210,12 +215,14 @@ void TDStretch::overlapMono(SAMPLETYPE *pOutput, const SAMPLETYPE *pInput) const
 void TDStretch::clearMidBuffer()
 {
     memset(pMidBuffer, 0, channels * sizeof(SAMPLETYPE) * overlapLength);
+    midBufferRows.clear();
+    midBufferRows.resize(overlapLength);
 }
 
 
 void TDStretch::clearInput()
 {
-    inputBuffer.clear();
+    inputPipe.clear();
     clearMidBuffer();
 }
 
@@ -223,7 +230,7 @@ void TDStretch::clearInput()
 // Clears the sample buffers
 void TDStretch::clear()
 {
-    outputBuffer.clear();
+    outputPipe.clear();
     clearInput();
 }
 
@@ -473,8 +480,8 @@ void TDStretch::setChannels(int numChannels)
 //    assert(numChannels == 1 || numChannels == 2);
 
     channels = numChannels;
-    inputBuffer.setChannels(channels);
-    outputBuffer.setChannels(channels);
+    inputPipe.setChannels(channels);
+    outputPipe.setChannels(channels);
 
     // re-init overlap/buffer
     overlapLength=0;
@@ -524,7 +531,7 @@ void TDStretch::processSamples()
 
     /* Removed this small optimization - can introduce a click to sound when tempo setting
        crosses the nominal value
-    if (tempo == 1.0f) 
+    if (tempo == 1.0f)
     {
         // tempo not changed from the original, so bypass the processing
         processNominalTempo();
@@ -532,20 +539,23 @@ void TDStretch::processSamples()
     }
     */
 
+    FIFOSampleBuffer &inBuf = inputPipe.pcm();
+    FIFOSampleBuffer &outBuf = outputPipe.pcm();
+
     // Process samples as long as there are enough samples in 'inputBuffer'
     // to form a processing frame.
-    while ((int)inputBuffer.numSamples() >= sampleReq) 
+    while ((int)inBuf.numSamples() >= sampleReq)
     {
         // If tempo differs from the normal ('SCALE'), scan for the best overlapping
         // position
-        offset = seekBestOverlapPosition(inputBuffer.ptrBegin());
+        offset = seekBestOverlapPosition(inBuf.ptrBegin());
 
-        // Mix the samples in the 'inputBuffer' at position of 'offset' with the 
+        // Mix the samples in the 'inputBuffer' at position of 'offset' with the
         // samples in 'midBuffer' using sliding overlapping
         // ... first partially overlap with the end of the previous sequence
         // (that's in 'midBuffer')
-        overlap(outputBuffer.ptrEnd((uint)overlapLength), inputBuffer.ptrBegin(), (uint)offset);
-        outputBuffer.putSamples((uint)overlapLength);
+        overlap(outBuf.ptrEnd((uint)overlapLength), inBuf.ptrBegin(), (uint)offset);
+        outBuf.putSamples((uint)overlapLength);
 
         // ... then copy sequence samples from 'inputBuffer' to output:
 
@@ -553,18 +563,18 @@ void TDStretch::processSamples()
         temp = (seekWindowLength - 2 * overlapLength);
 
         // crosscheck that we don't have buffer overflow...
-        if ((int)inputBuffer.numSamples() < (offset + temp + overlapLength * 2))
+        if ((int)inBuf.numSamples() < (offset + temp + overlapLength * 2))
         {
             continue;    // just in case, shouldn't really happen
         }
 
-        outputBuffer.putSamples(inputBuffer.ptrBegin() + channels * (offset + overlapLength), (uint)temp);
+        outBuf.putSamples(inBuf.ptrBegin() + channels * (offset + overlapLength), (uint)temp);
 
-        // Copies the end of the current sequence from 'inputBuffer' to 
-        // 'midBuffer' for being mixed with the beginning of the next 
+        // Copies the end of the current sequence from 'inputBuffer' to
+        // 'midBuffer' for being mixed with the beginning of the next
         // processing sequence and so on
-        assert((offset + temp + overlapLength * 2) <= (int)inputBuffer.numSamples());
-        memcpy(pMidBuffer, inputBuffer.ptrBegin() + channels * (offset + temp + overlapLength), 
+        assert((offset + temp + overlapLength * 2) <= (int)inBuf.numSamples());
+        memcpy(pMidBuffer, inBuf.ptrBegin() + channels * (offset + temp + overlapLength),
             channels * sizeof(SAMPLETYPE) * overlapLength);
 
         // Remove the processed samples from the input buffer. Update
@@ -573,7 +583,79 @@ void TDStretch::processSamples()
         skipFract += nominalSkip;   // real skip size
         ovlSkip = (int)skipFract;   // rounded to integer skip
         skipFract -= ovlSkip;       // maintain the fraction part, i.e. real vs. integer skip
-        inputBuffer.receiveSamples((uint)ovlSkip);
+        inBuf.receiveSamples((uint)ovlSkip);
+    }
+}
+
+
+// Traced counterpart of processSamples(). The WSOLA window selection still
+// runs on the original PCM; only the bookkeeping of which source frames end
+// up in each output sample is added. The PCM operations are identical to the
+// non-traced path so the produced samples stay bit-identical.
+void TDStretch::processSamplesTraced()
+{
+    int ovlSkip, offset;
+    int temp;
+
+    FIFOSampleBuffer &inBuf = inputPipe.pcm();
+    FIFOSampleBuffer &outBuf = outputPipe.pcm();
+
+    while ((int)inBuf.numSamples() >= sampleReq)
+    {
+        // Identical window selection as the non-traced path.
+        offset = seekBestOverlapPosition(inBuf.ptrBegin());
+
+        // PCM overlap, exactly as in processSamples().
+        overlap(outBuf.ptrEnd((uint)overlapLength), inBuf.ptrBegin(), (uint)offset);
+
+        // Matching rows: linear fade-in from the chosen window, linear
+        // fade-out from the previous sequence held in the mid buffer.
+        std::vector<SourceRow> overlapRows(overlapLength);
+        const double invOvl = 1.0 / (double)overlapLength;
+        for (int i = 0; i < overlapLength; ++i)
+        {
+            SourceRow &row = overlapRows[i];
+            const double fadeIn = (double)i * invOvl;
+            const double fadeOut = 1.0 - fadeIn;
+
+            rowMergeScaled(row, inputPipe.rowAt((uint)(offset + i)), fadeIn);
+            rowMergeScaled(row, midBufferRows[i], fadeOut);
+        }
+        outputPipe.commit((uint)overlapLength, overlapRows.data());
+
+        // length of sequence
+        temp = (seekWindowLength - 2 * overlapLength);
+
+        if ((int)inBuf.numSamples() < (offset + temp + overlapLength * 2))
+        {
+            continue;    // just in case, shouldn't really happen
+        }
+
+        // Copy section: coefficients are exactly 1. The PCM is counted by
+        // outBuf.putSamples() above, so only the rows still need to be added.
+        outBuf.putSamples(inBuf.ptrBegin() + channels * (offset + overlapLength), (uint)temp);
+        std::vector<SourceRow> copyRows(temp);
+        for (int i = 0; i < temp; ++i)
+        {
+            copyRows[i] = inputPipe.rowAt((uint)(offset + overlapLength + i));
+        }
+        outputPipe.commitRows((uint)temp, copyRows.data());
+
+        // Refresh the mid buffer PCM and its rows.
+        assert((offset + temp + overlapLength * 2) <= (int)inBuf.numSamples());
+        memcpy(pMidBuffer, inBuf.ptrBegin() + channels * (offset + temp + overlapLength),
+            channels * sizeof(SAMPLETYPE) * overlapLength);
+        for (int i = 0; i < overlapLength; ++i)
+        {
+            midBufferRows[i] = inputPipe.rowAt((uint)(offset + temp + overlapLength + i));
+        }
+
+        // Same skip bookkeeping as the non-traced path; drop the consumed
+        // frames from both PCM and row storage.
+        skipFract += nominalSkip;
+        ovlSkip = (int)skipFract;
+        skipFract -= ovlSkip;
+        inputPipe.receiveSamples((uint)ovlSkip);
     }
 }
 
@@ -582,10 +664,52 @@ void TDStretch::processSamples()
 // the input of the object.
 void TDStretch::putSamples(const SAMPLETYPE *samples, uint nSamples)
 {
-    // Add the samples into the input buffer
-    inputBuffer.putSamples(samples, nSamples);
+    // Non-traced path: touch the PCM buffer only, row storage stays empty.
+    inputPipe.pcm().putSamples(samples, nSamples);
     // Process the samples in input buffer
     processSamples();
+}
+
+
+// Traced input entry: samples arrive together with one source row per frame.
+void TDStretch::putTracedSamples(const SAMPLETYPE *samples, uint nSamples,
+                                 const SourceRow *frameRows)
+{
+    inputPipe.putTraced(samples, nSamples, frameRows);
+    processSamplesTraced();
+}
+
+
+// Traced stage-to-stage move: consumes every frame of 'src' (PCM and rows)
+// into this stage's input pipe and runs the traced WSOLA processing.
+void TDStretch::moveTracedFrom(TracePipe &src)
+{
+    uint n = src.numSamples();
+    if (n == 0) return;
+    inputPipe.copyFrom(src, 0, n);
+    src.receiveSamples(n);
+    processSamplesTraced();
+}
+
+
+void TDStretch::setTraceEnabled(BOOL enabled)
+{
+    bTraceEnabled = enabled;
+    if (enabled)
+    {
+        midBufferRows.assign(overlapLength, SourceRow());
+    }
+}
+
+
+size_t TDStretch::getTraceStorageTerms() const
+{
+    size_t total = inputPipe.storageTerms() + outputPipe.storageTerms();
+    for (const SourceRow &row : midBufferRows)
+    {
+        total += row.size();
+    }
+    return total;
 }
 
 
