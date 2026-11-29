@@ -488,6 +488,419 @@ void MP4Track::WriteSampleDependency(
     WriteSample( pBytes, numBytes, duration, renderingOffset, isSyncSample );
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Endpoint based time scale rescaling.
+//
+// Q(t) = floor(t * newScale / oldScale).  Every stored endpoint is converted
+// with Q and the per sample duration/offset are differences of converted
+// endpoints, so rounding never accumulates independently per sample.  All
+// arithmetic uses 64 bit unsigned values with explicit overflow checks.
+//
+// The whole conversion is validated into local storage first.  Only after
+// every check has passed is the track mutated, which keeps a rejected track
+// (including its pending sample write buffer) untouched.
+
+namespace {
+
+inline uint64_t atomMaxValue( int width )
+{
+    return (width >= 64) ? ~(uint64_t)0 : ((uint64_t)1 << width) - 1;
+}
+
+// floor(t*num/den) without overflowing any intermediate product.  num and
+// den are 32 bit time scales; t may be a full 64 bit timeline value.
+bool quantizeChecked( uint64_t t, uint32_t num, uint32_t den, uint64_t& out )
+{
+    if( den == 0 )
+        return false;
+
+    const uint64_t q = t / den;
+    const uint64_t r = t % den;
+
+    // r < den <= 2^32-1 and num <= 2^32-1, so r*num always fits 64 bits.
+    if( num != 0 && q > (~(uint64_t)0) / num )
+        return false;
+    const uint64_t hi = q * (uint64_t)num;
+    const uint64_t lo = (r * (uint64_t)num) / den;
+
+    if( hi > (~(uint64_t)0) - lo )
+        return false;
+    out = hi + lo;
+    return true;
+}
+
+bool addChecked( uint64_t a, uint64_t b, uint64_t& out )
+{
+    if( a > (~(uint64_t)0) - b )
+        return false;
+    out = a + b;
+    return true;
+}
+
+bool mulChecked( uint64_t a, uint64_t b, uint64_t& out )
+{
+    if( a != 0 && b > (~(uint64_t)0) / a )
+        return false;
+    out = a * b;
+    return true;
+}
+
+struct TimingRun {
+    uint64_t count;
+    uint64_t value;
+};
+
+void appendTimingRun( std::vector<TimingRun>& runs, uint64_t value )
+{
+    if( !runs.empty() && runs.back().value == value )
+        runs.back().count += 1;
+    else {
+        TimingRun run;
+        run.count = 1;
+        run.value = value;
+        runs.push_back( run );
+    }
+}
+
+// Table entry counts are marked read-only to keep external callers from
+// corrupting them; an internal rewrite of a whole table may set them.
+void setTableCount( MP4Integer32Property* pCount, uint64_t value )
+{
+    const bool readOnly = pCount->IsReadOnly();
+    pCount->SetReadOnly( false );
+    pCount->SetValue( value );
+    pCount->SetReadOnly( readOnly );
+}
+
+} // namespace
+
+bool MP4Track::RescaleTimeScale( uint32_t newScale )
+{
+    // Files opened read-only cannot be rewritten; a zero time scale is not
+    // representable in mdhd.
+    if( !m_File.IsWriteMode() || newScale == 0 )
+        return false;
+
+    const uint32_t oldScale = m_pTimeScaleProperty->GetValue();
+    if( oldScale == 0 )
+        return false;
+
+    // Only non-fragmented, single sample description avc1/mp4a tracks are
+    // supported.
+    if( m_File.FindAtom( "moov.mvex" ) != NULL )
+        return false;
+
+    MP4Atom* pStsdAtom = m_trakAtom.FindAtom( "trak.mdia.minf.stbl.stsd" );
+    if( pStsdAtom == NULL || pStsdAtom->GetNumberOfChildAtoms() != 1 )
+        return false;
+
+    const char* mediaDataName = pStsdAtom->GetChildAtom( 0 )->GetType();
+    const uint32_t mediaDataId = ATOMID( mediaDataName );
+    if( mediaDataId != ATOMID("avc1") && mediaDataId != ATOMID("mp4a") )
+        return false;
+
+    // The chunk mapping never selects any other sample description.
+    const uint32_t stscCount = m_pStscCountProperty->GetValue();
+    for( uint32_t i = 0; i < stscCount; ++i ) {
+        if( m_pStscSampleDescrIndexProperty->GetValue( i ) != 1 )
+            return false;
+    }
+
+    const uint32_t numSamples = GetNumberOfSamples();
+    const uint32_t numStts = m_pSttsCountProperty->GetValue();
+
+    // stts has to describe exactly the samples known to stsz/stz2.
+    uint64_t sttsSamples = 0;
+    for( uint32_t i = 0; i < numStts; ++i ) {
+        const uint64_t count = m_pSttsSampleCountProperty->GetValue( i );
+        if( count == 0 )
+            return false;
+        if( !addChecked( sttsSamples, count, sttsSamples ) )
+            return false;
+    }
+    if( sttsSamples != (uint64_t)numSamples )
+        return false;
+
+    // The sample durations must form a valid timeline and mdhd duration may
+    // not claim less than the samples actually describe.
+    const int durationWidth =
+        (m_pMediaDurationProperty->GetType() == Integer64Property) ? 64 : 32;
+    const uint64_t oldDuration = m_pMediaDurationProperty->GetValue();
+
+    uint64_t oldSttsDuration = 0;
+    for( uint32_t i = 0; i < numStts; ++i ) {
+        const uint64_t count = m_pSttsSampleCountProperty->GetValue( i );
+        const uint64_t delta = m_pSttsSampleDeltaProperty->GetValue( i );
+        if( delta == 0 )
+            return false;                     // zero duration sample
+        uint64_t span = 0;
+        if( !mulChecked( count, delta, span ) )
+            return false;
+        if( !addChecked( oldSttsDuration, span, oldSttsDuration ) )
+            return false;
+    }
+    if( oldSttsDuration > oldDuration )
+        return false;
+
+    // The new mdhd duration is Q(old mdhd duration).  It must be non-zero
+    // when a non-zero duration is claimed and fit the mdhd field.
+    uint64_t newDuration = 0;
+    if( !quantizeChecked( oldDuration, newScale, oldScale, newDuration ) )
+        return false;
+    if( oldDuration != 0 && newDuration == 0 )
+        return false;                         // converted duration is zero
+    if( newDuration > atomMaxValue( durationWidth ) )
+        return false;
+
+    // composition offsets (when present).  This library writes ctts version
+    // 0 (unsigned offsets); version 1 offsets are signed and a negative one
+    // is rejected.
+    const bool haveCtts = (m_pCttsCountProperty != NULL)
+                          && (m_pCttsCountProperty->GetValue() > 0);
+    std::vector<TimingRun> cttsEntries;
+    if( haveCtts ) {
+        const uint32_t numCtts = m_pCttsCountProperty->GetValue();
+
+        int cttsVersion = 0;
+        MP4Atom* pCttsAtom =
+            m_trakAtom.FindAtom( "trak.mdia.minf.stbl.ctts" );
+        if( pCttsAtom != NULL ) {
+            MP4Property* pVersionProperty = NULL;
+            uint32_t versionIndex = 0;
+            if( pCttsAtom->FindProperty( "ctts.version",
+                                         &pVersionProperty, &versionIndex ) &&
+                    pVersionProperty != NULL ) {
+                cttsVersion = (int)((MP4IntegerProperty*)pVersionProperty)
+                              ->GetValue( versionIndex );
+            }
+        }
+
+        uint64_t cttsSamples = 0;
+        for( uint32_t i = 0; i < numCtts; ++i ) {
+            const uint64_t count = m_pCttsSampleCountProperty->GetValue( i );
+            const uint64_t offset = m_pCttsSampleOffsetProperty->GetValue( i );
+            if( count == 0 )
+                return false;
+            if( cttsVersion >= 1 && offset > UINT64_C(0x7FFFFFFF) )
+                return false;                 // negative composition offset
+            if( !addChecked( cttsSamples, count, cttsSamples ) )
+                return false;
+
+            TimingRun run;
+            run.count = count;
+            run.value = offset;
+            cttsEntries.push_back( run );
+        }
+        if( cttsSamples != sttsSamples )
+            return false;
+    }
+
+    // Edit segments are either ordinary rate-1 media segments or empty
+    // segments carrying the media_time -1 sentinel.  An empty segment is
+    // identified by its media_time, not by its rate field.
+    int editMediaTimeWidth = 32;
+    if( m_pElstCountProperty != NULL ) {
+        editMediaTimeWidth =
+            (m_pElstMediaTimeProperty->GetType() == Integer64Property) ? 64 : 32;
+        const uint64_t emptySentinel = atomMaxValue( editMediaTimeWidth );
+        const uint32_t numEdits = m_pElstCountProperty->GetValue();
+        for( uint32_t i = 0; i < numEdits; ++i ) {
+            const uint64_t mediaTime = m_pElstMediaTimeProperty->GetValue( i );
+            if( mediaTime == emptySentinel )
+                continue;                     // empty edit
+            if( m_pElstRateProperty->GetValue( i ) != 1 )
+                return false;                 // non-unit media segment
+        }
+    }
+
+    // Build the new run lists by walking every sample endpoint.  This is also
+    // where zero or unrepresentable converted durations/offsets are rejected.
+    std::vector<TimingRun> newStts;
+    std::vector<TimingRun> newCtts;
+    newStts.reserve( numStts );
+    if( haveCtts )
+        newCtts.reserve( cttsEntries.size() );
+
+    uint64_t dts = 0;
+    size_t cttsCursor = 0;
+    uint64_t cttsUsed = 0;
+
+    for( uint32_t i = 0; i < numStts; ++i ) {
+        const uint64_t count = m_pSttsSampleCountProperty->GetValue( i );
+        const uint64_t delta = m_pSttsSampleDeltaProperty->GetValue( i );
+
+        for( uint64_t s = 0; s < count; ++s ) {
+            uint64_t nextDts = 0;
+            if( !addChecked( dts, delta, nextDts ) )
+                return false;
+
+            uint64_t qDts = 0;
+            uint64_t qNext = 0;
+            if( !quantizeChecked( dts, newScale, oldScale, qDts ) ||
+                    !quantizeChecked( nextDts, newScale, oldScale, qNext ) )
+                return false;
+
+            const uint64_t newDelta = qNext - qDts;
+            if( newDelta == 0 )
+                return false;                 // converted duration is zero
+            if( newDelta > atomMaxValue( 32 ) )
+                return false;
+
+            appendTimingRun( newStts, newDelta );
+
+            if( haveCtts ) {
+                while( cttsCursor < cttsEntries.size() &&
+                        cttsUsed == cttsEntries[cttsCursor].count ) {
+                    cttsCursor++;
+                    cttsUsed = 0;
+                }
+                if( cttsCursor >= cttsEntries.size() )
+                    return false;             // fewer ctts samples than stts
+
+                const uint64_t offset = cttsEntries[cttsCursor].value;
+                uint64_t composed = 0;
+                if( !addChecked( dts, offset, composed ) )
+                    return false;
+                uint64_t qComposed = 0;
+                if( !quantizeChecked( composed, newScale, oldScale, qComposed ) )
+                    return false;
+
+                const uint64_t newOffset = qComposed - qDts;
+                if( newOffset > atomMaxValue( 32 ) )
+                    return false;
+
+                appendTimingRun( newCtts, newOffset );
+                cttsUsed++;
+            }
+
+            dts = nextDts;
+        }
+    }
+
+    // Every ctts entry has to be consumed and no entry may remain partially
+    // used once the samples are exhausted.
+    if( haveCtts ) {
+        while( cttsCursor < cttsEntries.size() &&
+                cttsUsed == cttsEntries[cttsCursor].count ) {
+            cttsCursor++;
+            cttsUsed = 0;
+        }
+        if( cttsCursor != cttsEntries.size() || cttsUsed != 0 )
+            return false;                     // extra or partially used ctts
+    }
+
+    // Convert edit media times now that the layout is valid.
+    std::vector<uint64_t> newEditMediaTimes;
+    if( m_pElstCountProperty != NULL ) {
+        const uint32_t numEdits = m_pElstCountProperty->GetValue();
+        newEditMediaTimes.reserve( numEdits );
+        const uint64_t emptySentinel = atomMaxValue( editMediaTimeWidth );
+
+        for( uint32_t i = 0; i < numEdits; ++i ) {
+            const uint64_t mediaTime = m_pElstMediaTimeProperty->GetValue( i );
+            if( mediaTime == emptySentinel ) {
+                newEditMediaTimes.push_back( mediaTime );  // empty edit
+                continue;
+            }
+            uint64_t converted = 0;
+            if( !quantizeChecked( mediaTime, newScale, oldScale, converted ) )
+                return false;
+            if( converted > atomMaxValue( editMediaTimeWidth ) )
+                return false;
+            newEditMediaTimes.push_back( converted );
+        }
+    }
+
+    // A fixed sample duration configured before writing samples moves to the
+    // new scale.  MP4_INVALID_DURATION is a sentinel meaning "not fixed" and
+    // is left alone; a real duration must not quantize to zero.
+    uint64_t convertedFixedDuration = m_fixedSampleDuration;
+    if( m_fixedSampleDuration != 0 &&
+            m_fixedSampleDuration != MP4_INVALID_DURATION ) {
+        if( !quantizeChecked( m_fixedSampleDuration, newScale, oldScale,
+                              convertedFixedDuration ) )
+            return false;
+        if( convertedFixedDuration == 0 )
+            return false;                     // converted duration is zero
+    }
+
+    // All validation passed: apply the changes.
+
+    m_pSttsSampleCountProperty->SetCount( 0 );
+    m_pSttsSampleDeltaProperty->SetCount( 0 );
+    for( size_t i = 0; i < newStts.size(); ++i ) {
+        m_pSttsSampleCountProperty->AddValue( (uint32_t)newStts[i].count );
+        m_pSttsSampleDeltaProperty->AddValue( (uint32_t)newStts[i].value );
+    }
+    setTableCount( m_pSttsCountProperty, newStts.size() );
+
+    if( haveCtts ) {
+        m_pCttsSampleCountProperty->SetCount( 0 );
+        m_pCttsSampleOffsetProperty->SetCount( 0 );
+        for( size_t i = 0; i < newCtts.size(); ++i ) {
+            m_pCttsSampleCountProperty->AddValue( (uint32_t)newCtts[i].count );
+            m_pCttsSampleOffsetProperty->AddValue( (uint32_t)newCtts[i].value );
+        }
+        setTableCount( m_pCttsCountProperty, newCtts.size() );
+    }
+
+    if( m_pElstCountProperty != NULL ) {
+        const uint64_t emptySentinel = atomMaxValue( editMediaTimeWidth );
+        for( size_t i = 0; i < newEditMediaTimes.size(); ++i ) {
+            if( newEditMediaTimes[i] == emptySentinel )
+                continue;
+            m_pElstMediaTimeProperty->SetValue( newEditMediaTimes[i], (uint32_t)i );
+        }
+    }
+
+    m_pMediaDurationProperty->SetValue( newDuration );
+    m_File.SetTrackTimeScale( m_trackId, newScale );
+
+    // The sequential timing/lookup caches describe the old tables.
+    m_cachedSttsIndex = 0;
+    m_cachedSttsSid = MP4_INVALID_SAMPLE_ID;
+    m_cachedSttsElapsed = 0;
+
+    m_cachedCttsIndex = 0;
+    m_cachedCttsSid = MP4_INVALID_SAMPLE_ID;
+
+    m_cachedSfoChunkId = MP4_INVALID_CHUNK_ID;
+    m_cachedSfoSampleId = MP4_INVALID_SAMPLE_ID;
+    m_cachedSfoSampleOffset = 0;
+
+    m_cachedReadSampleId = MP4_INVALID_SAMPLE_ID;
+
+    // Keep chunking in the new time scale.  A sample count based policy is
+    // unchanged; a duration based threshold becomes max(1, Q(threshold)).
+    // The duration accumulated by samples already sitting in the chunk buffer
+    // is converted too so the accumulator continues in the same units; this
+    // does not change which samples are already buffered.
+    if( m_chunkDuration != 0 ) {
+        uint64_t converted = 0;
+        if( quantizeChecked( m_chunkDuration, newScale, oldScale, converted ) )
+            m_chunkDuration = converted;
+        else
+            m_chunkDuration = 0;
+    }
+    if( m_samplesPerChunk == 0 && m_durationPerChunk != 0 ) {
+        uint64_t converted = 0;
+        if( quantizeChecked( m_durationPerChunk, newScale, oldScale, converted ) )
+            m_durationPerChunk = (converted == 0) ? 1 : converted;
+        else
+            m_durationPerChunk = 1;
+    }
+
+    // A fixed sample duration specified before any sample was written also
+    // has to move to the new time scale.
+    if( m_fixedSampleDuration != 0 &&
+            m_fixedSampleDuration != MP4_INVALID_DURATION ) {
+        m_fixedSampleDuration = convertedFixedDuration;
+    }
+
+    return true;
+}
+
+
 void MP4Track::WriteChunkBuffer()
 {
     if (m_sizeOfDataInChunkBuffer == 0) {

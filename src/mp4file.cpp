@@ -3550,6 +3550,15 @@ void MP4File::SetTrackTimeScale(MP4TrackId trackId, uint32_t value)
     SetTrackIntegerProperty(trackId, "mdia.mdhd.timeScale", value);
 }
 
+bool MP4File::RescaleTrackTimeScale(MP4TrackId trackId, uint32_t value)
+{
+    PROTECT_WRITE_OPERATION();
+
+    // FindTrackIndex throws for unknown tracks; surface that as a plain
+    // failure to the caller of the public wrapper.
+    return m_pTracks[FindTrackIndex(trackId)]->RescaleTimeScale(value);
+}
+
 MP4Duration MP4File::GetTrackDuration(MP4TrackId trackId)
 {
     return GetTrackIntegerProperty(trackId, "mdia.mdhd.duration");

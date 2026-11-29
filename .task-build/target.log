@@ -1,0 +1,33 @@
+CASE quantize endpoints_variable checks=63
+CASE quantize merge_and_split checks=36
+CASE quantize 64bit_endpoints checks=20
+CASE quantize audio_track checks=38
+GROUP quantize cases=4 checks=157 COMPLETE
+CASE state pending_chunk_and_append checks=47
+CASE state second_chunk_after_rescale checks=26
+CASE state edits_and_other_tracks checks=37
+CASE state empty_edit_nonunit_rate checks=19
+CASE state caches_refreshed_on_create checks=32
+CASE state fixed_duration_before_write checks=8
+CASE state layout_preserved checks=41
+GROUP state cases=7 checks=210 COMPLETE
+CASE reject zero_scale checks=7
+CASE reject zero_duration_samples checks=8
+CASE reject quantizes_to_zero checks=5
+CASE reject unrepresentable_duration checks=6
+CASE reject unsupported_track checks=6
+CASE reject non_unit_edit_rate checks=7
+CASE reject negative_ctts checks=10
+CASE reject bad_stts_table checks=8
+CASE reject after_write_continues checks=22
+CASE reject same_scale_still_validates checks=5
+RescaleTrackTimeScale: operation not permitted in read mode (/Users/lzy/pro/UserFB/workspace/RE20261129Z02181/attempts/20261129T161018020710Z/repo/src/mp4file.cpp,3555)
+CASE reject read_mode checks=4
+GROUP reject cases=11 checks=88 COMPLETE
+CASE compat legacy_setter_fields checks=16
+SetIntegerProperty: operation not permitted in read mode (/Users/lzy/pro/UserFB/workspace/RE20261129Z02181/attempts/20261129T161018020710Z/repo/src/mp4file.cpp,860)
+SetTrackTimeScale: invalid value (/Users/lzy/pro/UserFB/workspace/RE20261129Z02181/attempts/20261129T161018020710Z/repo/src/mp4file.cpp,3548)
+CASE compat legacy_rejects_zero_and_readonly checks=6
+CASE compat setter_after_rescale checks=8
+GROUP compat cases=3 checks=30 COMPLETE
+TARGET_COMPLETE cases=25

@@ -103,6 +103,13 @@ public:
         bool           isSyncSample,
         uint32_t       dependencyFlags );
 
+    // Rewrite all sample timing (and the media time scale) so that the
+    // samples keep their original presentation when the track time scale
+    // changes. Returns false (leaving the track untouched) if the track or
+    // its layout is not supported or the conversion cannot be represented.
+    bool RescaleTimeScale(
+        uint32_t newScale );
+
     virtual void FinishWrite(uint32_t options = 0);
 
     uint64_t    GetDuration();      // in track timeScale units

@@ -166,6 +166,68 @@ bool MP4SetTrackTimeScale(
     MP4TrackId    trackId,
     uint32_t      value );
 
+/** Rescale a track's media time base in place.
+ *
+ *  MP4RescaleTrackTimeScale changes the media time scale of an existing
+ *  (or still-being-written) track while preserving the presentation of its
+ *  samples. Unlike MP4SetTrackTimeScale(), which only rewrites the
+ *  <b>mdhd.timeScale</b> field and therefore changes the real-time duration
+ *  of the samples, this call also rewrites the sample timing tables so that
+ *  every sample keeps its original position.
+ *
+ *  The conversion is endpoint based. For a track whose old time scale is
+ *  <b>S</b> and new time scale is <b>N</b>, define
+ *  <b>Q(t) = floor(t*N/S)</b>. For every sample with decode timestamp
+ *  <b>d</b>, duration <b>u</b> and composition offset <b>c</b> the new
+ *  values are <b>Q(d)</b>, <b>Q(d+u)-Q(d)</b> and <b>Q(d+c)-Q(d)</b>
+ *  respectively. The per-sample values are never rounded independently.
+ *  Rewritten <b>stts</b>/<b>ctts</b> entries are run-length encoded, merging
+ *  adjacent equal values. Sample order, sample bytes, sync flags, chunk
+ *  membership and chunk offsets are left untouched. The media duration in
+ *  <b>mdhd</b> becomes <b>Q(duration)</b>. Non-empty edit list media times
+ *  are converted the same way; empty edits (media_time -1) keep -1. Segment
+ *  durations, <b>tkhd</b> duration, the movie time scale and movie duration,
+ *  and all other tracks are left unchanged.
+ *
+ *  The track must be a non-fragmented, single sample description
+ *  <b>avc1</b> or <b>mp4a</b> track whose <b>ctts</b> offsets are
+ *  non-negative and whose edits are either rate 1 media segments or empty
+ *  (media_time -1) segments. Unsupported tracks or layouts, a zero new
+ *  time scale, zero-duration samples, durations which quantize to zero,
+ *  values that do not fit their atoms, and malformed tables cause the call
+ *  to fail without changing the track or flushing its pending sample write
+ *  buffer.
+ *
+ *  The call is only valid for a file opened for creation or modification.
+ *  After success, cached per-sample timing lookups, time-to-sample lookups
+ *  and edit lookups immediately reflect the new tables. Pending samples in
+ *  the in-memory chunk and the chunking policy continue in the new time
+ *  scale: a duration based policy uses max(1,Q(old threshold)) and a sample
+ *  count based policy is unchanged. Subsequent MP4WriteSample() calls take
+ *  their explicit durations/offsets in the new time scale, and a fixed
+ *  sample duration configured before writing is converted too. Re-reading
+ *  the file after MP4Close() yields the same values; values already
+ *  rewritten are never converted again while flushing.
+ *
+ *  A later lossy conversion is not guaranteed to be identical to a single
+ *  direct conversion. Allocation failures and low-level I/O failures are
+ *  reported as failure but do not guarantee byte-level rollback.
+ *
+ *  @param hFile handle of file for operation.
+ *  @param trackId id of track for operation.
+ *  @param newScale desired time scale (ticks per second) for the track.
+ *
+ *  @return <b>true</b> on success, <b>false</b> on failure.
+ *
+ *  @see MP4SetTrackTimeScale()
+ *  @see MP4GetTrackTimeScale()
+ */
+MP4V2_EXPORT
+bool MP4RescaleTrackTimeScale(
+    MP4FileHandle hFile,
+    MP4TrackId    trackId,
+    uint32_t      newScale );
+
 /** Get ISO-639-2/T language code of a track.
  *  The language code is a 3-char alpha code consisting of lower-case letters.
  *
