@@ -29,6 +29,7 @@ export { default as AudioClip } from './clips/AudioClip.js';
 export { default as ImageClip } from './clips/ImageClip.js';
 export { default as TextClip }  from './clips/TextClip.js';
 export { default as ShapeClip } from './clips/ShapeClip.js';
+export { default as CompositionClip } from './clips/CompositionClip.js';
 
 // ─── Effects ──────────────────────────────────────────────────────────────────
 export { default as Effect }     from './effects/Effect.js';
@@ -66,6 +67,7 @@ export { default as XmlNamespaceManager, VF_NAMESPACE, VF_PREFIX } from './inter
 // ─── Preview ─────────────────────────────────────────────────────────────────
 export { default as PreviewPlayer }   from './preview/PreviewPlayer.js';
 export { default as PreviewRenderer } from './preview/PreviewRenderer.js';
+export { default as CompositionEvaluator } from './preview/CompositionEvaluator.js';
 
 // ─── Caption & Motion Typography Engine ──────────────────────────────────────
 

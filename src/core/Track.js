@@ -16,6 +16,7 @@ import ImageClip from '../clips/ImageClip.js';
 import TextClip from '../clips/TextClip.js';
 import ShapeClip from '../clips/ShapeClip.js';
 import CaptionClip from '../captions/CaptionClip.js';
+import CompositionClip from '../clips/CompositionClip.js';
 import { TRACK_TYPES, ASSET_TYPES } from '../utils/Constants.js';
 
 class Track {
@@ -159,7 +160,21 @@ class Track {
     return clip;
   }
 
-  // ─── Clip management ──────────────────────────────────────────────────────────
+  /**
+   * Add a nested composition: a clip that plays an entire child Timeline.
+   *
+   * @param {import('./Timeline.js').default} childTimeline
+   * @param {object} options - Forwarded to CompositionClip (outPoint is required).
+   * @returns {CompositionClip}
+   */
+  addComposition(childTimeline, options = {}) {
+    const clip = new CompositionClip(childTimeline, {
+      startTime: this._nextStartTime(),
+      ...options,
+    });
+    this._attach(clip);
+    return clip;
+  }
 
   /**
    * Retrieve a clip by ID.

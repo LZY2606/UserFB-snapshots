@@ -19,6 +19,7 @@ export const CLIP_TYPES = Object.freeze({
   IMAGE: 'image',
   TEXT: 'text',
   SHAPE: 'shape',
+  COMPOSITION: 'composition',
 });
 
 /** Asset media types. */

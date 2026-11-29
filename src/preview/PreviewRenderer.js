@@ -3,10 +3,17 @@
  * Composites a single timeline frame from the active clip stack.
  *
  * PreviewRenderer is environment-agnostic by design: the actual pixel
- * operations are delegated to a pluggable `backend` (Canvas2D, WebGL,
- * node-canvas, OffscreenCanvas, etc.).  This class provides the compositing
- * logic and effect pipeline dispatch.
+ * operations are delegated to one of two mutually exclusive drivers:
+ *
+ *   - a pluggable `backend` (Canvas2D, WebGL, node-canvas, OffscreenCanvas, …)
+ *   - a pure-JavaScript CPU compositor configured with
+ *     `{ width, height, readFrame }` (see CompositionEvaluator).
+ *
+ * In CPU mode clips with enabled effects and non-1×/reversed VideoClips are
+ * rejected; nested CompositionClips are fully supported.
  */
+
+import CompositionEvaluator from './CompositionEvaluator.js';
 
 class PreviewRenderer {
   /**
@@ -15,6 +22,8 @@ class PreviewRenderer {
    * @param {object} [options.backend=null] - Rendering backend instance.
    *        Expected interface: { clear(), drawVideo(), drawImage(), drawText(),
    *          drawShape(), applyEffect(), getFrame() }
+   * @param {{width:number,height:number,readFrame:Function}} [options.cpu=null]
+   *        CPU compositor configuration.  Mutually exclusive with `backend`.
    */
   constructor(timeline, options = {}) {
     /** @type {import('../core/Timeline.js').default} */
@@ -22,6 +31,16 @@ class PreviewRenderer {
 
     /** @type {object|null} */
     this.backend = options.backend ?? null;
+
+    /** @type {{width:number,height:number,readFrame:Function}|null} */
+    this.cpu = options.cpu ?? null;
+
+    if (this.backend && this.cpu) {
+      throw new TypeError('PreviewRenderer: options.backend and options.cpu are mutually exclusive.');
+    }
+
+    /** @type {CompositionEvaluator|null} */
+    this._evaluator = this.cpu ? new CompositionEvaluator(timeline, this.cpu) : null;
 
     /** @type {number} Last rendered frame number. */
     this._lastFrame = -1;
@@ -36,14 +55,22 @@ class PreviewRenderer {
    * Composite all active clips at `time` and return a frame.
    *
    * @param {number} time - Timeline position in seconds.
-   * @returns {Promise<object>} Resolves to a backend-specific frame object.
+   * @returns {Promise<object>} Resolves to a backend-specific or CPU frame object.
    */
   async render(time) {
+    if (this.cpu) {
+      // Each call owns an independent snapshot and provider-frame cache, so
+      // overlapping renders on the same renderer never share state.
+      const frame = await this._evaluator.render(time);
+      this._lastFrame = this.timeline.timeToFrame(time);
+      return frame;
+    }
+
     if (this._rendering) {
       throw new Error('PreviewRenderer.render() called while a render is already in progress.');
     }
 
-    // TODO: Implement the compositing pipeline:
+    // TODO: Implement the full backend compositing pipeline:
     //   1. Resolve clips active at `time` via this.timeline.getClipsAtTime(time).
     //   2. Sort by track z-order (bottom → top).
     //   3. For each clip:
@@ -110,6 +137,9 @@ class PreviewRenderer {
    * @returns {PreviewRenderer} this (chainable)
    */
   setBackend(backend) {
+    if (this.cpu) {
+      throw new Error('PreviewRenderer: cannot set a backend while options.cpu is active.');
+    }
     this.backend = backend;
     return this;
   }

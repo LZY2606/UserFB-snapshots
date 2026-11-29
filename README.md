@@ -250,6 +250,52 @@ box.cornerRadius(8);
 
 ---
 
+### `CompositionClip` — nested compositions
+
+A `CompositionClip` (type `'composition'`) replays an entire child `Timeline`
+as one clip on a parent track. Instances can be trimmed, retimed and faded
+independently, and the same child can back any number of instances (a DAG) —
+only ancestor cycles are rejected.
+
+```js
+import { CompositionClip } from 'videoforge';
+
+const group = track.addComposition(childProject.timeline, {
+  startTime: 1,     // parent-timeline position (seconds)
+  inPoint: 0.5,     // child-timeline in-point
+  outPoint: 2.5,    // child-timeline out-point (required)
+  playbackRate: 2,  // child seconds consumed per parent second
+  opacity: 0.5,     // group opacity in [0, 1]
+});
+
+group.duration;       // (outPoint - inPoint) / playbackRate → 1s
+group.childTimeline;  // the child Timeline reference
+```
+
+Time mapping never rounds to a frame grid:
+
+```
+childTime(t) = inPoint + (t - startTime) * playbackRate
+```
+
+`split(time)` takes a **parent-timeline absolute time**, converts it through
+`playbackRate`, and keeps both halves in phase with the original at every
+visible instant. `copy()` assigns a new id but shares the same child timeline.
+All constructor arguments are validated with `RangeError`.
+
+**Group opacity.** When a composition is composited, the child's tracks are
+flattened onto a private transparent surface and the instance `opacity` is
+applied **once to that finished group** (premultiplied colour and alpha are
+scaled together) before blending onto the parent. It is never pushed down onto
+individual leaves, and the child is never flattened directly into the parent
+layer — so one translucent child layer over another yields a different result
+than per-leaf opacity.
+
+**No JSON persistence yet** — composition clips are session-only and are not
+written by the JSON/EDL/Premiere/FCPXML exporters.
+
+---
+
 ### Effects
 
 ```js
@@ -858,6 +904,57 @@ console.log(player.currentTime);  // seconds
 console.log(player.state);        // 'playing' | 'paused' | 'idle' | 'ended'
 ```
 
+#### CPU compositor (`options.cpu`)
+
+`PreviewRenderer` accepts a second, backend-free driver for Node-side previews
+and tests. It is mutually exclusive with `options.backend`:
+
+```js
+const renderer = new PreviewRenderer(project.timeline, {
+  cpu: {
+    width: 1920,
+    height: 1080,
+    // Called with the original VideoClip object and its already-resolved
+    // source time. May return a frame synchronously or as a Promise.
+    readFrame(videoClip, sourceTime) {
+      return { width: 1920, height: 1080, data: decodedRgbaUint8Clamped };
+    },
+  },
+});
+
+const frame = await renderer.render(1.5);    // { width, height, data }
+await renderer.getFrame(1.5);                // same pipeline
+await renderer.renderRange(0, 1, onFrame);   // same pipeline, per frame
+```
+
+`data` is a straight (non-premultiplied) row-major `Uint8ClampedArray` of RGBA
+bytes. Behaviour:
+
+- `readFrame` never opens a video file and never touches the browser — the
+  caller supplies decoded pixels.
+- Tracks composite bottom → top (`Project.getTracks()` order) and clips in
+  `getClips()` order, using source-over.
+- Hidden tracks/clips and clips outside the half-open active interval
+  `[startTime, endTime)` are skipped **without reading media**.
+- Nested `CompositionClip`s are fully evaluated; every ancestor cycle or more
+  than 32 levels of nesting is rejected before `readFrame` is called. Sharing a
+  child timeline between sibling instances is legal (a DAG).
+- In CPU mode, leaves other than `VideoClip` are skipped; a `VideoClip` with an
+  active effect, a non-1× rate or reversed playback is rejected explicitly.
+- All projects must use the same `width`/`height`; mismatched frame dimensions,
+  bad storage types or wrong byte lengths reject the render.
+
+**Snapshot boundary.** A single `render()` captures everything it needs —
+track order, clip membership, visibility, trims, playback rates and group
+opacities, for every reachable project — synchronously, *before the first
+`await`*. Edits made while a provider is still pending do not affect that
+render; the next `render()` sees them. Within one request the same leaf object
+at the same source time is read exactly once, while distinct phases of a shared
+child are evaluated separately. Different requests — including overlapping ones
+on the same renderer — own independent snapshots and provider-frame caches, so
+no frame data is shared between them. Provider buffers are copied on receipt
+and never mutated; a failed read rejects its caller and can simply be retried.
+
 ---
 
 ## File Structure
@@ -876,7 +973,8 @@ src/
 │   ├── AudioClip.js      Audio with volume/pan/speed controls
 │   ├── ImageClip.js      Still image with 2-D transforms
 │   ├── TextClip.js       Synthetic text renderer
-│   └── ShapeClip.js      Synthetic geometry renderer
+│   ├── ShapeClip.js      Synthetic geometry renderer
+│   └── CompositionClip.js Nested child-timeline composition clip
 │
 ├── effects/
 │   ├── Effect.js         Abstract base for all effects
@@ -930,8 +1028,9 @@ src/
 │       └── ProgressParser.js        Parses FFmpeg stderr for progress
 │
 ├── preview/
-│   ├── PreviewPlayer.js    Playback driver (rAF / setInterval)
-│   └── PreviewRenderer.js  Frame compositor (backend-agnostic)
+│   ├── PreviewPlayer.js       Playback driver (rAF / setInterval)
+│   ├── PreviewRenderer.js     Frame compositor (backend or CPU)
+│   └── CompositionEvaluator.js Pure-JS CPU compositor (opacity, snapshots)
 │
 ├── utils/
 │   ├── IdGenerator.js     Prefixed unique IDs + UUID v4
