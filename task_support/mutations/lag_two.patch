@@ -1,0 +1,13 @@
+--- a/libfaad/sbr_hfgen.c
++++ b/libfaad/sbr_hfgen.c
+@@ -157,8 +157,8 @@
+                         temp3_r
+                       +(MUL_R(a0_r, temp2_r) -
+                         MUL_R(a0_i, temp2_i) +
+-                        MUL_R(a1_r, temp1_r) -
+-                        MUL_R(a1_i, temp1_i));
++                        MUL_R(a1_r, temp3_r) -
++                        MUL_R(a1_i, temp3_i));
+                     QMF_IM(Xhigh[l + offset][k]) =
+                         temp3_i
+                       +(MUL_R(a0_i, temp2_r) +

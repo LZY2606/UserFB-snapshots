@@ -1,0 +1,10 @@
+--- a/libfaad/sbr_hfgen.c
++++ b/libfaad/sbr_hfgen.c
+@@ -599,6 +599,7 @@
+     {
+         sbr->bwArray[ch][i] = mapNewBw(sbr->bs_invf_mode[ch][i], sbr->bs_invf_mode_prev[ch][i]);
+ 
++        sbr->bwArray_prev[ch][i] = 0;
+         if (sbr->bwArray[ch][i] < sbr->bwArray_prev[ch][i])
+             sbr->bwArray[ch][i] = MUL_F(sbr->bwArray[ch][i], FRAC_CONST(0.75)) + MUL_F(sbr->bwArray_prev[ch][i], FRAC_CONST(0.25));
+         else
