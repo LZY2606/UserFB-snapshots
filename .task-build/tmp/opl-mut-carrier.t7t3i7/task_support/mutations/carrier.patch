@@ -1,0 +1,11 @@
+--- a/src/chips/dosbox/dbopl.cpp
++++ b/src/chips/dosbox/dbopl.cpp
+@@ -991,7 +991,7 @@
+ 			next = Op(2)->GetSample( next );
+ 			sample = static_cast<Bit32u>(Op(3)->GetSample( next ));
+ 		} else if ( mode == sm3AMFM ) {
+-			sample = out0;
++			sample = 0;
+ 			Bits next = Op(1)->GetSample( 0 );
+ 			next = Op(2)->GetSample( next );
+ 			sample += static_cast<Bit32u>(Op(3)->GetSample( next ));

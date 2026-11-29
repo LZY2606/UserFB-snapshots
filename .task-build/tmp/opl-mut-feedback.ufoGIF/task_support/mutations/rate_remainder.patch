@@ -1,0 +1,11 @@
+--- a/src/chips/dosbox/dbopl.cpp
++++ b/src/chips/dosbox/dbopl.cpp
+@@ -439,7 +439,7 @@
+ INLINE Bit32s Operator::RateForward( Bit32u add ) {
+ 	rateIndex += add;
+ 	Bit32s ret = rateIndex >> RATE_SH;
+-	rateIndex = rateIndex & RATE_MASK;
++	rateIndex = 0;
+ 	return ret;
+ }
+ 

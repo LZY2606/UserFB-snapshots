@@ -1,0 +1,11 @@
+--- a/src/chips/dosbox/dbopl.cpp
++++ b/src/chips/dosbox/dbopl.cpp
+@@ -981,7 +981,7 @@
+ 		old[0] = old[1];
+ 		old[1] = static_cast<Bit32u>(Op(0)->GetSample( mod ));
+ 		Bit32s sample;
+-		Bit32s out0 = old[0];
++		Bit32s out0 = old[1];
+ 		if ( mode == sm2AM || mode == sm3AM ) {
+ 			sample = static_cast<Bit32u>(out0 + Op(1)->GetSample( 0 ));
+ 		} else if ( mode == sm2FM || mode == sm3FM ) {

@@ -1,0 +1,6 @@
+{
+  "repo": "Wohlstand/libADLMIDI",
+  "commit": "7e6e045d4e3f2614963a545e4bdfc95677e32673",
+  "source_family": "ADLMIDI (README lines 4-9)",
+  "closure": "C/C++ compiler, CMake and system C/C++ runtime/libm only; optional audio devices, SF3/HQ/serial/network disabled"
+}

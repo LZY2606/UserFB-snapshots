@@ -1,0 +1,91 @@
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test COMPILER_SUPPORTS_CXX14
+-- Performing Test COMPILER_SUPPORTS_CXX14 - Success
+== Your C++ compiler supports C++14, YMFM emulator will be ENABLED
+==== libADLMIDI options ====
+libADLMIDI_STATIC        = ON
+libADLMIDI_SHARED        = OFF
+WITH_UNIT_TESTS          = OFF
+WITH_MIDI_SEQUENCER      = OFF
+WITH_EMBEDDED_BANKS      = ON
+WITH_HQ_RESAMPLER        = OFF
+WITH_XMI_SUPPORT         = ON
+USE_DOSBOX_EMULATOR      = ON
+USE_NUKED_EMULATOR       = OFF
+USE_OPAL_EMULATOR        = OFF
+USE_JAVA_EMULATOR        = OFF
+USE_ESFMU_EMULATOR       = OFF
+USE_MAME_EMULATOR        = OFF
+USE_YMFM_EMULATOR        = OFF
+USE_HW_SERIAL            = OFF
+===== Utils and extras =====
+WITH_GENADLDATA          = OFF
+WITH_GENADLDATA_COMMENTS = OFF
+WITH_MIDIPLAY            = OFF
+MIDIPLAY_WAVE_ONLY       = OFF
+WITH_ADLMIDI2            = OFF
+WITH_VLC_PLUGIN          = OFF
+WITH_OLD_UTILS           = OFF
+WITH_MUS2MID             = OFF
+WITH_XMI2MID             = OFF
+EXAMPLE_SDL2_AUDIO       = OFF
+WITH_ALSASEQ             = OFF
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/Z20073/attempts/20261129T164746233361Z/repo/.task-build/tmp/opl-mut-carrier.tN53nt/.task-build/lib
+[ 10%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/adlmidi.cpp.o
+[ 10%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/adlmidi_load.cpp.o
+[ 15%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/adlmidi_midiplay.cpp.o
+[ 21%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/adlmidi_opl3.cpp.o
+[ 26%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/adlmidi_private.cpp.o
+[ 31%] Building C object CMakeFiles/ADLMIDI_static.dir/src/wopl/wopl_file.c.o
+[ 36%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_ail.c.o
+[ 42%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_apogee.c.o
+[ 52%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_dmx.c.o
+[ 52%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_generic.c.o
+[ 57%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_hmi_sos.c.o
+[ 63%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_msadlib.c.o
+[ 68%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_oconnell.c.o
+[ 73%] Building C object CMakeFiles/ADLMIDI_static.dir/src/models/model_win9x.c.o
+[ 84%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/chips/dosbox_opl3.cpp.o
+[ 84%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/chips/dosbox_opl2.cpp.o
+[ 94%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/inst_db_no_grey.cpp.o
+[ 94%] Building CXX object CMakeFiles/ADLMIDI_static.dir/src/chips/dosbox/dbopl.cpp.o
+/Users/lzy/pro/UserFB/workspace/Z20073/attempts/20261129T164746233361Z/repo/.task-build/tmp/opl-mut-carrier.tN53nt/src/chips/dosbox/dbopl.cpp:1621:15: warning: 'offsetof' on non-POD type 'DBOPL::Chip' [-Winvalid-offsetof]
+ 1621 |                 Bitu blah = offsetof( DBOPL::Chip, chan ) + index * sizeof( DBOPL::Channel );
+      |                             ^                      ~~~~
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+/Users/lzy/pro/UserFB/workspace/Z20073/attempts/20261129T164746233361Z/repo/.task-build/tmp/opl-mut-carrier.tN53nt/src/chips/dosbox/dbopl.cpp:1635:15: warning: 'offsetof' on non-POD type 'DBOPL::Channel' [-Winvalid-offsetof]
+ 1635 |                 Bitu blah = offsetof( DBOPL::Channel, op ) + opNum * sizeof( DBOPL::Operator );
+      |                             ^                         ~~
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+2 warnings generated.
+[100%] Linking CXX static library libADLMIDI.a
+[100%] Built target ADLMIDI_static
+PRODUCTION_BUILD_OK
+TARGET_BUILD_OK
+OPL_QUANTIZATION_OK frames=512 energy=1.140991
+EXAMPLE_ARTIFACT_OK
+  algorithm 1 variant 0 first PCM divergence frame=1 core=(83,83) ref=(84,84)
+FAIL tests/opl_contract.cpp:663 pcmOk
+CASE operators attack_sustain checks=7012
+CASE operators natural_decay checks=49154
+CASE operators total_level_modulation checks=4
+CASE operators phase_and_rate_remainder checks=16644
+GROUP operators cases=4 checks=72814 COMPLETE
+CASE topology feedback_ordering checks=769
