@@ -1,0 +1,11 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/Z20078/attempts/20261129T164837561580Z/repo/.task-build/baseline-e69eea18dd7e73307afeb9ce2954b88d4cbb77f6592d88fdb7871425f4bd6e51/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20078/attempts/20261129T164837561580Z/repo/.task-build/baseline-e69eea18dd7e73307afeb9ce2954b88d4cbb77f6592d88fdb7871425f4bd6e51/upstream/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20078/attempts/20261129T164837561580Z/repo/.task-build/baseline-e69eea18dd7e73307afeb9ce2954b88d4cbb77f6592d88fdb7871425f4bd6e51/upstream/freetype263/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20078/attempts/20261129T164837561580Z/repo/.task-build/baseline-e69eea18dd7e73307afeb9ce2954b88d4cbb77f6592d88fdb7871425f4bd6e51/upstream/zlib/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20078/attempts/20261129T164837561580Z/repo/.task-build/baseline-e69eea18dd7e73307afeb9ce2954b88d4cbb77f6592d88fdb7871425f4bd6e51/upstream/tests/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

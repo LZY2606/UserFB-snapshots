@@ -138,6 +138,8 @@ set(OPENNURBS_PUBLIC_HEADERS
   opennurbs_safe_frame.h
   opennurbs_sectionstyle.h
   opennurbs_sha1.h
+  opennurbs_shell_integrals.h
+  opennurbs_shell_orient.h
   opennurbs_skylight.h
   opennurbs_sleeplock.h
   opennurbs_sphere.h
@@ -320,6 +322,8 @@ set(OPENNURBS_PUBLIC_SOURCES
   opennurbs_safe_frame.cpp
   opennurbs_sectionstyle.cpp
   opennurbs_sha1.cpp
+  opennurbs_shell_integrals.cpp
+  opennurbs_shell_orient.cpp
   opennurbs_skylight.cpp
   opennurbs_sleeplock.cpp
   opennurbs_sort.cpp
