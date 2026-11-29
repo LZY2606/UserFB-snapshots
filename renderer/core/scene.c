@@ -3,6 +3,7 @@
 #include "graphics.h"
 #include "maths.h"
 #include "mesh.h"
+#include "point_shadow.h"
 #include "scene.h"
 #include "skeleton.h"
 #include "texture.h"
@@ -23,7 +24,14 @@ scene_t *scene_create(vec3_t background, model_t *skybox, model_t **models,
         scene->shadow_buffer = NULL;
         scene->shadow_map = NULL;
     }
+    scene->point_shadow = NULL;
     return scene;
+}
+
+int scene_set_point_light(scene_t *scene, vec3_t position, float near,
+                          float far, int size, float bias) {
+    return point_shadow_configure(&scene->point_shadow, position, near, far,
+                                  size, bias);
 }
 
 void scene_release(scene_t *scene) {
@@ -44,5 +52,6 @@ void scene_release(scene_t *scene) {
     if (scene->shadow_map) {
         texture_release(scene->shadow_map);
     }
+    point_shadow_release(scene->point_shadow);
     free(scene);
 }

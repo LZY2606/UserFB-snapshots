@@ -4,6 +4,7 @@
 #include "graphics.h"
 #include "maths.h"
 #include "mesh.h"
+#include "point_shadow.h"
 #include "skeleton.h"
 #include "texture.h"
 
@@ -19,6 +20,7 @@ typedef struct {
     float ambient_intensity;
     float punctual_intensity;
     texture_t *shadow_map;
+    point_shadow_t *point_shadow;
     int layer_view;
 } perframe_t;
 
@@ -49,11 +51,23 @@ typedef struct {
     /* shadow mapping */
     framebuffer_t *shadow_buffer;
     texture_t *shadow_map;
+    /* optional omnidirectional point light shadow */
+    point_shadow_t *point_shadow;
 } scene_t;
 
 scene_t *scene_create(vec3_t background, model_t *skybox, model_t **models,
                       float ambient_intensity, float punctual_intensity,
                       int shadow_width, int shadow_height);
+
+/*
+ * configure the point light shadow of a scene, sizing all six faces to
+ * size x size.  size == 0 disables it and releases the faces.  returns 0 and
+ * leaves the previous configuration untouched when the arguments are
+ * invalid.  the new configuration takes effect on the next draw.
+ */
+int scene_set_point_light(scene_t *scene, vec3_t position, float near,
+                          float far, int size, float bias);
+
 void scene_release(scene_t *scene);
 
 #endif

@@ -21,6 +21,7 @@ minimal dependencies, available for Windows, macOS, and Linux.
 * Skeletal animation
 * Tangent space normal mapping
 * Shadow mapping
+* Omnidirectional (point light) shadow mapping
 * ACES tone mapping
 * Blinn–Phong reflection model
 * Physically based rendering (PBR)
@@ -133,6 +134,104 @@ Viewer [test_name [scene_name]]
 For PBR scenes, a material inspector that is very similar to the layers view
 of [Marmoset Viewer](https://marmoset.co/viewer/) is provided. Double click
 to bring it up.
+
+## Point light shadows
+
+The renderer keeps the directional shadow map as the default, and adds an
+optional omnidirectional (point light) shadow map that is off unless a scene
+enables it. There is no window, GPU or download dependency: the six depth
+faces are ordinary `framebuffer_t` instances drawn by the same rasterizer.
+
+### Interface
+
+`renderer/core/point_shadow.h` declares:
+
+```c
+typedef struct {
+    vec3_t position;
+    float near;
+    float far;
+    float bias;
+    framebuffer_t *faces[6];
+} point_shadow_t;
+
+int scene_set_point_light(scene_t *scene, vec3_t position, float near,
+                          float far, int size, float bias);
+float point_shadow_visibility(const point_shadow_t *shadow,
+                              vec3_t world_position);
+```
+
+`scene_set_point_light()` sizes all six faces to `size x size`. `size == 0`
+turns the point light off and releases the faces. For a positive `size` the
+configuration is valid when `near > 0`, `far > near`, `bias >= 0` and every
+float is finite; invalid arguments return 0 and leave the previous
+configuration untouched, valid ones return 1. `scene_t` owns the resulting
+`point_shadow_t` (NULL when disabled); scenes release their own faces, may be
+reconfigured at any time, and never share faces with another scene. The
+existing `scene_create()` interface is unchanged.
+
+The configuration is carried through `perframe_t.point_shadow`, which
+`test_draw_scene()` copies from the scene into a local frame before drawing,
+and into the blinn and pbr shader uniforms. `point_shadow_visibility()` is the
+single entry point shared by every material.
+
+### Capture
+
+While a point light is configured, `test_draw_scene()` renders six 90 degree
+perspective shadow passes before the main camera pass. Every opaque model is
+drawn, independent of the main camera frustum, using the usual model
+transform, skinning/attachment, double sided and alpha-cutoff handling. Each
+face has its own framebuffer, cleared to depth 1, and its own view-projection
+matrix built from the light position; `near`/`far` are positive distances
+along each face's view axis, not a sphere radius. The faces store the
+rasterizer's `[0, 1]` perspective depth directly, not a quantized color
+buffer. After the six passes the model uniforms are restored for the camera
+pass.
+
+### Coordinates
+
+Faces use the same order and orientation as the existing cubemap convention
+(`px, nx, py, ny, pz, nz`, including its major-axis tie breaking rule). With
+`s = 2u - 1`, `t = 2v - 1`, the inverse directions are:
+
+| face | inverse direction |
+| ---- | ----------------- |
+| px   | `( 1, -t, -s)`    |
+| nx   | `(-1, -t,  s)`    |
+| py   | `( s,  1,  t)`    |
+| ny   | `( s, -1, -t)`    |
+| pz   | `( s, -t,  1)`    |
+| nz   | `(-s, -t, -1)`    |
+
+Pixel centers are `u = (x + 0.5) / size` and `v = (y + 0.5) / size`, and the
+depth rows follow this convention. The capture matrices and this readback
+mapping are a matched pair.
+
+### Sampling
+
+`point_shadow_visibility()` selects a face from `world_position - position`.
+A receiver whose major axis distance is outside `[near, far]`, or that sits
+exactly on the light, returns 1. On the selected face it takes nine equal
+weight taps at offsets `{-1, 0, 1} / size` around the receiver's `u`/`v`.
+A tap outside the face is remapped into the neighbouring face before indexing;
+only at the final face is `floor(u * size)` / `floor(v * size)` clamped. The
+raw texel depth is read without interpolation. A stored `d < 1` is converted
+back to the axis distance with `near * far / (far - d * (far - near))`, then
+multiplied by the length of the actual texel center's inverse direction to get
+a radial occluder distance. The receiver is occluded when its euclidean
+distance to the light exceeds that radial distance by the world-space `bias`;
+a cleared depth of 1 never occludes. The return value is the visible fraction
+of the nine taps.
+
+### Lighting
+
+In point light mode each fragment takes the unit direction toward the light
+and uses `punctual_intensity / r^2` (zero direct light at `r == 0`). All three
+materials scale their direct light by the same visibility value. Ambient,
+IBL, emission and the `layer_view` preview are not scaled, and the old
+directional direct light and its 2D shadow map are not added on top. Lighting
+uses the perspective-correct interpolated `world_position`, never a
+normalized depth coordinate.
 
 ## Screenshots
 

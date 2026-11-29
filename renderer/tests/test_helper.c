@@ -390,6 +390,7 @@ perframe_t test_build_perframe(scene_t *scene, context_t *context) {
     perframe.ambient_intensity = scene->ambient_intensity;
     perframe.punctual_intensity = scene->punctual_intensity;
     perframe.shadow_map = scene->shadow_map;
+    perframe.point_shadow = scene->point_shadow;
     perframe.layer_view = -1;
 
     return perframe;
@@ -426,12 +427,63 @@ static void sort_models(model_t **models, mat4_t view_matrix) {
     }
 }
 
+/*
+ * render the six perspective depth faces of a point light.  each face uses
+ * its own framebuffer and its own light view-projection matrix, and all
+ * opaque models are drawn regardless of the main camera frustum.
+ */
+static void draw_point_shadow(scene_t *scene, perframe_t *perframe,
+                              model_t **models, int num_models) {
+    point_shadow_t *point_shadow = scene->point_shadow;
+    perframe_t shadow_perframe = *perframe;
+    int face, i;
+
+    shadow_perframe.point_shadow = point_shadow;
+    shadow_perframe.light_proj_matrix =
+        point_shadow_face_proj_matrix(point_shadow);
+    for (face = 0; face < 6; face++) {
+        framebuffer_t *framebuffer = point_shadow->faces[face];
+        shadow_perframe.light_view_matrix =
+            point_shadow_face_view_matrix(point_shadow, face);
+        for (i = 0; i < num_models; i++) {
+            models[i]->update(models[i], &shadow_perframe);
+        }
+        sort_models(models, shadow_perframe.light_view_matrix);
+        framebuffer_clear_depth(framebuffer, 1);
+        for (i = 0; i < num_models; i++) {
+            model_t *model = models[i];
+            if (model->opaque) {
+                model->draw(model, framebuffer, 1);
+            }
+        }
+    }
+
+    /* restore the model uniforms that the main camera pass relies on */
+    for (i = 0; i < num_models; i++) {
+        models[i]->update(models[i], perframe);
+    }
+}
+
 void test_draw_scene(scene_t *scene, framebuffer_t *framebuffer,
                      perframe_t *perframe) {
     model_t *skybox = scene->skybox;
     model_t **models = scene->models;
     int num_models = darray_size(models);
+    perframe_t local_perframe;
     int i;
+
+    /*
+     * the scene owns the point light configuration.  pass it along in a local
+     * copy so the caller's perframe is never modified; dropping the stale
+     * directional shadow map on that copy also prevents the old direct light
+     * and its 2d shadow from being added on top of the point light.
+     */
+    if (scene->point_shadow) {
+        local_perframe = *perframe;
+        local_perframe.point_shadow = scene->point_shadow;
+        local_perframe.shadow_map = NULL;
+        perframe = &local_perframe;
+    }
 
     for (i = 0; i < num_models; i++) {
         model_t *model = models[i];
@@ -451,6 +503,10 @@ void test_draw_scene(scene_t *scene, framebuffer_t *framebuffer,
             }
         }
         texture_from_depthbuffer(scene->shadow_map, scene->shadow_buffer);
+    }
+
+    if (scene->point_shadow) {
+        draw_point_shadow(scene, perframe, models, num_models);
     }
 
     sort_models(models, perframe->camera_view_matrix);
