@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import * as api from '../src/index.js';
+const {Project,PreviewRenderer}=api;
+const p=new Project({fps:24,width:2,height:1});const track=p.addTrack('video');
+const clip=track.addVideo('memory',{startTime:1,inPoint:2,outPoint:4});
+assert.equal(clip.duration,2);assert.equal(p.timeline.getClipsAtTime(1)[0],clip);assert.equal(p.timeline.getClipsAtTime(3).length,0);
+const {head,tail}=clip.split(2);assert.equal(head.duration,1);assert.equal(tail.inPoint,3);assert.equal(track.getClips().length,2);
+let clears=0;const sentinel={stamp:11};const renderer=new PreviewRenderer(p.timeline,{backend:{clear(){clears++},getFrame(){return sentinel}}});
+assert.equal(await renderer.render(1.25),sentinel);assert.equal(await renderer.getFrame(2.25),sentinel);assert.equal(clears,2);
+console.log('BASELINE_TIMELINE split=1 half_open=1 backend_calls=2');
+console.log(`COMPOSITION_EXPORT_AVAILABLE=${typeof api.CompositionClip==='function'?1:0}`);
