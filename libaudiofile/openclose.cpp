@@ -123,6 +123,13 @@ AFfilehandle afOpenFD (int fd, const char *mode, AFfilesetup setup)
 		return AF_NULL_FILEHANDLE;
 	}
 
+	if (strcmp(mode, "r+") == 0)
+	{
+		_af_error(AF_BAD_ACCMODE,
+			"edit mode \"r+\" is supported only for named files");
+		return AF_NULL_FILEHANDLE;
+	}
+
 	int access;
 	if (mode[0] == 'r')
 	{
@@ -159,6 +166,13 @@ AFfilehandle afOpenNamedFD (int fd, const char *mode, AFfilesetup setup,
 		return AF_NULL_FILEHANDLE;
 	}
 
+	if (strcmp(mode, "r+") == 0)
+	{
+		_af_error(AF_BAD_ACCMODE,
+			"edit mode \"r+\" is supported only for named files");
+		return AF_NULL_FILEHANDLE;
+	}
+
 	int access;
 	if (mode[0] == 'r')
 		access = _AF_READ_ACCESS;
@@ -190,9 +204,16 @@ AFfilehandle afOpenFile (const char *filename, const char *mode, AFfilesetup set
 		return AF_NULL_FILEHANDLE;
 	}
 
+	bool wantsEdit = (strcmp(mode, "r+") == 0);
+
 	int access;
-	if (mode[0] == 'r')
+	if (wantsEdit || mode[0] == 'r')
 	{
+		/*
+			An edit handle otherwise behaves exactly like a read
+			handle; the edit capability is tracked separately so
+			that the read, seek and query paths are unchanged.
+		*/
 		access = _AF_READ_ACCESS;
 	}
 	else if (mode[0] == 'w')
@@ -205,18 +226,37 @@ AFfilehandle afOpenFile (const char *filename, const char *mode, AFfilesetup set
 		return AF_NULL_FILEHANDLE;
 	}
 
-	File *f = File::open(filename,
-		access == _AF_READ_ACCESS ? File::ReadAccess : File::WriteAccess);
+	File::AccessMode fileAccess =
+		access == _AF_WRITE_ACCESS ? File::WriteAccess :
+		wantsEdit ? File::ReadWriteAccess : File::ReadAccess;
+
+	File *f = File::open(filename, fileAccess);
 	if (!f)
 	{
 		_af_error(AF_BAD_OPEN, "could not open file '%s'", filename);
 		return AF_NULL_FILEHANDLE;
 	}
 
-	AFfilehandle filehandle;
+	AFfilehandle filehandle = AF_NULL_FILEHANDLE;
 	if (_afOpenFile(access, f, filename, &filehandle, setup) != AF_SUCCEED)
 	{
 		delete f;
+		return AF_NULL_FILEHANDLE;
+	}
+
+	/*
+		Verify edit support only after the file has been fully
+		parsed, so an unsupported file is rejected without being
+		truncated or otherwise modified.
+	*/
+	if (wantsEdit)
+	{
+		if (filehandle->prepareForEditing() != AF_SUCCEED)
+		{
+			afCloseFile(filehandle);
+			return AF_NULL_FILEHANDLE;
+		}
+		filehandle->m_editCapable = true;
 	}
 
 	return filehandle;
@@ -234,6 +274,13 @@ AFfilehandle afOpenVirtualFile (AFvirtualfile *vf, const char *mode,
 	if (!mode)
 	{
 		_af_error(AF_BAD_ACCMODE, "null access mode");
+		return AF_NULL_FILEHANDLE;
+	}
+
+	if (strcmp(mode, "r+") == 0)
+	{
+		_af_error(AF_BAD_ACCMODE,
+			"edit mode \"r+\" is supported only for named files");
 		return AF_NULL_FILEHANDLE;
 	}
 
@@ -285,13 +332,15 @@ static status _afOpenFile (int access, File *f, const char *filename,
 
 	*file = AF_NULL_FILEHANDLE;
 
-	if (access == _AF_WRITE_ACCESS || filesetup != AF_NULL_FILESETUP)
+	bool isWriteAccess = (access == _AF_WRITE_ACCESS);
+
+	if (isWriteAccess || filesetup != AF_NULL_FILESETUP)
 	{
 		if (!_af_filesetup_ok(filesetup))
 			return AF_FAIL;
 
 		fileFormat = filesetup->fileFormat;
-		if (access == _AF_READ_ACCESS && fileFormat != AF_FILE_RAWDATA)
+		if (!isWriteAccess && fileFormat != AF_FILE_RAWDATA)
 		{
 			_af_error(AF_BAD_FILESETUP,
 				"warning: opening file for read access: "
@@ -351,9 +400,9 @@ static status _afOpenFile (int access, File *f, const char *filename,
 		filehandle->m_fileName = NULL;
 	filehandle->m_fileFormat = fileFormat;
 
-	status result = access == _AF_READ_ACCESS ?
-		filehandle->readInit(completesetup) :
-		filehandle->writeInit(completesetup);
+	status result = access == _AF_WRITE_ACCESS ?
+		filehandle->writeInit(completesetup) :
+		filehandle->readInit(completesetup);
 
 	if (result != AF_SUCCEED)
 	{

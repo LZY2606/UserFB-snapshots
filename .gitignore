@@ -9,6 +9,7 @@
 .DS_Store
 .deps
 .libs
+.task-build
 ABOUT-NLS
 COPYING
 Makefile

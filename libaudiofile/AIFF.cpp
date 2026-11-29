@@ -109,6 +109,7 @@ AIFFFile::AIFFFile()
 	m_INST_offset = 0;
 	m_AESD_offset = 0;
 	m_SSND_offset = 0;
+	m_editState = NULL;
 }
 
 /*

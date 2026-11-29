@@ -7,6 +7,7 @@ EXTRA_DIST = audiofile.exports
 libaudiofile_la_SOURCES = \
 	AIFF.cpp \
 	AIFF.h \
+	AIFFSplice.cpp \
 	AVR.cpp \
 	AVR.h \
 	AudioFormat.cpp \
@@ -79,6 +80,7 @@ libaudiofile_la_SOURCES = \
 	openclose.cpp \
 	pcm.cpp \
 	pcm.h \
+	splice.cpp \
 	query.cpp \
 	units.cpp \
 	units.h \

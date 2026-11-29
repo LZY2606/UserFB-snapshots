@@ -104,6 +104,7 @@ _AFfilehandle::_AFfilehandle()
 	m_valid = _AF_VALID_FILEHANDLE;
 	m_access = 0;
 	m_seekok = false;
+	m_editCapable = false;
 	m_fh = NULL;
 	m_fileName = NULL;
 	m_fileFormat = AF_FILE_UNKNOWN;

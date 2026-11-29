@@ -38,6 +38,7 @@ struct _AFfilehandle
 	int m_access;	// _AF_READ_ACCESS or _AF_WRITE_ACCESS
 
 	bool m_seekok;
+	bool m_editCapable;	// true if the handle may be edited in place
 
 	File *m_fh;
 
@@ -69,6 +70,27 @@ public:
 	virtual status writeInit(AFfilesetup) = 0;
 	virtual status update() = 0;
 	virtual bool isInstrumentParameterValid(AUpvlist, int) { return false; }
+
+	/*
+		Prepare an existing file for in-place editing.  This is
+		called after readInit() for handles opened with the "r+"
+		access mode.  Formats which do not support editing must
+		return AF_FAIL without modifying the file.
+	*/
+	virtual status prepareForEditing() { return AF_FAIL; }
+
+	/*
+		Splice PCM frames into the file in place, preserving the
+		remaining audio, markers, loops and other chunks.
+	*/
+	virtual status spliceFrames(int track, AFframecount start,
+		AFframecount eraseFrames, const void *insertPCM,
+		AFframecount insertFrames)
+	{
+		(void) track; (void) start; (void) eraseFrames;
+		(void) insertPCM; (void) insertFrames;
+		return AF_FAIL;
+	}
 
 	bool checkCanRead();
 	bool checkCanWrite();

@@ -3,6 +3,8 @@ AM_CPPFLAGS = -I$(top_srcdir)/libaudiofile
 noinst_PROGRAMS = \
 	adddcoffset \
 	power \
+	splice \
+	splicecxx \
 	@TEST_BIN@
 
 EXTRA_PROGRAMS = alsaplay irixread irixtestloop linuxtest osxplay
@@ -25,6 +27,9 @@ osxplay_LDFLAGS = -framework AudioUnit -framework CoreServices
 
 power_SOURCES = power.c
 power_LDADD = $(LIBAUDIOFILE) -lm
+
+splice_SOURCES = splice.c
+splicecxx_SOURCES = splice.cpp
 
 LDADD = $(LIBAUDIOFILE)
 

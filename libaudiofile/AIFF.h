@@ -40,6 +40,7 @@ class AIFFFile : public _AFfilehandle
 {
 public:
 	AIFFFile();
+	~AIFFFile();
 
 	static bool recognizeAIFF(File *fh);
 	static bool recognizeAIFFC(File *fh);
@@ -55,6 +56,11 @@ public:
 
 	bool isInstrumentParameterValid(AUpvlist, int) OVERRIDE;
 
+	status prepareForEditing() OVERRIDE;
+	status spliceFrames(int track, AFframecount start,
+		AFframecount eraseFrames, const void *insertPCM,
+		AFframecount insertFrames) OVERRIDE;
+
 private:
 	AFfileoffset m_miscellaneousPosition;
 	AFfileoffset m_FVER_offset;
@@ -63,6 +69,9 @@ private:
 	AFfileoffset m_INST_offset;
 	AFfileoffset m_AESD_offset;
 	AFfileoffset m_SSND_offset;
+
+	/* Opaque in-place editing state (see AIFFSplice.cpp). */
+	void *m_editState;
 
 	status parseFVER(const Tag &type, size_t size);
 	status parseAESD(const Tag &type, size_t size);

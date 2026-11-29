@@ -463,6 +463,16 @@ AFAPI AFfileoffset afGetTrackBytes (AFfilehandle, int track);
 AFAPI float afGetFrameSize (AFfilehandle, int track, int expand3to4);
 AFAPI float afGetVirtualFrameSize (AFfilehandle, int track, int expand3to4);
 
+/*
+	In-place editing.  afSpliceFrames() is valid only for named,
+	seekable, uncompressed AIFF files opened with access mode "r+".
+	Frames erased and inserted are measured in the file's native
+	interleaved PCM format; no virtual format conversion is applied.
+*/
+AFAPI int afSpliceFrames (AFfilehandle file, int track, AFframecount start,
+	AFframecount eraseFrames, const void *insertPCM,
+	AFframecount insertFrames);
+
 /* track data: AES data */
 /* afInitAESChannelData is obsolete -- use afInitAESChannelDataTo() */
 AFAPI void afInitAESChannelData (AFfilesetup, int track); /* obsolete */
