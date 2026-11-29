@@ -46,6 +46,19 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 #include <stdlib.h>
 #include <string.h>
 
+/* Read-only Layer III test observation points. When the test harness does not
+ * force-include its own definitions (tests/l3_model.h), these compile to nothing,
+ * so normal/baseline builds keep identical behaviour and object layout. */
+#ifndef L3_HOOK_FRAME_BEGIN
+#define L3_HOOK_FRAME_BEGIN(h, n)      ((void)0)
+#define L3_HOOK_GRANULE(g, n)          ((void)0)
+#define L3_HOOK_CHANNEL(c)             ((void)0)
+#define L3_HOOK_SCALEFACTORS(...)      ((void)0)
+#define L3_HOOK_HUFF_BEGIN(c, p)       ((void)0)
+#define L3_HOOK_HUFF_VAL(p, m)         ((void)0)
+#define L3_HOOK_POST_STEREO(...)       ((void)0)
+#endif
+
 #define MAX_FREE_FORMAT_FRAME_SIZE  2304    /* more than ISO spec's */
 #ifndef MAX_FRAME_SYNC_MATCHES
 #define MAX_FRAME_SYNC_MATCHES      10
@@ -677,6 +690,7 @@ static void L3_decode_scalefactors(const uint8_t *hdr, uint8_t *ist_pos, bs_t *b
     uint8_t scf_size[4], iscf[40];
     int i, scf_shift = gr->scalefac_scale + 1, gain_exp, scfsi = gr->scfsi;
     float gain;
+    int l3_start_bit = bs->pos, l3_end_bit;
 
     if (HDR_TEST_MPEG1(hdr))
     {
@@ -735,6 +749,9 @@ static void L3_decode_scalefactors(const uint8_t *hdr, uint8_t *ist_pos, bs_t *b
     {
         scf[i] = L3_ldexp_q2(gain, iscf[i] << scf_shift);
     }
+    l3_end_bit = bs->pos;
+    L3_HOOK_SCALEFACTORS(ch, gr, iscf, ist_pos, scf, gr->n_long_sfb + gr->n_short_sfb,
+                         gr->sfbtab, bs->buf, bs->limit / 8, l3_start_bit, l3_end_bit);
 }
 
 static const float g_pow43[129 + 16] = {
@@ -837,6 +854,7 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
                         {
                             *dst = g_pow43[16 + lsb - 16*(bs_cache >> 31)]*one;
                         }
+                        L3_HOOK_HUFF_VAL(dst, ((int32_t)bs_cache < 0 ? -lsb : lsb));
                         FLUSH_BITS(lsb ? 1 : 0);
                     }
                     CHECK_BITS;
@@ -865,6 +883,7 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
                     {
                         int lsb = leaf & 0x0F;
                         *dst = g_pow43[16 + lsb - 16*(bs_cache >> 31)]*one;
+                        L3_HOOK_HUFF_VAL(dst, ((int32_t)bs_cache < 0 ? -lsb : lsb));
                         FLUSH_BITS(lsb ? 1 : 0);
                     }
                     CHECK_BITS;
@@ -887,7 +906,7 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
             break;
         }
 #define RELOAD_SCALEFACTOR  if (!--np) { np = *sfb++/2; if (!np) break; one = *scf++; }
-#define DEQ_COUNT1(s) if (leaf & (128 >> s)) { dst[s] = ((int32_t)bs_cache < 0) ? -one : one; FLUSH_BITS(1) }
+#define DEQ_COUNT1(s) if (leaf & (128 >> s)) { int l3_sgn = ((int32_t)bs_cache < 0) ? -1 : 1; dst[s] = l3_sgn*one; L3_HOOK_HUFF_VAL(&dst[s], l3_sgn); FLUSH_BITS(1) }
         RELOAD_SCALEFACTOR;
         DEQ_COUNT1(0);
         DEQ_COUNT1(1);
@@ -1267,7 +1286,9 @@ static void L3_decode(mp3dec_t *h, mp3dec_scratch_t *s, L3_gr_info_t *gr_info, i
     for (ch = 0; ch < nch; ch++)
     {
         int layer3gr_limit = s->bs.pos + gr_info[ch].part_23_length;
+        L3_HOOK_CHANNEL(ch);
         L3_decode_scalefactors(h->header, s->ist_pos[ch], &s->bs, gr_info + ch, s->scf, ch);
+        L3_HOOK_HUFF_BEGIN(ch, s->grbuf[ch]);
         L3_huffman(s->grbuf[ch], &s->bs, gr_info + ch, s->scf, layer3gr_limit);
     }
 
@@ -1278,6 +1299,8 @@ static void L3_decode(mp3dec_t *h, mp3dec_scratch_t *s, L3_gr_info_t *gr_info, i
     {
         L3_midside_stereo(s->grbuf[0], 576);
     }
+    L3_HOOK_POST_STEREO(s->grbuf[0], nch,
+                        gr_info->n_long_sfb + gr_info->n_short_sfb, gr_info->sfbtab);
 
     for (ch = 0; ch < nch; ch++, gr_info++)
     {
@@ -1828,6 +1851,7 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 
     hdr = mp3 + i;
     memcpy(dec->header, hdr, HDR_SIZE);
+    L3_HOOK_FRAME_BEGIN(hdr, frame_size);
     info->frame_bytes = i + frame_size;
     info->frame_offset = i;
     info->channels = HDR_IS_MONO(hdr) ? 1 : 2;
@@ -1860,6 +1884,7 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
             for (igr = 0; igr < (HDR_TEST_MPEG1(hdr) ? 2 : 1); igr++, pcm += 576*info->channels)
             {
                 memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
+                L3_HOOK_GRANULE(igr, info->channels);
                 L3_decode(dec, &scratch, scratch.gr_info + igr*info->channels, info->channels);
                 mp3d_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
             }
