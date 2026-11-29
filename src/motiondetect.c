@@ -110,6 +110,12 @@ int vsMotionDetectInit(VSMotionDetect* md, const VSMotionDetectConfig* conf, con
   vsFrameNull(&md->curr);
   vsFrameNull(&md->currorig);
   vsFrameNull(&md->currtmp);
+  md->prevMask = NULL;
+  md->prevMaskStride = 0;
+  md->prevMaskValid = 0;
+  md->currMask = NULL;
+  md->currMaskStride = 0;
+  md->currMaskValid = 0;
   md->hasSeenOneFrame = 0;
   md->frameNum = 0;
 
@@ -176,6 +182,12 @@ void vsMotionDetectionCleanup(VSMotionDetect* md) {
   vsFrameFree(&md->prev);
   vsFrameFree(&md->curr);
   vsFrameFree(&md->currtmp);
+  if (md->prevMask) {
+    vs_free(md->prevMask);
+    md->prevMask = NULL;
+  }
+  md->prevMaskStride = 0;
+  md->prevMaskValid = 0;
 
   md->initialized = 0;
 }
@@ -188,8 +200,142 @@ short lm_match_better(void* thresh, void* lm){
     return 0;
 }
 
+/* implementation shared by both entry points.  `legacy` is false for the
+ * masked API, which only supports GRAY8/YUV420P/RGB24; the legacy call keeps
+ * every format vsMotionDetectInit() accepted. */
+static int motionDetectionCore(VSMotionDetect* md, LocalMotions* motions,
+                               VSFrame *frame, const uint8_t *validity,
+                               int validityStride, int legacy);
+
 int vsMotionDetection(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame) {
- assert(md->initialized==2);
+  /* the legacy entry point is the masked one with a fully valid mask (NULL);
+     it keeps accepting every format vsMotionDetectInit() supported */
+  return motionDetectionCore(md, motions, frame, NULL, 0, 1);
+}
+
+/* Copies the caller's mask into a freshly allocated, row-packed buffer with
+ * every entry normalised to 0/1.  *outMask is NULL when the mask is NULL or
+ * entirely nonzero (a fully valid reference needs no mask).  Returns 0 on
+ * allocation failure.  Nothing in md is modified. */
+static int buildMaskCopy(const VSMotionDetect* md, const uint8_t* validity,
+                         int stride, uint8_t** outMask, int* outValid) {
+  uint8_t* copy;
+  int allValid = 1;
+  int x, y;
+
+  *outMask = NULL;
+  *outValid = 0;
+  if (validity == NULL)
+    return 1;
+  for (y = 0; y < md->fi.height && allValid; y++) {
+    const uint8_t* row = validity + (size_t)y*stride;
+    for (x = 0; x < md->fi.width; x++) {
+      if (row[x] == 0) { allValid = 0; break; }
+    }
+  }
+  if (allValid)
+    return 1;
+  copy = (uint8_t*)vs_malloc((size_t)md->fi.width * (size_t)md->fi.height);
+  if (copy == NULL) {
+    vs_log_error(md->conf.modName, "malloc failed for the validity mask\n");
+    return 0;
+  }
+  /* packed rows of fi->width; unlike the caller's buffer this has no padding */
+  for (y = 0; y < md->fi.height; y++) {
+    const uint8_t* row = validity + (size_t)y*stride;
+    uint8_t* dst = copy + (size_t)y*md->fi.width;
+    for (x = 0; x < md->fi.width; x++)
+      dst[x] = row[x] ? 1 : 0;
+  }
+  *outMask = copy;
+  *outValid = 1;
+  return 1;
+}
+
+int vsMotionDetectHasPrevMask(const VSMotionDetect* md) {
+  return md->prevMaskValid;
+}
+
+int vsMotionDetectPrevMaskAt(const VSMotionDetect* md, int x, int y) {
+  if (!md->prevMaskValid) return 1;
+  return md->prevMask[(size_t)y*md->prevMaskStride + x] != 0;
+}
+
+int vsMotionDetectHasCurrMask(const VSMotionDetect* md) {
+  return md->currMaskValid;
+}
+
+int vsMotionDetectCurrMaskAt(const VSMotionDetect* md, int x, int y) {
+  if (!md->currMaskValid) return 1;
+  return md->currMask[(size_t)y*md->currMaskStride + x] != 0;
+}
+
+const uint8_t* vsMotionDetectGetPrevMask(const VSMotionDetect* md, int* stride) {
+  if (stride) *stride = md->prevMaskValid ? md->prevMaskStride : 0;
+  return md->prevMaskValid ? md->prevMask : NULL;
+}
+
+/* True if at least one pixel of the frame is usable.  Field selection and the
+ * search only ever consult the mask of the small areas they measure, so a
+ * frame with no valid pixel at all would otherwise just yield low contrast;
+ * this decides explicitly and makes the result the same on every host. */
+static int anyValidPixel(const VSMotionDetect* md, const uint8_t* validity, int stride) {
+  int x, y;
+  if (validity == NULL) return 1;
+  for (y = 0; y < md->fi.height; y++) {
+    const uint8_t* row = validity + (size_t)y*stride;
+    for (x = 0; x < md->fi.width; x++)
+      if (row[x]) return 1;
+  }
+  return 0;
+}
+
+int vsMotionDetectionMasked(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame,
+                            const uint8_t *validity, int validityStride) {
+  return motionDetectionCore(md, motions, frame, validity, validityStride, 0);
+}
+
+static int motionDetectionCore(VSMotionDetect* md, LocalMotions* motions,
+                               VSFrame *frame, const uint8_t *validity,
+                               int validityStride, int legacy) {
+  /* everything that can reject the call is checked before the first write of
+     any state: frame counter, reference frame, stored mask and motions are all
+     left untouched on the error paths. */
+  if (md == NULL || motions == NULL || frame == NULL)
+    return VS_ERROR;
+  assert(md->initialized==2);
+
+  if (!legacy &&
+      md->fi.pFormat != PF_GRAY8 && md->fi.pFormat != PF_YUV420P &&
+      md->fi.pFormat != PF_RGB24) {
+    vs_log_warn(md->conf.modName, "masked motion detection: unsupported Pixel Format (%i)\n",
+                md->fi.pFormat);
+    return VS_ERROR;
+  }
+  if (frame->data[0] == NULL)
+    return VS_ERROR;
+  if (validity != NULL && validityStride < md->fi.width) {
+    vs_log_warn(md->conf.modName,
+                "masked motion detection: validity stride %i is smaller than the width %i\n",
+                validityStride, md->fi.width);
+    return VS_ERROR;
+  }
+
+  /* One dense copy of the caller's mask serves both roles: it constrains this
+     step's search as the current-frame mask and, if prev is updated at the end,
+     becomes the stored reference mask.  Building it before touching any state
+     means an allocation failure rejects the request cleanly.  A NULL or
+     entirely-valid mask needs no copy (and keeps the legacy code path). */
+  uint8_t* maskCopy = NULL;
+  int maskCopyValid = 0;
+  if (!buildMaskCopy(md, validity, validityStride, &maskCopy, &maskCopyValid))
+    return VS_ERROR;
+
+  /* the reference pair is updated only at the very end (and only when prev is
+     updated with it); during the call the copy is the current-frame mask */
+  md->currMask = maskCopy;
+  md->currMaskStride = maskCopyValid ? md->fi.width : 0;
+  md->currMaskValid = maskCopyValid;
 
   md->currorig = *frame;
   // smoothen image to do better motion detection
@@ -198,10 +344,24 @@ int vsMotionDetection(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame)
     // we could calculate a grayscale version and use the PLANAR stuff afterwards
     // so far smoothing is only implemented for PLANAR
     vsFrameCopy(&md->curr, frame, &md->fi);
+  } else if (legacy) {
+    /* the legacy entry point keeps its original smoothing for every planar
+       format, including the ones the masked API does not support */
+    boxblurPlanar(&md->curr, frame, &md->currtmp, &md->fi,
+                  md->conf.stepSize*1/*1.4*/, BoxBlurNoColor);
   } else {
-    // box-kernel smoothing (plain average of pixels), which is fine for us
-    boxblurPlanar(&md->curr, frame, &md->currtmp, &md->fi, md->conf.stepSize*1/*1.4*/,
-               BoxBlurNoColor);
+    // box-kernel smoothing (plain average of pixels), which is fine for us.
+    // The masked blur never mixes excluded pixels into a valid one, so
+    // subtitles/corner marks cannot leak into the measured area.
+    if (boxblurPlanarMasked(&md->curr, frame, &md->currtmp, &md->fi,
+                            md->conf.stepSize*1/*1.4*/, validity,
+                            validityStride) != VS_OK) {
+      vs_free(maskCopy);
+      md->currMask = NULL;
+      md->currMaskStride = 0;
+      md->currMaskValid = 0;
+      return VS_ERROR;
+    }
     // two times yields tent-kernel smoothing, which may be better, but I don't
     //  think we need it
     //boxblurPlanar(md->curr, md->curr, md->currtmp, &md->fi, md->stepSize*1,
@@ -217,7 +377,12 @@ int vsMotionDetection(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame)
   int tripodLeadIn = md->conf.virtualTripod >= 1
                      && md->frameNum < md->conf.virtualTripod;
 
-  if (md->hasSeenOneFrame && !tripodLeadIn) {
+  /* A frame with no usable pixel has no motion to measure, but it still
+     advances the reference history and must not fabricate a zero-motion field:
+     return an empty list, as for the very first frame. */
+  int hasValidPixels = anyValidPixel(md, validity, validityStride);
+
+  if (md->hasSeenOneFrame && !tripodLeadIn && hasValidPixels) {
     LocalMotions motionscoarse;
     LocalMotions motionsfine;
     vs_vector_init(&motionsfine,0);
@@ -297,9 +462,21 @@ int vsMotionDetection(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame)
   }
 
   // for tripod we keep a certain reference frame
-  if(md->conf.virtualTripod < 1 || md->frameNum < md->conf.virtualTripod)
-    // copy current frame (smoothed) to prev for next frame comparison
+  if(md->conf.virtualTripod < 1 || md->frameNum < md->conf.virtualTripod) {
+    // copy current frame (smoothed) to prev for next frame comparison; the
+    // mask is committed exactly here, so it always belongs to the frame in
+    // prev (a virtual-tripod reference keeps the mask it was locked with)
+    vs_free(md->prevMask);
+    md->prevMask = maskCopy;
+    md->prevMaskStride = maskCopyValid ? md->fi.width : 0;
+    md->prevMaskValid = maskCopyValid;
+    maskCopy = NULL;
     vsFrameCopy(&md->prev, &md->curr, &md->fi);
+  }
+  vs_free(maskCopy);  // only left over when a tripod reference is kept
+  md->currMask = NULL;
+  md->currMaskStride = 0;
+  md->currMaskValid = 0;
   md->frameNum++;
   return VS_OK;
 }
@@ -359,7 +536,10 @@ int initFields(VSMotionDetect* md, VSMotionDetectFields* fs,
 
 /** \see contrastSubImg*/
 double contrastSubImgPlanar(VSMotionDetect* md, const Field* field) {
-  return contrastSubImg1(md->curr.data[0], field, md->curr.linesize[0], md->fi.height);
+  if (!vsMotionDetectHasCurrMask(md))
+    return contrastSubImg1(md->curr.data[0], field, md->curr.linesize[0], md->fi.height);
+  return contrastSubImgMasked(md, md->curr.data[0], field,
+                              md->curr.linesize[0], md->fi.height, 1, 0);
 }
 
 /**
@@ -371,9 +551,50 @@ double contrastSubImgPacked(VSMotionDetect* md, const Field* field) {
   unsigned char* const I = md->curr.data[0];
   int linesize = md->curr.linesize[0]; // linesize in bytes
   int bpp      = md->fi.bytesPerPixel;
+  if (vsMotionDetectHasCurrMask(md)) {
+    return (contrastSubImgMasked(md, I,     field, linesize, md->fi.height, bpp, 0)
+            + contrastSubImgMasked(md, I + 1, field, linesize, md->fi.height, bpp, 0)
+            + contrastSubImgMasked(md, I + 2, field, linesize, md->fi.height, bpp, 0)) / 3;
+  }
   return (contrastSubImg(I,     field, linesize, md->fi.height, bpp)
           + contrastSubImg(I + 1, field, linesize, md->fi.height, bpp)
           + contrastSubImg(I + 2, field, linesize, md->fi.height, bpp)) / 3;
+}
+
+/**
+   Michelson contrast over the pixels of a field that the current-frame mask
+   allows, used by field selection.  A field with fewer than half of its pixels
+   valid is discarded (returns 0, the value selectfields() treats as "not
+   usable"); for the rest the formula is the same as contrastSubImg().
+   \param I pointer to framebuffer (offset to the wanted channel for packed data)
+   \param channelOffset added to the byte offset inside a packed pixel
+*/
+double contrastSubImgMasked(const VSMotionDetect* md, unsigned char* const I,
+                            const Field* field, int linesize, int height,
+                            int bytesPerPixel, int channelOffset) {
+  int s2 = field->size / 2;
+  int j, k;
+  unsigned char mini = 255;
+  unsigned char maxi = 0;
+  int count = 0;
+  const unsigned char* p = I + (field->x - s2) * bytesPerPixel
+                             + channelOffset + (field->y - s2) * linesize;
+  for (j = 0; j < field->size; j++) {
+    int y = field->y - s2 + j;
+    for (k = 0; k < field->size; k++) {
+      int x = field->x - s2 + k;
+      if (vsMotionDetectCurrMaskAt(md, x, y)) {
+        unsigned char v = p[k * bytesPerPixel];
+        mini = (mini < v) ? mini : v;
+        maxi = (maxi > v) ? maxi : v;
+        count++;
+      }
+    }
+    p += linesize;
+  }
+  if (count * 2 < field->size * field->size)
+    return 0; // not enough support: discard the field
+  return (maxi - mini) / (maxi + mini + 0.1);
 }
 
 /**
@@ -433,6 +654,27 @@ static int fieldSearchOffset(Vec* offset, const VSMotionDetect* md,
            y - border < 0 || y + border >= md->fi.height);
 }
 
+/* One candidate of the motion search.  With neither frame excluded this is the
+   original accumulated SAD with its early-exit threshold (bit identical to the
+   legacy path).  Otherwise it is the mean absolute difference over the pixels
+   valid in BOTH the current and the shifted reference position; the value is
+   -1 when fewer than half of the field's pixels are such pairs, so that
+   candidate cannot win.  There is no early exit there: different candidates
+   have different support and a fixed accumulated-SAD threshold would bias the
+   comparison. */
+static double searchError(VSMotionDetect* md, unsigned char* const I1,
+                          unsigned char* const I2, const Field* field,
+                          int linesize1, int linesize2, int bpp,
+                          int d_x, int d_y, double threshold) {
+  if (md->prevMaskValid || md->currMaskValid)
+    return compareSubImgMasked(md, I1, I2, field, linesize1, linesize2,
+                               md->fi.height, bpp, d_x, d_y);
+  return compareSubImg(I1, I2, field, linesize1, linesize2, md->fi.height, bpp,
+                       d_x, d_y,
+                       threshold >= (double)UINT_MAX ? UINT_MAX
+                                                     : (unsigned int)threshold);
+}
+
 /* calculates the optimal transformation for one field in Planar frames
  * (only luminance)
  */
@@ -446,6 +688,7 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
   int i, j;
   int stepSize = fs->stepSize;
   int maxShift = fs->maxShift;
+  int masked = md->prevMaskValid || md->currMaskValid;
   Vec offset;
   LocalMotion lm = null_localmotion();
   if(unlikely(!fieldSearchOffset(&offset, md, fs, field))){
@@ -463,7 +706,10 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
 #endif
 
 #ifdef USE_SPIRAL_FIELD_CALC
-  unsigned int minerror = UINT_MAX;
+  /* With a mask a candidate without enough support is -1 and is ignored; the
+     sentinel also means "no winner yet", which for the unmasked path is the
+     original UINT_MAX seed. */
+  double minerror = masked ? -1.0 : (double)UINT_MAX;
 
   // check all positions by outgoing spiral
   i = 0; j = 0;
@@ -471,11 +717,10 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
   int step = 0;
   int dir = 0;
   while (j >= -maxShift && j <= maxShift && i >= -maxShift && i <= maxShift) {
-    unsigned int error = compareSubImg(Y_c, Y_p, field, linesize_c, linesize_p,
-                                       md->fi.height, 1, i + offset.x, j + offset.y,
-                                       minerror);
+    double error = searchError(md, Y_c, Y_p, field, linesize_c, linesize_p, 1,
+                               i + offset.x, j + offset.y, minerror);
 
-    if (error < minerror) {
+    if (minerror < 0 || (error >= 0 && error < minerror)) {
       minerror = error;
       tx = i;
       ty = j;
@@ -517,19 +762,16 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
     }
   }
 #else
-  /* Here we improve speed by checking first the most probable position
-     then the search paths are most effectively cut. (0,0) is a simple start
-  */
-  unsigned int minerror = compareSubImg(Y_c, Y_p, field, linesize_c, linesize_p,
-                                        md->fi.height, 1, 0, 0, UINT_MAX);
+  double minerror = searchError(md, Y_c, Y_p, field, linesize_c, linesize_p, 1,
+                                0, 0, masked ? 0.0 : (double)UINT_MAX);
   // check all positions...
   for (i = -maxShift; i <= maxShift; i += stepSize) {
     for (j = -maxShift; j <= maxShift; j += stepSize) {
       if( i==0 && j==0 )
         continue; //no need to check this since already done
-      unsigned int error = compareSubImg(Y_c, Y_p, field, linesize_c, linesize_p,
-                                         md->fi.height, 1, i+offset.x, j+offset.y, minerror);
-      if (error < minerror) {
+      double error = searchError(md, Y_c, Y_p, field, linesize_c, linesize_p, 1,
+                                 i+offset.x, j+offset.y, minerror);
+      if (error >= 0 && (minerror < 0 || error < minerror)) {
         minerror = error;
         tx = i;
         ty = j;
@@ -551,12 +793,12 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
       for (j = tyc - r; j <= tyc + r; j += newStepSize) {
         if (i == txc && j == tyc)
           continue; //no need to check this since already done
-        unsigned int error = compareSubImg(Y_c, Y_p, field, linesize_c, linesize_p,
-                                           md->fi.height, 1, i+offset.x, j+offset.y, minerror);
+        double error = searchError(md, Y_c, Y_p, field, linesize_c, linesize_p, 1,
+                                   i+offset.x, j+offset.y, minerror);
 #ifdef STABVERBOSE
         fprintf(f, "%i %i %f\n", i, j, error);
 #endif
-        if (error < minerror) {
+        if (error >= 0 && (minerror < 0 || error < minerror)) {
           minerror = error;
           tx = i;
           ty = j;
@@ -578,10 +820,16 @@ LocalMotion calcFieldTransPlanar(VSMotionDetect* md, VSMotionDetectFields* fs,
     lm.match =-1.0; // to be kicked out
     return lm;
   }
+  if (masked && minerror < 0) {
+    lm.match = -1.0;  // no candidate had enough valid support
+    return lm;
+  }
   lm.f = *field;
   lm.v.x = tx + offset.x;
   lm.v.y = ty + offset.y;
-  lm.match = ((double) minerror)/(field->size*field->size);
+  /* masked: minerror is already the per-valid-pixel mean; unmasked keeps the
+     historical sum over the field's pixels */
+  lm.match = masked ? minerror : minerror/(field->size*field->size);
   return lm;
 }
 
@@ -599,6 +847,7 @@ LocalMotion calcFieldTransPacked(VSMotionDetect* md, VSMotionDetectFields* fs,
   int i, j;
   int stepSize = fs->stepSize;
   int maxShift = fs->maxShift;
+  int masked = md->prevMaskValid || md->currMaskValid;
 
   Vec offset;
   LocalMotion lm = null_localmotion();
@@ -610,16 +859,17 @@ LocalMotion calcFieldTransPacked(VSMotionDetect* md, VSMotionDetectFields* fs,
   /* Here we improve speed by checking first the most probable position
      then the search paths are most effectively cut. (0,0) is a simple start
   */
-  unsigned int minerror = compareSubImg(I_c, I_p, field, linesize_c, linesize_p, md->fi.height,
-                                        bpp, offset.x, offset.y, UINT_MAX);
+  double minerror = searchError(md, I_c, I_p, field, linesize_c, linesize_p, bpp,
+                                offset.x, offset.y,
+                                masked ? 0.0 : (double)UINT_MAX);
   // check all positions...
   for (i = -maxShift; i <= maxShift; i += stepSize) {
     for (j = -maxShift; j <= maxShift; j += stepSize) {
       if( i==0 && j==0 )
         continue; //no need to check this since already done
-      unsigned int error = compareSubImg(I_c, I_p, field, linesize_c, linesize_p,
-                                         md->fi.height, bpp, i + offset.x, j + offset.y, minerror);
-      if (error < minerror) {
+      double error = searchError(md, I_c, I_p, field, linesize_c, linesize_p, bpp,
+                                 i + offset.x, j + offset.y, minerror);
+      if (error >= 0 && (minerror < 0 || error < minerror)) {
         minerror = error;
         tx = i;
         ty = j;
@@ -634,9 +884,9 @@ LocalMotion calcFieldTransPacked(VSMotionDetect* md, VSMotionDetectFields* fs,
       for (j = tyc - r; j <= tyc + r; j += 1) {
         if (i == txc && j == tyc)
           continue; //no need to check this since already done
-        unsigned int error = compareSubImg(I_c, I_p, field, linesize_c, linesize_p,
-                                           md->fi.height, bpp, i + offset.x, j + offset.y, minerror);
-        if (error < minerror) {
+        double error = searchError(md, I_c, I_p, field, linesize_c, linesize_p, bpp,
+                                   i + offset.x, j + offset.y, minerror);
+        if (error >= 0 && (minerror < 0 || error < minerror)) {
           minerror = error;
           tx = i;
           ty = j;
@@ -652,10 +902,16 @@ LocalMotion calcFieldTransPacked(VSMotionDetect* md, VSMotionDetectFields* fs,
     lm.match = -1;
     return lm;
   }
+  if (masked && minerror < 0) {
+    lm.match = -1.0;
+    return lm;
+  }
   lm.f = *field;
   lm.v.x = tx + offset.x;
   lm.v.y = ty + offset.y;
-  lm.match = ((double)minerror)/(field->size*field->size);
+  /* masked: minerror is already the channel-summed difference per valid pixel;
+     unmasked keeps the historical channel-summed SAD divided by the area */
+  lm.match = masked ? minerror : minerror/(field->size*field->size);
   return lm;
 }
 
@@ -993,6 +1249,59 @@ unsigned int compareSubImg_thr(unsigned char* const I1, unsigned char* const I2,
     p2 += linesize2 - field->size * bytesPerPixel;
   }
   return sum;
+}
+
+/* Mask-aware difference of two fields for the motion search.
+ *
+ * I1 is the current frame, I2 the reference, and (d_x,d_y) the displacement
+ * applied to the reference: the pair is I1(p) with I2(p + d).  It
+ * participates only if the current-frame mask is valid at the current
+ * position p AND the reference-frame mask is valid at the shifted reference
+ * position p + d.  The absolute differences are summed exactly like
+ * compareSubImg_thr() (bytesPerPixel byte columns per pixel, all channels of a
+ * packed pixel), then divided by the number of participating pairs.  For a
+ * planar field this is the per-pixel mean; for packed the caller adds the
+ * three channel means and divides by three, which equals the total difference
+ * over all channels divided by the number of valid pixels -- the unit
+ * LocalMotion.match uses on the masked path.
+ *
+ * Returns -1.0 when fewer than half of the field's pixels participate, so such
+ * a candidate can never win.  There is no early exit: candidates with
+ * different support cannot be compared through a fixed accumulated-SAD bound.
+ */
+double compareSubImgMasked(const VSMotionDetect* md,
+                           unsigned char* const I1, unsigned char* const I2,
+                           const Field* field, int linesize1, int linesize2,
+                           int height, int bytesPerPixel,
+                           int d_x, int d_y) {
+  int k, j;
+  int s2 = field->size / 2;
+  int count = 0;
+  double sum = 0.0;
+  (void)height;
+
+  for (j = 0; j < field->size; j++) {
+    int cy = field->y - s2 + j;          /* current position */
+    int ry = cy + d_y;                    /* shifted reference position */
+    const unsigned char* p1 = I1 + (field->x - s2) * bytesPerPixel
+                                 + cy * linesize1;
+    const unsigned char* p2 = I2 + (field->x - s2 + d_x) * bytesPerPixel
+                                 + ry * linesize2;
+    for (k = 0; k < field->size; k++) {
+      int cx = field->x - s2 + k;
+      int rx = cx + d_x;
+      if (vsMotionDetectCurrMaskAt(md, cx, cy) &&
+          vsMotionDetectPrevMaskAt(md, rx, ry)) {
+        int c;
+        for (c = 0; c < bytesPerPixel; c++)
+          sum += abs((int)p1[k * bytesPerPixel + c] - (int)p2[k * bytesPerPixel + c]);
+        count++;
+      }
+    }
+  }
+  if (count * 2 < field->size * field->size)
+    return -1.0;
+  return sum / (double)count;
 }
 
 

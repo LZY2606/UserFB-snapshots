@@ -48,6 +48,29 @@ VS_API int initFields(VSMotionDetect* md, VSMotionDetectFields* fs,
 
 VS_API double contrastSubImgPlanar(VSMotionDetect* md, const Field* field);
 VS_API double contrastSubImgPacked(VSMotionDetect* md, const Field* field);
+/** true when the reference frame (md->prev) has excluded pixels */
+VS_API int vsMotionDetectHasPrevMask(const VSMotionDetect* md);
+
+/** value of the reference-frame mask at (x,y); 1 when there is none */
+VS_API int vsMotionDetectPrevMaskAt(const VSMotionDetect* md, int x, int y);
+
+/** true when the current frame (md->currorig) has excluded pixels */
+VS_API int vsMotionDetectHasCurrMask(const VSMotionDetect* md);
+
+/** value of the current-frame mask at (x,y); 1 when there is none */
+VS_API int vsMotionDetectCurrMaskAt(const VSMotionDetect* md, int x, int y);
+
+/** direct view of the stored reference mask, for tests and diagnostics.
+ *  *stride receives the row stride in bytes; returns NULL when the reference
+ *  frame is fully valid. */
+VS_API const uint8_t* vsMotionDetectGetPrevMask(const VSMotionDetect* md, int* stride);
+
+/** Michelson contrast of a field over the current-frame mask's valid pixels;
+ * 0 if fewer than half of the field's pixels are valid. */
+VS_API double contrastSubImgMasked(const VSMotionDetect* md, unsigned char* const I,
+                                   const Field* field, int linesize, int height,
+                                   int bytesPerPixel, int channelOffset);
+
 /// \param linesize distance between two rows in BYTES (see vidstabdefines.h)
 /// \param bytesPerPixel distance between two pixels in bytes, 1 for planar
 VS_API double contrastSubImg(unsigned char* const I, const Field* field,
@@ -94,6 +117,21 @@ VS_API unsigned int compareSubImg_thr(unsigned char* const I1, unsigned char* co
                                const Field* field, int linesize1, int linesize2, int height,
                                int bytesPerPixel,
                                int d_x, int d_y, unsigned int threshold);
+
+/** mask-aware counterpart of compareSubImg_thr().  I1 is the current frame,
+ *  I2 the reference and (d_x,d_y) the displacement applied to the reference
+ *  (the pair is I1(p) against I2(p+d)).  Only pairs whose current position is
+ *  valid in the current-frame mask and whose shifted position is valid in the
+ *  reference-frame mask are summed; the result is the mean absolute difference
+ *  per valid pixel as a double, or -1.0 when fewer than half of the field's
+ *  pixels are valid pairs.  bytesPerPixel channels per pixel are summed, as in
+ *  compareSubImg_thr(); for packed data the caller averages the three
+ *  per-channel means. */
+VS_API double compareSubImgMasked(const VSMotionDetect* md,
+                                  unsigned char* const I1, unsigned char* const I2,
+                                  const Field* field, int linesize1, int linesize2,
+                                  int height, int bytesPerPixel,
+                                  int d_x, int d_y);
 
 #endif  /* MOTIONDETECT_INTERNAL_H */
 

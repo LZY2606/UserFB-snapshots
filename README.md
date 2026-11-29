@@ -175,6 +175,62 @@ The `.trf` file written by the first pass is documented in
 [docs/trf-format.md](docs/trf-format.md) — both encodings, the meaning of the
 stored values, and how to supply a camera path of your own.
 
+### Excluding pixels from motion detection (library API)
+
+When the footage carries **subtitles, station logos or corner marks**, their
+motion is not camera motion, and the detector will treat them as content
+unless told otherwise. The library therefore has a masked entry point:
+
+```c
+int vsMotionDetectionMasked(VSMotionDetect *md, LocalMotions *motions,
+                            VSFrame *frame,
+                            const uint8_t *validity, int validityStride);
+```
+
+`validity` is a per-pixel mask with the same width and height as the luminance
+picture. A **nonzero** entry means the pixel may be used, **zero** excludes it.
+`validityStride` is the distance between two mask rows in **bytes** and must be
+at least the frame width when the mask is not `NULL`. Passing `NULL` for the
+mask means "everything is valid" and ignores the stride.
+
+The old `vsMotionDetection(md, motions, frame)` is exactly this call with a
+fully valid mask. The two may be **interleaved freely**: they advance the same
+reference-frame history, and a legacy call counts as an all-valid frame. The
+supported formats of the new entry point are `PF_GRAY8`, `PF_YUV420P` and
+`PF_RGB24` (each with its own linesize); any other format returns `VS_ERROR`
+and leaves the detector untouched. The legacy entry point keeps its original
+format support.
+
+The first frame of a sequence, and any frame whose mask excludes every pixel,
+succeed with an empty motion list -- no zero-motion observation is fabricated.
+
+**Mask lifetime.** The detector **copies** the mask it needs to keep for the
+next frame; the caller may reuse or free its buffer as soon as the call
+returns. The copy is attached to the reference frame: with `virtualTripod` the
+reference is locked, so a later frame's mask is not applied to the old
+reference. Nothing needs to be freed by the caller; `vsMotionDetectionCleanup`
+releases the stored mask.
+
+The smoothing that precedes the search is mask-aware as well: a box blur of
+the luminance that never averages an excluded pixel into a valid one
+(`boxblurPlanarMasked`, `PF_GRAY8`/`PF_YUV420P` only; `PF_RGB24` keeps the
+original unmasked smoothing). The mask then flows through field selection
+(fields with less than half their area valid are dropped) and both the coarse
+and fine search stages, including the fine stage's coarse-estimate offset.
+Motions are compared as the mean absolute difference **per valid pixel**, and
+a candidate whose pairs with the reference fall below half the field cannot
+win. `LocalMotion.match` uses that same unit.
+
+A complete, buildable demonstration is in
+[examples/masked_stabilize.c](examples/masked_stabilize.c); it writes eight
+synthetic grayscale frames through detection, estimation and the real
+Prepare/DoTransform/Finish chain:
+
+```shell
+cmake -S . -B build && cmake --build build --target masked_stabilize
+./build/masked_stabilize out.gray
+```
+
 ### Available options with vidstab filters:
 
 ##### First pass (vidstabdetect filter):

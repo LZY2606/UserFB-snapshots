@@ -45,4 +45,34 @@ VS_API void boxblurPlanar(VSFrame* dest, const VSFrame* src,
     VSFrame* buffer, const VSFrameInfo* fi,
     unsigned int size, BoxBlurColorMode colormode);
 
+/** performs a boxblur of the luminance plane that ignores pixels excluded by
+ * a validity mask.
+ *
+ * Only PF_GRAY8 and PF_YUV420P are supported; any other format returns
+ * VS_ERROR without touching the buffers.  dest, src and buffer must be
+ * non-overlapping frames supplied by the caller; only plane 0 (luminance) of
+ * dest is written, chroma and row padding are left untouched.
+ *
+ * The kernel size, edge replication and the horizontal-then-vertical passes
+ * are exactly those of boxblurPlanar().  In each pass a window accumulates
+ * only positions where the original mask is nonzero and divides by the number
+ * of such samples (integer division).  A pixel whose own mask entry is zero,
+ * or whose window holds no valid sample, becomes 0.  The vertical pass
+ * selects its intermediate samples with the same original mask.
+ *
+ * A NULL mask means every pixel is valid.  A mask whose entries are all
+ * nonzero (and a NULL mask) produces exactly the luminance of
+ * boxblurPlanar(..., BoxBlurNoColor).  For size < 2 the valid luminance is
+ * copied and excluded pixels are zeroed.
+ *
+ * @param validity per-pixel mask, same width/height as the luminance plane;
+ *                 nonzero means valid
+ * @param validityStride distance in BYTES between two mask rows, must be at
+ *                 least fi->width when validity is not NULL (ignored for NULL)
+ * @return VS_OK on success, VS_ERROR on an invalid call
+ */
+VS_API int boxblurPlanarMasked(VSFrame* dest, const VSFrame* src,
+    VSFrame* buffer, const VSFrameInfo* fi,
+    unsigned int size, const uint8_t* validity, int validityStride);
+
 #endif

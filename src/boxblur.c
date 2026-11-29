@@ -160,6 +160,229 @@ void boxblurPlanar(VSFrame* dest, const VSFrame* src,
     vsFrameFree(&buf);
 }
 
+/* ---- mask-aware horizontal box filter --------------------------------------
+ *
+ * Same kernel geometry as boxblur_hori_C: odd size, the window for pixel i is
+ * [i-size2, i+size2] with the border replicating the edge pixel.  This path is
+ * only reached with the already-clamped kernel size.  Instead of a running
+ * accumulator it keeps a running valid-sample count next to the sum, because
+ * the number of valid samples in a window varies from pixel to pixel.  Only
+ * positions where the ORIGINAL mask is nonzero contribute; the window sum is
+ * divided by its own sample count, so excluded pixels can never leak into the
+ * result of a valid one.
+ *
+ * The recursion is
+ *   window(i) = window(i-1) - src[clamp(i-size2-1)] + src[clamp(i+size2)]
+ * (clamp is monotone, so the clamped values at the two ends are exactly the
+ * rows/pixels entering and leaving).  window(-1) = [0, size2-1] with src[0]
+ * counted size2 extra times: size2+1 at the left edge, plus row 0 from the
+ * right half.  With every mask entry nonzero this performs exactly the same
+ * add/subtract sequence as the accumulator of boxblur_hori_C and therefore
+ * divides the identical sum by the identical size -- bit identical output.
+ */
+static void boxblur_hori_masked(unsigned char* dest, const unsigned char* src,
+                                const unsigned char* validity, int validityStride,
+                                int width, int height, int dest_strive,
+                                int src_strive, int size) {
+  const int size2 = size/2;
+  int j;
+  for (j = 0; j < height; j++) {
+    const unsigned char* srow = src + j*src_strive;
+    const unsigned char* vrow = validity ? validity + j*validityStride : NULL;
+    unsigned char* drow = dest + j*dest_strive;
+    unsigned int sum = 0;
+    unsigned int num = 0;
+    int i, k;
+
+    /* window(-1), left edge: src[0] counted size2+1 times ... */
+    if (vrow == NULL || vrow[0]) {
+      sum += (unsigned int)srow[0] * (unsigned int)(size2+1);
+      num += (unsigned int)(size2+1);
+    }
+    /* ... plus the right half of the starting window */
+    for (k = 0; k < size2; k++) {
+      int p = k < width ? k : width-1;
+      if (vrow == NULL || vrow[p]) {
+        sum += srow[p];
+        num++;
+      }
+    }
+
+    for (i = 0; i < width; i++) {
+      int add = i + size2;      if (add > width-1) add = width-1;
+      int rem = i - size2 - 1;  if (rem < 0)        rem = 0;
+      if (vrow == NULL || vrow[add]) {
+        sum += srow[add];
+        num++;
+      }
+      if (vrow == NULL || vrow[rem]) {
+        sum -= srow[rem];
+        num--;
+      }
+      if ((vrow && !vrow[i]) || num == 0)
+        drow[i] = 0;
+      else
+        drow[i] = (unsigned char)(sum / num);
+    }
+  }
+}
+
+/* ---- mask-aware vertical box filter ---------------------------------------
+ *
+ * Column-at-a-time recursion exactly as above, with the rows clamped and the
+ * same initial window as boxblur_vert_C.  Columns are independent, so a block
+ * of them is processed together (row-major memory access, as in the unmasked
+ * version).
+ */
+static void boxblur_vert_masked(unsigned char* dest, const unsigned char* src,
+                                const unsigned char* validity, int validityStride,
+                                int width, int height, int dest_strive,
+                                int src_strive, int size) {
+  const int size2 = size/2;
+  const int BLOCK = 512;
+  int nblocks = (width + BLOCK - 1) / BLOCK;
+  int cb;
+  if (width <= 0 || height <= 0)
+    return;
+
+  for (cb = 0; cb < nblocks; cb++) {
+    int c0 = cb*BLOCK;
+    int c1 = c0 + BLOCK; if (c1 > width) c1 = width;
+    unsigned int* sum = (unsigned int*)vs_malloc((size_t)(c1-c0) * sizeof(unsigned int));
+    unsigned int* num = (unsigned int*)vs_malloc((size_t)(c1-c0) * sizeof(unsigned int));
+    int ii, jj, kk;
+    if (sum == NULL || num == NULL) {  // fall back to single columns
+      for (ii = c0; ii < c1; ii++)
+        boxblur_vert_masked(dest + ii, src + ii,
+                            validity ? validity + ii : NULL, validityStride,
+                            1, height, dest_strive, src_strive, size);
+      vs_free(sum);
+      vs_free(num);
+      continue;
+    }
+    for (ii = c0; ii < c1; ii++) { sum[ii-c0] = 0; num[ii-c0] = 0; }
+
+    /* window(-1): left edge counts row 0 size2+1 times ... */
+    for (ii = c0; ii < c1; ii++) {
+      const unsigned char* v0 = validity ? validity + ii : NULL;
+      if (v0 == NULL || v0[0]) {
+        sum[ii-c0] += (unsigned int)src[ii] * (unsigned int)(size2+1);
+        num[ii-c0] += (unsigned int)(size2+1);
+      }
+    }
+    /* ... plus rows 0 .. size2-1 for the right half */
+    for (kk = 0; kk < size2; kk++) {
+      int r = kk < height ? kk : height-1;
+      const unsigned char* srow = src + r*src_strive;
+      const unsigned char* vrow = validity ? validity + r*validityStride : NULL;
+      for (ii = c0; ii < c1; ii++) {
+        if (vrow == NULL || vrow[ii]) {
+          sum[ii-c0] += srow[ii];
+          num[ii-c0]++;
+        }
+      }
+    }
+
+    for (jj = 0; jj < height; jj++) {
+      int er = jj + size2;          if (er > height-1) er = height-1;
+      int sr = jj - size2 - 1;      if (sr < 0)        sr = 0;
+      const unsigned char* endRow   = src + er*src_strive;
+      const unsigned char* startRow = src + sr*src_strive;
+      const unsigned char* vend  = validity ? validity + er*validityStride : NULL;
+      const unsigned char* vstart= validity ? validity + sr*validityStride : NULL;
+      const unsigned char* vcur  = validity ? validity + jj*validityStride : NULL;
+      unsigned char* out = dest + jj*dest_strive;
+      for (ii = c0; ii < c1; ii++) {
+        if (vend == NULL || vend[ii]) {
+          sum[ii-c0] += endRow[ii];
+          num[ii-c0]++;
+        }
+        if (vstart == NULL || vstart[ii]) {
+          sum[ii-c0] -= startRow[ii];
+          num[ii-c0]--;
+        }
+        if ((vcur && !vcur[ii]) || num[ii-c0] == 0)
+          out[ii] = 0;
+        else
+          out[ii] = (unsigned char)(sum[ii-c0] / num[ii-c0]);
+      }
+    }
+    vs_free(sum);
+    vs_free(num);
+  }
+}
+
+int boxblurPlanarMasked(VSFrame* dest, const VSFrame* src,
+    VSFrame* buffer, const VSFrameInfo* fi,
+    unsigned int size, const uint8_t* validity, int validityStride) {
+  int width, height;
+  int allValid = 1;
+
+  if (dest == NULL || src == NULL || buffer == NULL || fi == NULL)
+    return VS_ERROR;
+  if (fi->pFormat != PF_GRAY8 && fi->pFormat != PF_YUV420P)
+    return VS_ERROR;
+  if (fi->width <= 0 || fi->height <= 0)
+    return VS_ERROR;
+  /* the luminance planes are the ones this call reads and writes */
+  if (dest->data[0] == NULL || src->data[0] == NULL || buffer->data[0] == NULL)
+    return VS_ERROR;
+  if (dest->data[0] == src->data[0] || dest->data[0] == buffer->data[0] ||
+      src->data[0] == buffer->data[0])
+    return VS_ERROR;
+  if (validity != NULL && validityStride < fi->width)
+    return VS_ERROR;
+
+  width  = fi->width;
+  height = fi->height;
+
+  /* A NULL or entirely nonzero mask must reproduce boxblurPlanar() exactly,
+     including its clamped kernel size (which can be even for very small
+     frames) and its integer-division fallbacks.  Delegate rather than
+     re-derive it. */
+  if (validity != NULL) {
+    int x, y;
+    for (y = 0; y < height && allValid; y++) {
+      const uint8_t* v = validity + (size_t)y*validityStride;
+      for (x = 0; x < width; x++) {
+        if (v[x] == 0) { allValid = 0; break; }
+      }
+    }
+  }
+  if (validity == NULL || allValid) {
+    boxblurPlanar(dest, src, buffer, fi, size, BoxBlurNoColor);
+    return VS_OK;
+  }
+
+  /* size < 2: only the valid luminance is copied, excluded pixels become 0.
+     Chroma and padding stay untouched. */
+  if (size >= 2) {
+    size  = VS_CLAMP((size/2)*2+1, 3, VS_MIN(fi->height/2, fi->width/2));
+  }
+  if (size < 2) {
+    int x, y;
+    for (y = 0; y < height; y++) {
+      const unsigned char* s = src->data[0] + (size_t)y*src->linesize[0];
+      const unsigned char* v = validity + (size_t)y*validityStride;
+      unsigned char* d = dest->data[0] + (size_t)y*dest->linesize[0];
+      for (x = 0; x < width; x++) d[x] = v[x] ? s[x] : 0;
+    }
+    return VS_OK;
+  }
+
+  /* horizontal pass: src -> buffer, vertical pass: buffer -> dest.  Each pass
+     consults the original mask, so a valid pixel whose window contains only
+     excluded pixels gets a zero sample count and is written as 0. */
+  boxblur_hori_masked(buffer->data[0], src->data[0],
+                      validity, validityStride, width, height,
+                      buffer->linesize[0], src->linesize[0], size);
+  boxblur_vert_masked(dest->data[0], buffer->data[0],
+                      validity, validityStride, width, height,
+                      dest->linesize[0], buffer->linesize[0], size);
+  return VS_OK;
+}
+
+
 /* /\* */
 /*   The algorithm: */
 /*   see boxblurPlanar but here we for Packed */

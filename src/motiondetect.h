@@ -31,6 +31,7 @@
 #define MOTIONDETECT_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #include "transformtype.h"
@@ -85,6 +86,20 @@ typedef struct _vsmotiondetect {
   VSFrame currorig;             // current frame buffer (original) (only pointer)
   VSFrame currtmp;              // temporary buffer for blurring
   VSFrame prev;                 // frame buffer for last frame (copied)
+  /* validity mask belonging to prev, when the previous frame was supplied
+     through vsMotionDetectionMasked(); NULL means prev is fully valid.  Owned
+     by the detector (copied from the caller), so the host may reuse or free
+     its mask as soon as the call returns.  For virtualTripod it is updated
+     exactly when prev is, so the pair always describes the same reference
+     frame. */
+  uint8_t* prevMask;
+  int prevMaskStride;
+  int prevMaskValid;            // 0 if every pixel of prev is valid (no malloc)
+  /* same pair for the current frame, consumed by the search of this step; not
+     carried over (the reference pair above is updated at the end instead) */
+  const uint8_t* currMask;
+  int currMaskStride;
+  int currMaskValid;
   short hasSeenOneFrame;        // true if we have a valid previous frame
   int initialized;              // 1 if initialized and 2 if configured
   int serializationMode;        // 1 if ascii and 2 if binary
@@ -134,6 +149,34 @@ VS_API int vsMotionDetectInit(VSMotionDetect* md, const VSMotionDetectConfig* co
  *  @param motions: calculated local motions. (must be deleted manually)
  * */
 VS_API int vsMotionDetection(VSMotionDetect* md, LocalMotions* motions, VSFrame *frame);
+
+/**
+ * Performs a motion detection step with a per-pixel validity mask.
+ *
+ * Only PF_GRAY8, PF_YUV420P and PF_RGB24 are supported; any other format
+ * returns VS_ERROR.  The mask has the same width and height as the luminance
+ * picture; a nonzero entry means the pixel may be used, zero excludes it.
+ * NULL means every pixel is valid (validityStride is then ignored).  With a
+ * non-NULL mask, validityStride - the distance between two mask rows in
+ * BYTES - must be at least md->fi.width.
+ *
+ * An invalid request (unsupported format, NULL frame/motions, bad stride) is
+ * rejected with VS_ERROR before the frame counter, the reference frame, the
+ * stored mask or *motions are modified.
+ *
+ * The detector keeps its own copies of the masks (the current frame's for the
+ * duration of the call, the reference frame's until the next update), so the
+ * caller may reuse or release the buffer as soon as the call returns.  This
+ * entry point and vsMotionDetection() may be interleaved freely: the legacy
+ * call is exactly this one with a fully valid mask and both advance the same
+ * reference history.  The first frame (and a frame in which no pixel is valid)
+ * succeeds with an empty motion list.
+ *
+ * @param motions: calculated local motions. (must be deleted manually)
+ */
+VS_API int vsMotionDetectionMasked(VSMotionDetect* md, LocalMotions* motions,
+                                   VSFrame *frame, const uint8_t *validity,
+                                   int validityStride);
 
 /** Deletes internal data structures.
  * In order to use the VSMotionDetect again, you have to call vsMotionDetectInit

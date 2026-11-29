@@ -147,3 +147,10 @@ INSTALL(TARGETS vidstab
 
 include(create_pkgconfig_file)
 create_pkgconfig_file(vidstab "Vid.Stab, a library for stabilizing video clips")
+
+# --- example -----------------------------------------------------------------
+# Self-contained demo of the masked motion detection chain.  Not built by
+# default (it is documentation, not part of the library); build it with
+#   cmake --build <builddir> --target masked_stabilize
+add_executable(masked_stabilize EXCLUDE_FROM_ALL examples/masked_stabilize.c)
+target_link_libraries(masked_stabilize vidstab)
