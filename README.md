@@ -83,6 +83,51 @@ Rate-limited logging in `RTPInterface.cpp` surfaces previously-silent failure mo
 
 All rate limiting goes through the shared helper at `liveMedia/include/RateLimitedLog.hh`.
 
+### Same-session RTP retransmission (RTX) reception
+
+The receiver understands RFC 4588 retransmission that is multiplexed into the *same* RTP session (a second SSRC), as declared in an SDP `m=` line. This recovers dropped H.264/H.265 packets — including the fragments of a fragmented NAL unit — without any application-side reassembly: after `MediaSession` parsing and `initiate()`, recovery is wired into the existing `readSource()`, and the application keeps reading video exactly as before.
+
+An example SDP with the required `apt`/FID declaration:
+
+```
+v=0
+o=- 1 1 IN IP4 0.0.0.0
+s=example
+t=0 0
+c=IN IP4 127.0.0.1
+m=video 0 RTP/AVP 96 97
+a=rtpmap:96 H264/90000
+a=fmtp:96 packetization-mode=1;profile-level-id=42e01f
+a=rtpmap:97 rtx/90000
+a=fmtp:97 apt=96
+a=ssrc-group:FID 1111 2222
+```
+
+What is supported (deliberately narrow):
+
+- One video subsession, one primary payload type (the **first** `fmt` in the `m=` line), one `rtx` payload type, and one `ssrc-group:FID <primary-ssrc> <rtx-ssrc>` pair.
+- Unicast; H.264 and H.265; the `rtpmap`/`fmtp`/`ssrc-group` lines may appear in any order.
+- `apt` must name the primary payload type, and the `rtx` clock rate must match the primary codec's (typically 90000).
+- A complete duplicate declaration is accepted; a contradictory or illegal one (conflicting `apt`, two `rtx` payload types, conflicting FID pairs, non-numeric or out-of-range values, zero SSRCs) makes that subsession's initialization fail explicitly.
+- SDP with no `rtx` declaration behaves exactly as before.
+- An `rtx` payload type that lacks `apt=` or the FID pair does **not** enable recovery, but the ordinary video stream remains fully readable.
+
+Receive behaviour:
+
+- Only the configured `rtx` payload type **and** `rtx` SSRC are accepted, and only after a valid original packet from this FID's primary SSRC has been seen.
+- Standard RTP processing (CSRCs, header extension, padding) runs first; then the two-byte network-order OSN is read from the payload and used as the primary sequence number, with the codec payload following it.
+- Recovered packets enter the same reordering/framing path under the primary SSRC, primary payload type and OSN, keeping the original media timestamp and marker bit. RTX outer sequence numbers never advance the primary reorder cursor and never trigger the "primary SSRC changed" reset.
+- An original and its retransmission arriving together, a duplicate retransmission, or an OSN already delivered, produce the video bytes only once. A FU gap recovered across the 65535→0 sequence wrap leaves subsequent complete NALs flowing normally.
+
+Statistics and timing are kept separate:
+
+- Original packets are recorded in the primary SSRC's reception statistics under their own sequence numbers.
+- RTX network packets are recorded against the RTX SSRC and its outer sequence numbers in a **separate** statistics DB, so a retransmission can never fabricate primary reception or mask real primary loss in an RTCP report. RTCP SRs from the RTX SSRC likewise land in the RTX DB, never the primary one.
+- A recovered payload reuses the primary stream's existing RTP/RTCP presentation-time mapping, without counting an extra primary packet or perturbing the primary jitter.
+- Two subsessions that share payload types or OSNs keep their configuration, reordering and statistics fully independent.
+
+Out of scope in this version: NACK generation, a retransmission sender, a separate RTX session, dynamic SSRC discovery, and SRTP.
+
 ## Deployment notes
 
 ### Kernel TCP send-buffer tuning for multi-client fan-out

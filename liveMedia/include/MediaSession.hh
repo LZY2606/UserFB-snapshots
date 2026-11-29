@@ -183,6 +183,14 @@ public:
 
   Boolean isSSM() const { return !addressIsNull(fSourceFilterAddr); }
 
+  // RTP retransmission (RFC 4588, same-session SSRC multiplexing) state, as declared in the SDP.
+  // "rtxEnabled()" is True once the SDP has declared a usable mapping AND initiate() has wired it
+  // into the RTP source.  The other accessors are meaningful only when it is True.
+  Boolean rtxEnabled() const;
+  unsigned char rtxPayloadFormat() const { return fRTXPayloadFormat; }
+  u_int32_t rtxPrimarySSRC() const { return fRTXPrimarySSRC; }
+  u_int32_t rtxSSRC() const { return fRTXSSRC; }
+
   unsigned short videoWidth() const { return fVideoWidth; }
   unsigned short videoHeight() const { return fVideoHeight; }
   unsigned videoFPS() const { return fVideoFPS; }
@@ -210,8 +218,7 @@ public:
   char*& _absStartTime() { return fAbsStartTime; }
   char*& _absEndTime() { return fAbsEndTime; }
 
-  Boolean initiate(int useSpecialRTPoffset = -1);
-      // Creates a "RTPSource" for this subsession. (Has no effect if it's
+  Boolean initiate(int useSpecialRTPoffset = -1);      // Creates a "RTPSource" for this subsession. (Has no effect if it's
       // already been created.)  Returns True iff this succeeds.
   void deInitiate(); // Destroys any previously created RTPSource
   Boolean setClientPortNum(unsigned short portNum);
@@ -312,6 +319,14 @@ protected:
   Boolean parseSDPAttribute_x_dimensions(char const* sdpLine);
   Boolean parseSDPAttribute_framerate(char const* sdpLine);
   Boolean parseSDPAttribute_key_mgmt(char const* sdpLine);
+  Boolean parseSDPAttribute_ssrc_group(char const* sdpLine);
+
+  // RTP retransmission (RFC 4588) SDP handling.  "parseSDPAttribute_fmtp()" records "apt=" into
+  // fRTXAPTForPayloadType when the fmtp line's payload type is not the primary one;
+  // "resolveRTXMapping()" then validates the whole declaration (called once all lines are seen).
+  void noteRTXFormat(unsigned payloadType, char const* codecName, unsigned clockRate);
+  void noteRTXFmtpAPT(unsigned payloadType, char const* aptValue);
+  Boolean resolveRTXMapping();
 
   virtual Boolean createSourceObjects(int useSpecialRTPoffset);
     // create "fRTPSource" and "fReadSource" member objects, after we've been initialized via SDP
@@ -356,6 +371,50 @@ protected:
   float fSpeed;
   double fNPT_PTS_Offset; // set by "getNormalPlayTime()"; add this to a PTS to get NPT
   HashTable* fAttributeTable; // for "a=fmtp:" attributes.  (Later an array by payload type #####)
+
+  // RTP retransmission (RFC 4588) declaration, gathered while parsing the SDP.  The mapping is
+  // resolved ONCE (see resolveRTXMapping()) after every line of the subsession is seen, because
+  // rtpmap/fmtp/ssrc-group may appear in any order and contradictions must fail initiation.
+  //
+  // "fRTXDeclState" captures the outcome:
+  //   RTX_DECL_NONE       - no rtx payload type declared.  Recover nothing; the primary still works.
+  //   RTX_DECL_INCOMPLETE - an rtx PT exists, but apt= or the FID pair is missing.  Do NOT enable
+  //                         recovery, but keep the primary stream fully usable.
+  //   RTX_DECL_VALID      - exactly one consistent mapping; enable it in initiate().
+  //   RTX_DECL_INVALID    - a contradiction or an illegal value; the subsession must fail.
+  enum RTXDeclarationState { RTX_DECL_NONE, RTX_DECL_INCOMPLETE, RTX_DECL_VALID, RTX_DECL_INVALID };
+  RTXDeclarationState fRTXDeclState;
+  Boolean fRTXConflict;
+  unsigned char fRTXPayloadFormat;   // the declared "rtx" payload type, when resolved/valid
+  unsigned fRTXClockRate;            // its declared clock rate (must match the primary's)
+  unsigned fRTXAPT;                  // payload type that "apt=" points at
+  Boolean fRTXHaveAPT;
+  u_int32_t fRTXPrimarySSRC;         // from the FID group: the primary SSRC
+  u_int32_t fRTXSSRC;                // from the FID group: the retransmission SSRC
+  Boolean fRTXHaveFID;
+  // Per-payload-type observations.  A tiny fixed table is enough: the scope is ONE primary PT and
+  // ONE rtx PT per subsession, so anything beyond a handful is a contradiction we must catch.
+  struct RTXFormatObservation {
+    unsigned payloadType;
+    char codecName[16];
+    unsigned clockRate;
+  };
+  RTXFormatObservation fRTXFormatObs[4];
+  unsigned fNumRTXFormatObs;
+  struct RTXAPTObservation {
+    unsigned payloadType;
+    unsigned aptValue;
+    Boolean validValue;
+  };
+  RTXAPTObservation fRTXAPTObs[4];
+  unsigned fNumRTXAPTObs;
+  // "ssrc-group:FID" observations, each a pair.
+  struct RTXSSRCGroupObservation {
+    u_int32_t primarySSRC;
+    u_int32_t rtxSSRC;
+  };
+  RTXSSRCGroupObservation fRTXSSRCGroupObs[4];
+  unsigned fNumRTXSSRCGroupObs;
 
   // Fields set or used by initiate():
   Groupsock* fRTPSocket; Groupsock* fRTCPSocket; // works even for unicast

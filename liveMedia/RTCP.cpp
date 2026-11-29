@@ -647,10 +647,20 @@ void RTCPInstance
 	  unsigned NTPlsw = ntohl(*(u_int32_t*)pkt); ADVANCE(4);
 	  unsigned rtpTimestamp = ntohl(*(u_int32_t*)pkt); ADVANCE(4);
 	  if (fSource != NULL) {
-	    RTPReceptionStatsDB& receptionStats
-	      = fSource->receptionStatsDB();
-	    receptionStats.noteIncomingSR(reportSenderSSRC,
-					  NTPmsw, NTPlsw, rtpTimestamp);
+	    // A RTX (retransmission) SSRC is not the primary sender: its reports belong in the
+	    // SEPARATE RTX statistics, never in the primary stream's reception DB.  Mixing them would
+	    // add a phantom source to the primary reception report and let retransmission traffic
+	    // mask the real loss the report exists to expose.
+	    if (fSource->rtxRecoveryEnabled() && reportSenderSSRC == fSource->rtxSSRC()
+		&& fSource->rtxReceptionStatsDB() != NULL) {
+	      fSource->rtxReceptionStatsDB()
+		->noteIncomingSR(reportSenderSSRC, NTPmsw, NTPlsw, rtpTimestamp);
+	    } else {
+	      RTPReceptionStatsDB& receptionStats
+		= fSource->receptionStatsDB();
+	      receptionStats.noteIncomingSR(reportSenderSSRC,
+					    NTPmsw, NTPlsw, rtpTimestamp);
+	    }
 	  }
 	  ADVANCE(8); // skip over packet count, octet count
 

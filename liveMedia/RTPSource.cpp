@@ -140,6 +140,16 @@ void RTPReceptionStatsDB
   stats->noteIncomingSR(ntpTimestampMSW, ntpTimestampLSW, rtpTimestamp);
 }
 
+Boolean RTPReceptionStatsDB
+::mapToPresentationTime(u_int32_t SSRC, u_int32_t rtpTimestamp,
+			struct timeval& resultPresentationTime,
+			Boolean& resultHasBeenSyncedUsingRTCP) const {
+  RTPReceptionStats* stats = lookup(SSRC);
+  if (stats == NULL) return False;
+  return stats->mapToPresentationTime(rtpTimestamp, resultPresentationTime,
+				      resultHasBeenSyncedUsingRTCP);
+}
+
 void RTPReceptionStatsDB::removeRecord(u_int32_t SSRC) {
   RTPReceptionStats* stats = lookup(SSRC);
   if (stats != NULL) {
@@ -215,6 +225,7 @@ void RTPReceptionStats::init(u_int32_t SSRC) {
   fTotalInterPacketGaps.tv_sec = fTotalInterPacketGaps.tv_usec = 0;
   fHasBeenSynchronized = False;
   fSyncTime.tv_sec = fSyncTime.tv_usec = 0;
+  fTimestampFrequency = 0;
   reset();
 }
 
@@ -236,6 +247,7 @@ void RTPReceptionStats
 		     Boolean& resultHasBeenSyncedUsingRTCP,
 		     unsigned packetSize) {
   if (!fHaveSeenInitialSequenceNumber) initSeqNum(seqNum);
+  fTimestampFrequency = timestampFrequency;
 
   ++fNumPacketsReceivedSinceLastReset;
   ++fTotNumPacketsReceived;
@@ -327,12 +339,31 @@ void RTPReceptionStats
     fSyncTime = timeNow;
   }
 
+  computePresentationTime(rtpTimestamp, resultPresentationTime);
+  resultHasBeenSyncedUsingRTCP = fHasBeenSynchronized;
+
+  // Save these as the new synchronization timestamp & time:
+  fSyncTimestamp = rtpTimestamp;
+  fSyncTime = resultPresentationTime;
+
+  fPreviousPacketRTPTimestamp = rtpTimestamp;
+}
+
+void RTPReceptionStats
+::computePresentationTime(u_int32_t rtpTimestamp,
+			  struct timeval& resultPresentationTime) const {
   int timestampDiff = rtpTimestamp - fSyncTimestamp;
       // Note: This works even if the timestamp wraps around
       // (as long as "int" is 32 bits)
 
-  // Divide this by the timestamp frequency to get real time:
-  double timeDiff = timestampDiff/(double)timestampFrequency;
+  // Divide this by the timestamp frequency to get real time.  Normally the record's own
+  // "timestampFrequency" is used; but a caller that maps a timestamp through another SSRC's
+  // synchronization base (RFC 4588 recovery) gets a sensible answer even before this record has
+  // seen enough packets to know its frequency, because the RTX path always passes the primary
+  // source's configured frequency.  The frequency is a property of the subsession (both sides of
+  // an RTX mapping must agree), so either value is right.
+  unsigned freq = fTimestampFrequency != 0 ? fTimestampFrequency : 90000;
+  double timeDiff = timestampDiff/(double)freq;
 
   // Add this to the 'sync time' to get our result:
   unsigned const million = 1000000;
@@ -357,13 +388,19 @@ void RTPReceptionStats
   }
   resultPresentationTime.tv_sec = seconds;
   resultPresentationTime.tv_usec = uSeconds;
+}
+
+Boolean RTPReceptionStats
+::mapToPresentationTime(u_int32_t rtpTimestamp,
+			struct timeval& resultPresentationTime,
+			Boolean& resultHasBeenSyncedUsingRTCP) const {
+  // A synchronization base exists once we have either seen a RTCP SR or received the first packet
+  // (whose arrival time stands in as the base until an SR corrects it).
+  if (fSyncTime.tv_sec == 0 && fSyncTime.tv_usec == 0) return False;
+
+  computePresentationTime(rtpTimestamp, resultPresentationTime);
   resultHasBeenSyncedUsingRTCP = fHasBeenSynchronized;
-
-  // Save these as the new synchronization timestamp & time:
-  fSyncTimestamp = rtpTimestamp;
-  fSyncTime = resultPresentationTime;
-
-  fPreviousPacketRTPTimestamp = rtpTimestamp;
+  return True;
 }
 
 void RTPReceptionStats::noteIncomingSR(u_int32_t ntpTimestampMSW,

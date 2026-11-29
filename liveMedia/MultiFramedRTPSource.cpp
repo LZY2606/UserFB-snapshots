@@ -68,12 +68,38 @@ MultiFramedRTPSource
 		       unsigned char rtpPayloadFormat,
 		       unsigned rtpTimestampFrequency,
 		       BufferedPacketFactory* packetFactory)
-  : RTPSource(env, RTPgs, rtpPayloadFormat, rtpTimestampFrequency) {
+  : RTPSource(env, RTPgs, rtpPayloadFormat, rtpTimestampFrequency),
+    fRTXPayloadFormat(0xFF), fRTXPrimarySSRC(0), fRTXSSRC(0),
+    fRTXPrimaryPacketSeen(False), fRTXReceptionStatsDB(NULL) {
   reset();
   fReorderingBuffer = new ReorderingPacketBuffer(packetFactory);
 
   // Try to use a big receive buffer for RTP:
   increaseReceiveBufferTo(env, RTPgs->socketNum(), 50*1024);
+}
+
+MultiFramedRTPSource::~MultiFramedRTPSource() {
+  delete fReorderingBuffer;
+}
+
+Boolean MultiFramedRTPSource
+::enableRTPRTX(unsigned char rtxPayloadFormat, u_int32_t primarySSRC, u_int32_t rtxSSRC) {
+  // Only one RTX mapping per subsession, and it must not collide with the primary payload type:
+  if (rtxPayloadFormat > 127 || rtxPayloadFormat == rtpPayloadFormat()) return False;
+  if (primarySSRC == 0 || rtxSSRC == 0 || primarySSRC == rtxSSRC) return False;
+  if (fRTXPayloadFormat != 0xFF) {
+    // Idempotent re-enable with an identical mapping (e.g. a re-initiate) is fine; anything else
+    // is a contradiction the caller should have rejected.
+    return rtxPayloadFormat == fRTXPayloadFormat
+      && primarySSRC == fRTXPrimarySSRC && rtxSSRC == fRTXSSRC;
+  }
+
+  fRTXPayloadFormat = rtxPayloadFormat;
+  fRTXPrimarySSRC = primarySSRC;
+  fRTXSSRC = rtxSSRC;
+  fRTXPrimaryPacketSeen = False;
+  fRTXReceptionStatsDB = new RTPReceptionStatsDB();
+  return fRTXReceptionStatsDB != NULL;
 }
 
 void MultiFramedRTPSource::reset() {
@@ -83,10 +109,6 @@ void MultiFramedRTPSource::reset() {
   fPacketReadInProgress = NULL;
   fNeedDelivery = False;
   fPacketLossInFragmentedFrame = False;
-}
-
-MultiFramedRTPSource::~MultiFramedRTPSource() {
-  delete fReorderingBuffer;
 }
 
 Boolean MultiFramedRTPSource
@@ -226,6 +248,40 @@ void MultiFramedRTPSource::networkReadHandler(MultiFramedRTPSource* source, int 
   source->networkReadHandler1();
 }
 
+MultiFramedRTPSource::IncomingPacketClass
+MultiFramedRTPSource::classifyIncomingPacket(BufferedPacket* bPacket,
+					     unsigned rtpHdr, unsigned rtpSSRC,
+					     unsigned& rtpSeqNo) {
+  rtpSeqNo = (unsigned short)(rtpHdr&0xFFFF);
+
+  unsigned char rtpPayloadType = (unsigned char)((rtpHdr&0x007F0000)>>16);
+
+  if (rtpPayloadType == rtpPayloadFormat()) {
+    // A normal packet for the primary stream.  When a FID mapping is in force, the SDP has NAMED
+    // the primary SSRC, so a primary-PT packet from any other SSRC is a mismatched PT/SSRC
+    // combination and is discarded.  Among other things this keeps two subsessions that happen to
+    // share a payload type from accepting each other's media.
+    if (rtxRecoveryEnabled() && rtpSSRC != fRTXPrimarySSRC) return PACKET_REJECT;
+    return PACKET_PRIMARY;
+  }
+
+  if (rtxRecoveryEnabled() && rtpPayloadType == fRTXPayloadFormat) {
+    // Only the configured retransmission SSRC is accepted:
+    if (rtpSSRC != fRTXSSRC) return PACKET_REJECT;
+    // ... and only after the primary SSRC of this FID has delivered a valid original packet.
+    if (!fRTXPrimaryPacketSeen) return PACKET_REJECT;
+    // The RTX payload begins with a two-byte network-order OSN, followed by the original packet's
+    // payload.  A packet too short to contain it (or the codec data) is discarded.
+    if (bPacket->dataSize() < 2) return PACKET_REJECT;
+    unsigned char const* p = bPacket->data();
+    rtpSeqNo = (unsigned)((p[0]<<8)|p[1]);
+    bPacket->skip(2);
+    return PACKET_RTX_RECOVERY;
+  }
+
+  return PACKET_REJECT;
+}
+
 void MultiFramedRTPSource::networkReadHandler1() {
   BufferedPacket* bPacket = fPacketReadInProgress;
   if (bPacket == NULL) {
@@ -277,7 +333,8 @@ void MultiFramedRTPSource::networkReadHandler1() {
 
     // Check the Payload Type.
     unsigned char rtpPayloadType = (unsigned char)((rtpHdr&0x007F0000)>>16);
-    if (rtpPayloadType != rtpPayloadFormat()) {
+    if (rtpPayloadType != rtpPayloadFormat()
+	&& !(rtxRecoveryEnabled() && rtpPayloadType == fRTXPayloadFormat)) {
       if (fRTCPInstanceForMultiplexedRTCPPackets != NULL
 	  && rtpPayloadType >= 64 && rtpPayloadType <= 95) {
 	// This is a multiplexed RTCP packet, and we've been asked to deliver such packets.
@@ -311,29 +368,68 @@ void MultiFramedRTPSource::networkReadHandler1() {
       bPacket->removePadding(numPaddingBytes);
     }
 
-    // The rest of the packet is the usable data.  Record and save it:
-    if (rtpSSRC != fLastReceivedSSRC) {
-      // The SSRC of incoming packets has changed.  Unfortunately we don't yet handle streams that contain multiple SSRCs,
-      // but we can handle a single-SSRC stream where the SSRC changes occasionally:
-      fLastReceivedSSRC = rtpSSRC;
-      fReorderingBuffer->resetHaveSeenFirstPacket();
+    // The rest of the packet is the usable data.  Classify it as an original or a retransmission:
+    unsigned rtpSeqNo = 0;
+    IncomingPacketClass const packetClass
+      = classifyIncomingPacket(bPacket, rtpHdr, rtpSSRC, rtpSeqNo);
+
+    if (packetClass == PACKET_REJECT) break;
+    Boolean const isRTXPacket = (packetClass == PACKET_RTX_RECOVERY);
+
+    if (!isRTXPacket) {
+      // A valid original packet.  If it is the primary SSRC named by this FID, note that the
+      // recovery path may now be used (before this, there is no primary timeline to recover into).
+      if (rtxRecoveryEnabled() && rtpSSRC == fRTXPrimarySSRC) fRTXPrimaryPacketSeen = True;
+
+      if (rtpSSRC != fLastReceivedSSRC) {
+	// The SSRC of incoming packets has changed.  Unfortunately we don't yet handle streams that contain multiple SSRCs,
+	// but we can handle a single-SSRC stream where the SSRC changes occasionally:
+	fLastReceivedSSRC = rtpSSRC;
+	fReorderingBuffer->resetHaveSeenFirstPacket();
+      }
     }
-    unsigned short rtpSeqNo = (unsigned short)(rtpHdr&0xFFFF);
+    // NOTE: a retransmission must NOT touch "fLastReceivedSSRC" or reset the reordering buffer --
+    // its SSRC and its outer sequence numbers live in a different space entirely, and letting them
+    // reach the primary cursor would desynchronise the stream it is meant to repair.
+
     Boolean usableInJitterCalculation
       = packetIsUsableInJitterCalculation((bPacket->data()),
 						  bPacket->dataSize());
     struct timeval presentationTime; // computed by:
     Boolean hasBeenSyncedUsingRTCP; // computed by:
-    receptionStatsDB()
-      .noteIncomingPacket(rtpSSRC, rtpSeqNo, rtpTimestamp,
-			  timestampFrequency(),
-			  usableInJitterCalculation, presentationTime,
-			  hasBeenSyncedUsingRTCP, bPacket->dataSize());
+    if (!isRTXPacket) {
+      receptionStatsDB()
+	.noteIncomingPacket(rtpSSRC, (u_int16_t)rtpSeqNo, rtpTimestamp,
+			    timestampFrequency(),
+			    usableInJitterCalculation, presentationTime,
+			    hasBeenSyncedUsingRTCP, bPacket->dataSize());
+    } else {
+      // Network reception for the RTX SSRC is recorded separately, on the RTX packet's OWN outer
+      // sequence number, so that a retransmission can never make the primary stream's reception
+      // report understate its real loss.
+      unsigned short const outerSeqNo = (unsigned short)(rtpHdr&0xFFFF);
+      struct timeval rtxPresentationTime; Boolean rtxSynced;
+      if (fRTXReceptionStatsDB != NULL) {
+	fRTXReceptionStatsDB
+	  ->noteIncomingPacket(fRTXSSRC, outerSeqNo, rtpTimestamp,
+			       timestampFrequency(), False /*RTX pkts must not feed anyone's jitter*/,
+			       rtxPresentationTime, rtxSynced, bPacket->dataSize());
+      }
+      // The recovered payload keeps the ORIGINAL media time: map its RTP timestamp through the
+      // primary stream's existing RTP/RTCP synchronization.  This is a READ-ONLY lookup -- it
+      // records no packet against the primary SSRC and cannot perturb its jitter.
+      if (!receptionStatsDB().mapToPresentationTime(fRTXPrimarySSRC, rtpTimestamp,
+						    presentationTime,
+						    hasBeenSyncedUsingRTCP)) {
+	// No primary timeline to map onto; we have nothing to recover into.
+	break;
+      }
+    }
 
     // Fill in the rest of the packet descriptor, and store it:
     struct timeval timeNow;
     gettimeofday(&timeNow, NULL);
-    bPacket->assignMiscParams(rtpSeqNo, rtpTimestamp, presentationTime,
+    bPacket->assignMiscParams((unsigned short)rtpSeqNo, rtpTimestamp, presentationTime,
 			      hasBeenSyncedUsingRTCP, rtpMarkerBit,
 			      timeNow);
     if (!fReorderingBuffer->storePacket(bPacket)) break;

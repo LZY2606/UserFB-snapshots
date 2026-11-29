@@ -47,6 +47,22 @@ protected:
 						    unsigned packetSize);
       // The default implementation returns True, but this can be redefined
 
+  // RTP retransmission (RFC 4588) reception.  See RTPSource.hh for the contract.  This class
+  // implements it for every payload format that uses the standard RTP header + reordering buffer:
+  // a packet whose payload type AND SSRC match the configured RTX pair is accepted, its two-byte
+  // OSN replaces the primary sequence number, and it enters the same reordering/framing path.
+  //
+  // The OSN substitution is what makes recovery work at all: the primary packet that was lost left
+  // a gap in the primary sequence space, and the reordering buffer's "next expected" cursor is a
+  // function of THAT space.  Feeding the RTX packet with its own outer sequence number (a separate
+  // space entirely) would either be discarded as "too old" or advance the wrong cursor.
+  virtual Boolean enableRTPRTX(unsigned char rtxPayloadFormat,
+			       u_int32_t primarySSRC, u_int32_t rtxSSRC);
+  virtual Boolean rtxRecoveryEnabled() const { return fRTXPayloadFormat != 0xFF; }
+  virtual u_int32_t rtxSSRC() const { return fRTXSSRC; }
+  virtual Boolean rtxPrimaryPacketSeen() const { return fRTXPrimaryPacketSeen; }
+  virtual RTPReceptionStatsDB* rtxReceptionStatsDB() const { return fRTXReceptionStatsDB; }
+
 protected:
   Boolean fCurrentPacketBeginsFrame;
   Boolean fCurrentPacketCompletesFrame;
@@ -67,6 +83,19 @@ private:
   static void networkReadHandler(MultiFramedRTPSource* source, int /*mask*/);
   void networkReadHandler1();
 
+  // Result of classifying one incoming datagram in "networkReadHandler1()":
+  enum IncomingPacketClass {
+    PACKET_REJECT,           // not a usable RTP packet (bad header, wrong PT/SSRC, truncated, ...)
+    PACKET_PRIMARY,          // a normal packet for this subsession's primary stream
+    PACKET_RTX_RECOVERY      // a retransmission we should feed through as a primary packet
+  };
+  IncomingPacketClass classifyIncomingPacket(BufferedPacket* bPacket,
+					     unsigned rtpHdr, unsigned rtpSSRC,
+					     unsigned& rtpSeqNo);
+      // Inspects the post-header payload (CSRCs, extension and padding already removed) and, for an
+      // accepted retransmission, replaces the outer sequence number with the embedded OSN and skips
+      // the two OSN bytes so that the payload starts at the original codec data.
+
   Boolean fAreDoingNetworkReads;
   BufferedPacket* fPacketReadInProgress;
   Boolean fNeedDelivery;
@@ -76,6 +105,18 @@ private:
 
   // A buffer to (optionally) hold incoming pkts that have been reorderered
   class ReorderingPacketBuffer* fReorderingBuffer;
+
+  // RTP retransmission (RFC 4588) state.  "fRTXPayloadFormat == 0xFF" means RTX is not enabled.
+  unsigned char fRTXPayloadFormat;
+  u_int32_t fRTXPrimarySSRC;
+  u_int32_t fRTXSSRC;
+  // We accept a retransmission only once the primary SSRC has delivered a valid original packet
+  // for this FID.  Before that, there is no primary stream to repair and an RTX packet cannot be
+  // mapped to a presentation time (its OSN alone does not establish the synchronization base).
+  Boolean fRTXPrimaryPacketSeen;
+  // Network reception statistics for the RTX SSRC, on the RTX SSRC's own outer sequence numbers.
+  // Kept apart from the primary source's stats DB on purpose: see RTPSource.hh.
+  RTPReceptionStatsDB* fRTXReceptionStatsDB;
 };
 
 

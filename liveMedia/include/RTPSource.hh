@@ -76,6 +76,28 @@ public:
   Boolean& enableRTCPReports() { return fEnableRTCPReports; }
   Boolean const& enableRTCPReports() const { return fEnableRTCPReports; }
 
+  // RTP retransmission (RFC 4588) reception, using a secondary SSRC in the SAME RTP session.
+  //
+  // The SDP layer calls "enableRTPRTX()" once, after initiate() has created this source, when a
+  // single video subsession declares exactly one primary payload type, one "rtx" payload type
+  // whose "apt=" points at it, and one "ssrc-group:FID <primary> <rtx>" pair.  RTX packets are
+  // then demultiplexed by the source (by payload type AND SSRC), their OSN is substituted for the
+  // primary sequence number, and they are fed through the SAME reordering/framing path as original
+  // packets.  The application keeps reading "readSource()"; nothing new has to be stitched.
+  //
+  // The default implementations below mean "this source cannot do RTX".  MultiFramedRTPSource
+  // (and thus H264/H265) overrides them.
+  virtual Boolean enableRTPRTX(unsigned char /*rtxPayloadFormat*/,
+			       u_int32_t /*primarySSRC*/, u_int32_t /*rtxSSRC*/) {
+    return False;
+  }
+  virtual Boolean rtxRecoveryEnabled() const { return False; }
+  virtual u_int32_t rtxSSRC() const { return 0; }
+  virtual Boolean rtxPrimaryPacketSeen() const { return False; }
+  virtual RTPReceptionStatsDB* rtxReceptionStatsDB() const { return NULL; }
+      // Network reception statistics for the RTX SSRC, kept separate from the primary stream's
+      // statistics so that retransmissions cannot hide real primary loss.  NULL if RTX is off.
+
   void setStreamSocket(int sockNum, unsigned char streamChannelId, TLSState* tlsState) {
     // hack to allow sending RTP over TCP (RFC 2236, section 10.12)
     fRTPInterface.setStreamSocket(sockNum, streamChannelId, tlsState);
@@ -164,13 +186,24 @@ public:
 		      u_int32_t ntpTimestampMSW, u_int32_t ntpTimestampLSW,
 		      u_int32_t rtpTimestamp);
 
+  // Read-only mapping from an RTP timestamp to a presentation time, using the synchronization base
+  // that "noteIncomingPacket()" and "noteIncomingSR()" have already established for "SSRC".
+  // Used by RFC 4588 recovery to give a retransmitted payload the ORIGINAL media time without
+  // recording a packet against (or perturbing the jitter of) the primary stream.  Returns False
+  // (leaving the results untouched) if no synchronization base is known for that SSRC yet.
+  Boolean mapToPresentationTime(u_int32_t SSRC, u_int32_t rtpTimestamp,
+				struct timeval& resultPresentationTime,
+				Boolean& resultHasBeenSyncedUsingRTCP) const;
+
   // The following is called when a RTCP BYE packet is received:
   void removeRecord(u_int32_t SSRC);
 
   RTPReceptionStats* lookup(u_int32_t SSRC) const;
 
-protected: // constructor and destructor, called only by RTPSource:
+protected: // constructor and destructor, called only by RTPSource (and, for the separate RTX
+           // statistics, by MultiFramedRTPSource):
   friend class RTPSource;
+  friend class MultiFramedRTPSource;
   RTPReceptionStatsDB();
   virtual ~RTPReceptionStatsDB();
 
@@ -237,6 +270,11 @@ private:
 			  unsigned packetSize /* payload only */);
   void noteIncomingSR(u_int32_t ntpTimestampMSW, u_int32_t ntpTimestampLSW,
 		      u_int32_t rtpTimestamp);
+  Boolean mapToPresentationTime(u_int32_t rtpTimestamp,
+				struct timeval& resultPresentationTime,
+				Boolean& resultHasBeenSyncedUsingRTCP) const;
+  void computePresentationTime(u_int32_t rtpTimestamp,
+			       struct timeval& resultPresentationTime) const;
   void init(u_int32_t SSRC);
   void initSeqNum(u_int16_t initialSeqNum);
   void reset();
@@ -268,6 +306,7 @@ private:
   Boolean fHasBeenSynchronized;
   u_int32_t fSyncTimestamp;
   struct timeval fSyncTime;
+  unsigned fTimestampFrequency; // the last frequency this record converted timestamps at
 };
 
 

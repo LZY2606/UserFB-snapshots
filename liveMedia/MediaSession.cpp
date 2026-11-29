@@ -224,10 +224,23 @@ Boolean MediaSession::initializeWithSDP(char const* sdpDescription) {
       if (subsession->parseSDPAttribute_x_dimensions(sdpLine)) continue;
       if (subsession->parseSDPAttribute_framerate(sdpLine)) continue;
       if (subsession->parseSDPAttribute_key_mgmt(sdpLine)) continue;
+      if (subsession->parseSDPAttribute_ssrc_group(sdpLine)) continue;
 
       // (Later, check for malformed lines, and other valid SDP lines#####)
     }
     if (sdpLine != NULL) subsession->fSavedSDPLines[sdpLine-mStart] = '\0';
+
+    // Resolve the (optional) RTP retransmission declaration now that every line of this
+    // subsession has been seen.  A contradictory or illegal declaration fails initialization
+    // explicitly; an incomplete one simply does not enable recovery.
+    if (!subsession->resolveRTXMapping()) {
+      envir()
+	<< "Invalid RTP retransmission (RFC 4588) declaration in SDP for medium \""
+	<< (subsession->fMediumName ? subsession->fMediumName : "?") << "\""
+	<< (envir().getResultMsg()[0] ? ": " : "")
+	<< envir().getResultMsg() << "\n";
+      return False;
+    }
 
     // If we don't yet know the codec name, try looking it up from the
     // list of static payload types:
@@ -638,6 +651,10 @@ MediaSubsession::MediaSubsession(MediaSession& parent)
     fPlayStartTime(0.0), fPlayEndTime(0.0), fAbsStartTime(NULL), fAbsEndTime(NULL),
     fVideoWidth(0), fVideoHeight(0), fVideoFPS(0), fNumChannels(1), fScale(1.0f), fNPT_PTS_Offset(0.0f),
     fAttributeTable(HashTable::create(STRING_HASH_KEYS)),
+    fRTXDeclState(RTX_DECL_NONE), fRTXConflict(False),
+    fRTXPayloadFormat(0xFF), fRTXClockRate(0), fRTXAPT(0), fRTXHaveAPT(False),
+    fRTXPrimarySSRC(0), fRTXSSRC(0), fRTXHaveFID(False),
+    fNumRTXFormatObs(0), fNumRTXAPTObs(0), fNumRTXSSRCGroupObs(0),
     fRTPSocket(NULL), fRTCPSocket(NULL),
     fRTPSource(NULL), fRTCPInstance(NULL), fReadSource(NULL),
     fReceiveRawMP3ADUs(False), fReceiveRawJPEGFrames(False),
@@ -856,6 +873,19 @@ Boolean MediaSubsession::initiate(int useSpecialRTPoffset) {
     if (fReadSource == NULL) {
       env().setResultMsg("Failed to create read source");
       break;
+    }
+
+    // Wire the (validated) RTP retransmission mapping into the RTP source, if this subsession
+    // declared one.  Recovery then happens automatically inside the source, on the SAME
+    // "readSource()" the application already reads -- no extra media source to stitch together.
+    // A source that cannot do RTX leaves the mapping unenabled; the primary stream is unaffected.
+    if (fRTXDeclState == RTX_DECL_VALID && fRTPSource != NULL) {
+      if (!fRTPSource->enableRTPRTX(fRTXPayloadFormat, fRTXPrimarySSRC, fRTXSSRC)) {
+	// The declaration was valid but the source could not accept it.  Fail loudly rather than
+	// silently drop a recovery the SDP asked for and we promised.
+	env().setResultMsg("Unable to enable RTP retransmission on this RTP source");
+	break;
+      }
     }
     
     SRTPCryptographicContext* ourCrypto = NULL;
@@ -1086,6 +1116,10 @@ Boolean MediaSubsession::parseSDPAttribute_rtpmap(char const* sdpLine) {
       || sscanf(sdpLine, "a=rtpmap: %u %s",
 		&rtpmapPayloadFormat, codecName) == 2) {
     parseSuccess = True;
+    // Note the codec/clock rate of EVERY payload type in the m= line.  Non-primary payload types
+    // may be retransmission ("rtx") formats, whose mapping is resolved later; recording them here
+    // keeps that resolution independent of line order.
+    noteRTXFormat(rtpmapPayloadFormat, codecName, rtpTimestampFrequency);
     if (rtpmapPayloadFormat == fRTPPayloadFormat) {
       // This "rtpmap" matches our payload format, so set our
       // codec name and timestamp frequency:
@@ -1148,40 +1182,55 @@ Boolean MediaSubsession::parseSDPAttribute_range(char const* sdpLine) {
 
 Boolean MediaSubsession::parseSDPAttribute_fmtp(char const* sdpLine) {
   // Check for a "a=fmtp:" line:
-  // Later: Check that payload format number matches; #####
   do {
-    if (strncmp(sdpLine, "a=fmtp:", 7) != 0) break; sdpLine += 7;
-    while (isdigit(*sdpLine)) ++sdpLine;
+    if (strncmp(sdpLine, "a=fmtp:", 7) != 0) break;
+    char const* p = sdpLine + 7;
+    while (*p == ' ' || *p == '\t') ++p;
 
-    // The remaining "sdpLine" should be a sequence of
+    unsigned fmtpPayloadFormat = 0;
+    if (sscanf(p, "%u", &fmtpPayloadFormat) != 1) break;
+    while (isdigit((unsigned char)*p)) ++p;
+
+    // A "fmtp" line describes ONE payload type.  If that is not this subsession's primary codec,
+    // it describes a companion format -- in our scope, an "rtx" format -- and its parameters must
+    // NOT be merged into the primary codec's attribute table.  Otherwise "apt=96" would appear as
+    // if it were a parameter of the primary H.264/H.265 decoder, which it is not.
+    Boolean const isPrimaryFmtp = (fmtpPayloadFormat == (unsigned)fRTPPayloadFormat);
+
+    // The remaining "p" should be a sequence of
     //     <name>=<value>;
     // or
     //     <name>;
     // parameter assignments.  Look at each of these.
-    unsigned const sdpLineLen = strlen(sdpLine);
+    unsigned const sdpLineLen = strlen(p);
     char* nameStr = new char[sdpLineLen+1];
     char* valueStr = new char[sdpLineLen+1];
 
-    while (*sdpLine != '\0' && *sdpLine != '\r' && *sdpLine != '\n') {
-      int sscanfResult = sscanf(sdpLine, " %[^=; \t\r\n] = %[^; \t\r\n]", nameStr, valueStr);
+    while (*p != '\0' && *p != '\r' && *p != '\n') {
+      int sscanfResult = sscanf(p, " %[^=; \t\r\n] = %[^; \t\r\n]", nameStr, valueStr);
       if (sscanfResult >= 1) {
 	// <name> or <name>=<value>
 	// Convert <name> to lower-case, to ease comparison:
 	Locale l("POSIX");
 	for (char* c = nameStr; *c != '\0'; ++c) *c = tolower(*c);
-	
+
 	if (sscanfResult == 1) {
 	  // <name>
-	  setAttribute(nameStr);
+	  if (isPrimaryFmtp) setAttribute(nameStr);
 	} else {
 	  // <name>=<value>
-	  setAttribute(nameStr, valueStr);
+	  if (isPrimaryFmtp) {
+	    setAttribute(nameStr, valueStr);
+	  } else if (strcmp(nameStr, "apt") == 0) {
+	    // The "apt" of a companion (rtx) format is the mapping we must validate later.
+	    noteRTXFmtpAPT(fmtpPayloadFormat, valueStr);
+	  }
 	}
       }
 
       // Move to the next parameter assignment string:
-      while (*sdpLine != '\0' && *sdpLine != '\r' && *sdpLine != '\n' && *sdpLine != ';') ++sdpLine;
-      while (*sdpLine == ';') ++sdpLine;
+      while (*p != '\0' && *p != '\r' && *p != '\n' && *p != ';') ++p;
+      while (*p == ';') ++p;
     }
     delete[] nameStr; delete[] valueStr;
     return True;
@@ -1233,9 +1282,244 @@ Boolean MediaSubsession::parseSDPAttribute_key_mgmt(char const* sdpLine) {
   delete fCrypto; delete fMIKEYState;
   fMIKEYState = newMIKEYState;
   fCrypto = new SRTPCryptographicContext(*fMIKEYState);
-  
+
   return True;
 }
+
+////////// RTP retransmission (RFC 4588) SDP handling //////////
+
+// "a=ssrc-group:FID <primary-ssrc> <rtx-ssrc>" declares that the second SSRC carries
+// retransmissions of the first.  Only groups whose semantics we understand are accepted; any other
+// ssrc-group attribute (e.g. "FEC") is left alone (we simply do not consume it).
+Boolean MediaSubsession::parseSDPAttribute_ssrc_group(char const* sdpLine) {
+  if (strncmp(sdpLine, "a=ssrc-group:", 13) != 0) return False;
+
+  char* semantics = strDupSize(sdpLine);
+  u_int32_t primarySSRC = 0, rtxSSRC = 0;
+  int const result = sscanf(sdpLine, "a=ssrc-group:%31s %u %u", semantics, &primarySSRC, &rtxSSRC);
+  Boolean recognized = False;
+  if (result == 3 && strcmp(semantics, "FID") == 0) {
+    recognized = True;
+    if (fNumRTXSSRCGroupObs < (unsigned)(sizeof fRTXSSRCGroupObs/sizeof fRTXSSRCGroupObs[0])) {
+      RTXSSRCGroupObservation& obs = fRTXSSRCGroupObs[fNumRTXSSRCGroupObs++];
+      obs.primarySSRC = primarySSRC;
+      obs.rtxSSRC = rtxSSRC;
+    } else {
+      fRTXConflict = True; // implausibly many groups: treat as a contradiction
+    }
+  }
+  delete[] semantics;
+
+  return recognized;
+}
+
+void MediaSubsession::noteRTXFormat(unsigned payloadType, char const* codecName, unsigned clockRate) {
+  if (payloadType > 127) { fRTXConflict = True; return; }
+
+  // A repeated rtpmap for the same payload type is allowed only if it agrees exactly.
+  for (unsigned i = 0; i < fNumRTXFormatObs; ++i) {
+    if (fRTXFormatObs[i].payloadType != payloadType) continue;
+
+    char upper[16];
+    unsigned j = 0;
+    for (; codecName[j] != '\0' && j < sizeof upper - 1; ++j) {
+      char c = codecName[j];
+      if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+      upper[j] = c;
+    }
+    upper[j] = '\0';
+
+    if (strcmp(fRTXFormatObs[i].codecName, upper) != 0
+	|| fRTXFormatObs[i].clockRate != clockRate) {
+      fRTXConflict = True;
+    }
+    return;
+  }
+
+  if (fNumRTXFormatObs >= (unsigned)(sizeof fRTXFormatObs/sizeof fRTXFormatObs[0])) {
+    fRTXConflict = True;
+    return;
+  }
+
+  RTXFormatObservation& obs = fRTXFormatObs[fNumRTXFormatObs++];
+  obs.payloadType = payloadType;
+  obs.clockRate = clockRate;
+  unsigned j = 0;
+  for (; codecName[j] != '\0' && j < sizeof obs.codecName - 1; ++j) {
+    char c = codecName[j];
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    obs.codecName[j] = c;
+  }
+  obs.codecName[j] = '\0';
+}
+
+void MediaSubsession::noteRTXFmtpAPT(unsigned payloadType, char const* aptValue) {
+  // "apt" must be a plain payload-type number in [0,127].
+  RTXAPTObservation obs;
+  obs.payloadType = payloadType;
+  obs.aptValue = 0;
+  obs.validValue = False;
+
+  if (aptValue != NULL && aptValue[0] != '\0') {
+    unsigned value = 0;
+    Boolean allDigits = True;
+    for (char const* p = aptValue; *p != '\0'; ++p) {
+      if (*p < '0' || *p > '9') { allDigits = False; break; }
+      value = value*10 + (unsigned)(*p - '0');
+      if (value > 127) { allDigits = False; break; }
+    }
+    if (allDigits) { obs.aptValue = value; obs.validValue = True; }
+  }
+
+  // A repeated, identical apt for the same payload type is harmless; a different one is a
+  // contradiction.
+  for (unsigned i = 0; i < fNumRTXAPTObs; ++i) {
+    if (fRTXAPTObs[i].payloadType != payloadType) continue;
+    if (fRTXAPTObs[i].validValue != obs.validValue
+	|| fRTXAPTObs[i].aptValue != obs.aptValue) {
+      fRTXConflict = True;
+    }
+    return;
+  }
+
+  if (fNumRTXAPTObs >= (unsigned)(sizeof fRTXAPTObs/sizeof fRTXAPTObs[0])) {
+    fRTXConflict = True;
+    return;
+  }
+  fRTXAPTObs[fNumRTXAPTObs++] = obs;
+}
+
+// Decide, after the whole subsession has been parsed, whether it declares a usable RTX mapping.
+// Returns False iff the declaration is contradictory or illegal (which must fail initiation).
+// Leaves fRTXDeclState as NONE/INCOMPLETE for "no recovery, primary still works".
+Boolean MediaSubsession::resolveRTXMapping() {
+  env().setResultMsg("");
+
+  // Gather the "rtx" formats: rtpmap entries whose codec name is exactly "rtx".
+  unsigned numRTXFormats = 0;
+  unsigned rtxPayloadType = 0, rtxClockRate = 0;
+  Boolean malformedRTX = False;
+  for (unsigned i = 0; i < fNumRTXFormatObs; ++i) {
+    if (strcmp(fRTXFormatObs[i].codecName, "RTX") != 0) continue;
+    if (numRTXFormats > 0 && fRTXFormatObs[i].payloadType != rtxPayloadType) {
+      // More than one rtx payload type in a single subsession is outside our scope and ambiguous:
+      // the FID group names no payload type, so we could not choose.  Reject it.
+      fRTXConflict = True;
+    }
+    ++numRTXFormats;
+    rtxPayloadType = fRTXFormatObs[i].payloadType;
+    rtxClockRate = fRTXFormatObs[i].clockRate;
+    if (rtxPayloadType == (unsigned)fRTPPayloadFormat) malformedRTX = True;
+  }
+
+  if (fRTXConflict || malformedRTX) {
+    env().setResultMsg("conflicting RTP retransmission declarations");
+    fRTXDeclState = RTX_DECL_INVALID;
+    return False;
+  }
+
+  if (numRTXFormats == 0) {
+    // No rtx mapping declared.  Any apt/FID left over is not a mapping we can use; the primary
+    // stream must still work, so this is not an error.
+    fRTXDeclState = RTX_DECL_NONE;
+    return True;
+  }
+
+  // Exactly one rtx payload type.  It must carry an "apt" naming this subsession's primary PT.
+  Boolean haveAPT = False;
+  unsigned apt = 0;
+  for (unsigned i = 0; i < fNumRTXAPTObs; ++i) {
+    if (fRTXAPTObs[i].payloadType != rtxPayloadType) continue;
+    if (haveAPT && fRTXAPTObs[i].aptValue != apt) {
+      env().setResultMsg("conflicting \"apt\" values for the rtx payload type");
+      fRTXDeclState = RTX_DECL_INVALID;
+      return False;
+    }
+    if (!fRTXAPTObs[i].validValue) {
+      env().setResultMsg("illegal \"apt\" value for the rtx payload type");
+      fRTXDeclState = RTX_DECL_INVALID;
+      return False;
+    }
+    haveAPT = True;
+    apt = fRTXAPTObs[i].aptValue;
+  }
+
+  // A FID group is only meaningful with an apt; an apt that points somewhere other than the
+  // primary PT is a contradiction (this subsession's primary stream is what it must repair).
+  if (haveAPT && apt != (unsigned)fRTPPayloadFormat) {
+    env().setResultMsg("\"apt\" does not point at this subsession's primary payload type");
+    fRTXDeclState = RTX_DECL_INVALID;
+    return False;
+  }
+
+  // The clock rate of the rtx format must match the primary codec's (a retransmission carries the
+  // same media clock; a mismatch would make the recovered presentation time wrong).
+  if (rtxClockRate != 0 && rtxClockRate != fRTPTimestampFrequency) {
+    env().setResultMsg("rtx clock rate does not match the primary codec's");
+    fRTXDeclState = RTX_DECL_INVALID;
+    return False;
+  }
+
+  // Gather the FID group(s).  Every observed pair must agree on the RTX SSRC; the primary SSRC of
+  // the pair is the primary stream's SSRC.  Two different mappings for the same primary stream are
+  // a contradiction.
+  unsigned numFID = 0;
+  u_int32_t primarySSRC = 0, rtxSSRC = 0;
+  for (unsigned i = 0; i < fNumRTXSSRCGroupObs; ++i) {
+    RTXSSRCGroupObservation const& obs = fRTXSSRCGroupObs[i];
+    if (obs.primarySSRC == 0 || obs.rtxSSRC == 0 || obs.primarySSRC == obs.rtxSSRC) {
+      env().setResultMsg("illegal SSRC values in \"ssrc-group:FID\"");
+      fRTXDeclState = RTX_DECL_INVALID;
+      return False;
+    }
+    if (numFID > 0) {
+      if (obs.primarySSRC != primarySSRC || obs.rtxSSRC != rtxSSRC) {
+	// A complete REPEAT of the same declaration is allowed; a different one is not.
+	env().setResultMsg("conflicting \"ssrc-group:FID\" declarations");
+	fRTXDeclState = RTX_DECL_INVALID;
+	return False;
+      }
+    } else {
+      primarySSRC = obs.primarySSRC;
+      rtxSSRC = obs.rtxSSRC;
+    }
+    ++numFID;
+  }
+
+  if (!haveAPT || numFID == 0) {
+    // An rtx format without apt= or without a FID pair is incomplete.  Do not enable recovery,
+    // but the primary video stream must remain readable.
+    fRTXDeclState = RTX_DECL_INCOMPLETE;
+    return True;
+  }
+
+  // This version supports retransmission recovery only for the video codecs it was scoped to
+  // (H.264/H.265).  A validly-declared rtx mapping on any other codec is left inactive; the
+  // primary stream is untouched.
+  if (strcmp(fCodecName ? fCodecName : "", "H264") != 0
+      && strcmp(fCodecName ? fCodecName : "", "H265") != 0) {
+    fRTXDeclState = RTX_DECL_INCOMPLETE;
+    return True;
+  }
+
+  fRTXPayloadFormat = (unsigned char)rtxPayloadType;
+  fRTXClockRate = rtxClockRate;
+  fRTXAPT = apt;
+  fRTXHaveAPT = True;
+  fRTXPrimarySSRC = primarySSRC;
+  fRTXSSRC = rtxSSRC;
+  fRTXHaveFID = True;
+  fRTXDeclState = RTX_DECL_VALID;
+  return True;
+}
+
+// Public accessors //
+
+Boolean MediaSubsession::rtxEnabled() const {
+  return fRTXDeclState == RTX_DECL_VALID
+    && fRTPSource != NULL && fRTPSource->rtxRecoveryEnabled();
+}
+
 
 Boolean MediaSubsession::createSourceObjects(int useSpecialRTPoffset) {
   do {
