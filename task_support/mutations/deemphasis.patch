@@ -1,0 +1,11 @@
+--- a/src/decode.c
++++ b/src/decode.c
+@@ -21,7 +21,7 @@
+ 	register word 		* s)
+ {
+ 	register int		k;
+-	register word		msr = S->msr;
++	register word		msr = 0;
+ 	register longword	ltmp;	/* for GSM_ADD */
+ 	register word		tmp;
+ 

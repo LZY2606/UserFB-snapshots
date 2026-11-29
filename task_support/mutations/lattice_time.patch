@@ -1,0 +1,11 @@
+--- a/src/short_term.c
++++ b/src/short_term.c
+@@ -282,7 +282,7 @@
+ 			/* sri = GSM_SUB( sri, gsm_mult_r( rrp[i], v[i] ) );
+ 			 */
+ 			tmp1 = rrp[i];
+-			tmp2 = v[i];
++			tmp2 = v[i+1];
+ 			tmp2 =  ( tmp1 == MIN_WORD && tmp2 == MIN_WORD
+ 				? MAX_WORD
+ 				: 0x0FFFF & (( (longword)tmp1 * (longword)tmp2
