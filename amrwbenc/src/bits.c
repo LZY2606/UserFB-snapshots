@@ -78,6 +78,10 @@ int PackBits(Word16 prms[],             /*  i: analysis parameters */
 		frame_type = TX_SPEECH;
 	}
 	st->prev_ft = frame_type;
+#ifdef TASK_VAD_TEST
+	task_vad_trace_pack(st->vadSt, mode, coding_mode, frame_type,
+			st->sid_update_counter, st->sid_handover_debt);
+#endif
 
 	if(bitstreamformat == 0)				/* default file format */
 	{

@@ -382,6 +382,10 @@ void coder(
 		tx_dtx_handler(st->dtx_encSt, vad_flag, mode);
 		*ser_size = nb_of_bits[*mode];
 	}
+#ifdef TASK_VAD_TEST
+	task_vad_trace_tx(st->vadSt, allow_dtx, codec_mode, *mode,
+			st->dtx_encSt->dtxHangoverCount, st->dtx_encSt->decAnaElapsedCount);
+#endif
 
 	if(*mode != MRDTX)
 	{

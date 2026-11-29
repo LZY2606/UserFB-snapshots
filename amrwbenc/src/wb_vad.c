@@ -702,6 +702,9 @@ Word16 wb_vad_reset(                       /* return: non-zero with error, zero 
 	state->sp_max_cnt = 0;
 	state->speech_level = SPEECH_LEVEL_INIT;
 	state->prev_pow_sum = 0;
+#ifdef TASK_VAD_TEST
+	task_vad_trace_reset(state);
+#endif
 	return 0;
 }
 
@@ -747,6 +750,9 @@ void wb_vad_tone_detection(
 	{
 		st->tone_flag = (Word16) (st->tone_flag | 0x4000);
 	}
+#ifdef TASK_VAD_TEST
+	task_vad_trace_tone(st, p_gain);
+#endif
 }
 
 /******************************************************************************
@@ -800,6 +806,9 @@ Word16 wb_vad(                                /* Return value : VAD Decision, 1 
 	temp = extract_h(L_temp << 12);
 
 	Estimate_Speech(st, temp);             /* Estimate speech level */
+#ifdef TASK_VAD_TEST
+	task_vad_trace_step(st, in_buf, level, pow_sum, VAD_flag);
+#endif
 	return (VAD_flag);
 }
 
