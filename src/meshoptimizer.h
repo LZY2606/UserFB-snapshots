@@ -615,6 +615,53 @@ MESHOPTIMIZER_API size_t meshopt_simplifyPoints(unsigned int* destination, const
 MESHOPTIMIZER_API float meshopt_simplifyScale(const float* vertex_positions, size_t vertex_count, size_t vertex_positions_stride);
 
 /**
+ * Multi-pose mesh simplifier (session-based)
+ * Simplifies a mesh that has several discrete poses sharing one index buffer and vertex identity;
+ * all poses drive the same edge collapse sequence, so every output LOD keeps common vertex numbering.
+ * The state is opaque and retains the accumulated quadrics and the maximum accepted error,
+ * which makes it possible to produce several LODs by repeatedly calling meshopt_simplifyPoseStep.
+ *
+ * positions is an array of pose_count pointers; each pose contains vertex_count vertices with float3
+ * position in the first 12 bytes, and strides[k] is the vertex stride in bytes of pose k.
+ * Each pose is normalized independently using the longest axis of its own bounding box.
+ * The cost of a candidate collapse is the maximum, over all poses, of the per-pose QEM error;
+ * a collapse is rejected when it flips or degenerates a remaining triangle in any pose.
+ * Vertex identity requires bit-exact XYZ equality across every pose; vertices that only coincide
+ * in the first pose are never welded.
+ *
+ * pose_count must be in [1..8]; vertex_lock can be NULL, otherwise it has one byte per original
+ * vertex and any non-zero value prevents the vertex from being a collapse source.
+ * The input index and position buffers can be released once the simplifier has been created.
+ * Results are indices into the original vertex buffer; vertex positions are never moved.
+ */
+struct meshopt_PoseSimplifier;
+typedef struct meshopt_PoseSimplifier meshopt_PoseSimplifier;
+MESHOPTIMIZER_API meshopt_PoseSimplifier* meshopt_createPoseSimplifier(const unsigned int* indices, size_t index_count, size_t vertex_count, const float* const* positions, const size_t* strides, size_t pose_count, const unsigned char* vertex_lock);
+
+/**
+ * Performs collapse steps until the index count reaches target_index_count, the error limit is hit,
+ * or no legal collapse remains. Returns the current number of indices (always a multiple of 3).
+ * target_error is the relative linear error bound; raising it in a later call resumes simplification.
+ * Calls with target_index_count >= current count or target_error below the error reached so far
+ * leave the state unchanged.
+ */
+MESHOPTIMIZER_API size_t meshopt_simplifyPoseStep(struct meshopt_PoseSimplifier* state, size_t target_index_count, float target_error);
+
+/**
+ * Copies the current index buffer (result_count elements, never more than the index_count passed
+ * at creation), the remap from every original vertex to its current representative (vertex_count
+ * elements; unreferenced vertices map to themselves), and, when result_error is not NULL,
+ * the maximum accepted linear error of the session.
+ * destination or remap can be NULL when the corresponding output is not needed.
+ */
+MESHOPTIMIZER_API size_t meshopt_readPoseSimplifier(const struct meshopt_PoseSimplifier* state, unsigned int* destination, unsigned int* remap, float* result_error);
+
+/**
+ * Releases all resources owned by the multi-pose simplifier; state must not be used afterwards.
+ */
+MESHOPTIMIZER_API void meshopt_destroyPoseSimplifier(struct meshopt_PoseSimplifier* state);
+
+/**
  * Mesh stripifier
  * Converts a previously vertex cache optimized triangle list to triangle strip, stitching strips using restart index or degenerate triangles
  * Returns the number of indices in the resulting strip, with destination containing new index data

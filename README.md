@@ -673,6 +673,38 @@ Simplification currently assumes that the input mesh is using the same material 
 
 When generating a LOD chain, you can either re-simplify each LOD from the original mesh or use the previous LOD as the starting point for the next level. The latter approach is more efficient and produces smoother visual transitions between LOD levels while preserving mesh attributes better. With this method, resulting error values from previous levels should be accumulated for LOD selection. Additionally, consider using `meshopt_SimplifySparse` to improve performance when generating deep LOD chains.
 
+### Multi-pose simplification
+
+When the same mesh has several discrete poses (for example, blend shape targets or keyframes) that share one index buffer and one set of vertex identities, simplifying each pose independently produces different collapse sequences, so the resulting LODs no longer share vertex numbering and can erase fold surfaces that matter in another pose. `meshopt_createPoseSimplifier` creates a persistent session that drives all poses through one shared edge-collapse sequence:
+
+- all poses share connectivity, vertex kinds and edge candidates; each pose keeps its own positions, normalized independently against its own bounding box, and its own face-plane quadrics;
+- a collapse candidate costs the maximum, over all poses, of the per-pose QEM error, and is rejected if it degenerates or flips any remaining triangle in any pose, so every LOD stays valid for every pose;
+- vertex identity requires bit-exact XYZ equality across the *entire* trajectory - vertices that coincide in the first pose but separate in another one are never welded;
+- boundary geometric points and vertices with a non-zero `vertex_lock` byte can never be collapse sources;
+- the session retains the accumulated cluster quadrics (each cluster stores the sum of the original member quadrics) and the maximum accepted error, so repeatedly calling `meshopt_simplifyPoseStep` continues where the previous call stopped instead of restarting simplification on the previous LOD output.
+
+```c++
+const float* positions[pose_count] = {pose0.data(), pose1.data() /*, ... */};
+const size_t strides[pose_count] = {sizeof(Vertex), sizeof(Vertex)};
+
+meshopt_PoseSimplifier* session = meshopt_createPoseSimplifier(
+    indices.data(), indices.size(), vertex_count, positions, strides, pose_count, vertex_lock.data());
+
+for (int level = 0; level < lod_count; ++level)
+{
+    size_t count = meshopt_simplifyPoseStep(session, lod_targets[level], lod_errors[level]);
+
+    std::vector<unsigned int> lod(indices.size()), remap(vertex_count);
+    float result_error = 0.f;
+    meshopt_readPoseSimplifier(session, lod.data(), remap.data(), &result_error);
+    // lod references original vertices; remap maps every original vertex to its cluster representative
+}
+
+meshopt_destroyPoseSimplifier(session);
+```
+
+The input index and position buffers are copied at creation and can be released or modified afterwards, and multiple sessions are fully independent. `target_error` is a relative linear error bound; a bound below the error reached so far, or a target that is not below the current index count, leaves the state unchanged, while raising the bound resumes simplification. The output indices always point at the original vertices and positions are never moved. A complete runnable session is available in `examples/pose_lod_example.cpp`.
+
 ### Point cloud simplification
 
 In addition to triangle mesh simplification, this library provides a function to simplify point clouds. The algorithm reduces the point cloud to a specified number of points while preserving the overall appearance, and can optionally take per-point colors into account:

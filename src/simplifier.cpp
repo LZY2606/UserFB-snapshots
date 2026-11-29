@@ -2328,6 +2328,324 @@ static float interpolate(float y, float x0, float y0, float x1, float y1, float 
 	return x1 + (den == 0.f ? 0.f : num / den);
 }
 
+// Multi-pose simplification
+// All poses share one index buffer and one vertex identity; each pose keeps its own normalized positions
+// and quadrics, while topology (adjacency, vertex kinds, edge candidates) is shared and driven by every pose.
+static const size_t kMaxPoseCount = 8;
+
+struct PoseSimplifier
+{
+	unsigned int* indices;
+	size_t index_count;
+	size_t result_count;
+	size_t vertex_count;
+	size_t pose_count;
+
+	Vector3* positions[kMaxPoseCount];
+	Quadric* quadrics[kMaxPoseCount];
+
+	unsigned int* remap;
+	unsigned int* wedge;
+	unsigned char* vertex_kind;
+	unsigned int* loop;
+	unsigned int* loopback;
+
+	EdgeAdjacency adjacency;
+
+	Collapse* collapses;
+	size_t collapse_capacity;
+	unsigned int* collapse_order;
+	unsigned int* collapse_remap;
+	unsigned char* collapse_locked;
+
+	// union-find of original vertex ids into the current representative, persisted across step calls
+	unsigned int* parents;
+
+	// vertices that appear in the input index buffer; unreferenced vertices never take part in a collapse
+	unsigned char* initially_referenced;
+
+	// maximum accepted linear error since the session was created; only grows
+	float result_error;
+
+	void* blocks[128];
+	size_t block_count;
+
+	template <typename T>
+	T* alloc(size_t count)
+	{
+		T* result = static_cast<T*>(meshopt_Allocator::storage().allocate(count * sizeof(T)));
+		assert(block_count < sizeof(blocks) / sizeof(blocks[0]));
+		blocks[block_count++] = result;
+		return result;
+	}
+
+	void release()
+	{
+		for (size_t i = block_count; i > 0; --i)
+			meshopt_Allocator::storage().deallocate(blocks[i - 1]);
+
+		block_count = 0;
+	}
+};
+
+struct TrajectoryHasher
+{
+	const Vector3* const* positions;
+	size_t pose_count;
+
+	static unsigned int hashComponent(float f)
+	{
+		unsigned int x;
+		memcpy(&x, &f, sizeof(x));
+
+		// replace negative zero with zero, matching the single-pose position hasher
+		x = (x == 0x80000000) ? 0 : x;
+
+		x ^= x >> 17;
+		return x;
+	}
+
+	size_t hash(unsigned int index) const
+	{
+		// identity covers the complete trajectory: every pose contributes its XYZ bits
+		size_t h = 0;
+
+		for (size_t k = 0; k < pose_count; ++k)
+		{
+			const Vector3& v = positions[k][index];
+
+			unsigned int x = hashComponent(v.x);
+			unsigned int y = hashComponent(v.y);
+			unsigned int z = hashComponent(v.z);
+
+			h = h * 1000003u ^ ((x * 73856093u) ^ (y * 19349663u) ^ (z * 83492791u));
+		}
+
+		return h;
+	}
+
+	bool equal(unsigned int lhs, unsigned int rhs) const
+	{
+		// vertices share an identity only when XYZ matches bit-exactly in every pose;
+		// vertices that coincide in the first pose but separate in another one never merge
+		for (size_t k = 0; k < pose_count; ++k)
+		{
+			const Vector3& l = positions[k][lhs];
+			const Vector3& r = positions[k][rhs];
+
+			if (l.x != r.x || l.y != r.y || l.z != r.z)
+				return false;
+		}
+
+		return true;
+	}
+};
+
+static void buildTrajectoryRemap(PoseSimplifier& state)
+{
+	TrajectoryHasher hasher = {state.positions, state.pose_count};
+
+	size_t table_size = hashBuckets2(state.vertex_count);
+	unsigned int* table = state.alloc<unsigned int>(table_size);
+	memset(table, -1, table_size * sizeof(unsigned int));
+
+	// forward remap: each vertex maps to the canonical vertex with the same full trajectory
+	for (size_t i = 0; i < state.vertex_count; ++i)
+	{
+		unsigned int index = unsigned(i);
+		unsigned int* entry = hashLookup2(table, table_size, hasher, index, ~0u);
+
+		if (*entry == ~0u)
+			*entry = index;
+
+		state.remap[index] = *entry;
+	}
+
+	// wedge table mirrors buildPositionRemap: a cyclic loop of vertices sharing one identity
+	for (size_t i = 0; i < state.vertex_count; ++i)
+		state.wedge[i] = unsigned(i);
+
+	for (size_t i = 0; i < state.vertex_count; ++i)
+		if (state.remap[i] != i)
+		{
+			unsigned int r = state.remap[i];
+
+			state.wedge[i] = state.wedge[r];
+			state.wedge[r] = unsigned(i);
+		}
+}
+
+// boundary geometric points and user-locked clusters can only be collapse targets
+static bool poseCanBeSource(unsigned char kind)
+{
+	return kind != Kind_Border && kind != Kind_Fringe && kind != Kind_Locked;
+}
+
+// sqrt(quadricError(Qa + Qb, target)); the cluster quadric is the sum of its original member quadrics
+static float poseCollapseError(const Quadric& qa, const Quadric& qb, const Vector3& target)
+{
+	Quadric q = qa;
+	quadricAdd(q, qb);
+
+	float error = quadricError(q, target);
+
+	return sqrtf(error < 0.f ? 0.f : error);
+}
+
+static float poseEdgeError(const PoseSimplifier& state, unsigned int source, unsigned int target)
+{
+	float error = 0.f;
+
+	for (size_t k = 0; k < state.pose_count; ++k)
+	{
+		float e = poseCollapseError(state.quadrics[k][state.remap[source]], state.quadrics[k][state.remap[target]], state.positions[k][target]);
+		error = error < e ? e : error;
+	}
+
+	return error;
+}
+
+static void rankPoseCollapses(PoseSimplifier& state, Collapse* collapses, size_t collapse_count)
+{
+	for (size_t i = 0; i < collapse_count; ++i)
+	{
+		Collapse& c = collapses[i];
+
+		unsigned int i0 = c.v0;
+		unsigned int i1 = c.v1;
+		bool bidi = c.bidi;
+
+		unsigned char k0 = state.vertex_kind[i0];
+		unsigned char k1 = state.vertex_kind[i1];
+
+		// the topology table decides which directions are possible; the source rule additionally
+		// forbids boundary geometric points and locked clusters from being collapsed away
+		bool allow01 = kCanCollapse[k0][k1] && poseCanBeSource(k0);
+		bool allow10 = bidi && kCanCollapse[k1][k0] && poseCanBeSource(k1);
+
+		if (!allow01 && !allow10)
+		{
+			c.error = FLT_MAX;
+			continue;
+		}
+
+		// direction selection is shared by all poses: each legal direction costs the worst
+		// per-pose QEM error, and the cheaper legal direction wins
+		float e01 = allow01 ? poseEdgeError(state, i0, i1) : FLT_MAX;
+		float e10 = allow10 ? poseEdgeError(state, i1, i0) : FLT_MAX;
+
+		bool rev = e10 < e01;
+
+		c.v0 = rev ? i1 : i0;
+		c.v1 = rev ? i0 : i1;
+		c.error = rev ? e10 : e01;
+	}
+}
+
+static size_t performPoseCollapses(PoseSimplifier& state, const Collapse* collapses, size_t collapse_count, const unsigned int* collapse_order, size_t triangle_collapse_goal, float error_limit)
+{
+	size_t edge_collapses = 0;
+	size_t triangle_collapses = 0;
+
+	for (size_t i = 0; i < collapse_count; ++i)
+	{
+		const Collapse& c = collapses[collapse_order[i]];
+
+		// candidates without any legal direction stay at the end of the sorted order;
+		// skip them explicitly so an unbounded error budget can never force them through
+		if (c.error == FLT_MAX)
+			continue;
+
+		if (c.error > error_limit)
+			break;
+
+		if (triangle_collapses >= triangle_collapse_goal)
+			break;
+
+		unsigned int i0 = c.v0;
+		unsigned int i1 = c.v1;
+
+		unsigned int r0 = state.remap[i0];
+		unsigned int r1 = state.remap[i1];
+
+		unsigned char kind = state.vertex_kind[i0];
+
+		// don't touch vertices already involved in a collapse of this pass
+		if (state.collapse_locked[r0] | state.collapse_locked[r1])
+			continue;
+
+		// every pose must keep all remaining triangles non-degenerate and un-flipped
+		bool flip = false;
+
+		for (size_t k = 0; k < state.pose_count; ++k)
+		{
+			if (hasTriangleFlips(state.adjacency, state.positions[k], state.collapse_remap, r0, r1))
+			{
+				flip = true;
+				break;
+			}
+		}
+
+		if (flip)
+			continue;
+
+		// recompute the cost against the quadrics accumulated so far; the cluster quadric is kept
+		// as the sum of its original member quadrics, so no per-step face quadric rebuild happens
+		float error = poseEdgeError(state, i0, i1);
+
+		if (error > error_limit)
+			continue;
+
+		if (kind == Kind_Complex || kind == Kind_Fringe)
+		{
+			state.collapse_remap[i0] = i1;
+
+			// remap every wedge of the complex cluster using the same target ranking as the regular simplifier;
+			// all wedges share the canonical slot r0, so the quadric only moves once, below
+			for (unsigned int v = state.wedge[i0]; v != i0; v = state.wedge[v])
+				state.collapse_remap[v] = getComplexTarget(v, i1, state.remap, state.loop, state.loopback);
+		}
+		else if (kind == Kind_Seam)
+		{
+			// seam collapses move the seam pair together; both wedges share the canonical slot r0
+			unsigned int s0 = state.wedge[i0];
+			unsigned int s1 = state.loop[i0] == i1 ? state.loopback[s0] : state.loop[s0];
+			assert(state.wedge[s0] == i0);
+			assert(s1 != ~0u && state.remap[s1] == r1);
+
+			// guard for release builds; mirrors performEdgeCollapses
+			s1 = (s1 != ~0u) ? s1 : state.wedge[i1];
+
+			state.collapse_remap[i0] = i1;
+			state.collapse_remap[s0] = s1;
+		}
+		else
+		{
+			assert(state.wedge[i0] == i0);
+
+			state.collapse_remap[i0] = i1;
+		}
+
+		// accumulate the source cluster quadric into the target cluster for every pose;
+		// every wedge of the source (complex/seam) shares canonical slot r0, so this is one add per pose.
+		// each cluster keeps the sum of its original member quadrics, no per-step face rebuild happens
+		for (size_t k = 0; k < state.pose_count; ++k)
+			quadricAdd(state.quadrics[k][r1], state.quadrics[k][r0]);
+
+		state.collapse_locked[r0] = 1;
+		state.collapse_locked[r1] = 1;
+
+		// border edges remove one triangle, other edges remove two
+		triangle_collapses += (kind == Kind_Border) ? 1 : 2;
+		edge_collapses++;
+
+		// the session error is the maximum accepted collapse cost and never decreases
+		state.result_error = state.result_error < error ? error : state.result_error;
+	}
+
+	return edge_collapses;
+}
+
 } // namespace meshopt
 
 // Note: this is only exposed for development purposes; do *not* use
@@ -2944,4 +3262,194 @@ float meshopt_simplifyScale(const float* vertex_positions, size_t vertex_count, 
 	float extent = rescalePositions(NULL, vertex_positions, vertex_count, vertex_positions_stride);
 
 	return extent;
+}
+
+struct meshopt_PoseSimplifier : meshopt::PoseSimplifier
+{
+};
+
+meshopt_PoseSimplifier* meshopt_createPoseSimplifier(const unsigned int* indices, size_t index_count, size_t vertex_count, const float* const* positions, const size_t* strides, size_t pose_count, const unsigned char* vertex_lock)
+{
+	using namespace meshopt;
+
+	assert(index_count % 3 == 0);
+	assert(vertex_count > 0);
+	assert(positions && strides);
+	assert(pose_count >= 1 && pose_count <= kMaxPoseCount);
+
+	for (size_t k = 0; k < pose_count; ++k)
+	{
+		assert(positions[k]);
+		assert(strides[k] >= 12 && strides[k] % sizeof(float) == 0);
+	}
+
+	void* memory = meshopt_Allocator::storage().allocate(sizeof(meshopt_PoseSimplifier));
+	meshopt_PoseSimplifier* state = static_cast<meshopt_PoseSimplifier*>(memory);
+	memset(state, 0, sizeof(*state));
+
+	state->index_count = index_count;
+	state->result_count = index_count;
+	state->vertex_count = vertex_count;
+	state->pose_count = pose_count;
+	state->result_error = 0.f;
+
+	// copy the index buffer; the caller's index/position buffers are no longer needed after this call
+	state->indices = state->alloc<unsigned int>(index_count);
+	memcpy(state->indices, indices, index_count * sizeof(unsigned int));
+
+	// each pose is normalized independently using the longest axis of its own full-vertex bounding box
+	for (size_t k = 0; k < pose_count; ++k)
+	{
+		state->positions[k] = state->alloc<Vector3>(vertex_count);
+		rescalePositions(state->positions[k], positions[k], vertex_count, strides[k]);
+
+		state->quadrics[k] = state->alloc<Quadric>(vertex_count);
+		memset(state->quadrics[k], 0, vertex_count * sizeof(Quadric));
+	}
+
+	state->remap = state->alloc<unsigned int>(vertex_count);
+	state->wedge = state->alloc<unsigned int>(vertex_count);
+	buildTrajectoryRemap(*state);
+
+	// shared topology: the same adjacency drives candidates for every pose
+	state->adjacency.offsets = state->alloc<unsigned int>(vertex_count + 1);
+	state->adjacency.data = state->alloc<EdgeAdjacency::Edge>(index_count);
+	updateEdgeAdjacency(state->adjacency, state->indices, index_count, vertex_count, NULL);
+
+	// any non-zero lock byte protects the vertex; normalize to the flags used by classifyVertices
+	unsigned char* lock_flags = state->alloc<unsigned char>(vertex_count);
+
+	for (size_t i = 0; i < vertex_count; ++i)
+		lock_flags[i] = (vertex_lock && vertex_lock[i]) ? meshopt_SimplifyVertex_Lock : 0;
+
+	state->vertex_kind = state->alloc<unsigned char>(vertex_count);
+	state->loop = state->alloc<unsigned int>(vertex_count);
+	state->loopback = state->alloc<unsigned int>(vertex_count);
+	classifyVertices(state->vertex_kind, state->loop, state->loopback, vertex_count, state->adjacency, state->remap, state->wedge, lock_flags, NULL, 0);
+
+	// initial quadrics use face plane terms only - no attribute terms and no regularization
+	for (size_t k = 0; k < pose_count; ++k)
+		fillFaceQuadrics(state->quadrics[k], NULL, state->indices, index_count, state->positions[k], state->remap);
+
+	state->collapse_capacity = boundEdgeCollapses(state->adjacency, vertex_count, index_count, state->vertex_kind);
+	state->collapses = state->alloc<Collapse>(state->collapse_capacity);
+	state->collapse_order = state->alloc<unsigned int>(state->collapse_capacity);
+	state->collapse_remap = state->alloc<unsigned int>(vertex_count);
+	state->collapse_locked = state->alloc<unsigned char>(vertex_count);
+
+	// persistent union-find maps every original vertex to its current representative
+	state->parents = state->alloc<unsigned int>(vertex_count);
+
+	for (size_t i = 0; i < vertex_count; ++i)
+		state->parents[i] = unsigned(i);
+
+	// remember which vertices the input index buffer actually references
+	state->initially_referenced = state->alloc<unsigned char>((vertex_count + 7) / 8);
+	memset(state->initially_referenced, 0, (vertex_count + 7) / 8);
+
+	for (size_t i = 0; i < index_count; ++i)
+		state->initially_referenced[indices[i] / 8] |= static_cast<unsigned char>(1u << (indices[i] % 8));
+
+	return state;
+}
+
+size_t meshopt_simplifyPoseStep(meshopt_PoseSimplifier* state, size_t target_index_count, float target_error)
+{
+	using namespace meshopt;
+
+	assert(state);
+	assert(target_error >= 0.f);
+
+	// nothing to do when the target is not below the current count
+	if (target_index_count >= state->result_count)
+		return state->result_count;
+
+	// a tighter error bound than the one already reached can never remove anything; leave state untouched
+	if (target_error < state->result_error)
+		return state->result_count;
+
+	// errors are tracked in linear units; positions are normalized per pose so relative error is direct
+	float error_limit = target_error;
+
+	while (state->result_count > target_index_count)
+	{
+		// adjacency always reflects the welded topology of the mesh in progress, shared by all poses
+		updateEdgeAdjacency(state->adjacency, state->indices, state->result_count, state->vertex_count, state->remap);
+
+		size_t edge_collapse_count = pickEdgeCollapses(state->collapses, state->collapse_capacity, state->indices, state->result_count, state->remap, state->vertex_kind, state->loop, state->loopback);
+		assert(edge_collapse_count <= state->collapse_capacity);
+
+		// topology restrictions leave no collapsible edge
+		if (edge_collapse_count == 0)
+			break;
+
+		rankPoseCollapses(*state, state->collapses, edge_collapse_count);
+		sortEdgeCollapses(state->collapse_order, state->collapses, edge_collapse_count);
+
+		size_t triangle_collapse_goal = (state->result_count - target_index_count) / 3;
+
+		for (size_t i = 0; i < state->vertex_count; ++i)
+			state->collapse_remap[i] = unsigned(i);
+
+		memset(state->collapse_locked, 0, state->vertex_count);
+
+		size_t collapses = performPoseCollapses(*state, state->collapses, edge_collapse_count, state->collapse_order, triangle_collapse_goal, error_limit);
+
+		// error limit reached, or every remaining candidate is illegal in at least one pose
+		if (collapses == 0)
+			break;
+
+		// edge loops follow the collapses; stale entries are harmless as in the regular simplifier
+		remapEdgeLoops(state->loop, state->vertex_count, state->collapse_remap);
+		remapEdgeLoops(state->loopback, state->vertex_count, state->collapse_remap);
+
+		// persist the accepted collapses into the session-wide union-find
+		for (size_t i = 0; i < state->vertex_count; ++i)
+			if (state->collapse_remap[i] != i)
+				state->parents[i] = follow(state->parents, state->collapse_remap[i]);
+
+		// indices keep pointing at original vertices; degenerate triangles are dropped
+		state->result_count = remapIndexBuffer(state->indices, state->result_count, state->collapse_remap, state->remap);
+	}
+
+	return state->result_count;
+}
+
+size_t meshopt_readPoseSimplifier(const meshopt_PoseSimplifier* state, unsigned int* destination, unsigned int* remap, float* result_error)
+{
+	using namespace meshopt;
+
+	assert(state);
+
+	if (destination)
+		memcpy(destination, state->indices, state->result_count * sizeof(unsigned int));
+
+	if (remap)
+	{
+		// full remap from each original vertex to its current representative:
+		// first follow the trajectory welding (vertices sharing the full per-pose identity),
+		// then the persistent union-find of accepted collapses;
+		// vertices that never appeared in the input index buffer can never collapse and map to themselves
+		for (size_t i = 0; i < state->vertex_count; ++i)
+		{
+			if (!(state->initially_referenced[i / 8] & (1u << (i % 8))))
+				remap[i] = unsigned(i);
+			else
+				remap[i] = follow(state->parents, state->remap[i]);
+		}
+	}
+
+	if (result_error)
+		*result_error = state->result_error;
+
+	return state->result_count;
+}
+
+void meshopt_destroyPoseSimplifier(meshopt_PoseSimplifier* state)
+{
+	if (!state)
+		return;
+
+	state->release();
+	meshopt_Allocator::storage().deallocate(state);
 }
