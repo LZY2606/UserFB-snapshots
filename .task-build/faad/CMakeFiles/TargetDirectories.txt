@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/faad.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/faad_drm.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/faad_fixed.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/faad_drm_fixed.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20071/attempts/20261129T164727443508Z/repo/.task-build/faad/CMakeFiles/install/strip.dir
