@@ -1,0 +1,453 @@
+{
+  "repo": "https://github.com/jurihock/stftPitchShift",
+  "commit": "70c96db087458f8631edbc1bb4068d42ea5b52cc",
+  "license": "MIT",
+  "gitlinks": [],
+  "files": [
+    {
+      "mode": "100644",
+      "path": "CMakeLists.txt",
+      "sha256": "f730fc59db6e926307e3cbe0e4fa85fc701deea45b25979e7f8032cbc894111c"
+    },
+    {
+      "mode": "100644",
+      "path": "LICENSE",
+      "sha256": "68e5a7665569eea62c82c9c90150c435359a4b64fcb7d1a09b89deef0196f1fb"
+    },
+    {
+      "mode": "100644",
+      "path": "README.md",
+      "sha256": "d07779b151a00da96ec87c76066f800cdc78cb224edb6b866f302aa66a33a3ed"
+    },
+    {
+      "mode": "100644",
+      "path": "cpp/StftPitchShift/Arctangent.h",
+      "sha256": "1054181f5b6b872cc673127dc24ddf88970beb038bfb20b2bdab48986c2eca87"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/BrewStftPitchShift.cmake",
+      "sha256": "c7895d9ff0d20fede347c48795deae408c4c5807f6056e7e0934000577cddb47"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/CLI.h",
+      "sha256": "f7c71abba1f40a13d2939b21fad9191a4cb64e0b537cd04e00785a8c20b76d70"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Cepster.h",
+      "sha256": "7002b8d0e2d84fa132a5e168fac03c07597fafdb3a974c692f29098505a5e3a3"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/ConfigStftPitchShift.cmake",
+      "sha256": "966dbc7b64375944db85b7a16d8f84993b83d8dca207a2fec6a169137551a64e"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/ConfigStftPitchShift.cmake.template",
+      "sha256": "373c9f0b86baa96d249da591f7e627869ac34dadd3bc3d432e7a8b4afbe4087b"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/DebStftPitchShift.cmake",
+      "sha256": "16a4091b33054794eddb7fcc37cd98d1541bf9954dea7f7f2fa9bb88baf5adbd"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Dump.h",
+      "sha256": "83b743956e55e357bdf3185c32b2f873723593b8c2e1309b5fbc4df151584f79"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/ETC.h",
+      "sha256": "128d5d7d07579cc2692cdd91541905f32cf8ba542cbfde118e169a7748308a2a"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/FFT.h",
+      "sha256": "be108e25272325d6e0d7bb7044fb8fa6f511b5639d60661eed32b19873ea170f"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/IO.cpp",
+      "sha256": "2dbdba89f6566c668228a22517c512e40e28427266aab67f0524a507d5831535"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/IO.h",
+      "sha256": "27854c502ebc84071a135db52868b1acc5bbb20003c5de9d070654d87d8e5086"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/LibStftPitchShift.cmake",
+      "sha256": "a41b9bc8514f951a461ba0d6a480a5388fa51f27fa61e5609938e333d88a509e"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Normalizer.h",
+      "sha256": "aa15795025fccc0b2b28b9e5dfbd65efb1a36dfd6f25b1ae5cb02d72a82bee06"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Pitcher.h",
+      "sha256": "40ded0f66ecd6d9e3622815cb5a1efbe72fc5b89383ad77fab7b200cbce5ca87"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/RFFT.h",
+      "sha256": "27b7bef3c74e714bf0fb987dc087d42e79210eee5f94ceefa006f32af4b71575"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Resampler.h",
+      "sha256": "575381007db0dd0736a378041063e996db5e68b054cae613859cd67bdc01fc16"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/STFT.h",
+      "sha256": "f486cc272d2a8b6cfcf480e7abe3733e5af0f2ba28f6886778bd47c89793331a"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/StftPitchShift.cpp",
+      "sha256": "3008056d2519ec8a4a86388ae50daaf9adb0e461769b7c6c94aa7807abbd57eb"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/StftPitchShift.h",
+      "sha256": "91e6298fced17a7e967ede124df37279196eb248afaebeecdb5ce075a65553d4"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/StftPitchShiftCore.h",
+      "sha256": "a07df76fea2b126cbfe0d315f854bbcbc9f4e64d404efabd2a14c8e7ff9dc5af"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/TheStftPitchShift.cmake",
+      "sha256": "c5919f62034ed9c47efa6613d0b44918b481e28592f00c64ebaf452255251205"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Timer.h",
+      "sha256": "e3205de42c9461200c5900c1382cc6142e9f56250352dd37200d76fa7a40032b"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/VcpkgStftPitchShift.cmake",
+      "sha256": "2bb5968eec3c74470191fcc992838a75e4b15eb918a5be2b8882d028f51f7342"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Version.h",
+      "sha256": "f284a89426572002122d45c82bd911e0483581c7877003b9c560626fd4abf6fc"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/Vocoder.h",
+      "sha256": "cf2686e8df913fde3203eb1f18e598b7a99c3ba932c9e56fcbf39c5f920626ad"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/WasmStftPitchShift.cmake",
+      "sha256": "238fde499857cabdae573ad9205ee70463462604cf2ce129f5199ba427a7b7c4"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/cxxopts/CMakeLists.txt",
+      "sha256": "f9d300091645d96ce2dff28635f5431d072ea9bd734ec287fd300381b071338f"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/cxxopts/LICENSE",
+      "sha256": "aa324fbe633a96546bebca975fbbab65caa175894bd00cfa13d7335e7363400c"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/cxxopts/README",
+      "sha256": "bcf94dfab80f9b759d86d81877eb5c6eabdb4d360e0b63ec5050d622b80f33a4"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/cxxopts/cxxopts.hpp",
+      "sha256": "2b1acb0d80ddd9ef1e7b197aaee028a55315bdabe7d4b06db4c3771cfcad2ea3"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/dr_libs/CMakeLists.txt",
+      "sha256": "0afed0ec60cef728e0a7e06f74e0c2c558f24fbd88c5b8662ce577de102f03ef"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/dr_libs/LICENSE",
+      "sha256": "dd1c647e6f767f8ff4b2dfae0fed314726600a01e0cf1ef556afddd5fa96ff15"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/dr_libs/README",
+      "sha256": "8243c1075f51d91aae59861ed9577864f66917c863328a344c18647b5c60a2ac"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/dr_libs/dr_wav.h",
+      "sha256": "c8fd3c15acc6528799f6cb001ae66f163b3f5c05bf49532aa2752e7a361331a1"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/main.cpp",
+      "sha256": "99191e988b064ce892f01bee87a4990ed1093c06c207f9f20576899d1e3e6ecb"
+    },
+    {
+      "mode": "100755",
+      "path": "cpp/StftPitchShift/wasm.cpp",
+      "sha256": "2ba57cf9e4fc8dab4ba447d44d81de180409c9d8ee8d0647e1eb5c2cb1efd897"
+    },
+    {
+      "mode": "100755",
+      "path": "examples/CMakeLists.txt",
+      "sha256": "f733a850c4d33b565950cc53266e0673b4133a23bb71bfd8e5b663c144378c22"
+    },
+    {
+      "mode": "100644",
+      "path": "examples/example.cpp",
+      "sha256": "448615587aec129c16cb0cfa9593fcb87f699252a3bcf1eaa5fcd8f1147d3979"
+    },
+    {
+      "mode": "100644",
+      "path": "examples/realtime.cpp",
+      "sha256": "4bbaac3ebe2f0e08a39fe06c1b103d18d8fae0126abb18489c08f5d7d2cb147e"
+    }
+  ],
+  "excluded": [
+    {
+      "mode": "100644",
+      "path": ".editorconfig",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "c40f10ac66c8c13d847422b77ed472ffa5ed162f943d278c4ce6cfaea0887514"
+    },
+    {
+      "mode": "100644",
+      "path": ".gitattributes",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "07a149b94a836a635cf0e169cf91a02795da5c95e3d09252fd319782fa76d8a4"
+    },
+    {
+      "mode": "100644",
+      "path": ".github/workflows/cpp.yml",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "dd4730552c992f39e305ba0032fe9fd61ac33c388fad22f5f84c8b6975d29e7c"
+    },
+    {
+      "mode": "100644",
+      "path": ".github/workflows/python.yml",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "fc9b8a5ede71a68819f70b342502a37f08560f7193e97aeb6f724f9d65ffa7dd"
+    },
+    {
+      "mode": "100644",
+      "path": ".gitignore",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "88d880afb2415c2cff9c1b7a43c671e2882f96b285054c5c15f6c094c36c76c3"
+    },
+    {
+      "mode": "100644",
+      "path": "Makefile",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "f72c6ddbf810331b08d382e263b420ffe885ae1efb48a8f3bcfe75deb27767e6"
+    },
+    {
+      "mode": "100644",
+      "path": "VERSION",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "d84bdb34d4eeef4034d77e5403f850e35bc4a51b1143e3a83510e1aaad839748"
+    },
+    {
+      "mode": "100644",
+      "path": "compare.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "7aa5d4f3ae40afb33bd9cb9eab13c23377a855a7745ffc5ab1aee4cfdfe8ec3e"
+    },
+    {
+      "mode": "100755",
+      "path": "debian.sh",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "fcbf9f62bb743aa56529b597771a9b4742787b25495f7e64d71dea2fb9fb2b94"
+    },
+    {
+      "mode": "100644",
+      "path": "debian/changelog.template",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "f81077e5e2d051ca34a4723c743e4543279c37ce0ae6f618211ef6e6e2f4874c"
+    },
+    {
+      "mode": "100644",
+      "path": "debian/compat",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "mode": "100644",
+      "path": "debian/control.template",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "5de4c87dbf6311704a2350416ce918dbfbc82cc185cf59924642f44788827624"
+    },
+    {
+      "mode": "100644",
+      "path": "debian/rules.template",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "2bdb9b73a2d27fc81481ce5b3083533b89518fd6bf483d303ec76714b70ef920"
+    },
+    {
+      "mode": "100644",
+      "path": "examples/example.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "f9b3b6cb293c1d7a09618321731d1337334a9206637fa6126d2470ccfa846577"
+    },
+    {
+      "mode": "100644",
+      "path": "examples/voice.wav",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "000c0d5f5ec6a636941a44d18085c228493419a44f64590c879284d24b586664"
+    },
+    {
+      "mode": "100644",
+      "path": "hpss.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "6c6ad844dc11f144ed848d31125a997e0344f38a435e00dd2f99f56d04962faa"
+    },
+    {
+      "mode": "100644",
+      "path": "pyproject.toml",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "24f00b18b227124ec18a89ab889f7108a416eafccef36ac0bc54a7d75db918c0"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/__init__.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "2b4ad85da6e889ff7112d1cd7ae271ecd349f475c0e8853f6fe2d36e7516e5a8"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/cepster.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "db12d97125a605d209644235185d941442b889cc335e3793db38b8e7d6522ba5"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/io.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "3b779e09757ccf712cf2f7b4b04e13aaa2f540ef8e915038567effa435aa6111"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/main.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "38374976b4ccb03398942f93f27e915d2b069f308a7228bddf20dc007b70db71"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/normalizer.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "092e92a589213b7f5690a26684af57e1f7c652dfb4544c00fd52d2e8a09efaf6"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/pitcher.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "46b9697c61a5838a5e2d8f25b94635d85cbcfa06b79dbdd9b6b395b03f210169"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/plot.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "e5b33bfebcaa36b2d106471058fd0444a58d34b8016ea7ab25c6ee7d07bf363e"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/resampler.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "9b8ff3a24e62cec206f524fc39aa29210bc104e9bb2095a91f1496c1f7f27e0d"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/stft.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "00bf8b6feccb5398d1f8b37fd1d70cf8e07001f3e2cef5fe3ee25b3c13e6cf17"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/stftpitchshift.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "fce25c9c3958e4a242679024967f41b4b903253331c6d45bc13b42d53348638f"
+    },
+    {
+      "mode": "100644",
+      "path": "python/stftpitchshift/vocoder.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "0f9e548ea0afd2115a903438403e5e841fc95dce829fd942f1d5d9071d90798c"
+    },
+    {
+      "mode": "100644",
+      "path": "setup.cfg",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "9bdab0c82012028cbedc73655e4a6f722f5417577881b04709feae8a7d973722"
+    },
+    {
+      "mode": "100644",
+      "path": "stftpitchshift.bat",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "ca8ce87663e6e8a0c6d642b7c679938acb508c18618b0ccafffc8597e645d6e5"
+    },
+    {
+      "mode": "100644",
+      "path": "stftpitchshift.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "d1bd06f727e3023cb1627d2b77972a621846fb63b2725d0b7b616448c80b2758"
+    },
+    {
+      "mode": "100755",
+      "path": "stftpitchshift.sh",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "5efceba0d2a6b1c66dea58eb5d248c0c3c7c5f6b2dba790b695c89422a1c6329"
+    },
+    {
+      "mode": "100755",
+      "path": "ubuntu.sh",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "392ecdf06b447694e288634f7276db983ded414810c3446b19f85d8805f3eed1"
+    },
+    {
+      "mode": "100644",
+      "path": "version.py",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "0a3728775759f8e3e6022e0e60392325b548a578428a242e955ad2c488077281"
+    },
+    {
+      "mode": "100755",
+      "path": "version.sh",
+      "reason": "未调用的Python实现、媒体样本及项目辅助文件；保留完整C++生产树",
+      "sha256": "425c667660c3bde74476576cecd77f40705627403223895bc9d56e4bf6f73c87"
+    }
+  ],
+  "legacy": {
+    "files": [
+      "StftPitchShift.cpp",
+      "StftPitchShift.h",
+      "STFT.h",
+      "Vocoder.h",
+      "StftPitchShiftCore.h",
+      "FFT.h",
+      "RFFT.h",
+      "Pitcher.h",
+      "Cepster.h",
+      "Normalizer.h",
+      "Resampler.h",
+      "Timer.h",
+      "Arctangent.h"
+    ],
+    "transform": "无；仅编译时-Dstftpitchshift=legacy_stftpitchshift隔离符号"
+  }
+}
