@@ -93,5 +93,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ItemGroup>
     <ClCompile Include="main.c" />
+    <ClCompile Include="subset.c" />
+    <ClInclude Include="subset.h" />
   </ItemGroup>
 </Project>
