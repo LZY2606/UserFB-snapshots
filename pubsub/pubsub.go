@@ -20,7 +20,34 @@ type gopCache struct {
 	curst unsafe.Pointer
 }
 
-func (gc *gopCache) put(pkt av.Packet) {
+func cloneBytes(b []byte) []byte {
+	if b == nil {
+		return nil
+	}
+	return append([]byte(nil), b...)
+}
+
+// copyPacket detaches every byte slice from the packet the publisher handed
+// in, so a publisher that reuses its buffers (or a subscriber that mutates a
+// packet it was given) can never corrupt the cache or another subscriber.
+func copyPacket(pkt av.Packet) av.Packet {
+	return av.Packet{
+		Type:       pkt.Type,
+		IsKeyFrame: pkt.IsKeyFrame,
+		CTime:      pkt.CTime,
+		Time:       pkt.Time,
+		Data:       cloneBytes(pkt.Data),
+		ASeqHdr:    cloneBytes(pkt.ASeqHdr),
+		VSeqHdr:    cloneBytes(pkt.VSeqHdr),
+		Metadata:   cloneBytes(pkt.Metadata),
+		OPUS:       pkt.OPUS,
+		AAC:        pkt.AAC,
+		H264:       pkt.H264,
+	}
+}
+
+func (gc *gopCache) put(in av.Packet) {
+	pkt := copyPacket(in)
 	if pkt.IsKeyFrame {
 		gc.pkts = []av.Packet{}
 	}
@@ -59,21 +86,21 @@ type mergeSeqhdr struct {
 func (m *mergeSeqhdr) do(pkt av.Packet) {
 	switch pkt.Type {
 	case av.H264DecoderConfig:
-		m.hdrpkt.VSeqHdr = append([]byte(nil), pkt.Data...)
+		m.hdrpkt.VSeqHdr = cloneBytes(pkt.Data)
 	case av.H264:
-		pkt.Metadata = m.hdrpkt.Metadata
+		pkt.Metadata = cloneBytes(m.hdrpkt.Metadata)
 		if pkt.IsKeyFrame {
-			pkt.VSeqHdr = m.hdrpkt.VSeqHdr
+			pkt.VSeqHdr = cloneBytes(m.hdrpkt.VSeqHdr)
 		}
 		m.cb(pkt)
 	case av.AACDecoderConfig:
-		m.hdrpkt.ASeqHdr = append([]byte(nil), pkt.Data...)
+		m.hdrpkt.ASeqHdr = cloneBytes(pkt.Data)
 	case av.AAC:
-		pkt.Metadata = m.hdrpkt.Metadata
-		pkt.ASeqHdr = m.hdrpkt.ASeqHdr
+		pkt.Metadata = cloneBytes(m.hdrpkt.Metadata)
+		pkt.ASeqHdr = cloneBytes(m.hdrpkt.ASeqHdr)
 		m.cb(pkt)
 	case av.Metadata:
-		m.hdrpkt.Metadata = pkt.Data
+		m.hdrpkt.Metadata = cloneBytes(pkt.Data)
 	}
 }
 
@@ -154,6 +181,10 @@ func (s *PubSub) curGopCacheSnapshot() *gopCacheSnapshot {
 	return sp.gc.curSnapshot()
 }
 
+func loadStreamPub(s *PubSub) unsafe.Pointer {
+	return atomic.LoadPointer(&s.pub)
+}
+
 func (s *PubSub) AddSub(close <-chan bool, w av.PacketWriter) {
 	ss := &streamSub{
 		notify: make(chan struct{}, 1),
@@ -226,6 +257,9 @@ func (s *PubSub) SetPub(r av.PacketReader) {
 	if oldsp != nil {
 		oldsp.cancel()
 	}
+	// A new publisher invalidates every timed subscriber's playback anchor and
+	// any wait it is currently parked in.
+	s.notifySub()
 
 	seqmerge := mergeSeqhdr{
 		cb: func(pkt av.Packet) {
@@ -249,6 +283,3 @@ func (s *PubSub) SetPub(r av.PacketReader) {
 		seqmerge.do(pkt)
 	}
 }
-
-
-

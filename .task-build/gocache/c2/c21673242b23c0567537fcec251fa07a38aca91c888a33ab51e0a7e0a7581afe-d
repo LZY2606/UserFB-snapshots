@@ -1,0 +1,11 @@
+{
+	"github.com/notedit/rtmp/format/rtmp": {
+		"lostcancel": [
+			{
+				"posn": "/Users/lzy/pro/UserFB/workspace/RE20261125BZ02227/attempts/20261129T164547441272Z/repo/format/rtmp/client.go:64:7",
+				"end": "/Users/lzy/pro/UserFB/workspace/RE20261125BZ02227/attempts/20261129T164547441272Z/repo/format/rtmp/client.go:64:8",
+				"message": "the cancel function returned by context.WithTimeout should be called, not discarded, to avoid a context leak"
+			}
+		]
+	}
+}
