@@ -1,0 +1,188 @@
+{
+  "repo": "xiph/rnnoise",
+  "commit": "6cbfd53eb348a8d394e0757b4025c6ded34eb2b6",
+  "license": "BSD-3-Clause; per-file notices retained",
+  "gitlinks": [],
+  "gitmodules": [],
+  "exported": [
+    {
+      "path": "AUTHORS",
+      "sha256": "348b0956050157b718a11e1464633619b709b19b45172f336cef2205aa0cec63",
+      "mode": "0o644"
+    },
+    {
+      "path": "COPYING",
+      "sha256": "e2f59ff41d9d03adc3dcf3deff170f8c8cf4a6eb4a9b174762a7656d23200ffa",
+      "mode": "0o644"
+    },
+    {
+      "path": "Makefile.am",
+      "sha256": "18088ccf769b9554c5cdec25b6d158a86133f57e22a634aff5ee6edf7c68eecd",
+      "mode": "0o644"
+    },
+    {
+      "path": "README",
+      "sha256": "ab97c68d2b59aeca4ccc7df2be1a4d2af03ebaa9ec5e51aca93b8d12233069db",
+      "mode": "0o644"
+    },
+    {
+      "path": "configure.ac",
+      "sha256": "96ca75a29ec57ccf6d6ea263eea18e83a6d4c5c24d336b51e45b48a36b3e9b2d",
+      "mode": "0o644"
+    },
+    {
+      "path": "examples/rnnoise_demo.c",
+      "sha256": "09e23c4a6900c7c155506a2a7d432bd2c8073e0be046ae5739dfd8a067defe58",
+      "mode": "0o644"
+    },
+    {
+      "path": "include/rnnoise.h",
+      "sha256": "9d6c8bd5607d1795b870b2a094ee2ad08cc239cae0c0c584a701a809811156f6",
+      "mode": "0o644"
+    },
+    {
+      "path": "rnnoise-uninstalled.pc.in",
+      "sha256": "d5fdfc8a2afc82d1692f755aab97c07ed4b9de220071ece7a8cd043c1f355b52",
+      "mode": "0o644"
+    },
+    {
+      "path": "rnnoise.pc.in",
+      "sha256": "11ae2a7f1f3b560e95c1c26f6c0f5db3a165ff6f58e15b1e1bcf5a7a4d8b2e2d",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/_kiss_fft_guts.h",
+      "sha256": "0214dfe2aabb3b81d88fe814b8253fc2ec6da12bbbc98e08c1011a5bd60e3b29",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/arch.h",
+      "sha256": "1686a3ca5817bb7d99049a1801c6ab3a7e91a5d0a6804b1c1cafb36e5eeb62f8",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/celt_lpc.c",
+      "sha256": "3ad2508b5110e2a2633977a6577a87862ad8f15df88edba36b1f4f2fabf9ff6a",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/celt_lpc.h",
+      "sha256": "2190d9bd519c4528770a28fb0e8b599eb195782fb5dcd91378eb92e3ca7d5148",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/common.h",
+      "sha256": "fa6069db8f7fd18d79d5bea55cded6f9019570b2886908323270d07225c7c0ce",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/compile.sh",
+      "sha256": "7d8e1889d730bc9b651d9d89d678ea2c4fb0ae7a465497f297d3f852e0a38329",
+      "mode": "0o755"
+    },
+    {
+      "path": "src/denoise.c",
+      "sha256": "b56b222b3db7533e0d844531b80c4f9c62f2c3a534a59e2d83e447b722bb6231",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/kiss_fft.c",
+      "sha256": "0db4a5555a6b9cf249d44671c07081836dd72a8011b908b8701abd37de703b5a",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/kiss_fft.h",
+      "sha256": "ab292aa012ca5a78f7550a5b1d653a240adfcec65f943941bd2ee88a334f669f",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/opus_types.h",
+      "sha256": "e2c1075e26567b8d57706d2f0042e36d5d440721fc3fd27a6fce9f0fc8a31557",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/pitch.c",
+      "sha256": "72523f1c918146a2b4fd0db906ebefd280c04d64d4a3fba991aa64f686315c68",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/pitch.h",
+      "sha256": "e2f062636f9730343a64accdc8e703be616ddcc22c5c65155f92e4318c0953c0",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn.c",
+      "sha256": "c6c343a607490996501fad948a7ef651b9a0c570a9b214b0901c63b226169dbb",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn.h",
+      "sha256": "7c2bcf38a81080feeb7b718eed41517afd44e446a44772121e1b156516dcdf28",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn_data.c",
+      "sha256": "7b90ed18f065a34597d80b4c00e140a7c5eb6380ef8c9c6bf265384c944ae708",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn_data.h",
+      "sha256": "e756aad79f6f0710cd1fa4abfd9db3da693e92ac3a3a90051e2c969578452653",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn_reader.c",
+      "sha256": "8e6cbb1e0ecdfcf800765fc5685d4fb1d239f104b6e7be94a4b71a3d5d8f6bd1",
+      "mode": "0o644"
+    },
+    {
+      "path": "src/rnn_train.py",
+      "sha256": "7aca61a81834ca26f524a7a5c4af3223770e0082fb5cd4b1f3ff3b73e4c9264f",
+      "mode": "0o755"
+    },
+    {
+      "path": "src/tansig_table.h",
+      "sha256": "835fcdf08d5b92e249fbe9ba6cdd9758688a5fdf134efb9da0e42989e8c18b8a",
+      "mode": "0o644"
+    }
+  ],
+  "excluded": [
+    {
+      "path": "TRAINING-README",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "autogen.sh",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "doc/Doxyfile.in",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "m4/attributes.m4",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "training/bin2hdf5.py",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "training/dump_rnn.py",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "training/rnn_train.py",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    },
+    {
+      "path": "update_version",
+      "reason": "Unused training, documentation or configure/distribution tooling; no path used by direct production C build."
+    }
+  ],
+  "model": "Original src/rnn_data.c is the fixed production default model; no runtime download/training.",
+  "source_family": [
+    "xiph/rnnoise",
+    "xiph/opus"
+  ]
+}
