@@ -3,6 +3,10 @@ package meltysynth
 import "math"
 
 func (o *oscillator) startByRegion(data []int16, region regionPair) {
+	o.startByRegionWithData(data, nil, region)
+}
+
+func (o *oscillator) startByRegionWithData(data []int16, cache *pageCache, region regionPair) {
 	sampleRate := region.instrument.Sample.SampleRate
 	loopMode := region.GetSampleModes()
 	sampleStart := region.GetSampleStart()
@@ -14,7 +18,7 @@ func (o *oscillator) startByRegion(data []int16, region regionPair) {
 	fineTune := region.GetFineTune()
 	scaleTuning := region.GetScaleTuning()
 
-	o.start(data, loopMode, sampleRate, sampleStart, sampleEnd, startLoop, endLoop, rootKey, coarseTune, fineTune, scaleTuning)
+	o.start(data, cache, loopMode, sampleRate, sampleStart, sampleEnd, startLoop, endLoop, rootKey, coarseTune, fineTune, scaleTuning)
 }
 
 func (env *volumeEnvelope) startByRegion(region regionPair, key int32, velocity int32) {
@@ -49,4 +53,8 @@ func (lfo *lfo) startVibrato(region regionPair, key int32, velocity int32) {
 
 func (lfo *lfo) startModulation(region regionPair, key int32, velocity int32) {
 	lfo.start(region.GetDelayModulationLfo(), region.GetFrequencyModulationLfo())
+}
+
+func (o *oscillator) startByRegionPaged(cache *pageCache, region regionPair) {
+	o.startByRegionWithData(nil, cache, region)
 }

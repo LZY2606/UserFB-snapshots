@@ -49,6 +49,13 @@ func newSoundFontInfo(r io.Reader) (*SoundFontInfo, error) {
 		return nil, fmt.Errorf(`the type of the list chunk must be "INFO", but was %q`, listType)
 	}
 	pos += 4
+	return readSoundFontInfoBody(r, pos, end)
+}
+
+// readSoundFontInfoBody parses INFO entries from the chunk body already
+// positioned in r.
+func readSoundFontInfoBody(r io.Reader, pos int32, end int32) (*SoundFontInfo, error) {
+	var err error
 	result := new(SoundFontInfo)
 
 	for pos < end {

@@ -56,6 +56,52 @@ right := make([]float32, length)
 synthesizer.Render(left, right)
 ```
 
+### Paged loading from an `io.ReaderAt`
+
+`NewSoundFont` reads the whole `smpl` sample pool into `WaveData`. If the
+source can seek, `NewSoundFontReaderAt` loads only the RIFF/list headers,
+`INFO` and `pdta` up front and keeps the source for synthesis. Samples are
+pulled in through a bounded, soundfont-wide LRU page cache; `WaveData` stays
+`nil`.
+
+```go
+f, _ := os.Open("BigFont.sf2")
+defer f.Close()
+info, _ := f.Stat()
+
+// 1024 int16 samples per page, at most 64 pages resident.
+// pageFrames must be >= 2 and maxPages >= 1.
+soundFont, err := meltysynth.NewSoundFontReaderAt(f, info.Size(), 1024, 64)
+```
+
+The source is owned by the caller and must stay open and unchanged for as long
+as the `SoundFont`, or any `Synthesizer` using it, is in use. The loader does
+not close it. Only 16-bit PCM fonts laid out as `INFO`, `sdta`, `pdta` are
+supported; 24-bit (`sm24`) and compressed samples are rejected at load time,
+as are out-of-range metadata addresses.
+
+`SampleCacheStats` reports `(residentPages, capacityPages, loads)`.
+
+When the source is paged, a failed page read is not silent. `Render` panics
+with the error; `RenderChecked` returns it:
+
+```go
+left := make([]float32, 512)
+right := make([]float32, 512)
+
+n, err := synthesizer.RenderChecked(left, right)
+if err != nil {
+	// n frames were written before the failed block; left[:n] and
+	// right[:n] are valid, the rest is untouched. This synthesizer is
+	// now failed (sticky, even across Reset); other synthesizers on the
+	// same SoundFont are unaffected.
+}
+```
+
+Both buffers must have the same length; `RenderChecked` rejects a mismatch
+before changing any state. `Render` and `RenderChecked` produce identical
+audio when no read error occurs.
+
 Another example code to synthesize a MIDI file:
 
 ```go

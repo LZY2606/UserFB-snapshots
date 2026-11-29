@@ -37,6 +37,16 @@ func newSoundFontParameters(r io.Reader) (*soundFontParameters, error) {
 	}
 	pos += 4
 
+	return readSoundFontParametersBody(r, pos, end)
+}
+
+var errSoundFontSampleHeadersMissing = errors.New("the shdr sub-chunk was not found")
+
+// readSoundFontParametersBody parses pdta entries from the chunk body already
+// positioned in r.
+func readSoundFontParametersBody(r io.Reader, pos int32, end int32) (*soundFontParameters, error) {
+	var err error
+
 	var presetInfos []*presetInfo
 	var presetBag []*zoneInfo
 	var presetGenerators []generator
@@ -109,7 +119,7 @@ func newSoundFontParameters(r io.Reader) (*soundFontParameters, error) {
 		return nil, errors.New("the igen sub-chunk was not found")
 	}
 	if sampleHeaders == nil {
-		return nil, errors.New("the shdr sub-chunk was not found")
+		return nil, errSoundFontSampleHeadersMissing
 	}
 
 	parameters := new(soundFontParameters)

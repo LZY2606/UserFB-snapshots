@@ -13,7 +13,7 @@ type soundFontSampleData struct {
 }
 
 func newSoundFontSampleData(r io.Reader) (*soundFontSampleData, error) {
-	var n int
+	var err error
 	chunkId, err := readFourCC(r)
 	if err != nil {
 		return nil, err
@@ -62,10 +62,7 @@ func newSoundFontSampleData(r io.Reader) (*soundFontSampleData, error) {
 			err = binary.Read(r, binary.LittleEndian, result.samples)
 		case "sm24":
 			// 24 bit audio is not supported.
-			n, err = r.Read(make([]byte, size))
-			if n != int(size) {
-				return nil, errors.New("failed to read the 24 bit audio data")
-			}
+			err = discardBytes(r, size)
 		default:
 			return nil, fmt.Errorf("the info list contains an unknown id %q", id)
 		}

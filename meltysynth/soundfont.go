@@ -14,6 +14,11 @@ type SoundFont struct {
 	SampleHeaders []*SampleHeader
 	Presets       []*Preset
 	Instruments   []*Instrument
+
+	// The fields below are only set by NewSoundFontReaderAt. Eager SoundFonts
+	// keep WaveData and no cache, and behave exactly as before.
+	sampleCount int64
+	cache       *pageCache
 }
 
 func NewSoundFont(r io.Reader) (*SoundFont, error) {
@@ -64,6 +69,7 @@ func NewSoundFont(r io.Reader) (*SoundFont, error) {
 	result.SampleHeaders = parameters.sampleHeaders
 	result.Presets = parameters.presets
 	result.Instruments = parameters.instruments
+	result.sampleCount = int64(len(result.WaveData))
 
 	return result, nil
 }

@@ -122,7 +122,11 @@ func (v *voice) start(region regionPair, channel int32, key int32, velocity int3
 	v.modEnv.startByRegion(region, key, velocity)
 	v.vibLfo.startVibrato(region, key, velocity)
 	v.modLfo.startModulation(region, key, velocity)
-	v.oscillator.startByRegion(v.synthesizer.SoundFont.WaveData, region)
+	if v.synthesizer.SoundFont.cache != nil {
+		v.oscillator.startByRegionPaged(v.synthesizer.SoundFont.cache, region)
+	} else {
+		v.oscillator.startByRegion(v.synthesizer.SoundFont.WaveData, region)
+	}
 	v.filter.clearBuffer()
 	v.filter.setLowPassFilter(v.cutoff, v.resonance)
 

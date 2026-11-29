@@ -16,10 +16,11 @@ const fpToSample float32 = float32(1) / float32(32768*fracUnit)
 type oscillator struct {
 	synthesizer      *Synthesizer
 	data             []int16
-	loopMode         int32
-	sampleRate       int32
+	cache            *pageCache
 	sampleStart      int32
 	sampleEnd        int32
+	loopMode         int32
+	sampleRate       int32
 	startLoop        int32
 	endLoop          int32
 	rootKey          int32
@@ -36,8 +37,9 @@ func newOscillator(s *Synthesizer) *oscillator {
 	return result
 }
 
-func (o *oscillator) start(data []int16, loopMode int32, sampleRate int32, start int32, end int32, startLoop int32, endLoop int32, rootKey int32, coarseTune int32, fineTune int32, scaleTuning int32) {
+func (o *oscillator) start(data []int16, cache *pageCache, loopMode int32, sampleRate int32, start int32, end int32, startLoop int32, endLoop int32, rootKey int32, coarseTune int32, fineTune int32, scaleTuning int32) {
 	o.data = data
+	o.cache = cache
 	o.loopMode = loopMode
 	o.sampleRate = sampleRate
 	o.sampleStart = start
@@ -73,6 +75,10 @@ func (o *oscillator) process(block []float32, pitch float32) bool {
 
 func (o *oscillator) fillBlock(block []float32, pitchRatio float64) bool {
 	pitchRatio_fp := int64(float64(fracUnit) * pitchRatio)
+
+	if o.cache != nil {
+		return o.fillBlock_Paged(block, pitchRatio_fp)
+	}
 
 	if o.looping {
 		return o.fillBlock_Continuous(block, pitchRatio_fp)
@@ -129,6 +135,100 @@ func (o *oscillator) fillBlock_Continuous(block []float32, pitchRatio_fp int64) 
 
 		x1 := int64(o.data[index1])
 		x2 := int64(o.data[index2])
+		a_fp := o.position_fp & (fracUnit - 1)
+		block[t] = fpToSample * float32((x1<<fracBits)+a_fp*(x2-x1))
+
+		o.position_fp += pitchRatio_fp
+	}
+
+	return true
+}
+
+// fillBlock_Paged is the page-backed counterpart of fillBlock_NoLoop and
+// fillBlock_Continuous. It performs the exact same fixed-point arithmetic and
+// interpolation, but fetches each sample through the soundfont-wide page
+// cache instead of the whole pool. No per-voice sample window is kept: the only
+// sample memory is the cache's bounded pages.
+func (o *oscillator) fillBlock_Paged(block []float32, pitchRatio_fp int64) bool {
+	if o.looping {
+		return o.fillBlock_ContinuousPaged(block, pitchRatio_fp)
+	}
+	return o.fillBlock_NoLoopPaged(block, pitchRatio_fp)
+}
+
+func (o *oscillator) sampleAt(index int32) (int16, bool) {
+	value, err := o.cache.samplePage(index)
+	if err != nil {
+		o.synthesizer.failPaged(err)
+		return 0, false
+	}
+	return value, true
+}
+
+func (o *oscillator) fillBlock_NoLoopPaged(block []float32, pitchRatio_fp int64) bool {
+	blockLength := len(block)
+
+	for t := 0; t < blockLength; t++ {
+		index := int32(o.position_fp >> fracBits)
+		if index >= o.sampleEnd {
+			if t > 0 {
+				for i := t; i < blockLength; i++ {
+					block[i] = 0
+				}
+				return true
+			}
+			return false
+		}
+
+		sample1, ok := o.sampleAt(index)
+		if !ok {
+			return false
+		}
+		sample2, ok := o.sampleAt(index + 1)
+		if !ok {
+			return false
+		}
+		x1 := int64(sample1)
+		x2 := int64(sample2)
+		a_fp := o.position_fp & (fracUnit - 1)
+		block[t] = fpToSample * float32((x1<<fracBits)+a_fp*(x2-x1))
+
+		o.position_fp += pitchRatio_fp
+	}
+
+	return true
+}
+
+func (o *oscillator) fillBlock_ContinuousPaged(block []float32, pitchRatio_fp int64) bool {
+	blockLength := len(block)
+
+	endLoop_fp := int64(o.endLoop) << fracBits
+
+	loopLength := int32(o.endLoop - o.startLoop)
+	loopLength_fp := int64(loopLength) << fracBits
+
+	for t := 0; t < blockLength; t++ {
+		if o.position_fp >= endLoop_fp {
+			o.position_fp -= loopLength_fp
+		}
+
+		index1 := int32(o.position_fp >> fracBits)
+		index2 := index1 + 1
+
+		if index2 >= o.endLoop {
+			index2 -= loopLength
+		}
+
+		sample1, ok := o.sampleAt(index1)
+		if !ok {
+			return false
+		}
+		sample2, ok := o.sampleAt(index2)
+		if !ok {
+			return false
+		}
+		x1 := int64(sample1)
+		x2 := int64(sample2)
 		a_fp := o.position_fp & (fracUnit - 1)
 		block[t] = fpToSample * float32((x1<<fracBits)+a_fp*(x2-x1))
 

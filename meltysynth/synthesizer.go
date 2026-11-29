@@ -1,6 +1,7 @@
 package meltysynth
 
 import (
+	"errors"
 	"math"
 )
 
@@ -31,6 +32,10 @@ type Synthesizer struct {
 	inverseBlockSize float32
 
 	blockRead int32
+
+	// failedReason is sticky: once a page load fails, this synthesizer never
+	// reads the source again. Reset does not clear it.
+	failedReason error
 
 	MasterVolume float32
 
@@ -318,13 +323,67 @@ func (s *Synthesizer) Reset() {
 	s.blockRead = s.BlockSize
 }
 
+// failPaged records a sample source failure. It is sticky until the
+// Synthesizer is discarded; only the synthesizer that hit the failure is
+// affected, so other synthesizers on the same SoundFont can retry the page.
+func (s *Synthesizer) failPaged(err error) {
+	if err == nil {
+		err = errPagedSampleRead
+	}
+	if s.failedReason == nil {
+		s.failedReason = err
+	}
+}
+
+// Render renders the given number of frames. If the SoundFont uses a paged
+// sample source and a page load fails, the error is panicked: use
+// RenderChecked to handle source failures. In normal operation the output is
+// identical to RenderChecked.
 func (s *Synthesizer) Render(left []float32, right []float32) {
+	if s.failedReason != nil {
+		panic(s.failedReason)
+	}
+	s.renderInternal(left, right)
+	if s.failedReason != nil {
+		panic(s.failedReason)
+	}
+}
+
+// RenderChecked renders into left and right and returns the number of frames
+// written to both channels.
+//
+// If the two buffers have different lengths, it returns an error before
+// changing any state. If a voice needs a sample page and that page cannot be
+// read, the failed block is not written at all: n counts only the frames
+// delivered before the block, and the unwritten tail of both buffers is left
+// untouched. The failure is sticky for this Synthesizer (Reset does not clear
+// it), even for pages a later call might have been able to load; other
+// synthesizers sharing the SoundFont are unaffected.
+func (s *Synthesizer) RenderChecked(left []float32, right []float32) (n int, err error) {
+	if len(left) != len(right) {
+		return 0, errors.New("meltysynth: the left and right buffers must have the same length")
+	}
+	if s.failedReason != nil {
+		return 0, s.failedReason
+	}
+	n = s.renderInternal(left, right)
+	if s.failedReason != nil {
+		return n, s.failedReason
+	}
+	return n, nil
+}
+
+func (s *Synthesizer) renderInternal(left []float32, right []float32) int {
 	var wrote int32
 	length := int32(len(left))
 	for wrote < length {
 		if s.blockRead == s.BlockSize {
 			s.renderBlock()
 			s.blockRead = 0
+			if s.failedReason != nil {
+				// The block that hit the failure is not delivered at all.
+				return int(wrote)
+			}
 		}
 
 		srcRem := s.BlockSize - s.blockRead
@@ -339,6 +398,7 @@ func (s *Synthesizer) Render(left []float32, right []float32) {
 		s.blockRead += rem
 		wrote += rem
 	}
+	return int(wrote)
 }
 
 func (s *Synthesizer) renderBlock() {
