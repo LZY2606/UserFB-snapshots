@@ -1,0 +1,7 @@
+{
+  "repo": "arthenica/xvidcore",
+  "commit": "64024ed9552fd40325da6a85156c257dba809cfb",
+  "license": "xvidcore/LICENSE",
+  "production_modified": false,
+  "portable_build": "task_support/CMakeLists.txt: 43 generic C sources; task target additionally requires temporal_aq.c/h, caller and fresh example."
+}
