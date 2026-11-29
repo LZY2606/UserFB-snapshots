@@ -55,6 +55,8 @@ type Context struct {
 	DepthBias    float64
 	screenMatrix Matrix
 	locks        []sync.Mutex
+	hdrEnabled   bool
+	hdrBuffer    []Color
 }
 
 func NewContext(width, height int) *Context {
@@ -117,6 +119,10 @@ func (dc *Context) DepthImage() image.Image {
 }
 
 func (dc *Context) ClearColorBufferWith(color Color) {
+	if dc.hdrEnabled {
+		dc.clearHDR(color)
+		return
+	}
 	c := color.NRGBA()
 	for y := 0; y < dc.Height; y++ {
 		i := dc.ColorBuffer.PixOffset(0, y)
@@ -150,6 +156,13 @@ func edge(a, b, c Vector) float64 {
 
 func (dc *Context) rasterize(v0, v1, v2 Vertex, s0, s1, s2 Vector) RasterizeInfo {
 	var info RasterizeInfo
+
+	// HDR mode prefers the optional HDRShader entry point
+	hdr := dc.hdrEnabled
+	var hdrShader HDRShader
+	if hdr {
+		hdrShader, _ = dc.Shader.(HDRShader)
+	}
 
 	// integer bounding box
 	min := s0.Min(s1.Min(s2)).Floor()
@@ -195,6 +208,10 @@ func (dc *Context) rasterize(v0, v1, v2 Vertex, s0, s1, s2 Vector) RasterizeInfo
 		if w02 < 0 && d2 > d {
 			d = d2
 		}
+		if math.IsNaN(d) || math.IsInf(d, 0) {
+			// occurs with degenerate (e.g. axis-aligned) geometry
+			d = 0
+		}
 		d = float64(int(d))
 		if d < 0 {
 			// occurs in pathological cases
@@ -229,20 +246,32 @@ func (dc *Context) rasterize(v0, v1, v2 Vertex, s0, s1, s2 Vector) RasterizeInfo
 			info.TotalPixels++
 			z := b0*s0.Z + b1*s1.Z + b2*s2.Z
 			bz := z + dc.DepthBias
-			if dc.ReadDepth && bz > dc.DepthBuffer[i] { // safe w/out lock?
-				continue
+			lock := &dc.locks[(x+y)&255]
+			if dc.ReadDepth {
+				// check depth buffer for early abort; the lock keeps this
+				// read from racing with the depth write below
+				lock.Lock()
+				occluded := bz > dc.DepthBuffer[i]
+				lock.Unlock()
+				if occluded {
+					continue
+				}
 			}
 			// perspective-correct interpolation of vertex data
 			b := VectorW{b0 * r0, b1 * r1, b2 * r2, 0}
 			b.W = 1 / (b.X + b.Y + b.Z)
 			v := InterpolateVertexes(v0, v1, v2, b)
 			// invoke fragment shader
-			color := dc.Shader.Fragment(v)
+			var color Color
+			if hdrShader != nil {
+				color = hdrShader.FragmentHDR(v)
+			} else {
+				color = dc.Shader.Fragment(v)
+			}
 			if color == Discard {
 				continue
 			}
 			// update buffers atomically
-			lock := &dc.locks[(x+y)&255]
 			lock.Lock()
 			// check depth buffer again
 			if bz <= dc.DepthBuffer[i] || !dc.ReadDepth {
@@ -253,7 +282,9 @@ func (dc *Context) rasterize(v0, v1, v2 Vertex, s0, s1, s2 Vector) RasterizeInfo
 				}
 				if dc.WriteColor {
 					// update color buffer
-					if dc.AlphaBlend && color.A < 1 {
+					if hdr {
+						dc.commitHDR(i, color)
+					} else if dc.AlphaBlend && color.A < 1 {
 						sr, sg, sb, sa := color.NRGBA().RGBA()
 						a := (0xffff - sa) * 0x101
 						j := dc.ColorBuffer.PixOffset(x, y)

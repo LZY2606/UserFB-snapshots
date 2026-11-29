@@ -48,6 +48,42 @@ Rendering the Stanford Dragon shown above (871306 triangles) at 1920x1080px take
 
 https://godoc.org/github.com/fogleman/fauxgl
 
+### HDR Rendering & Bloom
+
+FauxGL can render into a floating-point linear HDR target so that specular
+highlights brighter than 1.0 survive instead of being clamped to white. The
+HDR target is then resolved to an 8-bit sRGB image with exposure tone
+mapping and an optional bloom effect.
+
+```go
+context := NewContext(width, height)
+context.EnableHDR() // drawing now goes to the float target
+context.ClearColorBuffer()
+context.DrawMesh(mesh)
+
+im, err := context.ResolveHDR(HDRSettings{
+    Background:     Color{0.02, 0.02, 0.05, 1}, // opaque, linear
+    Exposure:       1.0,
+    BloomThreshold: 1.0, // luminance where bloom starts
+    BloomStrength:  1.2, // 0 disables bloom
+    BloomLevels:    5,   // pyramid depth
+})
+if err != nil {
+    panic(err)
+}
+SavePNG("out.png", im)
+```
+
+While HDR is enabled, `ColorBuffer`/`Image()` are left untouched and
+`HDRSnapshot()` returns a premultiplied linear copy of the float target.
+`DisableHDR()` switches back to the regular 8-bit pipeline. Shaders can
+implement the optional `HDRShader` interface (`FragmentHDR`) to emit
+overbright values — `PhongShader` does this by skipping its final white
+clamp; other shaders fall back to their regular `Fragment` result.
+Resolving never modifies the HDR target, so the same frame can be resolved
+repeatedly with different exposures. See `examples/hdr/main.go` for a
+complete program that renders a sphere with and without bloom.
+
 ### Complete Example
 
 ```go

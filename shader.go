@@ -7,6 +7,14 @@ type Shader interface {
 	Fragment(Vertex) Color
 }
 
+// HDRShader is an optional interface a Shader can implement to provide a
+// fragment color for HDR rendering. When HDR is enabled, FragmentHDR is
+// preferred over Fragment; its result may exceed the [0, 1] range.
+type HDRShader interface {
+	Shader
+	FragmentHDR(Vertex) Color
+}
+
 // SolidColorShader renders with a single, solid color.
 type SolidColorShader struct {
 	Matrix Matrix
@@ -72,7 +80,7 @@ func (shader *PhongShader) Vertex(v Vertex) Vertex {
 	return v
 }
 
-func (shader *PhongShader) Fragment(v Vertex) Color {
+func (shader *PhongShader) shade(v Vertex) Color {
 	light := shader.AmbientColor
 	color := v.Color
 	if shader.ObjectColor != Discard {
@@ -92,5 +100,16 @@ func (shader *PhongShader) Fragment(v Vertex) Color {
 			light = light.Add(shader.SpecularColor.MulScalar(specular))
 		}
 	}
-	return color.Mul(light).Min(White).Alpha(color.A)
+	return color.Mul(light).Alpha(color.A)
+}
+
+func (shader *PhongShader) Fragment(v Vertex) Color {
+	c := shader.shade(v)
+	return c.Min(White).Alpha(c.A)
+}
+
+// FragmentHDR is like Fragment but preserves values above 1 so that
+// specular highlights survive into the HDR render target.
+func (shader *PhongShader) FragmentHDR(v Vertex) Color {
+	return shader.shade(v)
 }
