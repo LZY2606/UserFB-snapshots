@@ -1,0 +1,14 @@
+---- case 0 geometry warp_model_pixels
+---- result=0 checks=169
+---- case 1 geometry hand_sample_chroma
+---- result=0 checks=9
+---- case 2 state amv_writeback
+---- result=0 checks=13
+---- case 3 state pmv_dependency
+---- result=0 checks=4
+---- case 4 stream sprite_is_p
+FAIL tests/gmc_contract.c:1248 pmv.x == mpmv.x && pmv.y == mpmv.y
+---- result=0 checks=42
+---- case 5 stream sprite_state_predict
+FAIL tests/gmc_contract.c:1161 pmb->mvs[0].x == lpmv.x + 1 || pmb->mvs[0].x == lpmv.x - 1
+---- result=0 checks=18

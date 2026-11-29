@@ -1,0 +1,46 @@
+tests/gmc_contract.c:68:36: runtime error: left shift of 1 by 31 places cannot be represented in type 'int'
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:68:36 
+tests/gmc_contract.c:151:35: runtime error: left shift of negative value -3
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:151:35 
+tests/gmc_contract.c:154:67: runtime error: left shift of negative value -1
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:154:67 
+tests/gmc_contract.c:291:33: runtime error: left shift of negative value -6
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:291:33 
+tests/gmc_contract.c:152:35: runtime error: left shift of negative value -7
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:152:35 
+tests/gmc_contract.c:155:67: runtime error: left shift of negative value -3
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:155:67 
+tests/gmc_contract.c:292:33: runtime error: left shift of negative value -28
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:292:33 
+tests/gmc_contract.c:188:18: runtime error: left shift of negative value -38
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:188:18 
+tests/gmc_contract.c:194:28: runtime error: left shift of negative value -2
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:194:28 
+tests/gmc_contract.c:196:35: runtime error: left shift of negative value -3
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:196:35 
+tests/gmc_contract.c:251:31: runtime error: left shift of negative value -2
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:251:31 
+tests/gmc_contract.c:264:31: runtime error: left shift of negative value -1
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:264:31 
+tests/gmc_contract.c:250:31: runtime error: left shift of negative value -1
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:250:31 
+tests/gmc_contract.c:189:18: runtime error: left shift of negative value -51
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:189:18 
+tests/gmc_contract.c:193:28: runtime error: left shift of negative value -2
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:193:28 
+tests/gmc_contract.c:195:35: runtime error: left shift of negative value -3
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:195:35 
+tests/gmc_contract.c:263:31: runtime error: left shift of negative value -2
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:263:31 
+tests/gmc_contract.c:182:26: runtime error: left shift of negative value -20
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/gmc_contract.c:182:26 
+CASE geometry warp_model_pixels checks=169
+CASE geometry hand_sample_chroma checks=9
+GROUP geometry cases=2 checks=178 COMPLETE
+CASE state amv_writeback checks=13
+CASE state pmv_dependency checks=4
+GROUP state cases=2 checks=17 COMPLETE
+CASE stream sprite_is_p checks=53
+CASE stream sprite_state_predict checks=55
+GROUP stream cases=2 checks=108 COMPLETE
+TARGET_COMPLETE cases=6

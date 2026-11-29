@@ -1,0 +1,10 @@
+CASE geometry warp_model_pixels checks=169
+CASE geometry hand_sample_chroma checks=8
+GROUP geometry cases=2 checks=177 COMPLETE
+CASE state amv_writeback checks=13
+CASE state pmv_dependency checks=4
+GROUP state cases=2 checks=17 COMPLETE
+CASE stream sprite_is_p checks=53
+CASE stream sprite_state_predict checks=55
+GROUP stream cases=2 checks=108 COMPLETE
+TARGET_COMPLETE cases=6

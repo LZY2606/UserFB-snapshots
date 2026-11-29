@@ -1,0 +1,3 @@
+/Users/lzy/pro/UserFB/workspace/RE20261125DZ1793/attempts/20261129T195122996185Z/repo/.task-build/cmake/CMakeFiles/taskxvid.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125DZ1793/attempts/20261129T195122996185Z/repo/.task-build/cmake/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125DZ1793/attempts/20261129T195122996185Z/repo/.task-build/cmake/CMakeFiles/rebuild_cache.dir
