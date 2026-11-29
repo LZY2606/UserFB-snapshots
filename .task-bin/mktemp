@@ -1,0 +1,27 @@
+#!/bin/bash
+# Sandbox-local mktemp: macOS mktemp ignores TMPDIR and targets a blocked
+# per-user directory. Honor $TMPDIR and the -t prefix used by the harness.
+template=""
+prefix=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t) prefix="$2"; shift 2 ;;
+    -d) shift ;;
+    -u) shift ;;
+    -q) shift ;;
+    *) template="$1"; shift ;;
+  esac
+done
+dir="${TMPDIR:-/tmp}"
+if [ -n "$template" ]; then
+  base="$(basename "$template")"
+else
+  base="${prefix:-tmp}.XXXXXXXXXX"
+fi
+out=""
+for i in 1 2 3 4 5 6 7 8; do
+  cand="$dir/${base//X/$RANDOM$RANDOM$i}"
+  if (set -C; : > "$cand") 2>/dev/null; then out="$cand"; break; fi
+done
+[ -n "$out" ] || exit 1
+echo "$out"

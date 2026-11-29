@@ -40,26 +40,9 @@
 #include "arch.h"
 #include "rnn.h"
 #include "rnn_data.h"
-
-#define FRAME_SIZE_SHIFT 2
-#define FRAME_SIZE (120<<FRAME_SIZE_SHIFT)
-#define WINDOW_SIZE (2*FRAME_SIZE)
-#define FREQ_SIZE (FRAME_SIZE + 1)
-
-#define PITCH_MIN_PERIOD 60
-#define PITCH_MAX_PERIOD 768
-#define PITCH_FRAME_SIZE 960
-#define PITCH_BUF_SIZE (PITCH_MAX_PERIOD+PITCH_FRAME_SIZE)
+#include "denoise_internal.h"
 
 #define SQUARE(x) ((x)*(x))
-
-#define NB_BANDS 22
-
-#define CEPS_MEM 8
-#define NB_DELTA_CEPS 6
-
-#define NB_FEATURES (NB_BANDS+3*NB_DELTA_CEPS+2)
-
 
 #ifndef TRAINING
 #define TRAINING 0
@@ -83,21 +66,7 @@ typedef struct {
   float dct_table[NB_BANDS*NB_BANDS];
 } CommonState;
 
-struct DenoiseState {
-  float analysis_mem[FRAME_SIZE];
-  float cepstral_mem[CEPS_MEM][NB_BANDS];
-  int memid;
-  float synthesis_mem[FRAME_SIZE];
-  float pitch_buf[PITCH_BUF_SIZE];
-  float pitch_enh_buf[PITCH_BUF_SIZE];
-  float last_gain;
-  int last_period;
-  float mem_hp_x[2];
-  float lastg[NB_BANDS];
-  RNNState rnn;
-};
-
-static void compute_band_energy(float *bandE, const kiss_fft_cpx *X) {
+void rnnoise_compute_band_energy(float *bandE, const kiss_fft_cpx *X) {
   int i;
   float sum[NB_BANDS] = {0};
   for (i=0;i<NB_BANDS-1;i++)
@@ -122,7 +91,7 @@ static void compute_band_energy(float *bandE, const kiss_fft_cpx *X) {
   }
 }
 
-static void compute_band_corr(float *bandE, const kiss_fft_cpx *X, const kiss_fft_cpx *P) {
+void rnnoise_compute_band_corr(float *bandE, const kiss_fft_cpx *X, const kiss_fft_cpx *P) {
   int i;
   float sum[NB_BANDS] = {0};
   for (i=0;i<NB_BANDS-1;i++)
@@ -147,7 +116,7 @@ static void compute_band_corr(float *bandE, const kiss_fft_cpx *X, const kiss_ff
   }
 }
 
-static void interp_band_gain(float *g, const float *bandE) {
+void rnnoise_interp_band_gain(float *g, const float *bandE) {
   int i;
   memset(g, 0, FREQ_SIZE);
   for (i=0;i<NB_BANDS-1;i++)
@@ -181,6 +150,10 @@ static void check_init() {
   common.init = 1;
 }
 
+void rnnoise_common_init(void) {
+  check_init();
+}
+
 static void dct(float *out, const float *in) {
   int i;
   check_init();
@@ -209,7 +182,7 @@ static void idct(float *out, const float *in) {
 }
 #endif
 
-static void forward_transform(kiss_fft_cpx *out, const float *in) {
+void rnnoise_forward_transform(kiss_fft_cpx *out, const float *in) {
   int i;
   kiss_fft_cpx x[WINDOW_SIZE];
   kiss_fft_cpx y[WINDOW_SIZE];
@@ -224,7 +197,7 @@ static void forward_transform(kiss_fft_cpx *out, const float *in) {
   }
 }
 
-static void inverse_transform(float *out, const kiss_fft_cpx *in) {
+void rnnoise_inverse_transform(float *out, const kiss_fft_cpx *in) {
   int i;
   kiss_fft_cpx x[WINDOW_SIZE];
   kiss_fft_cpx y[WINDOW_SIZE];
@@ -244,7 +217,7 @@ static void inverse_transform(float *out, const kiss_fft_cpx *in) {
   }
 }
 
-static void apply_window(float *x) {
+void rnnoise_apply_window(float *x) {
   int i;
   check_init();
   for (i=0;i<FRAME_SIZE;i++) {
@@ -281,6 +254,7 @@ DenoiseState *rnnoise_create(RNNModel *model) {
 }
 
 void rnnoise_destroy(DenoiseState *st) {
+  if (st->array_dtor != NULL) st->array_dtor(st->array);
   free(st->rnn.vad_gru_state);
   free(st->rnn.noise_gru_state);
   free(st->rnn.denoise_gru_state);
@@ -292,23 +266,29 @@ int lowpass = FREQ_SIZE;
 int band_lp = NB_BANDS;
 #endif
 
-static void frame_analysis(DenoiseState *st, kiss_fft_cpx *X, float *Ex, const float *in) {
+/* Windowed 960-sample analysis for one channel. analysis_mem holds the
+   previous frame and is advanced by this call; in may be interleaved, in
+   which case stride is the channel count. */
+void rnnoise_frame_analysis_mem(float *analysis_mem, kiss_fft_cpx *X, float *Ex, const float *in, int stride) {
   int i;
   float x[WINDOW_SIZE];
-  RNN_COPY(x, st->analysis_mem, FRAME_SIZE);
-  for (i=0;i<FRAME_SIZE;i++) x[FRAME_SIZE + i] = in[i];
-  RNN_COPY(st->analysis_mem, in, FRAME_SIZE);
-  apply_window(x);
-  forward_transform(X, x);
+  RNN_COPY(x, analysis_mem, FRAME_SIZE);
+  for (i=0;i<FRAME_SIZE;i++) x[FRAME_SIZE + i] = in[i*stride];
+  for (i=0;i<FRAME_SIZE;i++) analysis_mem[i] = in[i*stride];
+  rnnoise_apply_window(x);
+  rnnoise_forward_transform(X, x);
 #if TRAINING
   for (i=lowpass;i<FREQ_SIZE;i++)
     X[i].r = X[i].i = 0;
 #endif
-  compute_band_energy(Ex, X);
+  rnnoise_compute_band_energy(Ex, X);
 }
 
-static int compute_frame_features(DenoiseState *st, kiss_fft_cpx *X, kiss_fft_cpx *P,
-                                  float *Ex, float *Ep, float *Exp, float *features, const float *in) {
+/* Pitch search, periodic spectrum and the 42-feature production path. X is
+   an already computed spectrum (mono input or spatial mixture); in is the
+   high-passed reference-mic time signal feeding the pitch buffer. */
+int rnnoise_frame_features_from_spectrum(DenoiseState *st, kiss_fft_cpx *X, kiss_fft_cpx *P,
+                                  float *Ex, float *Ep, float *Exp, float *features, const float *in, int stride) {
   int i;
   float E = 0;
   float *ceps_0, *ceps_1, *ceps_2;
@@ -321,9 +301,8 @@ static int compute_frame_features(DenoiseState *st, kiss_fft_cpx *X, kiss_fft_cp
   float *(pre[1]);
   float tmp[NB_BANDS];
   float follow, logMax;
-  frame_analysis(st, X, Ex, in);
   RNN_MOVE(st->pitch_buf, &st->pitch_buf[FRAME_SIZE], PITCH_BUF_SIZE-FRAME_SIZE);
-  RNN_COPY(&st->pitch_buf[PITCH_BUF_SIZE-FRAME_SIZE], in, FRAME_SIZE);
+  for (i=0;i<FRAME_SIZE;i++) st->pitch_buf[PITCH_BUF_SIZE-FRAME_SIZE+i] = in[i*stride];
   pre[0] = &st->pitch_buf[0];
   rnn_pitch_downsample(pre, pitch_buf, PITCH_BUF_SIZE, 1);
   rnn_pitch_search(pitch_buf+(PITCH_MAX_PERIOD>>1), pitch_buf, PITCH_FRAME_SIZE,
@@ -336,10 +315,10 @@ static int compute_frame_features(DenoiseState *st, kiss_fft_cpx *X, kiss_fft_cp
   st->last_gain = gain;
   for (i=0;i<WINDOW_SIZE;i++)
     p[i] = st->pitch_buf[PITCH_BUF_SIZE-WINDOW_SIZE-pitch_index+i];
-  apply_window(p);
-  forward_transform(P, p);
-  compute_band_energy(Ep, P);
-  compute_band_corr(Exp, X, P);
+  rnnoise_apply_window(p);
+  rnnoise_forward_transform(P, p);
+  rnnoise_compute_band_energy(Ep, P);
+  rnnoise_compute_band_corr(Exp, X, P);
   for (i=0;i<NB_BANDS;i++) Exp[i] = Exp[i]/sqrt(.001+Ex[i]*Ep[i]);
   dct(tmp, Exp);
   for (i=0;i<NB_DELTA_CEPS;i++) features[NB_BANDS+2*NB_DELTA_CEPS+i] = tmp[i];
@@ -398,28 +377,30 @@ static int compute_frame_features(DenoiseState *st, kiss_fft_cpx *X, kiss_fft_cp
   return TRAINING && E < 0.1;
 }
 
-static void frame_synthesis(DenoiseState *st, float *out, const kiss_fft_cpx *y) {
+void rnnoise_frame_synthesis(DenoiseState *st, float *out, const kiss_fft_cpx *y) {
   float x[WINDOW_SIZE];
   int i;
-  inverse_transform(x, y);
-  apply_window(x);
+  rnnoise_inverse_transform(x, y);
+  rnnoise_apply_window(x);
   for (i=0;i<FRAME_SIZE;i++) out[i] = x[i] + st->synthesis_mem[i];
   RNN_COPY(st->synthesis_mem, &x[FRAME_SIZE], FRAME_SIZE);
 }
 
-static void biquad(float *y, float mem[2], const float *x, const float *b, const float *a, int N) {
+void rnnoise_biquad(float *y, float mem[2], const float *x, int N, int stride) {
   int i;
+  static const float a_hp[2] = {-1.99599f, 0.99600f};
+  static const float b_hp[2] = {-2.f, 1.f};
   for (i=0;i<N;i++) {
     float xi, yi;
-    xi = x[i];
-    yi = x[i] + mem[0];
-    mem[0] = mem[1] + (b[0]*(double)xi - a[0]*(double)yi);
-    mem[1] = (b[1]*(double)xi - a[1]*(double)yi);
+    xi = x[i*stride];
+    yi = x[i*stride] + mem[0];
+    mem[0] = mem[1] + (b_hp[0]*(double)xi - a_hp[0]*(double)yi);
+    mem[1] = (b_hp[1]*(double)xi - a_hp[1]*(double)yi);
     y[i] = yi;
   }
 }
 
-static void pitch_filter(kiss_fft_cpx *X, const kiss_fft_cpx *P, const float *Ex, const float *Ep,
+void rnnoise_pitch_filter(kiss_fft_cpx *X, const kiss_fft_cpx *P, const float *Ex, const float *Ep,
                   const float *Exp, const float *g) {
   int i;
   float r[NB_BANDS];
@@ -436,19 +417,19 @@ static void pitch_filter(kiss_fft_cpx *X, const kiss_fft_cpx *P, const float *Ex
 #endif
     r[i] *= sqrt(Ex[i]/(1e-8+Ep[i]));
   }
-  interp_band_gain(rf, r);
+  rnnoise_interp_band_gain(rf, r);
   for (i=0;i<FREQ_SIZE;i++) {
     X[i].r += rf[i]*P[i].r;
     X[i].i += rf[i]*P[i].i;
   }
   float newE[NB_BANDS];
-  compute_band_energy(newE, X);
+  rnnoise_compute_band_energy(newE, X);
   float norm[NB_BANDS];
   float normf[FREQ_SIZE]={0};
   for (i=0;i<NB_BANDS;i++) {
     norm[i] = sqrt(Ex[i]/(1e-8+newE[i]));
   }
-  interp_band_gain(normf, norm);
+  rnnoise_interp_band_gain(normf, norm);
   for (i=0;i<FREQ_SIZE;i++) {
     X[i].r *= normf[i];
     X[i].i *= normf[i];
@@ -467,20 +448,20 @@ float rnnoise_process_frame(DenoiseState *st, float *out, const float *in) {
   float gf[FREQ_SIZE]={1};
   float vad_prob = 0;
   int silence;
-  static const float a_hp[2] = {-1.99599, 0.99600};
-  static const float b_hp[2] = {-2, 1};
-  biquad(x, st->mem_hp_x, in, b_hp, a_hp, FRAME_SIZE);
-  silence = compute_frame_features(st, X, P, Ex, Ep, Exp, features, x);
+  st->used = 1;
+  rnnoise_biquad(x, st->mem_hp_x, in, FRAME_SIZE, 1);
+  rnnoise_frame_analysis_mem(st->analysis_mem, X, Ex, x, 1);
+  silence = rnnoise_frame_features_from_spectrum(st, X, P, Ex, Ep, Exp, features, x, 1);
 
   if (!silence) {
     compute_rnn(&st->rnn, g, &vad_prob, features);
-    pitch_filter(X, P, Ex, Ep, Exp, g);
+    rnnoise_pitch_filter(X, P, Ex, Ep, Exp, g);
     for (i=0;i<NB_BANDS;i++) {
       float alpha = .6f;
       g[i] = MAX16(g[i], alpha*st->lastg[i]);
       st->lastg[i] = g[i];
     }
-    interp_band_gain(gf, g);
+    rnnoise_interp_band_gain(gf, g);
 #if 1
     for (i=0;i<FREQ_SIZE;i++) {
       X[i].r *= gf[i];
@@ -489,11 +470,23 @@ float rnnoise_process_frame(DenoiseState *st, float *out, const float *in) {
 #endif
   }
 
-  frame_synthesis(st, out, X);
+  rnnoise_frame_synthesis(st, out, X);
   return vad_prob;
 }
 
 #if TRAINING
+
+static void biquad(float *y, float mem[2], const float *x, const float *b, const float *a, int N) {
+  int i;
+  for (i=0;i<N;i++) {
+    float xi, yi;
+    xi = x[i];
+    yi = x[i] + mem[0];
+    mem[0] = mem[1] + (b[0]*(double)xi - a[0]*(double)yi);
+    mem[1] = (b[1]*(double)xi - a[1]*(double)yi);
+    y[i] = yi;
+  }
+}
 
 static float uni_rand() {
   return rand()/(double)RAND_MAX-.5;
@@ -616,11 +609,11 @@ int main(int argc, char **argv) {
     else if (vad_cnt > 0) vad = 0.5f;
     else vad = 1.f;
 
-    frame_analysis(st, Y, Ey, x);
-    frame_analysis(noise_state, N, En, n);
+    rnnoise_frame_analysis_mem(st->analysis_mem, Y, Ey, x, 1);
+    rnnoise_frame_analysis_mem(noise_state->analysis_mem, N, En, n, 1);
     for (i=0;i<NB_BANDS;i++) Ln[i] = log10(1e-2+En[i]);
-    int silence = compute_frame_features(noisy, X, P, Ex, Ep, Exp, features, xn);
-    pitch_filter(X, P, Ex, Ep, Exp, g);
+    int silence = rnnoise_frame_features_from_spectrum(noisy, X, P, Ex, Ep, Exp, features, xn, 1);
+    rnnoise_pitch_filter(X, P, Ex, Ep, Exp, g);
     //printf("%f %d\n", noisy->last_gain, noisy->last_period);
     for (i=0;i<NB_BANDS;i++) {
       g[i] = sqrt((Ey[i]+1e-3)/(Ex[i]+1e-3));

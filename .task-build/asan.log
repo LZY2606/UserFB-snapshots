@@ -1,0 +1,11 @@
+FAIL tests/array/contract.c:903 task_fft_calls() == (unsigned long)(C + 2)
+CASE covariance update_weights checks=5296
+CASE covariance freeze checks=1453
+CASE covariance steering_switch checks=17
+GROUP covariance cases=3 checks=6766 COMPLETE
+CASE render pf0_reference_pcm checks=7690
+CASE render interferer_suppression checks=511
+CASE render pf1_matches_mono checks=5303
+CASE render refmic_silence checks=5820
+GROUP render cases=4 checks=19324 COMPLETE
+CASE lifecycle configure_validation checks=22

@@ -27,3 +27,51 @@ The output is also a 16-bit raw PCM file.
 The latest version of the source is available from
 https://gitlab.xiph.org/xiph/rnnoise .  The github repository
 is a convenience copy.
+
+Microphone-array mode
+---------------------
+
+In addition to the single-channel denoiser, RNNoise can run a spatial
+front-end over 2 to 8 synchronized microphones (48 kHz, 480-sample frames).
+Each microphone keeps its own high-pass and window history; a per-frequency
+Hermitian covariance matrix is tracked with an exponentially weighted
+running average, and a minimum-variance beamformer with diagonal loading
+points at a configurable steering direction. The resulting mono mixture then
+goes through the same 42-feature extraction, RNN and WOLA synthesis as the
+single-channel path, so the neural model is run exactly once per frame and
+the default model weights are never modified.
+
+Configure an instance created with rnnoise_create(NULL) before processing
+any frame:
+
+    #include "rnnoise_array.h"
+
+    float delays[3] = {0.f, 1.5f, -2.25f};   /* samples relative to mic 0 */
+    rnnoise_array_configure(st, 3, delays,
+                            0.2f /*alpha*/, 0.02f /*loading*/,
+                            1 /*postfilter*/);
+
+Then feed interleaved frames (channel-major, channels*480 samples) and
+optionally adapt the covariance while the scene is dominated by the
+off-target noise, freeze it, and steer:
+
+    float vad = rnnoise_process_array_frame(st, out, interleaved, 1 /*learn*/);
+    /* ... later, with the desired target present ... */
+    rnnoise_array_set_delays(st, new_delays);   /* takes effect next frame */
+    vad = rnnoise_process_array_frame(st, out, interleaved, 0 /*freeze*/);
+
+With postfilter=0 the pitch filter and neural gain are bypassed and the
+output is the raw spatial mixture (features, the RNN and the gain-release
+state still advance exactly as in mono mode); with postfilter=1 the full
+RNNoise post-processing is applied. rnnoise_array_get_bin() inspects a
+frequency bin's covariance matrix and current beamformer weights without
+changing any audio state. The three real-time entry points perform no heap
+allocation; rnnoise_destroy() releases the array state. See
+include/rnnoise_array.h for the full contract and return codes.
+
+The examples/array_render program demonstrates the whole flow; it
+synthesizes a multi-microphone scene, adapts the beamformer and writes the
+non-silent mono output as raw 32-bit float PCM:
+
+    ./examples/array_render output.f32
+

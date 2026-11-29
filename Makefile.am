@@ -4,12 +4,13 @@ AM_CFLAGS = -I$(top_srcdir)/include $(DEPS_CFLAGS)
 
 dist_doc_DATA = COPYING AUTHORS README
 
-include_HEADERS = include/rnnoise.h
+include_HEADERS = include/rnnoise.h include/rnnoise_array.h
 
 lib_LTLIBRARIES = librnnoise.la
 noinst_HEADERS = src/arch.h  \
 		 src/celt_lpc.h  \
 		 src/common.h  \
+		 src/denoise_internal.h  \
 		 src/_kiss_fft_guts.h  \
 		 src/kiss_fft.h  \
 		 src/opus_types.h  \
@@ -20,6 +21,7 @@ noinst_HEADERS = src/arch.h  \
 
 librnnoise_la_SOURCES = \
 	src/denoise.c \
+	src/array.c \
 	src/rnn.c \
 	src/rnn_data.c \
 	src/rnn_reader.c \
@@ -32,11 +34,14 @@ librnnoise_la_LDFLAGS = -no-undefined \
  -version-info @OP_LT_CURRENT@:@OP_LT_REVISION@:@OP_LT_AGE@
 
 if OP_ENABLE_EXAMPLES
-noinst_PROGRAMS = examples/rnnoise_demo
+noinst_PROGRAMS = examples/rnnoise_demo examples/array_render
 endif
 
 examples_rnnoise_demo_SOURCES = examples/rnnoise_demo.c
 examples_rnnoise_demo_LDADD = librnnoise.la
+
+examples_array_render_SOURCES = examples/array_render.c
+examples_array_render_LDADD = librnnoise.la
 
 pkgconfigdir = $(libdir)/pkgconfig
 pkgconfig_DATA = rnnoise.pc
