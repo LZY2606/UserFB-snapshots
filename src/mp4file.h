@@ -177,6 +177,12 @@ public:
     bool GetTrackName( MP4TrackId trackId, char** name );
     bool SetTrackName( MP4TrackId trackId, const char* name);
 
+    /* truncation */
+
+    bool TruncateMovie(
+        MP4Timestamp  requestedMovie,
+        MP4Timestamp* actualMovie );
+
     /* sample operations */
 
     uint32_t GetSampleSize(MP4TrackId trackId, MP4SampleId sampleId);

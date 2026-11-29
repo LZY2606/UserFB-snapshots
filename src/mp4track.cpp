@@ -505,7 +505,12 @@ void MP4Track::WriteChunkBuffer()
                   m_trackId, chunkOffset, m_sizeOfDataInChunkBuffer,
                   m_sizeOfDataInChunkBuffer, m_chunkSamples);
 
-    UpdateSampleToChunk(m_writeSampleId,
+    // The samples in the buffer are already counted in stsz, so the highest
+    // sample id held here is simply the current sample count.  Using it rather
+    // than m_writeSampleId keeps the implicit "firstSample" column correct
+    // when the buffer is flushed by a read (m_writeSampleId has already been
+    // advanced past the buffered samples in that path).
+    UpdateSampleToChunk(GetNumberOfSamples(),
                         m_pChunkCountProperty->GetValue() + 1,
                         m_chunkSamples);
 

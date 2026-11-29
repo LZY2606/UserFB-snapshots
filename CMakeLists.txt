@@ -25,6 +25,7 @@ set(HEADER_FILES
         include/mp4v2/streaming.h
         include/mp4v2/track.h
         include/mp4v2/track_prop.h
+        include/mp4v2/truncate.h
         libplatform/io/File.cpp
         libplatform/io/File.h
         libplatform/io/FileSystem.h
@@ -198,6 +199,7 @@ set(SOURCE_FILES
         src/mp4info.cpp
         src/mp4property.cpp
         src/mp4track.cpp
+        src/mp4truncate.cpp
         src/mp4util.cpp
         src/ocidescriptors.cpp
         src/odcommands.cpp

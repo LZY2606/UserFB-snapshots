@@ -29,6 +29,8 @@
 #ifndef MP4V2_IMPL_MP4TRACK_H
 #define MP4V2_IMPL_MP4TRACK_H
 
+#include <vector>
+
 namespace mp4v2 { namespace impl {
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -164,6 +166,45 @@ public:
     void        SetDurationPerChunk( MP4Duration );
 
     uint64_t    GetSampleFileOffset(MP4SampleId sampleId);
+
+    // truncation support, implemented in mp4truncate.cpp
+
+    struct TruncatePlan {
+        MP4SampleId keepSamples;      // samples retained (1..keepSamples)
+        MP4SampleId keepFlushed;      // retained samples already written
+        MP4Duration mediaDuration;    // retained duration in track timescale
+        MP4Duration movieDuration;    // retained duration in movie timescale
+        MP4ChunkId  keepChunks;       // chunks which remain addressable
+        MP4SampleId keepPending;      // retained samples in the chunk buffer
+        uint32_t    pendingBytes;     // payload bytes retained in chunk buffer
+        MP4Duration pendingDuration;  // retained pending duration, track ticks
+        std::vector<uint32_t> chunkKeepCount; // retained samples per kept chunk
+    };
+
+    bool ValidateTruncateTables();
+    // Collects this audio track's cut-addressable boundaries as movie ticks.
+    // A boundary is kept only when it is an exact integer movie tick; the
+    // routine returns false if the table cannot be walked.
+    bool CollectAudioBoundaries( uint32_t movieScale,
+                                 std::vector<MP4Timestamp>& out );
+    bool VideoCutToMovie( MP4SampleId sampleId, uint32_t movieScale,
+                          MP4Timestamp* cutMovie );
+    bool PlanTruncate( MP4Timestamp cutMovie, uint32_t movieScale,
+                       TruncatePlan& plan );
+    void ApplyTruncate( const TruncatePlan& plan );
+    void ResetPendingChunk();
+
+    void SetTableCount( MP4Integer32Property* count,
+                        MP4Integer32Property* colA,
+                        MP4Integer32Property* colB,
+                        const std::vector<uint32_t>& valuesA,
+                        const std::vector<uint32_t>& valuesB );
+    void RebuildStsc( const std::vector<uint32_t>& firstChunk,
+                      const std::vector<uint32_t>& samplesPerChunk,
+                      const std::vector<uint32_t>& descIndex );
+
+    MP4Duration TrackDurationToMovieFloor( MP4Duration trackDuration,
+                                           uint32_t movieScale );
 
 protected:
     bool        InitEditListProperties();

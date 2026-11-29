@@ -1,0 +1,4 @@
+/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build/CMakeFiles/mp4v2.dir
+/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build/CMakeFiles/mp4info.dir
+/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build/CMakeFiles/rebuild_cache.dir

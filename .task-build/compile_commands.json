@@ -1,0 +1,626 @@
+[
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/io/File.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/File.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/File.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/io/File.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/io/File_posix.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/File_posix.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/File_posix.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/io/File_posix.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/io/FileSystem_posix.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/FileSystem_posix.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/FileSystem_posix.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/io/FileSystem_posix.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/number/random_posix.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/number/random_posix.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/number/random_posix.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/number/random_posix.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/process/process_posix.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/process/process_posix.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/process/process_posix.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/process/process_posix.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/time/time_posix.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/time/time_posix.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/time/time_posix.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/time/time_posix.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/io/FileSystem.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/FileSystem.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/io/FileSystem.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/io/FileSystem.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/prog/option.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/prog/option.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/prog/option.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/prog/option.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/sys/error.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/sys/error.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/sys/error.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/sys/error.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libplatform/time/time.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/time/time.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libplatform/time/time.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libplatform/time/time.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/crc.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/crc.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/crc.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/crc.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/Database.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Database.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Database.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/Database.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/other.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/other.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/other.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/other.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/Timecode.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Timecode.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Timecode.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/Timecode.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/TrackModifier.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/TrackModifier.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/TrackModifier.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/TrackModifier.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/libutil/Utility.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Utility.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/libutil/Utility.cpp",
+  "output": "CMakeFiles/mp4v2.dir/libutil/Utility.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/bmff/typebmff.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/bmff/typebmff.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/bmff/typebmff.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/bmff/typebmff.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/itmf/CoverArtBox.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/CoverArtBox.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/CoverArtBox.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/itmf/CoverArtBox.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/itmf/generic.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/generic.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/generic.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/itmf/generic.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/itmf/Tags.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/Tags.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/Tags.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/itmf/Tags.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/itmf/type.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/type.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/itmf/type.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/itmf/type.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/qtff/coding.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/coding.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/coding.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/qtff/coding.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/qtff/ColorParameterBox.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/ColorParameterBox.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/ColorParameterBox.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/qtff/ColorParameterBox.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/qtff/PictureAspectRatioBox.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/PictureAspectRatioBox.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qtff/PictureAspectRatioBox.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/qtff/PictureAspectRatioBox.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/3gp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/3gp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/3gp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/3gp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_ac3.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ac3.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ac3.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_ac3.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_amr.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_amr.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_amr.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_amr.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_avc1.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_avc1.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_avc1.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_avc1.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_avcC.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_avcC.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_avcC.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_avcC.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_chpl.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_chpl.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_chpl.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_chpl.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_colr.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_colr.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_colr.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_colr.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_d263.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_d263.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_d263.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_d263.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_dac3.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_dac3.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_dac3.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_dac3.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_damr.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_damr.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_damr.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_damr.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_dref.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_dref.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_dref.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_dref.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_elst.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_elst.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_elst.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_elst.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_enca.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_enca.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_enca.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_enca.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_encv.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_encv.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_encv.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_encv.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_free.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_free.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_free.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_free.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_ftab.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ftab.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ftab.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_ftab.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_ftyp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ftyp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ftyp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_ftyp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_gmin.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_gmin.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_gmin.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_gmin.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_hdlr.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hdlr.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hdlr.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_hdlr.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_hinf.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hinf.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hinf.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_hinf.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_hnti.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hnti.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_hnti.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_hnti.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_href.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_href.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_href.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_href.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_mdat.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mdat.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mdat.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_mdat.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_mdhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mdhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mdhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_mdhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_meta.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_meta.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_meta.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_meta.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_mp4s.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mp4s.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mp4s.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_mp4s.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_mp4v.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mp4v.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mp4v.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_mp4v.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_mvhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mvhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_mvhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_mvhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_nmhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_nmhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_nmhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_nmhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_ohdr.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ohdr.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_ohdr.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_ohdr.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_pasp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_pasp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_pasp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_pasp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_root.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_root.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_root.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_root.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_rtp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_rtp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_rtp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_rtp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_s263.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_s263.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_s263.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_s263.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_sdp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sdp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sdp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_sdp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_sdtp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sdtp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sdtp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_sdtp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_smi.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_smi.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_smi.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_smi.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_sound.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sound.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_sound.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_sound.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_standard.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_standard.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_standard.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_standard.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stbl.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stbl.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stbl.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stbl.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stdp.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stdp.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stdp.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stdp.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stsc.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsc.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsc.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stsc.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stsd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stsd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stsz.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsz.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stsz.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stsz.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_stz2.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stz2.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_stz2.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_stz2.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_text.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_text.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_text.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_text.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_tfhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tfhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tfhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_tfhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_tkhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tkhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tkhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_tkhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_treftype.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_treftype.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_treftype.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_treftype.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_trun.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_trun.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_trun.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_trun.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_tx3g.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tx3g.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_tx3g.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_tx3g.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_udta.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_udta.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_udta.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_udta.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_url.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_url.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_url.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_url.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_urn.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_urn.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_urn.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_urn.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_uuid.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_uuid.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_uuid.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_uuid.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_video.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_video.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_video.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_video.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_vmhd.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_vmhd.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_vmhd.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_vmhd.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/atom_vp09.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_vp09.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/atom_vp09.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/atom_vp09.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/cmeta.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/cmeta.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/cmeta.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/cmeta.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/descriptors.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/descriptors.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/descriptors.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/descriptors.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/exception.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/exception.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/exception.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/exception.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/isma.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/isma.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/isma.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/isma.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/log.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/log.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/log.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/log.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4atom.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4atom.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4atom.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4atom.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4container.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4container.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4container.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4container.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4descriptor.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4descriptor.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4descriptor.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4descriptor.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4file.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4file.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4file.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4file.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4file_io.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4file_io.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4file_io.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4file_io.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4info.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4info.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4info.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4info.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4property.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4property.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4property.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4property.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4track.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4track.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4track.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4track.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4truncate.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4truncate.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4truncate.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4truncate.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/mp4util.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4util.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/mp4util.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/mp4util.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/ocidescriptors.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/ocidescriptors.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/ocidescriptors.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/ocidescriptors.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/odcommands.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/odcommands.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/odcommands.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/odcommands.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/qosqualifiers.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qosqualifiers.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/qosqualifiers.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/qosqualifiers.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/rtphint.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/rtphint.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/rtphint.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/rtphint.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_EXPORTS -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -std=gnu++11 -Wno-deprecated-declarations -Wno-invalid-source-encoding -Wno-tautological-pointer-compare -o CMakeFiles/mp4v2.dir/src/text.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/text.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/src/text.cpp",
+  "output": "CMakeFiles/mp4v2.dir/src/text.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/.task-build",
+  "command": "/usr/bin/c++ -DMP4V2_USE_STATIC_LIB -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/SYSTEM -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo -I/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/include -std=gnu++11 -o CMakeFiles/mp4info.dir/util/mp4info.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/util/mp4info.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20064/attempts/20261129T161605638554Z/repo/util/mp4info.cpp",
+  "output": "CMakeFiles/mp4info.dir/util/mp4info.cpp.o"
+}
+]
