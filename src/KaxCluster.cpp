@@ -172,6 +172,8 @@ filepos_t KaxCluster::Render(IOCallback & output, KaxCues & CueToUpdate, bool bS
       }
     }
 
+    // the Cues update must only be committed when the whole write succeeds;
+    // a throwing output leaves the previously committed entries untouched
     Result = EbmlMaster::Render(output, bSaveDefault);
     // For all Blocks add their position on the CueEntry
 
@@ -180,6 +182,7 @@ filepos_t KaxCluster::Render(IOCallback & output, KaxCues & CueToUpdate, bool bS
         CueToUpdate.PositionSet(*static_cast<const KaxBlockGroup *>(element));
       }
     }
+    CueToUpdate.NotifyClusterRendered(*this);
   } else {
     // new school, using KaxBlockBlob
     for (Index = 0; Index<Blobs.size(); Index++) {
@@ -212,12 +215,29 @@ filepos_t KaxCluster::Render(IOCallback & output, KaxCues & CueToUpdate, bool bS
       }
     }
 
-    Result = EbmlMaster::Render(output, bSaveDefault);
+    // the Cues update must only be committed when the whole write succeeds;
+    // a throwing output leaves the previously committed entries untouched and
+    // the Cluster ready to be rendered again
+    try {
+      Result = EbmlMaster::Render(output, bSaveDefault);
+    } catch (...) {
+      // the pushed blocks are owned by the blobs: detach exactly them so a
+      // retry does not push the same elements twice; cluster-owned children
+      // such as the ClusterTimecode or SilentTracks stay in place
+      for (size_t EltIndex = ElementList.size(); EltIndex-- > 0;) {
+        auto * aElt = ElementList[EltIndex];
+        if (EbmlId(*aElt) == EBML_ID(KaxBlockGroup) ||
+            EbmlId(*aElt) == EBML_ID(KaxSimpleBlock))
+          Remove(EltIndex);
+      }
+      throw;
+    }
 
     // For all Blocks add their position on the CueEntry
     for (Index = 0; Index<Blobs.size(); Index++) {
       CueToUpdate.PositionSet(*Blobs[Index]);
     }
+    CueToUpdate.NotifyClusterRendered(*this);
 
     Blobs.clear();
   }

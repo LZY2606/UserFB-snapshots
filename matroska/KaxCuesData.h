@@ -65,6 +65,8 @@ DECLARE_MKX_MASTER(KaxCueTrackPositions)
   public:
     uint64 ClusterPosition() const;
     uint16 TrackNumber() const;
+    uint64 CodecStatePosition() const;
+    uint64 BlockNumber() const;
 };
 
 DECLARE_MKX_MASTER(KaxCueReference)

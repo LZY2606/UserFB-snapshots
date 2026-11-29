@@ -241,5 +241,23 @@ uint16 KaxCueTrackPositions::TrackNumber() const
   return static_cast<uint16>(*aTrack);
 }
 
+uint64 KaxCueTrackPositions::CodecStatePosition() const
+{
+  auto aState = static_cast<const KaxCueCodecState *>(FindFirstElt(EBML_INFO(KaxCueCodecState)));
+  if (aState == nullptr)
+    return 0;
+
+  return static_cast<uint64>(*aState);
+}
+
+uint64 KaxCueTrackPositions::BlockNumber() const
+{
+  auto aNumber = static_cast<const KaxCueBlockNumber *>(FindFirstElt(EBML_INFO(KaxCueBlockNumber)));
+  if (aNumber == nullptr)
+    return 0;
+
+  return static_cast<uint64>(*aNumber);
+}
+
 
 } // namespace libmatroska

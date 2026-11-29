@@ -46,6 +46,9 @@ using namespace libebml;
 namespace libmatroska {
 
 class KaxCuePoint;
+class KaxCueTrackPositions;
+class KaxCluster;
+class KaxBlockGroup;
 
 DECLARE_MKX_MASTER(KaxCues)
   public:
@@ -55,10 +58,36 @@ DECLARE_MKX_MASTER(KaxCues)
     bool AddBlockBlob(const KaxBlockBlob & BlockReference);
 
     /*!
+      \brief Enable per-track CodecState inheritance tracking.
+
+      When enabled, every rendered BlockGroup (indexed or not) updates the
+      CodecState in effect for its track, and every selected block gets a
+      CueCodecState pointing at the state element active at its physical
+      position. CueBlockNumber is filled with the 1 based physical position
+      of the block in its Cluster.
+
+      It can only be configured before the first AddBlockBlob() call and
+      before the first associated KaxCluster::Render() call. \a enabled set
+      to false keeps (or restores) the legacy behaviour. The method returns
+      false and leaves the previous mode untouched when the configuration
+      comes too late or tries to switch an enabled instance back off.
+    */
+    bool SetCodecStateTracking(bool enabled);
+    bool CodecStateTracking() const { return bCodecStateTracking; }
+
+    /*!
       \brief Indicate that the position for this Block is set
     */
     void PositionSet(const KaxBlockGroup & BlockReference);
     void PositionSet(const KaxBlockBlob & BlockReference);
+
+    /*!
+      \brief Notification sent by KaxCluster::Render() after a Cluster has
+      been written successfully. In tracking mode the physical block order,
+      the per-track CodecState anchors and all the generated CuePoint
+      elements are (re)built from the source objects.
+    */
+    void NotifyClusterRendered(const KaxCluster & aCluster);
 
     /*!
       \brief override to sort by timecode/track
@@ -71,6 +100,21 @@ DECLARE_MKX_MASTER(KaxCues)
     uint64 GetTimecodePosition(uint64 aTimecode) const;
     const KaxCuePoint * GetTimecodePoint(uint64 aTimecode) const;
 
+    /*!
+      \brief Find the decode position of a track for a given timecode.
+
+      \param aTimecode timecode in nanoseconds, as used by GetTimecodePoint()
+      \param aTrack    track number to look for
+
+      Only uses the CuePoint elements already read in this KaxCues. Among the
+      positions of the requested track whose CueTime is not later than the
+      requested timecode, the latest one is returned; on equal timecodes the
+      position with the earliest physical media position wins. The returned
+      KaxCueTrackPositions carries its (possibly omitted, i.e. default 0)
+      CueCodecState. Returns nullptr when there is no earlier position.
+    */
+    const KaxCueTrackPositions * GetDecodePosition(uint64 aTimecode, uint64 aTrack) const;
+
     void SetGlobalTimecodeScale(uint64 aGlobalTimecodeScale) {
       mGlobalTimecodeScale = aGlobalTimecodeScale;
       bGlobalTimecodeScaleIsSet = true;
@@ -81,9 +125,28 @@ DECLARE_MKX_MASTER(KaxCues)
     }
 
   protected:
+    /// One physical block (SimpleBlock or BlockGroup, laced groups count once)
+    struct TrackingBlock {
+      const EbmlElement * BlockKey{nullptr};  ///< KaxBlockGroup or KaxSimpleBlock object
+      const KaxBlockGroup * Group{nullptr};   ///< set when BlockKey is a KaxBlockGroup
+      uint32 TrackNumber{0};
+      uint64 BlockNumber{0};                  ///< 1 based physical index inside the Cluster
+      bool HasOwnState{false};
+    };
+    struct TrackingCluster {
+      const KaxCluster * Cluster{nullptr};
+      std::vector<TrackingBlock> Blocks;
+    };
+
+    void LockTrackingConfig() { bTrackingConfigLocked = true; }
+    void RebuildTrackingCues();
+
     std::vector<const KaxBlockBlob *> myTempReferences;
-    bool   bGlobalTimecodeScaleIsSet;
-    uint64 mGlobalTimecodeScale;
+    bool   bGlobalTimecodeScaleIsSet{false};
+    uint64 mGlobalTimecodeScale{0};
+    bool   bCodecStateTracking{false};
+    bool   bTrackingConfigLocked{false};
+    std::vector<TrackingCluster> myTrackingClusters;
 };
 
 } // namespace libmatroska
