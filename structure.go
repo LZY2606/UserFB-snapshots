@@ -324,6 +324,7 @@ type decodingState struct {
 	programDateTime    time.Time
 	limit              int64
 	offset             int64
+	offsetExplicit     bool // true when EXT-X-BYTERANGE carries an explicit @offset
 	duration           float64
 	title              string
 	variant            *Variant

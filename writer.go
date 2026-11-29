@@ -560,6 +560,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 	var (
 		seg           *MediaSegment
 		durationCache = make(map[float64]string)
+		effectiveMap  = p.Map // initialization section currently in effect
 	)
 
 	head := p.head
@@ -645,8 +646,9 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 		if seg.Discontinuity {
 			p.buf.WriteString("#EXT-X-DISCONTINUITY\n")
 		}
-		// ignore segment Map if default playlist Map is present
-		if p.Map == nil && seg.Map != nil {
+		// A segment Map replaces the initialization section in effect;
+		// it must be encoded even when a default playlist Map exists.
+		if seg.Map != nil && (effectiveMap == nil || *seg.Map != *effectiveMap) {
 			p.buf.WriteString("#EXT-X-MAP:")
 			p.buf.WriteString("URI=\"")
 			p.buf.WriteString(seg.Map.URI)
@@ -658,6 +660,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 				p.buf.WriteString(strconv.FormatInt(seg.Map.Offset, 10))
 			}
 			p.buf.WriteRune('\n')
+			effectiveMap = seg.Map
 		}
 		if !seg.ProgramDateTime.IsZero() {
 			p.buf.WriteString("#EXT-X-PROGRAM-DATE-TIME:")
@@ -812,6 +815,47 @@ func (p *MediaPlaylist) SetRange(limit, offset int64) error {
 	return nil
 }
 
+// setRangeStrict sets limit and offset for the current media segment
+// while strictly validating EXT-X-BYTERANGE semantics. An omitted
+// offset is resolved from the immediately preceding segment, which
+// must share the same URI and already carry a range. An explicit
+// offset (including an explicit zero) is used as is.
+func (p *MediaPlaylist) setRangeStrict(limit, offset int64, explicit bool) error {
+	if p.count == 0 {
+		return errors.New("playlist is empty")
+	}
+	if limit <= 0 {
+		return fmt.Errorf("byterange length must be positive, got %d", limit)
+	}
+	if offset < 0 {
+		return fmt.Errorf("byterange offset must not be negative, got %d", offset)
+	}
+	last := p.last()
+	cur := p.Segments[last]
+	if !explicit {
+		if p.count < 2 {
+			return fmt.Errorf("byterange offset omitted for segment %q without a preceding segment", cur.URI)
+		}
+		prev := p.Segments[(last+p.capacity-1)%p.capacity]
+		switch {
+		case prev == nil || prev.Limit <= 0:
+			return fmt.Errorf("byterange offset omitted for segment %q but the preceding segment has no range", cur.URI)
+		case prev.URI != cur.URI:
+			return fmt.Errorf("byterange offset omitted for segment %q but the preceding segment uses URI %q", cur.URI, prev.URI)
+		case prev.Offset > math.MaxInt64-prev.Limit:
+			return fmt.Errorf("byterange of the preceding segment overflows: %d+%d", prev.Offset, prev.Limit)
+		}
+		offset = prev.Offset + prev.Limit
+	}
+	if offset > math.MaxInt64-limit {
+		return fmt.Errorf("byterange end overflows: %d+%d", offset, limit)
+	}
+	version(&p.ver, 4) // due section 3.4.1
+	cur.Limit = limit
+	cur.Offset = offset
+	return nil
+}
+
 // SetSCTE sets the SCTE cue format for the current media segment.
 //
 // Deprecated: Use SetSCTE35 instead.
@@ -908,23 +952,16 @@ func (p *MediaPlaylist) SetWinSize(winsize uint) error {
 }
 
 // GetAllSegments could get all segments currently added to
-// playlist.
+// playlist. Segments are returned in playback order, starting from
+// the head of the ring buffer, which may differ from their physical
+// order in the Segments slice after the window slid and wrapped.
 func (p *MediaPlaylist) GetAllSegments() []*MediaSegment {
 	if p.count == 0 {
 		return nil
 	}
 	buf := make([]*MediaSegment, 0, p.count)
-	if p.head < p.tail {
-		for i := p.head; i < p.tail; i++ {
-			buf = append(buf, p.Segments[i])
-		}
-		return buf
-	}
-	for i := uint(0); i < p.tail; i++ {
-		buf = append(buf, p.Segments[i])
-	}
-	for i := p.head; i < p.capacity; i++ {
-		buf = append(buf, p.Segments[i])
+	for i := uint(0); i < p.count; i++ {
+		buf = append(buf, p.Segments[(p.head+i)%p.capacity])
 	}
 	return buf
 }

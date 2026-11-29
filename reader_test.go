@@ -183,7 +183,9 @@ func TestDecodeMediaPlaylistByteRange(t *testing.T) {
 	expected := []*MediaSegment{
 		{URI: "video.ts", Duration: 10, Limit: 75232, SeqId: 0},
 		{URI: "video.ts", Duration: 10, Limit: 82112, Offset: 752321, SeqId: 1},
-		{URI: "video.ts", Duration: 10, Limit: 69864, SeqId: 2},
+		// The omitted offset is inherited from the adjacent previous
+		// segment with the same URI: 752321 + 82112.
+		{URI: "video.ts", Duration: 10, Limit: 69864, Offset: 834433, SeqId: 2},
 	}
 	for i, seg := range p.Segments {
 		if !reflect.DeepEqual(*seg, *expected[i]) {

@@ -349,7 +349,8 @@ test01.ts`
 // Create new media playlist
 // Set default map
 // Add segment to media playlist
-// Set map on segment (should be ignored when encoding)
+// Set map on segment (a later map switches the initialization
+// section and must be encoded even when a default map exists)
 func TestEncodeMediaPlaylistWithDefaultMap(t *testing.T) {
 	p, e := NewMediaPlaylist(3, 5)
 	if e != nil {
@@ -372,9 +373,11 @@ func TestEncodeMediaPlaylistWithDefaultMap(t *testing.T) {
 		t.Fatalf("Media playlist did not contain: %s\nMedia Playlist:\n%v", expected, encoded)
 	}
 
-	ignored := `EXT-X-MAP:URI="https://notencoded.com"`
-	if strings.Contains(encoded, ignored) {
-		t.Fatalf("Media playlist contains non default map: %s\nMedia Playlist:\n%v", ignored, encoded)
+	switched := `EXT-X-MAP:URI="https://notencoded.com",BYTERANGE=1024000@1048576
+#EXTINF:5.000,
+test01.ts`
+	if !strings.Contains(encoded, switched) {
+		t.Fatalf("Media playlist swallowed the segment map switch: %s\nMedia Playlist:\n%v", switched, encoded)
 	}
 }
 
