@@ -29,6 +29,7 @@ freely, subject to the following restrictions:
 #include "soloud_internal.h"
 #include "soloud_thread.h"
 #include "soloud_fft.h"
+#include "soloud_latency.h"
 
 
 #ifdef SOLOUD_SSE_INTRINSICS
@@ -168,6 +169,9 @@ namespace SoLoud
 		mHighestVoice = 0;
 		mResampleData = NULL;
 		mResampleDataOwner = NULL;
+		mLatencyCompActive = false;
+		mLatencyCompLocked = false;
+		mLatencyCompRootFrames = 0;
 		for (i = 0; i < 3 * MAX_CHANNELS; i++)
 			m3dSpeakerPosition[i] = 0;
 	}
@@ -196,6 +200,9 @@ namespace SoLoud
 		unlockAudioMutex_internal();
 		SOLOUD_ASSERT(!mInsideAudioThreadMutex);
 		stopAll();
+		// Drop any latency compensation plan so a later init starts clean.
+		latencyCompClearPlan_internal(this);
+		mLatencyCompLocked = false;
 		if (mBackendCleanupFunc)
 			mBackendCleanupFunc(this);
 		mBackendCleanupFunc = 0;
@@ -1713,6 +1720,20 @@ namespace SoLoud
 									mStreamTime);
 							}
 						}
+
+						// Filter latency compensation at this voice's parent
+						// junction. Runs on the actual filtered PCM, one 512
+						// frame block at a time; the per-channel ring carries
+						// the delay across blocks, including delays longer
+						// than one block.
+						if (mLatencyCompActive)
+						{
+							latencyCompApplyVoice_internal(voice,
+								voice->mResampleData[0],
+								SAMPLE_GRANULARITY,
+								SAMPLE_GRANULARITY,
+								voice->mChannels);
+						}
 					}
 					else
 					{
@@ -2124,6 +2145,9 @@ namespace SoLoud
 		globalVolume[1] = mGlobalVolume;
 
 		lockAudioMutex_internal();
+		// A compensation plan, once prepared, is fixed for the whole render;
+		// after the first mix no further prepare call is accepted.
+		mLatencyCompLocked = true;
 
 		// Process faders. May change scratch size.
 		int i;

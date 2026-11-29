@@ -188,6 +188,15 @@ namespace SoLoud
 		// When looping, start playing from this time
 		time mLoopPoint;
 
+		// Filter latency compensation plan (all zero unless prepared by Soloud).
+		// mLatencyCompDelay is the per-channel delay inserted at the parent bus
+		// input junction; mLatencyCompPath is the total aligned path latency from
+		// the source frames up to (but excluding) the parent bus' own filters.
+		unsigned int mLatencyCompDelay;
+		unsigned int mLatencyCompPath;
+		float *mLatencyCompLine;
+		unsigned int mLatencyCompLinePos;
+
 		// Get N samples from the stream to the buffer. Report samples written.
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize) = 0;
 		// Has the stream ended?
@@ -198,6 +207,8 @@ namespace SoLoud
 		virtual result rewind();
 		// Get information. Returns 0 by default.
 		virtual float getInfo(unsigned int aInfoKey);
+		// Internal: whether this instance is a BusInstance mixing other voices.
+		virtual bool isBusInstance() const;
 	};
 
 	class Soloud;

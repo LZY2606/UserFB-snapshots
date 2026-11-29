@@ -49,6 +49,9 @@ namespace SoLoud
 		virtual void setFilterParameter(unsigned int aAttributeId, float aValue);
 		virtual void fadeFilterParameter(unsigned int aAttributeId, float aTo, time aTime, time aStartTime);
 		virtual void oscillateFilterParameter(unsigned int aAttributeId, float aFrom, float aTo, time aTime, time aStartTime);
+		// Pure delay introduced by this filter instance, in frames counted at 48kHz.
+		// Default implementation returns 0, i.e. the filter adds no latency.
+		virtual unsigned int getLatencyFrames() const;
 		virtual ~FilterInstance();
 	};
 

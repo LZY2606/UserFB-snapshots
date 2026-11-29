@@ -46,6 +46,7 @@ namespace SoLoud
 		BusInstance(Bus *aParent);
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
 		virtual bool hasEnded();
+		virtual bool isBusInstance() const { return true; }
 		virtual ~BusInstance();
 	};
 

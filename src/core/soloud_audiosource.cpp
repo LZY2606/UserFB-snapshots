@@ -100,6 +100,10 @@ namespace SoLoud
 		mSrcOffset = 0;
 		mLeftoverSamples = 0;
 		mDelaySamples = 0;
+		mLatencyCompDelay = 0;
+		mLatencyCompPath = 0;
+		mLatencyCompLine = 0;
+		mLatencyCompLinePos = 0;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
 	}
@@ -110,7 +114,8 @@ namespace SoLoud
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 		{
 			delete mFilter[i];
-		}		
+		}
+		delete[] mLatencyCompLine;
 	}
 
 	void AudioSourceInstance::init(AudioSource &aSource, int aPlayIndex)
@@ -346,6 +351,11 @@ namespace SoLoud
 	float AudioSourceInstance::getInfo(unsigned int /*aInfoKey*/)
 	{
 	    return 0;
+	}
+
+	bool AudioSourceInstance::isBusInstance() const
+	{
+		return false;
 	}
 
 

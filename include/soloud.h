@@ -389,6 +389,17 @@ namespace SoLoud
 		// Set global filters. Set to NULL to clear the filter.
 		void setGlobalFilter(unsigned int aFilterId, Filter *aFilter);
 
+		// Build a filter latency compensation plan for the currently playing
+		// voice graph. Must be called after every source and nested bus has been
+		// played but before the first mix() call. On success the engine enters
+		// compensation mode; query the total root output latency with
+		// getFilterLatencyCompensationFrames(). Returns INVALID_PARAMETER and
+		// leaves no partial plan behind when the configuration is unsupported.
+		result prepareFilterLatencyCompensation();
+		// Total root output delay of the active compensation plan, in frames at
+		// 48kHz. Returns 0 when no plan has been prepared.
+		unsigned int getFilterLatencyCompensationFrames() const;
+
 		// Enable or disable visualization data gathering
 		void setVisualizationEnable(bool aEnable);
 
@@ -589,6 +600,16 @@ namespace SoLoud
 		unsigned int mActiveVoiceCount;
 		// Active voices list needs to be recalculated
 		bool mActiveVoiceDirty;
+
+		// Filter latency compensation state (see soloud_latency.h).
+		// mLatencyCompActive is set by a successful prepareFilterLatencyCompensation()
+		// and stays set for the whole render; it is cleared by deinit() or by
+		// replacing/failing a plan before mixing starts.
+		bool mLatencyCompActive;
+		// Set once mixing has started; locks out further prepare calls.
+		bool mLatencyCompLocked;
+		// Total delay at the root output of the prepared plan, 48kHz frames.
+		unsigned int mLatencyCompRootFrames;
 	};
 };
 

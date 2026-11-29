@@ -163,5 +163,10 @@ namespace SoLoud
 	{
 	}
 
+	unsigned int FilterInstance::getLatencyFrames() const
+	{
+		return 0;
+	}
+
 };
 
