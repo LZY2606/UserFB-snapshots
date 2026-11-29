@@ -30,6 +30,7 @@ libsamplerate-*.tar.xz
 compile
 config.*
 !/config.h.in
+!/config.h.cmake
 configure
 depcomp
 doc/ChangeLog

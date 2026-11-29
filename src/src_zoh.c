@@ -265,6 +265,15 @@ zoh_copy (SRC_STATE *state)
 
 	to->private_data = to_priv ;
 
+	/* Give callback mode clones independent leftover storage. */
+	if (src_state_copy_saved_frames (to, state) != SRC_ERR_NO_ERROR)
+	{
+		free (to_priv->last_value) ;
+		free (to_priv) ;
+		free (to) ;
+		return NULL ;
+	}
+
 	return to ;
 } /* zoh_copy */
 

@@ -17,8 +17,7 @@
 #include <math.h>
 
 #include "common.h"
-
-#define	SINC_MAGIC_MARKER	MAKE_MAGIC (' ', 's', 'i', 'n', 'c', ' ')
+#include "src_sinc.h"
 
 /*========================================================================================
 */
@@ -29,18 +28,9 @@
 #define	FP_ONE					((double) (((increment_t) 1) << SHIFT_BITS))
 #define	INV_FP_ONE				(1.0 / FP_ONE)
 
-/* Customixe max channls from Kconfig. */
-#ifndef CONFIG_CHAN_NR
-#define MAX_CHANNELS			128
-#else
-#define MAX_CHANNELS 			CONFIG_CHAN_NR
-#endif
-
 /*========================================================================================
 */
 
-typedef int32_t increment_t ;
-typedef float	coeff_t ;
 typedef int _CHECK_SHIFT_BITS[2 * (SHIFT_BITS < sizeof (increment_t) * 8 - 1) - 1]; /* sanity check. */
 
 #ifdef ENABLE_SINC_FAST_CONVERTER
@@ -52,26 +42,6 @@ typedef int _CHECK_SHIFT_BITS[2 * (SHIFT_BITS < sizeof (increment_t) * 8 - 1) - 
 #ifdef ENABLE_SINC_BEST_CONVERTER
   #include "high_qual_coeffs.h"
 #endif
-
-typedef struct
-{	int		sinc_magic_marker ;
-
-	long	in_count, in_used ;
-	long	out_count, out_gen ;
-
-	int		coeff_half_len, index_inc ;
-
-	double	src_ratio, input_index ;
-
-	coeff_t const	*coeffs ;
-
-	int		b_current, b_end, b_real_end, b_len ;
-
-	/* Sure hope noone does more than 128 channels at once. */
-	double left_calc [MAX_CHANNELS], right_calc [MAX_CHANNELS] ;
-
-	float	*buffer ;
-} SINC_FILTER ;
 
 static SRC_ERROR sinc_multichan_vari_process (SRC_STATE *state, SRC_DATA *data) ;
 static SRC_ERROR sinc_hex_vari_process (SRC_STATE *state, SRC_DATA *data) ;
@@ -359,6 +329,15 @@ sinc_copy (SRC_STATE *state)
 	memcpy (to_filter->buffer, from_filter->buffer, sizeof (float) * (from_filter->b_len + state->channels)) ;
 
 	to->private_data = to_filter ;
+
+	/* Give callback mode clones independent leftover storage. */
+	if (src_state_copy_saved_frames (to, state) != SRC_ERR_NO_ERROR)
+	{
+		free (to_filter->buffer) ;
+		free (to_filter) ;
+		free (to) ;
+		return NULL ;
+	}
 
 	return to ;
 } /* sinc_copy */
@@ -1250,3 +1229,116 @@ sinc_close (SRC_STATE *state)
 		state = NULL ;
 	}
 } /* sinc_close */
+
+/*----------------------------------------------------------------------------------------
+** Coefficient table accessors used by the persistent checkpoint code.
+*/
+
+LIBSAMPLERATE_DLL_PRIVATE int
+sinc_converter_is_enabled (int converter_type)
+{
+	switch (converter_type)
+	{
+#ifdef ENABLE_SINC_BEST_CONVERTER
+		case SRC_SINC_BEST_QUALITY :
+			return 1 ;
+#endif
+#ifdef ENABLE_SINC_MEDIUM_CONVERTER
+		case SRC_SINC_MEDIUM_QUALITY :
+			return 1 ;
+#endif
+#ifdef ENABLE_SINC_FAST_CONVERTER
+		case SRC_SINC_FASTEST :
+			return 1 ;
+#endif
+		default :
+			return 0 ;
+	}
+} /* sinc_converter_is_enabled */
+
+LIBSAMPLERATE_DLL_PRIVATE int
+sinc_converter_type_of (const SINC_FILTER *filter)
+{
+	if (filter == NULL)
+		return -1 ;
+
+#ifdef ENABLE_SINC_FAST_CONVERTER
+	if (filter->coeffs == fastest_coeffs.coeffs)
+		return SRC_SINC_FASTEST ;
+#endif
+#ifdef ENABLE_SINC_MEDIUM_CONVERTER
+	if (filter->coeffs == slow_mid_qual_coeffs.coeffs)
+		return SRC_SINC_MEDIUM_QUALITY ;
+#endif
+#ifdef ENABLE_SINC_BEST_CONVERTER
+	if (filter->coeffs == slow_high_qual_coeffs.coeffs)
+		return SRC_SINC_BEST_QUALITY ;
+#endif
+	return -1 ;
+} /* sinc_converter_type_of */
+
+LIBSAMPLERATE_DLL_PRIVATE const coeff_t *
+sinc_coeff_table (int converter_type)
+{
+	switch (converter_type)
+	{
+#ifdef ENABLE_SINC_FAST_CONVERTER
+		case SRC_SINC_FASTEST :
+			return fastest_coeffs.coeffs ;
+#endif
+#ifdef ENABLE_SINC_MEDIUM_CONVERTER
+		case SRC_SINC_MEDIUM_QUALITY :
+			return slow_mid_qual_coeffs.coeffs ;
+#endif
+#ifdef ENABLE_SINC_BEST_CONVERTER
+		case SRC_SINC_BEST_QUALITY :
+			return slow_high_qual_coeffs.coeffs ;
+#endif
+		default :
+			return NULL ;
+	}
+} /* sinc_coeff_table */
+
+LIBSAMPLERATE_DLL_PRIVATE int
+sinc_coeff_half_len_of (int converter_type)
+{
+	switch (converter_type)
+	{
+#ifdef ENABLE_SINC_FAST_CONVERTER
+		case SRC_SINC_FASTEST :
+			return ARRAY_LEN (fastest_coeffs.coeffs) - 2 ;
+#endif
+#ifdef ENABLE_SINC_MEDIUM_CONVERTER
+		case SRC_SINC_MEDIUM_QUALITY :
+			return ARRAY_LEN (slow_mid_qual_coeffs.coeffs) - 2 ;
+#endif
+#ifdef ENABLE_SINC_BEST_CONVERTER
+		case SRC_SINC_BEST_QUALITY :
+			return ARRAY_LEN (slow_high_qual_coeffs.coeffs) - 2 ;
+#endif
+		default :
+			return -1 ;
+	}
+} /* sinc_coeff_half_len_of */
+
+LIBSAMPLERATE_DLL_PRIVATE int
+sinc_coeff_increment_of (int converter_type)
+{
+	switch (converter_type)
+	{
+#ifdef ENABLE_SINC_FAST_CONVERTER
+		case SRC_SINC_FASTEST :
+			return fastest_coeffs.increment ;
+#endif
+#ifdef ENABLE_SINC_MEDIUM_CONVERTER
+		case SRC_SINC_MEDIUM_QUALITY :
+			return slow_mid_qual_coeffs.increment ;
+#endif
+#ifdef ENABLE_SINC_BEST_CONVERTER
+		case SRC_SINC_BEST_QUALITY :
+			return slow_high_qual_coeffs.increment ;
+#endif
+		default :
+			return -1 ;
+	}
+} /* sinc_coeff_increment_of */

@@ -30,10 +30,13 @@ cmake_pop_check_state()
 
 add_library(samplerate
   common.h
+  checkpoint_format.h
+  src_sinc.h
   fastest_coeffs.h
   high_qual_coeffs.h
   mid_qual_coeffs.h
   samplerate.c
+  src_checkpoint.c
   ${PROJECT_SOURCE_DIR}/include/samplerate.h
   src_linear.c
   src_sinc.c
@@ -107,9 +110,9 @@ if(BUILD_SHARED_LIBS)
     endif()
 
   # keep in sync with configure.ac
-  set (LIBSAMPLERATE_ABI_VERSION_CURRENT 2)
-  set (LIBSAMPLERATE_ABI_VERSION_REVISION 2)
-  set (LIBSAMPLERATE_ABI_VERSION_AGE 2)
+  set (LIBSAMPLERATE_ABI_VERSION_CURRENT 3)
+  set (LIBSAMPLERATE_ABI_VERSION_REVISION 0)
+  set (LIBSAMPLERATE_ABI_VERSION_AGE 3)
   math (EXPR LIBSAMPLERATE_MACHO_COMPATIBILITY_VERSION "${LIBSAMPLERATE_ABI_VERSION_CURRENT} + 1")
   set (LIBSAMPLERATE_MACHO_CURRENT_VERSION "${LIBSAMPLERATE_MACHO_COMPATIBILITY_VERSION}.${LIBSAMPLERATE_ABI_VERSION_REVISION}.0")
   if (APPLE)

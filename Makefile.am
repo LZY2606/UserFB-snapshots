@@ -24,13 +24,15 @@ include_HEADERS = include/samplerate.h
 EXTRA_DIST += cmake CMakeLists.txt config.h.cmake docs/CMakeLists.txt   \
 	examples/CMakeLists.txt src/CMakeLists.txt tests/CMakeLists.txt \
 	src/config.h.in src/Version_script.in src/check_asm.sh \
-	tests/streaming_test.c
+	tests/streaming_test.c tests/checkpoint_test.c tests/checkpoint_child.c \
+	tests/checkpoint_util.h
 CLEANFILES = src/src_sinc.s
 
 # MinGW requires -no-undefined if a DLL is to be built.
 src_libsamplerate_la_LDFLAGS = -no-undefined -version-info $(SHARED_VERSION_INFO) $(SHLIB_VERSION_ARG)
 src_libsamplerate_la_SOURCES = src/samplerate.c src/src_sinc.c src/src_zoh.c src/src_linear.c \
-	src/common.h src/fastest_coeffs.h src/mid_qual_coeffs.h src/high_qual_coeffs.h
+	src/src_checkpoint.c src/common.h src/src_sinc.h src/checkpoint_format.h \
+	src/fastest_coeffs.h src/mid_qual_coeffs.h src/high_qual_coeffs.h
 
 #-------------------------------------------------------------------------------
 # An extra check for bad asm.
@@ -56,7 +58,7 @@ AUTOHEADER=echo
 
 dist_doc_DATA = docs/SRC.png docs/SRC.css docs/index.md docs/license.md docs/history.md \
 	docs/download.md docs/lists.md docs/quality.md docs/win32.md docs/faq.md docs/api.md \
-	docs/api_simple.md docs/api_callback.md docs/api_full.md docs/api_misc.md docs/bugs.md
+	docs/api_simple.md docs/api_callback.md docs/api_checkpoint.md docs/api_full.md docs/api_misc.md docs/bugs.md
 
 #############
 # examples/ #

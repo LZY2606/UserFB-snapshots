@@ -11,6 +11,9 @@ if(ALSA_FOUND)
   endif()
 endif()
 
+add_executable(checkpoint-resume checkpoint-resume.c)
+target_link_libraries(checkpoint-resume PRIVATE samplerate)
+
 add_executable(timewarp-file timewarp-file.c)
 target_link_libraries(timewarp-file
   PRIVATE

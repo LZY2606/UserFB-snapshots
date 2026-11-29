@@ -129,6 +129,7 @@ typedef enum SRC_ERROR
 	SRC_ERR_NO_VARIABLE_RATIO,
 	SRC_ERR_SINC_PREPARE_DATA_BAD_LEN,
 	SRC_ERR_BAD_INTERNAL_STATE,
+	SRC_ERR_BAD_CHECKPOINT,
 
 	/* This must be the last error number. */
 	SRC_ERR_MAX_ERROR
@@ -170,6 +171,15 @@ struct SRC_STATE_tag
 	long			saved_frames ;
 	const float		*saved_data ;
 
+	/*
+	** Owned copy of the callback frames that have been delivered by the
+	** user callback but not yet fed into the converter. Only used in
+	** SRC_MODE_CALLBACK so that the state never keeps a pointer into a
+	** caller owned buffer (required for serialisable checkpoints).
+	*/
+	float			*saved_frames_storage ;
+	long			saved_frames_capacity ;
+
 	/* Pointer to data to converter specific data. */
 	void	*private_data ;
 } ;
@@ -191,6 +201,15 @@ const char* zoh_get_name (int src_enum) ;
 const char* zoh_get_description (int src_enum) ;
 
 SRC_STATE *zoh_state_new (int channels, SRC_ERROR *error) ;
+
+/* In src_checkpoint.c */
+size_t		sinc_checkpoint_size (SRC_STATE *state) ;
+SRC_ERROR	sinc_checkpoint_write (SRC_STATE *state, void *buffer, size_t bytes) ;
+SRC_STATE *	sinc_checkpoint_read (const void *buffer, size_t bytes,
+								src_callback_t callback, void *cb_data, SRC_ERROR *error) ;
+
+/* In samplerate.c: deep copy the owned callback leftover storage. */
+int			src_state_copy_saved_frames (SRC_STATE *to, const SRC_STATE *from) ;
 
 /*----------------------------------------------------------
 ** SIMD optimized math functions.

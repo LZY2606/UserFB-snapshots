@@ -43,3 +43,11 @@
 	global:
 		src_clone ;
 } @PACKAGE@.so.0.1;
+
+@PACKAGE@.so.0.3
+{
+	global:
+		src_checkpoint_size ;
+		src_checkpoint_write ;
+		src_checkpoint_read ;
+} @PACKAGE@.so.0.2;

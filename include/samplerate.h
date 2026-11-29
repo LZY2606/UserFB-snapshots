@@ -14,6 +14,8 @@
 #ifndef SAMPLERATE_H
 #define SAMPLERATE_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif	/* __cplusplus */
@@ -59,6 +61,50 @@ SRC_STATE* src_new (int converter_type, int channels, int *error) ;
 ** containing the same internal state as orig. Error returned in *error.
 */
 SRC_STATE* src_clone (SRC_STATE* orig, int *error) ;
+
+/*
+**	Persistent checkpoint API.
+**
+**	A checkpoint serialises the complete resampling state of a sinc based
+**	converter (SRC_SINC_BEST_QUALITY, SRC_SINC_MEDIUM_QUALITY or
+**	SRC_SINC_FASTEST) into a caller supplied byte buffer. The buffer can be
+**	written to a file and read back in a different process; a state restored
+**	with src_checkpoint_read() then produces bit identical output to an
+**	uninterrupted run. SRC_ZERO_ORDER_HOLD and SRC_LINEAR are not supported.
+**
+**	The on-disk format is platform independent: fixed width little endian
+**	integers and IEEE-754 bit patterns, no pointers, padding or host longs.
+**	Its exact layout is documented in docs/api_checkpoint.md.
+**
+**	src_checkpoint_size() returns the number of bytes required for a
+**	checkpoint of the given state, or 0 if the state is NULL or uses an
+**	unsupported converter.
+*/
+size_t src_checkpoint_size (SRC_STATE *state) ;
+
+/*
+**	Serialise state into buffer, which must hold at least
+**	src_checkpoint_size(state) bytes. Returns 0 on success and never modifies
+**	the source state. Returns a non zero error code (see SRC_ERR_*) if the
+**	arguments are invalid or the converter is unsupported.
+*/
+int src_checkpoint_write (SRC_STATE *state, void *buffer, size_t bytes) ;
+
+/*
+**	Restore a state previously written with src_checkpoint_write().
+**
+**	A checkpoint of a process mode (src_process) state must be restored with
+**	callback == NULL. A checkpoint of a callback mode state must be restored
+**	with a non-NULL callback and its cb_data; the restored state consumes the
+**	callback leftover frames stored in the checkpoint before invoking the new
+**	callback, so the new callback's data cursor must be positioned at the end
+**	of the data already returned at save time.
+**
+**	Returns a new, independently owned state or NULL on failure, in which
+**	case *error (when non-NULL) is set to a non zero error code.
+*/
+SRC_STATE *src_checkpoint_read (const void *buffer, size_t bytes,
+				src_callback_t callback, void *cb_data, int *error) ;
 
 /*
 **	Initilisation for callback based API : return an anonymous pointer to the

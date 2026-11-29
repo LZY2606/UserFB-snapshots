@@ -28,6 +28,10 @@ The API allows three methods for accessing the capabilities of the library:
   calls a user supplied callback function to obtain its input. This interface is
   particularly well suited to applications where the output sample rate is
   varied with time.
+- A [persistent checkpoint interface](api_checkpoint.md) for the sinc
+  converters, which serialises the resampling state to a portable byte buffer
+  so a conversion can be paused to disk and resumed bit identically in
+  another process without re-reading consumed input.
 
 **NB :** All three access methods are able to process multi channel interleaved
 data.

@@ -17,8 +17,69 @@
 
 #include	"samplerate.h"
 #include	"common.h"
+#include	"src_sinc.h"
 
 static SRC_STATE *psrc_set_converter (int converter_type, int channels, int *error) ;
+
+/*
+** Grow the owned callback leftover storage so it can hold at least
+** frame_count interleaved frames. Returns 0 on success.
+*/
+static int
+psrc_ensure_saved_storage (SRC_STATE *state, long frame_count)
+{
+	float	*new_storage ;
+	long	new_capacity ;
+
+	if (frame_count <= state->saved_frames_capacity && state->saved_frames_storage != NULL)
+		return SRC_ERR_NO_ERROR ;
+
+	new_capacity = state->saved_frames_capacity > 0 ? state->saved_frames_capacity : 256 ;
+	while (new_capacity < frame_count)
+		new_capacity *= 2 ;
+
+	new_storage = (float *) realloc (state->saved_frames_storage,
+							(size_t) new_capacity * (size_t) state->channels * sizeof (float)) ;
+	if (new_storage == NULL)
+		return SRC_ERR_MALLOC_FAILED ;
+
+	state->saved_frames_storage = new_storage ;
+	state->saved_frames_capacity = new_capacity ;
+
+	return SRC_ERR_NO_ERROR ;
+} /* psrc_ensure_saved_storage */
+
+/*
+** Give a freshly struct-copied clone its own independent copy of the
+** callback leftover storage. Called by each converter's VT copy function
+** after it has memcpy()'d the SRC_STATE and deep copied its private data.
+*/
+int
+src_state_copy_saved_frames (SRC_STATE *to, const SRC_STATE *from)
+{
+	float	*storage ;
+	long	sample_count ;
+
+	if (from->mode != SRC_MODE_CALLBACK || from->saved_frames <= 0)
+	{
+		to->saved_frames_storage = NULL ;
+		to->saved_frames_capacity = 0 ;
+		return SRC_ERR_NO_ERROR ;
+	}
+
+	sample_count = from->saved_frames * from->channels ;
+	storage = (float *) malloc ((size_t) sample_count * sizeof (float)) ;
+	if (storage == NULL)
+		return SRC_ERR_MALLOC_FAILED ;
+
+	memcpy (storage, from->saved_data, (size_t) sample_count * sizeof (float)) ;
+
+	to->saved_frames_storage = storage ;
+	to->saved_frames_capacity = from->saved_frames ;
+	to->saved_data = storage ;
+
+	return SRC_ERR_NO_ERROR ;
+} /* src_state_copy_saved_frames */
 
 
 SRC_STATE *
@@ -46,6 +107,48 @@ src_clone (SRC_STATE* orig, int *error)
 
 	return state ;
 }
+
+size_t
+src_checkpoint_size (SRC_STATE *state)
+{
+	/* Returns 0 for NULL states and the unsupported linear / zoh converters. */
+	return sinc_checkpoint_size (state) ;
+} /* src_checkpoint_size */
+
+int
+src_checkpoint_write (SRC_STATE *state, void *buffer, size_t bytes)
+{
+	if (state == NULL || buffer == NULL)
+		return SRC_ERR_BAD_CHECKPOINT ;
+
+	/* Does not modify the source state in any way. */
+	return (int) sinc_checkpoint_write (state, buffer, bytes) ;
+} /* src_checkpoint_write */
+
+SRC_STATE *
+src_checkpoint_read (const void *buffer, size_t bytes,
+					src_callback_t callback, void *cb_data, int *error)
+{
+	SRC_STATE	*state ;
+	SRC_ERROR	temp_error ;
+
+	if (error != NULL)
+		*error = SRC_ERR_NO_ERROR ;
+
+	if (buffer == NULL)
+	{
+		if (error != NULL)
+			*error = SRC_ERR_BAD_CHECKPOINT ;
+		return NULL ;
+	}
+
+	state = sinc_checkpoint_read (buffer, bytes, callback, cb_data, &temp_error) ;
+
+	if (state == NULL && error != NULL)
+		*error = (int) temp_error ;
+
+	return state ;
+} /* src_checkpoint_read */
 
 SRC_STATE*
 src_callback_new (src_callback_t func, int converter_type, int channels, int *error, void* cb_data)
@@ -76,7 +179,12 @@ SRC_STATE *
 src_delete (SRC_STATE *state)
 {
 	if (state)
+	{
+		/* Free the owned callback leftover storage before the VT close. */
+		free (state->saved_frames_storage) ;
+		state->saved_frames_storage = NULL ;
 		state->vt->close (state) ;
+	}
 
 	return NULL ;
 } /* src_state */
@@ -223,7 +331,44 @@ src_callback_read (SRC_STATE *state, double src_ratio, long frames, float *data)
 			break ;
 		} ;
 
-	state->saved_data = src_data.data_in ;
+	/*
+	** Take ownership of the leftover callback frames by copying them into
+	** internally owned storage. The state must never retain a pointer into
+	** a caller supplied callback buffer, both so that the caller may free
+	** that buffer and so that checkpoints are self contained.
+	*/
+	if (src_data.input_frames > 0)
+	{
+		const float *first = state->saved_frames_storage ;
+		const float *last = first + state->saved_frames_capacity * state->channels ;
+		int inside_owned = first != NULL && src_data.data_in >= first &&
+							src_data.data_in < last ;
+
+		/*
+		** Only (re)allocate when the source is outside the owned storage
+		** (i.e. it points at a fresh callback buffer). When the leftover
+		** already lives in owned storage it cannot exceed the capacity, so
+		** the buffer is never moved out from under src_data.data_in.
+		*/
+		if (! inside_owned)
+		{
+			int storage_error = psrc_ensure_saved_storage (state, src_data.input_frames) ;
+			if (storage_error != 0)
+			{
+				state->error = (SRC_ERROR) storage_error ;
+				return 0 ;
+			}
+		}
+
+		memmove (state->saved_frames_storage, src_data.data_in,
+					(size_t) src_data.input_frames * (size_t) state->channels * sizeof (float)) ;
+		state->saved_data = state->saved_frames_storage ;
+	}
+	else
+	{
+		state->saved_data = NULL ;
+	}
+
 	state->saved_frames = src_data.input_frames ;
 
 	if (error != 0)
@@ -271,6 +416,10 @@ src_reset (SRC_STATE *state)
 	state->last_position = 0.0 ;
 	state->last_ratio = 0.0 ;
 
+	/* Drop any restored audio and callback leftover frames. */
+	free (state->saved_frames_storage) ;
+	state->saved_frames_storage = NULL ;
+	state->saved_frames_capacity = 0 ;
 	state->saved_data = NULL ;
 	state->saved_frames = 0 ;
 
@@ -392,6 +541,8 @@ src_strerror (int error)
 				return "Internal error : Bad length in prepare_data ()." ;
 		case SRC_ERR_BAD_INTERNAL_STATE :
 				return "Error : Someone is trampling on my internal state." ;
+		case SRC_ERR_BAD_CHECKPOINT :
+				return "Invalid, truncated or unsupported checkpoint data." ;
 
 		case SRC_ERR_MAX_ERROR :
 				return "Placeholder. No error defined for this error number." ;
