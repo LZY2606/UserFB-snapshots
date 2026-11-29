@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-baseline}
 bash task_support/core.sh "$mode"
 if [[ $mode != target ]]; then exit 0; fi
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/voaac-mut.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 for variant in iir grouping threshold; do
  dir="$work/$variant"

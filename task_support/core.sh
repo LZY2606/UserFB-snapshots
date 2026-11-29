@@ -13,7 +13,7 @@ if [[ $mode == baseline ]]; then
 fi
 if [[ $mode == target ]]; then
   cc -std=c99 -O2 -fwrapv -D__unused= -I. -Iaacenc/inc -Iaacenc/basic_op -Icommon/include -include tests/transient_model.h task_support/driver.c tests/transient_model.c tests/transient_contract.c .task-build/libaac.a -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/voaac-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

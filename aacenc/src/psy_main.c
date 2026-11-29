@@ -37,6 +37,7 @@
 #include "grp_data.h"
 #include "tns_func.h"
 #include "memalign.h"
+#include "task_transient_observe.h"
 
 #define UNUSED(x) (void)(x)
 
@@ -267,8 +268,11 @@ Word16 psyMain(Word16                   nChannels,
   channels = elemInfo->nChannelsInEl;
   maxScale = 0;
 
+  TASK_TRANSIENT_FRAME_BEGIN();
+
   /* block switching */
   for(ch = 0; ch < channels; ch++) {
+    TASK_TRANSIENT_CONTEXT(ch, -1);
     BlockSwitching(&psyData[ch].blockSwitchingControl,
                    timeSignal+elemInfo->ChannelIndex[ch],
 				   sampleRate,
@@ -307,6 +311,9 @@ Word16 psyMain(Word16                   nChannels,
   }
 
   for (ch=0; ch<channels; ch++) {
+
+    TASK_TRANSIENT_CONTEXT(ch,
+        psyData[ch].blockSwitchingControl.windowSequence);
 
     if(psyData[ch].blockSwitchingControl.windowSequence != SHORT_WINDOW) {
       /* update long block parameter */
@@ -571,6 +578,10 @@ static Word16 advancePsychLong(PSY_DATA* psyData,
 
   /* preecho control */
   if (psyData->blockSwitchingControl.windowSequence == STOP_WINDOW) {
+    TASK_TRANSIENT_PREECHO_CLEAR(3, psyData->sfbThreshold.sfbLong,
+                                 psyData->sfbThresholdnm1,
+                                 hPsyConfLong->sfbCnt, psyData->mdctScale,
+                                 psyData->mdctScalenm1);
     data0 = psyData->sfbThresholdnm1;
 	for (i=hPsyConfLong->sfbCnt; i; i--) {
       *data0++ = MAX_32;
@@ -578,6 +589,11 @@ static Word16 advancePsychLong(PSY_DATA* psyData,
     psyData->mdctScalenm1 = 0;
   }
 
+  TASK_TRANSIENT_PREECHO_ENTER(psyData->sfbThreshold.sfbLong,
+                               psyData->sfbThresholdnm1,
+                               hPsyConfLong->sfbCnt, psyData->mdctScale,
+                               psyData->mdctScalenm1,
+                               hPsyConfLong->minRemainingThresholdFactor);
   PreEchoControl( psyData->sfbThresholdnm1,
                   hPsyConfLong->sfbCnt,
                   hPsyConfLong->maxAllowedIncreaseFactor,
@@ -585,6 +601,11 @@ static Word16 advancePsychLong(PSY_DATA* psyData,
                   psyData->sfbThreshold.sfbLong,
                   psyData->mdctScale,
                   psyData->mdctScalenm1);
+  TASK_TRANSIENT_PREECHO_LEAVE(psyData->sfbThreshold.sfbLong,
+                               psyData->sfbThresholdnm1,
+                               hPsyConfLong->sfbCnt, psyData->mdctScale,
+                               psyData->mdctScalenm1,
+                               hPsyConfLong->minRemainingThresholdFactor);
   psyData->mdctScalenm1 = psyData->mdctScale;
 
 
@@ -594,6 +615,10 @@ static Word16 advancePsychLong(PSY_DATA* psyData,
       *data0++ = MAX_32;
     }
     psyData->mdctScalenm1 = 0;
+    TASK_TRANSIENT_PREECHO_CLEAR(2, psyData->sfbThreshold.sfbLong,
+                                 psyData->sfbThresholdnm1,
+                                 hPsyConfLong->sfbCnt, psyData->mdctScale,
+                                 psyData->mdctScalenm1);
   }
 
   /* apply tns mult table on cb thresholds */
@@ -754,6 +779,11 @@ static Word16 advancePsychShort(PSY_DATA* psyData,
 
 
     /* preecho */
+    TASK_TRANSIENT_PREECHO_ENTER(psyData->sfbThreshold.sfbShort[w],
+                                 psyData->sfbThresholdnm1,
+                                 hPsyConfShort->sfbCnt, psyData->mdctScale,
+                                 w==0 ? psyData->mdctScalenm1 : psyData->mdctScale,
+                                 hPsyConfShort->minRemainingThresholdFactor);
     PreEchoControl( psyData->sfbThresholdnm1,
                     hPsyConfShort->sfbCnt,
                     hPsyConfShort->maxAllowedIncreaseFactor,
@@ -761,6 +791,11 @@ static Word16 advancePsychShort(PSY_DATA* psyData,
                     psyData->sfbThreshold.sfbShort[w],
                     psyData->mdctScale,
                     w==0 ? psyData->mdctScalenm1 : psyData->mdctScale);
+    TASK_TRANSIENT_PREECHO_LEAVE(psyData->sfbThreshold.sfbShort[w],
+                                 psyData->sfbThresholdnm1,
+                                 hPsyConfShort->sfbCnt, psyData->mdctScale,
+                                 w==0 ? psyData->mdctScalenm1 : psyData->mdctScale,
+                                 hPsyConfShort->minRemainingThresholdFactor);
 
     /* apply tns mult table on cb thresholds */
     ApplyTnsMultTableToRatios( hPsyConfShort->tnsConf.tnsRatioPatchLowestCb,

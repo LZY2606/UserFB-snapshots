@@ -25,6 +25,7 @@
 #include "oper_32b.h"
 #include "psy_const.h"
 #include "block_switch.h"
+#include "task_transient_observe.h"
 
 
 #define ENERGY_SHIFT (8 - 1)
@@ -232,6 +233,8 @@ Word16 BlockSwitching(BLOCK_SWITCHING_CONTROL *blockSwitchingControl,
     }
   }
 
+  TASK_TRANSIENT_DETECTOR(blockSwitchingControl, chIncrement);
+
   return(TRUE);
 }
 
@@ -399,6 +402,9 @@ Word16 SyncBlockSwitching(BLOCK_SWITCHING_CONTROL *blockSwitchingControlLeft,
       }
     }
   } /*endif Mono or Stereo */
+
+  TASK_TRANSIENT_DETECTOR_SYNC(blockSwitchingControlLeft,
+                               blockSwitchingControlRight, nChannels);
 
   return(TRUE);
 }
