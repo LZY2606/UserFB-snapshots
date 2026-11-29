@@ -1,0 +1,3 @@
+#include "fixture.h"
+#include <stdio.h>
+int main(void){task_fixture f=task_make_fixture();float l[4096],r[4096];int i;double energy=0;if(!f.synth)return 2;if(fluid_synth_noteon(f.synth,0,60,100)!=0||fluid_synth_noteon(f.synth,1,67,90)!=0)return 3;if(fluid_synth_write_float(f.synth,4096,l,0,1,r,0,1)!=0)return 4;for(i=0;i<4096;i++){if(!isfinite(l[i])||!isfinite(r[i]))return 5;energy+=l[i]*l[i]+r[i]*r[i];}if(energy<=1e-8)return 6;fluid_synth_noteoff(f.synth,0,60);if(fluid_synth_write_float(f.synth,64,l,0,1,r,0,1)!=0)return 7;printf("FLUID_BASELINE_OK frames=4096 energy=%.9g internal=%d\n",energy,fluid_synth_get_internal_bufsize(f.synth));task_drop_fixture(&f);return 0;}
