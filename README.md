@@ -41,6 +41,60 @@
 ### Roadmap
 The library is used as a part of our WebRTC implementation. Please refer to that [roadmap](https://github.com/pion/webrtc/issues/9) to track our major milestones.
 
+### Low-latency H.264 playout
+
+`codecs.H264Playout` turns the RTP datagrams of a single H.264 stream into
+playable Annex-B access units, ordered by media time and released once a
+configured delay has elapsed. It does not decode pictures and does not touch
+the network — you feed it datagrams you already received and advance a caller
+supplied clock.
+
+```go
+import (
+	"time"
+
+	"github.com/pion/rtp/codecs"
+)
+
+playout, err := codecs.NewH264Playout(
+	ssrc,          // the stream's SSRC
+	payloadType,   // its payload type
+	baseTimestamp, // RTP timestamp that maps to baseTime
+	baseTime,      // media time of baseTimestamp
+	200*time.Millisecond, // playout delay
+	512,           // maximum buffered RTP packets
+)
+if err != nil {
+	return err
+}
+
+// now is a monotonic clock in the same units used for baseTime and the delay.
+var now time.Duration
+
+// Feed every received datagram. Push copies it, so raw may be reused.
+if err = playout.Push(raw, now); err != nil {
+	// Malformed, foreign or too-late packets are rejected; the queue is
+	// unaffected. A legal duplicate returns nil.
+}
+
+// Advance whenever the clock moves; complete, decodable access units are
+// returned in ascending media time, each already assembled as Annex-B.
+for _, frame := range playout.Advance(now) {
+	render(frame.Timestamp, frame.AnnexB)
+}
+```
+
+An access unit is released only when it is complete: it starts with a single
+AUD NAL unit, ends on the packet carrying the RTP marker, has contiguous
+sequence numbers and contains a complete, contiguous VCL NAL unit. Single NAL
+units, STAP-A and FU-A are supported. Once a loss is detected, delivery pauses
+until the next access unit carrying an IDR slice; non-IDR access units are
+consumed but not returned. `Reset` clears everything while keeping the
+constructor parameters.
+
+All methods run on one goroutine and take `now` as an argument, so no sleeps,
+UDP sockets or wall-clock timers are involved.
+
 ### Community
 Pion has an active community on the [Discord](https://discord.gg/PngbdqpFbt).
 
