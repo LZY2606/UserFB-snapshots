@@ -19,3 +19,6 @@ dist*/
 
 # vscode
 .vscode/*
+
+# Task runner build output
+.task-build/

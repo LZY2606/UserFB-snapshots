@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <omp.h>
+#include "minpt_transport.h"
 #ifdef _MSC_VER
 using namespace std; namespace fs=experimental::filesystem; using I=int;
 I bswap(I x){return _byteswap_ulong(x);} string pp(string p){return p;}
@@ -275,26 +276,176 @@ struct Scene{Geo G; Obj E; vector<Obj> os; vector<unique_ptr<Tex>> ts;
   F u=mh->u,v=mh->v; Ind& i=o.fs[tr.fi],j=o.fs[tr.fi+1],k=o.fs[tr.fi+2];
   V n=i.n<0?tr.n:norm(intp(G.ns[i.n],G.ns[j.n],G.ns[k.n],u,v));
   V t=i.t<0?0:intp(G.ts[i.t],G.ts[j.t],G.ts[k.t],u,v); return H{{p,n,t},&o};}};
-I main(I,C**v){Scene sc; puts(v[1]); sc.load(v[1],v[2],atof(v[7])); sc.build();
- I ns=atoi(v[5]),mb=atoi(v[6]),w=atoi(v[8]),h=atoi(v[9]),sz=w*h*3;
- vector<V> D(w*h,V()); sc.E.initE(v[3],V(atof(v[10]),atof(v[11]),atof(v[12])),
+I main(I argc,C**v){
+ if(argc!=20&&argc!=32){fprintf(stderr,
+  "usage: %s scene.obj env.pfm lens.pfm out.pfm samples maxbounces envrot w h "
+  "eye(3) lookat(3) fov focus sensorsize sensitivity [--medium xmin ymin zmin "
+  "xmax ymax zmax sigma_t albedo_r albedo_g albedo_b g]\n",v[0]);return 2;}
+ minpt::MediumConfig med;
+ if(argc==32){string err=minpt::parse_medium_cli(argc-20,v+20,med);
+  if(!err.empty()){fprintf(stderr,"invalid medium parameters: %s\n",
+   err.c_str());return 2;}}
+ Scene sc; puts(v[1]); sc.load(v[1],v[2],atof(v[7])); sc.build();
+ I ns=atoi(v[5]),mb=atoi(v[6]),w=atoi(v[8]),h=atoi(v[9]);
+ sc.E.initE(v[3],V(atof(v[10]),atof(v[11]),atof(v[12])),
   V(atof(v[13]),atof(v[14]),atof(v[15])),V(0,1,0),F(atof(v[16])),
   F(atof(v[17])),F(atof(v[18])),F(atof(v[19])),F(w)/h);
- auto L=[&](Rng& rn,V&& uv){V L,T(1),wi=uv; I ty=T::E; Obj* o=&sc.E; Surf sp;
-  for(I b=0;b<mb;b++){bool nee=!sc.Ls.empty()&&b>0&&ty&T::NonS;
-   auto s=o->samp(rn,ty,sp,wi); if(!s){break;} auto[t,r,w,pcs]=*s; T=T/pcs;
-   if(nee){auto[oL,pLs]=sc.sampL(rn); auto sL=oL.sampL(rn,sc.G,sp);
-    if(sL){auto[wo,d,fL,pL]=*sL; if(!sc.isect({sp.p,wo},Eps,d*(1-Eps))){
-     L=L+T*o->ev(t,sp,wi,wo)*fL/(o->pdf(t,sp,wi,wo)+pL*pLs);}}}
-   T=T*w; auto hi=sc.isect(r); if(!hi){hi=H{{},sc.envL()}; if(!hi->o){break;}}
-   auto[spH,oH]=*hi; if(oH->t&T::L){ L=L+T*oH->ev(oH->t&T::L,spH,{},-r.d)/
-    (b==0||t&T::S?1:oH->pdfL(sp,spH,-r.d)*sc.pdfL()/o->pdf(t,sp,wi,r.d)+1);}
-   if(b>3){F q=max(.2,1-T.m()); T=T/(1-q); if(rn.u()<q) break;}
-   wi=-r.d; o=oH; sp=spH; ty=o->t&~T::L;} return L;};
+ return render_image(sc,v[4],ns,mb,w,h,med);}
+/* ------------------------------------------------------------------ */
+/* Bounded homogeneous participating-medium transport.  With the medium
+ * disabled (or sigma_t == 0) the loop reproduces the original surface
+ * path tracer exactly, including its RNG draw order and russian roulette. */
+namespace{
+void varr(const V& v,F a[3]){a[0]=v.x;a[1]=v.y;a[2]=v.z;}
+V beerTr(const minpt::MediumConfig& m,const R& r,F tmax){
+ F o[3],d[3];varr(r.o,o);varr(r.d,d);
+ return V(minpt::medium_transmittance(m,o,d,0.,tmax));}
+/* Finite shadow ray: solid occlusion plus Beer transmittance over the
+ * actual in-box distance (vacuum length never counts). */
+bool shadowTr(Scene& sc,const minpt::MediumConfig& m,const V& o,const V& wo,
+ F d,V& Tr){if(sc.isect({o,wo},Eps,d*(1-Eps))){return 0;}
+ Tr=beerTr(m,{o,wo},d);return 1;}
+/* Light sample as seen from a volume point; the returned pdf is per solid
+ * angle.  A volume vertex has no normal, so the projected-measure pdf used
+ * for surface vertices must not be reused here. */
+struct VL{V wo;F d,psa;V Le;};
+op<VL> sampLV(const Obj& L,Rng& rn,const Geo& G,const V& p){
+ if(L.t&T::AreaL){I i=L.L.dist.samp(rn);F s=sqrt(max(.0,rn.u()));
+  V a=G.ps[L.fs[3*i].p],b=G.ps[L.fs[3*i+1].p],c=G.ps[L.fs[3*i+2].p];
+  Surf sl(intp(a,b,c,1-s,rn.u()*s),norm(cross(b-a,c-a)),{});
+  V pp=sl.p-p;F d=sqrt(dot(pp,pp));V wo=pp/d;F cL=dot(sl.n,-wo);
+  if(cL<=0){return{};}
+  /*Area measure p_A=1/A converted to per-solid-angle density:
+   *dA = d^2/cosTheta domega, so p_omega = p_A d^2/cosTheta.*/
+  return VL{wo,d,L.L.invA*d*d/cL,L.ev(T::AreaL,sl,{},-wo)};}
+ auto[u,v]=L.EL.dist.samp(rn);F t=Pi*v,st=sin(t);if(st==0){return{};}
+ F pa=2*Pi*u+L.EL.rot;V wo(st*sin(pa),cos(t),st*cos(pa));
+ return VL{wo,Inf,L.EL.dist.p(u,v)/(2*Pi*Pi*st),L.ev(T::EnvL,{},{},-wo)};}
+/* Solid-angle density of a light object for a ray leaving point p.  Area
+ * lights need the hit geometry and distance; environment lights do not. */
+F pdfLSA(const Obj& L,const Surf& sh,const V& wo,F d){
+ if(L.t&T::AreaL){F c=dot(sh.n,-wo);return c<=0?0:L.L.invA*d*d/c;}
+ V q=-wo;F at=atan2(q.x,q.z);at=at<0?at+2*Pi:at;
+ F tt=(at-L.EL.rot)*.5/Pi,u=tt-floor(tt),v=acos(q.y)/Pi,st=sqrt(1-q.y*q.y);
+ return st==0?0:L.EL.dist.p(u,v)/(2*Pi*Pi*st);}
+}
+/* r0/W0 are the already-generated camera ray and its sampling weight
+ * (pinhole: W0 == 1), so b == 0 performs no BSDF/camera draw here. */
+V trace_path(Scene& sc,Rng& rn,const R& r0,I mb,const minpt::MediumConfig& md,
+ const V&W0,minpt::TraceStats* st){
+ V L,T=W0;R ray=r0;I ty=T::E;Obj* o=&sc.E;Surf sp;V wi=r0.d;
+ const bool useMed=md.enabled&&md.sigma_t>0.;
+ I vkind=0;/*0:current vertex is camera or surface, 1:volume*/
+ F pphCur=0;I stype=T::E;V pV,dIn;
+ for(I b=0;b<mb;b++){
+  if(vkind==1){/*volume scatter vertex: phase continuation + volume NEE*/
+   V alb(md.albedo[0],md.albedo[1],md.albedo[2]);
+   if(alb.m()==0){break;}
+   /*The phase axis is the propagation direction dIn (along the arriving
+    *ray), so g>0 scatters forward along the flow of light.*/
+   F axA[3],woA[3];varr(dIn,axA);
+   minpt::hg_sample(rn.u(),rn.u(),axA,md.g,woA);
+   V wo(woA[0],woA[1],woA[2]);pphCur=minpt::hg_phase(dot(dIn,wo),md.g);
+   if(!sc.Ls.empty()){auto[oL,pLs]=sc.sampL(rn);
+    auto ls=sampLV(oL,rn,sc.G,pV);
+    if(ls){V Tr;if(shadowTr(sc,md,pV,ls->wo,ls->d,Tr)){
+     F pnee=ls->psa*pLs;
+     /*Direct-light integrand at a volume vertex carries the phase density
+      *p(omega_l); the light is sampled per solid angle with pdf pnee.
+      *Balance weight: NEE technique gets pnee/(pnee+pphL), leaving
+      *pphL/(pnee+pphL) as the fused estimator factor.*/
+     F pphL=minpt::hg_phase(dot(dIn,ls->wo),md.g);
+     F w=md.weightMode==minpt::WEIGHT_PHASE_ONLY?0.:
+      md.weightMode==minpt::WEIGHT_NEE_ONLY?1.:pnee/(pnee+pphL);
+     if(w>0){L=L+T*alb*Tr*ls->Le*(w*pphL/pnee);}
+     if(st){++st->volumeNee;}}}}
+   T=T*alb;ray={pV,wo};
+   if(st){++st->phaseContinuations;}
+  }else if(b>0){/*surface vertex: BSDF continuation + surface NEE*/
+   auto s=o->samp(rn,ty,sp,wi);if(!s){break;}
+   auto[t,r,w,pcs]=*s;stype=t;T=T/pcs;
+   bool nee=!sc.Ls.empty()&&ty&T::NonS;
+   if(nee){auto[oL,pLs]=sc.sampL(rn);auto sL=oL.sampL(rn,sc.G,sp);
+    if(sL){auto[wo,d,fL,pL]=*sL;V Tr;
+     if(shadowTr(sc,md,sp.p,wo,d,Tr)){
+      L=L+T*o->ev(t,sp,wi,wo)*Tr*fL/(o->pdf(t,sp,wi,wo)+pL*pLs);}}}
+   T=T*w;ray=r;}
+  /*nearest surface versus free-flight extinction inside the medium box*/
+  op<H> hi=sc.isect(ray);F ts=Inf;
+  if(hi){ts=dot(hi->sp.p-ray.o,ray.d);}
+  F tev;bool ev=0;
+  if(useMed){F oa[3],da[3];varr(ray.o,oa);varr(ray.d,da);
+   /*Gate the random draw: a ray with no in-box segment keeps the exact
+    *surface-only random stream (vacuum carries no optical distance).*/
+   if(minpt::medium_has_segment(md,oa,da,ts))
+    ev=minpt::medium_sample_event(md,oa,da,ts,rn.u(),tev);}
+  if(ev){V p=ray.o+ray.d*tev;if(st){++st->volumeEvents;}
+   pV=p;wi=-ray.d;dIn=ray.d;vkind=1;
+   if(b>3){F q=max(.2,1-T.m());T=T/(1-q);if(rn.u()<q){break;}}
+   continue;}
+  if(!hi){hi=H{{},sc.envL()};if(!hi->o){break;}}
+  auto[spH,oH]=*hi;
+  if(oH->t&T::L){V f=oH->ev(oH->t&T::L,spH,{},-ray.d);F wgt;
+   if(vkind==0){/*surface emitter: original projected-measure MIS*/
+    wgt=(b==0||stype&T::S)?1:
+     1/(oH->pdfL(sp,spH,-ray.d)*sc.pdfL()/o->pdf(stype,sp,wi,ray.d)+1);}
+   else{/*volume phase hit: both densities converted per solid angle.
+    *The phase pdf already cancels against the phase sampling in the path
+    *throughput, so only the balance weight is applied.*/
+    F pnee=pdfLSA(*oH,spH,ray.d,ts)*sc.pdfL();
+    wgt=md.weightMode==minpt::WEIGHT_NEE_ONLY?0.:
+     md.weightMode==minpt::WEIGHT_PHASE_ONLY?1.:pphCur/(pphCur+pnee);}
+   /*No Beer factor here: free-flight sampling already weights the no-event
+    *outcome by its survival probability; multiplying Tr again would double
+    *count attenuation.  Shadow rays below still use analytic Tr.*/
+   L=L+T*f*wgt;}
+  if(st){++st->surfaceEvents;}
+  if(b>3){F q=max(.2,1-T.m());T=T/(1-q);if(rn.u()<q){break;}}
+  wi=-ray.d;o=oH;sp=spH;ty=o->t&~T::L;vkind=0;pphCur=0;}
+ return L;}
+int render_image(Scene& sc,const string& out,I ns,I mb,I w,I h,
+ const minpt::MediumConfig& md){
+ vector<V> D(w*h,V());
  #pragma omp parallel for schedule(dynamic,1)
  for(I i=0;i<w*h;i++){thread_local Rng rn(42+omp_get_thread_num());
-  for(I j=0;j<ns;j++) D[i]=D[i]+L(rn,V((i%w+rn.u())/w,(i/w+rn.u())/h,0))/ns;}
- FILE* f=fopen(v[4],"wb"); fprintf(f, "PF\n%d %d\n-1\n",w,h);
- vector<float> d(sz); for(I y=0;y<h;y++) for(I x=0;x<w;x++) for(I i=0;i<3;i++){
+  for(I j=0;j<ns;j++){V uv((i%w+rn.u())/w,(i/w+rn.u())/h,0);
+   auto cs=sc.E.samp(rn,T::E,Surf{},uv);
+   if(cs){D[i]=D[i]+trace_path(sc,rn,cs->r,mb,md,cs->w)/ns;}}}
+ FILE* f=fopen(out.c_str(),"wb");if(!f){return 1;}
+ fprintf(f,"PF\n%d %d\n-1\n",w,h);I sz=w*h*3;vector<float> d(sz);
+ for(I y=0;y<h;y++)for(I x=0;x<w;x++)for(I i=0;i<3;i++){
   d[3*(y*w+x)+i]=float(D[(h-1-y)*w+(w-1-x)][i]);}
- fwrite(d.data(),4,d.size(),f); fclose(f); return 0;}
+ fwrite(d.data(),4,d.size(),f);fclose(f);return 0;}
+/* ------------------------------------------------------------------ */
+/* Plain-data test bridge (see minpt_transport.h). */
+namespace minpt{
+struct BridgeScene{::Scene sc;};
+static V bv(const double a[3]){return V(a[0],a[1],a[2]);}
+BridgeScene* bridge_make_scene(const BridgeTri* tris,size_t count){
+ auto bs=new BridgeScene();auto& sc=bs->sc;
+ /* Materials first so Obj::M pointers stay valid after vector growth. */
+ for(size_t k=0;k<count;k++){Mat m{};
+  if(tris[k].kind==BRIDGE_EMITTER){m.t=T::AreaL;m.Ke=bv(tris[k].Ke);}
+  else if(tris[k].kind==BRIDGE_MIRROR){m.t=T::PRefl;}
+  else{m.t=T::D;m.Kd=bv(tris[k].Kd);}
+  sc.ms.push_back(m);}
+ for(size_t k=0;k<count;k++){I base=I(sc.G.ps.size());
+  sc.G.ps.push_back(bv(tris[k].a));sc.G.ps.push_back(bv(tris[k].b));
+  sc.G.ps.push_back(bv(tris[k].c));
+  Obj o{sc.ms[k].t,&sc.ms[k]};
+  o.fs.push_back({base,-1,-1});o.fs.push_back({base+1,-1,-1});
+  o.fs.push_back({base+2,-1,-1});
+  if(tris[k].kind==BRIDGE_EMITTER){o.initAreaL(sc.G);sc.Ls.push_back(I(sc.os.size()));}
+  sc.os.push_back(o);}
+ sc.build();return bs;}
+void bridge_free_scene(BridgeScene* bs){delete bs;}
+void bridge_trace(const BridgeScene* bs,const double origin[3],
+ const double dir[3],I samples,I mb,const MediumConfig& md,unsigned seed,
+ F out[3],TraceStats* totals){
+ auto& sc=const_cast<::Scene&>(bs->sc);V sum;TraceStats acc{};
+ V d0=bv(dir);d0=norm(d0);R ray{bv(origin),d0};
+ for(I s=0;s<samples;s++){Rng rn(seed+unsigned(s)*2654435761u);
+  sum=sum+trace_path(sc,rn,ray,mb,md,V(1),&acc);}
+ F inv=1./samples;out[0]=sum.x*inv;out[1]=sum.y*inv;out[2]=sum.z*inv;
+ if(totals){*totals=acc;}}
+}
