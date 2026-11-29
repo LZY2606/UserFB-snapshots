@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <vector>
 #include "chunks.hpp"
+#include "metadata.hpp"
 #include "utils.hpp"
 
 namespace bw64 {
@@ -180,6 +181,10 @@ namespace bw64 {
     void useRf64Id(bool state) { useRf64Id_ = state; }
 
     void setChnaChunk(std::shared_ptr<ChnaChunk> chunk) {
+      if (metadataReserved_) {
+        setMetadata(chunk, metadataAxml_);
+        return;
+      }
       if (chunk->numUids() > 1024) {
         // TODO: make pre data chunk chna chunk a JUNK chunk and add chnaChunk
         // to postDataChunks_?
@@ -191,8 +196,210 @@ namespace bw64 {
     }
 
     void setAxmlChunk(std::shared_ptr<Chunk> chunk) {
+      if (metadataReserved_) {
+        std::shared_ptr<AxmlChunk> axml;
+        if (chunk) {
+          axml = std::dynamic_pointer_cast<AxmlChunk>(chunk);
+          if (!axml) {
+            throw std::invalid_argument(
+                "setAxmlChunk: only AxmlChunk (or nullptr) is supported once "
+                "a metadata region has been reserved");
+          }
+        }
+        setMetadata(metadataChna_, axml);
+        return;
+      }
       postDataChunks_.push_back(chunk);
     }
+
+    /**
+     * @brief Reserve a fixed-size, in-place editable metadata region
+     *
+     * Reserves `bytes` bytes directly in front of the data chunk to hold the
+     * chna and axml metadata. After reserving, the region never moves again,
+     * so the metadata can later be rewritten with setMetadata() (or with
+     * bw64::updateMetadataInPlace() once the file is closed) without
+     * rewriting the audio payload.
+     *
+     * `bytes` is the physical length of the whole reserved region, including
+     * chunk headers, padding and the trailing JUNK chunk; it must be even
+     * and between 8 and 16MiB.
+     *
+     * This may only be called once, after opening the file and before the
+     * first non-zero-frame write(). Any chna/axml chunks already present are
+     * moved into the reserved region; their previous storage is overwritten
+     * so that no stale copies remain. Invalid calls leave the file and the
+     * writer state unchanged and may be retried with valid arguments.
+     *
+     * @warning If the reserved region would leave a gap of less than 8 bytes
+     * before the data chunk header (because `bytes` is slightly smaller than
+     * the previously written metadata), the call is rejected.
+     */
+    void reserveMetadata(uint32_t bytes) {
+      if (!fileStream_.is_open()) {
+        throw std::logic_error("reserveMetadata: file is already closed");
+      }
+      if (metadataReserved_) {
+        throw std::logic_error(
+            "reserveMetadata: a metadata region has already been reserved");
+      }
+      if (dataChunk()->size() != 0) {
+        throw std::logic_error(
+            "reserveMetadata: must be called before writing audio frames");
+      }
+      if (bytes % 2 != 0 || bytes < 8u || bytes > 16u * 1024u * 1024u) {
+        std::stringstream errorString;
+        errorString << "reserveMetadata: bytes must be even and between 8 "
+                       "and 16MiB, got "
+                    << bytes;
+        throw std::invalid_argument(errorString.str());
+      }
+
+      // the pre-data metadata region starts right after the fmt chunk and
+      // ends at the data chunk header
+      const uint64_t metaStart = chunkHeader(utils::fourCC("fmt ")).position +
+                                 8u + formatChunk()->size() +
+                                 (formatChunk()->size() % 2u);
+      const uint64_t dataHeaderPos =
+          chunkHeader(utils::fourCC("data")).position;
+      const uint64_t oldRegionSize = dataHeaderPos - metaStart;
+
+      uint64_t gapSize = 0;
+      if (bytes < oldRegionSize) {
+        gapSize = oldRegionSize - bytes;
+        if (gapSize < 8u) {
+          std::stringstream errorString;
+          errorString << "reserveMetadata: reserving " << bytes
+                      << " bytes would leave a gap of " << gapSize
+                      << " bytes before the data chunk, which is too small "
+                         "for a JUNK chunk";
+          throw std::invalid_argument(errorString.str());
+        }
+      }
+
+      // collect the initial metadata: chunks given at construction time,
+      // plus any axml chunk queued for post-data writing
+      auto chna = chnaChunk();
+      auto axml = axmlChunk();
+      for (auto it = postDataChunks_.begin(); it != postDataChunks_.end();) {
+        auto queuedAxml = std::dynamic_pointer_cast<AxmlChunk>(*it);
+        if (queuedAxml) {
+          axml = queuedAxml;
+          it = postDataChunks_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+
+      // take value snapshots, so that later changes made by the caller to
+      // the original objects do not leak into the file
+      auto chnaSnapshot =
+          chna ? std::make_shared<ChnaChunk>(*chna) : nullptr;
+      auto axmlSnapshot =
+          axml ? std::make_shared<AxmlChunk>(*axml) : nullptr;
+
+      if (chnaSnapshot) {
+        utils::validateChnaChunk(*chnaSnapshot, channels());
+      }
+
+      // plan (and thereby serialise) everything before touching the file,
+      // so that invalid calls leave the file and the state unchanged
+      auto plan = utils::planMetadataArena(chnaSnapshot, axmlSnapshot, bytes);
+
+      const uint64_t newDataPos = metaStart + bytes + gapSize;
+
+      fileStream_.clear();
+      fileStream_.seekp(static_cast<std::streamoff>(metaStart));
+      utils::writeMetadataArena(fileStream_, plan);
+      if (gapSize != 0) {
+        // the reserved region is smaller than the previously written
+        // metadata: cover the rest with a JUNK chunk, so that no stale
+        // copies of the old chunks remain
+        utils::writeValue(fileStream_, utils::fourCC("JUNK"));
+        utils::writeValue(fileStream_, static_cast<uint32_t>(gapSize - 8u));
+        std::vector<char> zeros(static_cast<size_t>(gapSize - 8u), '\0');
+        fileStream_.write(zeros.data(),
+                          static_cast<std::streamsize>(zeros.size()));
+      }
+      fileStream_.seekp(static_cast<std::streamoff>(newDataPos));
+      utils::writeValue(fileStream_, utils::fourCC("data"));
+      utils::writeValue(fileStream_, uint32_t{0});
+      fileStream_.seekp(static_cast<std::streamoff>(newDataPos + 8u));
+      fileStream_.flush();
+      if (!fileStream_.good()) {
+        throw std::runtime_error(
+            "reserveMetadata: failed to write the metadata region");
+      }
+
+      // drop the bookkeeping of the absorbed chunks and re-register the
+      // data chunk header at its new position
+      chunkHeaders_.erase(
+          std::remove_if(chunkHeaders_.begin(), chunkHeaders_.end(),
+                         [metaStart](const ChunkHeader& header) {
+                           return header.position >= metaStart;
+                         }),
+          chunkHeaders_.end());
+      chunkHeaders_.push_back(
+          ChunkHeader(utils::fourCC("data"), 0u, newDataPos));
+
+      metadataReserved_ = true;
+      metadataArenaPosition_ = metaStart;
+      metadataArenaSize_ = bytes;
+      storeMetadataSnapshots(chnaSnapshot, axmlSnapshot);
+    }
+
+    /**
+     * @brief Replace the chna and axml metadata inside the reserved region
+     *
+     * May only be used after reserveMetadata(); throws std::logic_error
+     * otherwise. `nullptr` removes the respective chunk. The metadata is
+     * written to the file immediately and may be changed (grown, shrunk,
+     * removed, re-added) any number of times before close().
+     *
+     * On success, value snapshots of the given chunks are stored, so later
+     * modifications of the original objects by the caller have no effect.
+     * If validation, serialisation or the capacity check fails, the stored
+     * metadata and the file are left unchanged and writing audio, updating
+     * the metadata and close() can still be performed.
+     */
+    void setMetadata(std::shared_ptr<ChnaChunk> chna,
+                     std::shared_ptr<AxmlChunk> axml) {
+      if (!metadataReserved_) {
+        throw std::logic_error(
+            "setMetadata: requires a metadata region reserved with "
+            "reserveMetadata()");
+      }
+      if (!fileStream_.is_open()) {
+        throw std::logic_error("setMetadata: file is already closed");
+      }
+      if (chna) {
+        utils::validateChnaChunk(*chna, channels());
+      }
+      auto chnaSnapshot =
+          chna ? std::make_shared<ChnaChunk>(*chna) : nullptr;
+      auto axmlSnapshot =
+          axml ? std::make_shared<AxmlChunk>(*axml) : nullptr;
+      // plan (and thereby serialise) before touching the file, so that
+      // validation, serialisation and capacity failures leave the stored
+      // metadata and the file unchanged
+      auto plan = utils::planMetadataArena(chnaSnapshot, axmlSnapshot,
+                                           metadataArenaSize_);
+
+      auto lastPosition = fileStream_.tellp();
+      fileStream_.clear();
+      fileStream_.seekp(static_cast<std::streamoff>(metadataArenaPosition_));
+      utils::writeMetadataArena(fileStream_, plan);
+      fileStream_.flush();
+      if (!fileStream_.good()) {
+        throw std::runtime_error(
+            "setMetadata: failed to write the metadata region");
+      }
+      fileStream_.clear();
+      fileStream_.seekp(lastPosition);
+
+      storeMetadataSnapshots(chnaSnapshot, axmlSnapshot);
+    }
+
 
     /// @brief Get the chunk size for header
     uint32_t chunkSizeForHeader(uint32_t id) {
@@ -341,12 +548,34 @@ namespace bw64 {
     }
 
    private:
+    /// store new metadata snapshots and make them visible through the
+    /// chnaChunk()/axmlChunk() accessors
+    void storeMetadataSnapshots(std::shared_ptr<ChnaChunk> chna,
+                                std::shared_ptr<AxmlChunk> axml) {
+      metadataChna_ = chna;
+      metadataAxml_ = axml;
+      chunks_.erase(
+          std::remove_if(chunks_.begin(), chunks_.end(),
+                         [](const std::shared_ptr<Chunk>& chunk) {
+                           return chunk->id() == utils::fourCC("chna") ||
+                                  chunk->id() == utils::fourCC("axml");
+                         }),
+          chunks_.end());
+      if (chna) chunks_.push_back(chna);
+      if (axml) chunks_.push_back(axml);
+    }
+
     std::ofstream fileStream_;
     std::vector<char> rawDataBuffer_;
     std::vector<std::shared_ptr<Chunk>> chunks_;
     std::vector<ChunkHeader> chunkHeaders_;
     std::vector<std::shared_ptr<Chunk>> postDataChunks_;
     bool useRf64Id_{false};
+    bool metadataReserved_{false};
+    uint64_t metadataArenaPosition_{0};
+    uint64_t metadataArenaSize_{0};
+    std::shared_ptr<ChnaChunk> metadataChna_;
+    std::shared_ptr<AxmlChunk> metadataAxml_;
   };
 
 }  // namespace bw64
