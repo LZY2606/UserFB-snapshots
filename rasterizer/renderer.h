@@ -58,7 +58,7 @@ struct Renderer
     void draw(const Program<Vertex, Varying, Uniforms, Framebuffer<Targets...>>& program, const struct Buffer<Vertex>& buffer, Framebuffer<Targets...>& fb, const Options& options)
     {
         assert(program.m_vertShader);
-        assert(program.m_fragShader);
+        assert(program.m_fragShader || program.m_fragShaderDifferential);
 
         std::vector<Varying> pipeline_data(buffer.vertices.size());
         process_vertices(buffer.vertices, pipeline_data, program, options);
@@ -78,7 +78,7 @@ struct Renderer
     void draw(const Program<Vertex, Varying, Uniforms, Framebuffer<Targets...>>& program, const struct BufferIndexed<Vertex, Indx>& buffer, Framebuffer<Targets...>& fb, const Options& options)
     {
         assert(program.m_vertShader);
-        assert(program.m_fragShader);
+        assert(program.m_fragShader || program.m_fragShaderDifferential);
 
         std::vector<Varying> pipeline_data(buffer.vertices.size());
         process_vertices(buffer.vertices, pipeline_data, program, options);
@@ -205,18 +205,75 @@ private:
                 Varying inter;
                 interpolate_frag_data(bc, v_0, v_1, v_2, inter);
 
+                /* Analytic screen-space derivatives of the perspective-correct
+                 * interpolation. For the linear screen barycentrics l_j(p)
+                 * (l_0 + l_1 + l_2 = 1) the corrected weights are
+                 *   c_j = p_j / P,  p_j = l_j * q_j,  P = p_0 + p_1 + p_2,
+                 * where q_j = 1/w_j is the stored (post-divide) position.w.
+                 * With the constant gradients g_j = grad l_j,
+                 *   dc_j = (q_j * g_j * P - p_j * (sum_k q_k * g_k)) / P^2.
+                 * Interpolating with these weights gives an exact derivative,
+                 * not a difference of neighbouring fragment attributes. */
+                Varying inter_dx, inter_dy;
+                if(program.m_fragShaderDifferential)
+                {
+                    const Vec2 p0 = Vec2(v_0.position), p1 = Vec2(v_1.position), p2 = Vec2(v_2.position);
+                    const float det = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
+                    const float inv_det = 1.0f / det;
+
+                    /* dl_0/dp = ((p1.y - p2.y), (p2.x - p1.x)) / det, cyclic */
+                    const Vec2 g0(inv_det * (p1.y - p2.y), inv_det * (p2.x - p1.x));
+                    const Vec2 g1(inv_det * (p2.y - p0.y), inv_det * (p0.x - p2.x));
+                    const Vec2 g2(inv_det * (p0.y - p1.y), inv_det * (p1.x - p0.x));
+
+                    const float q0 = v_0.position.w, q1 = v_1.position.w, q2 = v_2.position.w;
+                    const float P = w;
+
+                    /* c_j = p_j / P with p_j = l_j q_j; quotient rule:
+                     *   dc_j/dx = (q_j g_j P - p_j dP/dx) / P^2
+                     *           = (q_j g_j - c_j dP/dx) / P,
+                     * dP/dx = sum_k q_k g_k. */
+                    auto derivative_weights = [&](int axis) -> Vec3
+                    {
+                        const float gx0 = axis == 0 ? g0.x : g0.y;
+                        const float gx1 = axis == 0 ? g1.x : g1.y;
+                        const float gx2 = axis == 0 ? g2.x : g2.y;
+                        const float dP = q0 * gx0 + q1 * gx1 + q2 * gx2;
+                        return Vec3((q0 * gx0 - bc.x * dP) / P,
+                                    (q1 * gx1 - bc.y * dP) / P,
+                                    (q2 * gx2 - bc.z * dP) / P);
+                    };
+
+                    interpolate_weighted(derivative_weights(0), v_0, v_1, v_2, inter_dx);
+                    interpolate_weighted(derivative_weights(1), v_0, v_1, v_2, inter_dy);
+                }
+
                 /* call fragment shader, TODO: unecessary complicated to have two different function definitions? */
                 if constexpr (std::is_same_v<Framebuffer<Targets...>, DefaultFramebuffer>)
                 {
                     Vec4 fragColor(0, 0, 0, 0);
-                    program.m_fragShader(program.m_uniforms, inter, fragColor);
+                    if(program.m_fragShaderDifferential)
+                    {
+                        program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, fragColor);
+                    }
+                    else
+                    {
+                        program.m_fragShader(program.m_uniforms, inter, fragColor);
+                    }
 
                     fb.color()(x, y) = RGBA8( max( min(fragColor, 1.0), 0.0) * 255 );
                 }
                 else
                 {
                     auto targets = fb.targets(x, y);
-                    program.m_fragShader(program.m_uniforms, inter, targets);
+                    if(program.m_fragShaderDifferential)
+                    {
+                        program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, targets);
+                    }
+                    else
+                    {
+                        program.m_fragShader(program.m_uniforms, inter, targets);
+                    }
                 }
             }
         }
@@ -291,18 +348,43 @@ private:
             Varying inter;
             interpolate_frag_data(ic, v_0, v_1, inter);
 
+            /* Line primitives have no screen-space area, so their footprint
+             * differentials are identically zero. */
+            Varying inter_dx, inter_dy;
+            if(program.m_fragShaderDifferential)
+            {
+                inter_dx = Varying();
+                inter_dy = Varying();
+                zero_varyings(inter_dx);
+                zero_varyings(inter_dy);
+            }
+
             /* call fragment shader, TODO: unecessary complicated to have two different function definitions? */
             if constexpr (std::is_same_v<Framebuffer<Targets...>, DefaultFramebuffer>)
             {
                 Vec4 fragColor(0, 0, 0, 0);
-                program.m_fragShader(program.m_uniforms, inter, fragColor);
+                if(program.m_fragShaderDifferential)
+                {
+                    program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, fragColor);
+                }
+                else
+                {
+                    program.m_fragShader(program.m_uniforms, inter, fragColor);
+                }
 
                 fb.color()(pixelCoord.x, pixelCoord.y) = RGBA8( max( min(fragColor, 1.0), 0.0) * 255 );
             }
             else
             {
                 auto targets = fb.targets(pixelCoord.x, pixelCoord.y);
-                program.m_fragShader(program.m_uniforms, inter, targets);
+                if(program.m_fragShaderDifferential)
+                {
+                    program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, targets);
+                }
+                else
+                {
+                    program.m_fragShader(program.m_uniforms, inter, targets);
+                }
             }
         }
     }
@@ -318,6 +400,36 @@ private:
         };
 
         detail::tuple_iter(interpolate, v_0._reflect, v_1._reflect, v_2._reflect, result._reflect);
+    }
+
+    /* weighted sum with the same (possibly non-normalised) weights for every
+     * interpolated member; used to form exact derivative coefficients */
+    template<typename Varying>
+    void interpolate_weighted(const Vec3& weights, const Varying& v_0, const Varying& v_1, const Varying& v_2, Varying& result)
+    {
+        #define VARYING(...) decltype(std::tie( __VA_ARGS__ )) _reflect = std::tie( __VA_ARGS__ );
+
+        auto interpolate = [weights](const auto& x0, const auto& x1, const auto& x2, auto& res)
+        {
+            res = weights.x * x0 + weights.y * x1 + weights.z * x2;
+        };
+
+        detail::tuple_iter(interpolate, v_0._reflect, v_1._reflect, v_2._reflect, result._reflect);
+    }
+
+    /* set every interpolated member to a default (zero) value */
+    template<typename Varying>
+    void zero_varyings(Varying& result)
+    {
+        #define VARYING(...) decltype(std::tie( __VA_ARGS__ )) _reflect = std::tie( __VA_ARGS__ );
+
+        auto zero = [](auto& res)
+        {
+            using Type = std::decay_t<decltype(res)>;
+            res = Type{};
+        };
+
+        detail::tuple_iter(zero, result._reflect);
     }
 
     template<typename Varying>

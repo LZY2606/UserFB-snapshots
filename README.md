@@ -118,6 +118,90 @@ rasterizer.draw(program, buffer);
 rasterizer.framebuffer().color().save("00_triangle.png");
 
 ```
+
+### Finite micro-facet glints
+
+`rasterizer/glint.h` provides a finite mixture of micro-facets that is evaluated
+as a real material instead of a pre-smoothed highlight. Each `glint::Facet`
+carries a UV position, a 2D normal slope `(n_x/n_z, n_y/n_z)` and a positive
+spatial weight.
+
+```cpp
+struct Facet    { std::array<double,2> uv, slope; double weight; };
+struct Result   { double density, error; std::size_t node_visits, facet_tests; };
+
+glint::Distribution distribution(std::vector<glint::Facet>{ /* ... */ });
+
+Result r = distribution.query(uv,            /* 2D surface position            */
+                              {cx, cxy, cy}, /* symmetric footprint covariance */
+                              slope,         /* 2D query slope                 */
+                              roughness,     /* slope bandwidth (positive)     */
+                              tolerance);    /* absolute density error bound   */
+```
+
+`Distribution` copies its input and builds a joint UV/slope hierarchy **once**
+in the constructor. `query` adaptively subdivides that hierarchy with per-node
+upper bounds of the spatial and slope kernels, so the number of facets touched
+(`facet_tests`) scales with the query footprint rather than the asset size.
+`density` is the normalized finite mixture
+
+```
+a_i = weight_i * exp(-0.5 (uv-uv_i)^T cov^-1 (uv-uv_i))
+b_i = exp(-|slope-slope_i|^2 / (2 roughness^2)) / (2 pi roughness^2)
+density = sum(a_i b_i) / sum(a_i)
+```
+
+computed in double with a shared running maximum (no common underflow, no
+normal averaging before the kernel). `error` is a guaranteed absolute bound of
+the returned `density` and is `<= tolerance`; `node_visits` / `facet_tests`
+report the actual work including the bounding tests. An empty asset yields an
+all-zero result. Invalid input (non-finite numbers, non-positive weights /
+roughness / tolerance, non-positive-definite covariance) throws
+`std::invalid_argument`; results outside the `double` range throw
+`std::overflow_error`.
+
+`rasterizer/glint_material.h` puts the distribution to use through the new
+framebuffer derivative entry point:
+
+```cpp
+struct Sample
+{
+    std::array<double,2> uv, duvdx, duvdy;
+    std::array<double,3> view, light;       // orthonormal TBN frame
+    std::array<double,3> f0, radiance;      // f0 in [0,1]; radiance may be HDR
+    double sigma, roughness, tolerance;     // sigma: positive facet width
+};
+
+std::array<double,3> glint::shade(const glint::Distribution&, const glint::Sample&);
+```
+
+`shade` builds `cov = J J^T / 12 + sigma^2 I` from `J = [duvdx, duvdy]` for the
+current fragment, forms the normalized half vector `h` of the view and light in
+the tangent frame, queries the slope `(-h.x/h.z, -h.y/h.z)` and evaluates
+`radiance * F * D / (4 NdotV)` with `D = density / h.z^4`, a Schlick Fresnel and
+unit masking. `h.z <= 0` or a view/light below the geometric normal contributes
+zero; `NdotL` is only used for that hemisphere test. Because the footprint and
+density are recomputed per fragment, a moved camera, a changed texture scale or
+a replaced `Distribution` never reuses stale values.
+
+To receive the screen-space derivatives, register the new callback on the
+program (the plain `onFragment` callback keeps working unchanged):
+
+```cpp
+program.onFragmentDifferential([](const Uniforms& u, const Varying& in,
+                                  const Varying& dx, const Varying& dy, Vec4& out)
+{
+    out = /* use dx/dy as the varying derivatives across one pixel */;
+});
+```
+
+The derivatives are the analytic quotients of the perspective-correct
+interpolation (not differences of neighbouring fragments); line primitives
+report zero `dx`/`dy`. When both callbacks are set, the differential entry
+point is used. `examples/glint.cpp` renders `narrow.ppm` and `wide.ppm` from an
+in-memory mesh into a float HDR target; the ordinary RGBA8 quantisation path is
+untouched.
+
 ## Results
 
 Model Loading and Texture Mapping ("Sad toaster" [Link](https://skfb.ly/on9Dn) by tasha.lime.)
