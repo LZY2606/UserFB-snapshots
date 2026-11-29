@@ -1,0 +1,34 @@
+CASE indexed_units png_metadata checks=12
+CASE indexed_units png_filters checks=4
+CASE indexed_units unit_header_flc checks=8
+CASE indexed_units decoder_bitmap_order checks=13
+CASE indexed_units bad_bitmap_error checks=5
+CASE indexed_units clear_screen_items checks=17
+CASE indexed_units c_round_trip checks=17
+CASE indexed_units c_decode_handoff checks=22
+CASE indexed_units bad_bitmap_keeps_text checks=8
+GROUP indexed_units cases=9 checks=106 COMPLETE
+CASE ordered_pixels text_bitmap_text checks=15
+CASE ordered_pixels drcs_bitmap_text checks=17
+CASE ordered_pixels paint_order_overlap checks=7
+CASE ordered_pixels negative_clip checks=12
+CASE ordered_pixels non_integer_scale checks=21
+CASE ordered_pixels margins_letterbox checks=11
+CASE ordered_pixels negative_margins checks=13
+CASE ordered_pixels translucent_palette checks=8
+CASE ordered_pixels same_color_flash checks=11
+CASE ordered_pixels merge_images_order checks=6
+GROUP ordered_pixels cases=10 checks=121 COMPLETE
+CASE phase_cache phase_boundaries checks=17
+CASE phase_cache same_pts_new_phase checks=9
+CASE phase_cache try_render_reverse checks=12
+CASE phase_cache switch_isolation checks=19
+CASE phase_cache transparent_phase checks=11
+CASE phase_cache bitmap_only checks=8
+CASE phase_cache clamp_caption_end checks=7
+CASE phase_cache clamp_next_caption checks=11
+CASE phase_cache nopts_rejected checks=7
+CASE phase_cache invalid_manual_rejected checks=8
+CASE phase_cache legacy_unchanged checks=11
+GROUP phase_cache cases=11 checks=120 COMPLETE
+TARGET_COMPLETE cases=30

@@ -198,6 +198,10 @@ add_library(aribcaption
         src/decoder/decoder_capi.cpp
         src/decoder/decoder_impl.cpp
         src/decoder/decoder_impl.hpp
+        src/decoder/bitmap_decoder.cpp
+        src/decoder/bitmap_decoder.hpp
+        vendor/lodepng/lodepng.cpp
+        vendor/lodepng/lodepng.h
 )
 
 # Append renderer-related sources if renderer not disabled
@@ -214,6 +218,8 @@ if(NOT ARIBCC_NO_RENDERER)
         src/renderer/alphablend_x86.hpp
         src/renderer/bitmap.cpp
         src/renderer/bitmap.hpp
+        src/renderer/bitmap_renderer.cpp
+        src/renderer/bitmap_renderer.hpp
         src/renderer/canvas.cpp
         src/renderer/canvas.hpp
         src/renderer/drcs_renderer.cpp
@@ -345,6 +351,7 @@ target_include_directories(aribcaption
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/lodepng
         $<$<BOOL:${ARIBCC_USE_FONTCONFIG}>:${Fontconfig_INCLUDE_DIRS}>
         $<$<BOOL:${ARIBCC_USE_FREETYPE}>:${FREETYPE_INCLUDE_DIRS}>
 )

@@ -243,6 +243,47 @@ typedef struct aribcc_caption_region_t {
 ARIBCC_API void aribcc_caption_region_cleanup(aribcc_caption_region_t* region);
 
 /**
+ * Represents an indexed bitmap carried in a 0x35 data unit.
+ *
+ * The bitmap keeps its palette and original index buffer; two indices may map to the
+ * same color while only one of them is subject to flashing.
+ *
+ * If received from aribcc API, indices / palette / flashing_indices are owned by the
+ * caption and released by @aribcc_caption_cleanup().
+ */
+typedef struct aribcc_bitmap_t {
+    int x;
+    int y;
+    int width;
+    int height;
+
+    uint8_t* indices;               ///< row-major palette indices, width * height bytes
+    size_t indices_size;            ///< element count of indices
+
+    aribcc_color_t* palette;        ///< palette entries
+    size_t palette_count;           ///< element count of palette, 1..256
+
+    uint8_t* flashing_indices;      ///< palette indices that flash
+    size_t flashing_count;          ///< element count of flashing_indices
+} aribcc_bitmap_t;
+
+/**
+ * Kind of an item in aribcc_caption_t::paint_order.
+ */
+typedef enum aribcc_paint_kind_t {
+    ARIBCC_PAINT_REGION = 0,    ///< aribcc_caption_region_t, index into aribcc_caption_t::regions
+    ARIBCC_PAINT_BITMAP = 1,    ///< aribcc_bitmap_t, index into aribcc_caption_t::bitmaps
+} aribcc_paint_kind_t;
+
+/**
+ * One item in aribcc_caption_t::paint_order.
+ */
+typedef struct aribcc_paint_item_t {
+    aribcc_paint_kind_t kind;
+    uint32_t index;
+} aribcc_paint_item_t;
+
+/**
  * Constants for flags contained in Caption.
  */
 typedef enum aribcc_captionflags_t {
@@ -293,6 +334,27 @@ typedef struct aribcc_caption_t {
      * instead, call @aribcc_caption_cleanup().
      */
     aribcc_drcsmap_t* drcs_map;
+
+    /**
+     * Indexed bitmaps array. Element count is indicated by bitmap_count.
+     *
+     * Do not manually free this array if the caption is received from the decoder,
+     * instead, call @aribcc_caption_cleanup().
+     */
+    aribcc_bitmap_t* bitmaps;
+    size_t bitmap_count;
+
+    /**
+     * Interleaved paint order of regions and bitmaps. Element count is indicated by paint_count.
+     *
+     * May be NULL for captions constructed before bitmap support; in that case the renderer
+     * paints regions in their natural order.
+     *
+     * Do not manually free this array if the caption is received from the decoder,
+     * instead, call @aribcc_caption_cleanup().
+     */
+    aribcc_paint_item_t* paint_order;
+    size_t paint_count;
 
     /**
      * Caption't presentation timestamp, in milliseconds

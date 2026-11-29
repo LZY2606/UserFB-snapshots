@@ -213,6 +213,58 @@ public:
 };
 
 /**
+ * Structure represents an indexed bitmap carried in a 0x35 data unit.
+ *
+ * The bitmap keeps its palette and the original index buffer rather than converting
+ * everything into RGBA: two indices may map to the same color while only one of them
+ * is subject to flashing.
+ */
+struct CaptionBitmap {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+
+    /**
+     * Row-major palette indices, exactly width * height bytes.
+     */
+    std::vector<uint8_t> indices;
+
+    /**
+     * Palette entries, 1 to 256 items. Indices are guaranteed to be < palette.size().
+     */
+    std::vector<ColorRGBA> palette;
+
+    /**
+     * Palette indices that flash. Every entry is < palette.size(); the set is stored
+     * as transmitted with duplicates removed.
+     */
+    std::vector<uint8_t> flashing_indices;
+public:
+    CaptionBitmap() = default;
+    CaptionBitmap(const CaptionBitmap&) = default;
+    CaptionBitmap(CaptionBitmap&&) noexcept = default;
+    CaptionBitmap& operator=(const CaptionBitmap&) = default;
+    CaptionBitmap& operator=(CaptionBitmap&&) noexcept = default;
+};
+
+/**
+ * Kind of an item in Caption::paint_order.
+ */
+enum class CaptionPaintKind : uint8_t {
+    kRegion = 0,    ///< CaptionRegion, index into Caption::regions
+    kBitmap = 1,    ///< CaptionBitmap, index into Caption::bitmaps
+};
+
+/**
+ * One item in Caption::paint_order.
+ */
+struct CaptionPaintItem {
+    CaptionPaintKind kind = CaptionPaintKind::kRegion;
+    uint32_t index = 0;
+};
+
+/**
  * Constants for flags contained in Caption.
  */
 enum CaptionFlags : uint8_t {
@@ -253,6 +305,19 @@ struct Caption {
      * Use CaptionChar::drcs_code as key for retrieving DRCS.
      */
     std::unordered_map<uint32_t, DRCS> drcs_map;
+
+    /**
+     * Indexed bitmaps transmitted in current caption.
+     */
+    std::vector<CaptionBitmap> bitmaps;
+
+    /**
+     * Interleaved paint order of regions and bitmaps, in the order they were transmitted.
+     *
+     * Empty for captions decoded before bitmap support existed; in that case the renderer
+     * paints Caption::regions in their natural order.
+     */
+    std::vector<CaptionPaintItem> paint_order;
 
     /**
      * Caption't presentation timestamp, in milliseconds

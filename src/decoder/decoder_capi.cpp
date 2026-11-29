@@ -105,6 +105,35 @@ static void ConvertCaptionRegionToCAPI(const CaptionRegion& region, aribcc_capti
     }
 }
 
+static void ConvertCaptionBitmapToCAPI(const CaptionBitmap& bitmap, aribcc_bitmap_t* out_bitmap) {
+    out_bitmap->x = bitmap.x;
+    out_bitmap->y = bitmap.y;
+    out_bitmap->width = bitmap.width;
+    out_bitmap->height = bitmap.height;
+
+    if (!bitmap.indices.empty()) {
+        out_bitmap->indices_size = bitmap.indices.size();
+        out_bitmap->indices = reinterpret_cast<uint8_t*>(malloc(out_bitmap->indices_size));
+        memcpy(out_bitmap->indices, bitmap.indices.data(), out_bitmap->indices_size);
+    }
+
+    if (!bitmap.palette.empty()) {
+        out_bitmap->palette_count = bitmap.palette.size();
+        out_bitmap->palette = reinterpret_cast<aribcc_color_t*>(
+            malloc(out_bitmap->palette_count * sizeof(aribcc_color_t))
+        );
+        for (size_t i = 0; i < out_bitmap->palette_count; i++) {
+            out_bitmap->palette[i] = bitmap.palette[i].u32;
+        }
+    }
+
+    if (!bitmap.flashing_indices.empty()) {
+        out_bitmap->flashing_count = bitmap.flashing_indices.size();
+        out_bitmap->flashing_indices = reinterpret_cast<uint8_t*>(malloc(out_bitmap->flashing_count));
+        memcpy(out_bitmap->flashing_indices, bitmap.flashing_indices.data(), out_bitmap->flashing_count);
+    }
+}
+
 static void ConvertCaptionToCAPI(Caption&& caption, aribcc_caption_t* out_caption) {
     out_caption->type = static_cast<aribcc_captiontype_t>(caption.type);
     out_caption->flags = static_cast<aribcc_captionflags_t>(caption.flags);
@@ -137,6 +166,29 @@ static void ConvertCaptionToCAPI(Caption&& caption, aribcc_caption_t* out_captio
     if (!caption.drcs_map.empty()) {
         auto drcs_map = new(std::nothrow) std::unordered_map<uint32_t, DRCS>(std::move(caption.drcs_map));
         out_caption->drcs_map = reinterpret_cast<aribcc_drcsmap_t*>(drcs_map);
+    }
+
+    if (!caption.bitmaps.empty()) {
+        out_caption->bitmap_count = caption.bitmaps.size();
+        out_caption->bitmaps = reinterpret_cast<aribcc_bitmap_t*>(
+            calloc(out_caption->bitmap_count, sizeof(aribcc_bitmap_t))
+        );
+        for (size_t i = 0; i < out_caption->bitmap_count; i++) {
+            ConvertCaptionBitmapToCAPI(caption.bitmaps[i], &out_caption->bitmaps[i]);
+        }
+    }
+
+    if (!caption.paint_order.empty()) {
+        out_caption->paint_count = caption.paint_order.size();
+        out_caption->paint_order = reinterpret_cast<aribcc_paint_item_t*>(
+            calloc(out_caption->paint_count, sizeof(aribcc_paint_item_t))
+        );
+        for (size_t i = 0; i < out_caption->paint_count; i++) {
+            const CaptionPaintItem& src = caption.paint_order[i];
+            aribcc_paint_item_t* dst = &out_caption->paint_order[i];
+            dst->kind = static_cast<aribcc_paint_kind_t>(src.kind);
+            dst->index = src.index;
+        }
     }
 }
 

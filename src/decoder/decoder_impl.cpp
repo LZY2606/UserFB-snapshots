@@ -30,6 +30,7 @@
 #include "decoder/b24_drcs_conv.hpp"
 #include "decoder/b24_gaiji_table.hpp"
 #include "decoder/b24_macros.hpp"
+#include "decoder/bitmap_decoder.hpp"
 #include "decoder/decoder_impl.hpp"
 
 namespace aribcaption::internal {
@@ -106,6 +107,9 @@ uint32_t DecoderImpl::QueryISO6392LanguageCode(LanguageId language_id) const {
 }
 
 DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t pts, DecodeResult& out_result) {
+    // A bad input must not leave the caller holding a stale caption
+    out_result.caption.reset();
+
     if (pes_data == nullptr) {
         log_->e("DecoderImpl: pes_data is nullptr");
         assert(pes_data != nullptr);
@@ -117,7 +121,6 @@ DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t
         return DecodeStatus::kError;
     }
 
-    out_result.caption.reset();
     pts_ = pts;
     const uint8_t* data = pes_data;
 
@@ -164,6 +167,8 @@ DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t
     bool ret = false;
 
     caption_ = std::make_unique<Caption>();
+    bitmap_interrupted_region_ = false;
+    clear_screen_mark_ = ClearScreenMark{};
 
     if (dgi_id == 0) {
         // Caption management data
@@ -197,7 +202,39 @@ DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t
         return DecodeStatus::kError;
     }
 
-    if (!caption_->regions.empty() || caption_->flags) {
+    if (!caption_->bitmaps.empty() && clear_screen_mark_.armed) {
+        // Bitmap captions must not resurrect painting items transmitted before the last CS
+        const ClearScreenMark& mark = clear_screen_mark_;
+        if (mark.regions < caption_->regions.size()) {
+            caption_->regions.erase(caption_->regions.begin(),
+                                    caption_->regions.begin() + static_cast<ptrdiff_t>(mark.regions));
+        }
+        if (mark.bitmaps < caption_->bitmaps.size()) {
+            caption_->bitmaps.erase(caption_->bitmaps.begin(),
+                                    caption_->bitmaps.begin() + static_cast<ptrdiff_t>(mark.bitmaps));
+        }
+        if (mark.text_length < caption_->text.size()) {
+            caption_->text.erase(0, mark.text_length);
+        }
+
+        std::vector<CaptionPaintItem> kept;
+        kept.reserve(caption_->paint_order.size());
+        for (const CaptionPaintItem& item : caption_->paint_order) {
+            if (item.kind == CaptionPaintKind::kRegion) {
+                if (item.index >= mark.regions) {
+                    kept.push_back({item.kind, item.index - static_cast<uint32_t>(mark.regions)});
+                }
+            } else {
+                if (item.index >= mark.bitmaps) {
+                    kept.push_back({item.kind, item.index - static_cast<uint32_t>(mark.bitmaps)});
+                }
+            }
+        }
+        caption_->paint_order = std::move(kept);
+        clear_screen_mark_ = ClearScreenMark{};
+    }
+
+    if (!caption_->regions.empty() || !caption_->bitmaps.empty() || caption_->flags) {
         caption_->type = static_cast<CaptionType>(type_);
         caption_->iso6392_language_code = current_iso6392_language_code_;
         caption_->plane_width = caption_plane_width_;
@@ -531,6 +568,10 @@ bool DecoderImpl::ParseDataUnit(const uint8_t* data, size_t length) {
             ParseDRCS(data + offset + 5, data_unit_size, 1);
         } else if (data_unit_parameter == 0x31) {
             ParseDRCS(data + offset + 5, data_unit_size, 2);
+        } else if (data_unit_parameter == 0x35) {
+            if (!ParseBitmap(data + offset + 5, data_unit_size)) {
+                return false;
+            }
         }
 
         offset += 5 + data_unit_size;
@@ -580,6 +621,26 @@ bool DecoderImpl::ParseStatementBody(const uint8_t* data, size_t length) {
         offset += bytes_processed;
     }
 
+    return true;
+}
+
+bool DecoderImpl::ParseBitmap(const uint8_t* data, size_t length) {
+    CaptionBitmap bitmap;
+    if (!DecodeBitmapDataUnit(data, length, bitmap)) {
+        log_->e("DecoderImpl: Invalid bitmap data unit");
+        return false;
+    }
+
+    uint32_t bitmap_index = static_cast<uint32_t>(caption_->bitmaps.size());
+    caption_->bitmaps.push_back(std::move(bitmap));
+
+    // A bitmap breaks the current text region: subsequent text opens a new region even
+    // if it continues at the same position
+    if (!caption_->regions.empty() && !caption_->regions.back().chars.empty()) {
+        bitmap_interrupted_region_ = true;
+    }
+
+    caption_->paint_order.push_back({CaptionPaintKind::kBitmap, bitmap_index});
     return true;
 }
 
@@ -788,6 +849,14 @@ bool DecoderImpl::HandleC0(const uint8_t* data, size_t remain_bytes, size_t* byt
             break;
         case C0::CS: { // Clear screen
             ResetInternalState();
+            // Record the mark; the content itself is dropped at finalization only if this
+            // caption turns out to contain a bitmap. Bitmap-free captions keep the legacy
+            // accumulation behavior so their output is unchanged.
+            clear_screen_mark_.armed = true;
+            clear_screen_mark_.regions = caption_->regions.size();
+            clear_screen_mark_.bitmaps = caption_->bitmaps.size();
+            clear_screen_mark_.text_length = caption_->text.size();
+            bitmap_interrupted_region_ = false;
             caption_->flags = static_cast<CaptionFlags>(caption_->flags | CaptionFlags::kCaptionFlagsClearScreen);
             bytes = 1;
             break;
@@ -1466,9 +1535,17 @@ void DecoderImpl::PushCaptionChar(const CaptionChar& caption_char) {
     if (NeedNewCaptionRegion()) {
         MakeNewCaptionRegion();
     }
+    size_t region_index = caption_->regions.size() - 1;
     CaptionRegion& region = caption_->regions.back();
     region.width += caption_char.section_width();
     region.chars.push_back(caption_char);
+
+    if (region.chars.size() == 1) {
+        // A region is listed in paint_order exactly once, when its first char is pushed
+        caption_->paint_order.push_back({CaptionPaintKind::kRegion, static_cast<uint32_t>(region_index)});
+    }
+
+    bitmap_interrupted_region_ = false;
 }
 
 void DecoderImpl::ApplyCaptionCharCommonProperties(CaptionChar& caption_char) {
@@ -1500,6 +1577,11 @@ void DecoderImpl::ApplyCaptionCharCommonProperties(CaptionChar& caption_char) {
 bool DecoderImpl::NeedNewCaptionRegion() {
     if (caption_->regions.empty()) {
         // Need new caption region
+        return true;
+    }
+
+    if (bitmap_interrupted_region_) {
+        // A bitmap was transmitted after the previous region: never extend it
         return true;
     }
 

@@ -59,6 +59,10 @@ void Renderer::SetMergeRegionImages(bool merge) {
     pimpl_->SetMergeRegionImages(merge);
 }
 
+void Renderer::SetBitmapFlashingEnabled(bool enabled) {
+    pimpl_->SetBitmapFlashingEnabled(enabled);
+}
+
 bool Renderer::SetDefaultFontFamily(const std::vector<std::string>& font_family, bool force_default) {
     return pimpl_->SetDefaultFontFamily(font_family, force_default);
 }

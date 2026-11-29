@@ -1,0 +1,9 @@
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/aribcaption.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib/CMakeFiles/install/strip.dir

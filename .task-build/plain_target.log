@@ -1,0 +1,37 @@
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/Z20066/attempts/20261129T161626759217Z/repo/.task-build/lib
+[  3%] Building CXX object CMakeFiles/aribcaption.dir/src/base/aligned_alloc.cpp.o
+[  7%] Building CXX object CMakeFiles/aribcaption.dir/src/base/logger.cpp.o
+[ 10%] Building CXX object CMakeFiles/aribcaption.dir/src/common/caption_capi.cpp.o
+[ 14%] Building C object CMakeFiles/aribcaption.dir/src/base/md5.c.o
+[ 17%] Building CXX object CMakeFiles/aribcaption.dir/src/common/context.cpp.o
+[ 21%] Building CXX object CMakeFiles/aribcaption.dir/src/common/context_capi.cpp.o
+[ 25%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/b24_codesets.cpp.o
+[ 28%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/b24_colors.cpp.o
+[ 32%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/b24_drcs_conv.cpp.o
+[ 35%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/decoder.cpp.o
+[ 39%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/decoder_capi.cpp.o
+[ 42%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/decoder_impl.cpp.o
+[ 46%] Building CXX object CMakeFiles/aribcaption.dir/src/decoder/bitmap_decoder.cpp.o
+[ 50%] Building CXX object CMakeFiles/aribcaption.dir/vendor/lodepng/lodepng.cpp.o
+[ 53%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/bitmap.cpp.o
+[ 57%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/bitmap_renderer.cpp.o
+[ 60%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/canvas.cpp.o
+[ 64%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/drcs_renderer.cpp.o
+[ 67%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/font_provider.cpp.o
+[ 71%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/font_provider_coretext.cpp.o
+[ 75%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/image_capi.cpp.o
+[ 78%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/region_renderer.cpp.o
+[ 82%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/renderer.cpp.o
+[ 85%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/renderer_capi.cpp.o
+[ 89%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/renderer_impl.cpp.o
+[ 92%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/text_renderer.cpp.o
+[ 96%] Building CXX object CMakeFiles/aribcaption.dir/src/renderer/text_renderer_coretext.cpp.o
+[100%] Linking CXX static library libaribcaption.a
+[100%] Built target aribcaption
+BITMAP_CPP_API_OK
+BITMAP_C_API_OK
+BITMAP_PREVIEW_OK .task-build/preview.VIW6Lo/bitmap.pam
+PREVIEW_FRESH_OK
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.uuMgaMoTJt: Operation not permitted

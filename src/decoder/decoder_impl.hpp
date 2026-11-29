@@ -61,6 +61,7 @@ private:
     bool ParseCaptionStatementData(const uint8_t* data, size_t length);
     bool ParseDataUnit(const uint8_t* data, size_t length);
     bool ParseStatementBody(const uint8_t* data, size_t length);
+    bool ParseBitmap(const uint8_t* data, size_t length);
     static std::string GetDRCSDigest(const DRCS& drcs, int variation);
     bool ParseDRCS(const uint8_t* data, size_t length, size_t byte_count);
     bool HandleC0(const uint8_t* data, size_t remain_bytes, size_t* bytes_processed);
@@ -121,6 +122,20 @@ private:
     int prev_dgi_group_ = -1;
 
     std::unique_ptr<Caption> caption_;
+
+    // Set after a bitmap data unit: the following text must start a new region
+    bool bitmap_interrupted_region_ = false;
+
+    // State captured at the most recent CS. If this caption ends up containing any bitmap,
+    // everything transmitted before that CS is discarded at finalization (paint items,
+    // regions, bitmaps and text). Bitmap-free captions keep their legacy accumulation behavior.
+    struct ClearScreenMark {
+        bool armed = false;
+        size_t regions = 0;
+        size_t bitmaps = 0;
+        size_t text_length = 0;
+    };
+    ClearScreenMark clear_screen_mark_;
 
     CodesetEntry* GL_ = nullptr;
     CodesetEntry* GR_ = nullptr;

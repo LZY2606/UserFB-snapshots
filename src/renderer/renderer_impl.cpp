@@ -27,6 +27,46 @@
 
 namespace aribcaption::internal {
 
+namespace {
+
+// Saturating helpers; the PTS sentinel never reaches these (AppendCaption rejects it),
+// but a hostile input could still be close to the int64 limits.
+int64_t SafeAdd(int64_t a, int64_t b) {
+    if (b > 0 && a > INT64_MAX - b) {
+        return INT64_MAX;
+    }
+    if (b < 0 && a < INT64_MIN - b) {
+        return INT64_MIN;
+    }
+    return a + b;
+}
+
+int64_t SafeSub(int64_t a, int64_t b) {
+    if (b > 0 && a < INT64_MIN + b) {
+        return INT64_MIN;
+    }
+    if (b < 0 && a > INT64_MAX + b) {
+        return INT64_MAX;
+    }
+    return a - b;
+}
+
+int64_t SafeMul(int64_t a, int64_t b) {
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    if (a > 0) {
+        if (b > 0 && a > INT64_MAX / b) return INT64_MAX;
+        if (b < 0 && b < INT64_MIN / a) return INT64_MIN;
+    } else {
+        if (b > 0 && a < INT64_MIN / b) return INT64_MIN;
+        if (b < 0 && a < INT64_MAX / b) return INT64_MAX;
+    }
+    return a * b;
+}
+
+}  // namespace
+
 RendererImpl::RendererImpl(Context& context)
     : context_(context), log_(GetContextLogger(context)), region_renderer_(context) {}
 
@@ -108,6 +148,13 @@ void RendererImpl::SetMergeRegionImages(bool merge) {
     bool prev = merge_region_images_;
     merge_region_images_ = merge;
     if (prev != merge) {
+        InvalidatePrevRenderedImages();
+    }
+}
+
+void RendererImpl::SetBitmapFlashingEnabled(bool enabled) {
+    if (bitmap_flashing_enabled_ != enabled) {
+        bitmap_flashing_enabled_ = enabled;
         InvalidatePrevRenderedImages();
     }
 }
@@ -205,7 +252,13 @@ bool RendererImpl::AppendCaption(const Caption& caption) {
         return false;
     }
 
+    if (!ValidateCaptionPaint(caption)) {
+        return false;
+    }
+
     int64_t pts = caption.pts;
+
+    bool cached_caption_affected = false;
 
     if (captions_.empty()) {
         captions_.emplace(pts, caption);
@@ -219,12 +272,21 @@ bool RendererImpl::AppendCaption(const Caption& caption) {
         if (prev->first < pts && prev->second.wait_duration == DURATION_INDEFINITE) {
             Caption& prev_caption = prev->second;
             prev_caption.wait_duration = pts - prev_caption.pts;
+            if (prev->first == prev_rendered_caption_pts_) {
+                cached_caption_affected = true;
+            }
         }
 
         captions_.insert_or_assign(std::next(prev), pts, caption);
     }
 
-    if (pts <= prev_rendered_caption_pts_) {
+    // A later caption bounds the cached caption's duration / flashing phase interval
+    if (has_prev_rendered_caption_ && (prev_rendered_has_flash_ || pts > prev_rendered_caption_pts_) &&
+            pts > prev_rendered_caption_pts_) {
+        cached_caption_affected = true;
+    }
+
+    if (cached_caption_affected || pts <= prev_rendered_caption_pts_) {
         InvalidatePrevRenderedImages();
     }
 
@@ -240,7 +302,13 @@ bool RendererImpl::AppendCaption(Caption&& caption) {
         return false;
     }
 
+    if (!ValidateCaptionPaint(caption)) {
+        return false;
+    }
+
     int64_t pts = caption.pts;
+
+    bool cached_caption_affected = false;
 
     if (captions_.empty()) {
         captions_.emplace(pts, std::move(caption));
@@ -254,17 +322,115 @@ bool RendererImpl::AppendCaption(Caption&& caption) {
         if (prev->first < pts && prev->second.wait_duration == DURATION_INDEFINITE) {
             Caption& prev_caption = prev->second;
             prev_caption.wait_duration = pts - prev_caption.pts;
+            if (prev->first == prev_rendered_caption_pts_) {
+                cached_caption_affected = true;
+            }
         }
 
         captions_.insert_or_assign(std::next(prev), pts, std::move(caption));
     }
 
-    if (pts <= prev_rendered_caption_pts_) {
+    if (has_prev_rendered_caption_ && prev_rendered_has_flash_ && pts > prev_rendered_caption_pts_) {
+        cached_caption_affected = true;
+    }
+
+    if (cached_caption_affected || pts <= prev_rendered_caption_pts_) {
         InvalidatePrevRenderedImages();
     }
 
     CleanupCaptionsIfNecessary();
     return true;
+}
+
+bool RendererImpl::ValidateCaptionPaint(const Caption& caption) {
+    if (caption.paint_order.empty()) {
+        // Legacy captions paint regions in natural order; bitmaps are only valid with a paint order
+        return caption.bitmaps.empty();
+    }
+
+    size_t non_empty_regions = 0;
+    for (const CaptionRegion& region : caption.regions) {
+        if (!region.chars.empty()) {
+            non_empty_regions++;
+        }
+    }
+
+    std::vector<bool> region_seen(caption.regions.size(), false);
+    std::vector<bool> bitmap_seen(caption.bitmaps.size(), false);
+
+    for (const CaptionPaintItem& item : caption.paint_order) {
+        if (item.kind == CaptionPaintKind::kRegion) {
+            if (item.index >= caption.regions.size()) {
+                return false;
+            }
+            if (caption.regions[item.index].chars.empty()) {
+                // Only non-empty regions may be listed
+                return false;
+            }
+            if (region_seen[item.index]) {
+                return false;
+            }
+            region_seen[item.index] = true;
+        } else if (item.kind == CaptionPaintKind::kBitmap) {
+            if (item.index >= caption.bitmaps.size()) {
+                return false;
+            }
+            if (bitmap_seen[item.index]) {
+                return false;
+            }
+            bitmap_seen[item.index] = true;
+        } else {
+            return false;
+        }
+    }
+
+    for (bool seen : region_seen) {
+        (void)seen;
+    }
+
+    // Every non-empty region and every bitmap must be listed exactly once
+    for (size_t i = 0; i < caption.regions.size(); i++) {
+        if (!caption.regions[i].chars.empty() && !region_seen[i]) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < caption.bitmaps.size(); i++) {
+        if (!bitmap_seen[i]) {
+            return false;
+        }
+    }
+
+    // Bitmap metadata must be self-consistent and safe to read
+    for (const CaptionBitmap& bitmap : caption.bitmaps) {
+        if (bitmap.width <= 0 || bitmap.height <= 0) {
+            return false;
+        }
+        if (bitmap.width > 4096 || bitmap.height > 4096) {
+            return false;
+        }
+        size_t pixel_count = static_cast<size_t>(bitmap.width) * static_cast<size_t>(bitmap.height);
+        if (pixel_count > 1048576) {
+            return false;
+        }
+        if (bitmap.indices.size() != pixel_count) {
+            return false;
+        }
+        if (bitmap.palette.empty() || bitmap.palette.size() > 256) {
+            return false;
+        }
+        for (uint8_t index : bitmap.indices) {
+            if (index >= bitmap.palette.size()) {
+                return false;
+            }
+        }
+        for (uint8_t index : bitmap.flashing_indices) {
+            if (index >= bitmap.palette.size()) {
+                return false;
+            }
+        }
+    }
+
+    return non_empty_regions <= caption.paint_order.size();
 }
 
 void RendererImpl::CleanupCaptionsIfNecessary() {
@@ -299,13 +465,9 @@ void RendererImpl::CleanupCaptionsIfNecessary() {
     }
 }
 
-RenderStatus RendererImpl::TryRender(int64_t pts) {
-    if (!frame_size_inited_ || !margins_inited_) {
-        return RenderStatus::kError;
-    }
-
+Caption* RendererImpl::QueryCaptionAt(int64_t pts) {
     if (captions_.empty()) {
-        return RenderStatus::kNoImage;
+        return nullptr;
     }
 
     auto iter = captions_.lower_bound(pts);
@@ -314,18 +476,101 @@ RenderStatus RendererImpl::TryRender(int64_t pts) {
     }
 
     Caption& caption = iter->second;
-    if (pts < caption.pts || (caption.wait_duration != DURATION_INDEFINITE && pts >= caption.pts + caption.wait_duration)) {
-        // Timeout
-        return RenderStatus::kNoImage;
+    if (pts < caption.pts) {
+        return nullptr;
     }
-    if (caption.regions.empty()) {
+    if (caption.wait_duration != DURATION_INDEFINITE &&
+            SafeSub(pts, caption.pts) >= caption.wait_duration) {
+        // Timeout, no arithmetic on the PTS sentinel
+        return nullptr;
+    }
+    return &caption;
+}
+
+bool RendererImpl::HasFlashingBitmaps(const Caption& caption) const {
+    if (!bitmap_flashing_enabled_) {
+        return false;
+    }
+    for (const CaptionBitmap& bitmap : caption.bitmaps) {
+        if (!bitmap.flashing_indices.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+auto RendererImpl::ComputePhaseInterval(const Caption& caption, int64_t query_pts) -> PhaseInterval {
+    PhaseInterval interval;
+    int64_t elapsed = SafeSub(query_pts, caption.pts);
+    interval.phase = elapsed / 500;
+    if (elapsed < 0 && elapsed % 500 != 0) {
+        interval.phase -= 1;
+    }
+    interval.start = SafeAdd(caption.pts, SafeMul(interval.phase, 500));
+    interval.end = SafeAdd(caption.pts, SafeMul(SafeAdd(interval.phase, 1), 500));
+    return interval;
+}
+
+int64_t RendererImpl::QueryNextCaptionPts(std::map<int64_t, Caption>::iterator iter) {
+    auto next = std::next(iter);
+    if (next == captions_.end()) {
+        return DURATION_INDEFINITE;
+    }
+    return next->first;
+}
+
+RenderStatus RendererImpl::TryRender(int64_t pts) {
+    if (!frame_size_inited_ || !margins_inited_) {
+        return RenderStatus::kError;
+    }
+
+    Caption* caption = QueryCaptionAt(pts);
+    if (!caption) {
         return RenderStatus::kNoImage;
     }
 
-    if (has_prev_rendered_caption_ && prev_rendered_caption_pts_ == caption.pts) {
+    bool has_bitmaps = !caption->bitmaps.empty();
+    if (caption->regions.empty() && !has_bitmaps) {
+        return RenderStatus::kNoImage;
+    }
+
+    bool has_flashing = HasFlashingBitmaps(*caption);
+    int64_t phase = 0;
+    if (has_flashing) {
+        phase = ComputePhaseInterval(*caption, pts).phase;
+    }
+
+    size_t signature = ComputeContentSignature(*caption);
+
+    if (has_prev_rendered_caption_ && prev_rendered_signature_ == signature &&
+            prev_rendered_has_flash_ == has_flashing && prev_rendered_phase_ == phase) {
         if (!prev_rendered_images_.empty()) {
             return RenderStatus::kGotImageUnchanged;
         } else {
+            return RenderStatus::kNoImage;
+        }
+    }
+
+    if (!has_flashing && !has_bitmaps) {
+        // Legacy caption without any bitmap: keep rendering unconditionally,
+        // exactly like before bitmap support existed
+        return RenderStatus::kGotImage;
+    }
+
+    // Bitmap-only captions may be entirely transparent at this phase. Use exactly the same
+    // phase decision as Render() so that both report kNoImage for that interval.
+    if (caption->regions.empty()) {
+        AdjustCaptionArea(caption->plane_width, caption->plane_height);
+        bool hide_flashing = has_flashing && (phase % 2 != 0);
+        bool any_visible = false;
+        for (const CaptionBitmap& bitmap : caption->bitmaps) {
+            bool has_visible = false;
+            if (!bitmap_renderer_.HasVisiblePixels(bitmap, hide_flashing, has_visible)) {
+                return RenderStatus::kError;
+            }
+            any_visible = any_visible || has_visible;
+        }
+        if (!any_visible) {
             return RenderStatus::kNoImage;
         }
     }
@@ -354,27 +599,67 @@ RenderStatus RendererImpl::Render(int64_t pts, RenderResult& out_result) {
     }
 
     Caption& caption = iter->second;
-    if (pts < caption.pts || (caption.wait_duration != DURATION_INDEFINITE && pts >= caption.pts + caption.wait_duration)) {
+    if (pts < caption.pts ||
+            (caption.wait_duration != DURATION_INDEFINITE &&
+             SafeSub(pts, caption.pts) >= caption.wait_duration)) {
         // Timeout
         InvalidatePrevRenderedImages();
         return RenderStatus::kNoImage;
     }
-    if (caption.regions.empty()) {
+    if (caption.regions.empty() && caption.bitmaps.empty()) {
         InvalidatePrevRenderedImages();
         return RenderStatus::kNoImage;
     }
 
-    if (has_prev_rendered_caption_ && prev_rendered_caption_pts_ == caption.pts) {
-        // Reuse previous rendered caption
+    return RenderCaption(caption, pts, out_result);
+}
+
+RenderStatus RendererImpl::RenderCaption(Caption& caption, int64_t query_pts, RenderResult& out_result) {
+    bool has_flashing = HasFlashingBitmaps(caption);
+    int64_t phase = 0;
+    if (has_flashing) {
+        phase = ComputePhaseInterval(caption, query_pts).phase;
+    }
+
+    size_t signature = ComputeContentSignature(caption);
+
+    // Captions without any bitmap keep the pre-bitmap cache identity: same PTS means unchanged,
+    // regardless of any later captions that bounded their duration.
+    if (!has_flashing && caption.bitmaps.empty() && has_prev_rendered_caption_ &&
+            prev_rendered_caption_pts_ == caption.pts) {
         if (!prev_rendered_images_.empty()) {
             out_result.pts = prev_rendered_caption_pts_;
             out_result.duration = prev_rendered_caption_duration_;
             out_result.images = prev_rendered_images_;
             return RenderStatus::kGotImageUnchanged;
-        } else {
-            InvalidatePrevRenderedImages();
-            return RenderStatus::kNoImage;
         }
+        // Legacy result with no images is still reported as unchanged
+        out_result.pts = prev_rendered_caption_pts_;
+        out_result.duration = prev_rendered_caption_duration_;
+        out_result.images.clear();
+        return RenderStatus::kGotImageUnchanged;
+    }
+
+    if (has_prev_rendered_caption_ && prev_rendered_signature_ == signature &&
+            prev_rendered_has_flash_ == has_flashing && prev_rendered_phase_ == phase) {
+        // Reuse previous rendered caption
+        if (!prev_rendered_images_.empty()) {
+            out_result.pts = has_flashing ? prev_rendered_result_pts_ : prev_rendered_caption_pts_;
+            out_result.duration = has_flashing ? prev_rendered_result_duration_ : prev_rendered_caption_duration_;
+            out_result.images = prev_rendered_images_;
+            return RenderStatus::kGotImageUnchanged;
+        }
+        if (prev_rendered_legacy_empty_) {
+            // Pre-bitmap behavior: a caption whose regions rendered to no images still
+            // reports kGotImage with an empty image list
+            out_result.pts = prev_rendered_caption_pts_;
+            out_result.duration = prev_rendered_caption_duration_;
+            out_result.images.clear();
+            return RenderStatus::kGotImageUnchanged;
+        }
+        // No visible pixels for this phase: report NoImage consistently with the cache
+        out_result.images.clear();
+        return RenderStatus::kNoImage;
     }
 
     // Prepare for rendering
@@ -393,26 +678,104 @@ RenderStatus RendererImpl::Render(int64_t pts, RenderResult& out_result) {
     AdjustCaptionArea(caption.plane_width, caption.plane_height);
 
     std::vector<Image> images;
-    for (CaptionRegion& region : caption.regions) {
-        if (region.is_ruby && force_no_ruby_) {
-            continue;
-        }
 
-        Result<Image, RegionRenderError> result = region_renderer_.RenderCaptionRegion(region, caption.drcs_map);
-        if (result.is_ok()) {
-            images.push_back(std::move(result.value()));
-        } else if (result.error() == RegionRenderError::kImageTooSmall) {
-            // Skip image which is too small
-            continue;
-        } else if (result.error() == RegionRenderError::kCodePointNotFound) {
-            // None of the region's characters exist in the fonts, skip this region rather than the whole caption
-            log_->w("RendererImpl: Skip region since none of its characters can be found in fonts");
-            continue;
-        } else {
-            log_->e("RendererImpl: RenderCaptionRegion() failed with error: %d", static_cast<int>(result.error()));
-            InvalidatePrevRenderedImages();
-            return RenderStatus::kError;
+    if (caption.paint_order.empty()) {
+        // Legacy caption: regions only, natural order (bitmaps validated as empty on AppendCaption)
+        for (CaptionRegion& region : caption.regions) {
+            if (region.is_ruby && force_no_ruby_) {
+                continue;
+            }
+            Result<Image, RegionRenderError> result = region_renderer_.RenderCaptionRegion(region, caption.drcs_map);
+            if (result.is_ok()) {
+                images.push_back(std::move(result.value()));
+            } else if (result.error() == RegionRenderError::kImageTooSmall) {
+                continue;
+            } else if (result.error() == RegionRenderError::kCodePointNotFound) {
+                log_->w("RendererImpl: Skip region since none of its characters can be found in fonts");
+                continue;
+            } else {
+                log_->e("RendererImpl: RenderCaptionRegion() failed with error: %d", static_cast<int>(result.error()));
+                InvalidatePrevRenderedImages();
+                return RenderStatus::kError;
+            }
         }
+    } else {
+        bool hide_flashing = has_flashing && (phase % 2 != 0);
+        for (const CaptionPaintItem& item : caption.paint_order) {
+            if (item.kind == CaptionPaintKind::kRegion) {
+                if (item.index >= caption.regions.size()) {
+                    InvalidatePrevRenderedImages();
+                    return RenderStatus::kError;
+                }
+                CaptionRegion& region = caption.regions[item.index];
+                if (region.is_ruby && force_no_ruby_) {
+                    continue;
+                }
+                Result<Image, RegionRenderError> result =
+                    region_renderer_.RenderCaptionRegion(region, caption.drcs_map);
+                if (result.is_ok()) {
+                    images.push_back(std::move(result.value()));
+                } else if (result.error() == RegionRenderError::kImageTooSmall) {
+                    continue;
+                } else if (result.error() == RegionRenderError::kCodePointNotFound) {
+                    log_->w("RendererImpl: Skip region since none of its characters can be found in fonts");
+                    continue;
+                } else {
+                    log_->e("RendererImpl: RenderCaptionRegion() failed with error: %d",
+                            static_cast<int>(result.error()));
+                    InvalidatePrevRenderedImages();
+                    return RenderStatus::kError;
+                }
+            } else {
+                if (item.index >= caption.bitmaps.size()) {
+                    InvalidatePrevRenderedImages();
+                    return RenderStatus::kError;
+                }
+                const CaptionBitmap& bitmap = caption.bitmaps[item.index];
+                Image image;
+                bool has_visible = false;
+                if (!bitmap_renderer_.RenderCaptionBitmap(bitmap, hide_flashing, image, has_visible)) {
+                    InvalidatePrevRenderedImages();
+                    return RenderStatus::kError;
+                }
+                if (has_visible) {
+                    images.push_back(std::move(image));
+                }
+            }
+        }
+    }
+
+    if (images.empty()) {
+        if (has_flashing) {
+            // All content is fully transparent at this phase
+            InvalidatePrevRenderedImages();
+            out_result.images.clear();
+            out_result.pts = 0;
+            out_result.duration = 0;
+            return RenderStatus::kNoImage;
+        }
+        // Legacy behavior: no bitmap involved, keep the old "rendered but empty" result
+        if (caption.bitmaps.empty()) {
+            has_prev_rendered_caption_ = true;
+            prev_rendered_signature_ = signature;
+            prev_rendered_has_flash_ = false;
+            prev_rendered_phase_ = 0;
+            prev_rendered_caption_pts_ = caption.pts;
+            prev_rendered_caption_duration_ = caption.wait_duration;
+            prev_rendered_result_pts_ = caption.pts;
+            prev_rendered_result_duration_ = caption.wait_duration;
+            prev_rendered_images_.clear();
+            prev_rendered_legacy_empty_ = true;
+            out_result.pts = caption.pts;
+            out_result.duration = caption.wait_duration;
+            out_result.images.clear();
+            return RenderStatus::kGotImage;
+        }
+        InvalidatePrevRenderedImages();
+        out_result.images.clear();
+        out_result.pts = 0;
+        out_result.duration = 0;
+        return RenderStatus::kNoImage;
     }
 
     if (merge_region_images_ && images.size() > 1) {
@@ -426,13 +789,40 @@ RenderStatus RendererImpl::Render(int64_t pts, RenderResult& out_result) {
         UnpremultiplyImage(image);
     }
 
+    // Determine the result PTS / duration reported for this phase
+    int64_t result_pts = caption.pts;
+    int64_t result_duration = caption.wait_duration;
+
+    if (has_flashing) {
+        PhaseInterval interval = ComputePhaseInterval(caption, query_pts);
+        int64_t start = std::max(interval.start, caption.pts);
+        int64_t end = interval.end;
+
+        if (caption.wait_duration != DURATION_INDEFINITE) {
+            end = std::min(end, SafeAdd(caption.pts, caption.wait_duration));
+        }
+        int64_t next_pts = QueryNextCaptionPts(captions_.find(caption.pts));
+        if (next_pts != DURATION_INDEFINITE) {
+            end = std::min(end, next_pts);
+        }
+
+        result_pts = start;
+        result_duration = end > start ? end - start : 0;
+    }
+
     has_prev_rendered_caption_ = true;
+    prev_rendered_signature_ = signature;
+    prev_rendered_has_flash_ = has_flashing;
+    prev_rendered_phase_ = phase;
     prev_rendered_caption_pts_ = caption.pts;
     prev_rendered_caption_duration_ = caption.wait_duration;
+    prev_rendered_result_pts_ = result_pts;
+    prev_rendered_result_duration_ = result_duration;
+    prev_rendered_legacy_empty_ = false;
     prev_rendered_images_ = std::move(images);
 
-    out_result.pts = caption.pts;
-    out_result.duration = caption.wait_duration;
+    out_result.pts = result_pts;
+    out_result.duration = result_duration;
     out_result.images = prev_rendered_images_;
     return RenderStatus::kGotImage;
 }
@@ -487,6 +877,13 @@ void RendererImpl::AdjustCaptionArea(int origin_plane_width, int origin_plane_he
 
     region_renderer_.SetOriginalPlaneSize(origin_plane_width, origin_plane_height);
     region_renderer_.SetTargetCaptionAreaRect(caption_area);
+
+    bitmap_renderer_.SetOriginalPlaneSize(origin_plane_width, origin_plane_height);
+    bitmap_renderer_.SetTargetCaptionAreaRect(caption_area);
+    bitmap_renderer_.SetVideoAreaRect(Rect(video_area_start_x_,
+                                           video_area_start_y_,
+                                           video_area_start_x_ + video_area_width_,
+                                           video_area_start_y_ + video_area_height_));
 }
 
 void RendererImpl::Flush() {
@@ -496,9 +893,71 @@ void RendererImpl::Flush() {
 
 void RendererImpl::InvalidatePrevRenderedImages() {
     has_prev_rendered_caption_ = false;
+    prev_rendered_signature_ = 0;
+    prev_rendered_has_flash_ = false;
+    prev_rendered_phase_ = 0;
     prev_rendered_caption_pts_ = PTS_NOPTS;
     prev_rendered_caption_duration_ = 0;
+    prev_rendered_result_pts_ = PTS_NOPTS;
+    prev_rendered_result_duration_ = 0;
+    prev_rendered_legacy_empty_ = false;
     prev_rendered_images_.clear();
+}
+
+size_t RendererImpl::ComputeContentSignature(const Caption& caption) {
+    // FNV-1a over the content that affects painting: regions, bitmaps and paint order.
+    // Captions in the map are never mutated behind our back, so hashing them is cheap and stable.
+    size_t hash = static_cast<size_t>(1469598103934665603ULL);
+    auto mix = [&hash](const void* data, size_t size) {
+        const uint8_t* bytes = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < size; i++) {
+            hash ^= bytes[i];
+            hash *= static_cast<size_t>(1099511628211ULL);
+        }
+    };
+    auto mix_value = [&mix](const auto& value) { mix(&value, sizeof(value)); };
+
+    mix_value(caption.pts);
+    mix_value(caption.wait_duration);
+
+    for (const CaptionRegion& region : caption.regions) {
+        mix_value(region.x);
+        mix_value(region.y);
+        mix_value(region.width);
+        mix_value(region.height);
+        mix_value(region.is_ruby);
+        for (const CaptionChar& ch : region.chars) {
+            mix_value(ch.type);
+            mix_value(ch.codepoint);
+            mix_value(ch.x);
+            mix_value(ch.y);
+            mix_value(ch.char_width);
+            mix_value(ch.char_height);
+            mix_value(ch.text_color.u32);
+            mix_value(ch.back_color.u32);
+            mix_value(ch.style);
+            mix_value(ch.enclosure_style);
+        }
+    }
+
+    for (const CaptionBitmap& bitmap : caption.bitmaps) {
+        mix_value(bitmap.x);
+        mix_value(bitmap.y);
+        mix_value(bitmap.width);
+        mix_value(bitmap.height);
+        mix(bitmap.indices.data(), bitmap.indices.size());
+        for (const ColorRGBA& color : bitmap.palette) {
+            mix_value(color.u32);
+        }
+        mix(bitmap.flashing_indices.data(), bitmap.flashing_indices.size());
+    }
+
+    for (const CaptionPaintItem& item : caption.paint_order) {
+        mix_value(item.kind);
+        mix_value(item.index);
+    }
+
+    return hash;
 }
 
 }  // namespace aribcaption::internal

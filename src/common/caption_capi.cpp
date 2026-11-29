@@ -169,8 +169,31 @@ void aribcc_caption_region_cleanup(aribcc_caption_region_t* region) {
 }
 
 
+// aribcc_bitmap_t related function implementations
+static void aribcc_caption_bitmap_cleanup(aribcc_bitmap_t* bitmap) {
+    if (bitmap->indices) {
+        free(bitmap->indices);
+        bitmap->indices = nullptr;
+        bitmap->indices_size = 0;
+    }
+    if (bitmap->palette) {
+        free(bitmap->palette);
+        bitmap->palette = nullptr;
+        bitmap->palette_count = 0;
+    }
+    if (bitmap->flashing_indices) {
+        free(bitmap->flashing_indices);
+        bitmap->flashing_indices = nullptr;
+        bitmap->flashing_count = 0;
+    }
+}
+
 // aribcc_caption_t related function implementations
 void aribcc_caption_cleanup(aribcc_caption_t* caption) {
+    if (caption == nullptr) {
+        return;
+    }
+
     if (caption->text) {
         free(caption->text);
         caption->text = nullptr;
@@ -188,6 +211,21 @@ void aribcc_caption_cleanup(aribcc_caption_t* caption) {
     if (caption->drcs_map) {
         aribcc_drcsmap_free(caption->drcs_map);
         caption->drcs_map = nullptr;
+    }
+
+    if (caption->bitmaps) {
+        for (size_t i = 0; i < caption->bitmap_count; i++) {
+            aribcc_caption_bitmap_cleanup(&caption->bitmaps[i]);
+        }
+        free(caption->bitmaps);
+        caption->bitmaps = nullptr;
+        caption->bitmap_count = 0;
+    }
+
+    if (caption->paint_order) {
+        free(caption->paint_order);
+        caption->paint_order = nullptr;
+        caption->paint_count = 0;
     }
 }
 

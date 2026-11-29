@@ -26,6 +26,7 @@
 #include "aribcaption/caption.hpp"
 #include "aribcaption/renderer.hpp"
 #include "base/logger.hpp"
+#include "renderer/bitmap_renderer.hpp"
 #include "renderer/region_renderer.hpp"
 
 namespace aribcaption::internal {
@@ -45,6 +46,7 @@ public:
     void SetForceNoRuby(bool force_no_ruby);
     void SetForceNoBackground(bool force_no_background);
     void SetMergeRegionImages(bool merge);
+    void SetBitmapFlashingEnabled(bool enabled);
 
     bool SetDefaultFontFamily(const std::vector<std::string>& font_family, bool force_default);
     bool SetLanguageSpecificFontFamily(uint32_t language_code, const std::vector<std::string>& font_family);
@@ -68,6 +70,23 @@ private:
 private:
     static Image MergeImages(std::vector<Image>& images);
     static void UnpremultiplyImage(Image& image);
+
+    // Returns the caption active at @p pts, or nullptr. Does not modify state.
+    Caption* QueryCaptionAt(int64_t pts);
+    // Stable identity of the content of @p caption (regions, bitmaps and paint order).
+    static size_t ComputeContentSignature(const Caption& caption);
+    // Validate paint order / bitmap metadata of an appended caption.
+    static bool ValidateCaptionPaint(const Caption& caption);
+    // Number of captions that follow the caption at @p iter (their PTS bound its phase).
+    int64_t QueryNextCaptionPts(std::map<int64_t, Caption>::iterator iter);
+    struct PhaseInterval {
+        int64_t phase = 0;
+        int64_t start = 0;
+        int64_t end = 0;
+    };
+    PhaseInterval ComputePhaseInterval(const Caption& caption, int64_t query_pts);
+    bool HasFlashingBitmaps(const Caption& caption) const;
+    RenderStatus RenderCaption(Caption& caption, int64_t query_pts, RenderResult& out_result);
 public:
     RendererImpl(const RendererImpl&) = delete;
     RendererImpl& operator=(const RendererImpl&) = delete;
@@ -105,16 +124,27 @@ private:
     size_t upper_limit_duration_ = 0;
 
     bool merge_region_images_ = false;
+    bool bitmap_flashing_enabled_ = true;
 
     // PTS => Caption
     // Sorted by PTS incrementally
     std::map<int64_t, Caption> captions_;
 
     RegionRenderer region_renderer_;
+    BitmapRenderer bitmap_renderer_;
 
     bool has_prev_rendered_caption_ = false;
+    // Content signature of the caption whose images are cached
+    size_t prev_rendered_signature_ = 0;
+    bool prev_rendered_has_flash_ = false;
+    int64_t prev_rendered_phase_ = 0;
     int64_t prev_rendered_caption_pts_ = PTS_NOPTS;
     int64_t prev_rendered_caption_duration_ = 0;
+    // PTS / duration actually reported for the cached image (phase interval for flashing captions)
+    int64_t prev_rendered_result_pts_ = PTS_NOPTS;
+    int64_t prev_rendered_result_duration_ = 0;
+    // Cached caption rendered to zero images (pre-bitmap behavior, reports kGotImageUnchanged)
+    bool prev_rendered_legacy_empty_ = false;
     std::vector<Image> prev_rendered_images_;
 };
 

@@ -41,6 +41,28 @@ static CaptionRegion ConstructCaptionRegionFromCAPI(const aribcc_caption_region_
     return region;
 }
 
+static CaptionBitmap ConstructCaptionBitmapFromCAPI(const aribcc_bitmap_t* src) {
+    CaptionBitmap bitmap;
+    bitmap.x = src->x;
+    bitmap.y = src->y;
+    bitmap.width = src->width;
+    bitmap.height = src->height;
+
+    if (src->indices && src->indices_size) {
+        bitmap.indices.assign(src->indices, src->indices + src->indices_size);
+    }
+    if (src->palette && src->palette_count) {
+        bitmap.palette.resize(src->palette_count);
+        for (size_t i = 0; i < src->palette_count; i++) {
+            bitmap.palette[i] = ColorRGBA(src->palette[i]);
+        }
+    }
+    if (src->flashing_indices && src->flashing_count) {
+        bitmap.flashing_indices.assign(src->flashing_indices, src->flashing_indices + src->flashing_count);
+    }
+    return bitmap;
+}
+
 static Caption ConstructCaptionFromCAPI(const aribcc_caption_t* src) {
     Caption caption;
     caption.type = static_cast<CaptionType>(src->type);
@@ -66,6 +88,21 @@ static Caption ConstructCaptionFromCAPI(const aribcc_caption_t* src) {
     if (src->drcs_map) {
         auto drcs_map = reinterpret_cast<std::unordered_map<uint32_t, DRCS>*>(src->drcs_map);
         caption.drcs_map = *drcs_map;
+    }
+
+    if (src->bitmaps) {
+        caption.bitmaps.reserve(src->bitmap_count);
+        for (size_t i = 0; i < src->bitmap_count; i++) {
+            caption.bitmaps.emplace_back(ConstructCaptionBitmapFromCAPI(&src->bitmaps[i]));
+        }
+    }
+
+    if (src->paint_order) {
+        caption.paint_order.reserve(src->paint_count);
+        for (size_t i = 0; i < src->paint_count; i++) {
+            const aribcc_paint_item_t& item = src->paint_order[i];
+            caption.paint_order.push_back({static_cast<CaptionPaintKind>(item.kind), item.index});
+        }
     }
 
     return caption;
@@ -134,6 +171,11 @@ void aribcc_renderer_set_force_no_background(aribcc_renderer_t* renderer, bool f
 void aribcc_renderer_set_merge_region_images(aribcc_renderer_t* renderer, bool merge) {
     auto impl = reinterpret_cast<RendererImpl*>(renderer);
     impl->SetMergeRegionImages(merge);
+}
+
+void aribcc_renderer_set_bitmap_flashing_enabled(aribcc_renderer_t* renderer, bool enabled) {
+    auto impl = reinterpret_cast<RendererImpl*>(renderer);
+    impl->SetBitmapFlashingEnabled(enabled);
 }
 
 bool aribcc_renderer_set_default_font_family(aribcc_renderer_t* renderer,

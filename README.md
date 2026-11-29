@@ -45,6 +45,65 @@ libaribcaption is a cross-platform library that works on various platforms, incl
 - Zero third-party dependencies on Windows (using DirectWrite) and macOS / iOS (using CoreText)
 - Built-in font fallback mechanism
 - Built-in DRCS converting table for replacing / rendering known DRCS characters into / by alternative Unicode
+- Indexed bitmap (PNG) support for 0x35 data units, composited in transmission order with text and DRCS
+
+## Bitmap (0x35 data unit) support
+
+Some ARIB captions carry indexed PNG tiles in `0x35` data units. libaribcaption decodes them into
+`CaptionBitmap` (`aribcc_bitmap_t` in C), keeping the palette and the original index buffer instead of
+flattening them into RGBA, and paints them interleaved with text and DRCS according to
+`Caption::paint_order` / `aribcc_caption_t::paint_order`.
+
+Supported subset:
+
+- PNG color type 3 (indexed), bit depth 8, no interlace, with a `PLTE` chunk
+- An optional `tRNS` chunk (per-palette-entry alpha)
+- Up to 1,048,576 pixels, at most 4096 per side
+- Palette of 1..256 entries; every pixel index and every FLC (flashing) index must be smaller than the
+  palette size
+
+Other PNG types (truecolor, grayscale, alpha channels, Adam7 interlace, missing `PLTE`, ...) are rejected
+with a decode error and no partial caption is returned. ARIB's implicit predefined palette is not
+supported.
+
+Bitmaps whose palette indices are listed in `CaptionBitmap::flashing_indices` flash every 500ms starting
+at the caption's PTS: during the first half second (even phases) all indices are drawn, during the next
+half second (odd phases) the specified indices become transparent. The behavior can be disabled per
+renderer instance with `Renderer::SetBitmapFlashingEnabled(false)` /
+`aribcc_renderer_set_bitmap_flashing_enabled(renderer, false)`, in which case the flashing indices are
+always drawn. When a caption contains flashing bitmaps, `RenderResult::pts` / `duration`
+(`aribcc_render_result_t`) describe the current phase interval instead of the whole caption.
+
+`Decoder` accepts the same `Decode(..., PTS_NOPTS, ...)` sentinel, but `Renderer::AppendCaption` keeps
+rejecting captions without a valid PTS.
+
+### Running the bitmap tests and example
+
+The task harness builds with the system CoreText framework (no system font lookups are needed for
+bitmaps). With a Unix-like shell:
+
+```bash
+bash task_support/run.sh baseline   # the pre-existing DRCS sample
+bash task_support/run.sh target     # bitmap tests, C/C++ API consumers and the preview example
+```
+
+The target run executes:
+
+- `test/bitmap/bitmap.cpp`, split into the `indexed_units`, `ordered_pixels` and `phase_cache` groups
+- `task_support/api_consumer.cpp` (C++ public API) and `task_support/c_api_consumer.c` (C public API)
+- `examples/bitmap_preview.cpp`, which decodes a real 0x35 PES through `Decoder` + `Renderer` and writes a
+  960x540 P7 RGBA PAM at 1000ms
+
+Run the example directly with:
+
+```bash
+c++ -std=c++17 -Iinclude examples/bitmap_preview.cpp <built static library> \
+    -framework CoreText -framework CoreGraphics -framework CoreFoundation \
+    -o bitmap_preview
+./bitmap_preview out.pam
+```
+
+It exits non-zero on any failure.
 
 ## Build
 CMake 3.28+ and a C++17 compatible compiler will be necessary for building. Usually you just have to:

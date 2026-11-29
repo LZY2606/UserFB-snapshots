@@ -219,6 +219,17 @@ public:
     ARIBCC_API void SetMergeRegionImages(bool merge);
 
     /**
+     * Indicate whether palette indices listed in CaptionBitmap::flashing_indices flash.
+     *
+     * When enabled (the default), each bitmap alternates every 500ms starting at the
+     * caption's PTS: during even phases all indices are drawn, during odd phases the
+     * flashing indices are transparent. Other renderer instances are unaffected.
+     *
+     * @param enabled default as true
+     */
+    ARIBCC_API void SetBitmapFlashingEnabled(bool enabled);
+
+    /**
      * Indicate font families (an array of font family names) for default usage
      *
      * Default font family will be used only if captions' language is unknown (iso6392_language_code == 0).

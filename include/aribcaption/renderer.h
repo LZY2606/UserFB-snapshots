@@ -258,6 +258,18 @@ ARIBCC_API void aribcc_renderer_set_force_no_background(aribcc_renderer_t* rende
 ARIBCC_API void aribcc_renderer_set_merge_region_images(aribcc_renderer_t* renderer, bool merge);
 
 /**
+ * Indicate whether palette indices listed in aribcc_bitmap_t::flashing_indices flash.
+ *
+ * When enabled (the default), each bitmap alternates every 500ms starting at the
+ * caption's PTS: during even phases all indices are drawn, during odd phases the
+ * flashing indices are transparent. Other renderer instances are unaffected.
+ *
+ * @param renderer  @aribcc_renderer_t
+ * @param enabled   default as true
+ */
+ARIBCC_API void aribcc_renderer_set_bitmap_flashing_enabled(aribcc_renderer_t* renderer, bool enabled);
+
+/**
  * Indicate font families (an array of font family names) for default usage
  *
  * Default font family will be used only if captions' language is unknown (iso6392_language_code == 0).
