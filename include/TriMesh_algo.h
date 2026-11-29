@@ -208,6 +208,68 @@ extern float iou(TriMesh *mesh1, TriMesh *mesh2,
 // connected components, but they are within "tol" of each other.
 extern void shared(TriMesh *mesh, float tol);
 
+// Output of stitch_boundary_loops(), below.
+//  old_to_new has one entry per input vertex and gives its index in the
+//   stitched mesh (vertices welded onto the same seam position share an
+//   index).
+//  face_source has one entry per output face and gives the index of the
+//   original face that the (sub-)face came from; unaffected original faces
+//   survive exactly once.
+struct SeamStitchResult {
+	::std::vector<int> old_to_new;
+	::std::vector<int> face_source;
+};
+
+// Stitch together two complete boundary loops of a mesh that trace the
+// same closed piecewise-linear space curve but may carry different numbers
+// of sample points.
+//
+// Geometry: first and second are complete boundary loops (first point not
+//  repeated, at least 3 points each), given in the boundary direction
+//  induced by their incident faces, so the two lists run in opposite
+//  directions in space; their start points may differ.  The two loops have
+//  no shared index and may belong to different components or be two mouths
+//  of one component.  The curve is simple (no self-intersection or folding);
+//  either side may insert extra points on any segment, and every corner has
+//  a vertex on both sides.  Coordinates must be finite and the bounding-box
+//  diagonal L must be in [0.1, 100].  Coincidence and collinearity use a
+//  distance tolerance of 1e-6*L; no curve fitting or registration is done.
+//
+// Effect: all sample positions of both loops are merged into one common
+//  partition, and every resulting seam segment becomes a single real
+//  indexed edge shared by the two sides with opposite orientations, so no
+//  T-junction remains.  A triangle may have any number of its edges split;
+//  its sub-triangles cover it exactly without overlap, keep its winding and
+//  have no zero-area members.  No points are added beyond the existing seam
+//  samples, and vertices outside the two loops are never welded, even if
+//  they happen to coincide with a seam point.
+//
+// Mapping: a welded seam position takes the coordinates of the smallest
+//  contributing original index; all other vertices keep their coordinates.
+//  Output vertices are compacted in ascending order of their smallest
+//  source index, and result.old_to_new maps every input vertex to its new
+//  index.
+//
+// Attributes: colors, confidences and flags are either empty or have one
+//  entry per input vertex.  A seam point's continuous attribute is linearly
+//  interpolated by edge length on each side and then averaged equally over
+//  the two sides; a point that lands exactly on an original vertex takes
+//  that vertex's value directly, and for flags only that vertex's bits are
+//  OR-ed in (an interpolated side OR-s the two edge endpoints).  Non-seam
+//  vertices keep their attributes through the mapping.  On success all
+//  derived caches are invalidated while user attributes and flag_curr are
+//  preserved.
+//
+// Returns false (without modifying either the mesh or the result) on a NULL
+//  mesh, out-of-range or repeated loop points, loops that share an index,
+//  lists that are not complete oriented boundary loops, loops with the same
+//  geometric direction, non-coincident geometry, illegal attribute lengths,
+//  or a result that would contain duplicate or non-manifold faces.
+extern bool stitch_boundary_loops(TriMesh *mesh,
+	const ::std::vector<int> &first,
+	const ::std::vector<int> &second,
+	SeamStitchResult &result);
+
 // Join multiple meshes together, possibly sharing vertices within tol.
 // If tol < 0, don't share vertices.
 extern TriMesh *join(const ::std::vector<TriMesh *> &meshes, float tol = -1.0f);
