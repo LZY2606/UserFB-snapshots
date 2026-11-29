@@ -1,0 +1,70 @@
+{
+  "repo": "HiFi-LoFi/FFTConvolver",
+  "commit": "f2cdeb04c42141d2caec19ca4f137398b2a76b85",
+  "license": "MIT",
+  "gitmodules": [],
+  "gitlinks": [],
+  "exported": [
+    {
+      "path": ".gitignore",
+      "sha256": "720a2b5d5dc82ae0821706ab90855417e381f505193d4e8a6174c2751d3fa5dd",
+      "mode": "0o644"
+    },
+    {
+      "path": "AudioFFT.cpp",
+      "sha256": "b00fcb12a200241113579655ec3b5d0e9a8d3693d28e3a607c52a2aa3db4087c",
+      "mode": "0o755"
+    },
+    {
+      "path": "AudioFFT.h",
+      "sha256": "9a4551dfbd2887b3ea5872c883c83d521319ccfd6a82794fbf8e4a8073d9cc65",
+      "mode": "0o755"
+    },
+    {
+      "path": "COPYING.txt",
+      "sha256": "1537d3165d802602de45a40ce5cb335d33cd801da8f25060d010e691c548ae65",
+      "mode": "0o644"
+    },
+    {
+      "path": "FFTConvolver.cpp",
+      "sha256": "3011c584c69687cb15f1d13a4f88701d697531da7cade474191142d0b4707767",
+      "mode": "0o755"
+    },
+    {
+      "path": "FFTConvolver.h",
+      "sha256": "f23a63c09fa51b51f882f69ad297cc862531f82e24236b20603f210f65e5fff4",
+      "mode": "0o755"
+    },
+    {
+      "path": "README.md",
+      "sha256": "a99d8bedf7db9659424461bdfc09cae8f2f739f105fb22c99261e86f30dd9958",
+      "mode": "0o644"
+    },
+    {
+      "path": "TwoStageFFTConvolver.cpp",
+      "sha256": "32fb8a0118aa008405e4fb2c1c896600e57d906e926c5fc4a91318f625a9a846",
+      "mode": "0o755"
+    },
+    {
+      "path": "TwoStageFFTConvolver.h",
+      "sha256": "fe4513fbe74fcdc0a5d9f2db6613f09f0b5b263be2a622d33e2e366b17adb103",
+      "mode": "0o755"
+    },
+    {
+      "path": "Utilities.cpp",
+      "sha256": "d2a61590f77a1841fbf702320df9718da06c5d5a093eb87747effa306f6e99f8",
+      "mode": "0o644"
+    },
+    {
+      "path": "Utilities.h",
+      "sha256": "f415c0b7820c9c6142e30bd90072f8e36f709cd07e3ddbcdef1180fa0bf09cff",
+      "mode": "0o644"
+    },
+    {
+      "path": "test/Test.cpp",
+      "sha256": "9c145b84eed4a2bfb4907288199bbda841983869cb565bff48f78af15a3eb872",
+      "mode": "0o755"
+    }
+  ],
+  "excluded": []
+}
