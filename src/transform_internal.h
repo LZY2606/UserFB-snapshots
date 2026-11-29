@@ -44,6 +44,11 @@ VS_API int cameraPathOptimization(VSTransformData* td, VSTransformations* trans)
 VS_API int cameraPathAvg(VSTransformData* td, VSTransformations* trans);
 VS_API int cameraPathGaussian(VSTransformData* td, VSTransformations* trans);
 VS_API int cameraPathOptimalL1(VSTransformData* td, VSTransformations* trans);
+/* Time-domain box filter on a timestamped (VSTransformations.pts) trajectory.
+ * The window width is 2*conf.smoothingTime microseconds; fails with VS_ERROR
+ * whenever the VSTimeBox preconditions (see vsPreprocessTransforms) are not
+ * met and leaves trans untouched in that case. */
+VS_API int cameraPathTimeBox(VSTransformData* td, VSTransformations* trans);
 
 /** Builds (or rebuilds) td->lensMaps for the current td->lensK, if needed. */
 void lensEnsureMaps(VSTransformData* td);

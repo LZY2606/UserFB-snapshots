@@ -43,6 +43,10 @@
 
 typedef struct _vstransformations {
     VSTransform* ts; // array of transformations
+    /* presentation timestamps in microseconds, one per entry of ts, owned by
+       this structure (vsTransformationsSetTimestamps() copies its input); NULL
+       when the sequence is frame-order-only, which is the legacy behaviour. */
+    int64_t* pts;
     int current;   // index to current transformation
     int len;       // length of trans array
     short warned_end; // whether we warned that there is no transform left
@@ -63,7 +67,7 @@ typedef enum { VS_Zero, VS_Linear, VS_BiLinear, VS_BiCubic, VS_NBInterPolTypes} 
 VS_API const char* getInterpolationTypeName(VSInterpolType type);
 
 typedef enum { VSKeepBorder = 0, VSCropBorder } VSBorderType;
-typedef enum { VSOptimalL1 = 0, VSGaussian, VSAvg } VSCamPathAlgo;
+typedef enum { VSOptimalL1 = 0, VSGaussian, VSAvg, VSTimeBox } VSCamPathAlgo;
 
 /**
  * interpolate: general interpolation function pointer for one channel image data
@@ -91,6 +95,13 @@ typedef struct _VSTransformConfig {
     /* number of frames (forward and backward)
      * to use for smoothing transforms */
     int            smoothing;
+    /* Half-width of the smoothing window in MICROSECONDS for the VSTimeBox
+     * camera path algorithm.  The box spans [t-smoothingTime, t+smoothingTime]
+     * around every sample PTS and the camera trajectory is integrated over
+     * physical time, so irregular frame intervals are weighted correctly.
+     * 0 (the default) disables time-box smoothing; the frame-count based
+     * 'smoothing' field keeps serving the other algorithms. */
+    int64_t        smoothingTime;
     VSBorderType   crop;        // 1: black bg, 0: keep border from last frame(s)
     int            invert;      // 1: invert transforms, 0: nothing
     double         zoom;        // percentage to zoom: 0->no zooming 10:zoom in 10%
@@ -245,8 +256,32 @@ VS_API void vsTransformationsInit(VSTransformations* trans);
 /// deletes VSTransformations internal memory
 VS_API void vsTransformationsCleanup(VSTransformations* trans);
 
+/** Attaches presentation timestamps (microseconds) to the sequence.
+ *  A private copy of pts is taken, so the caller may free its buffer
+ *  immediately afterwards.  count must equal trans->len, every timestamp
+ *  must be non-negative and the sequence must be strictly increasing.
+ *  Replaces any previously attached timestamps.
+ *  @return VS_OK on success, VS_ERROR on invalid arguments or allocation failure
+ */
+VS_API int vsTransformationsSetTimestamps(VSTransformations* trans,
+                                          const int64_t* pts, int count);
+
 /// return next Transform and increases internal counter
 VS_API VSTransform vsGetNextTransform(const VSTransformData* td, VSTransformations* trans);
+
+/** Random-access lookup on a preprocessed, timestamped sequence.
+ *  Returns the transform at the given PTS (microseconds), linearly
+ *  interpolated field by field between the two surrounding samples, holding
+ *  the endpoint value outside the covered time range.  Repeated and
+ *  out-of-order queries are allowed and never move the cursor used by
+ *  vsGetNextTransform().  Runs in O(log n); requires timestamps attached via
+ *  vsTransformationsSetTimestamps() (or read from a timed file).
+ *  @return VS_OK on success; VS_ERROR for a negative PTS, an empty sequence,
+ *          missing timestamps or a NULL out pointer.
+ */
+VS_API int vsGetTransformAtPTS(const VSTransformData* td,
+                               const VSTransformations* trans,
+                               int64_t pts, VSTransform* out);
 
 /** preprocesses the list of transforms all at once. Here the deshaking is calculated!
  */

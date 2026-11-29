@@ -35,3 +35,6 @@ docs/superpowers/
 
 # out-of-tree test build (cmake -S tests -B build-tests)
 build-tests/
+
+# out-of-tree build used by task_support/run.sh
+.task-build/

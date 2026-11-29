@@ -100,5 +100,37 @@ VS_API int vsReadLocalMotionsFile(FILE* f, VSManyLocalMotions* lms);
 // read the transformations from the given file (Deprecated format)
 VS_API int vsReadOldTransforms(const VSTransformData* td, FILE* f , VSTransformations* trans);
 
+/*
+ * Timed transform file format (text).
+ *
+ * The first line is exactly:
+ *
+ *     VID.STAB.TIMED 1 N
+ *
+ * where N is the number of records (N may be 0).  It is followed by exactly N
+ * lines, one per sample, holding eight space-separated fields in this order:
+ *
+ *     PTS x y alpha zoom barrel rshutter extra
+ *
+ * PTS is an integer number of microseconds (int64_t), non-negative and
+ * strictly increasing; the other seven fields are the members of VSTransform,
+ * six doubles written with enough precision to round-trip exactly and the
+ * integer 'extra' flag last.
+ *
+ * Unlike the legacy format above, this stream is text by definition, but the
+ * FILE* contract is the same: open it with "wb"/"rb" so Windows does not
+ * translate the line endings.
+ */
+
+/// writes a timestamped transform sequence (see format above); VS_ERROR on failure
+VS_API int vsWriteTimedTransforms(FILE* f, const VSTransformations* trans);
+
+/* reads a timestamped transform sequence into an empty, initialized
+ * VSTransformations (vsTransformationsInit() and nothing else).  Any parse
+ * failure (bad version, missing or extra lines, malformed numbers, PTS not
+ * strictly increasing, ...) returns VS_ERROR and leaves the object empty, so
+ * vsTransformationsCleanup() remains valid on it. */
+VS_API int vsReadTimedTransforms(FILE* f, VSTransformations* trans);
+
 
 #endif

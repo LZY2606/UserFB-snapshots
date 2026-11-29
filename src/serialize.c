@@ -25,6 +25,9 @@
  */
 
 #include <assert.h>
+#include <ctype.h>
+#include <inttypes.h>
+#include <math.h>
 #include <string.h>
 
 #include "serialize.h"
@@ -585,6 +588,14 @@ int vsReadOldTransforms(const VSTransformData* td, FILE* f , VSTransformations* 
   int ti; // time (ignored)
   VSTransform t;
 
+  /* this format carries no PTS, so any timestamps previously attached to the
+     object cannot describe the freshly read sequence; drop them rather than
+     leaving an array whose length no longer matches trans->len */
+  if(trans->pts){
+    vs_free(trans->pts);
+    trans->pts = NULL;
+  }
+
   while (fgets(l, sizeof(l), f)) {
     t = null_transform();
     if (l[0] == '#')
@@ -625,6 +636,119 @@ int vsReadOldTransforms(const VSTransformData* td, FILE* f , VSTransformations* 
 
 
 //     t = vsSimpleMotionsToTransform(md, &localmotions);
+
+
+/* ------------------------------------------------------------------ */
+/* Timed transform text format (see serialize.h for the wire format)  */
+/* ------------------------------------------------------------------ */
+
+#define VS_TIMED_FILE_MAGIC    "VID.STAB.TIMED"
+#define VS_TIMED_FILE_VERSION  1
+#define VS_TIMED_LINE_MAX      2048
+
+int vsWriteTimedTransforms(FILE* f, const VSTransformations* trans){
+  int i;
+  if(!f || !trans) return VS_ERROR;
+  /* a timed file cannot be written without timestamps; an empty sequence
+     simply produces the header with N=0 */
+  if(trans->len > 0 && !trans->pts) return VS_ERROR;
+  if(fprintf(f, "%s %d %d\n", VS_TIMED_FILE_MAGIC,
+             VS_TIMED_FILE_VERSION, trans->len) < 0)
+    return VS_ERROR;
+  for(i = 0; i < trans->len; i++){
+    const VSTransform* t = &trans->ts[i];
+    /* %.17g round-trips every IEEE-754 double exactly */
+    if(fprintf(f, "%" PRId64 " %.17g %.17g %.17g %.17g %.17g %.17g %d\n",
+               trans->pts[i], t->x, t->y, t->alpha, t->zoom,
+               t->barrel, t->rshutter, t->extra) < 0)
+      return VS_ERROR;
+  }
+  return VS_OK;
+}
+
+/* true when the tail of a parsed line contains whitespace (or nothing) only */
+static int timedOnlyWhitespace(const char* s){
+  for(; *s; s++)
+    if(!isspace((unsigned char)*s)) return 0;
+  return 1;
+}
+
+int vsReadTimedTransforms(FILE* f, VSTransformations* trans){
+  char line[VS_TIMED_LINE_MAX];
+  int version, n, i;
+  int pos = 0;
+  VSTransform* ts = NULL;
+  int64_t* pts = NULL;
+
+  if(!f || !trans) return VS_ERROR;
+  /* the documented precondition is an empty, initialized object */
+  if(trans->ts || trans->pts || trans->len != 0) return VS_ERROR;
+
+  if(!fgets(line, sizeof(line), f)) return VS_ERROR;
+  if(sscanf(line, " " VS_TIMED_FILE_MAGIC " %d %d %n",
+            &version, &n, &pos) != 2)
+    return VS_ERROR;
+  if(version != VS_TIMED_FILE_VERSION || n < 0 || n > VS_MAX_FRAMES
+     || !timedOnlyWhitespace(line + pos))
+    return VS_ERROR;
+
+  if(n > 0){
+    ts  = vs_malloc(sizeof(VSTransform) * n);
+    pts = vs_malloc(sizeof(int64_t) * n);
+    if(!ts || !pts){
+      if(ts)  vs_free(ts);
+      if(pts) vs_free(pts);
+      return VS_ERROR;
+    }
+  }
+
+  for(i = 0; i < n; i++){
+    VSTransform t;
+    int64_t p;
+    double x, y, alpha, zoom, barrel, rshutter;
+    int extra, end = 0;
+    if(!fgets(line, sizeof(line), f)) goto fail;   /* missing line */
+    /* a line filling the whole buffer was truncated and cannot be valid */
+    if(!strchr(line, '\n') && !feof(f)) goto fail;
+    if(sscanf(line, "%" SCNd64 " %lf %lf %lf %lf %lf %lf %d %n",
+              &p, &x, &y, &alpha, &zoom, &barrel, &rshutter,
+              &extra, &end) != 8)
+      goto fail;                               /* malformed record */
+    if(!timedOnlyWhitespace(line + end)) goto fail; /* extra tokens */
+    if(!isfinite(x) || !isfinite(y) || !isfinite(alpha) || !isfinite(zoom)
+       || !isfinite(barrel) || !isfinite(rshutter))
+      goto fail;                               /* NaN/Inf are not legal values */
+    if(p < 0 || (i > 0 && p <= pts[i-1]))
+      goto fail;                               /* non-negative, strictly increasing */
+    /* assign the fields verbatim: new_transform() wraps alpha into [-pi,pi]
+       and would break exact double round-trip fidelity */
+    t.x = x; t.y = y; t.alpha = alpha; t.zoom = zoom;
+    t.barrel = barrel; t.rshutter = rshutter; t.extra = extra;
+    ts[i] = t;
+    pts[i] = p;
+  }
+
+  /* exactly N lines: any further line, even a blank one, is an error */
+  if(fgets(line, sizeof(line), f)) goto fail;
+
+  trans->ts = ts;
+  trans->pts = pts;
+  trans->len = n;
+  trans->current = 0;
+  trans->warned_end = 0;
+  return VS_OK;
+
+ fail:
+  /* leave an empty, initialized object behind so cleanup stays valid */
+  if(ts)  vs_free(ts);
+  if(pts) vs_free(pts);
+  trans->ts = NULL;
+  trans->pts = NULL;
+  trans->len = 0;
+  trans->current = 0;
+  trans->warned_end = 0;
+  return VS_ERROR;
+}
 
 
 /*

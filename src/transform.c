@@ -35,6 +35,7 @@
 #endif
 
 #include <math.h>
+#include <stddef.h>
 #ifndef _MSC_VER
     #include <libgen.h>
 #endif
@@ -69,6 +70,7 @@ VSTransformConfig vsTransformGetDefaultConfig(const char* modName){
   conf.relative           = 1;
   conf.invert             = 0;
   conf.smoothing          = 15;
+  conf.smoothingTime      = 0;
   conf.zoom               = 0;
   conf.optZoom            = 1;
   conf.zoomSpeed          = 0.25;
@@ -293,6 +295,7 @@ VSTransform vsGetNextTransform(const VSTransformData* td, VSTransformations* tra
 
 void vsTransformationsInit(VSTransformations* trans){
   trans->ts = 0;
+  trans->pts = 0;
   trans->len = 0;
   trans->current = 0;
   trans->warned_end = 0;
@@ -303,7 +306,37 @@ void vsTransformationsCleanup(VSTransformations* trans){
     vs_free(trans->ts);
     trans->ts = NULL;
   }
+  if (trans->pts) {
+    vs_free(trans->pts);
+    trans->pts = NULL;
+  }
   trans->len=0;
+}
+
+int vsTransformationsSetTimestamps(VSTransformations* trans,
+                                   const int64_t* pts, int count){
+  if(!trans || !pts || count < 0) return VS_ERROR;
+  if(count != trans->len) return VS_ERROR;
+  if(count > 0){
+    int i;
+    if(pts[0] < 0) return VS_ERROR;
+    for(i = 1; i < count; i++)
+      if(pts[i] <= pts[i-1]) return VS_ERROR; /* must be strictly increasing */
+  }
+  if(count == 0){
+    /* an empty sequence carries no timestamps; still drop any stale array */
+    if(trans->pts){
+      vs_free(trans->pts);
+      trans->pts = NULL;
+    }
+    return VS_OK;
+  }
+  int64_t* copy = vs_malloc(sizeof(int64_t) * count);
+  if(!copy) return VS_ERROR;
+  memcpy(copy, pts, sizeof(int64_t) * count); /* take ownership of a copy only */
+  if(trans->pts) vs_free(trans->pts);         /* replace, never borrow */
+  trans->pts = copy;
+  return VS_OK;
 }
 
 /*
@@ -313,6 +346,7 @@ void vsTransformationsCleanup(VSTransformations* trans){
 int cameraPathOptimization(VSTransformData* td, VSTransformations* trans){
   switch(td->conf.camPathAlgo){
    case VSAvg: return cameraPathAvg(td,trans);
+   case VSTimeBox: return cameraPathTimeBox(td,trans);
    case VSOptimalL1:
 #ifdef VS_HAVE_LPSOLVER
     /* L1 optimizes a camera path built by composing relative transforms, so
@@ -500,6 +534,178 @@ int cameraPathAvg(VSTransformData* td, VSTransformations* trans){
 }
 
 
+/*
+ * Time-box camera path smoothing (VSTimeBox).
+ *
+ * The frame-count kernels above treat every frame as one equally spaced
+ * sample, which is wrong for variable-frame-rate material.  Here the samples
+ * carry microsecond PTS and the trajectory P(t) is treated as piecewise
+ * linear between nodes, constant beyond the end nodes.  For each sample at
+ * time t the corrected value is P(t) - mean(P) over [t-h, t+h], where the
+ * mean is the genuine time integral of the piecewise-linear path divided by
+ * 2h -- never an average of the bracketing samples, which would ignore how
+ * long each segment lasts.
+ *
+ * The six continuous fields (x, y, alpha, zoom, barrel, rshutter) are handled
+ * independently.  alpha is an angle that the relative-to-absolute accumulation
+ * already keeps unwrapped (additive integration), so plain linear interpolation
+ * on the stored value is continuous-angle interpolation; the +/-pi wrapping in
+ * new_transform() only applies when a transform is freshly constructed.
+ *
+ * Numerical note: all time arithmetic stays in int64_t microseconds, including
+ * the differences between adjacent PTS, so an absolute PTS near INT64_MAX does
+ * not swallow the microsecond gap to the next frame.  Doubles only carry the
+ * field values, the interpolation weights and segment areas whose time factor
+ * is always a PTS *difference* -- never an absolute epoch (see timeboxAreaTo).
+ */
+
+/* The prefix areas below are accumulated from segment *durations* only, never
+ * from absolute epochs: an area built from absolute times would reach ~1e19
+ * and cancel away the microsecond-scale window integral when two such areas
+ * are subtracted.  Every time factor is a difference of two int64 PTS. */
+
+/* index of the last node whose PTS is <= t.  PTS are strictly increasing and
+ * t must lie within [pts[0], pts[n-1]]; binary search, O(log n). */
+static int timeboxNodeAtOrBefore(const int64_t* pts, int n, int64_t t){
+  int lo = 0, hi = n - 1;
+  if(t >= pts[hi]) return hi;
+  while(hi - lo > 1){
+    int mid = lo + (hi - lo)/2;
+    if(pts[mid] <= t) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+/* Signed area under the piecewise-linear field from pts[0] to t, with the end
+ * node values held constant outside the trajectory.  prefix[i] is the area
+ * from pts[0] to pts[i].  All time factors are int64 PTS differences, so an
+ * epoch near INT64_MAX never enters a product and microsecond gaps survive. */
+static double timeboxAreaTo(const int64_t* pts, const double* v, int n,
+                            const double* prefix, int64_t t){
+  if(t <= pts[0])
+    return v[0] * (double)(t - pts[0]);            /* negative before the start */
+  if(t >= pts[n-1])
+    return prefix[n-1] + v[n-1] * (double)(t - pts[n-1]);
+  {
+    int i = timeboxNodeAtOrBefore(pts, n, t);
+    int64_t t0 = pts[i], t1 = pts[i+1];
+    double w, vt;
+    if(t == t0) return prefix[i];
+    w  = (double)(t - t0) / (double)(t1 - t0);
+    vt = v[i] + (v[i+1] - v[i]) * w;
+    return prefix[i] + 0.5 * (v[i] + vt) * (double)(t - t0);
+  }
+}
+
+int cameraPathTimeBox(VSTransformData* td, VSTransformations* trans){
+  const int n = trans->len;
+  const int64_t h = td->conf.smoothingTime;
+  int i, f;
+  VSTransform* P;
+  /* field selector offset table: the six smoothed members of VSTransform,
+     in declaration order; extra is an integer flag and is never smoothed */
+  const size_t fieldOff[6] = {
+    offsetof(VSTransform, x), offsetof(VSTransform, y),
+    offsetof(VSTransform, alpha), offsetof(VSTransform, zoom),
+    offsetof(VSTransform, barrel), offsetof(VSTransform, rshutter)
+  };
+  if(n < 1 || !trans->pts || h <= 0) return VS_ERROR;
+  /* unsupported configurations are rejected here as well as in
+     vsPreprocessTransforms(), so the algorithm cannot be entered on its own */
+  if(td->conf.optZoom != 0 || td->conf.lensCorrection != VSLensCorrectOff
+     || td->conf.fov != 0.0)
+    return VS_ERROR;
+  for(i = 0; i < n; i++)
+    if(trans->ts[i].extra != 0) return VS_ERROR;
+
+  P = vs_malloc(sizeof(VSTransform) * n);
+  if(!P) return VS_ERROR;
+  memcpy(P, trans->ts, sizeof(VSTransform) * n);
+
+  /* relative to absolute, field by field, with the existing additive ops so
+     the trajectory matches what the frame-count kernels produce */
+  if(td->conf.relative){
+    VSTransform t = P[0];
+    for(i = 1; i < n; i++){
+      P[i] = add_transforms(&P[i], &t);
+      t = P[i];
+    }
+  }
+
+  for(f = 0; f < 6; f++){
+    double* v = vs_malloc(sizeof(double) * n);
+    double* prefix = vs_zalloc(sizeof(double) * n);
+    if(!v || !prefix){
+      vs_free(v); vs_free(prefix); vs_free(P);
+      return VS_ERROR;
+    }
+    for(i = 0; i < n; i++)
+      v[i] = *(const double*)((const char*)&P[i] + fieldOff[f]);
+    /* prefix area per node, trapezoid rule on each segment's duration */
+    for(i = 1; i < n; i++)
+      prefix[i] = prefix[i-1]
+        + 0.5 * (v[i-1] + v[i]) * (double)(trans->pts[i] - trans->pts[i-1]);
+    for(i = 0; i < n; i++){
+      int64_t lo = trans->pts[i] - h;
+      int64_t hi = trans->pts[i] + h;
+      /* genuine time integral over [t-h,t+h], divided by the window width;
+         O(log n) per sample, O(n log n) for the whole sequence */
+      double mean = (timeboxAreaTo(trans->pts, v, n, prefix, hi)
+                     - timeboxAreaTo(trans->pts, v, n, prefix, lo))
+                    / (double)(2*h);
+      /* write into the private copy P, not trans->ts, so an allocation
+         failure leaves the caller's sequence untouched */
+      *(double*)((char*)&P[i] + fieldOff[f]) = v[i] - mean;
+    }
+    vs_free(v);
+    vs_free(prefix);
+  }
+  /* extra passes through unchanged (already verified to be zero) */
+  memcpy(trans->ts, P, sizeof(VSTransform) * n);
+  vs_free(P);
+  return VS_OK;
+}
+
+/* vsGetTransformAtPTS reuses timeboxNodeAtOrBefore() above for its O(log n)
+   node lookup; all time arithmetic there is int64_t, so huge absolute PTS
+   keep their microsecond gaps. */
+
+int vsGetTransformAtPTS(const VSTransformData* td,
+                        const VSTransformations* trans,
+                        int64_t pts, VSTransform* out){
+  int n, i, f;
+  const size_t fieldOff[6] = {
+    offsetof(VSTransform, x), offsetof(VSTransform, y),
+    offsetof(VSTransform, alpha), offsetof(VSTransform, zoom),
+    offsetof(VSTransform, barrel), offsetof(VSTransform, rshutter)
+  };
+  (void)td;
+  if(!trans || !out || pts < 0) return VS_ERROR;
+  n = trans->len;
+  if(n < 1 || !trans->pts) return VS_ERROR;
+  if(pts <= trans->pts[0]){
+    *out = trans->ts[0];                 /* hold the first value before the start */
+    return VS_OK;
+  }
+  if(pts >= trans->pts[n-1]){
+    *out = trans->ts[n-1];               /* and the last value past the end */
+    return VS_OK;
+  }
+  i = timeboxNodeAtOrBefore(trans->pts, n, pts);
+  {
+    int64_t t0 = trans->pts[i], t1 = trans->pts[i+1];
+    double w = (double)(pts - t0) / (double)(t1 - t0); /* 0..1, gap kept in int64 */
+    *out = trans->ts[i];
+    for(f = 0; f < 6; f++){
+      double a = *(const double*)((const char*)&trans->ts[i]   + fieldOff[f]);
+      double b = *(const double*)((const char*)&trans->ts[i+1] + fieldOff[f]);
+      *(double*)((char*)out + fieldOff[f]) = a + (b - a) * w;
+    }
+    out->extra = trans->ts[i].extra;
+  }
+  return VS_OK;
+}
+
 /* Boundary samples per edge used to decide whether a zoom fits.  Corners and
    edge midpoints do not suffice: containment is tested per axis against a
    rectangle, not against a radius, so composed with a rotation the radial
@@ -623,6 +829,22 @@ double vsTransformRequiredZoom(VSTransformData* td, const VSTransform* t){
  */
 int vsPreprocessTransforms(VSTransformData* td, VSTransformations* trans)
 {
+  if(td->conf.camPathAlgo == VSTimeBox){
+    int i;
+    /* the time-box path has no lens/FOV/zoom machinery and must not be asked
+       for any of it; every sample also has to carry a valid, finite value */
+    if(td->conf.optZoom != 0 || td->conf.lensCorrection != VSLensCorrectOff
+       || td->conf.fov != 0.0 || td->conf.smoothingTime <= 0
+       || !trans->pts || trans->len < 1)
+      return VS_ERROR;
+    for(i = 0; i < trans->len; i++){
+      VSTransform* t = &trans->ts[i];
+      if(t->extra != 0 || !isfinite(t->x) || !isfinite(t->y)
+         || !isfinite(t->alpha) || !isfinite(t->zoom)
+         || !isfinite(t->barrel) || !isfinite(t->rshutter))
+        return VS_ERROR;
+    }
+  }
   // works inplace on trans
   if(cameraPathOptimization(td, trans)!=VS_OK) return VS_ERROR;
   VSTransform* ts = trans->ts;

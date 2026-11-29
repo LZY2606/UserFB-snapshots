@@ -175,6 +175,56 @@ The `.trf` file written by the first pass is documented in
 [docs/trf-format.md](docs/trf-format.md) — both encodings, the meaning of the
 stored values, and how to supply a camera path of your own.
 
+### Variable-frame-rate material (microsecond PTS)
+
+The frame-order `.trf` pipeline above assumes every frame lasts equally long.
+For variable-frame-rate (VFR) footage that assumption is wrong: smoothing must
+follow **physical time**, not the sample count. The native API therefore
+accepts an explicit microsecond presentation timestamp (PTS) per transform.
+
+1. Attach timestamps to a sequence with
+   `vsTransformationsSetTimestamps()`. It takes a private copy, so the caller
+   may free its buffer immediately. The count must equal the sequence length,
+   and PTS must be non-negative and strictly increasing.
+2. Select the `VSTimeBox` camera-path algorithm and set
+   `VSTransformConfig.smoothingTime` (microseconds). The trajectory is treated
+   as piecewise linear between nodes and held constant past the end nodes; at
+   each sample the correction is the trajectory minus its genuine **time
+   integral** over the box `[t-h, t+h]` divided by `2h`. Irregular intervals
+   are therefore weighted by their duration — a plain average of the samples
+   is not used. This mode requires `optZoom = 0`,
+   `lensCorrection = VSLensCorrectOff`, `fov = 0` and every `extra = 0`;
+   unsupported configurations, missing PTS or non-finite values make
+   `vsPreprocessTransforms()` return `VS_ERROR`. The frame-count algorithms
+   and `vsLowPassTransforms()` are unchanged.
+3. After preprocessing, ask for the correction at any output time with
+   `vsGetTransformAtPTS()`. It linearly interpolates each field between the
+   surrounding nodes (`O(log n)`), holds the endpoint value outside the
+   covered range, and never moves the cursor used by `vsGetNextTransform()`,
+   so random, repeated and out-of-order queries interleave freely with the
+   legacy streaming cursor. Time arithmetic stays in 64-bit integers, so a
+   huge absolute PTS still keeps the microsecond gap to its neighbour.
+
+Timestamped sequences have their own text format, read and written with
+`vsReadTimedTransforms()` / `vsWriteTimedTransforms()`. The first line is
+`VID.STAB.TIMED 1 N`, followed by exactly `N` lines of
+`PTS x y alpha zoom barrel rshutter extra`, space separated; doubles are
+written with enough precision to round-trip exactly. The legacy `.trf`
+readers keep working unchanged.
+
+A self-contained C example lives in
+[`examples/timed_stabilize.c`](examples/timed_stabilize.c). It generates eight
+32×24 grayscale frames, smooths an irregular timestamped path and writes 8
+frames × 32 × 24 = 6144 bytes of headerless `rawvideo`, sampling the
+correction every 125000 µs:
+
+```shell
+cc -std=c99 -DVIDSTAB_STATIC_DEFINE -Isrc -Ibuild \
+   examples/timed_stabilize.c build/libvidstab.a -lm -o timed_stabilize
+./timed_stabilize out.gray     # always writes exactly 6144 bytes
+ffplay -f rawvideo -pixel_format gray -video_size 32x24 out.gray
+```
+
 ### Available options with vidstab filters:
 
 ##### First pass (vidstabdetect filter):
