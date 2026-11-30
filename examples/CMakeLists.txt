@@ -8,7 +8,10 @@ add_executable(example "${CMAKE_CURRENT_LIST_DIR}/example.cpp")
 # advanced example of continuous stream processing
 add_executable(realtime "${CMAKE_CURRENT_LIST_DIR}/realtime.cpp")
 
-foreach(name example realtime)
+# example of pitch preserving time warping along an anchor curve
+add_executable(timewarp "${CMAKE_CURRENT_LIST_DIR}/timewarp.cpp")
+
+foreach(name example realtime timewarp)
 
   # at least C++ 20 is mandatory
   target_compile_features(${name} PRIVATE cxx_std_20)

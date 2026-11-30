@@ -42,12 +42,14 @@ set(HEADERS
   "${CMAKE_CURRENT_LIST_DIR}/StftPitchShift.h"
   "${CMAKE_CURRENT_LIST_DIR}/StftPitchShiftCore.h"
   "${CMAKE_CURRENT_LIST_DIR}/Timer.h"
+  "${CMAKE_CURRENT_LIST_DIR}/TimeWarp.h"
   "${CMAKE_CURRENT_LIST_DIR}/Version.h"
   "${CMAKE_CURRENT_LIST_DIR}/Vocoder.h"
 )
 
 set(SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/StftPitchShift.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/TimeWarp.cpp"
 )
 
 target_sources(${PROJECT_NAME}

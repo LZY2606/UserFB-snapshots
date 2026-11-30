@@ -192,6 +192,35 @@ To enable the formant preservation feature specify a suitable *quefrency* value 
 
 At the moment the formant preservation doesn't seem to work well along with the poly pitch shifting and smaller pitch shifting factors. Further investigation is therefore necessary...
 
+## Time warping
+
+The C++ library additionally provides the `TimeWarp` module ([TimeWarp.h](cpp/StftPitchShift/TimeWarp.h)) for pitch preserving time stretching of a mono `double` signal along a piecewise linear anchor curve. It shares the very same *STFT* analysis/synthesis and *Vocoder* phase conversion building blocks with the pitch shifting chain, so there is no separate FFT pipeline and no resampling involved.
+
+```cpp
+#include <StftPitchShift/TimeWarp.h>
+
+using namespace stftpitchshift;
+
+// source [0, 24576] plays twice as fast, the rest is stretched again
+std::vector<TimeAnchor> anchors = { { 0, 0 }, { 24576, 12288 }, { 48000, 48000 } };
+
+TimeWarp timewarp(1024, 128, 48000, anchors);
+
+auto result = timewarp.process(input, output, end); // result: consumed, produced, done
+```
+
+The anchors map source frame positions to output frame positions. The curve starts at `(0, 0)`, ends at the exact total input/output frame counts, is strictly increasing on both axes, and each segment slope (output/source) stays within `[0.5, 2]`. Corner source coordinates must be multiples of the analysis hop, except the final point. Window centers advance along the source axis in `analysisHop` steps and are mapped to the output axis by the curve (`llround` rounding, end segment extrapolation for the head/tail preroll).
+
+### Clock
+
+`process` is a streaming clock: each call consumes some prefix of the offered input and produces as many output frames as currently possible — the unconsumed input suffix simply remains with the caller. `inputFrames()` and `outputFrames()` report the actual received/delivered totals. Passing an empty output performs no progress at all, while an empty input only drains already queued results. Working memory only grows with the window length and the number of anchors, never with the signal length, and identical input and curve always yield bit identical output regardless of the chunk scheduling. Overlong, non-finite or post-completion input is rejected before any state is modified, and `reset()` clears the complete history but keeps the curve.
+
+### Tail
+
+The final output frames depend on windows centered beyond the end of the track, so the total input must be known before the tail can be synthesized: pass `end=true` with the last input chunk (it latches once that chunk has been received completely, and the total input must exactly match the final anchor source). Afterwards keep calling `process` with an empty input until `done` — exactly the final anchor output frames are delivered in total.
+
+See [examples/timewarp.cpp](examples/timewarp.cpp) for a complete example that generates a track, warps it along a kinked curve and writes the raw PCM to a file.
+
 ## Further reading
 
 ### Instantaneous frequency estimation

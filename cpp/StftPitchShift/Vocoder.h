@@ -23,14 +23,15 @@ namespace stftpitchshift
     {
     }
 
-    Vocoder(const std::tuple<size_t, size_t> framesize, const size_t hopsize, const double samplerate)
+    Vocoder(const std::tuple<size_t, size_t> framesize, const size_t hopsize, const double samplerate) :
+      framesize(std::get<0>(framesize)),
+      hopsize(hopsize)
     {
       const double pi = 2.0 * std::acos(-1.0);
 
       const size_t dftsize = std::get<0>(framesize) / 2 + 1;
 
       stft_freq_inc = samplerate / std::get<0>(framesize);
-      stft_phase_inc = pi * hopsize / std::get<0>(framesize);
 
       encode_phase_buffer.resize(dftsize);
       decode_phase_buffer.resize(dftsize);
@@ -48,7 +49,19 @@ namespace stftpitchshift
 
     void encode(const std::span<std::complex<T>> dft)
     {
+      encode(dft, static_cast<double>(hopsize));
+    }
+
+    // Same as encode(dft) but with an explicit analysis frame distance,
+    // as required by the TimeWarp module. The fixed hop variant above
+    // delegates to this one, so both share the very same phase math.
+
+    void encode(const std::span<std::complex<T>> dft, const double hop)
+    {
       assert(dft.size() == encode_phase_buffer.size());
+
+      const double pi = 2.0 * std::acos(-1.0);
+      const double stft_phase_inc = pi * hop / framesize;
 
       double frequency,
              phase,
@@ -74,7 +87,19 @@ namespace stftpitchshift
 
     void decode(const std::span<std::complex<T>> dft)
     {
+      decode(dft, static_cast<double>(hopsize));
+    }
+
+    // Same as decode(dft) but with an explicit synthesis frame distance,
+    // as required by the TimeWarp module. The fixed hop variant above
+    // delegates to this one, so both share the very same phase math.
+
+    void decode(const std::span<std::complex<T>> dft, const double hop)
+    {
       assert(dft.size() == decode_phase_buffer.size());
+
+      const double pi = 2.0 * std::acos(-1.0);
+      const double stft_phase_inc = pi * hop / framesize;
 
       double frequency,
              phase,
@@ -100,10 +125,18 @@ namespace stftpitchshift
       }
     }
 
+    void reset()
+    {
+      std::fill(encode_phase_buffer.begin(), encode_phase_buffer.end(), 0.0);
+      std::fill(decode_phase_buffer.begin(), decode_phase_buffer.end(), 0.0);
+    }
+
   private:
 
+    const size_t framesize;
+    const size_t hopsize;
+
     double stft_freq_inc;
-    double stft_phase_inc;
 
     std::vector<double> encode_phase_buffer;
     std::vector<double> decode_phase_buffer;

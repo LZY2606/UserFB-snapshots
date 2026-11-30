@@ -160,6 +160,12 @@ namespace stftpitchshift
     }
     buffer;
 
+  public:
+
+    // The following analysis and synthesis building blocks are shared
+    // with the TimeWarp module, which performs the very same transform,
+    // windowing and overlap-add steps but with variable frame distances.
+
     inline void transform(const std::span<T> frame, const std::span<std::complex<T>> dft) const
     {
       fft->fft(frame, dft);
@@ -213,6 +219,8 @@ namespace stftpitchshift
 
       return window;
     }
+
+  private:
 
     static std::vector<T> asymmetric_analysis_window(const size_t analysis_window_size, const size_t synthesis_window_size)
     {
