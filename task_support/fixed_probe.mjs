@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {Muxer,ArrayBufferTarget,StreamTarget} from '../src/index.ts';
+const target=new ArrayBufferTarget();
+const m=new Muxer({target,fastStart:'fragmented',audio:{codec:'aac',numberOfChannels:2,sampleRate:48000}});
+m.addAudioChunkRaw(new Uint8Array([1,2,3]),'key',0,21333);
+m.endTrack('audio');m.endTrack('audio');
+assert.throws(()=>m.addAudioChunkRaw(new Uint8Array([3]),'key',21333,21333));
+m.finalize();assert.ok(target.buffer.byteLength>32);
+const plain=new Muxer({target:new ArrayBufferTarget(),fastStart:'in-memory',audio:{codec:'aac',numberOfChannels:2,sampleRate:48000}});
+assert.throws(()=>plain.endTrack('audio'));
+console.log('FIXED_PROBE_OK MP4 ended track rejected samples');
+
+const writes=[];const streaming=new StreamTarget({onData:(data,position)=>writes.push({data:new Uint8Array(data),position})});
+const live=new Muxer({target:streaming,fastStart:'fragmented',minFragmentDuration:0.1,video:{codec:'vp9',width:16,height:16},audio:{codec:'aac',numberOfChannels:2,sampleRate:48000}});
+const countMoofs=()=>{const length=Math.max(0,...writes.map(w=>w.position+w.data.length));const all=new Uint8Array(length);for(const w of writes)all.set(w.data,w.position);let count=0;for(let at=0;at+8<=all.length;){const v=new DataView(all.buffer);const size=v.getUint32(at);if(size<8||at+size>all.length)break;if(String.fromCharCode(...all.subarray(at+4,at+8))==='moof')count++;at+=size;}return count;};
+live.addVideoChunkRaw(new Uint8Array([1,2,3]),'key',0,100000);
+live.addAudioChunkRaw(new Uint8Array([1]),'key',0,100000);
+live.endTrack('video');const before=countMoofs();
+for(let i=1;i<=8;i++)live.addAudioChunkRaw(new Uint8Array([i]),'key',i*100000,100000);
+assert.ok(countMoofs()>before,'active audio did not publish another fragment before finalize');live.finalize();
