@@ -89,7 +89,61 @@ public:
   ~WDL_ConvolutionEngine();
 
   int SetImpulse(WDL_ImpulseBuffer *impulse, int fft_size=-1, int impulse_sample_offset=0, int max_imp_size=0, bool forceBrute=false);
- 
+
+  /* Sparse ("prepared") impulse mode.
+
+     Uses the same fixed FFT partitioning as SetImpulse (one partition per
+     fft_size/2 input samples, partitions delayed by their original block
+     index). For every impulse channel at most max_keep original partitions
+     are retained; the first head_keep original partitions that actually exist
+     in that channel are always retained. The remaining slots are filled by
+     the partitions whose time-domain tap absolute-value sum is largest,
+     ties going to the earlier partition.
+
+     If max_keep cannot hold the mandatory head partitions the call fails and
+     the previously prepared impulse is left untouched. Only 1 or 2
+     independent impulse channels are accepted.
+
+     On success, discarded taps (i.e. the taps in partitions that were not
+     retained) are never stored and are skipped by the block reduction. Their
+     total absolute value E is available for each channel via
+     GetSparseDiscardedAbsSum(), with GetSparseErrorSum() returning the
+     largest per-channel E. For any input signal whose samples all satisfy
+     |x| <= A, the maximum sample error of this engine relative to the same
+     engine's full-impulse convolution is bounded by A*E plus FFT numerical
+     error (per output channel, using that channel's E).
+
+     Returns 0 on success, negative on failure. */
+  int SetImpulseSparse(WDL_ImpulseBuffer *impulse, int max_keep, int head_keep,
+                       int fft_size=-1, int impulse_sample_offset=0, int max_imp_size=0);
+
+  bool IsSparse() const { return m_sparse; }
+
+  // Number of impulse partitions actually stored for a channel. In sparse
+  // mode this is the retained original partition count (<= max_keep).
+  int GetStoredImpulseBlockCount(int ch) const;
+  // Original partition index for stored slot idx (ascending). Dense mode is
+  // an identity map. Returns -1 for invalid indexes.
+  int GetStoredImpulseBlockId(int ch, int idx) const;
+  // Actual persistent impulse storage used by a channel (all channels when no
+  // index is passed), in bytes.
+  int GetStoredImpulseBufferBytes(int ch) const;
+  int GetStoredImpulseBufferBytes() const;
+
+  // Sparse-mode results. GetSparseKeptBlockCount/Id are aliases for the
+  // stored-partition accessors above.
+  int GetSparseKeptBlockCount(int ch) const { return GetStoredImpulseBlockCount(ch); }
+  int GetSparseKeptBlockId(int ch, int idx) const { return GetStoredImpulseBlockId(ch, idx); }
+  double GetSparseDiscardedAbsSum(int ch) const; // E for one channel
+  double GetSparseErrorSum() const { return m_sparse_error_sum; } // max over channels
+
+  // Counters for the partitioned reduction (complex multiply-adds and
+  // partition applications) performed by Avail(). Cumulative until
+  // ResetConvolutionCounters().
+  long long GetComplexMultiplyCount() const { return m_complex_mul_count; }
+  long long GetPartitionApplyCount() const { return m_partition_apply_count; }
+  void ResetConvolutionCounters() { m_complex_mul_count = m_partition_apply_count = 0; }
+
   int GetFFTSize() { return m_fft_size; }
   int GetLatency() { return m_fft_size/2; }
   
@@ -106,6 +160,8 @@ private:
   struct ImpChannelInfo {
     WDL_TypedBuf<WDL_CONVO_IMPULSEBUFf> imp;
     WDL_TypedBuf<char> zflag;
+    WDL_TypedBuf<int> sparse_ids; // original partition index per stored slot (sparse mode); empty = identity
+    double sparse_discarded_abs; // E for this channel (sparse mode)
   };
 
   struct ProcChannelInfo {
@@ -120,11 +176,15 @@ private:
     int hist_pos;
   };
 
-
   WDL_PtrList<ImpChannelInfo> m_impdata;
 
   int m_impulse_len;
   int m_fft_size;
+  bool m_sparse;
+  double m_sparse_error_sum;
+
+  long long m_complex_mul_count;
+  long long m_partition_apply_count;
 
   int m_proc_nch;
   WDL_PtrList<ProcChannelInfo> m_proc;

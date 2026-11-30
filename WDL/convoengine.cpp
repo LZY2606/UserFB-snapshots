@@ -93,6 +93,57 @@ static void WDL_CONVO_CplxMul3(WDL_FFT_COMPLEX *c, WDL_FFT_COMPLEX *a, WDL_CONVO
   } while (n -= 2);
 }
 
+// FFTs one impulse partition into impout (fft_size*2 WDL_CONVO_IMPULSEBUFf
+// entries). Interleaved stereo input (imp2 != NULL) and scaling are handled
+// the same way as the dense SetImpulse path. Returns the zflag value: 0 for a
+// silent partition, 1 if only the second channel has content, 2 otherwise.
+static char WDL_CONVO_PrepareImpBlock(WDL_FFT_REAL *imp, int thissz, WDL_FFT_REAL *imp2,
+                                      WDL_CONVO_IMPULSEBUFf *impout, int fft_size,
+                                      WDL_FFT_REAL scale, bool smallerSizeMode)
+{
+  int i=0;
+  WDL_FFT_REAL mv=0.0;
+  WDL_FFT_REAL mv2=0.0;
+  WDL_FFT_REAL *imptmp = (WDL_FFT_REAL *)impout;
+
+  for (; i < thissz; i ++)
+  {
+    WDL_FFT_REAL v=*imp++;
+    WDL_FFT_REAL v2=(WDL_FFT_REAL)fabs(v);
+    if (v2 > mv) mv=v2;
+
+    imptmp[i*2]=denormal_filter_aggressive(v * scale);
+
+    if (imp2)
+    {
+      v=*imp2++;
+      v2=(WDL_FFT_REAL)fabs(v);
+      if (v2>mv2) mv2=v2;
+      imptmp[i*2+1]=denormal_filter_aggressive(v*scale);
+    }
+    else imptmp[i*2+1]=0.0;
+  }
+  for (; i < fft_size; i ++)
+  {
+    imptmp[i*2]=0.0;
+    imptmp[i*2+1]=0.0;
+  }
+  if (mv>CONVOENGINE_IMPULSE_SILENCE_THRESH||mv2>CONVOENGINE_IMPULSE_SILENCE_THRESH)
+  {
+    char z = mv>CONVOENGINE_IMPULSE_SILENCE_THRESH ? 2 : 1; // 1 means only second channel has content
+    WDL_fft((WDL_FFT_COMPLEX*)impout,fft_size,0);
+
+    if (smallerSizeMode)
+    {
+      int x;
+      const int n=fft_size*2;
+      for(x=0;x<n;x++) impout[x]=(WDL_CONVO_IMPULSEBUFf)imptmp[x];
+    }
+    return z;
+  }
+  return 0;
+}
+
 static bool CompareQueueToBuf(WDL_FastQueue *q, const void *data, int len)
 {
   int offs=0;
@@ -128,6 +179,10 @@ WDL_ConvolutionEngine::WDL_ConvolutionEngine()
   m_impdata.Add(new ImpChannelInfo);
   m_impulse_len=0;
   m_proc_nch=0;
+  m_sparse=false;
+  m_sparse_error_sum=0.0;
+  m_complex_mul_count=0;
+  m_partition_apply_count=0;
 }
 
 WDL_ConvolutionEngine::~WDL_ConvolutionEngine()
@@ -138,6 +193,10 @@ WDL_ConvolutionEngine::~WDL_ConvolutionEngine()
 
 int WDL_ConvolutionEngine::SetImpulse(WDL_ImpulseBuffer *impulse, int fft_size, int impulse_sample_offset, int max_imp_size, bool forceBrute)
 {
+  if (!impulse) return -1;
+  m_sparse=false;
+  m_sparse_error_sum=0.0;
+
   int impulse_len=0;
   int x;
   int nch=impulse->GetNumChannels();
@@ -181,6 +240,10 @@ int WDL_ConvolutionEngine::SetImpulse(WDL_ImpulseBuffer *impulse, int fft_size, 
 
       WDL_CONVO_IMPULSEBUFf *impout=m_impdata.Get(x)->imp.Resize(lenout)+lenout;
       while (lenout-->0) *--impout = (WDL_CONVO_IMPULSEBUFf) *imp++;
+
+      m_impdata.Get(x)->zflag.Resize(0);
+      m_impdata.Get(x)->sparse_ids.Resize(0);
+      m_impdata.Get(x)->sparse_discarded_abs=0.0;
     }
 
     for (x = 0; x < m_proc.GetSize(); x ++)
@@ -220,9 +283,11 @@ int WDL_ConvolutionEngine::SetImpulse(WDL_ImpulseBuffer *impulse, int fft_size, 
 
     WDL_CONVO_IMPULSEBUFf *impout=m_impdata.Get(x)->imp.Resize((nblocks+!!smallerSizeMode)*fft_size*2);
     char *zbuf=m_impdata.Get(x)->zflag.Resize(nblocks);
+    m_impdata.Get(x)->sparse_ids.Resize(0);
+    m_impdata.Get(x)->sparse_discarded_abs=0.0;
     int lenout=impulse->impulses[x].GetSize()-impulse_sample_offset;  
     if (max_imp_size && lenout>max_imp_size) lenout=max_imp_size;
-      
+
     int bl;
     for (bl = 0; bl < nblocks; bl ++)
     {
@@ -231,50 +296,223 @@ int WDL_ConvolutionEngine::SetImpulse(WDL_ImpulseBuffer *impulse, int fft_size, 
       if (thissz > impchunksize) thissz=impchunksize;
 
       lenout -= thissz;
-      int i=0;    
-      WDL_FFT_REAL mv=0.0;
-      WDL_FFT_REAL mv2=0.0;
-      WDL_FFT_REAL *imptmp = (WDL_FFT_REAL *)impout; //-V615
-
-      for (; i < thissz; i ++)
-      {
-        WDL_FFT_REAL v=*imp++;
-        WDL_FFT_REAL v2=(WDL_FFT_REAL)fabs(v);
-        if (v2 > mv) mv=v2;
-
-        imptmp[i*2]=denormal_filter_aggressive(v * scale);
-
-        if (imp2)
-        {
-          v=*imp2++;
-          v2=(WDL_FFT_REAL)fabs(v);
-          if (v2>mv2) mv2=v2;
-          imptmp[i*2+1]=denormal_filter_aggressive(v*scale);
-        }
-        else imptmp[i*2+1]=0.0;
-      }
-      for (; i < fft_size; i ++)
-      {
-        imptmp[i*2]=0.0;
-        imptmp[i*2+1]=0.0;
-      }
-      if (mv>CONVOENGINE_IMPULSE_SILENCE_THRESH||mv2>CONVOENGINE_IMPULSE_SILENCE_THRESH)
-      {
-        *zbuf++=mv>CONVOENGINE_IMPULSE_SILENCE_THRESH ? 2 : 1; // 1 means only second channel has content
-        WDL_fft((WDL_FFT_COMPLEX*)impout,fft_size,0);
-
-        if (smallerSizeMode)
-        {
-          int x,n=fft_size*2;
-          for(x=0;x<n;x++) impout[x]=(WDL_CONVO_IMPULSEBUFf)imptmp[x];
-        }
-      }
-      else *zbuf++=0;
+      *zbuf++=WDL_CONVO_PrepareImpBlock(imp,thissz,imp2,impout,fft_size,scale,smallerSizeMode);
+      if (imp) imp += thissz;
+      if (imp2) imp2 += thissz;
 
       impout+=fft_size*2;
     }
   }
   return m_fft_size/2;
+}
+
+struct WDL_CONVO_SparseScore
+{
+  int id;
+  double score;
+};
+
+static int WDL_CONVO_SparseScoreCmp(const void *a, const void *b)
+{
+  const WDL_CONVO_SparseScore *x=(const WDL_CONVO_SparseScore *)a;
+  const WDL_CONVO_SparseScore *y=(const WDL_CONVO_SparseScore *)b;
+  if (x->score > y->score) return -1;
+  if (x->score < y->score) return 1;
+  return x->id - y->id; // equal energy: keep the earlier partition
+}
+
+int WDL_ConvolutionEngine::SetImpulseSparse(WDL_ImpulseBuffer *impulse, int max_keep, int head_keep,
+                                            int fft_size, int impulse_sample_offset, int max_imp_size)
+{
+  if (!impulse || max_keep<0 || head_keep<0 || impulse_sample_offset<0) return -1;
+
+  int nch=impulse->GetNumChannels();
+  if (nch<1) return -1;
+
+  // Same mono-signal detection as SetImpulse, so an impulse buffer that the
+  // dense engine treats as mono is treated as mono here too.
+  if (nch>2) return -1;
+  if (nch>1)
+  {
+    int x;
+    for (x = 1; x < nch; x ++)
+    {
+      if (impulse->impulses[x].GetSize()!=impulse->impulses[0].GetSize()||
+          memcmp(impulse->impulses[x].Get(),impulse->impulses[0].Get(),
+            impulse->impulses[0].GetSize()*sizeof(WDL_FFT_REAL)))
+            break;
+    }
+    if (x >= nch) nch=1;
+  }
+
+  int chlen[2]={0,0};
+  int impulse_len=0;
+  for (int x = 0; x < nch; x ++)
+  {
+    int l=impulse->impulses[x].GetSize()-impulse_sample_offset;
+    if (l<0) l=0;
+    if (max_imp_size && l>max_imp_size) l=max_imp_size;
+    chlen[x]=l;
+    if (impulse_len < l) impulse_len=l;
+  }
+  // A shorter later channel would be read past its end by the shared
+  // processing length (the dense engine has the same requirement).
+  for (int x = 1; x < nch; x ++)
+    if (chlen[x]!=chlen[0]) return -1;
+
+  if (fft_size<=0)
+  {
+    int msz=fft_size<=-16? -fft_size*2 : 32768;
+    fft_size=32;
+    while (fft_size < impulse_len*2 && fft_size < msz) fft_size*=2;
+  }
+  if (fft_size<4 || (fft_size&(fft_size-1))) return -1;
+
+  const int impchunksize=fft_size/2;
+  const int nblocks=(impulse_len+impchunksize-1)/impchunksize;
+  const bool smallerSizeMode=sizeof(WDL_CONVO_IMPULSEBUFf)!=sizeof(WDL_FFT_REAL);
+  const WDL_FFT_REAL scale=(WDL_FFT_REAL) (1.0/fft_size);
+
+  WDL_PtrList<ImpChannelInfo> newlist;
+  double error_sum=0.0;
+  int ret=0;
+
+  for (int x = 0; x < nch; x ++)
+  {
+    const int nb=(chlen[x]+impchunksize-1)/impchunksize;
+    const int mandatory=nb<head_keep?nb:head_keep;
+    if (mandatory>max_keep) { ret=-2; break; }
+    const int keepcnt=nb<max_keep?nb:max_keep;
+    const int optional=keepcnt-mandatory;
+
+    WDL_TypedBuf<double> scores;
+    WDL_TypedBuf<char> keepmask;
+    if (nb>0)
+    {
+      if (!scores.ResizeOK(nb) || !keepmask.ResizeOK(nb)) { ret=-3; break; }
+      memset(keepmask.Get(),0,nb);
+      const WDL_FFT_REAL *base=impulse->impulses[x].Get()+impulse_sample_offset;
+      for (int id = 0; id < nb; id ++)
+      {
+        int thissz=chlen[x]-id*impchunksize;
+        if (thissz>impchunksize) thissz=impchunksize;
+        const WDL_FFT_REAL *p=base+(size_t)id*impchunksize;
+        double s=0.0;
+        for (int i = 0; i < thissz; i ++) s+=fabs((double)p[i]);
+        scores.Get()[id]=s;
+      }
+      for (int id = 0; id < mandatory; id ++) keepmask.Get()[id]=1;
+    }
+
+    if (optional>0)
+    {
+      const int ncand=nb-mandatory;
+      WDL_TypedBuf<WDL_CONVO_SparseScore> cand;
+      if (!cand.ResizeOK(ncand)) { ret=-3; break; }
+      for (int j = 0; j < ncand; j ++)
+      {
+        cand.Get()[j].id=mandatory+j;
+        cand.Get()[j].score=scores.Get()[mandatory+j];
+      }
+      qsort(cand.Get(),(size_t)ncand,sizeof(WDL_CONVO_SparseScore),WDL_CONVO_SparseScoreCmp);
+      for (int j = 0; j < optional; j ++) keepmask.Get()[cand.Get()[j].id]=1;
+    }
+
+    double E=0.0;
+    int kept=0;
+    for (int id = 0; id < nb; id ++)
+    {
+      if (keepmask.Get()[id]) kept++;
+      else E+=scores.Get()[id];
+    }
+
+    ImpChannelInfo *ni=new ImpChannelInfo;
+    ni->sparse_discarded_abs=E;
+    WDL_CONVO_IMPULSEBUFf *dst=NULL;
+    char *zbuf=NULL;
+    int *idbuf=NULL;
+    if (kept>0)
+    {
+      dst=ni->imp.ResizeOK((kept+!!smallerSizeMode)*fft_size*2);
+      zbuf=ni->zflag.ResizeOK(kept);
+      idbuf=ni->sparse_ids.ResizeOK(kept);
+      if (!dst || !zbuf || !idbuf) { delete ni; ret=-3; break; }
+    }
+
+    const WDL_FFT_REAL *base=impulse->impulses[x].Get()+impulse_sample_offset;
+    int slot=0;
+    for (int id = 0; id < nb; id ++)
+    {
+      if (!keepmask.Get()[id]) continue;
+      int thissz=chlen[x]-id*impchunksize;
+      if (thissz>impchunksize) thissz=impchunksize;
+      idbuf[slot]=id;
+      zbuf[slot]=WDL_CONVO_PrepareImpBlock((WDL_FFT_REAL *)base+(size_t)id*impchunksize,
+                                           thissz,NULL,dst,fft_size,scale,smallerSizeMode);
+      dst+=fft_size*2;
+      slot++;
+    }
+
+    if (E>error_sum) error_sum=E;
+    newlist.Add(ni);
+  }
+
+  if (ret<0)
+  {
+    newlist.Empty(true);
+    return ret;
+  }
+
+  // Commit: the previous impulse is only replaced once everything succeeded.
+  m_impdata.SwapContentsWith(&newlist);
+  newlist.Empty(true); // old impulse channels
+  m_impulse_len=impulse_len;
+  m_fft_size=fft_size;
+  m_sparse=true;
+  m_sparse_error_sum=error_sum;
+  m_proc_nch=-1;
+  return m_fft_size/2;
+}
+
+int WDL_ConvolutionEngine::GetStoredImpulseBlockCount(int ch) const
+{
+  const ImpChannelInfo *inf=m_impdata.Get(ch);
+  if (!inf) return 0;
+  if (m_sparse) return inf->sparse_ids.GetSize();
+  if (m_fft_size<1) return 0;
+  const int chunk=m_fft_size/2;
+  return (m_impulse_len+chunk-1)/chunk;
+}
+
+int WDL_ConvolutionEngine::GetStoredImpulseBlockId(int ch, int idx) const
+{
+  const ImpChannelInfo *inf=m_impdata.Get(ch);
+  if (!inf || idx<0) return -1;
+  if (m_sparse)
+  {
+    if (idx>=inf->sparse_ids.GetSize()) return -1;
+    return inf->sparse_ids.Get()[idx];
+  }
+  return idx<GetStoredImpulseBlockCount(ch) ? idx : -1;
+}
+
+int WDL_ConvolutionEngine::GetStoredImpulseBufferBytes(int ch) const
+{
+  const ImpChannelInfo *inf=m_impdata.Get(ch);
+  return inf ? inf->imp.GetSizeBytes() : 0;
+}
+
+int WDL_ConvolutionEngine::GetStoredImpulseBufferBytes() const
+{
+  int v=0;
+  for (int x = 0; x < m_impdata.GetSize(); x ++) v+=m_impdata.Get(x)->imp.GetSizeBytes();
+  return v;
+}
+
+double WDL_ConvolutionEngine::GetSparseDiscardedAbsSum(int ch) const
+{
+  const ImpChannelInfo *inf=m_impdata.Get(ch);
+  return inf && m_sparse ? inf->sparse_discarded_abs : 0.0;
 }
 
 
@@ -487,6 +725,12 @@ int WDL_ConvolutionEngine::Avail(int want)
     bool allow_mono_input_mode=true;
     bool mono_impulse_mode=false;
 
+    // Sparse channels store their own (real-only) spectrum, so the dense
+    // "identical inputs" shortcut (which reads the second channel's spectrum
+    // out of the first channel's imaginary part) cannot be used. The separate
+    // per-channel path produces the same convolution.
+    if (m_sparse) allow_mono_input_mode=false;
+
     if (m_impdata.GetSize()==1 && pinf2 &&
         pinf2->samplehist.GetSize()&&pinf2->overlaphist.GetSize() &&
         pinf->samplesin.Available()==pinf2->samplesin.Available() &&
@@ -597,12 +841,19 @@ int WDL_ConvolutionEngine::Avail(int want)
       }
 
       int applycnt=0;
-      char *useImpSilentList=m_impdata.Get(srcc)->zflag.GetSize() == nblocks ? m_impdata.Get(srcc)->zflag.Get() : NULL;
+      ImpChannelInfo *impinf=m_impdata.Get(srcc);
+      // In sparse mode only the retained partitions are stored and reduced.
+      // Sample-history ring stays sized by the original block count so each
+      // retained partition keeps its original delay.
+      const int impblocks=m_sparse ? impinf->sparse_ids.GetSize() : nblocks;
+      const int *sparseids=m_sparse ? impinf->sparse_ids.Get() : NULL;
+      char *useImpSilentList=impinf->zflag.GetSize() == impblocks ? impinf->zflag.Get() : NULL;
 
-      WDL_CONVO_IMPULSEBUFf *impulseptr=m_impdata.Get(srcc)->imp.Get();
-      for (int i = 0; i < nblocks; i ++, impulseptr+=m_fft_size*2)
+      WDL_CONVO_IMPULSEBUFf *impulseptr=impinf->imp.Get();
+      for (int i = 0; i < impblocks; i ++, impulseptr+=m_fft_size*2)
       {
-        int srchistpos = histpos-i;
+        int blockid = sparseids ? sparseids[i] : i;
+        int srchistpos = histpos-blockid;
         if (srchistpos < 0) srchistpos += nblocks;
 
         if (useImpSilentList && useImpSilentList[i]<mzfl) continue;
@@ -615,6 +866,8 @@ int WDL_ConvolutionEngine::Avail(int want)
         else // replace output
           WDL_CONVO_CplxMul2((WDL_FFT_COMPLEX*)workbuf2,(WDL_FFT_COMPLEX*)samplehist,(WDL_CONVO_IMPULSEBUFCPLXf*)impulseptr,m_fft_size);  
 
+        m_partition_apply_count++;
+        m_complex_mul_count += m_fft_size;
       }
       if (!applycnt)
         memset(workbuf2,0,m_fft_size*2*sizeof(WDL_FFT_REAL));
