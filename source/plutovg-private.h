@@ -78,6 +78,8 @@ typedef enum {
     PLUTOVG_GRADIENT_TYPE_RADIAL
 } plutovg_gradient_type_t;
 
+typedef void (*plutovg_gradient_colortable_func_t)(const plutovg_gradient_stop_t* stops, int nstops, float opacity, int long_arc, uint32_t* colortable, int size);
+
 typedef struct {
     plutovg_paint_t base;
     plutovg_gradient_type_t type;
@@ -85,6 +87,8 @@ typedef struct {
     plutovg_matrix_t matrix;
     plutovg_gradient_stop_t* stops;
     int nstops;
+    int long_arc;
+    plutovg_gradient_colortable_func_t build_colortable;
     float values[6];
 } plutovg_gradient_paint_t;
 

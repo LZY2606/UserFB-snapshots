@@ -1409,6 +1409,30 @@ PLUTOVG_API plutovg_paint_t* plutovg_paint_create_radial_gradient(float cx, floa
     plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const plutovg_matrix_t* matrix);
 
 /**
+ * @brief Creates a linear gradient paint interpolated perceptually in OKLCH.
+ *
+ * Aside from the perceptual color interpolation, the parameters match
+ * `plutovg_paint_create_linear_gradient()`. Stops keep their sRGB colors.
+ *
+ * @param long_arc Nonzero to follow the long hue arc, zero for the short arc.
+ * @return A pointer to the created `plutovg_paint_t` object.
+ */
+PLUTOVG_API plutovg_paint_t* plutovg_paint_create_linear_gradient_oklch(float x1, float y1, float x2, float y2,
+    plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const plutovg_matrix_t* matrix, int long_arc);
+
+/**
+ * @brief Creates a radial gradient paint interpolated perceptually in OKLCH.
+ *
+ * Aside from the perceptual color interpolation, the parameters match
+ * `plutovg_paint_create_radial_gradient()`. Stops keep their sRGB colors.
+ *
+ * @param long_arc Nonzero to follow the long hue arc, zero for the short arc.
+ * @return A pointer to the created `plutovg_paint_t` object.
+ */
+PLUTOVG_API plutovg_paint_t* plutovg_paint_create_radial_gradient_oklch(float cx, float cy, float cr, float fx, float fy, float fr,
+    plutovg_spread_method_t spread, const plutovg_gradient_stop_t* stops, int nstops, const plutovg_matrix_t* matrix, int long_arc);
+
+/**
  * @brief Creates a texture paint from a surface.
  *
  * @param surface The texture surface.

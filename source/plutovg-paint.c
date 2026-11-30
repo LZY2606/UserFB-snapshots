@@ -418,6 +418,8 @@ static plutovg_gradient_paint_t* plutovg_gradient_create(plutovg_gradient_type_t
     gradient->matrix = matrix ? *matrix : PLUTOVG_IDENTITY_MATRIX;
     gradient->stops = (plutovg_gradient_stop_t*)(gradient + 1);
     gradient->nstops = nstops;
+    gradient->long_arc = 0;
+    gradient->build_colortable = NULL;
 
     float prev_offset = 0.f;
     for(int i = 0; i < nstops; ++i) {

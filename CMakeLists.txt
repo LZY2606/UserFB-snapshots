@@ -10,6 +10,7 @@ set(plutovg_sources
     source/plutovg-blend.c
     source/plutovg-canvas.c
     source/plutovg-font.c
+    source/plutovg-gradient-colors.c
     source/plutovg-matrix.c
     source/plutovg-paint.c
     source/plutovg-path.c
@@ -23,6 +24,7 @@ set(plutovg_sources
 set(plutovg_headers
     include/plutovg.h
     source/plutovg-private.h
+    source/plutovg-gradient-colors.h
     source/plutovg-utils.h
     source/plutovg-ft-math.h
     source/plutovg-ft-raster.h

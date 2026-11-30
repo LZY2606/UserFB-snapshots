@@ -1013,34 +1013,24 @@ static void plutovg_blend_color(plutovg_canvas_t* canvas, const plutovg_color_t*
     }
 }
 
-static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradient_paint_t* gradient, const plutovg_span_buffer_t* span_buffer)
+static void plutovg_gradient_build_colortable(const plutovg_gradient_paint_t* gradient, float opacity, uint32_t* colortable)
 {
-    if(gradient->nstops == 0)
-        return;
-    plutovg_state_t* state = canvas->state;
-    gradient_data_t data;
-    data.spread = gradient->spread;
-    data.matrix = gradient->matrix;
-    plutovg_matrix_multiply(&data.matrix, &data.matrix, &state->matrix);
-    if(!plutovg_matrix_invert(&data.matrix, &data.matrix))
-        return;
     int i, pos = 0, nstops = gradient->nstops;
     const plutovg_gradient_stop_t *curr, *next, *start, *last;
     uint32_t curr_color, next_color, last_color;
     uint32_t dist, idist;
     float delta, t, incr, fpos;
-    float opacity = state->opacity;
 
     start = gradient->stops;
     curr = start;
     curr_color = premultiply_color_with_opacity(&curr->color, opacity);
 
-    data.colortable[pos++] = curr_color;
+    colortable[pos++] = curr_color;
     incr = 1.0f / COLOR_TABLE_SIZE;
     fpos = 1.5f * incr;
 
     while(fpos <= curr->offset) {
-        data.colortable[pos] = data.colortable[pos - 1];
+        colortable[pos] = colortable[pos - 1];
         ++pos;
         fpos += incr;
     }
@@ -1056,7 +1046,7 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
             t = (fpos - curr->offset) * delta;
             dist = (uint32_t)(255 * t);
             idist = 255 - dist;
-            data.colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
+            colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
             ++pos;
             fpos += incr;
         }
@@ -1067,8 +1057,26 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
     last = start + nstops - 1;
     last_color = premultiply_color_with_opacity(&last->color, opacity);
     for(; pos < COLOR_TABLE_SIZE; ++pos) {
-        data.colortable[pos] = last_color;
+        colortable[pos] = last_color;
     }
+}
+
+static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradient_paint_t* gradient, const plutovg_span_buffer_t* span_buffer)
+{
+    if(gradient->nstops == 0)
+        return;
+    plutovg_state_t* state = canvas->state;
+    gradient_data_t data;
+    data.spread = gradient->spread;
+    data.matrix = gradient->matrix;
+    plutovg_matrix_multiply(&data.matrix, &data.matrix, &state->matrix);
+    if(!plutovg_matrix_invert(&data.matrix, &data.matrix))
+        return;
+
+    if(gradient->build_colortable)
+        gradient->build_colortable(gradient->stops, gradient->nstops, state->opacity, gradient->long_arc, data.colortable, COLOR_TABLE_SIZE);
+    else
+        plutovg_gradient_build_colortable(gradient, state->opacity, data.colortable);
 
     if(gradient->type == PLUTOVG_GRADIENT_TYPE_LINEAR) {
         data.values.linear.x1 = gradient->values[0];

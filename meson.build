@@ -50,6 +50,7 @@ plutovg_sources = [
     'source/plutovg-blend.c',
     'source/plutovg-canvas.c',
     'source/plutovg-font.c',
+    'source/plutovg-gradient-colors.c',
     'source/plutovg-matrix.c',
     'source/plutovg-paint.c',
     'source/plutovg-path.c',
