@@ -76,7 +76,10 @@ SRC_STATE *
 src_delete (SRC_STATE *state)
 {
 	if (state)
+	{
+		compact_ctx_release (state) ;
 		state->vt->close (state) ;
+	}
 
 	return NULL ;
 } /* src_state */
@@ -274,6 +277,8 @@ src_reset (SRC_STATE *state)
 	state->saved_data = NULL ;
 	state->saved_frames = 0 ;
 
+	compact_ctx_reset (state) ;
+
 	state->error = SRC_ERR_NO_ERROR ;
 
 	return SRC_ERR_NO_ERROR ;
@@ -392,6 +397,8 @@ src_strerror (int error)
 				return "Internal error : Bad length in prepare_data ()." ;
 		case SRC_ERR_BAD_INTERNAL_STATE :
 				return "Error : Someone is trampling on my internal state." ;
+		case SRC_ERR_COMPACT_SPACE :
+				return "Compact processing needs a non-overlapping output window to continue." ;
 
 		case SRC_ERR_MAX_ERROR :
 				return "Placeholder. No error defined for this error number." ;

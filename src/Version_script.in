@@ -43,3 +43,10 @@
 	global:
 		src_clone ;
 } @PACKAGE@.so.0.1;
+
+@PACKAGE@.so.0.3
+{
+	global:
+		src_process_compact ;
+		src_compact_scratch_size ;
+} @PACKAGE@.so.0.2;

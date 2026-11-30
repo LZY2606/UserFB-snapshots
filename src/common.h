@@ -129,10 +129,31 @@ typedef enum SRC_ERROR
 	SRC_ERR_NO_VARIABLE_RATIO,
 	SRC_ERR_SINC_PREPARE_DATA_BAD_LEN,
 	SRC_ERR_BAD_INTERNAL_STATE,
+	SRC_ERR_COMPACT_SPACE,
 
 	/* This must be the last error number. */
 	SRC_ERR_MAX_ERROR
 } SRC_ERROR ;
+
+/*
+** Bounded staging context for the forward in-place compaction entry point.
+** All sizes are in interleaved frames; the backing storage never grows with
+** the number of frames presented in a single call or with the recording
+** length.
+*/
+typedef struct
+{	float	*staging ;		/* Frames accepted but not yet handed to the converter. */
+	float	*work ;			/* Private output slot used while driving the converter. */
+
+	long	staging_cap ;	/* Capacity of staging in frames. */
+	long	staging_len ;	/* Frames currently held in staging. */
+
+	long	work_cap ;		/* Capacity of work in frames. */
+	long	work_len ;		/* Frames stored in work. */
+	long	work_pos ;		/* First not yet delivered frame in work. */
+
+	int		done ;			/* All input accepted, tail drained and read empty. */
+} SRC_COMPACT_CTX ;
 
 typedef struct SRC_STATE_VT_tag
 {
@@ -169,6 +190,12 @@ struct SRC_STATE_tag
 	void			*user_callback_data ;
 	long			saved_frames ;
 	const float		*saved_data ;
+
+	/* Non zero for converters allowed to use src_process_compact(). */
+	int				compact_capable ;
+
+	/* Bounded staging state for src_process_compact(). */
+	SRC_COMPACT_CTX	*compact ;
 
 	/* Pointer to data to converter specific data. */
 	void	*private_data ;
@@ -246,6 +273,14 @@ static inline int
 is_bad_src_ratio (double ratio)
 {	return (ratio < (1.0 / SRC_MAX_RATIO) || ratio > (1.0 * SRC_MAX_RATIO)) ;
 } /* is_bad_src_ratio */
+
+/* In src_compact.c : lifecycle of the bounded compaction staging. */
+SRC_ERROR compact_ctx_prepare (SRC_STATE *state, long scratch_frames) ;
+void compact_ctx_reset (SRC_STATE *state) ;
+void compact_ctx_release (SRC_STATE *state) ;
+
+/* In src_sinc.c : filter working window, in interleaved frames per channel side. */
+long sinc_half_filter_frames (SRC_STATE *state) ;
 
 
 #endif	/* COMMON_H_INCLUDED */

@@ -281,6 +281,7 @@ sinc_state_new (int converter_type, int channels, SRC_ERROR *error)
 
 	state->channels = channels ;
 	state->mode = SRC_MODE_PROCESS ;
+	state->compact_capable = SRC_TRUE ;
 
 	if (state->channels == 1)
 		state->vt = &sinc_mono_state_vt ;
@@ -339,6 +340,9 @@ sinc_copy (SRC_STATE *state)
 	if (!to)
 		return NULL ;
 	memcpy (to, state, sizeof (SRC_STATE)) ;
+
+	/* The compaction staging is call-scoped state and must not be shared. */
+	to->compact = NULL ;
 
 
 	SINC_FILTER* from_filter = (SINC_FILTER*) state->private_data ;
@@ -1250,3 +1254,21 @@ sinc_close (SRC_STATE *state)
 		state = NULL ;
 	}
 } /* sinc_close */
+
+/*
+** The filter working window in interleaved frames on one side of the output
+** point, evaluated for ratio == 1.0. Callers handling ratios below one have
+** to widen it by dividing by the ratio exactly like the process functions do.
+*/
+LIBSAMPLERATE_DLL_PRIVATE long
+sinc_half_filter_frames (SRC_STATE *state)
+{
+	SINC_FILTER *filter ;
+
+	if (state == NULL || state->private_data == NULL)
+		return 0 ;
+
+	filter = (SINC_FILTER*) state->private_data ;
+
+	return (long) psf_lrint ((filter->coeff_half_len + 2.0) / filter->index_inc) + 1 ;
+} /* sinc_half_filter_frames */

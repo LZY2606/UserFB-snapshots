@@ -86,6 +86,62 @@ SRC_STATE* src_delete (SRC_STATE *state) ;
 int src_process (SRC_STATE *state, SRC_DATA *data) ;
 
 /*
+**	SRC_COMPACT describes one mutable work area shared by the input and
+**	output of a src_process_compact() call. All frame offsets and capacities
+**	are in interleaved frames (not samples) and are relative to work_area.
+**
+**		input_frame / input_frames locate the live input inside the work area.
+**		output_frame / output_frames locate the output slot, which is allowed
+**		to start at or before the input start so that the conversion can be
+**		compacted in place.
+**		work_frames is the total capacity of work_area in frames.
+**		scratch_frames, if non zero, asks for a bounded per-instance staging
+**		area of that many frames; the same area is reused across calls and
+**		never grows with the number of frames handed in. A value of zero
+**		keeps whatever staging area the instance already has.
+**		end_of_input marks the final chunk of the current recording.
+**
+**	On return input_frames_used and output_frames_gen report how many input
+**	frames were accepted and how many output frames were actually delivered.
+**	Accepted input frames may have been copied into internal staging, so they
+**	do not have to be presented again even if the work area is reused.
+*/
+
+typedef struct
+{	float	*work_area ;
+
+	long	work_frames ;
+
+	long	input_frame, input_frames ;
+	long	output_frame, output_frames ;
+
+	long	input_frames_used, output_frames_gen ;
+
+	long	scratch_frames ;
+
+	int		end_of_input ;
+
+	double	src_ratio ;
+} SRC_COMPACT ;
+
+/*
+**	Forward in-place compaction entry point. Only the three SINC converters
+**	are supported. Returns SRC_ERR_NO_ERROR on success, a recoverable
+**	SRC_ERR_COMPACT_SPACE error when the current layout cannot make progress
+**	without overwriting live input (the undelivered audio is retained), or any
+**	of the other SRC_ERR_* values for hard failures.
+*/
+
+int src_process_compact (SRC_STATE *state, SRC_COMPACT *compact) ;
+
+/*
+**	Return the number of interleaved frames of bounded staging storage
+**	currently owned by the instance for use by src_process_compact().
+*/
+
+long src_compact_scratch_size (SRC_STATE *state) ;
+
+/*
 **	Callback based processing function. Read up to frames worth of data from
 **	the converter int *data and return frames read or -1 on error.
 */
