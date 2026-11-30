@@ -23,6 +23,16 @@ import * as strictcspChecks from './checks/strictcsp_checks';
 import * as csp from './csp';
 import {Csp, Version} from './csp';
 import {Finding} from './finding';
+import {planPolicyRemediation} from './remediation';
+
+export {planPolicyRemediation};
+export type {
+  PlanPolicyRemediationInput,
+  PlanPolicyRemediationResult,
+  RemediationCandidate,
+  RemediationReport,
+} from './remediation';
+export {RemediationStatus} from './remediation';
 
 
 
