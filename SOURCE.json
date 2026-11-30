@@ -1,0 +1,10 @@
+{
+  "repo": "https://github.com/mapbox/earcut.hpp",
+  "commit": "2fbafada15dbe5350c606426e17111b91a964e55",
+  "license": "ISC",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "include"
+  ]
+}
