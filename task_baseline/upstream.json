@@ -1,0 +1,17 @@
+{
+  "repo": "RandyGaul/cute_headers",
+  "commit": "476d688d8cdcaf1c3890a106a6421849a29ed988",
+  "license": "Zlib OR Unlicense（保留头文件与仓库许可）",
+  "archived_paths": [
+    "LICENSE",
+    "cute_spritebatch.h"
+  ],
+  "archive_sha256": "88032e7608685c41e9c522864033b60fddeb691d1e7f2e1f58f69dae19cba77c",
+  "overlay": [],
+  "excluded_gitmodules": true,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
