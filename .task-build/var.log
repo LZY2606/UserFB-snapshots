@@ -1,0 +1,10 @@
+-- Package file name is bcg729-1.1.2
+== normal ==
+PASS normal
+== variant large_root ==
+DETECTED variant=large_root
+  CONTENT_MISMATCH instance=sweep_s0_v0_g1023 frame=0 subframe=0 field=excitation expected=-432 actual=243
+== variant subframe_seed ==
+DETECTED variant=subframe_seed
+  CONTENT_MISMATCH instance=sweep_s0_v0_g1023 frame=0 subframe=1 field=excitation expected=280 actual=34
+CNG_VARIANTS_OK: normal passes, both variants fail on content
