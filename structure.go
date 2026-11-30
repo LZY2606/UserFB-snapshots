@@ -149,11 +149,20 @@ type MasterPlaylist struct {
 	Variants            []*Variant
 	Args                string // optional arguments placed after URI (URI?Args)
 	CypherVersion       string // non-standard tag for Widevine (see also WV struct)
+	ContentSteering     *ContentSteering
 	buf                 bytes.Buffer
 	ver                 uint8
 	independentSegments bool
 	Custom              map[string]CustomTag
 	customDecoders      []CustomDecoder
+}
+
+// ContentSteering structure represents EXT-X-CONTENT-STEERING tag in a
+// master playlist. It identifies the content steering manifest and the
+// pathway to start with.
+type ContentSteering struct {
+	ServerURI string // SERVER-URI attribute
+	PathwayID string // PATHWAY-ID attribute (optional)
 }
 
 // Variant structure represents variants for master playlist.
@@ -182,21 +191,24 @@ type VariantParams struct {
 	VideoRange       string
 	HDCPLevel        string
 	FrameRate        float64        // EXT-X-STREAM-INF
+	PathwayID        string         // EXT-X-STREAM-INF PATHWAY-ID attribute
+	StableVariantID  string         // EXT-X-STREAM-INF STABLE-VARIANT-ID attribute
 	Alternatives     []*Alternative // EXT-X-MEDIA
 }
 
 // Alternative structure represents EXT-X-MEDIA tag in variants.
 type Alternative struct {
-	GroupId         string
-	URI             string
-	Type            string
-	Language        string
-	Name            string
-	Default         bool
-	Autoselect      string
-	Forced          string
-	Characteristics string
-	Subtitles       string
+	GroupId           string
+	URI               string
+	Type              string
+	Language          string
+	Name              string
+	Default           bool
+	Autoselect        string
+	Forced            string
+	Characteristics   string
+	Subtitles         string
+	StableRenditionID string // STABLE-RENDITION-ID attribute
 }
 
 // MediaSegment structure represents a media segment included in a
