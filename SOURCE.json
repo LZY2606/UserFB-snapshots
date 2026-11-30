@@ -1,0 +1,17 @@
+{
+  "repo": "https://github.com/erich666/GraphicsGems",
+  "commit": "bc3bc545fd5545027fc2d050b797226d3a1123a2",
+  "license": "Graphics Gems code EULA",
+  "exported": [
+    "LICENSE.md",
+    "README.md",
+    "fakeirisgl.c",
+    "fakeirisgl.h",
+    "gemsiv/arcball/Ball.c",
+    "gemsiv/arcball/Ball.h",
+    "gemsiv/arcball/BallAux.c",
+    "gemsiv/arcball/BallAux.h",
+    "gemsiv/arcball/BallMath.c",
+    "gemsiv/arcball/BallMath.h"
+  ]
+}
