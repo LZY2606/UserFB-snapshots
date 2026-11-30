@@ -157,6 +157,258 @@ CSG.prototype = {
     var csg = this.clone();
     csg.polygons.map(function(p) { p.flip(); });
     return csg;
+  },
+
+  // Build a reusable cross-section profile of this solid along `normal`. The
+  // height of a point is its projection onto the (unit) direction, so
+  // `height = normal.dot(point)`. For every interval between two adjacent
+  // projected vertex heights the profile stores a quadratic polynomial
+  // `c0 + c1 * (h - from) + c2 * (h - from)^2` giving the area of the solid's
+  // intersection with the plane at that height. The coefficients are computed
+  // once from the closed, oriented polygons already in this solid; area queries
+  // and volume queries never touch the polygons or run Boolean operations
+  // again.
+  //
+  // `area(height)` measures the plane that cuts the solid; regions inside the
+  // solid count, holes are subtracted and disjoint solids are added. A height
+  // that lands exactly on a vertex height defaults to the limit from above;
+  // pass `side: "below"` for the limit from below. Outside the projected
+  // extent of the solid the area is zero.
+  //
+  // `volume(lo, hi)` integrates that area between two arbitrary heights. It
+  // works across segment boundaries and inside a segment and returns a
+  // non-negative value (the arguments may be given in either order).
+  createAreaProfile: function(normal) {
+    var direction = new CSG.Vector(normal);
+    var length = direction.length();
+    if (!(length > 1e-12) || !isFinite(length)) {
+      throw new Error('CSG.createAreaProfile: normal must be a non-zero vector');
+    }
+    var n = direction.dividedBy(length);
+    var polygons = this.polygons;
+    var tol = CSG.Plane.EPSILON;
+    var i, j;
+
+    // Project every polygon onto the slice direction. Faces that lie in a
+    // plane perpendicular to `n` (a flat top or bottom) span no height and
+    // only touch a slice plane when it is coplanar with them, so they never
+    // bound a cross-section; every other face contributes one boundary
+    // segment at each cut. Near-horizontal faces are subject to the library's
+    // EPSILON: a face whose projected thickness is within tolerance is
+    // treated as flat.
+    var faces = [];
+    var heightsSet = [];
+    for (i = 0; i < polygons.length; i++) {
+      var polygon = polygons[i];
+      var vertices = polygon.vertices;
+      if (vertices.length < 3) continue;
+      var outline = [];
+      var minHeight = Infinity;
+      var maxHeight = -Infinity;
+      for (j = 0; j < vertices.length; j++) {
+        var h = n.dot(vertices[j].pos);
+        outline.push({ h: h, pos: vertices[j].pos });
+        heightsSet.push(h);
+        if (h < minHeight) minHeight = h;
+        if (h > maxHeight) maxHeight = h;
+      }
+      if (maxHeight - minHeight <= tol) continue;
+      faces.push({ outline: outline, normal: polygon.plane.normal });
+    }
+    if (!faces.length) {
+      return new CSG.AreaProfile([], n);
+    }
+
+    // The set of faces that cross a slice plane and the linear motion of each
+    // intersection endpoint only change when the plane passes a vertex, so
+    // the projected vertex heights partition the solid into intervals on
+    // which the cross-section area is one quadratic polynomial of the height.
+    heightsSet.sort(function(a, b) { return a - b; });
+    var heights = [];
+    for (i = 0; i < heightsSet.length; i++) {
+      if (!heights.length || heightsSet[i] - heights[heights.length - 1] > tol) {
+        heights.push(heightsSet[i]);
+      }
+    }
+
+    // Intersect one face with the plane at `height` and return the resulting
+    // boundary segment, or null when the plane misses it. Convex polygons
+    // cross a plane in a single segment; its direction is chosen so the
+    // solid lies to its left when viewed from +n, which makes outward-facing
+    // faces wind the cross-section counter-clockwise and cavity walls wind it
+    // clockwise (so holes subtract naturally).
+    var cutFace = function(face, height) {
+      var loop = face.outline;
+      var points = [];
+      for (var p = 0; p < loop.length; p++) {
+        var va = loop[p];
+        var vb = loop[(p + 1) % loop.length];
+        var da = va.h - height;
+        var db = vb.h - height;
+        if (Math.abs(da) <= tol) da = 0;
+        if (Math.abs(db) <= tol) db = 0;
+        if ((da <= 0 && db > 0) || (da > 0 && db <= 0)) {
+          var s = da / (da - db);
+          points.push(va.pos.lerp(vb.pos, s));
+        }
+      }
+      if (points.length < 2) return null;
+      var direction = n.cross(face.normal);
+      var low = 0;
+      var high = 0;
+      for (var q = 1; q < points.length; q++) {
+        if (direction.dot(points[q]) < direction.dot(points[low])) low = q;
+        if (direction.dot(points[q]) > direction.dot(points[high])) high = q;
+      }
+      if (low === high) return null;
+      return [points[low], points[high]];
+    };
+
+    // Area of the cross-section at an interior height, via the shoelace sum
+    // n . (p x q) over the oriented boundary segments. Every such segment
+    // lies in the slice plane with the plane normal `n`, so summing their
+    // pairwise cross products gives twice the signed area directly, holes
+    // included.
+    var areaAt = function(height) {
+      var twiceArea = 0;
+      for (var f = 0; f < faces.length; f++) {
+        var face = faces[f];
+        var minHeight = Infinity;
+        var maxHeight = -Infinity;
+        for (var v = 0; v < face.outline.length; v++) {
+          if (face.outline[v].h < minHeight) minHeight = face.outline[v].h;
+          if (face.outline[v].h > maxHeight) maxHeight = face.outline[v].h;
+        }
+        if (height <= minHeight + tol || height >= maxHeight - tol) continue;
+        var segment = cutFace(face, height);
+        if (segment) twiceArea += n.dot(segment[0].cross(segment[1]));
+      }
+      return twiceArea / 2;
+    };
+
+    var segments = [];
+    for (i = 0; i + 1 < heights.length; i++) {
+      var from = heights[i];
+      var to = heights[i + 1];
+      var span = to - from;
+      // Sample at three interior heights. The area is quadratic on the whole
+      // interval, so these three values determine the polynomial exactly
+      // without ever evaluating at a breakpoint where the limit is one-sided.
+      var step = span / 4;
+      var a0 = areaAt(from + step);
+      var a1 = areaAt(from + 2 * step);
+      var a2 = areaAt(from + 3 * step);
+      // a(t) = c0 + c1 t + c2 t^2 with t = height - from, sampled at
+      // t = step, 2*step, 3*step.
+      var c2 = (a0 - 2 * a1 + a2) / (2 * step * step);
+      var c1 = (a1 - a0) / step - 3 * step * c2;
+      var c0 = a0 - c1 * step - c2 * step * step;
+      segments.push(new CSG.AreaSegment(from, to, [c0, c1, c2]));
+    }
+
+    return new CSG.AreaProfile(segments, n);
+  }
+};
+
+// # class AreaSegment
+
+// One height interval of an area profile. `coefficients` is the quadratic
+// area polynomial `c0 + c1 * (h - from) + c2 * (h - from)^2` in the slice
+// height. Segments are sorted and do not overlap.
+
+CSG.AreaSegment = function(from, to, coefficients) {
+  this.from = from;
+  this.to = to;
+  this.coefficients = coefficients;
+};
+
+CSG.AreaSegment.prototype = {
+  // Evaluate the area polynomial at `height`.
+  evaluate: function(height) {
+    var t = height - this.from;
+    return this.coefficients[0] +
+      this.coefficients[1] * t +
+      this.coefficients[2] * t * t;
+  },
+
+  // Definite integral of the area polynomial from `lo` to `hi`, where both
+  // bounds lie within this segment.
+  integrate: function(lo, hi) {
+    var a = lo - this.from;
+    var b = hi - this.from;
+    var c0 = this.coefficients[0];
+    var c1 = this.coefficients[1];
+    var c2 = this.coefficients[2];
+    return c0 * (b - a) +
+      c1 * (b * b - a * a) / 2 +
+      c2 * (b * b * b - a * a * a) / 3;
+  }
+};
+
+// # class AreaProfile
+
+// A reusable cross-section profile produced by
+// `CSG.prototype.createAreaProfile`. Holds the sorted `segments` and the
+// normalized slice `normal`, and answers `area()` and `volume()` queries
+// without touching the original polygons.
+
+CSG.AreaProfile = function(segments, normal) {
+  this.segments = segments;
+  this.normal = normal;
+};
+
+CSG.AreaProfile.prototype = {
+  // Area of the solid's cross-section at `height`. `side` selects between the
+  // one-sided limits when `height` is exactly a vertex height: `"above"`
+  // (the default) uses the limit from above, `"below"` uses the limit from
+  // below. Outside the solid's projected extent the area is zero.
+  area: function(height, side) {
+    var useBelow = side === 'below';
+    var segments = this.segments;
+    var count = segments.length;
+    if (!count) return 0;
+    var tol = CSG.Plane.EPSILON;
+    if (height < segments[0].from - tol || height > segments[count - 1].to + tol) {
+      return 0;
+    }
+    for (var i = 0; i < count; i++) {
+      var segment = segments[i];
+      if (height < segment.from - tol || height > segment.to + tol) continue;
+      var atStart = Math.abs(height - segment.from) <= tol;
+      var atEnd = Math.abs(height - segment.to) <= tol;
+      if (atStart && !atEnd) {
+        if (useBelow) {
+          return i > 0 ? segments[i - 1].evaluate(height) : 0;
+        }
+        return segment.evaluate(height);
+      }
+      if (atEnd && !atStart) {
+        if (!useBelow) {
+          return i < count - 1 ? segments[i + 1].evaluate(height) : 0;
+        }
+        return segment.evaluate(height);
+      }
+      return segment.evaluate(height);
+    }
+    return 0;
+  },
+
+  // Volume of the solid between heights `lo` and `hi`, integrating the area
+  // profile. Handles spans across any number of segments as well as spans
+  // wholly inside one segment. The result is non-negative and independent of
+  // the order of the bounds.
+  volume: function(lo, hi) {
+    var low = Math.min(lo, hi);
+    var high = Math.max(lo, hi);
+    var segments = this.segments;
+    var total = 0;
+    for (var i = 0; i < segments.length; i++) {
+      var segment = segments[i];
+      var a = Math.max(low, segment.from);
+      var b = Math.min(high, segment.to);
+      if (b > a) total += segment.integrate(a, b);
+    }
+    return total > 0 ? total : 0;
   }
 };
 
