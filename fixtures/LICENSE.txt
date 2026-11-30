@@ -1,0 +1,2 @@
+These fixtures contain only generated mathematical sine waves, not third-party recordings.
+The generated tones and derived mixed-block fixtures are distributed under GPL-2.0-or-later; see ../COPYING.
