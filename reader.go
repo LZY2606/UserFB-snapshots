@@ -65,6 +65,7 @@ func (p *MasterPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 	var eof bool
 
 	state := new(decodingState)
+	state.scope = newScope()
 
 	for !eof {
 		line, err := buf.ReadString('\n')
@@ -73,6 +74,7 @@ func (p *MasterPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 		} else if err != nil {
 			break
 		}
+		collectDefine(state, line)
 		err = decodeLineOfMasterPlaylist(p, state, line, strict)
 		if strict && err != nil {
 			return err
@@ -80,6 +82,7 @@ func (p *MasterPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 	}
 
 	p.attachRenditionsToVariants(state.alternatives)
+	p.Scope = state.scope
 
 	if strict && !state.m3u {
 		return errors.New("#EXTM3U absent")
@@ -145,6 +148,7 @@ func (p *MediaPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 	var err error
 
 	state := new(decodingState)
+	state.scope = newScope()
 	wv := new(WV)
 
 	for !eof {
@@ -154,6 +158,7 @@ func (p *MediaPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 			break
 		}
 
+		collectDefine(state, line)
 		err = decodeLineOfMediaPlaylist(p, wv, state, line, strict)
 		if strict && err != nil {
 			return err
@@ -163,6 +168,7 @@ func (p *MediaPlaylist) decode(buf *bytes.Buffer, strict bool) error {
 	if state.tagWV {
 		p.WV = wv
 	}
+	p.Scope = state.scope
 	if strict && !state.m3u {
 		return errors.New("#EXTM3U absent")
 	}
@@ -215,6 +221,7 @@ func decode(buf *bytes.Buffer, strict bool, customDecoders []CustomDecoder) (Pla
 	var err error
 
 	state := new(decodingState)
+	state.scope = newScope()
 	wv := new(WV)
 
 	master = NewMasterPlaylist()
@@ -244,6 +251,7 @@ func decode(buf *bytes.Buffer, strict bool, customDecoders []CustomDecoder) (Pla
 			continue
 		}
 
+		collectDefine(state, line)
 		err = decodeLineOfMasterPlaylist(master, state, line, strict)
 		master.attachRenditionsToVariants(state.alternatives)
 		if strict && err != nil {
@@ -266,12 +274,14 @@ func decode(buf *bytes.Buffer, strict bool, customDecoders []CustomDecoder) (Pla
 
 	switch state.listType {
 	case MASTER:
+		master.Scope = state.scope
 		return master, MASTER, nil
 	case MEDIA:
 		if media.Closed || media.MediaType == EVENT {
 			// VoD and Event's should show the entire playlist
 			media.SetWinSize(0)
 		}
+		media.Scope = state.scope
 		return media, MEDIA, nil
 	}
 	return nil, state.listType, errors.New("Can't detect playlist type")
@@ -290,6 +300,20 @@ func decodeParamsLine(line string) map[string]string {
 		out[k] = strings.Trim(v, ` "`)
 	}
 	return out
+}
+
+// collectDefine keeps raw EXT-X-DEFINE tags on the playlist scope. The
+// scope is shared by the master/media line decoders in autodetect mode,
+// so the tag is collected once here instead of inside either decoder.
+func collectDefine(state *decodingState, line string) {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, definePrefix) {
+		return
+	}
+	if state.scope == nil {
+		state.scope = newScope()
+	}
+	state.scope.Defines = append(state.scope.Defines, parseDefine(line))
 }
 
 // Parse one line of master playlist.
@@ -355,6 +379,7 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 				alt.Subtitles = v
 			case "URI":
 				alt.URI = v
+				alt.URITpl = uriTemplate(v)
 			}
 		}
 		state.alternatives = append(state.alternatives, &alt)
@@ -413,6 +438,7 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 	case state.tagStreamInf && !strings.HasPrefix(line, "#"):
 		state.tagStreamInf = false
 		state.variant.URI = line
+		state.variant.URITpl = uriTemplate(line)
 	case strings.HasPrefix(line, "#EXT-X-I-FRAME-STREAM-INF:"):
 		state.listType = MASTER
 		state.variant = new(Variant)
@@ -426,6 +452,7 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 			switch k {
 			case "URI":
 				state.variant.URI = v
+				state.variant.URITpl = uriTemplate(v)
 			case "PROGRAM-ID":
 				var val int
 				val, err = strconv.Atoi(v)
@@ -530,6 +557,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 			if err != nil {
 				return err
 			}
+			p.Segments[p.last()].URITpl = uriTemplate(line)
 			state.tagInf = false
 		}
 		if state.tagRange {
@@ -558,7 +586,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 		}
 		// If EXT-X-KEY appeared before reference to segment (EXTINF) then it linked to this segment
 		if state.tagKey {
-			p.Segments[p.last()].Key = &Key{state.xkey.Method, state.xkey.URI, state.xkey.IV, state.xkey.Keyformat, state.xkey.Keyformatversions}
+			p.Segments[p.last()].Key = &Key{state.xkey.Method, state.xkey.URI, state.xkey.IV, state.xkey.Keyformat, state.xkey.Keyformatversions, state.xkey.URITpl}
 			// First EXT-X-KEY may appeared in the header of the playlist and linked to first segment
 			// but for convenient playlist generation it also linked as default playlist key
 			if p.Key == nil {
@@ -568,7 +596,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 		}
 		// If EXT-X-MAP appeared before reference to segment (EXTINF) then it linked to this segment
 		if state.tagMap {
-			p.Segments[p.last()].Map = &Map{state.xmap.URI, state.xmap.Limit, state.xmap.Offset}
+			p.Segments[p.last()].Map = &Map{state.xmap.URI, state.xmap.Limit, state.xmap.Offset, state.xmap.URITpl}
 			// First EXT-X-MAP may appeared in the header of the playlist and linked to first segment
 			// but for convenient playlist generation it also linked as default playlist map
 			if p.Map == nil {
@@ -648,6 +676,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 				state.xkey.Method = v
 			case "URI":
 				state.xkey.URI = v
+				state.xkey.URITpl = uriTemplate(v)
 			case "IV":
 				state.xkey.IV = v
 			case "KEYFORMAT":
@@ -664,6 +693,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 			switch k {
 			case "URI":
 				state.xmap.URI = v
+				state.xmap.URITpl = uriTemplate(v)
 			case "BYTERANGE":
 				if _, err = fmt.Sscanf(v, "%d@%d", &state.xmap.Limit, &state.xmap.Offset); strict && err != nil {
 					return fmt.Errorf("Byterange sub-range length value parsing error: %s", err)

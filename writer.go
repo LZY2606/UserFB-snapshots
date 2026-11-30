@@ -48,6 +48,7 @@ func NewMasterPlaylist() *MasterPlaylist {
 func (p *MasterPlaylist) Append(uri string, chunklist *MediaPlaylist, params VariantParams) {
 	v := new(Variant)
 	v.URI = uri
+	v.URITpl = uriTemplate(uri)
 	v.Chunklist = chunklist
 	v.VariantParams = params
 	p.Variants = append(p.Variants, v)
@@ -81,6 +82,11 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 
 	if p.IndependentSegments() {
 		p.buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
+	}
+
+	// Raw EXT-X-DEFINE declarations, before any URI that may reference them
+	if p.Scope != nil {
+		encodeDefines(&p.buf, p.Scope.Defines)
 	}
 
 	// Write any custom master tags
@@ -150,9 +156,9 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 					p.buf.WriteString(alt.Subtitles)
 					p.buf.WriteRune('"')
 				}
-				if alt.URI != "" {
+				if alt.URI != "" || alt.URITpl != "" {
 					p.buf.WriteString(",URI=\"")
-					p.buf.WriteString(alt.URI)
+					p.buf.WriteString(outputURI(alt.URI, alt.URITpl))
 					p.buf.WriteRune('"')
 				}
 				p.buf.WriteRune('\n')
@@ -189,9 +195,9 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 				p.buf.WriteString(",HDCP-LEVEL=")
 				p.buf.WriteString(pl.HDCPLevel)
 			}
-			if pl.URI != "" {
+			if pl.URI != "" || pl.URITpl != "" {
 				p.buf.WriteString(",URI=\"")
-				p.buf.WriteString(pl.URI)
+				p.buf.WriteString(outputURI(pl.URI, pl.URITpl))
 				p.buf.WriteRune('"')
 			}
 			p.buf.WriteRune('\n')
@@ -257,7 +263,7 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 			}
 
 			p.buf.WriteRune('\n')
-			p.buf.WriteString(pl.URI)
+			p.buf.WriteString(outputURI(pl.URI, pl.URITpl))
 			if p.Args != "" {
 				if strings.Contains(pl.URI, "?") {
 					p.buf.WriteRune('&')
@@ -354,6 +360,7 @@ func (p *MediaPlaylist) Remove() (err error) {
 func (p *MediaPlaylist) Append(uri string, duration float64, title string) error {
 	seg := new(MediaSegment)
 	seg.URI = uri
+	seg.URITpl = uriTemplate(uri)
 	seg.Duration = duration
 	seg.Title = title
 	return p.AppendSegment(seg)
@@ -417,6 +424,11 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 		}
 	}
 
+	// Raw EXT-X-DEFINE declarations, before any URI that may reference them
+	if p.Scope != nil {
+		encodeDefines(&p.buf, p.Scope.Defines)
+	}
+
 	// default key (workaround for Widevine)
 	if p.Key != nil {
 		p.buf.WriteString("#EXT-X-KEY:")
@@ -424,7 +436,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 		p.buf.WriteString(p.Key.Method)
 		if p.Key.Method != "NONE" {
 			p.buf.WriteString(",URI=\"")
-			p.buf.WriteString(p.Key.URI)
+			p.buf.WriteString(outputURI(p.Key.URI, p.Key.URITpl))
 			p.buf.WriteRune('"')
 			if p.Key.IV != "" {
 				p.buf.WriteString(",IV=")
@@ -446,7 +458,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 	if p.Map != nil {
 		p.buf.WriteString("#EXT-X-MAP:")
 		p.buf.WriteString("URI=\"")
-		p.buf.WriteString(p.Map.URI)
+		p.buf.WriteString(outputURI(p.Map.URI, p.Map.URITpl))
 		p.buf.WriteRune('"')
 		if p.Map.Limit > 0 {
 			p.buf.WriteString(",BYTERANGE=")
@@ -623,7 +635,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 			p.buf.WriteString(seg.Key.Method)
 			if seg.Key.Method != "NONE" {
 				p.buf.WriteString(",URI=\"")
-				p.buf.WriteString(seg.Key.URI)
+				p.buf.WriteString(outputURI(seg.Key.URI, seg.Key.URITpl))
 				p.buf.WriteRune('"')
 				if seg.Key.IV != "" {
 					p.buf.WriteString(",IV=")
@@ -649,7 +661,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 		if p.Map == nil && seg.Map != nil {
 			p.buf.WriteString("#EXT-X-MAP:")
 			p.buf.WriteString("URI=\"")
-			p.buf.WriteString(seg.Map.URI)
+			p.buf.WriteString(outputURI(seg.Map.URI, seg.Map.URITpl))
 			p.buf.WriteRune('"')
 			if seg.Map.Limit > 0 {
 				p.buf.WriteString(",BYTERANGE=")
@@ -698,7 +710,7 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 		p.buf.WriteRune(',')
 		p.buf.WriteString(seg.Title)
 		p.buf.WriteRune('\n')
-		p.buf.WriteString(seg.URI)
+		p.buf.WriteString(outputURI(seg.URI, seg.URITpl))
 		if p.Args != "" {
 			p.buf.WriteRune('?')
 			p.buf.WriteString(p.Args)
@@ -751,7 +763,7 @@ func (p *MediaPlaylist) SetDefaultKey(method, uri, iv, keyformat, keyformatversi
 	if keyformat != "" || keyformatversions != "" {
 		version(&p.ver, 5)
 	}
-	p.Key = &Key{method, uri, iv, keyformat, keyformatversions}
+	p.Key = &Key{method, uri, iv, keyformat, keyformatversions, uriTemplate(uri)}
 
 	return nil
 }
@@ -761,7 +773,7 @@ func (p *MediaPlaylist) SetDefaultKey(method, uri, iv, keyformat, keyformatversi
 // whole playlist.
 func (p *MediaPlaylist) SetDefaultMap(uri string, limit, offset int64) {
 	version(&p.ver, 5) // due section 4
-	p.Map = &Map{uri, limit, offset}
+	p.Map = &Map{uri, limit, offset, uriTemplate(uri)}
 }
 
 // SetIframeOnly marks medialist as consists of only I-frames (Intra
@@ -785,7 +797,7 @@ func (p *MediaPlaylist) SetKey(method, uri, iv, keyformat, keyformatversions str
 		version(&p.ver, 5)
 	}
 
-	p.Segments[p.last()].Key = &Key{method, uri, iv, keyformat, keyformatversions}
+	p.Segments[p.last()].Key = &Key{method, uri, iv, keyformat, keyformatversions, uriTemplate(uri)}
 	return nil
 }
 
@@ -796,7 +808,7 @@ func (p *MediaPlaylist) SetMap(uri string, limit, offset int64) error {
 		return errors.New("playlist is empty")
 	}
 	version(&p.ver, 5) // due section 4
-	p.Segments[p.last()].Map = &Map{uri, limit, offset}
+	p.Segments[p.last()].Map = &Map{uri, limit, offset, uriTemplate(uri)}
 	return nil
 }
 

@@ -13,6 +13,7 @@ package m3u8
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"time"
 )
@@ -125,11 +126,51 @@ type MediaPlaylist struct {
 	count            uint // number of segments added to the playlist
 	buf              bytes.Buffer
 	ver              uint8
-	Key              *Key // EXT-X-KEY is optional encryption key displayed before any segments (default key for the playlist)
-	Map              *Map // EXT-X-MAP is optional tag specifies how to obtain the Media Initialization Section (default map for the playlist)
-	WV               *WV  // Widevine related tags outside of M3U8 specs
+	Key              *Key   // EXT-X-KEY is optional encryption key displayed before any segments (default key for the playlist)
+	Map              *Map   // EXT-X-MAP is optional tag specifies how to obtain the Media Initialization Section (default map for the playlist)
+	WV               *WV    // Widevine related tags outside of M3U8 specs
+	Scope            *Scope // EXT-X-DEFINE declarations and resolved variables
 	Custom           map[string]CustomTag
 	customDecoders   []CustomDecoder
+}
+
+// Define represents one EXT-X-DEFINE tag. A tag carries exactly one of
+// the three definition forms:
+//   - NAME/VALUE: an in-playlist variable definition,
+//   - QUERYPARAM: a variable whose value comes from the request URL query,
+//   - IMPORT: a variable imported from another playlist (Master -> Media).
+type Define struct {
+	Name       string
+	Value      string
+	QueryParam string
+	Import     string
+}
+
+// Scope describes the EXT-X-DEFINE declarations of one playlist. Every
+// playlist is an independent scope: references only resolve against
+// variables declared by that playlist itself or explicitly imported into
+// it. Resolved values are kept separate from the raw declarations so the
+// original model stays usable when expansion fails.
+type Scope struct {
+	Defines  []*Define         // raw EXT-X-DEFINE tags in declaration order
+	resolved map[string]string // values available for substitution
+	issues   []*VariableIssue  // problems detected while building the scope
+}
+
+// VariableIssue describes a variable substitution problem located by the
+// tag (and, when applicable, the segment) where it was found.
+type VariableIssue struct {
+	Tag      string // playlist level tag, e.g. "EXT-X-STREAM-INF"
+	Segment  int    // 1-based segment number for media playlist URIs, 0 otherwise
+	Variable string // referenced variable name, empty for declaration problems
+	Message  string
+}
+
+func (e *VariableIssue) Error() string {
+	if e.Segment > 0 {
+		return fmt.Sprintf("%s segment #%d: %s", e.Tag, e.Segment, e.Message)
+	}
+	return fmt.Sprintf("%s: %s", e.Tag, e.Message)
 }
 
 // MasterPlaylist structure represents a master playlist which
@@ -149,6 +190,7 @@ type MasterPlaylist struct {
 	Variants            []*Variant
 	Args                string // optional arguments placed after URI (URI?Args)
 	CypherVersion       string // non-standard tag for Widevine (see also WV struct)
+	Scope               *Scope // EXT-X-DEFINE declarations and resolved variables
 	buf                 bytes.Buffer
 	ver                 uint8
 	independentSegments bool
@@ -161,6 +203,7 @@ type MasterPlaylist struct {
 // playlists.
 type Variant struct {
 	URI       string
+	URITpl    string // raw URI template as written in the playlist
 	Chunklist *MediaPlaylist
 	VariantParams
 }
@@ -189,6 +232,7 @@ type VariantParams struct {
 type Alternative struct {
 	GroupId         string
 	URI             string
+	URITpl          string // raw URI template as written in the playlist
 	Type            string
 	Language        string
 	Name            string
@@ -215,6 +259,7 @@ type MediaSegment struct {
 	SCTE            *SCTE     // SCTE-35 used for Ad signaling in HLS
 	ProgramDateTime time.Time // EXT-X-PROGRAM-DATE-TIME tag associates the first sample of a media segment with an absolute date and/or time
 	Custom          map[string]CustomTag
+	URITpl          string // raw URI template as written in the playlist
 }
 
 // SCTE holds custom, non EXT-X-DATERANGE, SCTE-35 tags
@@ -236,6 +281,7 @@ type Key struct {
 	IV                string
 	Keyformat         string
 	Keyformatversions string
+	URITpl            string // raw URI template as written in the playlist
 }
 
 // Map structure represents specifies how to obtain the Media
@@ -249,8 +295,9 @@ type Key struct {
 // Realizes EXT-MAP tag.
 type Map struct {
 	URI    string
-	Limit  int64 // <n> is length in bytes for the file under URI
-	Offset int64 // [@o] is offset from the start of the file under URI
+	Limit  int64  // <n> is length in bytes for the file under URI
+	Offset int64  // [@o] is offset from the start of the file under URI
+	URITpl string // raw URI template as written in the playlist
 }
 
 // WV structure represents metadata  for Google Widevine playlists.
@@ -311,6 +358,7 @@ type CustomTag interface {
 type decodingState struct {
 	listType           ListType
 	m3u                bool
+	scope              *Scope
 	tagWV              bool
 	tagStreamInf       bool
 	tagInf             bool
