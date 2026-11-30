@@ -415,6 +415,54 @@ TL_API int twolame_set_psymodel(twolame_options * glopts, int psymodel);
 TL_API int twolame_get_psymodel(twolame_options * glopts);
 
 
+/** Enable/Disable runtime switching between psychoacoustic models 3 and 4.
+ *
+ *  When enabled, the encoder keeps a separate psychoacoustic analysis state
+ *  (and SMR cache) for both models 3 and 4. Every analysed frame is fed to
+ *  both models, so the model that is switched to already has the analysis
+ *  history of the preceding audio. The subband filtering, bit allocation
+ *  and frame writing are still performed only once per frame, using the SMR
+ *  of the currently active model.
+ *
+ *  This mode only supports a fixed samplerate, fixed bitrate (CBR) and
+ *  mono or stereo output; twolame_init_params() will fail otherwise.
+ *
+ *  Default: 0 (disabled)
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \param psymodel        the preferred model to start encoding with (3 or 4),
+ *                         or 0 to disable switching
+ *  \return                0 if successful, non-zero on failure
+ */
+TL_API int twolame_set_psymodel_switch(twolame_options * glopts, int psymodel);
+
+
+/** Get the runtime psychoacoustic model switching state.
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \return                0 if switching is disabled, otherwise the preferred
+ *                         model the encoder was started with (3 or 4)
+ */
+TL_API int twolame_get_psymodel_switch(twolame_options * glopts);
+
+
+/** Request a psychoacoustic model switch for the next encoded frame.
+ *
+ *  May only be used when switching has been enabled with
+ *  twolame_set_psymodel_switch(). The switch takes effect the next time
+ *  1152 samples per channel have been collected and are actually analysed;
+ *  in quick mode this is the next frame on which the psy model is
+ *  calculated. If several requests are made before then, the last valid
+ *  one wins. Invalid requests are rejected and leave any previously made
+ *  request untouched.
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \param psymodel        the model to switch to (3 or 4)
+ *  \return                0 if the request was accepted, non-zero otherwise
+ */
+TL_API int twolame_request_psymodel(twolame_options * glopts, int psymodel);
+
+
 /** Set the number of channels in the input stream.
  *
  *  If this is different the number of channels in

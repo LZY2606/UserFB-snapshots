@@ -284,6 +284,10 @@ struct twolame_options_struct {
     int quickmode;              // Only calculate psy model ever X frames [FALSE]
     int quickcount;             // Only calculate psy model every [10] frames
 
+    // Runtime switching between psychoacoustic models 3 and 4
+    int psymodel_switch;        // [0] = disabled, otherwise the preferred model (3 or 4)
+    int psymodel_pending;       // Model requested for the next analysed frame [0] = none
+
     // VBR Options
     int vbr;                    // turn on VBR mode TRUE [FALSE]
     int vbr_upper_index;        // ++ [0] means no upper bitrate set for VBR mode. valid 1-15
@@ -338,6 +342,11 @@ struct twolame_options_struct {
     FLOAT smrdef[2][32];
     FLOAT smr[2][SBLIMIT];
     FLOAT max_sc[2][SBLIMIT];
+
+    // Per-model SMR for psy model switching: each model keeps the result of
+    // its own most recent analysis, which also serves as its quick mode cache
+    FLOAT smr_3[2][SBLIMIT];
+    FLOAT smr_4[2][SBLIMIT];
 
     subband_t *subband;
     jsb_sample_t *j_sample;

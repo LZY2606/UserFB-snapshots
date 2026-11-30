@@ -74,6 +74,8 @@ twolame_options *twolame_init(void)
 
     newoptions->mode = TWOLAME_AUTO_MODE;   // Choose a proper mode later
     newoptions->psymodel = 3;
+    newoptions->psymodel_switch = 0;    // Psy model switching disabled by default
+    newoptions->psymodel_pending = 0;   // No model switch requested
     newoptions->bitrate = -1;   // Default bitrate is set in init_params
     newoptions->vbr = FALSE;
     newoptions->freeformat = FALSE;
@@ -358,6 +360,26 @@ int twolame_init_params(twolame_options * glopts)
         return -1;
     }
 
+    /* Runtime psy model switching is only supported for fixed samplerate,
+       fixed CBR, mono/stereo encoding using models 3 and 4 */
+    if (glopts->psymodel_switch) {
+        if (glopts->psymodel != 3 && glopts->psymodel != 4) {
+            fprintf(stderr,
+                    "twolame_init_params(): psy model switching only supports models 3 and 4.\n");
+            return -1;
+        }
+        if (glopts->vbr || glopts->freeformat) {
+            fprintf(stderr,
+                    "twolame_init_params(): psy model switching requires fixed CBR encoding.\n");
+            return -1;
+        }
+        if (glopts->mode != TWOLAME_STEREO && glopts->mode != TWOLAME_MONO) {
+            fprintf(stderr,
+                    "twolame_init_params(): psy model switching requires mono or stereo mode.\n");
+            return -1;
+        }
+    }
+
     /* Simple patch for the `bit_stream buffer needs to be bigger' warning */
     /* Fix FREEFORMAT_MAX_BITRATE definition when github issue #51 will be closed */
     if (glopts->freeformat && glopts->bitrate > FREEFORMAT_MAX_BITRATE) {
@@ -418,6 +440,8 @@ int twolame_init_params(twolame_options * glopts)
     memset((char *) glopts->j_scale, 0, sizeof(glopts->j_scale));
     memset((char *) glopts->smrdef, 0, sizeof(glopts->smrdef));
     memset((char *) glopts->smr, 0, sizeof(glopts->smr));
+    memset((char *) glopts->smr_3, 0, sizeof(glopts->smr_3));
+    memset((char *) glopts->smr_4, 0, sizeof(glopts->smr_4));
     memset((char *) glopts->max_sc, 0, sizeof(glopts->max_sc));
 
     // Initialise subband windowfilter
@@ -551,7 +575,37 @@ static int encode_frame(twolame_options * glopts, bit_stream * bs)
         twolame_scalefactor_calc(glopts->j_sample, &glopts->j_scale, 1, glopts->sblimit);
     }
 
-    if ((glopts->quickmode == TRUE) && (++glopts->psycount % glopts->quickcount != 0)) {
+    if (glopts->psymodel_switch) {
+        /* Runtime switching between psy models 3 and 4. Both models analyse the same
+           absolute frames (every frame, or every 'quickcount' frames in quick mode) so
+           that each one keeps its own analysis history and its own SMR cache. The rest
+           of the encoder (subband filtering, bit allocation, frame writing) runs only
+           once, using the SMR of the currently active model. */
+        int analyse_frame = TRUE;
+
+        if (glopts->quickmode == TRUE)
+            analyse_frame = (++glopts->psycount % glopts->quickcount == 0);
+
+        if (analyse_frame) {
+            /* A requested switch takes effect now that a full frame of 1152 samples
+               has been collected and is actually being analysed */
+            if (glopts->psymodel_pending) {
+                glopts->psymodel = glopts->psymodel_pending;
+                glopts->psymodel_pending = 0;
+            }
+            twolame_psycho_3(glopts, glopts->buffer, glopts->max_sc, glopts->smr_3);
+            twolame_psycho_4(glopts, glopts->buffer, sam, glopts->smr_4);
+        }
+        /* Use the active model's SMR: freshly computed on analysis frames, or the
+           model's own cached values on the frames in between (quick mode) */
+        {
+            FLOAT(*active_smr)[SBLIMIT] = (glopts->psymodel == 4) ? glopts->smr_4 : glopts->smr_3;
+            for (ch = 0; ch < nch; ch++) {
+                for (sb = 0; sb < SBLIMIT; sb++)
+                    glopts->smr[ch][sb] = active_smr[ch][sb];
+            }
+        }
+    } else if ((glopts->quickmode == TRUE) && (++glopts->psycount % glopts->quickcount != 0)) {
         /* We're using quick mode, so we're only calculating the model every 'quickcount' frames.
            Otherwise, just copy the old ones across */
         for (ch = 0; ch < nch; ch++) {

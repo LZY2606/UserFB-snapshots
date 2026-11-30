@@ -76,6 +76,46 @@ int twolame_get_psymodel(twolame_options * glopts)
 }
 
 
+int twolame_set_psymodel_switch(twolame_options * glopts, int psymodel)
+{
+    if (psymodel == 0) {
+        /* Disable switching mode */
+        glopts->psymodel_switch = 0;
+        glopts->psymodel_pending = 0;
+        return (0);
+    }
+    if (psymodel != 3 && psymodel != 4) {
+        fprintf(stderr, "invalid psy model for switching: %i (only 3 or 4)\n", psymodel);
+        return (-1);
+    }
+    glopts->psymodel_switch = psymodel;
+    glopts->psymodel_pending = 0;
+    /* The preferred model is the one encoding starts with */
+    glopts->psymodel = psymodel;
+    return (0);
+}
+
+int twolame_get_psymodel_switch(twolame_options * glopts)
+{
+    return (glopts->psymodel_switch);
+}
+
+int twolame_request_psymodel(twolame_options * glopts, int psymodel)
+{
+    if (!glopts->psymodel_switch) {
+        fprintf(stderr, "psy model switching is not enabled\n");
+        return (-1);
+    }
+    if (psymodel != 3 && psymodel != 4) {
+        /* Invalid requests must not clobber a previously made request */
+        fprintf(stderr, "invalid psy model request: %i (only 3 or 4)\n", psymodel);
+        return (-1);
+    }
+    glopts->psymodel_pending = psymodel;
+    return (0);
+}
+
+
 /* number of channels on the input stream */
 int twolame_set_num_channels(twolame_options * glopts, int num_channels)
 {
