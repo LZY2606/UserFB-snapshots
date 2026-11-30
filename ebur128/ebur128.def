@@ -5,6 +5,8 @@ EXPORTS
 	ebur128_init
 	ebur128_destroy
 	ebur128_set_channel
+	ebur128_enable_per_frame_channel_roles
+	ebur128_set_channel_roles_at_frame
 	ebur128_change_parameters
 	ebur128_set_max_window
 	ebur128_set_max_history
