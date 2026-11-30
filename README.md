@@ -86,6 +86,7 @@ s := secure.New(secure.Options{
     CrossOriginOpenerPolicy: "same-origin", // CrossOriginOpenerPolicy allows the Cross-Origin-Opener-Policy header with the value to be set with a custom value. Default is "".
     CrossOriginEmbedderPolicy: "require-corp", // CrossOriginEmbedderPolicy allows the Cross-Origin-Embedder-Policy header with the value to be set with a custom value. Default is "".
     CrossOriginResourcePolicy: "same-origin", // CrossOriginResourcePolicy allows the Cross-Origin-Resource-Policy header with the value to be set with a custom value. Default is "".
+    LockResponseSecurityHeaders: true, // LockResponseSecurityHeaders re-asserts the explicitly configured Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy and Cross-Origin-Resource-Policy values on the final response commit (after provisional 1xx responses), even if a downstream handler overwrites them. Only the Handler and HandlerFuncWithNext entries are affected; request-only entries keep their behavior. Default is false.
     XDNSPrefetchControl: "on", // XDNSPrefetchControl allows the X-DNS-Prefetch-Control header to be set via "on" or "off" keyword. Default is "".
     XPermittedCrossDomainPolicies: "none", // XPermittedCrossDomainPolicies allows the X-Permitted-Cross-Domain-Policies to be set with a custom value. Default is "".
     IsDevelopment: true, // This will cause the AllowedHosts, SSLRedirect, and STSSeconds/STSIncludeSubdomains options to be ignored during development. When deploying to production, be sure to set this to false.
@@ -126,6 +127,7 @@ l := secure.New(secure.Options{
     CrossOriginOpenerPolicy: "",
     CrossOriginEmbedderPolicy: "",
     CrossOriginResourcePolicy: "",
+    LockResponseSecurityHeaders: false,
     XDNSPrefetchControl: "",
     XPermittedCrossDomainPolicies: "",
     IsDevelopment: false,

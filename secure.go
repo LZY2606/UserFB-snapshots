@@ -100,6 +100,15 @@ type Options struct {
 	// CrossOriginEmbedderPolicy header helps control what resources can be loaded cross-origin.
 	// Reference https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Embedder-Policy
 	CrossOriginEmbedderPolicy string
+	// LockResponseSecurityHeaders, when true, re-asserts the explicitly configured Cross-Origin-Opener-Policy,
+	// Cross-Origin-Embedder-Policy and Cross-Origin-Resource-Policy values on the final response commit,
+	// even if a downstream handler overwrites or deletes them.
+	// Informational 1xx responses (such as 103 Early Hints) are provisional and do not trigger the lock;
+	// the first final commit - an explicit WriteHeader, an implicit commit from Write, or a Flush - does.
+	// Only the three cross-origin isolation headers are managed: application headers, Set-Cookie and the
+	// response body stay under the downstream handler's control, and the request-only Handler entries keep
+	// their current behavior. Default is false.
+	LockResponseSecurityHeaders bool
 	// XDNSPrefetchControl header helps control DNS prefetching, which can improve user privacy at the expense of performance.
 	// Reference: https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-DNS-Prefetch-Control
 	XDNSPrefetchControl string
@@ -144,6 +153,11 @@ type Secure struct {
 	// option for subsequent use in processRequest
 	cRegexAllowedHosts []*regexp.Regexp
 
+	// lockHeaders holds the explicitly configured cross-origin isolation headers that
+	// lockResponseWriter must re-assert on the final response commit. It is nil unless
+	// LockResponseSecurityHeaders is enabled and at least one of the three headers is configured.
+	lockHeaders http.Header
+
 	// ctxSecureHeaderKey is the key used for context storage for request modification.
 	ctxSecureHeaderKey secureCtxKey
 }
@@ -182,6 +196,26 @@ func New(options ...Options) *Secure {
 		s.ctxSecureHeaderKey = secureCtxKey(s.opt.SecureContextKey)
 	}
 
+	if o.LockResponseSecurityHeaders {
+		// Only headers with an explicitly configured value are locked.
+		lock := make(http.Header)
+		if len(o.CrossOriginOpenerPolicy) > 0 {
+			lock.Set(coopHeader, o.CrossOriginOpenerPolicy)
+		}
+
+		if len(o.CrossOriginEmbedderPolicy) > 0 {
+			lock.Set(coepHeader, o.CrossOriginEmbedderPolicy)
+		}
+
+		if len(o.CrossOriginResourcePolicy) > 0 {
+			lock.Set(corpHeader, o.CrossOriginResourcePolicy)
+		}
+
+		if len(lock) > 0 {
+			s.lockHeaders = lock
+		}
+	}
+
 	return s
 }
 
@@ -198,6 +232,10 @@ func (s *Secure) SetBadRequestHandler(handler http.Handler) {
 // Handler implements the http.HandlerFunc for integration with the standard net/http lib.
 func (s *Secure) Handler(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// When header locking is enabled, the configured cross-origin isolation headers are
+		// re-asserted on the final response commit through the wrapped writer.
+		w = s.lockResponseWriter(w)
+
 		// Let secure process the request. If it returns an error,
 		// that indicates the request should not continue.
 		responseHeader, r, err := s.processRequest(w, r)
@@ -205,10 +243,18 @@ func (s *Secure) Handler(h http.Handler) http.Handler {
 
 		// If there was an error, do not continue.
 		if err != nil {
+			// A redirect or the bad host/request handlers may have already committed the
+			// response; make sure a not-yet-committed default response still gets the lock.
+			s.ensureLockedHeaders(w)
+
 			return
 		}
 
 		h.ServeHTTP(w, r)
+
+		// If the downstream handler returned without writing anything, the server will
+		// eventually emit a default 200 response; apply the lock before that happens.
+		s.ensureLockedHeaders(w)
 	})
 }
 
@@ -233,6 +279,10 @@ func (s *Secure) HandlerForRequestOnly(h http.Handler) http.Handler {
 
 // HandlerFuncWithNext is a special implementation for Negroni, but could be used elsewhere.
 func (s *Secure) HandlerFuncWithNext(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+	// When header locking is enabled, the configured cross-origin isolation headers are
+	// re-asserted on the final response commit through the wrapped writer.
+	w = s.lockResponseWriter(w)
+
 	// Let secure process the request. If it returns an error,
 	// that indicates the request should not continue.
 	responseHeader, r, err := s.processRequest(w, r)
@@ -242,6 +292,11 @@ func (s *Secure) HandlerFuncWithNext(w http.ResponseWriter, r *http.Request, nex
 	if err == nil && next != nil {
 		next(w, r)
 	}
+
+	// Cover both the error path (redirect or bad host/request handler) and a next that
+	// returned without writing anything: the not-yet-committed default response must still
+	// carry the locked headers. Already committed responses are left untouched.
+	s.ensureLockedHeaders(w)
 }
 
 // HandlerFuncWithNextForRequestOnly is a special implementation for Negroni, but could be used elsewhere.
