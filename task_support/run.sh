@@ -17,7 +17,7 @@ done
 if [[ $mode == target ]]; then
   "${CXX:-c++}" -std=c++17 -O2 -fno-fast-math -pthread -include mutex -I. -Itask_support/serial -Dmain=minpt_cli_main -c minpt.cpp -o .task-build/minpt_core.o
 "${CXX:-c++}" -std=c++17 -O2 -fno-fast-math -pthread -include mutex -I. -Itask_support/serial -x c++ task_support/driver.c tests/volume_transport.cpp -x none .task-build/minpt_core.o ${objects[@]+"${objects[@]}"} -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp .task-build/target-log.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

@@ -379,6 +379,27 @@ $ ./minpt \
     - `sensor_diagonal_length`: Diagonal length of the sensor [mm]
     - `sensor_sensitivity`: Sensitivity multiplier of the sensor
 
+#### Optional participating medium
+
+An optional bounded homogeneous medium can be appended after the nineteen
+positional arguments:
+
+```bash
+$ ./minpt ... --medium xmin ymin zmin xmax ymax zmax sigma_t ar ag ab g
+```
+
+- The medium occupies an axis-aligned box in world space; outside the box the
+  scene is vacuum, and vacuum length never contributes optical distance.
+- `sigma_t` is the non-negative extinction coefficient, `ar ag ab` the RGB
+  scattering albedo in `[0,1]`, and `g` the Henyey-Greenstein asymmetry in
+  `(-1,1)` (`g > 0` scatters forward).
+- Free-flight distances are sampled exponentially, scattering uses the
+  Henyey-Greenstein phase function, and direct lighting/shadow rays apply Beer
+  transmittance over the in-box segment. Explicit light sampling and
+  phase-sampled emitter hits are combined with the balance heuristic.
+- With `sigma_t = 0` (or no `--medium`) rendering is unchanged.
+- Invalid values print a reason and exit non-zero.
+
 ### Input/Output Description
 
 #### Image file
