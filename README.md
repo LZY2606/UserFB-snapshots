@@ -29,6 +29,36 @@ The following (probably incomplete) features are supported by audaspace:
  * sample rate - resampling
 * simple (superposition, joining and ping-pong aka forward-reverse) and more complex (non-linear audio editing) sequencing of sounds
 
+Sequence bus graph
+------------------
+
+A `Sequence` can mix its entries through up to eight shared echo return buses
+using a `BusGraph` (`include/sequence/BusGraph.h`). Each entry sends its
+post-volume, post-pan signal to one or more buses via `SequenceEntry::setBusSends()`;
+the default is a single send with gain 1 to bus 0. Edges carry a gain and a
+delay in output audio frames (0..4096). Zero delay edges are evaluated in
+topological order within one sample, positive delay edges post their value to
+the target bus at frame `n + delay`. Every bus is summed with its `output`
+gain before the sequence volume is applied; there is no limiting or
+normalisation.
+
+Delivery timing is fixed when a contribution is posted: its value, target bus
+and arrival frame never change, even if the graph is edited later. A graph
+change only affects input and postings from that point on. Readers adopt the
+latest complete configuration at the start of their next `read()` without
+moving their output cursor. Shrinking the bus count cancels pending
+contributions targeting the removed buses immediately; widening it again does
+not revive them. Edits are validated when made and throw
+`std::invalid_argument` without changing the previous graph or send table.
+
+`IReader::seek()` drops all in-flight contributions and replays the scene from
+the beginning up to the target frame with the current configuration, chunked
+through a fixed work block. The replay is O(p) in the seek position and never
+stores the whole PCM.
+
+See `examples/bus_graph_example.cpp` for a headless example that writes a
+stereo 32 bit float PCM file with tails from before and after a graph change.
+
 License
 -------
 

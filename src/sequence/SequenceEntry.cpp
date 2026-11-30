@@ -19,6 +19,7 @@
 
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 
 AUD_NAMESPACE_BEGIN
 
@@ -45,8 +46,14 @@ SequenceEntry::SequenceEntry(std::shared_ptr<ISound> sound, double begin, double
 	m_volume(1, 1.0f),
 	m_pitch(1, 1.0f),
 	m_location(3),
-	m_orientation(4)
+	m_orientation(4),
+	m_bus_sends()
 {
+	BusSend default_send;
+	default_send.bus = 0;
+	default_send.gain = 1.0f;
+	m_bus_sends.push_back(default_send);
+
 	Quaternion q;
 	m_orientation.write(q.get());
 	float f = 1;
@@ -132,6 +139,28 @@ AnimateableProperty* SequenceEntry::getAnimProperty(AnimateablePropertyType type
 	default:
 		return nullptr;
 	}
+}
+
+std::vector<BusSend> SequenceEntry::getBusSends()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+	return m_bus_sends;
+}
+
+void SequenceEntry::setBusSends(const std::vector<BusSend>& sends)
+{
+	// Fetch the bus count before taking the entry lock so that the sequence
+	// lock is never acquired while the entry lock is held. The sequence graph
+	// cannot shrink below a bus an entry sends to, so the table stays valid
+	// until it is changed again.
+	unsigned buses = m_sequence_data->getBusCount();
+
+	validateBusSends(sends, buses);
+
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+
+	m_bus_sends = sends;
+	m_status++;
 }
 
 bool SequenceEntry::isRelative()

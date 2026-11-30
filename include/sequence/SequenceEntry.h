@@ -23,11 +23,13 @@
  */
 
 #include "sequence/AnimateableProperty.h"
+#include "sequence/BusGraph.h"
 #include "sequence/SequenceData.h"
 #include "util/ILockable.h"
 
 #include <mutex>
 #include <memory>
+#include <vector>
 
 AUD_NAMESPACE_BEGIN
 
@@ -39,6 +41,8 @@ class ISound;
 class AUD_API SequenceEntry : public ILockable
 {
 	friend class SequenceHandle;
+	friend class SequenceReader;
+	friend class BusGraphReader;
 private:
 	/// The status of the entry. Changes every time a non-animated parameter changes.
 	int m_status;
@@ -115,6 +119,9 @@ private:
 	/// The animated orientation.
 	AnimateableProperty m_orientation;
 
+	/// The bus sends of this entry. Changes bump m_status.
+	std::vector<BusSend> m_bus_sends;
+
 	// delete copy constructor and operator=
 	SequenceEntry(const SequenceEntry&) = delete;
 	SequenceEntry& operator=(const SequenceEntry&) = delete;
@@ -131,6 +138,22 @@ public:
 	 */
 	SequenceEntry(std::shared_ptr<ISound> sound, double begin, double end, double skip, std::shared_ptr<SequenceData> sequence_data, int id);
 	virtual ~SequenceEntry();
+
+	/**
+	 * Retrieves the bus sends of this entry.
+	 * \return A copy of the current send table.
+	 */
+	std::vector<BusSend> getBusSends();
+
+	/**
+	 * Sets the bus sends of this entry.
+	 * The send table is validated immediately against the sequence's current
+	 * bus graph. On invalid input std::invalid_argument is thrown and the
+	 * previous table is kept.
+	 * \param sends The new send table.
+	 * \exception std::invalid_argument If the table is invalid.
+	 */
+	void setBusSends(const std::vector<BusSend>& sends);
 
 	/**
 	 * Locks the entry.

@@ -120,6 +120,8 @@ set(SRC
 	src/respec/ResampleReader.cpp
 	src/respec/SpecsChanger.cpp
 	src/sequence/AnimateableProperty.cpp
+	src/sequence/BusGraph.cpp
+	src/sequence/BusGraphReader.cpp
 	src/sequence/Double.cpp
 	src/sequence/DoubleReader.cpp
 	src/sequence/PingPong.cpp
@@ -139,6 +141,7 @@ set(SRC
 )
 
 set(PRIVATE_HDR
+	src/sequence/BusGraphReader.h
 	src/sequence/SequenceHandle.h
 )
 
@@ -242,6 +245,7 @@ set(PUBLIC_HDR
 	include/respec/Specification.h
 	include/respec/SpecsChanger.h
 	include/sequence/AnimateableProperty.h
+	include/sequence/BusGraph.h
 	include/sequence/Double.h
 	include/sequence/DoubleReader.h
 	include/sequence/PingPong.h

@@ -26,6 +26,7 @@
 #include "respec/Specification.h"
 #include "devices/I3DDevice.h"
 #include "sequence/AnimateableProperty.h"
+#include "sequence/BusGraph.h"
 
 #include <list>
 
@@ -158,6 +159,23 @@ public:
 	 * \param entry The entry to remove.
 	 */
 	void remove(std::shared_ptr<SequenceEntry> entry);
+
+	/**
+	 * Retrieves the current bus graph.
+	 * \return A copy of the current bus graph.
+	 */
+	BusGraph getBusGraph();
+
+	/**
+	 * Sets the bus graph used for shared echo return buses.
+	 * The graph is validated immediately, including that all current entries'
+	 * send targets still exist. On invalid input std::invalid_argument is
+	 * thrown and the previous graph is kept. Readers adopt the new graph at
+	 * the start of their next read.
+	 * \param graph The new bus graph.
+	 * \exception std::invalid_argument If the graph is invalid.
+	 */
+	void setBusGraph(const BusGraph& graph);
 
 	/**
 	 * Creates a new reader with indicated resampling quality.

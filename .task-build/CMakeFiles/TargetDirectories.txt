@@ -1,0 +1,7 @@
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/audaspace.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/W3027/attempts/20261130T222109642998Z/repo/.task-build/CMakeFiles/install/strip.dir

@@ -24,12 +24,14 @@
 
 #include "respec/Specification.h"
 #include "sequence/AnimateableProperty.h"
+#include "sequence/BusGraph.h"
 #include "devices/I3DDevice.h"
 #include "util/ILockable.h"
 
 #include <list>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 AUD_NAMESPACE_BEGIN
 
@@ -42,6 +44,7 @@ class ISound;
 class AUD_API SequenceData : public ILockable
 {
 	friend class SequenceReader;
+	friend class BusGraphReader;
 private:
 	/// The target specification.
 	Specs m_specs;
@@ -85,6 +88,12 @@ private:
 	/// The mutex for locking.
 	std::recursive_mutex m_mutex;
 
+	/// The current bus graph.
+	BusGraph m_bus_graph;
+
+	/// The bus graph status. Changes every time the bus graph changes.
+	int m_bus_status;
+
 	// delete copy constructor and operator=
 	SequenceData(const SequenceData&) = delete;
 	SequenceData& operator=(const SequenceData&) = delete;
@@ -98,6 +107,28 @@ public:
 	 */
 	SequenceData(Specs specs, float fps, bool muted);
 	virtual ~SequenceData();
+
+	/**
+	 * Retrieves the current bus graph.
+	 * \return A copy of the current bus graph.
+	 */
+	BusGraph getBusGraph();
+
+	/**
+	 * Sets the bus graph.
+	 * The graph is validated immediately, including that all current entries'
+	 * send targets still exist. On invalid input std::invalid_argument is
+	 * thrown and the previous graph is kept.
+	 * \param graph The new bus graph.
+	 * \exception std::invalid_argument If the graph is invalid.
+	 */
+	void setBusGraph(const BusGraph& graph);
+
+	/**
+	 * Retrieves the number of buses of the current graph.
+	 * \return The bus count.
+	 */
+	unsigned getBusCount();
 
 	/**
 	 * Locks the sequence.

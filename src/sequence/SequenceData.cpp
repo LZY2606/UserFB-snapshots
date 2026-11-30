@@ -19,6 +19,7 @@
 #include "sequence/SequenceEntry.h"
 
 #include <mutex>
+#include <stdexcept>
 
 AUD_NAMESPACE_BEGIN
 
@@ -34,8 +35,13 @@ SequenceData::SequenceData(Specs specs, float fps, bool muted) :
 	m_distance_model(DISTANCE_MODEL_INVERSE_CLAMPED),
 	m_volume(1, 1.0f),
 	m_location(3),
-	m_orientation(4)
+	m_orientation(4),
+	m_bus_graph(),
+	m_bus_status(0)
 {
+	m_bus_graph.buses = 1;
+	m_bus_graph.output.push_back(1.0f);
+
 	Quaternion q;
 	m_orientation.write(q.get());
 	float f = 1;
@@ -132,6 +138,40 @@ void SequenceData::setDistanceModel(DistanceModel model)
 
 	m_distance_model = model;
 	m_status++;
+}
+
+BusGraph SequenceData::getBusGraph()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+
+	return m_bus_graph;
+}
+
+unsigned SequenceData::getBusCount()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+
+	return m_bus_graph.buses;
+}
+
+void SequenceData::setBusGraph(const BusGraph& graph)
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+
+	validateBusGraph(graph);
+
+	// Every current entry must keep sending only to existing buses. Sends are
+	// intentionally not rewritten for the user. The lock order stays
+	// sequence -> entry, matching SequenceEntry::setBusSends.
+	for(const auto& entry : m_entries)
+	{
+		for(const BusSend& send : entry->getBusSends())
+			if(send.bus >= graph.buses)
+				throw std::invalid_argument("bus graph: an entry sends to a removed bus");
+	}
+
+	m_bus_graph = graph;
+	m_bus_status++;
 }
 
 AnimateableProperty* SequenceData::getAnimProperty(AnimateablePropertyType type)

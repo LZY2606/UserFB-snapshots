@@ -16,6 +16,7 @@
 
 #include "sequence/Sequence.h"
 #include "sequence/SequenceReader.h"
+#include "BusGraphReader.h"
 #include "sequence/SequenceData.h"
 
 AUD_NAMESPACE_BEGIN
@@ -100,14 +101,24 @@ void Sequence::remove(std::shared_ptr<SequenceEntry> entry)
 	m_sequence->remove(entry);
 }
 
+BusGraph Sequence::getBusGraph()
+{
+	return m_sequence->getBusGraph();
+}
+
+void Sequence::setBusGraph(const BusGraph& graph)
+{
+	m_sequence->setBusGraph(graph);
+}
+
 std::shared_ptr<IReader> Sequence::createQualityReader(ResampleQuality quality)
 {
-	return std::shared_ptr<IReader>(new SequenceReader(m_sequence, quality));
+	return std::shared_ptr<IReader>(new BusGraphReader(m_sequence, quality));
 }
 
 std::shared_ptr<IReader> Sequence::createReader()
 {
-	return std::shared_ptr<IReader>(new SequenceReader(m_sequence));
+	return std::shared_ptr<IReader>(new BusGraphReader(m_sequence));
 }
 
 AUD_NAMESPACE_END
