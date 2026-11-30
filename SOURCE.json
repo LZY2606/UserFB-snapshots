@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/aaronsgiles/ymfm",
+  "commit": "81aec25ccbb98f4873a255f7551ac4dadac59b4a",
+  "license": "BSD-3-Clause",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cpp",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}
