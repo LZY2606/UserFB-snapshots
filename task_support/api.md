@@ -1,0 +1,1 @@
+glm/gtx/matrix_decompose.hpp 新增 bool decomposeContinuous(mat4 const&, vec3 const& referenceScale, quat const& referenceOrientation, vec3& scale, quat& orientation, vec3& translation, vec3& skew)，限 float。末行必须精确 (0,0,0,1)，无透视。
