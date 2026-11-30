@@ -1,0 +1,9 @@
+{
+  "target": "test/color_configuration.test.mjs",
+  "baseline": "task_support/baseline.mjs",
+  "groups": [
+    "legacy",
+    "conversion",
+    "boundaries"
+  ]
+}
