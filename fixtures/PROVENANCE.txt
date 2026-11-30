@@ -1,0 +1,12 @@
+Original synthetic normal AV1 video, generated locally.
+Each file has four frames, 192x258, 10 fps, I420; no external media used.
+Source generator: FFmpeg lavfi testsrc2=size=192x258:rate=10,boxblur=3:1.
+8-bit: ffmpeg -v error -f lavfi -i 'testsrc2=size=192x258:rate=10,boxblur=3:1' -frames:v 4 -pix_fmt yuv420p input8.y4m
+10-bit: same with -pix_fmt yuv420p10le -strict -1.
+Encoder: aomenc (fixture generation tool only; not a runtime dependency).
+8-bit encoding: aomenc --ivf --passes=1 --cpu-used=3 --end-usage=q --cq-level=40 --lag-in-frames=0 --kf-max-dist=4 --kf-min-dist=4 --sb-size=64 --enable-restoration=1 --enable-cdef=1 --limit=4 -o rows8.ivf input8.y4m
+10-bit: same, plus --input-bit-depth=10 --bit-depth=10 --superres-mode=1 --superres-denominator=10 --superres-kf-denominator=10, using input10.y4m.
+Fixture rights: synthetic signal; CC0-1.0.
+The tools are unnecessary to run either fixture. Runtime decodes supplied bytes with the bundled dav1d source.
+
+show-existing.ivf: task_support/make_show_fixture.c copies rows8.ivf and appends one valid FRAME_HEADER displaying reference map slot3. The first four pictures refresh slots ff,02,04,08, with no frame IDs or decoder model. Public decoder strict conformance is enabled in the baseline. The fifth output must have exactly the fourth picture pixels.
