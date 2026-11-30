@@ -37,6 +37,7 @@
 #include "eely/skeleton/skeleton_pose.h"
 
 #include <cstdint>
+#include <cmath>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -115,8 +116,26 @@ void anim_graph_player::play(float dt_s, const params& params, skeleton_pose& ou
 
   ++_play_counter;
 
+  // A state machine at the root runs in the event-driven mode:
+  // time is consumed exactly by states, transitions and destination states,
+  // independently of how the delta is split between plays.
+  // Synchronized graphs (rooted in other nodes) keep the original update path.
+  const bool event_driven{_root_node->get_type() == anim_graph_node_type::state_machine &&
+                          std::isfinite(dt_s) && dt_s >= 0.0F};
+
+  if (event_driven && _event_driven_pose_slot < 0) {
+    _event_driven_pose_slot = _job_queue.acquire_saved_pose_slot();
+  }
+
   anim_graph_player_context context{
-      .job_queue = _job_queue, .params = params, .play_counter = _play_counter, .dt_s = dt_s};
+      .job_queue = _job_queue,
+      .params = params,
+      .play_counter = _play_counter,
+      .dt_s = dt_s,
+      .sync_enabled = false,
+      .sync_phase = std::nullopt,
+      .event_driven = event_driven,
+      .event_driven_pose_slot = event_driven ? _event_driven_pose_slot : gsl::index{-1}};
 
   _root_node->compute(context);
 

@@ -26,6 +26,14 @@ void anim_graph_player_node_state::update_duration(const anim_graph_player_conte
   set_duration_s(_pose_node->get_duration_s());
 }
 
+void anim_graph_player_node_state::reset_phase()
+{
+  anim_graph_player_node_pose_base::reset_phase();
+
+  EXPECTS(_pose_node != nullptr);
+  _pose_node->reset_phase();
+}
+
 void anim_graph_player_node_state::collect_descendants(
     std::vector<const anim_graph_player_node_base*>& out_descendants) const
 {

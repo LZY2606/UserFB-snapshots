@@ -18,6 +18,10 @@ public:
   // if needed.
   virtual void update_duration(const anim_graph_player_context& context);
 
+  // Reset this node's phase to zero and, for composite nodes, phases of all pose children.
+  // Used by event-driven transitions: every destination state starts at phase zero.
+  virtual void reset_phase();
+
   // Return this node's duration in seconds.
   [[nodiscard]] float get_duration_s() const;
 
@@ -29,6 +33,11 @@ public:
   // E.g. a state machine can check that a current transition will be finished on this frame,
   // thus state machine can move to the state it is transitioning into without any extra work.
   float get_next_phase_unwrapped(const anim_graph_player_context& context) const;
+
+  // Set normalized phase directly.
+  // Used by event-driven state machines to move nodes to exact event phases
+  // and to keep elapsed time of destination states across transitions.
+  void set_phase(float phase);
 
 protected:
   // Describes how phase is changed during this node's work.

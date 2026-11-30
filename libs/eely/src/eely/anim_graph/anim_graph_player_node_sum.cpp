@@ -28,6 +28,16 @@ void anim_graph_player_node_sum::update_duration(const anim_graph_player_context
   set_duration_s(std::max(_first_node->get_duration_s(), _second_node->get_duration_s()));
 }
 
+void anim_graph_player_node_sum::reset_phase()
+{
+  anim_graph_player_node_pose_base::reset_phase();
+
+  EXPECTS(_first_node != nullptr);
+  EXPECTS(_second_node != nullptr);
+  _first_node->reset_phase();
+  _second_node->reset_phase();
+}
+
 void anim_graph_player_node_sum::collect_descendants(
     std::vector<const anim_graph_player_node_base*>& out_descendants) const
 {

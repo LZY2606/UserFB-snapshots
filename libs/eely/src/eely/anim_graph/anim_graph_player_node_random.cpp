@@ -36,6 +36,16 @@ void anim_graph_player_node_random::update_duration(const anim_graph_player_cont
   set_duration_s(_selected_node->get_duration_s());
 }
 
+void anim_graph_player_node_random::reset_phase()
+{
+  anim_graph_player_node_pose_base::reset_phase();
+
+  for (anim_graph_player_node_pose_base* node : _children_nodes) {
+    EXPECTS(node != nullptr);
+    node->reset_phase();
+  }
+}
+
 void anim_graph_player_node_random::collect_descendants(
     std::vector<const anim_graph_player_node_base*>& out_descendants) const
 {

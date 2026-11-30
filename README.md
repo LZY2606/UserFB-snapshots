@@ -18,6 +18,29 @@ The current version includes:
 Work in progress:
 * Inverse kinematics with joint constraints
 
+## Event-driven state machine playback
+
+When the root of an animation graph is a state machine, `anim_graph_player::play` runs it in an event-driven mode. Time is consumed exactly by states, transitions and the states they lead to, so the result of one play depends only on the total time that was consumed, not on how that time is split between calls.
+
+Supported scope:
+* Root node is a state machine; state poses are produced by clips or plain blend/sum trees
+* Forward playback with non-negative, finite delta times
+* Non-reversible transitions (`frozen_fade` keeps its existing frozen source pose definition)
+* Parameters are fixed for the duration of a single play
+
+Event clock rules:
+* A phase condition fires at the real moment its breakpoint is first reached; when several outgoing edges are satisfied at the same moment, they are tested in their original array order
+* The source pose is sampled at that exact moment and frozen; the destination animation starts at phase zero and keeps playing for the time consumed by the transition
+* When a transition ends, the destination keeps the time it has already accumulated and the remaining delta immediately checks its outgoing edges; a destination breakpoint that was already passed is checked at that moment too
+* Each call first checks its conditions against the current phase, so a condition satisfied later in time starts the transition on the current pose. Breakpoints are processed only over the interval actually traversed — playback never jumps back to capture a source pose from a past breakpoint
+* Zero-duration transitions are hard cuts; zero-time edges are assumed not to form cycles
+* Multiple states and loops can be crossed within one call
+* The first `play` stays an initialization step and consumes no delta time; afterwards `dt == 0` does not advance time
+
+Frozen-pose save/restore jobs run at the corresponding event times instead of being batched at the end of a play, switching states does not reset a clip's first-play phase, transition tail time is never dropped, and each pose is released once. Two players sharing one cooked project keep independent state.
+
+The synchronized graph path, ordinary clip/blend/sum playback and the cooked asset format are unchanged.
+
 ## Examples
 
 All examples use Mixamo resources for importing animation clips and skeletons. For simplicity, all resources are imported and cooked when an application starts (this includes importing FBX files and building animation graphs). Another way would be to cook resources offline and then load eely's project file.

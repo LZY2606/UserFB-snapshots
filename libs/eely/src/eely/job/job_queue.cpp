@@ -78,4 +78,28 @@ void job_queue::execute(skeleton_pose& out_pose)
 
   _jobs.clear();
 }
+
+void job_queue::flush(const gsl::index final_job_index, const gsl::index protected_pose_slot)
+{
+  EXPECTS(!_jobs.empty());
+  EXPECTS(final_job_index >= 0 && final_job_index < std::ssize(_jobs));
+
+  for (job_base* job : _jobs) {
+    job->execute(*this);
+  }
+
+  job_base& final_job{get_job(final_job_index)};
+  EXPECTS(final_job.get_result_pose() != nullptr);
+
+  // Copy the segment's resulting pose into a protected slot.
+  // `save_pose` borrows a pool pose only on the first use,
+  // so repeated flushes into the same slot keep working with the same pool entry.
+  save_pose(final_job, protected_pose_slot);
+
+  for (job_base* job : _jobs) {
+    job->release_result_pose();
+  }
+
+  _jobs.clear();
+}
 }  // namespace eely::internal

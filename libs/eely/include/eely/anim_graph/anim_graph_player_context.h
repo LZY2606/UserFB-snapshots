@@ -31,5 +31,15 @@ struct anim_graph_player_context final {
 
   // Phase given by a parent node to be used in sync mode.
   std::optional<float> sync_phase;
+
+  // `True` while a state machine consumes a play in its event-driven mode.
+  // In this mode time is advanced segment by segment (up to every transition event),
+  // phases are accumulated from the segment's delta time instead of being reset
+  // on a node's first play, and the state machine flushes the job queue between segments.
+  bool event_driven = false;
+
+  // Saved-pose slot in which a state machine keeps the pose of the segment
+  // that was processed most recently. Valid only when `event_driven` is `true`.
+  gsl::index event_driven_pose_slot{-1};
 };
 }  // namespace eely::internal

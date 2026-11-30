@@ -4,6 +4,7 @@
 #include "eely/anim_graph/anim_graph_player_node_base.h"
 #include "eely/anim_graph/anim_graph_player_node_pose_base.h"
 #include "eely/anim_graph/anim_graph_player_node_state.h"
+#include "eely/job/job_restore.h"
 
 #include <any>
 #include <stack>
@@ -51,6 +52,40 @@ private:
 
   void update_phase_copy_source();
 
+  // Evaluate one graph play in the event-driven mode.
+  // Time is consumed segment by segment across states and transitions,
+  // and the job queue is flushed after every segment,
+  // so poses are saved and restored at the exact event times.
+  gsl::index compute_event_driven(const anim_graph_player_context& context);
+
+  // Play a single state until either `dt_s` is consumed or one of its breakpoints
+  // is reached. On return `dt_s` holds the time that was not consumed,
+  // and `out_segment_job` is the index of the job producing the segment's final pose.
+  // If a breakpoint transition was triggered, `out_started_transition` is set to it.
+  void play_state_segment(anim_graph_player_node_state* state,
+                          float& dt_s,
+                          const anim_graph_player_context& context,
+                          gsl::index& out_segment_job,
+                          anim_graph_player_node_state_transition*& out_started_transition);
+
+  // Play a transition until either `dt_s` is consumed or the transition finishes.
+  // On return `dt_s` holds the time that was not consumed,
+  // and `out_segment_job` is the index of the job producing the segment's final pose.
+  // If the transition finished, `out_finished_destination` is set to its destination state.
+  void play_transition_segment(
+      anim_graph_player_node_state_transition* transition,
+      float& dt_s,
+      const anim_graph_player_context& context,
+      gsl::index& out_segment_job,
+      anim_graph_player_node_state*& out_finished_destination);
+
+  // Restore the pose kept in the protected slot as this segment's output.
+  gsl::index restore_segment_pose(const anim_graph_player_context& context);
+
+  // Set transition source/candidate data used by condition nodes during this check.
+  void prepare_condition_check(anim_graph_player_node_state* candidate_state,
+                               float candidate_phase);
+
   // Contains pointer to a state machine being updated.
   // Stack is needed because state machines can be nested.
   //
@@ -65,5 +100,8 @@ private:
   const anim_graph_player_node_state* _transition_source_candidate{nullptr};
   float _transition_source_candidate_phase{0.0F};
   anim_graph_player_node_state* _transition_source{nullptr};
+
+  // Reusable jobs for flushing/restoring segment poses within one event-driven play.
+  job_restore _segment_restore_job;
 };
 }  // namespace eely::internal

@@ -44,5 +44,9 @@ private:
   internal::anim_graph_player_node_base* _root_node{nullptr};
   internal::job_queue _job_queue;
   int _play_counter{0};
+
+  // Saved-pose slot holding the most recent segment's pose when the root
+  // is an event-driven state machine. Acquired lazily on the first such play.
+  gsl::index _event_driven_pose_slot{-1};
 };
 }  // namespace eely

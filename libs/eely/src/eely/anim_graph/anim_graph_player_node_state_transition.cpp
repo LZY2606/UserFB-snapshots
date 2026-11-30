@@ -123,6 +123,70 @@ bool anim_graph_player_node_state_transition::is_finished(const float phase) con
   return phase >= 1.0F;
 }
 
+gsl::index anim_graph_player_node_state_transition::begin_event_driven(
+    anim_graph_player_node_state* const source,
+    job_queue& job_queue)
+{
+  EXPECTS(source != nullptr);
+
+  // Event-driven transitions are only supported for forward, non-reversible playback.
+  _reversed = false;
+  set_phase_rule(phase_rules::reversed, false);
+
+  _current_source = source;
+  _current_destination = _destination_state_node;
+
+  // Destination animation starts from phase zero.
+  _current_destination->reset_phase();
+
+  if (_event_frozen_pose_slot < 0) {
+    _event_frozen_pose_slot = job_queue.acquire_saved_pose_slot();
+  }
+
+  set_phase(0.0F);
+  return _event_frozen_pose_slot;
+}
+
+float anim_graph_player_node_state_transition::get_elapsed_s() const
+{
+  return get_phase() * get_duration_s();
+}
+
+gsl::index anim_graph_player_node_state_transition::compute_event_driven_segment(
+    const anim_graph_player_context& context,
+    const float dt_s)
+{
+  EXPECTS(_event_frozen_pose_slot >= 0);
+  EXPECTS(_current_destination != nullptr);
+  EXPECTS(dt_s >= 0.0F);
+
+  std::any ignored_result;
+  anim_graph_player_node_pose_base::compute_impl(context, ignored_result);
+
+  // Advance transition's own phase by the segment's time.
+  const float duration_s{get_duration_s()};
+  const float new_phase{
+      duration_s == 0.0F ? 1.0F : std::clamp(get_phase() + dt_s / duration_s, 0.0F, 1.0F)};
+  set_phase(new_phase);
+
+  // Destination state starts at phase zero and keeps playing
+  // for every segment the transition consumes.
+  anim_graph_player_context destination_context{context};
+  destination_context.dt_s = dt_s;
+  const gsl::index destination_job_index{
+      std::any_cast<gsl::index>(_current_destination->compute(destination_context))};
+
+  // Source pose is frozen at the moment the transition has started.
+  _restore_job.set_saved_pose_index(_event_frozen_pose_slot);
+  const gsl::index restore_job_index{context.job_queue.add_job(_restore_job)};
+
+  _blend_job.set_first_job_index(restore_job_index);
+  _blend_job.set_second_job_index(destination_job_index);
+  _blend_job.set_weight(new_phase);
+
+  return context.job_queue.add_job(_blend_job);
+}
+
 const anim_graph_player_node_base* anim_graph_player_node_state_transition::get_condition_node()
     const
 {

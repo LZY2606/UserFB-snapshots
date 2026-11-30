@@ -19,6 +19,8 @@ public:
 
   void update_duration(const anim_graph_player_context& context) override;
 
+  void reset_phase() override;
+
   void collect_descendants(
       std::vector<const anim_graph_player_node_base*>& out_descendants) const override;
 

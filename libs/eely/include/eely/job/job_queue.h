@@ -24,6 +24,12 @@ public:
   // Execute the queue and write results into `out_pose`.
   void execute(skeleton_pose& out_pose);
 
+  // Execute all jobs accumulated so far, remember the pose produced by the job at
+  // `final_job_index` in a protected saved-pose slot, and release every job.
+  // The protected pose is not affected by subsequent queue clears or other flushes,
+  // thus one graph play can be evaluated as a sequence of independent time segments.
+  void flush(gsl::index final_job_index, gsl::index protected_pose_slot);
+
   // Get job by its index.
   [[nodiscard]] job_base& get_job(gsl::index job_index);
 

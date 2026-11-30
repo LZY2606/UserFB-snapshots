@@ -19,6 +19,11 @@ void anim_graph_player_node_pose_base::update_duration(const anim_graph_player_c
   _last_duration_update_play_counter = context.play_counter;
 }
 
+void anim_graph_player_node_pose_base::reset_phase()
+{
+  _phase = 0.0F;
+}
+
 float anim_graph_player_node_pose_base::get_next_phase_unwrapped(
     const anim_graph_player_context& context) const
 {
@@ -40,7 +45,7 @@ float anim_graph_player_node_pose_base::get_next_phase_unwrapped(
     return 1.0F;
   }
 
-  if (is_first_play(context)) {
+  if (is_first_play(context) && !context.event_driven) {
     return 0.0F;
   }
 
@@ -60,6 +65,12 @@ void anim_graph_player_node_pose_base::compute_impl(const anim_graph_player_cont
     update_duration(context);
     _last_duration_update_play_counter = context.play_counter;
   }
+}
+
+void anim_graph_player_node_pose_base::set_phase(const float phase)
+{
+  EXPECTS(std::isfinite(phase));
+  _phase = phase;
 }
 
 void anim_graph_player_node_pose_base::apply_next_phase(const anim_graph_player_context& context)

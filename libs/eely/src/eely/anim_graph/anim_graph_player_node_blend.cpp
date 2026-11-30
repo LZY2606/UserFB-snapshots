@@ -37,6 +37,15 @@ void anim_graph_player_node_blend::update_duration(const anim_graph_player_conte
   }
 }
 
+void anim_graph_player_node_blend::reset_phase()
+{
+  anim_graph_player_node_pose_base::reset_phase();
+
+  for (pose_node_data& pose_node : _pose_nodes) {
+    pose_node.node.reset_phase();
+  }
+}
+
 void anim_graph_player_node_blend::collect_descendants(
     std::vector<const anim_graph_player_node_base*>& out_descendants) const
 {

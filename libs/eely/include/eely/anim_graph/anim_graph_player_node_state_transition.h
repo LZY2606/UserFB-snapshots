@@ -40,6 +40,21 @@ public:
   // i.e. state machine can just switch to the destination state.
   [[nodiscard]] bool is_finished(float phase) const;
 
+  // Initialize transition as an event-driven forward (non-reversed) transition.
+  // `source` is the state the transition starts from.
+  // Acquires (lazily, once) and returns the saved-pose slot in which the caller
+  // must store the source's pose sampled at the exact start time.
+  gsl::index begin_event_driven(anim_graph_player_node_state* source, job_queue& job_queue);
+
+  // Evaluate the transition for one time segment of `dt_s` seconds.
+  // The destination state keeps playing from its current phase,
+  // while the source pose stays frozen.
+  // Returns the index of the job producing the segment's final pose.
+  gsl::index compute_event_driven_segment(const anim_graph_player_context& context, float dt_s);
+
+  // Time in seconds that the transition has already consumed.
+  [[nodiscard]] float get_elapsed_s() const;
+
   // Get node that checks conditions for this transition.
   [[nodiscard]] const anim_graph_player_node_base* get_condition_node() const;
 
@@ -77,6 +92,9 @@ private:
   std::array<gsl::index, 2> _saved_pose_slots;
   gsl::index _saved_pose_source_slot_index{0};
   float _saved_pose_source_phase{0.0F};
+
+  // Saved-pose slot holding the frozen source pose in event-driven mode.
+  gsl::index _event_frozen_pose_slot{-1};
 
   job_save _save_source_state_job;
   job_save _save_transition_job;
