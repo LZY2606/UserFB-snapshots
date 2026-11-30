@@ -103,6 +103,60 @@ Deprecated: use `AllowOriginVaryRequestFunc` instead.
 
 See [API documentation](http://godoc.org/github.com/rs/cors) for more info.
 
+## Multi-tenant policy snapshots
+
+Use `NewSnapshotCors` when one service serves several tenants, each with its
+own validated `Options` policy. You pass a policy snapshot keyed by tenant, a
+server-side tenant selector, the request headers that selector reads, and
+whether responses may be stored by shared caches:
+
+```go
+c, err := cors.NewSnapshotCors(
+    map[string]cors.Options{
+        "blue":  {AllowedOrigins: []string{"https://blue.example"}},
+        "green": {AllowedOrigins: []string{"https://green.example"}},
+    },
+    func(r *http.Request) string { return r.Header.Get("X-Tenant") },
+    []string{"X-Tenant"}, // request headers the selector depends on
+    true,                 // shareable
+)
+handler = c.Handler(handler)
+```
+
+Per request, the tenant and the active policy generation are resolved exactly
+once, and both actual and preflight requests reuse the same origin, method,
+header and credential judgments as `New`. An unknown tenant (including an
+empty selector result) takes an explicit CORS-denial branch: the response
+carries no `Access-Control-*` headers, while the application handler keeps
+its usual invocation semantics for actual requests. Preflight requests stay
+standalone unless the policy sets `OptionsPassthrough`.
+
+`ReplacePolicies` swaps a whole policy generation atomically. A request
+already in flight keeps using the generation it acquired; only later requests
+observe the replacement.
+
+### Caching and Vary
+
+The selector's request-header dependencies are advertised in `Vary`, together
+with `Origin` and, for preflight requests, `Access-Control-Request-Method` and
+`Access-Control-Request-Headers`, so shared caches get the complete key for a
+response. Pre-existing `Vary` fields are preserved, case-equivalent fields are
+kept once, and an existing `Vary: *` keeps its wildcard semantics. Origin
+rejections and missing tenants are covered by the same `Vary` view, which
+prevents one tenant's decision from being reused for another.
+
+With `shareable == false`, every response is marked
+`Cache-Control: private, no-store`; composable application directives (e.g.
+`max-age=60`) are retained, and a pre-existing `public` is superseded by
+`private`. A selector that declares **no** request-header dependency cannot
+have its decision expressed as an HTTP cache key, so even in shareable mode
+such responses are forced to `private, no-store`.
+
+In shareable mode the cached view is only valid within a single policy
+generation. If a previous generation was cacheable, you must purge or
+invalidate the affected shared-cache entries when calling `ReplacePolicies`,
+because nothing in the request distinguishes the generations from each other.
+
 ## Benchmarks
 
 ```
