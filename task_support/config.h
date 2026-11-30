@@ -1,0 +1,7 @@
+#ifndef TASK_BUILD_CONFIG_H
+#define TASK_BUILD_CONFIG_H
+#define PACKAGE "faac"
+#define PACKAGE_VERSION "2.2.0"
+#define MAX_CHANNELS 8
+#define FAAC_SBR_DECIMATION 1
+#endif
