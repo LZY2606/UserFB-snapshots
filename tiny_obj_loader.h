@@ -458,6 +458,12 @@ struct mesh_t {
                                                   // ID(0 = off. positive value
                                                   // = group id)
   std::vector<tag_t> tags;                        // SubD tag
+
+  // Zero-based id of the original `f` record this output face came from,
+  // numbered within the owning shape. Every triangle produced by
+  // triangulating a single n-gon inherits that n-gon's id. The counter
+  // keeps increasing across internal appends triggered by `usemtl`.
+  std::vector<unsigned int> source_face_ids;
 };
 
 // struct path_t {
@@ -7648,7 +7654,8 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
                                 const std::vector<tag_t> &tags,
                                 const int material_id, const std::string &name,
                                 bool triangulate, const std::vector<real_t> &v,
-                                std::string *warn) {
+                                std::string *warn,
+                                unsigned int *source_face_counter) {
   if (prim_group.IsEmpty()) {
     return false;
   }
@@ -7662,6 +7669,11 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
       const face_t &face = prim_group.faceGroup[i];
 
       size_t npolys = face.vertex_indices.size();
+
+      // Every parsed `f` record gets one zero-based id within the shape,
+      // including records that are skipped below as degenerate.
+      const unsigned int source_face_id =
+          (source_face_counter != NULL) ? (*source_face_counter)++ : 0u;
 
       if (npolys < 3) {
         // Face must have 3+ vertices.
@@ -7785,6 +7797,10 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
+
+          // Both triangles come from the same original `f` record.
+          shape->mesh.source_face_ids.push_back(source_face_id);
+          shape->mesh.source_face_ids.push_back(source_face_id);
 
         } else {
 #ifdef TINYOBJLOADER_USE_MAPBOX_EARCUT
@@ -7924,6 +7940,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
+              shape->mesh.source_face_ids.push_back(source_face_id);
             }
           }
 
@@ -8110,6 +8127,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
+              shape->mesh.source_face_ids.push_back(source_face_id);
             }
 
             // remove v1 from the list
@@ -8148,6 +8166,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
+              shape->mesh.source_face_ids.push_back(source_face_id);
             }
           }
 #endif
@@ -8166,6 +8185,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
         shape->mesh.material_ids.push_back(material_id);  // per face
         shape->mesh.smoothing_group_ids.push_back(
             face.smoothing_group_id);  // per face
+        shape->mesh.source_face_ids.push_back(source_face_id);
       }
     }
 
@@ -8879,6 +8899,11 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
   shape_t shape;
 
+  // Counts original `f` records within the current shape. Reset whenever a
+  // new shape starts (`g`/`o`); survives internal appends from `usemtl` so
+  // source face ids stay unique per shape.
+  unsigned int source_face_counter = 0;
+
   bool found_all_colors = true;
 
   // Handle BOM
@@ -9125,7 +9150,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
       if (newMaterialId != material) {
         exportGroupsToShape(&shape, prim_group, tags, material, name,
-                            triangulate, v, warn);
+                            triangulate, v, warn, &source_face_counter);
         prim_group.faceGroup.clear();
         material = newMaterialId;
       }
@@ -9198,7 +9223,8 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
     if (sr.peek() == 'g' && (sr.peek_at(1) == ' ' || sr.peek_at(1) == '\t')) {
       // flush previous face group.
       bool ret = exportGroupsToShape(&shape, prim_group, tags, material, name,
-                                     triangulate, v, warn);
+                                     triangulate, v, warn,
+                                     &source_face_counter);
       (void)ret;
 
       if (shape.mesh.indices.size() > 0) {
@@ -9206,6 +9232,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       }
 
       shape = shape_t();
+      source_face_counter = 0;
 
       // material = -1;
       prim_group.clear();
@@ -9251,7 +9278,8 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
     if (sr.peek() == 'o' && (sr.peek_at(1) == ' ' || sr.peek_at(1) == '\t')) {
       // flush previous face group.
       bool ret = exportGroupsToShape(&shape, prim_group, tags, material, name,
-                                     triangulate, v, warn);
+                                     triangulate, v, warn,
+                                     &source_face_counter);
       (void)ret;
 
       if (shape.mesh.indices.size() > 0 || shape.lines.indices.size() > 0 ||
@@ -9262,6 +9290,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       // material = -1;
       prim_group.clear();
       shape = shape_t();
+      source_face_counter = 0;
 
       sr.advance(2);
       std::string rest = sr.read_line();
@@ -9388,7 +9417,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
   }
 
   bool ret = exportGroupsToShape(&shape, prim_group, tags, material, name,
-                                 triangulate, v, warn);
+                                 triangulate, v, warn, &source_face_counter);
   if (ret || shape.mesh.indices.size()) {
     shapes->push_back(shape);
   }
