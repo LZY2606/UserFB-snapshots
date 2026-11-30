@@ -128,6 +128,31 @@ FONS_DEF void fonsSetFont(FONScontext* s, int font);
 // Draw text
 FONS_DEF float fonsDrawText(FONScontext* s, float x, float y, const char* string, const char* end);
 
+// Asynchronous text drawing with a checked texture upload callback.
+struct FONSdrawProgress {
+	// First input byte not committed to a batch.
+	const char* next;
+	// Logical pen position corresponding to 'next'.
+	float x;
+	// Non-zero when submission is blocked waiting for a texture upload retry.
+	int blocked;
+};
+typedef struct FONSdrawProgress FONSdrawProgress;
+
+// Install the checked upload callback. The callback receives params.userPtr and
+// returns 1 when the texture update was accepted, 0 to defer it. While deferred,
+// the dirty rectangle and the vertices referencing it are retained until
+// fonsRetryUpload() succeeds.
+FONS_DEF void fonsSetUploadCallback(FONScontext* s, int (*callback)(void* uptr, int* rect, const unsigned char* data));
+// Begins an asynchronous text submission; parameters match fonsDrawText.
+FONS_DEF FONSdrawProgress fonsDrawTextAsync(FONScontext* s, float x, float y, const char* string, const char* end);
+// Retries the deferred texture upload. Returns 1 when nothing remains pending,
+// 0 while the backend still refuses the upload.
+FONS_DEF int fonsRetryUpload(FONScontext* s);
+// Resumes the active asynchronous submission after a successful upload retry,
+// continuing the original string from the saved continuation state.
+FONS_DEF FONSdrawProgress fonsContinueTextAsync(FONScontext* s);
+
 // Measure text
 FONS_DEF float fonsTextBounds(FONScontext* s, float x, float y, const char* string, const char* end, float* bounds);
 FONS_DEF void fonsLineBounds(FONScontext* s, float y, float* miny, float* maxy);
@@ -423,6 +448,28 @@ struct FONSatlas
 };
 typedef struct FONSatlas FONSatlas;
 
+struct FONScontinuation
+{
+	int active;
+	FONSfont* font;
+	short isize;
+	short iblur;
+	float scale;
+	float spacing;
+	unsigned int color;
+	// Original input range; 'str' is the first byte not yet processed.
+	const char* str;
+	const char* end;
+	// Alignment-adjusted starting position and current logical pen.
+	float originX;
+	float originY;
+	float x;
+	float y;
+	int prevGlyphIndex;
+	unsigned int utf8state;
+};
+typedef struct FONScontinuation FONScontinuation;
+
 struct FONScontext
 {
 	FONSparams params;
@@ -443,6 +490,13 @@ struct FONScontext
 	int nstates;
 	void (*handleError)(void* uptr, int error, int val);
 	void* errorUptr;
+	// Checked texture upload callback; when set, flush waits for acceptance.
+	int (*uploadCallback)(void* uptr, int* rect, const unsigned char* data);
+	// Non-zero while an upload was refused: the dirty rectangle and the
+	// vertices referencing it are retained until fonsRetryUpload() succeeds.
+	int uploadPending;
+	// Saved state of the asynchronous text submission currently in flight.
+	FONScontinuation cont;
 };
 
 #ifdef STB_TRUETYPE_IMPLEMENTATION
@@ -663,7 +717,9 @@ static int fons__atlasRectFits(FONSatlas* atlas, int i, int w, int h)
 	return y;
 }
 
-static int fons__atlasAddRect(FONSatlas* atlas, int rw, int rh, int* rx, int* ry)
+// Read-only bottom-left fit lookup; returns 1 and the slot location when the
+// rect fits, without touching the skyline nodes.
+static int fons__atlasFindRect(FONSatlas* atlas, int rw, int rh, int* ridx, int* rx, int* ry)
 {
 	int besth = atlas->height, bestw = atlas->width, besti = -1;
 	int bestx = -1, besty = -1, i;
@@ -685,12 +741,25 @@ static int fons__atlasAddRect(FONSatlas* atlas, int rw, int rh, int* rx, int* ry
 	if (besti == -1)
 		return 0;
 
-	// Perform the actual packing.
-	if (fons__atlasAddSkylineLevel(atlas, besti, bestx, besty, rw, rh) == 0)
-		return 0;
-
+	*ridx = besti;
 	*rx = bestx;
 	*ry = besty;
+	return 1;
+}
+
+static int fons__atlasAddRect(FONSatlas* atlas, int rw, int rh, int* rx, int* ry)
+{
+	int besti, gx, gy;
+
+	if (fons__atlasFindRect(atlas, rw, rh, &besti, &gx, &gy) == 0)
+		return 0;
+
+	// Perform the actual packing.
+	if (fons__atlasAddSkylineLevel(atlas, besti, gx, gy, rw, rh) == 0)
+		return 0;
+
+	*rx = gx;
+	*ry = gy;
 
 	return 1;
 }
@@ -1124,12 +1193,25 @@ static FONSglyph* fons__getGlyph(FONScontext* stash, FONSfont* font, unsigned in
 	gw = x1-x0 + pad*2;
 	gh = y1-y0 + pad*2;
 
-	// Find free spot for the rect in the atlas
-	added = fons__atlasAddRect(stash->atlas, gw, gh, &gx, &gy);
-	if (added == 0 && stash->handleError != NULL) {
-		// Atlas is full, let the user to resize the atlas (or not), and try again.
-		stash->handleError(stash->errorUptr, FONS_ATLAS_FULL, 0);
+	// Find free spot for the rect in the atlas.
+	if (stash->uploadPending) {
+		// While a texture upload is deferred, the queued vertices sample the
+		// currently allocated atlas rects. A new glyph may only be cached into
+		// a disjoint free slot: the skyline packer only hands out rects that do
+		// not overlap existing ones, so the pending texture is left untouched.
+		// Probe read-only first, and never run the atlas-full resize callback
+		// (expand/reset must report busy) while the upload is outstanding.
+		int fx, fy, fidx;
+		if (!fons__atlasFindRect(stash->atlas, gw, gh, &fidx, &fx, &fy))
+			return NULL;
 		added = fons__atlasAddRect(stash->atlas, gw, gh, &gx, &gy);
+	} else {
+		added = fons__atlasAddRect(stash->atlas, gw, gh, &gx, &gy);
+		if (added == 0 && stash->handleError != NULL) {
+			// Atlas is full, let the user to resize the atlas (or not), and try again.
+			stash->handleError(stash->errorUptr, FONS_ATLAS_FULL, 0);
+			added = fons__atlasAddRect(stash->atlas, gw, gh, &gx, &gy);
+		}
 	}
 	if (added == 0) return NULL;
 
@@ -1244,12 +1326,27 @@ static void fons__getQuad(FONScontext* stash, FONSfont* font,
 	*x += (int)(glyph->xadv / 10.0f + 0.5f);
 }
 
-static void fons__flush(FONScontext* stash)
+// Flushes the dirty texture region and the batched vertices.
+// Returns 1 when everything was submitted, 0 when the checked upload
+// callback refused the texture update: the dirty rectangle and the
+// vertices referencing it are then retained for fonsRetryUpload().
+static int fons__flush(FONScontext* stash)
 {
 	// Flush texture
 	if (stash->dirtyRect[0] < stash->dirtyRect[2] && stash->dirtyRect[1] < stash->dirtyRect[3]) {
-		if (stash->params.renderUpdate != NULL)
+		if (stash->uploadCallback != NULL) {
+			if (!stash->uploadPending) {
+				// The checked callback owns the upload acknowledgement. A
+				// refusal defers everything: keep the dirty rectangle and the
+				// queued vertices intact for fonsRetryUpload().
+				if (!stash->uploadCallback(stash->params.userPtr, stash->dirtyRect, stash->texData))
+					stash->uploadPending = 1;
+			}
+			if (stash->uploadPending)
+				return 0;
+		} else if (stash->params.renderUpdate != NULL) {
 			stash->params.renderUpdate(stash->params.userPtr, stash->dirtyRect, stash->texData);
+		}
 		// Reset dirty rect
 		stash->dirtyRect[0] = stash->params.width;
 		stash->dirtyRect[1] = stash->params.height;
@@ -1263,6 +1360,8 @@ static void fons__flush(FONScontext* stash)
 			stash->params.renderDraw(stash->params.userPtr, stash->verts, stash->tcoords, stash->colors, stash->nverts);
 		stash->nverts = 0;
 	}
+
+	return 1;
 }
 
 static __inline void fons__vertex(FONScontext* stash, float x, float y, float s, float t, unsigned int c)
@@ -1347,8 +1446,13 @@ FONS_DEF float fonsDrawText(FONScontext* stash,
 		if (glyph != NULL) {
 			fons__getQuad(stash, font, prevGlyphIndex, glyph, scale, state->spacing, &x, &y, &q);
 
-			if (stash->nverts+6 > FONS_VERTEX_COUNT)
-				fons__flush(stash);
+			if (stash->nverts+6 > FONS_VERTEX_COUNT) {
+				// A checked callback refusing the upload retains the full batch;
+				// stop rather than overflow the fixed vertex array. The legacy
+				// synchronous callback never refuses, so its behavior is unchanged.
+				if (!fons__flush(stash))
+					break;
+			}
 
 			fons__vertex(stash, q.x0, q.y0, q.s0, q.t0, state->color);
 			fons__vertex(stash, q.x1, q.y1, q.s1, q.t1, state->color);
@@ -1363,6 +1467,199 @@ FONS_DEF float fonsDrawText(FONScontext* stash,
 	fons__flush(stash);
 
 	return x;
+}
+
+FONS_DEF void fonsSetUploadCallback(FONScontext* stash, int (*callback)(void* uptr, int* rect, const unsigned char* data))
+{
+	if (stash == NULL) return;
+	stash->uploadCallback = callback;
+}
+
+// Drives the asynchronous submission from the saved continuation state.
+// Stops at the first codepoint whose batch cannot be flushed because the
+// texture upload is still pending, leaving that codepoint unprocessed.
+static FONSdrawProgress fons__asyncRun(FONScontext* stash, FONScontinuation* c)
+{
+	while (c->str != c->end) {
+		const char* before = c->str;
+		const char* p = c->str;
+		unsigned int codepoint;
+		FONSglyph* glyph;
+		FONSquad q;
+		float penX, penY;
+		int prev;
+
+		// Decode one full UTF-8 codepoint; continuation bytes advance 'p' only.
+		for (;;) {
+			if (p == c->end) {
+				// Truncated sequence at the end of the input.
+				c->str = p;
+				goto done;
+			}
+			if (!fons__decutf8(&c->utf8state, &codepoint, *(const unsigned char*)p)) {
+				++p;
+				break;
+			}
+			++p;
+		}
+
+		// Snapshot the pen and the previous glyph so that a refused flush can
+		// rewind this codepoint, including the kerning it depends on.
+		penX = c->x;
+		penY = c->y;
+		prev = c->prevGlyphIndex;
+
+		glyph = fons__getGlyph(stash, c->font, codepoint, c->isize, c->iblur);
+		if (glyph != NULL) {
+			fons__getQuad(stash, c->font, prev, glyph, c->scale, c->spacing, &c->x, &c->y, &q);
+
+			if (stash->nverts+6 > FONS_VERTEX_COUNT) {
+				if (!fons__flush(stash)) {
+					// Batch retained: rewind to the first byte of this
+					// codepoint and the pen position before its quad.
+					c->str = before;
+					c->x = penX;
+					c->y = penY;
+					c->prevGlyphIndex = prev;
+					c->utf8state = FONS_UTF8_ACCEPT;
+					return (FONSdrawProgress){ .next = before, .x = penX, .blocked = 1 };
+				}
+			}
+
+			fons__vertex(stash, q.x0, q.y0, q.s0, q.t0, c->color);
+			fons__vertex(stash, q.x1, q.y1, q.s1, q.t1, c->color);
+			fons__vertex(stash, q.x1, q.y0, q.s1, q.t0, c->color);
+
+			fons__vertex(stash, q.x0, q.y0, q.s0, q.t0, c->color);
+			fons__vertex(stash, q.x0, q.y1, q.s0, q.t1, c->color);
+			fons__vertex(stash, q.x1, q.y1, q.s1, q.t1, c->color);
+		}
+		c->prevGlyphIndex = glyph != NULL ? glyph->index : -1;
+		c->str = p;
+	}
+
+done:
+	// End of the input: submit the final batch.
+	if (!fons__flush(stash))
+		return (FONSdrawProgress){ .next = c->end, .x = c->x, .blocked = 1 };
+
+	c->active = 0;
+	return (FONSdrawProgress){ .next = c->end, .x = c->x, .blocked = 0 };
+}
+
+FONS_DEF FONSdrawProgress fonsDrawTextAsync(FONScontext* stash,
+					   float x, float y,
+					   const char* str, const char* end)
+{
+	FONSstate* state;
+	FONScontinuation* c;
+	FONSfont* font;
+	short isize, iblur;
+	float width;
+
+	if (stash == NULL)
+		return (FONSdrawProgress){ .next = str, .x = x, .blocked = 0 };
+	state = fons__getState(stash);
+	if (state->font < 0 || state->font >= stash->nfonts)
+		return (FONSdrawProgress){ .next = str, .x = x, .blocked = 0 };
+	font = stash->fonts[state->font];
+	if (font->data == NULL)
+		return (FONSdrawProgress){ .next = str, .x = x, .blocked = 0 };
+
+	// A submission is already in flight; report its progress instead of
+	// replacing the saved continuation state.
+	if (stash->cont.active)
+		return (FONSdrawProgress){ .next = stash->cont.str, .x = stash->cont.x, .blocked = 1 };
+
+	if (end == NULL)
+		end = str + strlen(str);
+
+	isize = (short)(state->size*10.0f);
+	iblur = (short)state->blur;
+
+	// Align horizontally over the original input range, exactly like fonsDrawText.
+	if (state->align & FONS_ALIGN_LEFT) {
+		// empty
+	} else if (state->align & FONS_ALIGN_RIGHT) {
+		width = fonsTextBounds(stash, x, y, str, end, NULL);
+		x -= width;
+	} else if (state->align & FONS_ALIGN_CENTER) {
+		width = fonsTextBounds(stash, x, y, str, end, NULL);
+		x -= width * 0.5f;
+	}
+	// Align vertically.
+	y += fons__getVertAlign(stash, font, state->align, isize);
+
+	c = &stash->cont;
+	memset(c, 0, sizeof(*c));
+	c->active = 1;
+	c->font = font;
+	c->isize = isize;
+	c->iblur = iblur;
+	c->scale = fons__tt_getPixelHeightScale(&font->font, (float)isize/10.0f);
+	c->spacing = state->spacing;
+	c->color = state->color;
+	c->str = str;
+	c->end = end;
+	c->originX = x;
+	c->originY = y;
+	c->x = x;
+	c->y = y;
+	c->prevGlyphIndex = -1;
+	c->utf8state = FONS_UTF8_ACCEPT;
+
+	return fons__asyncRun(stash, c);
+}
+
+FONS_DEF int fonsRetryUpload(FONScontext* stash)
+{
+	if (stash == NULL) return 1;
+	// No deferred upload waiting for acceptance.
+	if (!stash->uploadPending)
+		return 1;
+
+	if (!stash->uploadCallback(stash->params.userPtr, stash->dirtyRect, stash->texData))
+		return 0;
+
+	stash->uploadPending = 0;
+
+	// The texture region is now confirmed: reset the dirty rectangle and
+	// submit the batch that was waiting for it, exactly once.
+	stash->dirtyRect[0] = stash->params.width;
+	stash->dirtyRect[1] = stash->params.height;
+	stash->dirtyRect[2] = 0;
+	stash->dirtyRect[3] = 0;
+
+	if (stash->nverts > 0) {
+		if (stash->params.renderDraw != NULL)
+			stash->params.renderDraw(stash->params.userPtr, stash->verts, stash->tcoords, stash->colors, stash->nverts);
+		stash->nverts = 0;
+	}
+
+	// When the whole input had been reached and its final batch is now
+	// submitted, the in-flight submission is complete: release its state so a
+	// new fonsDrawTextAsync can begin.
+	if (stash->cont.active && stash->cont.str == stash->cont.end)
+		stash->cont.active = 0;
+
+	return 1;
+}
+
+FONS_DEF FONSdrawProgress fonsContinueTextAsync(FONScontext* stash)
+{
+	FONScontinuation* c;
+
+	if (stash == NULL)
+		return (FONSdrawProgress){ .next = NULL, .x = 0, .blocked = 0 };
+	c = &stash->cont;
+	if (!c->active)
+		return (FONSdrawProgress){ .next = NULL, .x = 0, .blocked = 0 };
+
+	// The deferred upload must have been accepted before resuming.
+	if (stash->uploadPending)
+		return (FONSdrawProgress){ .next = c->str, .x = c->x, .blocked = 1 };
+
+	return fons__asyncRun(stash, c);
 }
 
 FONS_DEF int fonsTextIterInit(FONScontext* stash, FONStextIter* iter,
@@ -1445,8 +1742,15 @@ FONS_DEF void fonsDrawDebug(FONScontext* stash, float x, float y)
 	float u = w == 0 ? 0 : (1.0f / w);
 	float v = h == 0 ? 0 : (1.0f / h);
 
-	if (stash->nverts+6+6 > FONS_VERTEX_COUNT)
-		fons__flush(stash);
+	// While a texture upload is deferred, drawing the atlas would sample
+	// unconfirmed data and flushing would clear the retained batch.
+	if (stash->uploadPending)
+		return;
+
+	if (stash->nverts+6+6 > FONS_VERTEX_COUNT) {
+		if (!fons__flush(stash))
+			return;
+	}
 
 	// Draw background
 	fons__vertex(stash, x+0, y+0, u, v, 0x0fffffff);
@@ -1470,8 +1774,10 @@ FONS_DEF void fonsDrawDebug(FONScontext* stash, float x, float y)
 	for (i = 0; i < stash->atlas->nnodes; i++) {
 		FONSatlasNode* n = &stash->atlas->nodes[i];
 
-		if (stash->nverts+6 > FONS_VERTEX_COUNT)
-			fons__flush(stash);
+		if (stash->nverts+6 > FONS_VERTEX_COUNT) {
+			if (!fons__flush(stash))
+				return;
+		}
 
 		fons__vertex(stash, x+n->x+0, y+n->y+0, u, v, 0xc00000ff);
 		fons__vertex(stash, x+n->x+n->width, y+n->y+1, u, v, 0xc00000ff);
@@ -1622,11 +1928,16 @@ FONS_DEF int fonsValidateTexture(FONScontext* stash, int* dirty)
 		dirty[1] = stash->dirtyRect[1];
 		dirty[2] = stash->dirtyRect[2];
 		dirty[3] = stash->dirtyRect[3];
-		// Reset dirty rect
-		stash->dirtyRect[0] = stash->params.width;
-		stash->dirtyRect[1] = stash->params.height;
-		stash->dirtyRect[2] = 0;
-		stash->dirtyRect[3] = 0;
+		// With a checked upload callback, only an accepted callback (see
+		// fonsRetryUpload) confirms the upload; a plain dirty query must not
+		// clear the region that a blocked batch is still waiting for.
+		if (stash->uploadCallback == NULL) {
+			// Reset dirty rect
+			stash->dirtyRect[0] = stash->params.width;
+			stash->dirtyRect[1] = stash->params.height;
+			stash->dirtyRect[2] = 0;
+			stash->dirtyRect[3] = 0;
+		}
 		return 1;
 	}
 	return 0;
@@ -1670,14 +1981,21 @@ FONS_DEF int fonsExpandAtlas(FONScontext* stash, int width, int height)
 	unsigned char* data = NULL;
 	if (stash == NULL) return 0;
 
+	// A deferred texture upload owns the current atlas and the vertices
+	// referencing it; refuse to resize until it has been confirmed.
+	if (stash->uploadPending)
+		return 0;
+
 	width = fons__maxi(width, stash->params.width);
 	height = fons__maxi(height, stash->params.height);
 
 	if (width == stash->params.width && height == stash->params.height)
 		return 1;
 
-	// Flush pending glyphs.
-	fons__flush(stash);
+	// Flush pending glyphs. If the checked upload refuses, stay on the
+	// current atlas and keep the retained batch for a later retry.
+	if (!fons__flush(stash))
+		return 0;
 
 	// Create new texture
 	if (stash->params.renderResize != NULL) {
@@ -1725,8 +2043,14 @@ FONS_DEF int fonsResetAtlas(FONScontext* stash, int width, int height)
 	int i, j;
 	if (stash == NULL) return 0;
 
+	// A deferred texture upload owns the current atlas; refuse to reset it
+	// until the retained batch has been submitted.
+	if (stash->uploadPending)
+		return 0;
+
 	// Flush pending glyphs.
-	fons__flush(stash);
+	if (!fons__flush(stash))
+		return 0;
 
 	// Create new texture
 	if (stash->params.renderResize != NULL) {
