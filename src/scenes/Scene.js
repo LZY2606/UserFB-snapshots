@@ -46,6 +46,15 @@ class Scene extends Object3D {
 		this.envSpecularIntensity = 1;
 
 		/**
+		 * Whether the local reflection volumes of this scene are allowed to be
+		 * collected and used for indirect specular lighting.
+		 * Reflection probes temporarily disable this while capturing their cubemap.
+		 * @type {boolean}
+		 * @default true
+		 */
+		this.reflectionVolumesEnabled = true;
+
+		/**
 		 * User-defined clipping planes specified as {@link Plane} objects in world space.
 		 * These planes apply to the scene.
 		 * Points in space whose dot product with the plane is negative are cut away.
@@ -132,6 +141,10 @@ class Scene extends Object3D {
 
 		if (updateScene) {
 			collector.sceneData.update(this);
+		} else {
+			// Keep this flag in sync even when the rest of the scene data is cached,
+			// so a reflection probe capture can disable local reflections immediately.
+			collector.sceneData.reflectionVolumesEnabled = this.reflectionVolumesEnabled;
 		}
 
 		const renderStates = collector.getRenderStates(camera);

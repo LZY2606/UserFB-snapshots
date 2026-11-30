@@ -2,6 +2,8 @@
  * RenderQueueLayer holds all the renderable objects.
  * Now has an opaque list and a transparent list.
  */
+const emptyReflectionVolumes = Object.freeze([]);
+
 class RenderQueueLayer {
 
 	/**
@@ -46,15 +48,18 @@ class RenderQueueLayer {
 				renderable.geometry = null;
 				renderable.material = null;
 				renderable.group = null;
+				renderable.reflectionVolumes = null;
 			}
 		}
 		this._lastCacheIndex = cacheIndex;
 	}
 
-	addRenderable(object, geometry, material, z, group) {
+	addRenderable(object, geometry, material, z, group, reflectionVolumes) {
 		const cache = this._cache;
 
 		let renderable = cache[this._cacheIndex];
+
+		const candidates = reflectionVolumes || emptyReflectionVolumes;
 
 		if (renderable === undefined) {
 			renderable = {
@@ -63,7 +68,8 @@ class RenderQueueLayer {
 				material: material,
 				z: z,
 				renderOrder: object.renderOrder,
-				group: group
+				group: group,
+				reflectionVolumes: candidates
 			};
 			cache[this._cacheIndex] = renderable;
 		} else {
@@ -73,6 +79,9 @@ class RenderQueueLayer {
 			renderable.z = z;
 			renderable.renderOrder = object.renderOrder;
 			renderable.group = group;
+			// Always replace the snapshot, including when it is empty,
+			// so a reused queue entry never keeps stale candidates.
+			renderable.reflectionVolumes = candidates;
 		}
 
 		if (material.transparent) {

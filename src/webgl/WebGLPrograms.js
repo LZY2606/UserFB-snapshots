@@ -61,7 +61,7 @@ class WebGLPrograms {
 		}
 	}
 
-	generateProps(material, object, lightingState, renderStates) {
+	generateProps(material, object, lightingState, renderStates, reflectionVolumeCount = 0) {
 		const state = this._state;
 		const capabilities = this._capabilities;
 
@@ -118,6 +118,10 @@ class WebGLPrograms {
 
 		props.useEnvMap = HAS_ENVMAP;
 		props.envMapCombine = HAS_ENVMAP && material.envMapCombine;
+
+		// Local reflection volumes only take over indirect specular radiance.
+		// The variant is selected per draw by how many volumes overlap the mesh.
+		props.numReflectionVolumes = reflectionVolumeCount;
 
 		props.useClearcoat = HAS_CLEARCOAT;
 		props.useClearcoatMap = HAS_CLEARCOATMAP;
@@ -461,6 +465,7 @@ function createProgram(gl, defines, props, vertex, fragment) {
 
 		props.useEnvMap ? '#define USE_ENV_MAP' : '',
 		props.envMapCombine ? '#define ' + props.envMapCombine : '',
+		props.numReflectionVolumes > 0 ? '#define USE_REFLECTION_VOLUMES' : '',
 
 		props.useClearcoat ? '#define USE_CLEARCOAT' : '',
 		props.useClearcoatMap ? '#define USE_CLEARCOATMAP' : '',
@@ -516,6 +521,9 @@ function createProgram(gl, defines, props, vertex, fragment) {
 
 	vshader = replaceClippingPlaneNums(vshader, props);
 	fshader = replaceClippingPlaneNums(fshader, props);
+
+	vshader = replaceReflectionVolumeNums(vshader, props);
+	fshader = replaceReflectionVolumeNums(fshader, props);
 
 	vshader = unrollLoops(vshader);
 	fshader = unrollLoops(fshader);
@@ -608,6 +616,11 @@ function replaceLightNums(string, parameters) {
 function replaceClippingPlaneNums(string, parameters) {
 	return string
 		.replace(/NUM_CLIPPING_PLANES/g, parameters.numClippingPlanes);
+}
+
+function replaceReflectionVolumeNums(string, parameters) {
+	return string
+		.replace(/NUM_REFLECTION_VOLUMES/g, parameters.numReflectionVolumes);
 }
 
 const unrollLoopPattern = /#pragma unroll_loop_start\s+for\s*\(\s*int\s+i\s*=\s*(\d+)\s*;\s*i\s*<\s*(\d+)\s*;\s*i\s*\+\+\s*\)\s*{([\s\S]+?)}\s+#pragma unroll_loop_end/g;

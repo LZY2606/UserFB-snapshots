@@ -7,7 +7,7 @@
     
     reflectedLight.indirectDiffuse *= ambientOcclusion;
 
-    #if defined(USE_ENV_MAP) && defined(USE_PBR)
+    #if (defined(USE_ENV_MAP) || defined(USE_REFLECTION_VOLUMES)) && defined(USE_PBR)
         float dotNV = saturate(dot(N, V));
         reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, roughness);
     #endif

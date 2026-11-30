@@ -55,7 +55,18 @@ const internalUniforms = {
 	'u_PointSize': [4, function(material, textures) { this.set(material.size) }],
 	'envMap': [5, function(envData, textures) { this.set(envData.map, textures) }],
 	'envMapParams': [5, function(envData, textures) { this.setValue(envData.diffuse, envData.specular, (envData.map.images[0] && envData.map.images[0].rtt) ? 1 : -1) }],
-	'maxMipLevel': [5, function(envData, textures) { this.set(textures.get(envData.map).__maxMipLevel || 8) }]
+	'maxMipLevel': [5, function(envData, textures) { this.set(textures.get(envData.map).__maxMipLevel || 8) }],
+	// Local reflection volumes, uploaded per draw.
+	'u_ReflectionVolumeMap': [6, function(volumeData, textures) { this.set(volumeData.maps, textures) }],
+	'u_ReflectionVolumeMipLevel': [6, function(volumeData) { this.set(volumeData.mipLevels) }],
+	'u_ReflectionVolumeCount': [6, function(volumeData) { this.setValue(volumeData.count) }],
+	'u_ReflectionVolumeWorldMatrix': [6, function(volumeData) { this.set(volumeData.worldMatrices) }],
+	'u_ReflectionVolumeInverseMatrix': [6, function(volumeData) { this.set(volumeData.inverseMatrices) }],
+	'u_ReflectionVolumeHalfSize': [6, function(volumeData) { this.set(volumeData.halfSizes) }],
+	'u_ReflectionVolumeCapturePosition': [6, function(volumeData) { this.set(volumeData.capturePositions) }],
+	'u_ReflectionVolumeBlendStart': [6, function(volumeData) { this.set(volumeData.blendStarts) }],
+	'u_ReflectionVolumeFlip': [6, function(volumeData) { this.set(volumeData.flips) }],
+	'u_ReflectionVolumeSpecular': [6, function(volumeData) { this.setValue(volumeData.specular) }]
 };
 
 // Empty textures
@@ -487,6 +498,17 @@ class PureArrayUniform {
 		this.cache = [];
 
 		generateSetter(this, true);
+
+		// internal
+
+		this.internalGroup = 0;
+		this.internalFun = null;
+
+		const internal = internalUniforms[id];
+		if (internal) {
+			this.internalGroup = internal[0];
+			this.internalFun = internal[1];
+		}
 	}
 
 }

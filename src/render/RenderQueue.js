@@ -32,11 +32,19 @@ class RenderQueue {
 		}
 	}
 
-	push(object, camera) {
+	/**
+	 * Push a renderable object into the queue.
+	 * @param {Object3D} object - The renderable object.
+	 * @param {Camera} camera - The camera used for sorting.
+	 * @param {ReflectionVolume[]} [reflectionVolumes] - The local reflection volumes relevant for this object.
+	 */
+	push(object, camera, reflectionVolumes) {
 		// collect skeleton if exists
 		if (object.skeleton) {
 			this.skeletons.add(object.skeleton);
 		}
+
+		const candidates = reflectionVolumes || [];
 
 		_vec4.setFromMatrixPosition(object.worldMatrix)
 			.applyMatrix4(camera.projectionViewMatrix);
@@ -61,11 +69,14 @@ class RenderQueue {
 				const group = groups[i];
 				const groupMaterial = object.material[group.materialIndex];
 				if (groupMaterial) {
-					layer.addRenderable(object, object.geometry, groupMaterial, clipZ, group);
+					// Each actual renderable owns its candidate snapshot so
+					// multi-draw objects with a shared material cannot leak
+					// data between draws.
+					layer.addRenderable(object, object.geometry, groupMaterial, clipZ, group, candidates.slice());
 				}
 			}
 		} else {
-			layer.addRenderable(object, object.geometry, object.material, clipZ);
+			layer.addRenderable(object, object.geometry, object.material, clipZ, undefined, candidates);
 		}
 	}
 

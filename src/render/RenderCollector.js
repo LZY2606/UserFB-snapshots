@@ -3,6 +3,12 @@ import { LightingData } from './LightingData.js';
 import { RenderStates } from './RenderStates.js';
 import { RenderQueue } from './RenderQueue.js';
 import { Sphere } from '../math/Sphere.js';
+import { Box3 } from '../math/Box3.js';
+
+const MAX_REFLECTION_VOLUMES = 4;
+
+const _meshBox = new Box3();
+const _volumeBox = new Box3();
 
 /**
  * RenderCollector traverses the scene graph and collects all necessary rendering information.
@@ -30,6 +36,9 @@ class RenderCollector {
 
 		this._lightingNeedsUpdate = true;
 		this._skeletonVersion = 1;
+
+		// Reflection volumes seen during the current scene traversal.
+		this._reflectionVolumes = [];
 
 		const _boundingSphere = new Sphere();
 
@@ -141,13 +150,25 @@ class RenderCollector {
 
 		renderQueue.begin();
 
-		this._traverseAndCollect(scene, camera, renderQueue);
+		// Reflection volumes can be children of any node, so they have to be
+		// gathered before meshes are pushed into the queue.
+		this._reflectionVolumes.length = 0;
 
-		renderQueue.end();
+		try {
+			if (scene.reflectionVolumesEnabled !== false) {
+				this._collectReflectionVolumes(scene);
+			}
 
-		if (lightingNeedsUpdate) {
-			lightingData.end(sceneData);
-			this._lightingNeedsUpdate = false;
+			this._traverseAndCollect(scene, camera, renderQueue);
+		} finally {
+			// Always close the queue and the lighting batch, even when a
+			// per-mesh check throws (for example too many volumes).
+			renderQueue.end();
+
+			if (lightingNeedsUpdate) {
+				lightingData.end(sceneData);
+				this._lightingNeedsUpdate = false;
+			}
 		}
 
 		// Since skeletons may be referenced by different mesh,
@@ -174,7 +195,7 @@ class RenderCollector {
 
 		if (object.isMesh) {
 			if (this.checkVisibility(object, camera)) {
-				renderQueue.push(object, camera);
+				renderQueue.push(object, camera, this._getReflectionVolumeCandidates(object));
 				if (object.skeleton) {
 					_skeletons.add(object.skeleton);
 				}
@@ -189,6 +210,92 @@ class RenderCollector {
 		}
 	}
 
+	_collectReflectionVolumes(object) {
+		if (!object.visible) {
+			return;
+		}
+
+		if (object.isReflectionVolume) {
+			this._reflectionVolumes.push(object);
+		}
+
+		const children = object.children;
+		for (let i = 0, l = children.length; i < l; i++) {
+			this._collectReflectionVolumes(children[i]);
+		}
+	}
+
+	/**
+	 * Build the per-mesh list of local reflection volume candidates.
+	 * Only visible volumes attached to the scene are considered; the test is a
+	 * conservative world-space AABB overlap so meshes crossing a volume box are
+	 * kept even when their center is outside.
+	 * @private
+	 * @param {Object3D} object - The mesh.
+	 * @returns {Array|null} The sorted candidate snapshot, or null when there are none.
+	 */
+	_getReflectionVolumeCandidates(object) {
+		const volumes = this._reflectionVolumes;
+
+		if (volumes.length === 0) {
+			return null;
+		}
+
+		const geometry = object.geometry;
+		const geometryBox = geometry.boundingBox;
+
+		if (!geometryBox || geometryBox.isEmpty()) {
+			geometry.computeBoundingBox();
+		}
+
+		const hasMeshBox = !!geometryBox && !geometryBox.isEmpty();
+
+		if (hasMeshBox) {
+			_meshBox.copy(geometryBox).applyMatrix4(object.worldMatrix);
+		} else {
+			// Without geometry bounds we cannot cull anything conservatively.
+			_meshBox.makeEmpty();
+		}
+
+		const candidates = [];
+
+		for (let i = 0, l = volumes.length; i < l; i++) {
+			const volume = volumes[i];
+
+			if (!hasMeshBox) {
+				candidates.push(volume);
+				continue;
+			}
+
+			volume.getWorldBox(_volumeBox);
+
+			if (boxesOverlap(_meshBox, _volumeBox)) {
+				candidates.push(volume);
+			}
+		}
+
+		if (candidates.length > MAX_REFLECTION_VOLUMES) {
+			throw new RangeError(
+				'RenderCollector: mesh "' + (object.name || object.id) + '" overlaps ' + candidates.length +
+				' reflection volumes, but at most ' + MAX_REFLECTION_VOLUMES + ' are supported.'
+			);
+		}
+
+		candidates.sort(sortByVolumeId);
+
+		return candidates;
+	}
+
+}
+
+function sortByVolumeId(a, b) {
+	return a.id - b.id;
+}
+
+function boxesOverlap(a, b) {
+	return a.min.x <= b.max.x && a.max.x >= b.min.x &&
+		a.min.y <= b.max.y && a.max.y >= b.min.y &&
+		a.min.z <= b.max.z && a.max.z >= b.min.z;
 }
 
 const _skeletons = new Set();

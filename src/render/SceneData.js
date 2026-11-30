@@ -26,6 +26,7 @@ class SceneData {
 		this.environment = null;
 		this.envDiffuseIntensity = 1;
 		this.envSpecularIntensity = 1;
+		this.reflectionVolumesEnabled = true;
 		this.clippingPlanesData = new Float32Array([]);
 		this.numClippingPlanes = 0;
 	}
@@ -48,6 +49,7 @@ class SceneData {
 		this.environment = scene.environment;
 		this.envDiffuseIntensity = scene.envDiffuseIntensity;
 		this.envSpecularIntensity = scene.envSpecularIntensity;
+		this.reflectionVolumesEnabled = scene.reflectionVolumesEnabled;
 
 		if (this.clippingPlanesData.length < scene.clippingPlanes.length * 4) {
 			this.clippingPlanesData = new Float32Array(scene.clippingPlanes.length * 4);

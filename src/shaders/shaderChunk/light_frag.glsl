@@ -313,7 +313,7 @@ reflectedLight.indirectDiffuse += indirectIrradiance * BRDF_Diffuse_Lambert(diff
 
 // TODO light map
 
-#if defined(USE_ENV_MAP) && defined(USE_PBR)
+#if (defined(USE_ENV_MAP) || defined(USE_REFLECTION_VOLUMES)) && defined(USE_PBR)
     vec3 iblIrradiance = vec3(0., 0., 0.);
     vec3 indirectRadiance = vec3(0., 0., 0.);
     vec3 clearcoatRadiance = vec3(0., 0., 0.);
@@ -324,12 +324,36 @@ reflectedLight.indirectDiffuse += indirectIrradiance * BRDF_Diffuse_Lambert(diff
     #else
         envDir = reflect(normalize(v_modelPos - u_CameraPosition), N);
     #endif
-    iblIrradiance += getLightProbeIndirectIrradiance(maxMipLevel, N);
-    indirectRadiance += getLightProbeIndirectRadiance(roughness, maxMipLevel, N, envDir);
+
+    #ifdef USE_ENV_MAP
+        iblIrradiance += getLightProbeIndirectIrradiance(maxMipLevel, N);
+        vec3 globalRadiance = getLightProbeIndirectRadiance(roughness, maxMipLevel, N, envDir);
+    #else
+        // No global environment: the residual term is black.
+        vec3 globalRadiance = vec3(0.0);
+    #endif
+
+    #ifdef USE_REFLECTION_VOLUMES
+        // Local volumes replace only the indirect specular radiance.
+        indirectRadiance += getReflectionVolumeSpecular(v_modelPos, roughness, N, envDir, globalRadiance);
+    #else
+        indirectRadiance += globalRadiance;
+    #endif
 
     #ifdef USE_CLEARCOAT
         vec3 clearcoatDir = reflect(normalize(v_modelPos - u_CameraPosition), clearcoatNormal);
-        clearcoatRadiance += getLightProbeIndirectRadiance(clearcoatRoughness, maxMipLevel, clearcoatNormal, clearcoatDir);
+
+        #ifdef USE_ENV_MAP
+            vec3 globalClearcoatRadiance = getLightProbeIndirectRadiance(clearcoatRoughness, maxMipLevel, clearcoatNormal, clearcoatDir);
+        #else
+            vec3 globalClearcoatRadiance = vec3(0.0);
+        #endif
+
+        #ifdef USE_REFLECTION_VOLUMES
+            clearcoatRadiance += getReflectionVolumeSpecular(v_modelPos, clearcoatRoughness, clearcoatNormal, clearcoatDir, globalClearcoatRadiance);
+        #else
+            clearcoatRadiance += globalClearcoatRadiance;
+        #endif
     #endif
 
     // reflectedLight.indirectSpecular += indirectRadiance * BRDF_Specular_GGX_Environment(N, V, specularColor, roughness);

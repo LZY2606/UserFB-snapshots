@@ -129,6 +129,60 @@ function loop(count) {
 requestAnimationFrame(loop);
 ````
 
+## Local Reflection Volumes
+
+By default every PBR surface samples one scene-wide environment cubemap for its
+indirect specular lighting. A `ReflectionVolume` lets nearby objects use their
+own cubemap instead: the cubemap is selected per mesh by a box-shaped volume, and
+the reflection direction is corrected towards the volume's capture position on a
+per-fragment basis.
+
+````javascript
+import { TextureCube, ReflectionVolume, Vector3 } from 't3d';
+
+const volume = new ReflectionVolume(
+  cubemapTexture,                 // borrowed TextureCube, linear encoding
+  new Vector3(4, 3, 4),           // local half extents of the box
+  0.8                             // blendStart in [0, 1)
+);
+volume.position.set(0, 1.5, 0);   // place the box in the room
+volume.capturePosition.set(0, 0, 0); // local capture point, strictly inside the box
+scene.add(volume);
+````
+
+* **Space.** The volume box is the local box `[-halfSize, +halfSize]` transformed
+  by the volume's `worldMatrix`, exactly like any other node. Call
+  `scene.updateMatrix()` before rendering. Rotation, non-uniform scale, shear and
+  reflecting (negative determinant) transforms are all supported as long as the
+  transform stays invertible.
+* **Blending.** For a fragment, `r` is the largest normalized local box
+  coordinate. The raw weight is `clamp((1 - r) / (1 - blendStart), 0, 1)`, so the
+  weight is one at `blendStart` and fades to zero on the box face. The shader
+  combines up to four overlapping volumes as
+  `(w0 * globalRadiance + sum(wi * localRadiance)) / D` with
+  `w0 = max(0, 1 - sum(wi))` and `D = max(1, sum(wi))`, where `globalRadiance`
+  is black when the scene has no environment.
+* **Direction.** The reflected world ray is transformed into the volume's local
+  space without normalizing it, intersected with the local box to find the first
+  non-negative exit, transformed back to world space, and then normalized
+  relative to the world capture position. That corrected direction is what the
+  cubemap is sampled with.
+* **Collection.** During `Scene.updateRenderQueue` the collector gathers visible
+  `ReflectionVolume` nodes that still belong to the scene. Each renderable keeps
+  its own candidate snapshot, conservatively filtered by world-space AABB
+  overlap (meshes crossing a box are kept even if their center is outside),
+  sorted by volume id, and limited to four. More than four candidates throws a
+  `RangeError` instead of silently dropping a probe.
+* **Fallbacks.** The original path is kept when a mesh has no candidate, when
+  `material.envMap` is explicitly set (including `null`), for non-PBR materials,
+  and while a `ReflectionProbe` renders its six faces. Local volumes only replace
+  the indirect specular radiance; diffuse environment lighting is unchanged.
+* **Ownership.** The texture is borrowed. Removing a volume, disposing a
+  material, or resetting renderer state never disposes it. Dispose the texture
+  yourself when you are done with it.
+* **Limits.** This first version targets WebGL2, ordinary static triangle meshes,
+  `PBRMaterial`, and linear-encoded cubemaps.
+
 ## Extensions
 
 * [t3d-effect-composer](https://github.com/uinosoft/t3d-effect-composer) - Post Effects extension for t3d.js.

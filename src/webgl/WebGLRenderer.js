@@ -17,7 +17,7 @@ import { Matrix3 } from '../math/Matrix3.js';
 import { MathUtils } from '../math/MathUtils.js';
 import { ThinRenderer } from '../render/ThinRenderer.js';
 import { LightingGroup } from '../render/LightingGroup.js';
-import { TEXTURE_FILTER } from '../const.js';
+import { TEXTURE_FILTER, MATERIAL_TYPE } from '../const.js';
 
 const helpVector4 = new Vector4();
 const helpMatrix3 = new Matrix3();
@@ -28,6 +28,24 @@ const morphInfluences = new Float32Array(8);
 
 const _envData = { map: null, diffuse: 1, specular: 1 };
 let _clippingPlanesData = new Float32Array([]);
+
+const MAX_REFLECTION_VOLUMES = 4;
+
+// Per-draw local reflection volume data uploaded through group 6 uniforms.
+const _reflectionVolumeData = {
+	count: 0,
+	maps: [],
+	mipLevels: [],
+	worldMatrices: new Float32Array(MAX_REFLECTION_VOLUMES * 16),
+	inverseMatrices: new Float32Array(MAX_REFLECTION_VOLUMES * 16),
+	halfSizes: new Float32Array(MAX_REFLECTION_VOLUMES * 3),
+	capturePositions: new Float32Array(MAX_REFLECTION_VOLUMES * 3),
+	blendStarts: new Float32Array(MAX_REFLECTION_VOLUMES),
+	flips: new Float32Array(MAX_REFLECTION_VOLUMES),
+	specular: 1
+};
+
+const _volumeInverseMatrix = new Matrix4();
 
 function defaultGetGeometry(renderable) {
 	return renderable.geometry;
@@ -54,6 +72,57 @@ function getLightingGroup(lighting, material) {
 	}
 
 	return _emptyLightingGroup;
+}
+
+function setupReflectionVolumeData(volumes, specular) {
+	const count = volumes.length;
+
+	_reflectionVolumeData.count = count;
+	_reflectionVolumeData.specular = specular;
+
+	const worldMatrices = _reflectionVolumeData.worldMatrices;
+	const inverseMatrices = _reflectionVolumeData.inverseMatrices;
+	const halfSizes = _reflectionVolumeData.halfSizes;
+	const capturePositions = _reflectionVolumeData.capturePositions;
+	const blendStarts = _reflectionVolumeData.blendStarts;
+	const flips = _reflectionVolumeData.flips;
+	const maps = _reflectionVolumeData.maps;
+	const mipLevels = _reflectionVolumeData.mipLevels;
+
+	for (let i = 0; i < count; i++) {
+		const volume = volumes[i];
+
+		volume.worldMatrix.toArray(worldMatrices, i * 16);
+		_volumeInverseMatrix.copy(volume.worldMatrix).invert().toArray(inverseMatrices, i * 16);
+
+		volume.halfSize.toArray(halfSizes, i * 3);
+		volume.capturePosition.toArray(capturePositions, i * 3);
+		blendStarts[i] = volume.blendStart;
+
+		// Cubemap textures captured by a reflection probe need the same x flip
+		// as the global environment path.
+		const texture = volume.texture;
+		flips[i] = (texture.images[0] && texture.images[0].rtt) ? 1 : -1;
+
+		maps[i] = texture;
+		mipLevels[i] = getCubemapMaxMipLevel(texture);
+	}
+
+	// Never leave stale textures from a previous draw in the array.
+	maps.length = count;
+	mipLevels.length = count;
+}
+
+// Max mip level of a borrowed cubemap, derived from its own face size.
+function getCubemapMaxMipLevel(texture) {
+	const image = texture.images[0];
+	const size = image && (image.width || image.height);
+
+	if (!size || !Number.isFinite(size) || size <= 1) {
+		return 0;
+	}
+
+	return Math.max(0, Math.floor(Math.log2(size)));
 }
 
 function clientWaitAsync(gl) {
@@ -313,6 +382,22 @@ class WebGLRenderer extends ThinRenderer {
 		_envData.diffuse = sceneData.envDiffuseIntensity * material.envMapIntensity;
 		_envData.specular = sceneData.envSpecularIntensity * material.envMapIntensity;
 
+		// Local reflection volumes only apply to PBR materials in WebGL2 that did
+		// not get an explicit material.envMap. Non-PBR materials and WebGL1 keep
+		// the original path.
+		const reflectionVolumes = (sceneData.reflectionVolumesEnabled !== false &&
+			capabilities.version >= 2 &&
+			material.type === MATERIAL_TYPE.PBR &&
+			material.envMap === null &&
+			renderable.reflectionVolumes) ? renderable.reflectionVolumes : null;
+		const reflectionVolumeCount = reflectionVolumes ? reflectionVolumes.length : 0;
+
+		if (reflectionVolumeCount > 0) {
+			setupReflectionVolumeData(reflectionVolumes, _envData.specular);
+		} else {
+			_reflectionVolumeData.count = 0;
+		}
+
 		let clippingPlanesData = sceneData.clippingPlanesData;
 		let numClippingPlanes = sceneData.numClippingPlanes;
 		if (material.clippingPlanes && material.clippingPlanes.length > 0) {
@@ -339,6 +424,8 @@ class WebGLRenderer extends ThinRenderer {
 				material.needsUpdate = true;
 			} else if (materialProperties.numClippingPlanes !== numClippingPlanes) {
 				material.needsUpdate = true;
+			} else if (materialProperties.reflectionVolumeCount !== reflectionVolumeCount) {
+				material.needsUpdate = true;
 			} else if (materialProperties.logarithmicDepthBuffer !== sceneData.logarithmicDepthBuffer) {
 				material.needsUpdate = true;
 			} else if (renderStates.outputEncoding !== materialProperties.outputEncoding ||
@@ -364,10 +451,11 @@ class WebGLRenderer extends ThinRenderer {
 		// Update program if needed.
 
 		if (material.needsUpdate) {
-			this._materials.updateProgram(material, object, lightingState, renderStates, this.shaderCompileOptions);
+			this._materials.updateProgram(material, object, lightingState, renderStates, this.shaderCompileOptions, reflectionVolumeCount);
 
 			materialProperties.fog = fog;
 			materialProperties.envMap = _envData.map;
+			materialProperties.reflectionVolumeCount = reflectionVolumeCount;
 			materialProperties.logarithmicDepthBuffer = sceneData.logarithmicDepthBuffer;
 
 			materialProperties.hasLighting = hasLighting;
@@ -477,6 +565,12 @@ class WebGLRenderer extends ThinRenderer {
 			// uniforms about environment map
 			if (internalGroup === 5) {
 				uniform.internalFun(_envData, textures);
+				continue;
+			}
+
+			// uniforms about the local reflection volumes of this draw
+			if (internalGroup === 6) {
+				uniform.internalFun(_reflectionVolumeData, textures);
 				continue;
 			}
 

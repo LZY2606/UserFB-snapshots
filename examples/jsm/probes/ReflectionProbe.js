@@ -46,28 +46,37 @@ class ReflectionProbe {
 	render(renderer, scene) {
 		this.camera.position.copy(this.position);
 
-		for (let i = 0; i < 6; i++) {
-			this.lookTarget.set(this.targets[i].x + this.camera.position.x, this.targets[i].y + this.camera.position.y, this.targets[i].z + this.camera.position.z);
-			this.camera.lookAt(this.lookTarget, this.ups[i]);
-			this.camera.updateMatrix();
+		// Do not sample our own capture texture while rendering it.
+		// Restore the flag in all code paths, including shader or draw errors.
+		const reflectionVolumesEnabled = scene.reflectionVolumesEnabled;
+		scene.reflectionVolumesEnabled = false;
 
-			const renderStates = scene.updateRenderStates(this.camera, false);
-			const renderQueue = scene.updateRenderQueue(this.camera, false, false);
+		try {
+			for (let i = 0; i < 6; i++) {
+				this.lookTarget.set(this.targets[i].x + this.camera.position.x, this.targets[i].y + this.camera.position.y, this.targets[i].z + this.camera.position.z);
+				this.camera.lookAt(this.lookTarget, this.ups[i]);
+				this.camera.updateMatrix();
 
-			this.renderTarget.activeLayer = i;
+				const renderStates = scene.updateRenderStates(this.camera, false);
+				const renderQueue = scene.updateRenderQueue(this.camera, false, false);
 
-			renderer.beginRender(this.renderTarget);
+				this.renderTarget.activeLayer = i;
 
-			let renderQueueLayer;
-			for (let i = 0, l = renderQueue.layerList.length; i < l; i++) {
-				renderQueueLayer = renderQueue.layerList[i];
-				renderer.renderRenderableList(renderQueueLayer.opaque, renderStates, this.renderOption);
-				renderer.renderRenderableList(renderQueueLayer.transparent, renderStates, this.renderOption);
+				renderer.beginRender(this.renderTarget);
+
+				let renderQueueLayer;
+				for (let i = 0, l = renderQueue.layerList.length; i < l; i++) {
+					renderQueueLayer = renderQueue.layerList[i];
+					renderer.renderRenderableList(renderQueueLayer.opaque, renderStates, this.renderOption);
+					renderer.renderRenderableList(renderQueueLayer.transparent, renderStates, this.renderOption);
+				}
+
+				renderer.endRender();
+
+				renderer.generateMipmaps(this.renderTarget.texture);
 			}
-
-			renderer.endRender();
-
-			renderer.generateMipmaps(this.renderTarget.texture);
+		} finally {
+			scene.reflectionVolumesEnabled = reflectionVolumesEnabled;
 		}
 	}
 
