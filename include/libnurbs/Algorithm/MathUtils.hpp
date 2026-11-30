@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cassert>
+#include <cmath>
+#include <Eigen/Dense>
 
 namespace libnurbs
 {

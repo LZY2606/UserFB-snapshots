@@ -1,0 +1,16 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Algorithm/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Basis/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Core/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Curve/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Geometry/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Surface/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/V3015/attempts/20261130T222900789701Z/repo/.task-build/upstream/src/Utils/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
