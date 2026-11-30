@@ -26,6 +26,9 @@ void Propagator::propagate(Wave &wave) noexcept {
     // The cell and pattern that has been set to false.
     unsigned y1, x1, pattern;
     std::tie(y1, x1, pattern) = propagating.back();
+    if (record_changes) {
+      changes.push_back(Change{Change::queue_pop, y1, x1, pattern, {}});
+    }
     propagating.pop_back();
 
     // We propagate the information in all 4 directions.
@@ -63,6 +66,11 @@ void Propagator::propagate(Wave &wave) noexcept {
         // direction If the pattern was discarded from the wave, the element
         // is still negative, which is not a problem
         std::array<int, 4> &value = compatible.get(y2, x2, *it);
+        if (record_changes) {
+          changes.push_back(Change{Change::compatible_write,
+                                   static_cast<unsigned>(y2),
+                                   static_cast<unsigned>(x2), *it, value});
+        }
         value[direction]--;
 
         // If the element was set to 0 with this operation, we need to remove
@@ -72,6 +80,25 @@ void Propagator::propagate(Wave &wave) noexcept {
           wave.set(i2, *it, false);
         }
       }
+    }
+  }
+}
+
+void Propagator::restore(std::size_t cp) {
+  while (changes.size() > cp) {
+    Change change = changes.back();
+    changes.pop_back();
+    switch (change.kind) {
+    case Change::compatible_write:
+      compatible.get(change.y, change.x, change.pattern) =
+        change.old_compatible;
+      break;
+    case Change::queue_push:
+      propagating.pop_back();
+      break;
+    case Change::queue_pop:
+      propagating.emplace_back(change.y, change.x, change.pattern);
+      break;
     }
   }
 }

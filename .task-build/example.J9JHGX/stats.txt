@@ -1,0 +1,14 @@
+texture_topology example
+sample: 8x8 torus with a horizontal two-row band of color 1 on color 0; N=2 patterns extracted by the overlapping model
+output: width(x)=16 height(y)=12, periodic on both axes
+axes: x is the horizontal axis; the foreground veins must form a single connected band winding exactly once around x.
+      y is the vertical axis; no winding around y is allowed.
+required pixel: {x=4, y=6} forced to foreground (color 1)
+status: success
+decisions: 14  # candidate branches actually tried
+backtracks: 3  # tried branches abandoned
+topologyPasses: 15  # graph inference rounds run to a fixed point
+projectedPixels: 5712  # physical pixel domain visits
+forcedArticulations: 0  # optional pixels forced foreground as cut vertices
+windingBans: 0  # optional pixels banned for closing a forbidden winding
+peakTrailEntries: 8256  # peak undoable change records held during search

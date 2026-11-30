@@ -79,8 +79,15 @@ public:
    */
   void add_to_propagator(unsigned y, unsigned x, unsigned pattern) noexcept {
     // All the direction are set to 0, since the pattern cannot be set in (y,x).
+    if (record_changes) {
+      changes.push_back(Change{Change::compatible_write, y, x, pattern,
+                               compatible.get(y, x, pattern)});
+    }
     std::array<int, 4> temp = {};
     compatible.get(y, x, pattern) = temp;
+    if (record_changes) {
+      changes.push_back(Change{Change::queue_push, y, x, pattern, {}});
+    }
     propagating.emplace_back(y, x, pattern);
   }
 
@@ -88,6 +95,42 @@ public:
    * Propagate the information given with add_to_propagator.
    */
   void propagate(Wave &wave) noexcept;
+
+  /**
+   * Record of a single propagator mutation (compatible count write or
+   * propagation queue push/pop), used by the undoable topology search.
+   */
+  struct Change {
+    enum Kind : unsigned char {
+      compatible_write,
+      queue_push,
+      queue_pop
+    } kind;
+    unsigned y, x, pattern;
+    std::array<int, 4> old_compatible;
+  };
+
+  /**
+   * Undo trail of propagator mutations. Only appended to when
+   * record_changes is set, so the plain WFC algorithm is unaffected.
+   */
+  std::vector<Change> changes;
+  bool record_changes = false;
+
+  /**
+   * Current undo position.
+   */
+  std::size_t checkpoint() const noexcept { return changes.size(); }
+
+  /**
+   * Undo every change recorded after the given checkpoint.
+   */
+  void restore(std::size_t cp);
+
+  /**
+   * Number of tuples still waiting to be propagated.
+   */
+  std::size_t pending() const noexcept { return propagating.size(); }
 };
 
 #endif // FAST_WFC_PROPAGATOR_HPP_

@@ -2,6 +2,7 @@
 #define FAST_WFC_WAVE_HPP_
 
 #include "utils/array2D.hpp"
+#include <cstdint>
 #include <random>
 #include <vector>
 
@@ -110,6 +111,51 @@ public:
    */
   int get_min_entropy(std::minstd_rand &gen) const noexcept;
 
+  /**
+   * Record of a single pattern value change, used by the undoable
+   * topology search to restore the wave (candidates, entropy memoisation
+   * and contradiction flag) exactly.
+   */
+  struct Change {
+    unsigned index;
+    unsigned pattern;
+    uint8_t old_value;
+    double plogp_sum;
+    double sum;
+    double log_sum;
+    double entropy;
+    unsigned nb_patterns;
+    bool is_impossible;
+  };
+
+  /**
+   * Undo trail of pattern value changes. Only appended to when
+   * record_changes is set, so the plain WFC algorithm is unaffected.
+   */
+  std::vector<Change> changes;
+  bool record_changes = false;
+
+  /**
+   * Current undo position.
+   */
+  std::size_t checkpoint() const noexcept { return changes.size(); }
+
+  /**
+   * Undo every change recorded after the given checkpoint.
+   */
+  void restore(std::size_t cp) noexcept;
+
+  /**
+   * True if a cell has no pattern left.
+   */
+  bool impossible() const noexcept { return is_impossible; }
+
+  /**
+   * Number of patterns still allowed in cell index.
+   */
+  unsigned nb_possible(unsigned index) const noexcept {
+    return memoisation.nb_patterns[index];
+  }
 };
 
 #endif // FAST_WFC_WAVE_HPP_

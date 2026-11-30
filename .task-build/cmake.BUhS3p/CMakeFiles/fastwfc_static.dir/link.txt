@@ -1,0 +1,2 @@
+/usr/bin/ar qc lib/libfastwfc_static.a CMakeFiles/fastwfc_static.dir/src/lib/wave.cpp.o CMakeFiles/fastwfc_static.dir/src/lib/propagator.cpp.o CMakeFiles/fastwfc_static.dir/src/lib/wfc.cpp.o CMakeFiles/fastwfc_static.dir/src/lib/texture_topology.cpp.o
+/usr/bin/ranlib lib/libfastwfc_static.a

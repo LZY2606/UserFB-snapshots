@@ -61,6 +61,13 @@ void Wave::set(unsigned index, unsigned pattern, bool value) noexcept {
   if (old_value == value) {
     return;
   }
+  // Record the previous state so the change can be undone.
+  if (record_changes) {
+    changes.push_back(Change{index, pattern, static_cast<uint8_t>(old_value),
+                             memoisation.plogp_sum[index], memoisation.sum[index],
+                             memoisation.log_sum[index], memoisation.entropy[index],
+                             memoisation.nb_patterns[index], is_impossible});
+  }
   // Otherwise, the memoisation should be updated.
   data.get(index, pattern) = value;
   memoisation.plogp_sum[index] -= plogp_patterns_frequencies[pattern];
@@ -74,6 +81,21 @@ void Wave::set(unsigned index, unsigned pattern, bool value) noexcept {
   // contradiction.
   if (memoisation.nb_patterns[index] == 0) {
     is_impossible = true;
+  }
+}
+
+
+void Wave::restore(std::size_t cp) noexcept {
+  while (changes.size() > cp) {
+    Change change = changes.back();
+    changes.pop_back();
+    data.get(change.index, change.pattern) = change.old_value;
+    memoisation.plogp_sum[change.index] = change.plogp_sum;
+    memoisation.sum[change.index] = change.sum;
+    memoisation.log_sum[change.index] = change.log_sum;
+    memoisation.entropy[change.index] = change.entropy;
+    memoisation.nb_patterns[change.index] = change.nb_patterns;
+    is_impossible = change.is_impossible;
   }
 }
 

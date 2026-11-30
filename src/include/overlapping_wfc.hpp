@@ -3,6 +3,8 @@
 
 #include <vector>
 #include <algorithm>
+#include <array>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "utils/array2D.hpp"
@@ -353,6 +355,54 @@ public:
       return to_image(*result);
     }
     return std::nullopt;
+  }
+
+  /**
+   * Run the topology-constrained search on the projection built from the
+   * actually extracted patterns: a pattern pixel is foreground when its
+   * color equals foreground_color. required contains {x, y} physical pixel
+   * coordinates that must end up foreground. The image of a successful
+   * result is produced by the usual to_image path. This is a read-only
+   * query: the model and its random state are left untouched.
+   */
+  TopologyImageResult<T>
+  run_topology(const T &foreground_color,
+               const std::vector<std::array<unsigned, 2>> &required,
+               const TopologyOptions &topology_options, int seed) const {
+    const unsigned n = options.pattern_size;
+    TopologyProjection projection;
+    projection.out_width = options.out_width;
+    projection.out_height = options.out_height;
+    projection.pattern_size = n;
+    projection.periodic = options.periodic_output;
+    projection.foreground.reserve(patterns.size() * n * n);
+    for (const auto &pattern : patterns) {
+      for (unsigned dy = 0; dy < n; dy++) {
+        for (unsigned dx = 0; dx < n; dx++) {
+          projection.foreground.push_back(
+              pattern.get(dy, dx) == foreground_color ? 1 : 0);
+        }
+      }
+    }
+    projection.required_pixels.reserve(required.size());
+    for (const auto &pixel : required) {
+      if (pixel[0] >= options.out_width || pixel[1] >= options.out_height) {
+        throw std::invalid_argument(
+            "texture topology: required pixel out of range");
+      }
+      projection.required_pixels.push_back(pixel[1] * options.out_width +
+                                           pixel[0]);
+    }
+    TopologyResult result =
+        wfc.run_topology(projection, topology_options, seed);
+    TopologyImageResult<T> output;
+    output.status = result.status;
+    output.mask = std::move(result.mask);
+    output.stats = result.stats;
+    if (result.patterns.has_value()) {
+      output.image = to_image(*result.patterns);
+    }
+    return output;
   }
 };
 

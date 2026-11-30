@@ -1,4 +1,5 @@
 #include "wfc.hpp"
+#include "texture_topology.hpp"
 #include <limits>
 
 namespace {
@@ -107,3 +108,9 @@ WFC::ObserveStatus WFC::observe() noexcept {
 
     return to_continue;
   }
+
+TopologyResult WFC::run_topology(const TopologyProjection &projection,
+                                 const TopologyOptions &options,
+                                 int seed) const {
+  return TextureTopologySearch::run(*this, projection, options, seed);
+}
