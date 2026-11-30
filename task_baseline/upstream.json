@@ -1,0 +1,17 @@
+{
+  "repo": "g-truc/glm",
+  "commit": "6f14f4792a0cde5d0cf2c910506724d61cb95834",
+  "license": "MIT OR Happy Bunny License（MIT 衍生许可）",
+  "archived_paths": [
+    "copying.txt",
+    "glm"
+  ],
+  "archive_sha256": "5319665657529913ab80b976fe819a8d18fab6a610ec1cb6f562445eef55284e",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
