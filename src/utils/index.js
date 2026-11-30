@@ -6,4 +6,5 @@ export * from "./polar.js";
 export * from "./plane-grid.js";
 export * from "./polyhedron.js";
 export * from "./seam.js";
+export * from "./spherical-cells.js";
 export * from "./distribution.js";

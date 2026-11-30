@@ -135,6 +135,7 @@ export { hexasphere } from "./src/solid/polyhedra/geodesic-dome/hexasphere.js";
 export { octasphere } from "./src/solid/polyhedra/geodesic-dome/octasphere.js";
 export { dodecasphere } from "./src/solid/polyhedra/geodesic-dome/dodecasphere.js";
 export { icosphere } from "./src/solid/polyhedra/geodesic-dome/icosphere.js";
+export { icosphereCells } from "./src/solid/polyhedra/geodesic-dome/icosphere-cells.js";
 
 // Utils
 export * as mappings from "./src/mappings.js";
