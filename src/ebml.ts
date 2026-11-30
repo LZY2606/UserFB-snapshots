@@ -1,6 +1,8 @@
 export interface EBMLElement {
 	id: number,
 	size?: number,
+	/** When the data is a number, write it as a signed (two's complement) integer instead of an unsigned one. */
+	signed?: boolean,
 	data: number | string | Uint8Array | EBMLFloat32 | EBMLFloat64 | EBML[]
 }
 
@@ -59,6 +61,9 @@ export enum EBMLId {
 	SamplingFrequency = 0xb5,
 	Channels = 0x9f,
 	BitDepth = 0x6264,
+	CodecDelay = 0x56aa,
+	SeekPreRoll = 0x56bb,
+	DiscardPadding = 0x75a2,
 	Segment = 0x18538067,
 	SimpleBlock = 0xa3,
 	BlockGroup = 0xa0,

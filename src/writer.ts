@@ -65,6 +65,33 @@ export abstract class Writer {
 		this.write(this.#helper.subarray(0, pos));
 	}
 
+	/** Returns the smallest byte count that can hold the given value as a signed EBML integer. */
+	#measureSignedInt(value: number) {
+		if (value >= -(2**7) && value < 2**7) {
+			return 1;
+		} else if (value >= -(2**15) && value < 2**15) {
+			return 2;
+		} else if (value >= -(2**23) && value < 2**23) {
+			return 3;
+		} else if (value >= -(2**31) && value < 2**31) {
+			return 4;
+		} else if (value >= -(2**39) && value < 2**39) {
+			return 5;
+		} else if (value >= -(2**47) && value < 2**47) {
+			return 6;
+		} else {
+			throw new Error('Signed EBML integer out of supported range: ' + value);
+		}
+	}
+
+	/** Writes a signed big-endian integer (used e.g. for Opus DiscardPadding). */
+	#writeSignedInt(value: number, width: number = this.#measureSignedInt(value)) {
+		// Encode as two's complement: positive values keep their plain bytes, negative values are offset into
+		// the unsigned range by 2^(8*width).
+		let unsignedValue = value >= 0 ? value : value + 2**(width * 8);
+		this.#writeUnsignedInt(unsignedValue, width);
+	}
+
 	writeEBMLVarInt(value: number, width: number = measureEBMLVarInt(value)) {
 		let pos = 0;
 
@@ -156,9 +183,15 @@ export abstract class Writer {
 					this.seek(endPos);
 				}
 			} else if (typeof data.data === 'number') {
-				let size = data.size ?? measureUnsignedInt(data.data);
-				this.writeEBMLVarInt(size);
-				this.#writeUnsignedInt(data.data, size);
+				if (data.signed) {
+					let size = data.size ?? this.#measureSignedInt(data.data);
+					this.writeEBMLVarInt(size);
+					this.#writeSignedInt(data.data, size);
+				} else {
+					let size = data.size ?? measureUnsignedInt(data.data);
+					this.writeEBMLVarInt(size);
+					this.#writeUnsignedInt(data.data, size);
+				}
 			} else if (typeof data.data === 'string') {
 				this.writeEBMLVarInt(data.data.length);
 				this.#writeString(data.data);
