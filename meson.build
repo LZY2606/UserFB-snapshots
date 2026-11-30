@@ -10,7 +10,7 @@ plutovg_compile_args = []
 
 cc = meson.get_compiler('c')
 
-plutovg_c_args = ['-DPLUTOVG_BUILD']
+plutovg_c_args = ['-DPLUTOVG_BUILD', '-DPLUTOVG_GRADIENT_COLORS_EXTERNAL']
 plutovg_c_args += cc.get_supported_arguments(
     '-Wno-sign-compare',
     '-Wno-unused-function'
@@ -50,6 +50,7 @@ plutovg_sources = [
     'source/plutovg-blend.c',
     'source/plutovg-canvas.c',
     'source/plutovg-font.c',
+    'source/plutovg-gradient-colors.c',
     'source/plutovg-matrix.c',
     'source/plutovg-paint.c',
     'source/plutovg-path.c',

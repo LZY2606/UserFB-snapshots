@@ -10,6 +10,7 @@ set(plutovg_sources
     source/plutovg-blend.c
     source/plutovg-canvas.c
     source/plutovg-font.c
+    source/plutovg-gradient-colors.c
     source/plutovg-matrix.c
     source/plutovg-paint.c
     source/plutovg-path.c
@@ -23,6 +24,7 @@ set(plutovg_sources
 set(plutovg_headers
     include/plutovg.h
     source/plutovg-private.h
+    source/plutovg-gradient-colors.h
     source/plutovg-utils.h
     source/plutovg-ft-math.h
     source/plutovg-ft-raster.h
@@ -75,7 +77,7 @@ if(STDTHREADS_LIBRARY)
     target_link_libraries(plutovg PRIVATE stdthreads)
 endif()
 
-target_compile_definitions(plutovg PRIVATE PLUTOVG_BUILD)
+target_compile_definitions(plutovg PRIVATE PLUTOVG_BUILD PLUTOVG_GRADIENT_COLORS_EXTERNAL)
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(plutovg PUBLIC PLUTOVG_BUILD_STATIC)
 endif()

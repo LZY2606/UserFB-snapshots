@@ -1,4 +1,5 @@
 #include "plutovg-private.h"
+#include "plutovg-gradient-colors.h"
 #include "plutovg-utils.h"
 
 #include <assert.h>
@@ -92,6 +93,68 @@ static inline uint32_t BYTE_MUL(uint32_t x, uint32_t a)
     x |= t;
     return x;
 }
+
+/*
+ * The shared gradient color builder lives in plutovg-gradient-colors.c, which
+ * is part of the normal build (that build defines
+ * PLUTOVG_GRADIENT_COLORS_EXTERNAL so this legacy definition is omitted).
+ * When the original file set is compiled on its own, this weak definition
+ * keeps the renderer linkable and matches the original sRGB behavior.
+ */
+#ifndef PLUTOVG_GRADIENT_COLORS_EXTERNAL
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak))
+#endif
+void plutovg_gradient_build_colortable(uint32_t* colortable, int size, const plutovg_gradient_stop_t* stops, int nstops, float opacity, bool oklch, int long_arc)
+{
+    int i, pos = 0;
+    const plutovg_gradient_stop_t *curr, *next, *start, *last;
+    uint32_t curr_color, next_color, last_color;
+    uint32_t dist, idist;
+    float delta, t, incr, fpos;
+
+    (void)oklch;
+    (void)long_arc;
+
+    start = stops;
+    curr = start;
+    curr_color = premultiply_color_with_opacity(&curr->color, opacity);
+
+    colortable[pos++] = curr_color;
+    incr = 1.0f / size;
+    fpos = 1.5f * incr;
+
+    while(fpos <= curr->offset && pos < size) {
+        colortable[pos] = colortable[pos - 1];
+        ++pos;
+        fpos += incr;
+    }
+
+    for(i = 0; i < nstops - 1; i++) {
+        curr = (start + i);
+        next = (start + i + 1);
+        if(curr->offset == next->offset)
+            continue;
+        delta = 1.f / (next->offset - curr->offset);
+        next_color = premultiply_color_with_opacity(&next->color, opacity);
+        while(fpos < next->offset && pos < size) {
+            t = (fpos - curr->offset) * delta;
+            dist = (uint32_t)(255 * t);
+            idist = 255 - dist;
+            colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
+            ++pos;
+            fpos += incr;
+        }
+
+        curr_color = next_color;
+    }
+
+    last = start + nstops - 1;
+    last_color = premultiply_color_with_opacity(&last->color, opacity);
+    for(; pos < size; ++pos)
+        colortable[pos] = last_color;
+}
+#endif // PLUTOVG_GRADIENT_COLORS_EXTERNAL
 
 #ifdef __SSE2__
 
@@ -1024,51 +1087,7 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
     plutovg_matrix_multiply(&data.matrix, &data.matrix, &state->matrix);
     if(!plutovg_matrix_invert(&data.matrix, &data.matrix))
         return;
-    int i, pos = 0, nstops = gradient->nstops;
-    const plutovg_gradient_stop_t *curr, *next, *start, *last;
-    uint32_t curr_color, next_color, last_color;
-    uint32_t dist, idist;
-    float delta, t, incr, fpos;
-    float opacity = state->opacity;
-
-    start = gradient->stops;
-    curr = start;
-    curr_color = premultiply_color_with_opacity(&curr->color, opacity);
-
-    data.colortable[pos++] = curr_color;
-    incr = 1.0f / COLOR_TABLE_SIZE;
-    fpos = 1.5f * incr;
-
-    while(fpos <= curr->offset) {
-        data.colortable[pos] = data.colortable[pos - 1];
-        ++pos;
-        fpos += incr;
-    }
-
-    for(i = 0; i < nstops - 1; i++) {
-        curr = (start + i);
-        next = (start + i + 1);
-        if(curr->offset == next->offset)
-            continue;
-        delta = 1.f / (next->offset - curr->offset);
-        next_color = premultiply_color_with_opacity(&next->color, opacity);
-        while(fpos < next->offset && pos < COLOR_TABLE_SIZE) {
-            t = (fpos - curr->offset) * delta;
-            dist = (uint32_t)(255 * t);
-            idist = 255 - dist;
-            data.colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
-            ++pos;
-            fpos += incr;
-        }
-
-        curr_color = next_color;
-    }
-
-    last = start + nstops - 1;
-    last_color = premultiply_color_with_opacity(&last->color, opacity);
-    for(; pos < COLOR_TABLE_SIZE; ++pos) {
-        data.colortable[pos] = last_color;
-    }
+    plutovg_gradient_build_colortable(data.colortable, COLOR_TABLE_SIZE, gradient->stops, gradient->nstops, state->opacity, gradient->oklch, gradient->long_arc);
 
     if(gradient->type == PLUTOVG_GRADIENT_TYPE_LINEAR) {
         data.values.linear.x1 = gradient->values[0];

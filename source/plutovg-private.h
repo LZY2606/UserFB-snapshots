@@ -86,6 +86,8 @@ typedef struct {
     plutovg_gradient_stop_t* stops;
     int nstops;
     float values[6];
+    bool oklch;
+    int long_arc;
 } plutovg_gradient_paint_t;
 
 typedef struct {
