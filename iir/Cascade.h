@@ -186,6 +186,50 @@ namespace Iir {
         private:
         Biquad m_stages[MaxStages] = {};
         StateType m_states[MaxStages] = {};
+
+        protected:
+        /**
+         * Number of biquad sections (the template argument as an int).
+         * Used by state migration helpers that relocate delay lines
+         * between section reorderings.
+         **/
+        static constexpr int stageCount ()
+        {
+                return MaxStages;
+        }
+
+        /**
+         * Read-only access to one section's normalised coefficients.
+         **/
+        const Biquad& stageAt (int index) const
+        {
+                return m_stages[index];
+        }
+
+        /**
+         * Writable access to one section's coefficients, e.g. to move
+         * the normalised coefficient set together with its section.
+         **/
+        Biquad& stageAt (int index)
+        {
+                return m_stages[index];
+        }
+
+        /**
+         * Read-only access to one section's state / delay line.
+         **/
+        const StateType& stateAt (int index) const
+        {
+                return m_states[index];
+        }
+
+        /**
+         * Writable access to one section's state / delay line.
+         **/
+        StateType& stateAt (int index)
+        {
+                return m_states[index];
+        }
         };
         
 }

@@ -138,7 +138,37 @@ namespace Iir {
 		m_s2 = 0.0;
 		m_s2_1 = 0.0;
 	}
-	
+
+	/**
+	 * Returns the first of the two real recursion states.
+	 * Between filter() calls m_s1 and m_s1_1 hold the same value,
+	 * so the registered state m_s1_1 is returned.
+	 **/
+	double getState1 () const
+	{
+		return m_s1_1;
+	}
+
+	/**
+	 * Returns the second of the two real recursion states.
+	 **/
+	double getState2 () const
+	{
+		return m_s2_1;
+	}
+
+	/**
+	 * Relocates the delay line to the given recursion states,
+	 * e.g. when the SOS sections are reordered between blocks.
+	 * Both the working and the registered copies are set so the
+	 * invariant holding between two filter() calls is preserved.
+	 **/
+	void setState (double s1, double s2)
+	{
+		m_s1 = m_s1_1 = s1;
+		m_s2 = m_s2_1 = s2;
+	}
+
 	inline double filter(const double in,
 			     const Biquad& s)
 	{
