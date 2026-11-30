@@ -32,6 +32,7 @@ import org.benf.cfr.reader.entities.*;
 import org.benf.cfr.reader.entities.bootstrap.BootstrapMethodInfo;
 import org.benf.cfr.reader.entities.bootstrap.KnownBootstraps;
 import org.benf.cfr.reader.entities.bootstrap.MethodHandleBehaviour;
+import org.benf.cfr.reader.entities.condy.DynamicConstantSymbol;
 import org.benf.cfr.reader.entities.constantpool.*;
 import org.benf.cfr.reader.entities.exceptions.ExceptionAggregator;
 import org.benf.cfr.reader.entities.exceptions.ExceptionGroup;
@@ -534,23 +535,40 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
         return gtb.getBindingFor(classType);
     }
 
-    private TypedLiteral getBootstrapArg(ClassFile cf, ConstantPoolEntry[] bootstrapArguments, int x, ConstantPool cp) {
+    /*
+     * Bootstrap argument as a production expression.  Dynamic constants are returned as their
+     * typed condy symbol (or a plain Literal when a known bootstrap reduction succeeded); they are
+     * never flattened into strings, so both the fixed argument and varargs paths preserve symbol
+     * identity and argument order.
+     */
+    private Expression getBootstrapArg(ClassFile cf, ConstantPoolEntry[] bootstrapArguments, int x) {
         ConstantPoolEntry entry = bootstrapArguments[x];
 
         if (entry instanceof ConstantPoolEntryDynamicInfo) {
             DecompilerComments tmp = new DecompilerComments();
-            Expression e = getLiteralConstantPoolEntry(cf, entry, tmp);
-
-            if (e instanceof Literal) {
-                return ((Literal) e).getValue();
-            } else if (e instanceof DynamicConstExpression) {
-                return KnownBootstraps.ConvertToLiteral((DynamicConstExpression) e, cp);
-            } else {
-                return TypedLiteral.getString(e.toString());
-            }
+            return getLiteralConstantPoolEntry(cf, entry, tmp);
         } else {
-            return TypedLiteral.getConstantPoolEntry(cp, entry);
+            return new Literal(TypedLiteral.getConstantPoolEntry(cp, entry));
         }
+    }
+
+    /*
+     * The lambda meta-factories require concrete static arguments (MethodType / MethodHandle /
+     * Class / int).  A dynamic constant is accepted only when a known bootstrap can statically
+     * reduce it to a literal; otherwise we cannot model the call site and report the failure
+     * rather than inventing a string.
+     */
+    private TypedLiteral getRequiredBootstrapLiteral(ClassFile cf, ConstantPoolEntry[] bootstrapArguments, int position) {
+        Expression expression = getBootstrapArg(cf, bootstrapArguments, position);
+        if (expression instanceof Literal) {
+            return ((Literal) expression).getValue();
+        }
+        if (expression instanceof DynamicConstExpression) {
+            TypedLiteral reduced = KnownBootstraps.ConvertToLiteral((DynamicConstExpression) expression, cp);
+            if (reduced != null) return reduced;
+        }
+        throw new ConfusedCFRException("Bootstrap argument " + position
+                + " cannot be statically resolved for a known bootstrap");
     }
 
     @SuppressWarnings("unused")
@@ -596,10 +614,10 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
         /*
          * We can't really verify the bootstrap args against the arg type, as it's weak. (Object ... ).
          */
-        TypedLiteral tlMethodType = getBootstrapArg(cf, bootstrapArguments, 0, cp);
-        TypedLiteral tlImplMethod = getBootstrapArg(cf, bootstrapArguments, 1, cp);
-        TypedLiteral tlInstantiatedMethodType = getBootstrapArg(cf, bootstrapArguments, 2, cp);
-        int iFlags = getBootstrapArg(cf, bootstrapArguments, 3, cp).getIntValue();
+        TypedLiteral tlMethodType = getRequiredBootstrapLiteral(cf, bootstrapArguments, 0);
+        TypedLiteral tlImplMethod = getRequiredBootstrapLiteral(cf, bootstrapArguments, 1);
+        TypedLiteral tlInstantiatedMethodType = getRequiredBootstrapLiteral(cf, bootstrapArguments, 2);
+        int iFlags = getRequiredBootstrapLiteral(cf, bootstrapArguments, 3).getIntValue();
         int nextArgIdx = 4;
         // Really don't understand why serializable is special.....
         if ((iFlags & FLAG_SERIALIZABLE) != 0) {
@@ -608,9 +626,9 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
             markerTypes.add(TypeConstants.SERIALIZABLE);
         }
         if ((iFlags & FLAG_MARKERS ) != 0) {
-            int nMarkers = getBootstrapArg(cf, bootstrapArguments, nextArgIdx++, cp).getIntValue();
+            int nMarkers = getRequiredBootstrapLiteral(cf, bootstrapArguments, nextArgIdx++).getIntValue();
             for (int x=0;x<nMarkers;++x) {
-                TypedLiteral marker = getBootstrapArg(cf, bootstrapArguments, nextArgIdx++, cp);
+                TypedLiteral marker = getRequiredBootstrapLiteral(cf, bootstrapArguments, nextArgIdx++);
                 if (marker.getType() == TypedLiteral.LiteralType.Class) {
                     JavaTypeInstance classType = marker.getClassValue();
                     markerTypes.add(classType);
@@ -648,7 +666,7 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
                 if (countMismatch) {
                     return getVarArgs(cf, last, bootstrapArguments);
                 }
-                TypedLiteral val = getBootstrapArg(cf, bootstrapArguments, bootstrapArguments.length - 1, cp);
+                Expression val = getBootstrapArg(cf, bootstrapArguments, bootstrapArguments.length - 1);
                 if (val.getInferredJavaType().getJavaTypeInstance().getNumArrayDimensions() != last.getNumArrayDimensions()) {
                     return getVarArgs(cf, last, bootstrapArguments);
                 }
@@ -672,10 +690,10 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
         }
         for (int x = 0; x < bootstrapArguments.length; ++x) {
             JavaTypeInstance expected = argTypes.get(ARG_OFFSET + x);
-            TypedLiteral typedLiteral = getBootstrapArg(cf, bootstrapArguments, x, cp);
-            Expression literal = new Literal(typedLiteral);
-            if (!expected.equals(typedLiteral.getInferredJavaType().getJavaTypeInstance())) {
-                // This may not be a *LEGAL* cast, but it's probably the best we can do.
+            Expression literal = getBootstrapArg(cf, bootstrapArguments, x);
+            if (!expected.equals(literal.getInferredJavaType().getJavaTypeInstance())) {
+                // This may not be a *LEGAL* cast, but it's probably the best we can do.  Condy
+                // symbols stay intact underneath the cast.
                 literal = new CastExpression(loc, new InferredJavaType(expected, InferredJavaType.Source.BOOTSTRAP), literal);
             }
             callargs.add(literal);
@@ -687,8 +705,8 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
     private List<Expression> getVarArgs(ClassFile cf, JavaTypeInstance last, ConstantPoolEntry[] bootstrapArguments) {
         List<Expression> content = ListFactory.newList();
         for (int i=0;i<bootstrapArguments.length;++i) {
-            TypedLiteral typedLiteral = getBootstrapArg(cf, bootstrapArguments, i, cp);
-            content.add(new Literal(typedLiteral));
+            // Varargs keep the original argument order and retain condy symbols positionally.
+            content.add(getBootstrapArg(cf, bootstrapArguments, i));
         }
         InferredJavaType arrayType = new InferredJavaType(last.getArrayStrippedType(), InferredJavaType.Source.UNKNOWN);
         Expression res = new NewAnonymousArray(loc, arrayType, 1, content, false);
@@ -727,7 +745,7 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
 
         for (int x = 0; x < bootstrapArguments.length; ++x) {
             JavaTypeInstance expected = argTypes.get(ARG_OFFSET + x);
-            TypedLiteral typedLiteral = getBootstrapArg(cf, bootstrapArguments, x, cp);
+            TypedLiteral typedLiteral = getRequiredBootstrapLiteral(cf, bootstrapArguments, x);
             if (!expected.equals(typedLiteral.getInferredJavaType().getJavaTypeInstance())) {
                 throw new IllegalStateException("Dynamic invoke Expected " + expected + ", got " + typedLiteral);
             }
@@ -1518,17 +1536,79 @@ public class Op02WithProcessedDataAndRefs implements Dumpable, Graph<Op02WithPro
     }
 
     private Expression getDynamicLiteral(ClassFile classFile, ConstantPoolEntryDynamicInfo cpe, DecompilerComments comments) {
+        DynamicConstantSymbol symbol = classFile.getDynamicConstantRegistry().getSymbol(cpe);
+
+        /*
+         * Known bootstrap static reduction is only possible when every static argument is itself
+         * a concrete constant pool literal: a nested dynamic constant cannot be evaluated without
+         * running a bootstrap, which we never do.  The legacy pseudo invocation is built purely as
+         * scratch input to KnownBootstraps and never enters production output.
+         */
+        BootstrapMethodInfo bootstrapMethodInfo =
+                classFile.getBootstrapMethods().getBootStrapMethodInfo(cpe.getBootstrapMethodAttrIndex());
+        boolean allArgumentsConcrete = true;
+        for (ConstantPoolEntry argument : bootstrapMethodInfo.getBootstrapArguments()) {
+            if (argument instanceof ConstantPoolEntryDynamicInfo) {
+                allArgumentsConcrete = false;
+                break;
+            }
+        }
+        if (allArgumentsConcrete) {
+            DynamicConstExpression legacy = buildLegacyDynamicPseudoCall(classFile, cpe, comments);
+            if (legacy != null) {
+                try {
+                    TypedLiteral reduced = KnownBootstraps.ConvertToLiteral(legacy, cp);
+                    if (reduced != null) {
+                        return new Literal(reduced);
+                    }
+                } catch (RuntimeException e) {
+                    // The known bootstrap reduction cannot model this shape.  Fail safe to the
+                    // opaque typed symbol rather than propagating an exception or inventing a value.
+                }
+            }
+        }
+
+        // Production node: typed by the NameAndType descriptor, identified by the constant pool
+        // index, and shared across every read and every bootstrap argument position.
+        return new DynamicConstExpression(loc, symbol);
+    }
+
+    private DynamicConstExpression buildLegacyDynamicPseudoCall(ClassFile classFile, ConstantPoolEntryDynamicInfo cpe, DecompilerComments comments) {
         ConstantPoolEntryNameAndType nameAndType = cpe.getNameAndTypeEntry();
         int idx = cpe.getBootstrapMethodAttrIndex();
         MethodPrototype dynamicProto = new MethodPrototype(cp.getDCCommonState(), classFile, classFile.getClassType(), "???",
                 false, Method.MethodConstructor.NOT, Collections.<FormalTypeParameter>emptyList(), Collections.<JavaTypeInstance>emptyList(),
                 nameAndType.decodeTypeTok(), Collections.<JavaTypeInstance>emptyList(), false, new VariableNamerDefault(), false, "");
-        Statement s = buildInvokeDynamic(classFile, cp.getDCCommonState(), nameAndType.getName().getValue(), dynamicProto, idx, true, comments);
-        if (!(s instanceof AssignmentSimple)) {
-            throw new ConfusedCFRException("Expected a result from a dynamic literal");
+        /*
+         * Build only the pseudo invocation used as scratch input to known bootstrap reduction.
+         * It must not be wrapped in an AssignmentSimple over the real stack lvalue: doing so would
+         * chain that lvalue's inferred type to the bootstrap's (often Object) return type and
+         * corrupt the descriptor-derived type of the production condy symbol.
+         */
+        Expression pseudoCall = buildDynamicPseudoCallExpression(classFile, nameAndType.getName().getValue(), dynamicProto, idx, comments);
+        if (pseudoCall == null) {
+            return null;
         }
-        AssignmentSimple as = (AssignmentSimple)s;
-        return new DynamicConstExpression(loc, cpe, as.getRValue());
+        return new DynamicConstExpression(loc, classFile.getDynamicConstantRegistry().getSymbol(cpe), pseudoCall);
+    }
+
+    private Expression buildDynamicPseudoCallExpression(ClassFile classFile, String name, MethodPrototype dynamicPrototype,
+                                                        int idx, DecompilerComments comments) {
+        BootstrapMethodInfo bootstrapMethodInfo = classFile.getBootstrapMethods().getBootStrapMethodInfo(idx);
+        ConstantPoolEntryMethodRef methodRef = bootstrapMethodInfo.getConstantPoolEntryMethodRef();
+        MethodPrototype prototype = methodRef.getMethodPrototype();
+        MethodHandleBehaviour bootstrapBehaviour = bootstrapMethodInfo.getMethodHandleBehaviour();
+        String methodName = methodRef.getName();
+
+        DynamicInvokeType dynamicInvokeType = DynamicInvokeType.lookup(methodName);
+        if (dynamicInvokeType != DynamicInvokeType.UNKNOWN && dynamicInvokeType != DynamicInvokeType.BOOTSTRAP) {
+            return null;
+        }
+        List<Expression> callargs = buildInvokeBootstrapArgs(prototype, dynamicPrototype, bootstrapBehaviour,
+                bootstrapMethodInfo, methodRef, true, classFile, cp.getDCCommonState(), comments);
+        // No stacked dynamic args exist for a ldc condy pseudo call; keep the leading name literal.
+        callargs.add(0, new Literal(TypedLiteral.getString(QuotingUtils.enquoteString(name))));
+        return new StaticFunctionInvokation(loc, methodRef, callargs);
     }
 
     private StackValue getStackRValue(int idx) {

@@ -46,6 +46,11 @@ public class StringBuilderRewriter implements ExpressionRewriter {
             StaticFunctionInvokation invokation = (StaticFunctionInvokation)expression;
             if ("makeConcatWithConstants".equals(invokation.getName())
                     && invokation.getClazz().getRawName().equals(TypeConstants.stringConcatFactoryName)) {
+                // Any condy operand (recipe constant or dynamic arg) means we cannot rebuild the
+                // concatenation without resolving a bootstrap; keep the call and its argument order.
+                if (containsDynamicConstant(invokation.getArgs())) {
+                    return expression;
+                }
                 result = extractStringConcat(invokation);
             } else if ("makeConcat".equals(invokation.getName())
                     && invokation.getClazz().getRawName().equals(TypeConstants.stringConcatFactoryName)) {
@@ -63,6 +68,9 @@ public class StringBuilderRewriter implements ExpressionRewriter {
         args.remove(0);
         // Amazingly, "" + foo generates a stringconcat, even though it's a 1 arg one!
         if (args.size() < 1) return null;
+        // A condy symbol is not a statically known value.  Keep the original invocation and its
+        // argument order rather than folding the symbol's printed text into a string expression.
+        if (containsDynamicConstant(args)) return staticFunctionInvokation;
         List<Expression> tmp = ListFactory.newList(args);
         Collections.reverse(tmp);
         for (int x=0;x<tmp.size();++x) {
@@ -87,6 +95,9 @@ public class StringBuilderRewriter implements ExpressionRewriter {
         if (specs.size() != 1) return null;
         Expression spec = specs.get(0);
         if (!(spec instanceof Literal)) return null;
+        // The recipe or its constants contain a dynamic constant we cannot evaluate: retain the
+        // invocation and the original arguments instead of guessing a recipe.
+        if (containsDynamicConstant(naArg0.getValues())) return staticFunctionInvokation;
         TypedLiteral lSpec = ((Literal)spec).getValue();
         if (lSpec.getType() != TypedLiteral.LiteralType.String) return null;
         // Finally  ;)
@@ -119,6 +130,37 @@ public class StringBuilderRewriter implements ExpressionRewriter {
         return res;
     }
 
+
+    /*
+     * Recursively detect a typed condy symbol inside a StringConcatFactory argument or recipe.
+     * Symbols are opaque values whose printed text is not their runtime string content, so any
+     * occurrence blocks the rewrite and keeps the original invokedynamic call intact.
+     */
+    private static boolean containsDynamicConstant(Expression expression) {
+        if (expression instanceof DynamicConstExpression) return true;
+        if (expression instanceof CastExpression) {
+            return containsDynamicConstant(((CastExpression) expression).getChild());
+        }
+        if (expression instanceof NewAnonymousArray) {
+            for (Expression value : ((NewAnonymousArray) expression).getValues()) {
+                if (containsDynamicConstant(value)) return true;
+            }
+            return false;
+        }
+        if (expression instanceof AbstractFunctionInvokation) {
+            for (Expression arg : ((AbstractFunctionInvokation) expression).getArgs()) {
+                if (containsDynamicConstant(arg)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsDynamicConstant(List<Expression> expressions) {
+        for (Expression expression : expressions) {
+            if (containsDynamicConstant(expression)) return true;
+        }
+        return false;
+    }
 
     @Override
     public void handleStatement(StatementContainer statementContainer) {

@@ -228,8 +228,10 @@ abstract class AbstractClassFileDumper implements ClassFileDumper {
 
     void dumpComments(ClassFile classFile, Dumper d) {
         DecompilerComments comments = classFile.getNullableDecompilerComments();
-        if (comments == null) return;
-        comments.dump(d);
+        if (comments != null) {
+            comments.dump(d);
+        }
+        classFile.getDynamicConstantRegistry().dumpDescription(d);
     }
 
     void dumpAnnotations(ClassFile classFile, Dumper d) {

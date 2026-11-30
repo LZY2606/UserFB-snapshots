@@ -160,6 +160,10 @@ public class ConstantPool {
         return entries.get(index - 1);
     }
 
+    public int getEntryCount() {
+        return entries.size();
+    }
+
     public ConstantPoolEntryUTF8 getUTF8Entry(int index) {
         return (ConstantPoolEntryUTF8) getEntry(index);
     }

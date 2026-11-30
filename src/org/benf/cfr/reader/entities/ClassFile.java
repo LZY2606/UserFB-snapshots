@@ -42,6 +42,7 @@ import org.benf.cfr.reader.entities.classfilehelpers.ClassFileDumperInterface;
 import org.benf.cfr.reader.entities.classfilehelpers.ClassFileDumperModule;
 import org.benf.cfr.reader.entities.classfilehelpers.ClassFileDumperNormal;
 import org.benf.cfr.reader.entities.classfilehelpers.OverloadMethodSet;
+import org.benf.cfr.reader.entities.condy.DynamicConstantRegistry;
 import org.benf.cfr.reader.entities.constantpool.ConstantPool;
 import org.benf.cfr.reader.entities.constantpool.ConstantPoolEntryClass;
 import org.benf.cfr.reader.entities.constantpool.ConstantPoolEntryNameAndType;
@@ -132,6 +133,8 @@ public class ClassFile implements Dumpable, TypeUsageCollectable {
     private BindingSuperContainer boundSuperClasses;
 
     private ClassFileDumper dumpHelper;
+
+    private DynamicConstantRegistry dynamicConstantRegistry;
 
     private final String usePath;
 
@@ -793,6 +796,18 @@ public class ClassFile implements Dumpable, TypeUsageCollectable {
 
     public AttributeBootstrapMethods getBootstrapMethods() {
         return attributes.getByName(AttributeBootstrapMethods.ATTRIBUTE_NAME);
+    }
+
+    /**
+     * Lazily built table of typed symbols for the class's CONSTANT_Dynamic_info entries.
+     * The table is created by reading parsed constant pool data only; target classes are not
+     * loaded and bootstrap methods are not executed.
+     */
+    public DynamicConstantRegistry getDynamicConstantRegistry() {
+        if (dynamicConstantRegistry == null) {
+            dynamicConstantRegistry = new DynamicConstantRegistry(this);
+        }
+        return dynamicConstantRegistry;
     }
 
     public ConstantPoolEntryClass getThisClassConstpoolEntry() {
