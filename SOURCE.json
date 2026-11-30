@@ -1,0 +1,1040 @@
+{
+  "repo": "math-fehr/fast-wfc",
+  "commit": "0edfccf8f354da79b00ebfea7b1dbee5271e9c1f",
+  "files": [
+    {
+      "path": "CMakeLists.txt",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "133db27d243d14f3a454c365f5dd39529e093bbb",
+      "sha256": "2b21acbb3b37cad2f14970df896d21a0918a640703bcf7bc72fe13850878e753",
+      "bytes": 1752
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "fa5cc66741ba1f9dbf5bfe7becd3cf3d1f1acbc0",
+      "sha256": "2ba42a52040e8af77cc033e22dbdb74b42e3d024fbd3f5090529f4784b849a00",
+      "bytes": 4404
+    },
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8bbd0415822255ab91215d7aa15350a8ffa6cb61",
+      "sha256": "a4be9d6b07bdc15f912864cd2b18349a1c4205a3b652f556d062dfb0beda3642",
+      "bytes": 1268
+    },
+    {
+      "path": "src/include/direction.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "4a193a999e7f5f1a402b68bd3cba2de1b67370be",
+      "sha256": "2e2513249dbb3432fbbd6b95f5ca11214b2590840db32d67fc710b4d92cfa339",
+      "bytes": 504
+    },
+    {
+      "path": "src/include/overlapping_wfc.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b899e596126d60ac9c1fd64573daac73f3fd3b45",
+      "sha256": "fa60c72208b8b4601663706cb2626c3f236c8090f25e65ce1196b01478d8de83",
+      "bytes": 12398
+    },
+    {
+      "path": "src/include/propagator.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "cb4324c0a0d37fc55a4cb06385bf43b68e9a6f22",
+      "sha256": "82ee6d4a86726155f557f085d04d255ace1581901ef4761274b9583d42ff3274",
+      "bytes": 2618
+    },
+    {
+      "path": "src/include/tiling_wfc.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "397f7726886bc89443106194599f49afbea4ca0a",
+      "sha256": "6489390ad12b1cc37e85115699f3ed3f0a15565cdaa3f8e5ccd551508b13584b",
+      "bytes": 12139
+    },
+    {
+      "path": "src/include/utils/array2D.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9fad0d80c46f388a1ea351708d6eb86d40b8d18e",
+      "sha256": "df09d0535daeac501362d97ebb54272da1b73c328f1346821a0f0763a8e90373",
+      "bytes": 3528
+    },
+    {
+      "path": "src/include/utils/array3D.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "68b7c42af97ac7ea00b1a595692673eb631ec655",
+      "sha256": "08660fd3f4397dc01d3f371358de8c59e82aae7ba5303a6bb1e5684e3ad436ed",
+      "bytes": 2145
+    },
+    {
+      "path": "src/include/wave.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "bf51e968d08d5a6d0359adee30dc981904a47395",
+      "sha256": "dd9d5f197d3a8cf4c15600145e91843f6802c83d0f31769427eda6fc7669d5a3",
+      "bytes": 2998
+    },
+    {
+      "path": "src/include/wfc.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "ced4bbcd2e73c3b06aec62fc642e6c1153091a62",
+      "sha256": "f5ffb7a9dad1db79f28c9c40c5e3aca34ba687806d6d1bd1b3f69de7dde70ffb",
+      "bytes": 2074
+    },
+    {
+      "path": "src/lib/propagator.cpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "98e2e9fb3961baee0b6f836c9221543920b8494a",
+      "sha256": "66c2bef62e05a2d6d860b35426b3b831491798f0eb699b8c6dfea6d7a965d244",
+      "bytes": 2640
+    },
+    {
+      "path": "src/lib/wave.cpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5d5067783aa73d5ddb081b551ab85341112caf92",
+      "sha256": "f0e91cb2d3470e4ea6cfe6451797cd96c075284843e757efb014dc8f1fc84d6e",
+      "bytes": 3827
+    },
+    {
+      "path": "src/lib/wfc.cpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "263066d730bcaf51b063e79c7d19487f79aa4967",
+      "sha256": "a1d629f938dcbcf834fb2ddb86eaab76d661cef1a53ae491ed015c69d490e20a",
+      "bytes": 2890
+    }
+  ],
+  "excluded": [
+    {
+      "path": ".gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "714df4186f60172a058bbec58a9d037a9cf54a94"
+    },
+    {
+      "path": "example/CMakeLists.txt",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "aa65c91f50be3f2f90baf4d17ebc21e4cfa03c2f"
+    },
+    {
+      "path": "example/samples.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c2806575d882aeb5a595c6e0bcd9190c5df9facd"
+    },
+    {
+      "path": "example/samples/3Bricks.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "33205e56fa70e421a3c97c1ad832c6fcdb3e984a"
+    },
+    {
+      "path": "example/samples/Angular.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "7b8efd64a042f088ca8e64fd1998bb18dcb19361"
+    },
+    {
+      "path": "example/samples/Castle/bridge.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "737c692ca6f759e70cccc120eb483463db4eb023"
+    },
+    {
+      "path": "example/samples/Castle/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c4fc3f225002c9b33e01b5ecad7001cab8f83d24"
+    },
+    {
+      "path": "example/samples/Castle/ground.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8eff3f28ccd8df9c2e3bc14aff61efb559ff1786"
+    },
+    {
+      "path": "example/samples/Castle/river.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5c5f5f6d5327b116e736e756c96d9d6290022db6"
+    },
+    {
+      "path": "example/samples/Castle/riverturn.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b6637e3e69b4fd234f8311bdc3dd82604a19714e"
+    },
+    {
+      "path": "example/samples/Castle/road.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "453f0d7128c23dfb6dc54133502723faf95af84e"
+    },
+    {
+      "path": "example/samples/Castle/roadturn.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "77a0f33daf5936315090aa1ba74599feace9d20d"
+    },
+    {
+      "path": "example/samples/Castle/t.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "77aa8e7ca3eb355536b20cd5edf0b52a31f585e3"
+    },
+    {
+      "path": "example/samples/Castle/tower.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "75ddff2942614d6c1b25faba37aca35a70856a0c"
+    },
+    {
+      "path": "example/samples/Castle/wall.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "787281903a46fe08119f94cd99952a310609c6f6"
+    },
+    {
+      "path": "example/samples/Castle/wallriver.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a17adce1825ada4512861b98ce9186b601486881"
+    },
+    {
+      "path": "example/samples/Castle/wallroad.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a306816a0b168d390c36b90b59cf05013f9d942e"
+    },
+    {
+      "path": "example/samples/Cat.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "fc3f22088556e3e88b841ab6b7f3e4f6b8607d79"
+    },
+    {
+      "path": "example/samples/Cats.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5351262b3c7f48874f146614443ca8d93bb1a9ed"
+    },
+    {
+      "path": "example/samples/Cave.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "4a9e21a9164e067857e63e844d511a26076be608"
+    },
+    {
+      "path": "example/samples/Chess.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "090ce477b28e05dfdead9e967e6274c408062e91"
+    },
+    {
+      "path": "example/samples/Circles/b.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "e0aaf6e5c3ec554be5d8656629fe6925833ddcff"
+    },
+    {
+      "path": "example/samples/Circles/b_half.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b93fd3f53cfe1077f47552abbd02dfda159513a5"
+    },
+    {
+      "path": "example/samples/Circles/b_i.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "cc5e2057f6c9abd19982e2bf26fdb65c5faee7ca"
+    },
+    {
+      "path": "example/samples/Circles/b_quarter.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5932768d9ddcbbf3da96e2d0259a57f9ded67844"
+    },
+    {
+      "path": "example/samples/Circles/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2254f8f231c6cd4d5f721c6e6c6ced3a0cad9548"
+    },
+    {
+      "path": "example/samples/Circles/w.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "4804c6cfb4b98def78e8f17c1b7a7a4e65769369"
+    },
+    {
+      "path": "example/samples/Circles/w_half.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b83f2fe0ad37f8f873844411caa20be6322559c3"
+    },
+    {
+      "path": "example/samples/Circles/w_i.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c8ffb56ae4255e644b303e440de6b235ccede4aa"
+    },
+    {
+      "path": "example/samples/Circles/w_quarter.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3ce9433f86242130746c42da3476ee3c5dd51e83"
+    },
+    {
+      "path": "example/samples/Circuit/bridge.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "1123db8e5c362a5bcf07ff99bf35dc92535dcfcf"
+    },
+    {
+      "path": "example/samples/Circuit/component.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "fbb5fa1110d65a86139a45daf90b3d00e0049aeb"
+    },
+    {
+      "path": "example/samples/Circuit/connection.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3061705319b63c503c73f1845a46a99c8922ff46"
+    },
+    {
+      "path": "example/samples/Circuit/corner.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "643cf270585173d85e6a1b3f81d45c34064e6b95"
+    },
+    {
+      "path": "example/samples/Circuit/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "22f3644efc5ce46c11e25816cceb3e0d10ab88b4"
+    },
+    {
+      "path": "example/samples/Circuit/dskew.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f9a07f492cc909577d3e9b4a94e8bbcbe7eafc8c"
+    },
+    {
+      "path": "example/samples/Circuit/skew.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "260df54c83bf5fb81bdb6a4d7b0eb94a90b64627"
+    },
+    {
+      "path": "example/samples/Circuit/substrate.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2c3aec02bfe32acfbb1a625a1c1aaa587ed2b3d0"
+    },
+    {
+      "path": "example/samples/Circuit/t.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "084c3602bb8e0d2a19da7d468d09983ecc628fd1"
+    },
+    {
+      "path": "example/samples/Circuit/track.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "01158cbf91a0d33c534541cb10412183d5f84bfc"
+    },
+    {
+      "path": "example/samples/Circuit/transition.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "42ea71f4ffe39aa05383e64882e3aa89637dec15"
+    },
+    {
+      "path": "example/samples/Circuit/turn.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "ff10c5f4fd9540b0413dc8e883f6430e3655f7a0"
+    },
+    {
+      "path": "example/samples/Circuit/viad.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "eddd987ef6f24bbd45d578b44fe491d9ce57c964"
+    },
+    {
+      "path": "example/samples/Circuit/vias.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "eb7a35eb26f11d861a780b4fdaad177863fbc7fd"
+    },
+    {
+      "path": "example/samples/Circuit/wire.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "958d10c0b9ab92abee6b5cdde7794dc97d64b9c8"
+    },
+    {
+      "path": "example/samples/City.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3b9c4c3916f65f84a9aa9156fb8c77c37fc9f9bf"
+    },
+    {
+      "path": "example/samples/Colored City.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f0c5a5fc746f3963d083d14ecf4f29889b9bf3d8"
+    },
+    {
+      "path": "example/samples/Dungeon.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "64ce90dfa9bfdc59ebdc327dfb5e5bf0f04a89fd"
+    },
+    {
+      "path": "example/samples/Fabric.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "538259dd60891f70a7017afff883f80e6fda7030"
+    },
+    {
+      "path": "example/samples/Flowers.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b67d8ba776c83e647d199c12ade60a42ca24842a"
+    },
+    {
+      "path": "example/samples/Forest.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "dc00bc60e207617dd92446d74cdd37ea93031e57"
+    },
+    {
+      "path": "example/samples/Hogs.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "789c8d33f3d66d23741e318fcceff032cff16c4c"
+    },
+    {
+      "path": "example/samples/Knot.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "cc132f57d879389f9761b9e67c1a51d5d4b01603"
+    },
+    {
+      "path": "example/samples/Knots/corner.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "bcc6ef7d65562ffc3386651e5b509c580cfa33e2"
+    },
+    {
+      "path": "example/samples/Knots/cross.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "49752d80314b09f25cfc3209aadd0e3f6494a23d"
+    },
+    {
+      "path": "example/samples/Knots/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9cd54d585c526596388d4ed04858b461a9b3a790"
+    },
+    {
+      "path": "example/samples/Knots/empty.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "ccae147a479f665c44ab2237c7a0c61eb0368f44"
+    },
+    {
+      "path": "example/samples/Knots/line.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c3152949460f142fcfa81a87284ffb155ec6e93d"
+    },
+    {
+      "path": "example/samples/Knots/t.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "cdaba5a8392b6d6637703c3df746a95154c6f676"
+    },
+    {
+      "path": "example/samples/Lake.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "56c9ceba610a2ddb7e5362ab68a9414594f69bf2"
+    },
+    {
+      "path": "example/samples/Less Rooms.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8f36e626245fb254c5fc47224548b06bb20817dd"
+    },
+    {
+      "path": "example/samples/Link 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8a8b337395c3ac42443b97cd93414a5e73b07142"
+    },
+    {
+      "path": "example/samples/Link.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "57f5e28ecbb2b79ff6bbb904b5463ad75b7d0819"
+    },
+    {
+      "path": "example/samples/Magic Office.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5765b8c91ec7d898f69aa736c68e1ba95d8d279b"
+    },
+    {
+      "path": "example/samples/Maze.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "6cfd1b7d834bfecdfeccc03ed6444c0ac1e3d764"
+    },
+    {
+      "path": "example/samples/Mazelike.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "bda57e16a70e718e9e70d3433b7b58a534a3acb9"
+    },
+    {
+      "path": "example/samples/More Flowers.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "bc781e48137c8b79fda372289e3ebaa19e24b955"
+    },
+    {
+      "path": "example/samples/Mountains.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "ec27119b65dfc08127c8ef8f25ffdaa85014accf"
+    },
+    {
+      "path": "example/samples/Nested.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8e524f20a4fe12c8a212df0aa05154b8c9d03a38"
+    },
+    {
+      "path": "example/samples/Office 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f3e23cda4b6dfb345f11645ba928bcdf9eaf919a"
+    },
+    {
+      "path": "example/samples/Office.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a4912f28fd57271aaa5fdfdbd647204a992fb6d8"
+    },
+    {
+      "path": "example/samples/Paths.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a7a6084fc4b8e6bb4ba72c6e22ccc088b9719d32"
+    },
+    {
+      "path": "example/samples/Platformer.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "e129381933e7d411ff89b77fd1d48f89be3edd93"
+    },
+    {
+      "path": "example/samples/Qud.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "561f5b3e9b61fbd7f7977bdd5064defe16b062f3"
+    },
+    {
+      "path": "example/samples/Red Dot.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "44e5afba106eb84255b8a8446f5d79e44fbae049"
+    },
+    {
+      "path": "example/samples/Red Maze.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f716db2532191a60ce7a32e1c9c1011c8d90b5c8"
+    },
+    {
+      "path": "example/samples/Rooms.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "4210deb1f6e15dc462fdd7e7c874737e38552040"
+    },
+    {
+      "path": "example/samples/Rooms/bend.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "fd27d078adaaf6c31ffc3294ea43f32af232ef13"
+    },
+    {
+      "path": "example/samples/Rooms/corner.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5d9bf27ca1cc98a3b6f2295599d8497ac24e5718"
+    },
+    {
+      "path": "example/samples/Rooms/corridor.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2fd942f90e7565cfd9fbca20e2aee35f3e9ad562"
+    },
+    {
+      "path": "example/samples/Rooms/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "989e045fb5940ee232c116173832400aa7e751c2"
+    },
+    {
+      "path": "example/samples/Rooms/door.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "6cd050017c1db98662be7697f02483a5840ea12e"
+    },
+    {
+      "path": "example/samples/Rooms/empty.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c2eea5ad3ae5bbc92be3f96f542f4280e605a99e"
+    },
+    {
+      "path": "example/samples/Rooms/side.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2fe2883e7b3bf64cadbcb55e521d4670ebcd819d"
+    },
+    {
+      "path": "example/samples/Rooms/t.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "47b93c775ec185d703f03a1b729f49f8702faba9"
+    },
+    {
+      "path": "example/samples/Rooms/turn.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9db18d7086fbcce6b0c4e8c3b48badadefcb5032"
+    },
+    {
+      "path": "example/samples/Rooms/wall.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "90aefbe165bda984cfbf0252714fed7357cccd83"
+    },
+    {
+      "path": "example/samples/Rule 126.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "e24796c03c0b64f7224df4ceeb377bcda7a6216a"
+    },
+    {
+      "path": "example/samples/Scaled Maze.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "537c506f15f0f679c76533697d70acbb652f34cb"
+    },
+    {
+      "path": "example/samples/Sewers.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "e26765c14333e5e54c78782f0124c531ec067922"
+    },
+    {
+      "path": "example/samples/Simple Knot.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "0e805cda16286b310fa1a8be8ba7dfff87094baa"
+    },
+    {
+      "path": "example/samples/Simple Maze.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c6c9bd4ebc5b311b88ef7ac561b68ffbf04d5481"
+    },
+    {
+      "path": "example/samples/Simple Wall.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9369ff6ca81e0eaa30c1a0b21a53d309613d3a19"
+    },
+    {
+      "path": "example/samples/Skew 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "65f27eafd92eb8c6f9d5ab616d9b3825663227e0"
+    },
+    {
+      "path": "example/samples/Skew 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8c60b39956770543efe5c9e542f5bb6c98dbe784"
+    },
+    {
+      "path": "example/samples/Skyline 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a7cd1e5601b52297ed51fd58109e5e28372f0824"
+    },
+    {
+      "path": "example/samples/Skyline.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "45898760e8427f26ab237760444a0761c5b7e84f"
+    },
+    {
+      "path": "example/samples/Smile City.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "8681f9f1889c0b02192aac31b36b989fdc02c7d7"
+    },
+    {
+      "path": "example/samples/Spirals.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "55de4c42a94d52c519439bbe6240fed4b5ccee83"
+    },
+    {
+      "path": "example/samples/Summer/cliff 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "a921d79b78a9c1009bedc49619b311a481b92210"
+    },
+    {
+      "path": "example/samples/Summer/cliff 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "6f367315df6e942e8fd4bcfb45e753a54eea5041"
+    },
+    {
+      "path": "example/samples/Summer/cliff 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c3b96f220bb787eba7ca40a998c1d541f464b79e"
+    },
+    {
+      "path": "example/samples/Summer/cliff 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "4c45cfeb94ef011710c088de15111d3754cb5ca7"
+    },
+    {
+      "path": "example/samples/Summer/cliffcorner 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2a52d32e6fe5ad2e17ea646b775f36138bc8c135"
+    },
+    {
+      "path": "example/samples/Summer/cliffcorner 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "d94efeddce56490fa618300ce7c579c4635aef3a"
+    },
+    {
+      "path": "example/samples/Summer/cliffcorner 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "41f4f5afab15dac3d36c639ee85fa3264f0e485c"
+    },
+    {
+      "path": "example/samples/Summer/cliffcorner 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "14e3035e90ed8e53dda6efc5243aa0a4249aba03"
+    },
+    {
+      "path": "example/samples/Summer/cliffturn 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "1dadb94f89445f55f5b8772c326d5e72e8b94f22"
+    },
+    {
+      "path": "example/samples/Summer/cliffturn 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f9e9ad2645aea8eeae1eff36f8d5650af1245d06"
+    },
+    {
+      "path": "example/samples/Summer/cliffturn 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "d37cefbbd6d16d94b2d49d1106e344597dd12d92"
+    },
+    {
+      "path": "example/samples/Summer/cliffturn 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "ba08391314620e49869afd05a33c2c3c9e486def"
+    },
+    {
+      "path": "example/samples/Summer/data.xml",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "77a55fe6803a52621683392828313c59a4b7c420"
+    },
+    {
+      "path": "example/samples/Summer/grass 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "d8cbedbe83e76cf53eebec97ea04af77fac6592b"
+    },
+    {
+      "path": "example/samples/Summer/grasscorner 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "94054b192175308a713d282c5e28d39d3fa4f88c"
+    },
+    {
+      "path": "example/samples/Summer/grasscorner 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "15e7bd01bedcef9dba2dde6e2104a3408f34efd3"
+    },
+    {
+      "path": "example/samples/Summer/grasscorner 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f8438d84b986c571d5db0759231ea6d8fd705577"
+    },
+    {
+      "path": "example/samples/Summer/grasscorner 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "7936dd98bfaf09ce5487a370eed5e7208869c7fa"
+    },
+    {
+      "path": "example/samples/Summer/road 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3c5ea9678eda1ad181c2abc95c9d1b12b14d39e3"
+    },
+    {
+      "path": "example/samples/Summer/road 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3116b68dcc19aab7a30b5055dc5b408b4a940f53"
+    },
+    {
+      "path": "example/samples/Summer/road 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "67566c716035e3a28f26945a72735e42472aaedf"
+    },
+    {
+      "path": "example/samples/Summer/road 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f889273b311471c796642b3681be4013b3aeaeea"
+    },
+    {
+      "path": "example/samples/Summer/roadturn 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5dd1fb155144ea31d9a1e64926ce687911e5c5c2"
+    },
+    {
+      "path": "example/samples/Summer/roadturn 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5191e19bc09837b7fad63df2322c6093f8afc059"
+    },
+    {
+      "path": "example/samples/Summer/roadturn 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "11b9be721add6d7755658d85aa00af633d88e127"
+    },
+    {
+      "path": "example/samples/Summer/roadturn 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b80c01bba17077fdc22705a8d9ac54766341c953"
+    },
+    {
+      "path": "example/samples/Summer/water_a 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b1e9eeb1f9843dc0f32b61cd3f08307a6249d46f"
+    },
+    {
+      "path": "example/samples/Summer/water_b 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "1e0ec811652fa28005de27bb04418685358cc219"
+    },
+    {
+      "path": "example/samples/Summer/water_c 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "5fd11e061a79b193dfa11c76e7488617c6f32103"
+    },
+    {
+      "path": "example/samples/Summer/watercorner 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c629e2db48d75cd3e89404edcb36e2d5d3b9be34"
+    },
+    {
+      "path": "example/samples/Summer/watercorner 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c7d57665805c9467d5173ba2c4bc6a06c5ecb25b"
+    },
+    {
+      "path": "example/samples/Summer/watercorner 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "20fb34af0277b57d64a232ed967be76751a52502"
+    },
+    {
+      "path": "example/samples/Summer/watercorner 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9e19f708ba9642db21063d79eeafc0b97e66d8b8"
+    },
+    {
+      "path": "example/samples/Summer/waterside 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "608e8bb165236f7575dace4352b1cdd7b1b526da"
+    },
+    {
+      "path": "example/samples/Summer/waterside 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "10bb8644868d7bb31ba18fbe932f10c559847621"
+    },
+    {
+      "path": "example/samples/Summer/waterside 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "d7a1faf0ce7dbe199efdc55fcd677eb28da5cf2d"
+    },
+    {
+      "path": "example/samples/Summer/waterside 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "417c24e67f250fa6f69e6c8d4a6a5828fa1175b0"
+    },
+    {
+      "path": "example/samples/Summer/waterturn 0.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3d3444919f06452641364a6f19d84a7f6855b461"
+    },
+    {
+      "path": "example/samples/Summer/waterturn 1.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "1f9319f4023fb63a1931b5a18f37c49b4ecdf650"
+    },
+    {
+      "path": "example/samples/Summer/waterturn 2.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "baf8eae3a64281be4d8584e0beb8253bfe3b1b9f"
+    },
+    {
+      "path": "example/samples/Summer/waterturn 3.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "bf26d7c92e7d7a8102c4eee89956b9772f2fa23d"
+    },
+    {
+      "path": "example/samples/Town.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "925de00c01cb18a34746b4e51a8fc302828b5137"
+    },
+    {
+      "path": "example/samples/Trick Knot.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "eb9c6e6e137106a214c2026065ae77e44a4324aa"
+    },
+    {
+      "path": "example/samples/Village.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "b0389c0e8008c2a53d276fe643d7972b442003f5"
+    },
+    {
+      "path": "example/samples/Water.png",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9af51fceef5334cadd2459ec8dd07c038069054b"
+    },
+    {
+      "path": "example/src/include/color.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "99efa9b44019b37a8db37a0e24a83445afbbb481"
+    },
+    {
+      "path": "example/src/include/external/rapidxml.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "2c0bc72d9c15f489d8bdd892da545652569d89ca"
+    },
+    {
+      "path": "example/src/include/external/stb_image.h",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "d9c21bc813f1f24de2a25ee3cc82bdce9413eaa5"
+    },
+    {
+      "path": "example/src/include/external/stb_image_write.h",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "c05e95812b96232abd3617f98255832cc3fe4716"
+    },
+    {
+      "path": "example/src/include/image.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "13bb2ac6ff7c3e84e0465cfe9194a58ad928c68e"
+    },
+    {
+      "path": "example/src/include/rapidxml_utils.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "9726158eeb94a3f9f6fc7f1c39226b6ab517f0e6"
+    },
+    {
+      "path": "example/src/include/utils.hpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "f028ae875515312335bc6c6c1afc885c29706bd6"
+    },
+    {
+      "path": "example/src/lib/main.cpp",
+      "mode": "100644",
+      "type": "blob",
+      "blob": "3e7817649b66a4c9c97b68f52b27c24924a0aaee"
+    }
+  ],
+  "exclusion_reason": "Unused upstream image/XML demos, bundled RapidXML/stb and binary samples are outside the standard-library core and are not invoked. The full upstream license is retained.",
+  "gitlinks": [],
+  "gitmodules": false,
+  "binary_runtime_assets": [],
+  "symlinks": [],
+  "dependencies": [
+    "C++17 standard library"
+  ]
+}
