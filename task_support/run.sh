@@ -5,7 +5,7 @@ mode=${1:-baseline}
 if [[ $mode == target ]]; then env GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off go run -mod=vendor ./task_support/contract; fi
 if [[ $mode == target ]]; then
   test -s task_support/target_test.go
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/safesql-task.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   env GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off go test -mod=vendor -count=1 -v ./task_support -run "^TestPolicy(Normal|Boundary)$" >"$output_log" 2>&1
