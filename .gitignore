@@ -1,0 +1,11 @@
+*.d
+*.o
+*.dll
+*.so
+*.a
+/dcadec
+/dcacut
+*.exe
+*.pc
+/test/decoded/
+/test/stddev
