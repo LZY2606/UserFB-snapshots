@@ -1,0 +1,20 @@
+{
+  "repo": "memononen/fontstash",
+  "commit": "b5ddc9741061343740d85d636d782ed3e07cf7be",
+  "license": "Zlib；随仓库 Droid Serif 示例字体 Apache-2.0",
+  "archived_paths": [
+    "LICENSE.txt",
+    "src",
+    "example/DroidSerif-Regular.ttf"
+  ],
+  "archive_sha256": "eff0d165c08a10d8b1be007b3d35dceafba41b9b2c8cf98112475e6b07fef417",
+  "overlay": [
+    "DROID-APACHE-2.0.txt"
+  ],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.c"
+  ]
+}
