@@ -249,21 +249,23 @@ type Channels struct {
 // MediaSegment represents a media segment included in a
 // media playlist. Media segment may be encrypted.
 type MediaSegment struct {
-	SeqId            uint64       // SeqId is the sequence number of the segment. Should be unique and consecutive.
-	URI              string       // URI is the path to the media segment.
-	Duration         float64      // EXTINF first parameter. Duration in seconds.
-	Title            string       // EXTINF optional second parameter.
-	Limit            int64        // EXT-X-BYTERANGE <n> is length in bytes for the file under URI.
-	Offset           int64        // EXT-X-BYTERANGE [@o] is offset from the start of the file under URI.
-	Keys             []Key        // EXT-X-KEY  changes the key for encryption until next EXT-X-KEY tag.
-	Map              *Map         // EXT-X-MAP changes the Media Initialization Section until next EXT-X-MAP tag.
-	Discontinuity    bool         // EXT-X-DISCONTINUITY signals a discontinuity between the surrounding segments.
-	SCTE             *SCTE        // SCTE-35 used for Ad signaling in HLS.
-	SCTE35CueIn      bool         // Writes an EXT-X-CUE-IN before an OATCLS CUE-OUT in SCTE (back-to-back breaks).
-	SCTE35DateRanges []*DateRange // SCTE-35 date-range tags preceeding this segment
-	ProgramDateTime  time.Time    // EXT-X-PROGRAM-DATE-TIME associates first sample with an absolute date and/or time.
-	Custom           CustomMap    // Custom holds custom tags
-	Gap              bool
+	SeqId               uint64       // SeqId is the sequence number of the segment. Should be unique and consecutive.
+	URI                 string       // URI is the path to the media segment.
+	Duration            float64      // EXTINF first parameter. Duration in seconds.
+	DurationText        string       // DurationText is the raw EXTINF duration text as read from the playlist.
+	Title               string       // EXTINF optional second parameter.
+	Limit               int64        // EXT-X-BYTERANGE <n> is length in bytes for the file under URI.
+	Offset              int64        // EXT-X-BYTERANGE [@o] is offset from the start of the file under URI.
+	RangeOffsetExplicit bool         // RangeOffsetExplicit reports whether EXT-X-BYTERANGE carried an explicit @offset.
+	Keys                []Key        // EXT-X-KEY  changes the key for encryption until next EXT-X-KEY tag.
+	Map                 *Map         // EXT-X-MAP changes the Media Initialization Section until next EXT-X-MAP tag.
+	Discontinuity       bool         // EXT-X-DISCONTINUITY signals a discontinuity between the surrounding segments.
+	SCTE                *SCTE        // SCTE-35 used for Ad signaling in HLS.
+	SCTE35CueIn         bool         // Writes an EXT-X-CUE-IN before an OATCLS CUE-OUT in SCTE (back-to-back breaks).
+	SCTE35DateRanges    []*DateRange // SCTE-35 date-range tags preceeding this segment
+	ProgramDateTime     time.Time    // EXT-X-PROGRAM-DATE-TIME associates first sample with an absolute date and/or time.
+	Custom              CustomMap    // Custom holds custom tags
+	Gap                 bool
 }
 
 // PartialSegment represents a partial segment included in a low-latency
@@ -383,6 +385,7 @@ type decodingState struct {
 	prevPartURI        string // URI of the previous partial segment with a byte range
 	prevPartEnd        int64  // first byte after the previous partial segment's byte range
 	duration           float64
+	durationText       string // raw EXTINF duration text, kept for exact duration consumers
 	title              string
 	variant            *Variant
 	alternatives       []*Alternative
