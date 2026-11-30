@@ -1,0 +1,42 @@
+package verify
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"io"
+	"testing"
+)
+
+func TestTaskFixedProbe(t *testing.T) {
+	data := []byte("local layer")
+	sum := sha256.Sum256(data)
+	h := v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(sum[:])}
+	d := v1.Descriptor{Digest: h, Size: int64(len(data)), MediaType: types.OCIUncompressedLayer}
+	calls := 0
+	open := func(got v1.Hash) (io.ReadCloser, error) {
+		calls++
+		if got != h {
+			t.Fatal(got)
+		}
+		return io.NopCloser(bytes.NewReader(data)), nil
+	}
+	r, e := VerifyLayerSequence([]v1.Descriptor{d, d}, []v1.Hash{h, h}, open, int64(len(data)), int64(2*len(data)))
+	root := sha256.Sum256([]byte(h.String() + " " + h.String()))
+	if e != nil || len(r.Layers) != 2 || r.RootFingerprint != "sha256:"+hex.EncodeToString(root[:]) || calls != 1 {
+		t.Fatalf("sequence=%+v calls=%d err=%v", r, calls, e)
+	}
+	for _, x := range r.Layers {
+		if x.EncodedDigest != h || x.DiffID != h || x.EncodedBytes != int64(len(data)) || x.DecodedBytes != int64(len(data)) {
+			t.Fatalf("evidence=%+v", x)
+		}
+	}
+	bad := h
+	bad.Hex = string(bytes.Repeat([]byte("0"), 64))
+	r, e = VerifyLayerSequence([]v1.Descriptor{d}, []v1.Hash{bad}, open, 99, 99)
+	if e == nil || len(r.Layers) != 0 || r.RootFingerprint != "" {
+		t.Fatalf("mismatch exposed evidence: %+v %v", r, e)
+	}
+}
