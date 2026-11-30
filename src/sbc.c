@@ -977,7 +977,13 @@ static void compute_scale_factors(const struct sbc_frame *frame,
     const int16_t (*sb_samples)[SBC_MAX_SAMPLES],
     int (*scale_factors)[SBC_MAX_SUBBANDS])
 {
-    for (int ich = 0; ich < 1 + (frame->mode != SBC_MODE_MONO); ich++)
+    /* The "dual-channel" mode is processed channel by channel,
+     * like the bit allocation of `compute_nbits()` */
+
+    bool stereo_mode = frame->mode == SBC_MODE_STEREO ||
+                       frame->mode == SBC_MODE_JOINT_STEREO;
+
+    for (int ich = 0; ich < 1 + stereo_mode; ich++)
         for (int isb = 0; isb < frame->nsubbands; isb++) {
             unsigned m = 0;
 
@@ -1560,4 +1566,241 @@ int sbc_encode(struct sbc *sbc,
     put_crc(frame, data, size);
 
     return 0;
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Compressed frame repacking (dual-channel <-> 2 x mono)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Parsed compressed frame codewords
+ */
+struct sbc_cw_frame
+{
+    struct sbc_frame frame;
+    int scale_factors[2][SBC_MAX_SUBBANDS];
+    unsigned indices[2][SBC_MAX_BLOCKS][SBC_MAX_SUBBANDS];
+};
+
+/**
+ * Parse and validate a compressed frame
+ * data, size      Frame data, and maximum readable size
+ * cw              Return of frame description and codewords
+ * return          0 on success, 1 on unsupported channel mode, -1 on invalid
+ *
+ * Only plain SBC "mono" and "dual-channel" frames are supported,
+ * "mSBC", "stereo" and "joint-stereo" frames report the mode error.
+ */
+static int parse_cw_frame(const void *data, unsigned size,
+    struct sbc_cw_frame *cw)
+{
+    if (!data || size < SBC_HEADER_SIZE)
+        return -1;
+
+    /* --- Decode and validate the frame header --- */
+
+    sbc_bits_t bits;
+    int crc;
+
+    sbc_setup_bits(&bits, SBC_BITS_READ, (void *)data, SBC_HEADER_SIZE);
+    if (!decode_header(&bits, &cw->frame, &crc) || sbc_bits_error(&bits))
+        return -1;
+
+    unsigned frame_size = sbc_get_frame_size(&cw->frame);
+    if (size < frame_size || compute_crc(&cw->frame, data, size) != crc)
+        return -1;
+
+    if (cw->frame.msbc || (cw->frame.mode != SBC_MODE_MONO &&
+                           cw->frame.mode != SBC_MODE_DUAL_CHANNEL))
+        return 1;
+
+    /* --- Read scale-factors and quantization indices --- */
+
+    int nchannels = 1 + (cw->frame.mode != SBC_MODE_MONO);
+    int nsubbands = cw->frame.nsubbands;
+
+    sbc_setup_bits(&bits, SBC_BITS_READ,
+        (void *)((uintptr_t)data + SBC_HEADER_SIZE),
+        frame_size - SBC_HEADER_SIZE);
+
+    int nbits[2][SBC_MAX_SUBBANDS];
+
+    for (int ich = 0; ich < nchannels; ich++) {
+        for (int isb = 0; isb < nsubbands; isb++)
+            cw->scale_factors[ich][isb] = sbc_get_bits(&bits, 4);
+
+        compute_nbits(&cw->frame, cw->scale_factors + ich, nbits + ich);
+    }
+
+    for (int iblk = 0; iblk < cw->frame.nblocks; iblk++)
+        for (int ich = 0; ich < nchannels; ich++)
+            for (int isb = 0; isb < nsubbands; isb++) {
+                int nbit = nbits[ich][isb];
+                cw->indices[ich][iblk][isb] =
+                    nbit ? sbc_get_bits(&bits, nbit) : 0;
+            }
+
+    /* --- The padding bits shall be null --- */
+
+    int padding_nbits = 8 - (sbc_tell_bits(&bits) % 8);
+    if (padding_nbits < 8)
+        sbc_get_fixed(&bits, padding_nbits, 0);
+
+    return sbc_bits_error(&bits) ? -1 : 0;
+}
+
+/**
+ * Emit a compressed frame from parsed codewords
+ * frame           Target frame description, pre-validated
+ * cw              Source codewords
+ * ch_map          Source channel of each emitted channel
+ * data            Output buffer, large enough for the frame
+ *
+ * The bit allocation of mono and dual-channel frames is per-channel,
+ * with the same parameters the number of bits of each subband is
+ * unchanged : the quantization indices are copied as-is, and the
+ * header, CRC and padding are regenerated for the target frame.
+ */
+static void emit_cw_frame(const struct sbc_frame *frame,
+    const struct sbc_cw_frame *cw, const int *ch_map, void *data)
+{
+    int nchannels = 1 + (frame->mode != SBC_MODE_MONO);
+    int nsubbands = frame->nsubbands;
+    unsigned frame_size = sbc_get_frame_size(frame);
+
+    /* --- Write scale-factors and quantization indices --- */
+
+    sbc_bits_t bits;
+
+    sbc_setup_bits(&bits, SBC_BITS_WRITE,
+        (void *)((uintptr_t)data + SBC_HEADER_SIZE),
+        frame_size - SBC_HEADER_SIZE);
+
+    int nbits[2][SBC_MAX_SUBBANDS];
+
+    for (int ich = 0; ich < nchannels; ich++) {
+        for (int isb = 0; isb < nsubbands; isb++)
+            sbc_put_bits(&bits, cw->scale_factors[ch_map[ich]][isb], 4);
+
+        compute_nbits(frame, cw->scale_factors + ch_map[ich], nbits + ich);
+    }
+
+    for (int iblk = 0; iblk < frame->nblocks; iblk++)
+        for (int ich = 0; ich < nchannels; ich++)
+            for (int isb = 0; isb < nsubbands; isb++) {
+                int nbit = nbits[ich][isb];
+                if (nbit)
+                    sbc_put_bits(&bits,
+                        cw->indices[ch_map[ich]][iblk][isb], nbit);
+            }
+
+    int padding_nbits = 8 - (sbc_tell_bits(&bits) % 8);
+    sbc_put_bits(&bits, 0, padding_nbits < 8 ? padding_nbits : 0);
+    sbc_flush_bits(&bits);
+
+    /* --- Write header and CRC --- */
+
+    sbc_setup_bits(&bits, SBC_BITS_WRITE, data, SBC_HEADER_SIZE);
+    encode_header(&bits, frame);
+    sbc_flush_bits(&bits);
+
+    put_crc(frame, data, frame_size);
+}
+
+/**
+ * Split a "dual-channel" frame into two independent "mono" frames
+ */
+int sbc_split_frame(const void *data, unsigned size,
+    void *data_l, unsigned *size_l, void *data_r, unsigned *size_r)
+{
+    if (!data_l || !size_l || !data_r || !size_r)
+        return SBC_REPACK_ERR_INVALID;
+
+    struct sbc_cw_frame cw;
+    int ret = parse_cw_frame(data, size, &cw);
+
+    if (ret < 0)
+        return SBC_REPACK_ERR_INVALID;
+    if (ret > 0 || cw.frame.mode != SBC_MODE_DUAL_CHANNEL)
+        return SBC_REPACK_ERR_MODE;
+
+    /* --- Validate the target mono frames with the library rules,
+     *     then compute the needed capacity --- */
+
+    struct sbc_frame mono = cw.frame;
+    mono.mode = SBC_MODE_MONO;
+
+    if (!check_frame(&mono))
+        return SBC_REPACK_ERR_UNSUPPORTED;
+
+    unsigned needed = sbc_get_frame_size(&mono);
+    if (*size_l < needed || *size_r < needed)
+        return SBC_REPACK_ERR_CAPACITY;
+
+    /* --- Emit both mono frames --- */
+
+    static const int map_l[] = { 0 }, map_r[] = { 1 };
+
+    emit_cw_frame(&mono, &cw, map_l, data_l);
+    emit_cw_frame(&mono, &cw, map_r, data_r);
+
+    *size_l = *size_r = needed;
+    return SBC_REPACK_OK;
+}
+
+/**
+ * Merge two "mono" frames into a single "dual-channel" frame
+ */
+int sbc_merge_frames(const void *data_l, unsigned size_l,
+    const void *data_r, unsigned size_r, void *data, unsigned *size)
+{
+    if (!data || !size)
+        return SBC_REPACK_ERR_INVALID;
+
+    struct sbc_cw_frame cwl, cwr;
+    int ret_l = parse_cw_frame(data_l, size_l, &cwl);
+    int ret_r = parse_cw_frame(data_r, size_r, &cwr);
+
+    if (ret_l < 0 || ret_r < 0)
+        return SBC_REPACK_ERR_INVALID;
+    if (ret_l > 0 || ret_r > 0 ||
+        cwl.frame.mode != SBC_MODE_MONO || cwr.frame.mode != SBC_MODE_MONO)
+        return SBC_REPACK_ERR_MODE;
+
+    /* --- Both frames shall share the same coding parameters --- */
+
+    if (cwl.frame.freq      != cwr.frame.freq      ||
+        cwl.frame.nblocks   != cwr.frame.nblocks   ||
+        cwl.frame.nsubbands != cwr.frame.nsubbands ||
+        cwl.frame.bam       != cwr.frame.bam       ||
+        cwl.frame.bitpool   != cwr.frame.bitpool     )
+        return SBC_REPACK_ERR_MISMATCH;
+
+    /* --- Validate the target dual-channel frame with the library
+     *     rules, then compute the needed capacity --- */
+
+    struct sbc_frame dual = cwl.frame;
+    dual.mode = SBC_MODE_DUAL_CHANNEL;
+
+    if (!check_frame(&dual))
+        return SBC_REPACK_ERR_UNSUPPORTED;
+
+    unsigned needed = sbc_get_frame_size(&dual);
+    if (*size < needed)
+        return SBC_REPACK_ERR_CAPACITY;
+
+    /* --- Emit the dual-channel frame --- */
+
+    struct sbc_cw_frame cw = cwl;
+    memcpy(cw.scale_factors[1], cwr.scale_factors[0],
+        sizeof(cw.scale_factors[1]));
+    memcpy(cw.indices[1], cwr.indices[0], sizeof(cw.indices[1]));
+
+    static const int map[] = { 0, 1 };
+
+    emit_cw_frame(&dual, &cw, map, data);
+
+    *size = needed;
+    return SBC_REPACK_OK;
 }

@@ -210,6 +210,62 @@ int sbc_encode(sbc_t *sbc,
     const struct sbc_frame *frame, void *data, unsigned size);
 
 
+/**
+ * Compressed frame repacking (dual-channel <-> 2 x mono)
+ *
+ * Status codes returned by `sbc_split_frame` / `sbc_merge_frames`
+ */
+
+enum sbc_repack_status
+{
+    SBC_REPACK_OK = 0,          /* Success                              */
+    SBC_REPACK_ERR_INVALID,     /* Invalid input frame(s)               */
+    SBC_REPACK_ERR_MODE,        /* Unsupported channel mode, only plain */
+                                /* SBC dual-channel and mono allowed    */
+    SBC_REPACK_ERR_MISMATCH,    /* Incompatible input frames            */
+    SBC_REPACK_ERR_UNSUPPORTED, /* Target frame parameters unsupported  */
+    SBC_REPACK_ERR_CAPACITY,    /* Output buffer capacity too small     */
+};
+
+/**
+ * Split a "dual-channel" frame into two independent "mono" frames,
+ * directly from the compressed data, without PCM transcoding.
+ *
+ * The per-channel scale-factors and quantization indices are preserved,
+ * the headers, CRC and padding are regenerated for the mono frames.
+ *
+ * data, size      Input dual-channel frame data and size
+ * data_l, size_l  Output left mono frame, `*size_l` holds the buffer
+ *                 capacity on entry, the frame size on success
+ * data_r, size_r  Output right mono frame, likewise
+ * return          0 (SBC_REPACK_OK) on success, error status otherwise
+ *
+ * On any error, the output buffers and the given `*size_l` / `*size_r`
+ * values are left unchanged.
+ */
+int sbc_split_frame(const void *data, unsigned size,
+    void *data_l, unsigned *size_l, void *data_r, unsigned *size_r);
+
+/**
+ * Merge two "mono" frames into a single "dual-channel" frame,
+ * directly from the compressed data, without PCM transcoding.
+ *
+ * Both input frames shall share the same sampling frequency, number of
+ * blocks, number of subbands, bit allocation method and bitpool.
+ *
+ * data_l, size_l  Input left mono frame data and size
+ * data_r, size_r  Input right mono frame data and size
+ * data, size      Output dual-channel frame, `*size` holds the buffer
+ *                 capacity on entry, the frame size on success
+ * return          0 (SBC_REPACK_OK) on success, error status otherwise
+ *
+ * On any error, the output buffer and the given `*size` value
+ * are left unchanged.
+ */
+int sbc_merge_frames(const void *data_l, unsigned size_l,
+    const void *data_r, unsigned size_r, void *data, unsigned *size);
+
+
 #ifdef __cplusplus
 }
 #endif
