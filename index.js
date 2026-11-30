@@ -1,4 +1,6 @@
 
+import {createTerrainTransition, TerrainTransition} from './lod_transition.js';
+
 export default class Martini {
     constructor(gridSize = 257) {
         this.gridSize = gridSize;
@@ -47,7 +49,15 @@ export default class Martini {
     createTile(terrain) {
         return new Tile(terrain, this);
     }
+
+    // Group LOD transition entry point, sitting next to createTile/getMesh.
+    // See lod_transition.js for the full contract and validation rules.
+    createTerrainTransition(tiles) {
+        return createTerrainTransition(this.constructor, tiles);
+    }
 }
+
+export {createTerrainTransition, TerrainTransition};
 
 class Tile {
     constructor(terrain, martini) {

@@ -17,6 +17,7 @@
   "license": "ISC",
   "files": [
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "lod_transition.js"
   ]
 }
