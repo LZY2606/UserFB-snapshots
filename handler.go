@@ -63,6 +63,10 @@ type CSRFHandler struct {
 
 	isTLS           func(r *http.Request) bool
 	isAllowedOrigin func(r *url.URL) bool
+
+	// Optional binding of tokens to the application's
+	// session state. nil unless SetSessionBinding was called.
+	binding *sessionBinding
 }
 
 func defaultFailureHandler(w http.ResponseWriter, r *http.Request) {
@@ -128,22 +132,46 @@ func (h *CSRFHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var realToken []byte
 
 	tokenCookie, err := r.Cookie(h.getCookieName())
-	if err == nil {
-		realToken = b64decode(tokenCookie.Value)
-	}
 
-	// If the length of the real token isn't what it should be,
-	// it has either been tampered with,
-	// or we're migrating onto a new algorithm for generating tokens,
-	// or it hasn't ever been set so far.
-	// In any case of those, we should regenerate it.
-	//
-	// As a consequence, CSRF check will fail when comparing the tokens later on,
-	// so we don't have to fail it just yet.
-	if len(realToken) != tokenLength {
-		h.RegenerateToken(w, r)
+	if h.binding != nil {
+		// With a session binding enabled, the cookie only counts
+		// if its tag verifies against the session state
+		// the application reports for this very request.
+		// The state is looked up exactly once here, so the rest
+		// of the check operates on a consistent snapshot.
+		sessionID, generation := h.binding.lookup(r)
+		if err == nil {
+			realToken = h.binding.open(b64decode(tokenCookie.Value), sessionID, generation)
+		}
+
+		// A missing, malformed or stale (previous-generation) cookie
+		// is treated like a cookie that was never set:
+		// on safe requests this initializes a fresh pair for the
+		// forms to come, on unsafe requests the token comparison
+		// below fails and the request goes down the failure path.
+		if realToken == nil {
+			h.regenerateBoundToken(w, r, sessionID, generation)
+		} else {
+			ctxSetToken(r, realToken)
+		}
 	} else {
-		ctxSetToken(r, realToken)
+		if err == nil {
+			realToken = b64decode(tokenCookie.Value)
+		}
+
+		// If the length of the real token isn't what it should be,
+		// it has either been tampered with,
+		// or we're migrating onto a new algorithm for generating tokens,
+		// or it hasn't ever been set so far.
+		// In any case of those, we should regenerate it.
+		//
+		// As a consequence, CSRF check will fail when comparing the tokens later on,
+		// so we don't have to fail it just yet.
+		if len(realToken) != tokenLength {
+			h.RegenerateToken(w, r)
+		} else {
+			ctxSetToken(r, realToken)
+		}
 	}
 
 	if sContains(safeMethods, r.Method) || h.IsExempt(r) {
@@ -254,11 +282,28 @@ func (h *CSRFHandler) checkOrigin(selfOrigin *url.URL, r *http.Request) error {
 }
 
 // Generates a new token, sets it on the given request and returns it
+//
+// If a session binding is enabled, the session state is re-read
+// at this point, so a token regenerated after the application
+// changed the state (e.g. bumped the generation) within the same
+// request is bound to the fresh state.
 func (h *CSRFHandler) RegenerateToken(w http.ResponseWriter, r *http.Request) string {
 	token := generateToken()
-	h.setTokenCookie(w, r, token)
+
+	if h.binding != nil {
+		sessionID, generation := h.binding.lookup(r)
+		h.setBoundTokenCookie(w, r, token, sessionID, generation)
+	} else {
+		h.setTokenCookie(w, r, token)
+	}
 
 	return Token(r)
+}
+
+// regenerateBoundToken is RegenerateToken for a session state
+// that has already been looked up by the caller.
+func (h *CSRFHandler) regenerateBoundToken(w http.ResponseWriter, r *http.Request, sessionID string, generation uint64) {
+	h.setBoundTokenCookie(w, r, generateToken(), sessionID, generation)
 }
 
 func (h *CSRFHandler) setTokenCookie(w http.ResponseWriter, r *http.Request, token []byte) {
@@ -271,6 +316,19 @@ func (h *CSRFHandler) setTokenCookie(w http.ResponseWriter, r *http.Request, tok
 
 	http.SetCookie(w, &cookie)
 
+}
+
+// setBoundTokenCookie sets the token on the request's context
+// and writes a cookie that binds it to the given session state.
+func (h *CSRFHandler) setBoundTokenCookie(w http.ResponseWriter, r *http.Request, token []byte, sessionID string, generation uint64) {
+	// ctxSetToken() does the masking for us
+	ctxSetToken(r, token)
+
+	cookie := h.baseCookie
+	cookie.Name = h.getCookieName()
+	cookie.Value = b64encode(h.binding.seal(token, sessionID, generation))
+
+	http.SetCookie(w, &cookie)
 }
 
 // Sets the handler to call in case the CSRF check
