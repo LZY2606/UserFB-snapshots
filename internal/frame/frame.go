@@ -621,11 +621,15 @@ var synthDtbl = [512]float32{
 	0.000015259, 0.000015259, 0.000015259, 0.000015259,
 }
 
-func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
+// subbandSynthesisCore runs the subband synthesis for one granule and channel.
+//
+// It hands every full-scale time sample to emit, in order within the granule,
+// before any conversion to 16-bit. Both the integer and the float output paths
+// share this core so that their arithmetic is bit-for-bit identical.
+func (f *Frame) subbandSynthesisCore(gr int, ch int, emit func(pos int, sum float32)) {
 	u_vec := make([]float32, 512)
 	s_vec := make([]float32, 32)
 
-	nch := f.header.NumberOfChannels()
 	// Setup the n_win windowing vector and the v_vec intermediate vector
 	for ss := 0; ss < 18; ss++ { // Loop through 18 samples in 32 subbands
 		copy(f.v_vec[ch][64:1024], f.v_vec[ch][0:1024-64])
@@ -653,30 +657,86 @@ func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
 			for j := 0; j < 512; j += 32 {
 				sum += u_vec[j+i]
 			}
-			// sum now contains time sample 32*ss+i. Convert to 16-bit signed int
-			samp := int(sum * 32767)
-			if samp > 32767 {
-				samp = 32767
-			} else if samp < -32767 {
-				samp = -32767
-			}
-			s := int16(samp)
-			idx := 4 * (32*ss + i)
-			if nch == 1 {
-				// We always run in stereo mode and duplicate channels here for mono.
-				out[idx] = byte(s)
-				out[idx+1] = byte(s >> 8)
-				out[idx+2] = byte(s)
-				out[idx+3] = byte(s >> 8)
-				continue
-			}
-			if ch == 0 {
-				out[idx] = byte(s)
-				out[idx+1] = byte(s >> 8)
-			} else {
-				out[idx+2] = byte(s)
-				out[idx+3] = byte(s >> 8)
-			}
+			// sum now contains time sample 32*ss+i.
+			emit(32*ss+i, sum)
 		}
 	}
+}
+
+func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
+	nch := f.header.NumberOfChannels()
+	f.subbandSynthesisCore(gr, ch, func(pos int, sum float32) {
+		// Convert to 16-bit signed int. This is the historical full-scale
+		// mapping and clamps at +/-32767.
+		samp := int(sum * 32767)
+		if samp > 32767 {
+			samp = 32767
+		} else if samp < -32767 {
+			samp = -32767
+		}
+		s := int16(samp)
+		idx := 4 * pos
+		if nch == 1 {
+			// We always run in stereo mode and duplicate channels here for mono.
+			out[idx] = byte(s)
+			out[idx+1] = byte(s >> 8)
+			out[idx+2] = byte(s)
+			out[idx+3] = byte(s >> 8)
+			return
+		}
+		if ch == 0 {
+			out[idx] = byte(s)
+			out[idx+1] = byte(s >> 8)
+		} else {
+			out[idx+2] = byte(s)
+			out[idx+3] = byte(s >> 8)
+		}
+	})
+}
+
+// subbandSynthesisFloat is the float counterpart of subbandSynthesis. It
+// writes the unclamped full-scale time samples, so samples whose magnitude
+// exceeds 1 survive. Mono is duplicated into both planar channels.
+func (f *Frame) subbandSynthesisFloat(gr int, ch int, left, right []float32, base int) {
+	nch := f.header.NumberOfChannels()
+	f.subbandSynthesisCore(gr, ch, func(pos int, sum float32) {
+		if nch == 1 {
+			left[base+pos] = sum
+			right[base+pos] = sum
+			return
+		}
+		if ch == 0 {
+			left[base+pos] = sum
+		} else {
+			right[base+pos] = sum
+		}
+	})
+}
+
+// DecodeFloatPlanar decodes the frame into planar full-scale float samples.
+//
+// The two returned slices each hold SamplesPerGr*Granules() samples for the
+// granule(s) in this frame. A monophonic source yields identical left and
+// right data. Values are mapped with the same scale as Decode uses before it
+// converts to int16, but are not clamped, so magnitudes above 1 are preserved.
+func (f *Frame) DecodeFloatPlanar() (left, right []float32) {
+	n := consts.SamplesPerGr * f.header.Granules()
+	left = make([]float32, n)
+	right = make([]float32, n)
+
+	nch := f.header.NumberOfChannels()
+	for gr := 0; gr < f.header.Granules(); gr++ {
+		for ch := 0; ch < nch; ch++ {
+			f.requantize(gr, ch)
+			f.reorder(gr, ch)
+		}
+		f.stereo(gr)
+		for ch := 0; ch < nch; ch++ {
+			f.antialias(gr, ch)
+			f.hybridSynthesis(gr, ch)
+			f.frequencyInversion(gr, ch)
+			f.subbandSynthesisFloat(gr, ch, left, right, consts.SamplesPerGr*gr)
+		}
+	}
+	return left, right
 }
