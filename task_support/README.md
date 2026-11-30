@@ -1,0 +1,1 @@
+运行 `bash task_support/run.sh target`。测试文件 package tasksupport，导入 `github.com/transparency-dev/merkle/task_support/taskcheck`。每组用 `taskcheck.Run(t, func(c *taskcheck.C) { c.Check(actual == wanted, "结果") })` 记录实际比较。新增 API 的编译入口在 contract，基线例子保持可运行。
