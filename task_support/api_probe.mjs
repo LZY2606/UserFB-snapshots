@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {AffineRig, Scene, Object3D, Matrix4, Vector3} from '../src/Three.Core.js';
+import {AffineRig as DirectRig} from '../src/core/AffineRig.js';
+assert.equal(AffineRig,DirectRig,'core export must bind production class');
+const finite=(v,name)=>{assert(Number.isFinite(v),`NONFINITE ${name}`);return v;};
+const near=(a,b,name)=>assert(Math.abs(finite(a,name)-b)<1e-8,`NUMERIC ${name}`);
+const matrix=(m,x,name)=>{for(let i=0;i<16;i++)near(m.elements[i], i===12?x:([0,5,10,15].includes(i)?1:0),`${name}[${i}]`);};
+const s=new Scene(), a=new Object3D(), b=new Object3D();s.add(a,b);a.position.x=1;b.position.x=3;
+const r=new AffineRig(s);assert.equal(s.affineRig,r);
+for(const [n,t] of [[a,b],[b,a]])assert.equal(r.set(n,[{target:t,weight:.5,offset:new Matrix4()},{target:s,weight:.5,offset:new Matrix4()}]),r);
+r.update();matrix(a.matrixWorld,10/3,'a');matrix(b.matrixWorld,14/3,'b');
+const v=a.getWorldPosition(new Vector3());near(v.x,10/3,'position.x');near(v.y,0,'position.y');near(v.z,0,'position.z');
+const terms=r.get(a);assert.equal(terms[0].target,b);near(terms[0].weight,.5,'weight');matrix(terms[0].offset,0,'offset');terms[0].offset.elements[12]=99;matrix(r.get(a)[0].offset,0,'owned-offset');
+assert.equal(r.clear(a),r);assert.equal(r.get(a),null);s.updateMatrixWorld(true);matrix(a.matrixWorld,1,'clear-a');matrix(b.matrixWorld,3.5,'clear-b');
+console.log('AFFINE_API_PROBE_OK coupled=2 methods=set,get,clear,update finite=all');

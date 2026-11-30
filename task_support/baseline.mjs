@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {Scene, Object3D, Matrix4, Vector3, Mesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial, Raycaster, ObjectLoader, DoubleSide} from '../src/Three.Core.js';
+const s=new Scene(), p=new Object3D(), m=new Mesh(new BufferGeometry(),new MeshBasicMaterial({side:DoubleSide}));
+p.matrixAutoUpdate=false;p.matrix.set(1,.25,0,2, 0,2,0,1, 0,0,-1,0, 0,0,0,1);m.position.z=-3;
+m.geometry.setAttribute('position',new Float32BufferAttribute([-1,-1,0,1,-1,0,0,1,0],3));s.add(p);p.add(m);s.updateMatrixWorld(true);
+const expected=new Matrix4().multiplyMatrices(p.matrix,m.matrix);assert.deepEqual(m.matrixWorld.elements,expected.elements);
+const c=new Vector3(0,0,0).applyMatrix4(m.matrixWorld), rc=new Raycaster(c.clone().add(new Vector3(0,0,2)),new Vector3(0,0,-1));
+assert.equal(rc.intersectObject(m).length,1);
+const loaded=new ObjectLoader().parse(JSON.parse(JSON.stringify(s.toJSON())));loaded.updateMatrixWorld(true);assert.deepEqual(loaded.children[0].children[0].matrixWorld.elements,m.matrixWorld.elements);
+console.log('BASELINE_NATIVE affine=preserved hits=1 json=editable');
+assert.equal('affineRig' in s,false);console.log('CAPABILITY_GAP no_affine_constraint_graph; tree_only');
