@@ -1,0 +1,12 @@
+const assert = require('node:assert/strict');
+require('../csg.js');
+const a = globalThis.CSG.cube({ radius: 2 });
+const b = globalThis.CSG.cube({ center: [2, 0, 0] });
+const oldMaterial = { name: 'base' };
+for (const face of a.toPolygons()) face.shared = oldMaterial;
+const faces = a.subtract(b).toPolygons();
+assert.ok(faces.length > 6);
+assert.ok(faces.some(face => face.shared === oldMaterial));
+assert.ok(faces.some(face => face.shared !== oldMaterial));
+assert.equal(a.toPolygons().length, 6);
+console.log('CSG_BASELINE input material retained after subtraction');
