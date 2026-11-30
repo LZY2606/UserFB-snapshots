@@ -1,0 +1,64 @@
+package openvex
+
+import (
+	"bytes"
+	"encoding/json"
+	"golang.org/x/vuln/internal/govulncheck"
+	"strings"
+	"testing"
+)
+
+func TestTaskFixedProbe(t *testing.T) {
+	const head = `{"config":{"scan_level":"symbol"}}
+{"osv":{"id":"LOCAL-A","summary":"Local report"}}
+`
+	const called = `{"finding":{"osv":"LOCAL-A","trace":[{"module":"example.invalid/a","version":"v1.0.0","package":"example.invalid/a","function":"Run"}]}}
+`
+	const module = `{"finding":{"osv":"LOCAL-A","trace":[{"module":"example.invalid/b","version":"v1.0.0"}]}}
+`
+	decode := func(s string) Document {
+		var out bytes.Buffer
+		h := NewHandler(&out)
+		if e := govulncheck.HandleJSON(strings.NewReader(s), h); e != nil {
+			t.Fatal(e)
+		}
+		if e := h.Flush(); e != nil {
+			t.Fatal(e)
+		}
+		var d Document
+		if e := json.Unmarshal(out.Bytes(), &d); e != nil {
+			t.Fatal(e)
+		}
+		return d
+	}
+	one, two := decode(head+called+module), decode(head+module+called+called)
+	found := map[string]string{}
+	for _, s := range one.Statements {
+		for _, p := range s.Products {
+			for _, c := range p.Subcomponents {
+				found[c.ID] = string(s.Status)
+			}
+		}
+	}
+	if len(found) != 2 {
+		t.Fatalf("lost components: %+v", found)
+	}
+	if found["pkg:golang/example.invalid%2Fa@v1.0.0"] != string(StatusAffected) {
+		t.Fatal(found)
+	}
+	if found["pkg:golang/example.invalid%2Fb@v1.0.0"] != string(StatusNotAffected) {
+		t.Fatal(found)
+	}
+	if one.ID != two.ID {
+		t.Fatalf("order/duplicate changed identity: %q %q", one.ID, two.ID)
+	}
+	const required = `{"finding":{"osv":"LOCAL-A","trace":[{"module":"example.invalid/c","version":"v1.0.0"}]}}
+`
+	const imported = `{"finding":{"osv":"LOCAL-A","trace":[{"module":"example.invalid/c","version":"v1.0.0","package":"example.invalid/c/pkg"}]}}
+`
+	a, b := decode(head+required+imported), decode(head+imported+required)
+	if len(a.Statements) != 1 || len(b.Statements) != 1 || a.ID != b.ID || a.Statements[0].Justification != JustificationNotExecuted || b.Statements[0].Justification != JustificationNotExecuted {
+		t.Fatalf("specificity depends on stream order: %+v %+v", a.Statements, b.Statements)
+	}
+
+}
