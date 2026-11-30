@@ -1324,6 +1324,24 @@ typedef enum {
 } plutovg_texture_type_t;
 
 /**
+ * @brief Defines the sampling quality used for texture fills.
+ */
+typedef enum {
+    PLUTOVG_TEXTURE_QUALITY_FAST, ///< Legacy point/bilinear sampling (default).
+    PLUTOVG_TEXTURE_QUALITY_AREA  ///< Exact area-weighted integration of each pixel footprint.
+} plutovg_texture_quality_t;
+
+/**
+ * @brief Describes the outcome of the most recent texture drawing operation.
+ */
+typedef enum {
+    PLUTOVG_TEXTURE_STATUS_NONE, ///< No texture draw has been attempted on the canvas yet.
+    PLUTOVG_TEXTURE_STATUS_OK, ///< The last texture draw completed and was composited.
+    PLUTOVG_TEXTURE_STATUS_BUDGET_EXCEEDED, ///< Rejected: the candidate texel budget was exceeded; nothing was drawn.
+    PLUTOVG_TEXTURE_STATUS_NON_INVERTIBLE ///< Rejected: the combined paint/canvas matrix is not invertible; nothing was drawn.
+} plutovg_texture_status_t;
+
+/**
  * @brief Defines the spread method for gradients.
  */
 typedef enum {
@@ -1650,6 +1668,85 @@ PLUTOVG_API void plutovg_canvas_set_paint(plutovg_canvas_t* canvas, plutovg_pain
  * @return The current `plutovg_paint_t` used for drawing operations. If no paint is set, `NULL` is returned.
  */
 PLUTOVG_API plutovg_paint_t* plutovg_canvas_get_paint(const plutovg_canvas_t* canvas, plutovg_color_t* color);
+
+/**
+ * @brief Sets the sampling quality used for texture fills.
+ *
+ * If not set, the default quality is `PLUTOVG_TEXTURE_QUALITY_FAST`, which
+ * preserves the legacy point/bilinear sampling behavior.
+ *
+ * With `PLUTOVG_TEXTURE_QUALITY_AREA`, each device pixel's four corners are
+ * mapped through the inverse of the combined paint and canvas matrix, and the
+ * resulting source-space parallelogram is integrated against the source texel
+ * grid using exact intersection areas of premultiplied ARGB values. Tiled
+ * textures wrap with their own minimal period (continuous across negative
+ * coordinates); plain textures treat the outside as transparent and are
+ * normalized by the whole pixel footprint area. The integrated sample then
+ * goes through the usual coverage, opacity and Porter-Duff compositing.
+ *
+ * This setting is part of the canvas state and is saved/restored by
+ * `plutovg_canvas_save()` and `plutovg_canvas_restore()`.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @param quality The texture sampling quality.
+ */
+PLUTOVG_API void plutovg_canvas_set_texture_quality(plutovg_canvas_t* canvas, plutovg_texture_quality_t quality);
+
+/**
+ * @brief Retrieves the current texture sampling quality.
+ *
+ * If not set, the default quality is `PLUTOVG_TEXTURE_QUALITY_FAST`.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @return The current texture sampling quality.
+ */
+PLUTOVG_API plutovg_texture_quality_t plutovg_canvas_get_texture_quality(const plutovg_canvas_t* canvas);
+
+/**
+ * @brief Sets the candidate texel budget for a single area-sampled texture draw.
+ *
+ * The budget only applies when the texture quality is
+ * `PLUTOVG_TEXTURE_QUALITY_AREA`. For each device pixel that survives span
+ * clipping, the number of candidate texels is the number of integer texel
+ * cells having a positive-area intersection with the minimal axis-aligned
+ * bounding box of the pixel's source footprint (rectangle upper bounds are
+ * treated as half-open). Repeated cells of tiled textures are counted
+ * individually. If the accumulated total over the whole draw exceeds
+ * `budget`, the entire draw is rejected and the target surface is left
+ * untouched.
+ *
+ * A budget of 0 (the default) means no limit. This setting is part of the
+ * canvas state and is saved/restored by `plutovg_canvas_save()` and
+ * `plutovg_canvas_restore()`.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @param budget The maximum number of candidate texels per draw, or 0 for no limit.
+ */
+PLUTOVG_API void plutovg_canvas_set_texture_budget(plutovg_canvas_t* canvas, long budget);
+
+/**
+ * @brief Retrieves the current candidate texel budget.
+ *
+ * If not set, the default budget is 0 (no limit).
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @return The current candidate texel budget.
+ */
+PLUTOVG_API long plutovg_canvas_get_texture_budget(const plutovg_canvas_t* canvas);
+
+/**
+ * @brief Retrieves the result of the most recent texture drawing operation.
+ *
+ * The status is updated whenever a texture fill is actually attempted and
+ * distinguishes at least success (`PLUTOVG_TEXTURE_STATUS_OK`), texel budget
+ * overflow (`PLUTOVG_TEXTURE_STATUS_BUDGET_EXCEEDED`) and a non-invertible
+ * paint/canvas matrix (`PLUTOVG_TEXTURE_STATUS_NON_INVERTIBLE`). Rejected
+ * draws leave the target surface untouched.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @return The status of the most recent texture draw.
+ */
+PLUTOVG_API plutovg_texture_status_t plutovg_canvas_get_texture_status(const plutovg_canvas_t* canvas);
 
 /**
  * @brief Assigns a font-face cache to the canvas for font management.

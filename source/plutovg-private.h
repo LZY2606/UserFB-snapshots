@@ -146,6 +146,8 @@ typedef struct plutovg_state {
     plutovg_span_buffer_t clip_spans;
     plutovg_fill_rule_t winding;
     plutovg_operator_t op;
+    plutovg_texture_quality_t texture_quality;
+    long texture_budget;
     float font_size;
     float opacity;
     bool clipping;
@@ -162,6 +164,7 @@ struct plutovg_canvas {
     plutovg_rect_t clip_rect;
     plutovg_span_buffer_t clip_spans;
     plutovg_span_buffer_t fill_spans;
+    plutovg_texture_status_t texture_status;
 };
 
 void plutovg_span_buffer_init(plutovg_span_buffer_t* span_buffer);

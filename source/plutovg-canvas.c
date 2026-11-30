@@ -26,6 +26,8 @@ static plutovg_state_t* plutovg_state_create(void)
     plutovg_span_buffer_init(&state->clip_spans);
     state->winding = PLUTOVG_FILL_RULE_NON_ZERO;
     state->op = PLUTOVG_OPERATOR_SRC_OVER;
+    state->texture_quality = PLUTOVG_TEXTURE_QUALITY_FAST;
+    state->texture_budget = 0;
     state->font_size = 12.f;
     state->opacity = 1.f;
     state->clipping = false;
@@ -47,6 +49,8 @@ static void plutovg_state_reset(plutovg_state_t* state)
     plutovg_span_buffer_reset(&state->clip_spans);
     state->winding = PLUTOVG_FILL_RULE_NON_ZERO;
     state->op = PLUTOVG_OPERATOR_SRC_OVER;
+    state->texture_quality = PLUTOVG_TEXTURE_QUALITY_FAST;
+    state->texture_budget = 0;
     state->font_size = 12.f;
     state->opacity = 1.f;
     state->clipping = false;
@@ -65,6 +69,8 @@ static void plutovg_state_copy(plutovg_state_t* state, const plutovg_state_t* so
     plutovg_span_buffer_copy(&state->clip_spans, &source->clip_spans);
     state->winding = source->winding;
     state->op = source->op;
+    state->texture_quality = source->texture_quality;
+    state->texture_budget = source->texture_budget;
     state->font_size = source->font_size;
     state->opacity = source->opacity;
     state->clipping = source->clipping;
@@ -91,6 +97,7 @@ plutovg_canvas_t* plutovg_canvas_create(plutovg_surface_t* surface)
     canvas->clip_rect = PLUTOVG_MAKE_RECT(0, 0, surface->width, surface->height);
     plutovg_span_buffer_init(&canvas->clip_spans);
     plutovg_span_buffer_init(&canvas->fill_spans);
+    canvas->texture_status = PLUTOVG_TEXTURE_STATUS_NONE;
     return canvas;
 }
 
@@ -206,6 +213,31 @@ plutovg_paint_t* plutovg_canvas_get_paint(const plutovg_canvas_t* canvas, plutov
     if(color)
         *color = canvas->state->color;
     return canvas->state->paint;
+}
+
+void plutovg_canvas_set_texture_quality(plutovg_canvas_t* canvas, plutovg_texture_quality_t quality)
+{
+    canvas->state->texture_quality = quality;
+}
+
+plutovg_texture_quality_t plutovg_canvas_get_texture_quality(const plutovg_canvas_t* canvas)
+{
+    return canvas->state->texture_quality;
+}
+
+void plutovg_canvas_set_texture_budget(plutovg_canvas_t* canvas, long budget)
+{
+    canvas->state->texture_budget = budget;
+}
+
+long plutovg_canvas_get_texture_budget(const plutovg_canvas_t* canvas)
+{
+    return canvas->state->texture_budget;
+}
+
+plutovg_texture_status_t plutovg_canvas_get_texture_status(const plutovg_canvas_t* canvas)
+{
+    return canvas->texture_status;
 }
 
 void plutovg_canvas_set_font_face_cache(plutovg_canvas_t* canvas, plutovg_font_face_cache_t* cache)

@@ -1087,6 +1087,212 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
     }
 }
 
+static inline double area_min4(double a, double b, double c, double d)
+{
+    return plutovg_min(plutovg_min(a, b), plutovg_min(c, d));
+}
+
+static inline double area_max4(double a, double b, double c, double d)
+{
+    return plutovg_max(plutovg_max(a, b), plutovg_max(c, d));
+}
+
+/* Number of integer texel cells [i, i+1] having a positive-length
+ * intersection with the half-open interval [lo, hi). */
+static inline long area_cell_span(double lo, double hi)
+{
+    if(!(hi > lo))
+        return 0;
+    double n = ceil(hi) - floor(lo);
+    return n > 0 ? (long)n : 0;
+}
+
+/* Candidate texel count of a single device pixel: integer texel cells with a
+ * positive-area intersection inside the minimal axis-aligned bounding box of
+ * the source footprint parallelogram. */
+static long area_pixel_cell_count(double u0, double v0, double ua, double va, double uc, double vc)
+{
+    double umin = u0 + area_min4(0.0, ua, uc, ua + uc);
+    double umax = u0 + area_max4(0.0, ua, uc, ua + uc);
+    double vmin = v0 + area_min4(0.0, va, vc, va + vc);
+    double vmax = v0 + area_max4(0.0, va, vc, va + vc);
+    return area_cell_span(umin, umax) * area_cell_span(vmin, vmax);
+}
+
+static bool texture_area_budget_ok(const plutovg_matrix_t* matrix, const plutovg_span_buffer_t* span_buffer, long budget)
+{
+    if(budget <= 0)
+        return true;
+    const double a = matrix->a;
+    const double b = matrix->b;
+    const double c = matrix->c;
+    const double d = matrix->d;
+    const double e = matrix->e;
+    const double f = matrix->f;
+    long long total = 0;
+    int count = span_buffer->spans.size;
+    const plutovg_span_t* spans = span_buffer->spans.data;
+    while(count--) {
+        const double y = spans->y;
+        for(int x = spans->x; x < spans->x + spans->len; ++x) {
+            double u0 = a * x + c * y + e;
+            double v0 = b * x + d * y + f;
+            total += area_pixel_cell_count(u0, v0, a, b, c, d);
+            if(total > budget)
+                return false;
+        }
+
+        ++spans;
+    }
+
+    return true;
+}
+
+/* Clip a convex polygon against x >= bound (vertical=true, keep_less=false),
+ * x <= bound, y >= bound or y <= bound. Returns the output vertex count. */
+static int area_clip_axis(const double* inx, const double* iny, int nin,
+    double* outx, double* outy, bool vertical, bool keep_less, double bound)
+{
+    int nout = 0;
+    for(int i = 0, j = nin - 1; i < nin; j = i++) {
+        double ci = vertical ? inx[i] : iny[i];
+        double cj = vertical ? inx[j] : iny[j];
+        bool ini = keep_less ? (ci <= bound) : (ci >= bound);
+        bool inj = keep_less ? (cj <= bound) : (cj >= bound);
+        if(ini != inj) {
+            double t = (bound - cj) / (ci - cj);
+            outx[nout] = inx[j] + t * (inx[i] - inx[j]);
+            outy[nout] = iny[j] + t * (iny[i] - iny[j]);
+            ++nout;
+        }
+
+        if(ini) {
+            outx[nout] = inx[i];
+            outy[nout] = iny[i];
+            ++nout;
+        }
+    }
+
+    return nout;
+}
+
+static double area_shoelace(const double* px, const double* py, int n)
+{
+    double s = 0;
+    for(int i = 0, j = n - 1; i < n; j = i++)
+        s += px[j] * py[i] - px[i] * py[j];
+    return fabs(s) * 0.5;
+}
+
+/* Exact area of the intersection between the parallelogram (px, py) and the
+ * texel cell [x0, x1] x [y0, y1]. */
+static double area_parallelogram_cell(const double* px, const double* py, double x0, double y0, double x1, double y1)
+{
+    double qx[10], qy[10], rx[10], ry[10];
+    int n = area_clip_axis(px, py, 4, qx, qy, true, false, x0);
+    n = area_clip_axis(qx, qy, n, rx, ry, true, true, x1);
+    n = area_clip_axis(rx, ry, n, qx, qy, false, false, y0);
+    n = area_clip_axis(qx, qy, n, rx, ry, false, true, y1);
+    return area_shoelace(rx, ry, n);
+}
+
+static inline uint32_t area_fetch_texel(const texture_data_t* texture, bool tiled, long i, long j)
+{
+    if(tiled) {
+        i %= texture->width;
+        j %= texture->height;
+        if(i < 0) i += texture->width;
+        if(j < 0) j += texture->height;
+    } else {
+        if(i < 0 || i >= texture->width || j < 0 || j >= texture->height)
+            return 0;
+    }
+
+    return ((const uint32_t*)(texture->data + j * texture->stride))[i];
+}
+
+/* Integrate premultiplied ARGB texels over the source footprint
+ * parallelogram rooted at (u0, v0) with edge vectors (ua, va) and (uc, vc),
+ * normalized by the whole footprint area. */
+static uint32_t area_sample_pixel(const texture_data_t* texture, bool tiled,
+    double u0, double v0, double ua, double va, double uc, double vc)
+{
+    const double px[4] = {u0, u0 + ua, u0 + ua + uc, u0 + uc};
+    const double py[4] = {v0, v0 + va, v0 + va + vc, v0 + vc};
+    const double area = fabs(ua * vc - uc * va);
+    if(!(area > 0))
+        return 0;
+
+    const double umin = area_min4(px[0], px[1], px[2], px[3]);
+    const double umax = area_max4(px[0], px[1], px[2], px[3]);
+    const double vmin = area_min4(py[0], py[1], py[2], py[3]);
+    const double vmax = area_max4(py[0], py[1], py[2], py[3]);
+
+    double sa = 0, sr = 0, sg = 0, sb = 0;
+    const long j1 = (long)ceil(vmax);
+    const long i1 = (long)ceil(umax);
+    for(long j = (long)floor(vmin); j < j1; ++j) {
+        for(long i = (long)floor(umin); i < i1; ++i) {
+            double w = area_parallelogram_cell(px, py, (double)i, (double)j, (double)(i + 1), (double)(j + 1));
+            if(w <= 0)
+                continue;
+            uint32_t texel = area_fetch_texel(texture, tiled, i, j);
+            if(texel == 0)
+                continue;
+            sa += w * plutovg_alpha(texel);
+            sr += w * plutovg_red(texel);
+            sg += w * plutovg_green(texel);
+            sb += w * plutovg_blue(texel);
+        }
+    }
+
+    uint32_t a = (uint32_t)(sa / area + 0.5);
+    uint32_t r = (uint32_t)(sr / area + 0.5);
+    uint32_t g = (uint32_t)(sg / area + 0.5);
+    uint32_t b = (uint32_t)(sb / area + 0.5);
+    if(a > 255) a = 255;
+    if(r > 255) r = 255;
+    if(g > 255) g = 255;
+    if(b > 255) b = 255;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+static void blend_transformed_area_argb(plutovg_surface_t* surface, plutovg_operator_t op, const texture_data_t* texture, bool tiled, const plutovg_span_buffer_t* span_buffer)
+{
+    composition_function_t func = composition_table[op];
+    uint32_t buffer[BUFFER_SIZE];
+
+    const double a = texture->matrix.a;
+    const double b = texture->matrix.b;
+    const double c = texture->matrix.c;
+    const double d = texture->matrix.d;
+    const double e = texture->matrix.e;
+    const double f = texture->matrix.f;
+
+    int count = span_buffer->spans.size;
+    const plutovg_span_t* spans = span_buffer->spans.data;
+    while(count--) {
+        uint32_t* target = (uint32_t*)(surface->data + spans->y * surface->stride) + spans->x;
+        const int coverage = (spans->coverage * texture->const_alpha) >> 8;
+        int x = spans->x;
+        int length = spans->len;
+        while(length) {
+            int l = plutovg_min(length, BUFFER_SIZE);
+            for(int k = 0; k < l; ++k, ++x) {
+                double u0 = a * x + c * spans->y + e;
+                double v0 = b * x + d * spans->y + f;
+                buffer[k] = area_sample_pixel(texture, tiled, u0, v0, a, b, c, d);
+            }
+
+            func(target, l, buffer, coverage);
+            target += l;
+            length -= l;
+        }
+
+        ++spans;
+    }
+}
+
 static void plutovg_blend_texture(plutovg_canvas_t* canvas, const plutovg_texture_paint_t* texture, const plutovg_span_buffer_t* span_buffer)
 {
     if(texture->surface == NULL)
@@ -1101,8 +1307,22 @@ static void plutovg_blend_texture(plutovg_canvas_t* canvas, const plutovg_textur
     data.const_alpha = lroundf(state->opacity * texture->opacity * 256);
 
     plutovg_matrix_multiply(&data.matrix, &data.matrix, &state->matrix);
-    if(!plutovg_matrix_invert(&data.matrix, &data.matrix))
+    if(!plutovg_matrix_invert(&data.matrix, &data.matrix)) {
+        canvas->texture_status = PLUTOVG_TEXTURE_STATUS_NON_INVERTIBLE;
         return;
+    }
+
+    if(state->texture_quality == PLUTOVG_TEXTURE_QUALITY_AREA) {
+        if(!texture_area_budget_ok(&data.matrix, span_buffer, state->texture_budget)) {
+            canvas->texture_status = PLUTOVG_TEXTURE_STATUS_BUDGET_EXCEEDED;
+            return;
+        }
+
+        blend_transformed_area_argb(canvas->surface, state->op, &data, texture->type == PLUTOVG_TEXTURE_TYPE_TILED, span_buffer);
+        canvas->texture_status = PLUTOVG_TEXTURE_STATUS_OK;
+        return;
+    }
+
     const plutovg_matrix_t* matrix = &data.matrix;
     if(matrix->a == 1 && matrix->b == 0 && matrix->c == 0 && matrix->d == 1) {
         if(texture->type == PLUTOVG_TEXTURE_TYPE_PLAIN) {
@@ -1119,6 +1339,8 @@ static void plutovg_blend_texture(plutovg_canvas_t* canvas, const plutovg_textur
             blend_transformed_tiled_argb(canvas->surface, state->op, &data, span_buffer);
         }
     }
+
+    canvas->texture_status = PLUTOVG_TEXTURE_STATUS_OK;
 }
 
 void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
