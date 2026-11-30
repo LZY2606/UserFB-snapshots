@@ -187,6 +187,75 @@ If you spot errors, have suggested corrections, or would like to help out with t
 _**please review the [CONTRIBUTING][] document for the most effective way to proceed.**_
 
 
+Refractive Connection Sampling (The Rest of Your Life)
+------------------------------------------------------
+This tree adds a refractive-connection next-event estimation mode to the book-three renderer
+(`src/TheRestOfYourLife`). It is built around a small solver that connects a Lambertian
+receiver point to a sample point on a quad area light through zero, one, or two finite planar
+refractive windows, satisfying Snell's law at every window.
+
+### Solver interface (`refractive_connector.h`)
+
+```cpp
+struct refractive_window {
+    point3 q;                       // window domain: q + a*u + b*v with a,b in [0,1]
+    vec3 u, v;                      // linearly independent edge vectors
+    double eta_before, eta_after;   // refractive indices (in [1,2]) on the receiver/light side
+};
+
+struct refractive_connection {
+    bool valid;
+    std::vector<point3> points;     // connection points on the windows (only)
+    vec3 direction;                 // unit direction from the receiver
+    double domega_darea;            // solid angle at receiver per unit area at the light point
+    double transmission;            // product of (1 - Schlick) over all window crossings
+};
+
+refractive_connection connect_refractive(const point3& receiver, const point3& light_point,
+                                         const vec3& light_normal,
+                                         const std::vector<refractive_window>& windows);
+```
+
+`domega_darea` includes the implicit motion of the window connection points as the light
+endpoint moves over the light surface (propagated ray differentials); with no windows it
+reduces to the usual `cos_light / distance^2` geometry term. `transmission` uses the same
+Schlick reflectance as the `dielectric` material, so it matches the random branch
+probabilities of the path tracer. Only the unique non-grazing transmission solution is
+accepted; singular or impossible connections return `valid == false` with zeroed fields.
+Inputs are assumed finite, with positive segment lengths and window planes that separate the
+two endpoints in propagation order.
+
+### Camera interface (`camera.h`)
+
+```cpp
+cam.set_refractive_light(q, u, v, windows);   // enable the mode for one quad light
+cam.clear_refractive_light();                 // disable, restoring the original renderer
+```
+
+`set_refractive_light` describes the same single-sided, constantly emitting quad that exists
+in the world, plus the matching dielectric windows (the caller guarantees geometry and
+refractive indices agree). While enabled, every diffuse vertex is lit by two strategies
+combined with the balance MIS heuristic in the light area measure:
+
+1. uniform light-area sampling connected through the windows by `connect_refractive`, and
+2. a cosine continuation that reaches the light through the random dielectric branches of the
+   world (its density includes the discrete transmission probabilities and the connection
+   Jacobian).
+
+Every polyline segment is visibility-tested against the unmodified world over the open
+segment (the target window or light may only appear at the segment's designated endpoint),
+with all segment rays sharing the camera ray's time so moving occluders work. Paths that hit
+the light directly from the camera, leave from a specular vertex, cross the windows in the
+wrong order, or bounce off another diffuse surface do not reuse the connection weight. No
+extra `eta^2` factors are applied, matching the book's white-dielectric transport convention.
+When the mode is cleared, rendering and random-number consumption are exactly as before.
+
+Supported scope: Lambertian receivers, zero-fuzz metal, dielectrics, the designated quad
+light, and a black background. See `examples/refractive_render.cpp` (writes
+`<outdir>/refractive.ppm`) and `tests/refractive_target.cpp`; run `bash task_support/run.sh
+target` to build and execute everything.
+
+
 
 [book1]:           books/RayTracingInOneWeekend.html
 [book2]:           books/RayTracingTheNextWeek.html
