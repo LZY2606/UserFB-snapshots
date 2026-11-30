@@ -1,0 +1,102 @@
+package mkvcore
+
+import (
+	"bytes"
+	"errors"
+	"github.com/at-wat/ebml-go"
+	"testing"
+)
+
+type taskSink struct {
+	bytes.Buffer
+	err error
+}
+
+func (s *taskSink) Close() error { return s.err }
+func TestTaskFixedProbe(t *testing.T) {
+	sentinel := errors.New("local close failure")
+	s := &taskSink{err: sentinel}
+	fatal := 0
+	ws, e := NewSimpleBlockWriter(s, []TrackDescription{{TrackNumber: 1, TrackEntry: TrackEntry{TrackNumber: 1, TrackUID: 1, TrackType: 1, CodecID: "V_VP8"}}}, WithTailCues(), WithOnFatalHandler(func(e error) {
+		if !errors.Is(e, sentinel) {
+			t.Errorf("fatal: %v", e)
+		}
+		fatal++
+	}))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ws[0].Write(true, 0, []byte{1, 2, 3}); e != nil {
+		t.Fatal(e)
+	}
+	if e = ws[0].Close(); !errors.Is(e, sentinel) {
+		t.Fatalf("close: %v", e)
+	}
+	if e = ws[0].Close(); !errors.Is(e, sentinel) {
+		t.Fatalf("repeat close: %v", e)
+	}
+	if fatal != 1 {
+		t.Fatalf("fatal notifications %d", fatal)
+	}
+	var out struct {
+		Segment struct {
+			Cues struct {
+				Points []struct {
+					Time      uint64 `ebml:"CueTime"`
+					Positions []struct {
+						Track    uint64 `ebml:"CueTrack"`
+						Cluster  uint64 `ebml:"CueClusterPosition"`
+						Relative uint64 `ebml:"CueRelativePosition"`
+					} `ebml:"CueTrackPositions"`
+				} `ebml:"CuePoint"`
+			} `ebml:"Cues"`
+		} `ebml:"Segment"`
+	}
+	if e = ebml.Unmarshal(bytes.NewReader(s.Bytes()), &out); e != nil {
+		t.Fatal(e)
+	}
+	if len(out.Segment.Cues.Points) != 1 || out.Segment.Cues.Points[0].Positions[0].Track != 1 {
+		t.Fatalf("tail index: %+v", out)
+	}
+	bytesOut := s.Bytes()
+	segment := bytes.Index(bytesOut, []byte{0x18, 0x53, 0x80, 0x67})
+	if segment < 0 {
+		t.Fatal("Segment missing")
+	}
+	vint := func(at int) (int, int) {
+		if at >= len(bytesOut) {
+			t.Fatal("vint absent")
+		}
+		mask := byte(0x80)
+		n := 1
+		for bytesOut[at]&mask == 0 {
+			mask >>= 1
+			n++
+			if n > 8 {
+				t.Fatal("bad vint")
+			}
+		}
+		value := int(bytesOut[at] &^ mask)
+		for i := 1; i < n; i++ {
+			value = (value << 8) | int(bytesOut[at+i])
+		}
+		return n, value
+	}
+	sn, _ := vint(segment + 4)
+	pos := out.Segment.Cues.Points[0].Positions[0]
+	cluster := segment + 4 + sn + int(pos.Cluster)
+	if cluster+4 > len(bytesOut) || !bytes.Equal(bytesOut[cluster:cluster+4], []byte{0x1f, 0x43, 0xb6, 0x75}) {
+		t.Fatal("CueClusterPosition does not address a Cluster")
+	}
+	cn, _ := vint(cluster + 4)
+	block := cluster + 4 + cn + int(pos.Relative)
+	if block >= len(bytesOut) || bytesOut[block] != 0xa3 {
+		t.Fatal("CueRelativePosition does not address a SimpleBlock")
+	}
+	bn, size := vint(block + 1)
+	payload := block + 1 + bn
+	if size < 4 || payload+size > len(bytesOut) || !bytes.Equal(bytesOut[payload+4:payload+size], []byte{1, 2, 3}) {
+		t.Fatal("index refers to different media")
+	}
+
+}
