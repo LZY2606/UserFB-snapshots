@@ -109,11 +109,54 @@ void Gist<T>::processAudioFrame (const T* frame, int numSamples)
     // you are passing an audio frame of a different size to the
     // audio frame size setup in Gist
     assert (static_cast<size_t> (numSamples) == audioFrame.size());
-    
+
     for (size_t i = 0; i < audioFrame.size(); i++)
         audioFrame[i] = frame[i];
-    
+
     performFFT();
+}
+
+//=======================================================================
+template <class T>
+void Gist<T>::configureTransientTimeline (int windowSize, int hopSize, T threshold)
+{
+    transientTimeline.configure (windowSize, hopSize, threshold);
+}
+
+//=======================================================================
+template <class T>
+void Gist<T>::processAudioBlock (const std::vector<T>& audioBlock, long long startSample)
+{
+    if (!audioBlock.empty())
+        transientTimeline.processBlock (&audioBlock[0], static_cast<int> (audioBlock.size()), startSample);
+}
+
+//=======================================================================
+template <class T>
+void Gist<T>::processAudioBlock (const T* block, int numSamples, long long startSample)
+{
+    transientTimeline.processBlock (block, numSamples, startSample);
+}
+
+//=======================================================================
+template <class T>
+const std::vector<long long>& Gist<T>::getTransientScorePositions() const
+{
+    return transientTimeline.scorePositions();
+}
+
+//=======================================================================
+template <class T>
+const std::vector<T>& Gist<T>::getTransientScores() const
+{
+    return transientTimeline.scores();
+}
+
+//=======================================================================
+template <class T>
+const std::vector<long long>& Gist<T>::getTransientMarkerPositions() const
+{
+    return transientTimeline.markerPositions();
 }
 
 //=======================================================================

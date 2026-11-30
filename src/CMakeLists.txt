@@ -15,6 +15,8 @@ add_library (
     MFCC.h
     OnsetDetectionFunction.cpp
     OnsetDetectionFunction.h
+    TransientTimeline.cpp
+    TransientTimeline.h
     WindowFunctions.cpp
     WindowFunctions.h
     Yin.cpp

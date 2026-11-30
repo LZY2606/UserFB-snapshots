@@ -32,6 +32,9 @@
 // onset detection functions
 #include "OnsetDetectionFunction.h"
 
+// streaming transient timeline
+#include "TransientTimeline.h"
+
 // pitch detection
 #include "Yin.h"
 
@@ -105,6 +108,45 @@ public:
      * @param numSamples the number of samples in the audio frame
      */
     void processAudioFrame (const T* frame, int numSamples);
+
+    //================= STREAMING TRANSIENT TIMELINE =================
+
+    /** Configure the streaming transient analysis. Analysis only advances
+     * when new PCM is received through processAudioBlock().
+     * @param windowSize the fixed analysis window length in samples
+     * @param hopSize the hop between successive windows in samples
+     * @param threshold a score must be strictly above this to become a marker
+     */
+    void configureTransientTimeline (int windowSize, int hopSize, T threshold);
+
+    /** Process a block of PCM samples tagged with the absolute source
+     * sample index of its first sample. A start sample that does not
+     * continue the previous block opens a new segment.
+     * @param audioBlock a vector containing the block samples
+     * @param startSample absolute source sample index of the first sample
+     */
+    void processAudioBlock (const std::vector<T>& audioBlock, long long startSample);
+
+    /** Process a block of PCM samples tagged with the absolute source
+     * sample index of its first sample.
+     * @param block a pointer to an array containing the block samples
+     * @param numSamples the number of samples in the block
+     * @param startSample absolute source sample index of the first sample
+     */
+    void processAudioBlock (const T* block, int numSamples, long long startSample);
+
+    /** @returns the source sample index at the centre of every published
+     * transient score window; repeated reads return the same values until
+     * more PCM is received */
+    const std::vector<long long>& getTransientScorePositions() const;
+
+    /** @returns the published complex spectral difference transient scores */
+    const std::vector<T>& getTransientScores() const;
+
+    /** @returns the source sample indices of the detected transient markers;
+     * a score at the end of a segment without a right neighbour is never
+     * emitted as a marker */
+    const std::vector<long long>& getTransientMarkerPositions() const;
 
     /** Gist automatically calculates the magnitude spectrum when processAudioFrame() is called, this function returns it.
      @returns the current magnitude spectrum */
@@ -224,6 +266,9 @@ private:
 
     /** object to compute MFCCs and mel-frequency specta */
     MFCC<T> mfcc;
+
+    /** streaming transient timeline fed through processAudioBlock() */
+    TransientTimeline<T> transientTimeline;
 };
 
 #endif
