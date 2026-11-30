@@ -1,0 +1,2 @@
+#include "task_support/scenario.h"
+int main(){auto p=witness::make_project();float normal=witness::run(p,{.25F});witness::need(std::isfinite(normal)&&std::fabs(normal-.25F)<1e-3F,"normal");float a=witness::run(p,{.6F}),b=witness::run(p,{.5F,.1F});witness::need(std::isfinite(a)&&std::isfinite(b)&&std::fabs(a-5.3F)<1e-3F&&std::fabs(b-5.3F)<1e-3F,"EVENT_TIME_CONSUMER_REJECTED");puts("EVENT_TIME_CONSUMER_OK");}
