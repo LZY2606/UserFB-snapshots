@@ -32,6 +32,10 @@ var ErrCuesRequiresSeeker = errors.New("WithCues requires an io.WriteSeeker or i
 // ErrCuesReservedTooSmall means WithCues was called with a reservedSize smaller than 9 bytes.
 var ErrCuesReservedTooSmall = errors.New("WithCues reservedSize must be at least 9")
 
+// ErrTailCuesWithReservedCues means WithTailCues and WithCues were specified at the same time.
+// The two Cues modes are mutually exclusive.
+var ErrTailCuesWithReservedCues = errors.New("WithTailCues cannot be used with WithCues")
+
 // ErrDurationInClusterOutOfRange means that a duration is not in the valid range. Duration in a cluster must be between 0 and 0x7FFF.
 var ErrDurationInClusterOutOfRange = errors.New("duration in cluster out of range")
 
@@ -104,6 +108,7 @@ type BlockWriterOptions struct {
 	interceptor        BlockInterceptor
 	mainTrackNumber    uint64
 	cuesReservedSize   int
+	tailCues           bool
 	minClusterDuration int64
 	maxClusterDuration int64
 }
@@ -160,6 +165,23 @@ func WithCues(reservedSize int) BlockWriterOptionFn {
 			return ErrCuesReservedTooSmall
 		}
 		o.cuesReservedSize = reservedSize
+		return nil
+	}
+}
+
+// WithTailCues enables writing a Cues (seek index) element at the end of the
+// stream, after all tracks are closed. It works with a plain io.WriteCloser:
+// the output is only appended to and no seek or writer-at access is required.
+//
+// Cue points are emitted for keyframes. Each CuePoint records the track, the
+// position of the Cluster relative to the start of the Segment data, and the
+// position of the keyframe's SimpleBlock relative to the start of the Cluster
+// contents (CueRelativePosition).
+//
+// Exclusive with WithCues; specifying both is an error.
+func WithTailCues() BlockWriterOptionFn {
+	return func(o *BlockWriterOptions) error {
+		o.tailCues = true
 		return nil
 	}
 }

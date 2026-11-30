@@ -20,6 +20,28 @@ import (
 	"github.com/at-wat/ebml-go"
 )
 
+// segmentDataStartOf measures the offset of the first byte of the Segment
+// contents (i.e. just after the Segment element header) by marshalling the
+// header into a temporary buffer.
+func segmentDataStartOf(header *flexHeader, opts ...ebml.MarshalOption) (uint64, error) {
+	var segmentPos uint64
+	hook := func(e *ebml.Element) {
+		if e.Name == "Segment" {
+			segmentPos = e.Position
+		}
+	}
+
+	optsWithHook := append([]ebml.MarshalOption{}, opts...)
+	optsWithHook = append(optsWithHook, ebml.WithElementWriteHooks(hook))
+
+	var buf bytes.Buffer
+	if err := ebml.Marshal(header, &buf, optsWithHook...); err != nil {
+		return 0, err
+	}
+	// Segment ID is 4 bytes and its unknown size is encoded with an 8-byte VINT.
+	return segmentPos + 4 + 8, nil
+}
+
 func setSeekHead(header *flexHeader, withCues bool, opts ...ebml.MarshalOption) (segmentDataStart, durationElementPos uint64, err error) {
 	infoPos := new(uint64)
 	tracksPos := new(uint64)

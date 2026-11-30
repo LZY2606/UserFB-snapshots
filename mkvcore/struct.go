@@ -35,6 +35,24 @@ type cueTrackPosition struct {
 	CueClusterPosition uint64 `ebml:"CueClusterPosition"`
 }
 
+// tailCueTrackPosition is a CueTrackPositions entry of a tail-written Cues
+// element. CueRelativePosition is always present and addresses the keyframe
+// SimpleBlock from the start of the Cluster contents.
+type tailCueTrackPosition struct {
+	CueTrack            uint64 `ebml:"CueTrack"`
+	CueClusterPosition  uint64 `ebml:"CueClusterPosition"`
+	CueRelativePosition uint64 `ebml:"CueRelativePosition"`
+}
+
+type tailCuePoint struct {
+	CueTime           uint64                 `ebml:"CueTime"`
+	CueTrackPositions []tailCueTrackPosition `ebml:"CueTrackPositions"`
+}
+
+type tailCues struct {
+	CuePoint []tailCuePoint `ebml:"CuePoint"`
+}
+
 type cuePoint struct {
 	CueTime           uint64             `ebml:"CueTime"`
 	CueTrackPositions []cueTrackPosition `ebml:"CueTrackPositions"`

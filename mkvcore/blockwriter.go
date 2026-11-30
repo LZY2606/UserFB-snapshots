@@ -28,11 +28,47 @@ import (
 // ErrIgnoreOldFrame means that a frame has too old timestamp and ignored.
 var ErrIgnoreOldFrame = errors.New("too old frame")
 
+// ErrBlockWriterClosed means that a block was written to an already closed track writer.
+var ErrBlockWriterClosed = errors.New("block writer already closed")
+
 type blockWriter struct {
 	trackNumber uint64
 	f           chan *frame
 	wg          *sync.WaitGroup
-	fin         chan struct{}
+
+	// closeMu guards the close bookkeeping below.
+	closeMu sync.Mutex
+	closed  bool
+	err     error
+	// closeDone is closed once err has been saved by the first Close.
+	closeDone chan struct{}
+	// last is true for the writer that finalizes the output on Close.
+	last bool
+	// done is closed by the muxer goroutine after the output is finalized.
+	done <-chan struct{}
+	// result holds the termination error shared with the last writer.
+	result *closeResult
+	// returnErr makes the last Close return the termination error.
+	returnErr bool
+}
+
+// closeResult carries the termination error of the output from the finalizer
+// goroutine to the last closed track writer.
+type closeResult struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (r *closeResult) set(err error) {
+	r.mu.Lock()
+	r.err = err
+	r.mu.Unlock()
+}
+
+func (r *closeResult) get() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
 }
 
 type frame struct {
@@ -43,6 +79,9 @@ type frame struct {
 }
 
 func (w *blockWriter) Write(keyframe bool, timestamp int64, b []byte) (int, error) {
+	if w.isClosed() {
+		return 0, ErrBlockWriterClosed
+	}
 	w.f <- &frame{
 		trackNumber: w.trackNumber,
 		keyframe:    keyframe,
@@ -53,12 +92,47 @@ func (w *blockWriter) Write(keyframe bool, timestamp int64, b []byte) (int, erro
 }
 
 func (w *blockWriter) Close() error {
+	w.closeMu.Lock()
+	if w.closed {
+		w.closeMu.Unlock()
+		// Wait for the first Close to save its result, then return it.
+		<-w.closeDone
+		w.closeMu.Lock()
+		err := w.err
+		w.closeMu.Unlock()
+		return err
+	}
+	w.closed = true
+	w.closeMu.Unlock()
+
 	w.wg.Done()
 
-	// If it is the last writer, block until closing output writer.
-	w.fin <- struct{}{}
+	// If it is the last writer, block until the output is finalized so that
+	// the result of finalization (including fatal errors) can be returned.
+	// Non-last writers return immediately and the remaining tracks keep
+	// writing.
+	var err error
+	if w.last {
+		// Wait for the ordinary data, the Cues and the underlying Close to
+		// complete, then return the termination error of this run.
+		<-w.done
+		if w.returnErr {
+			err = w.result.get()
+		}
+	}
+	// Non-last writers return immediately; the remaining tracks keep writing.
 
-	return nil
+	w.closeMu.Lock()
+	w.err = err
+	w.closeMu.Unlock()
+	close(w.closeDone)
+	return err
+}
+
+func (w *blockWriter) isClosed() bool {
+	w.closeMu.Lock()
+	defer w.closeMu.Unlock()
+	return w.closed
 }
 
 // TrackDescription stores track number and its TrackEntry struct.
@@ -89,6 +163,9 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 		if err := o.ApplyToBlockWriterOptions(options); err != nil {
 			return nil, err
 		}
+	}
+	if options.tailCues && options.cuesReservedSize > 0 {
+		return nil, ErrTailCuesWithReservedCues
 	}
 
 	// Validate Cues requirements
@@ -139,6 +216,14 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 		if err != nil {
 			return nil, err
 		}
+	} else if options.tailCues {
+		// Tail Cues are addressed relative to the start of the Segment
+		// contents, which is the first byte written when there is no SeekHead.
+		var err error
+		segmentDataStart, err = segmentDataStartOf(&header, options.marshalOpts...)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := ebml.Marshal(&header, w, options.marshalOpts...); err != nil {
 		return nil, err
@@ -159,13 +244,14 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 	w.Clear()
 
 	ch := make(chan *frame)
-	fin := make(chan struct{}, len(tracks)-1)
 	wg := sync.WaitGroup{}
 	var ws []BlockWriteCloser
 	var fw []BlockWriter
 	var fr []BlockReader
+	result := &closeResult{}
+	done := make(chan struct{})
 
-	for _, t := range tracks {
+	for i, t := range tracks {
 		wg.Add(1)
 		var chSrc chan *frame
 		if options.interceptor == nil {
@@ -179,7 +265,11 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 			trackNumber: t.TrackNumber,
 			f:           chSrc,
 			wg:          &wg,
-			fin:         fin,
+			closeDone:   make(chan struct{}),
+			last:        i == len(tracks)-1,
+			done:        done,
+			result:      result,
+			returnErr:   options.tailCues,
 		})
 	}
 
@@ -212,6 +302,26 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 		// Cues tracking state
 		runningPos := posAfterHeader
 		var cuePoints []cuePoint
+		// tailCuePoints address keyframe blocks relative to their Cluster.
+		var tailCuePoints []tailCuePoint
+		// clusterBase is the position of the current Cluster's contents,
+		// relative to the start of the Segment data.
+		clusterBase := posAfterHeader - segmentDataStart
+		// blockBase is the position of the next SimpleBlock to be written,
+		// relative to the start of the current Cluster's contents.
+		blockBase := uint64(0)
+
+		// fatal reports a fatal error once, both through the configured
+		// handler and through the termination error returned by Close.
+		var fatalOnce sync.Once
+		fatal := func(err error) {
+			result.set(err)
+			fatalOnce.Do(func() {
+				if options.onFatal != nil {
+					options.onFatal(err)
+				}
+			})
+		}
 
 		defer func() {
 			// Finalize WebM
@@ -228,9 +338,7 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				},
 			}
 			if err := ebml.Marshal(&cluster, w, options.marshalOpts...); err != nil {
-				if options.onFatal != nil {
-					options.onFatal(err)
-				}
+				fatal(err)
 			}
 
 			// Write Cues to the reserved space
@@ -242,6 +350,18 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				)
 			}
 
+			// Append the Cues element at the end of the stream.
+			if options.tailCues && len(tailCuePoints) > 0 {
+				cuesData := struct {
+					Cues tailCues `ebml:"Cues"`
+				}{
+					Cues: tailCues{CuePoint: tailCuePoints},
+				}
+				if err := ebml.Marshal(&cuesData, w, options.marshalOpts...); err != nil {
+					fatal(err)
+				}
+			}
+
 			// Overwrite the placeholder Duration with the real value.
 			// Duration element layout: 2-byte ID (0x44 0x89) + 1-byte VINT (0x88) + 8-byte float64.
 			if durationElementPos > 0 && writerAt != nil {
@@ -249,14 +369,14 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				var buf [8]byte
 				binary.BigEndian.PutUint64(buf[:], math.Float64bits(duration))
 				if _, err := writerAt.WriteAt(buf[:], int64(durationElementPos)+3); err != nil {
-					if options.onFatal != nil {
-						options.onFatal(err)
-					}
+					fatal(err)
 				}
 			}
 
-			w.Close()
-			<-fin // read one data to release blocked Close()
+			if err := w.Close(); err != nil {
+				fatal(err)
+			}
+			close(done)
 		}()
 
 	L_WRITE:
@@ -289,6 +409,9 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 						})
 					}
 
+					// The next Cluster starts at the current write position.
+					clusterBase = posAfterHeader + uint64(w.Size()) - segmentDataStart
+
 					cluster := struct {
 						Cluster simpleBlockCluster `ebml:"Cluster,size=unknown"`
 					}{
@@ -299,11 +422,14 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 					}
 					w.Clear()
 					if err := ebml.Marshal(&cluster, w, options.marshalOpts...); err != nil {
-						if options.onFatal != nil {
-							options.onFatal(err)
-						}
+						fatal(err)
 						return
 					}
+					// SimpleBlocks follow the Cluster header inside the
+					// unknown-sized Cluster contents. The header is the
+					// 4-byte Cluster ID followed by an 8-byte size VINT.
+					const clusterHeaderSize = 4 + 8
+					blockBase = uint64(w.Size()) - clusterHeaderSize
 				}
 				if tc <= -0x7FFF {
 					// Ignore too old frame
@@ -324,12 +450,22 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 					},
 				}
 				// Write SimpleBlock to the file
+				sizeBefore := w.Size()
 				if err := ebml.Marshal(&b, w, options.marshalOpts...); err != nil {
-					if options.onFatal != nil {
-						options.onFatal(err)
-					}
+					fatal(err)
 					return
 				}
+				if options.tailCues && f.keyframe {
+					tailCuePoints = append(tailCuePoints, tailCuePoint{
+						CueTime: uint64(f.timestamp - tc0),
+						CueTrackPositions: []tailCueTrackPosition{{
+							CueTrack:            f.trackNumber,
+							CueClusterPosition:  clusterBase,
+							CueRelativePosition: blockBase,
+						}},
+					})
+				}
+				blockBase += uint64(w.Size() - sizeBefore)
 			}
 		}
 	}()
