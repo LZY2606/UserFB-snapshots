@@ -151,6 +151,8 @@ Recorder.prototype.initWorker = function(){
           this.encodedSamplePosition = data['samplePosition'];
           onPage(data['page']);
           break;
+        case 'error':
+          throw new Error( data['error'] || 'Encoder reported an error' );
         case 'done':
           this.encoder.removeEventListener( "message", callback );
           this.finish();
@@ -274,11 +276,15 @@ Recorder.prototype.stop = function(){
     this.monitorGainNode.disconnect();
     this.clearStream();
 
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       var callback = ({ data }) => {
         if ( data["message"] === 'done' ) {
           this.encoder.removeEventListener( "message", callback );
           resolve();
+        }
+        else if ( data["message"] === 'error' ) {
+          this.encoder.removeEventListener( "message", callback );
+          reject( new Error( data['error'] || 'Encoder reported an error' ) );
         }
       };
 
