@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/mikolalysenko/isosurface",
+  "commit": "22eba3c8c646a478a79a3871223bab0608fb1c04",
+  "license": "MIT",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "package.json",
+    "index.js",
+    "lib"
+  ]
+}
