@@ -1189,6 +1189,63 @@ OptResult LoadObjOptTyped(const char *filename,
 
 /// =<<========== Optimized API =============================================
 
+/// ==>>========= Cross-pose triangulation (offline) ========================
+///
+/// Identifies a polygon face for which no single triangulation is valid in
+/// every pose.
+struct pose_triangulation_failure_t {
+  size_t shape_index;  ///< index into the `shapes` array
+  size_t face_index;   ///< index into the shape's `mesh.num_face_vertices`
+};
+
+///
+/// Offline helper for props whose silhouette deforms over a few key poses
+/// (vertex-interpolated morph targets sharing one OBJ vertex numbering).
+///
+/// Takes `attrib`/`shapes` from a single load with triangulation disabled
+/// (polygons preserved, e.g. `ObjReaderConfig::triangulate = false`) and
+/// `pose_vertices`, the vertex positions of every pose: `pose_vertices[p]`
+/// holds xyz triplets with the same count and ordering as
+/// `attrib.vertices`. At least 2 poses are required.
+///
+/// For every polygon face (assumed simple, coplanar and possibly concave in
+/// each pose) one set of triangle corner indices is computed that is valid
+/// for all poses: in every pose the triangles exactly cover the original
+/// polygon area with no flipped, zero-area or overlapping triangles. Each
+/// pose is projected onto its own best-fit plane independently, while the
+/// oriented order of the original corners is preserved.
+///
+/// Among the triangulations feasible in all poses, the one maximizing the
+/// minimum triangle area (each triangle area normalized by the source face
+/// area of its pose) is selected. Ties are resolved deterministically by
+/// comparing the diagonal sequences (diagonals sorted by original corner
+/// indices) lexicographically.
+///
+/// Per-triangle position/texcoord/normal indices, material id and smoothing
+/// group id are carried over from the source polygon corners. Faces that are
+/// not polygons (fewer than 3 corners) are copied through verbatim, as are
+/// line and point elements.
+///
+/// Returns true on success: `triangulated_shapes` receives the triangulated
+/// shapes (`num_face_vertices` all 3 for polygon faces) and `failures` is
+/// cleared. Returns false when no common triangulation exists for one or
+/// more faces: the offending shape/face indices are reported in `failures`
+/// (and a message in `err` when non-null) while `triangulated_shapes` is
+/// left untouched. Invalid arguments (null outputs, fewer than 2 poses,
+/// pose/attribute size mismatch) also return false and leave both outputs
+/// untouched.
+///
+/// Implemented in pose_triangulation.cc.
+///
+bool TriangulateAcrossPoses(
+    const attrib_t &attrib, const std::vector<shape_t> &shapes,
+    const std::vector<std::vector<real_t> > &pose_vertices,
+    std::vector<shape_t> *triangulated_shapes,
+    std::vector<pose_triangulation_failure_t> *failures,
+    std::string *err = NULL);
+
+/// =<<========== Cross-pose triangulation (offline) =======================
+
 }  // namespace tinyobj
 
 #endif  // TINY_OBJ_LOADER_H_
