@@ -1,0 +1,5 @@
+--- a/libspeex/sb_celp.c
++++ b/libspeex/sb_celp.c
+@@ -432,1 +432,1 @@
+-      (*(spx_int32_t*)ptr) = 2*(*(spx_int32_t*)ptr) + QMF_ORDER - 1;
++      (*(spx_int32_t*)ptr) = 2*(*(spx_int32_t*)ptr);
