@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/vuln/internal/govulncheck"
@@ -30,19 +31,24 @@ type handler struct {
 	cfg  *govulncheck.Config
 	sbom *govulncheck.SBOM
 	osvs map[string]*osv.Entry
-	// findings contains same-level findings for an
-	// OSV at the most precise level of granularity
-	// available. This means, for instance, that if
-	// an osv is indeed called, then all findings for
-	// the osv will have call stack info.
-	findings map[string][]*govulncheck.Finding
+	// findings maps an OSV ID to the findings for that OSV, keyed by
+	// the PURL of the vulnerable module. Each OSV can apply to several
+	// modules (and to several versions of the same module), and the
+	// evidence for each is tracked separately: a call stack for one
+	// module must not discard module-level evidence for another.
+	//
+	// Within a PURL, only findings at the most precise level of
+	// granularity available are kept. Findings are emitted repeatedly
+	// as the scan learns more (module, then package, then symbol), so
+	// less precise duplicates are superseded.
+	findings map[string]map[string][]*govulncheck.Finding
 }
 
 func NewHandler(w io.Writer) *handler {
 	return &handler{
 		w:        w,
 		osvs:     make(map[string]*osv.Entry),
-		findings: make(map[string][]*govulncheck.Finding),
+		findings: make(map[string]map[string][]*govulncheck.Finding),
 	}
 }
 
@@ -78,52 +84,53 @@ func foundAtLevel(f *govulncheck.Finding) findingLevel {
 	return required
 }
 
-// moreSpecific favors a call finding over a non-call
-// finding and a package finding over a module finding.
+// moreSpecific compares the precision of two findings and returns:
+//   - -1 if f1 is more specific than f2,
+//   - 1 if f2 is more specific than f1,
+//   - 0 if they are at the same level.
+//
+// A call finding is more specific than a package finding, which in turn is
+// more specific than a module finding.
 func moreSpecific(f1, f2 *govulncheck.Finding) int {
-	if len(f1.Trace) > 1 && len(f2.Trace) > 1 {
-		// Both are call stack findings.
+	l1, l2 := foundAtLevel(f1), foundAtLevel(f2)
+	switch {
+	case l1 > l2:
+		return -1
+	case l2 > l1:
+		return 1
+	default:
 		return 0
 	}
-	if len(f1.Trace) > 1 {
-		return -1
-	}
-	if len(f2.Trace) > 1 {
-		return 1
-	}
-
-	fr1, fr2 := f1.Trace[0], f2.Trace[0]
-	if fr1.Function != "" && fr2.Function == "" {
-		return -1
-	}
-	if fr1.Function == "" && fr2.Function != "" {
-		return 1
-	}
-	if fr1.Package != "" && fr2.Package == "" {
-		return -1
-	}
-	if fr1.Package == "" && fr2.Package != "" {
-		return -1
-	}
-	return 0 // findings always have module info
 }
 
 func (h *handler) Finding(f *govulncheck.Finding) error {
-	fs := h.findings[f.OSV]
-	if len(fs) == 0 {
-		fs = []*govulncheck.Finding{f}
-	} else {
-		if ms := moreSpecific(f, fs[0]); ms == -1 {
-			// The new finding is more specific, so we need
-			// to erase existing findings and add the new one.
-			fs = []*govulncheck.Finding{f}
-		} else if ms == 0 {
-			// The new finding is at the same level of precision.
-			fs = append(fs, f)
-		}
-		// Otherwise, the new finding is at a less precise level.
+	// Keep evidence per vulnerable artifact, identified by its PURL (module
+	// path and version). One advisory can cover several modules, and the
+	// same module can occur at several versions, so evidence for one must
+	// not supersede evidence for another.
+	byPurl := h.findings[f.OSV]
+	if byPurl == nil {
+		byPurl = make(map[string][]*govulncheck.Finding)
+		h.findings[f.OSV] = byPurl
 	}
-	h.findings[f.OSV] = fs
+	purl := purlFromFinding(f)
+
+	fs := byPurl[purl]
+	switch {
+	case len(fs) == 0:
+		fs = []*govulncheck.Finding{f}
+	case moreSpecific(f, fs[0]) == -1:
+		// The new finding is more specific for this artifact, so it
+		// supersedes the less precise evidence already recorded.
+		fs = []*govulncheck.Finding{f}
+	case moreSpecific(f, fs[0]) == 0:
+		// Same level of precision for this artifact: keep all evidence
+		// (for example, several called symbols).
+		fs = append(fs, f)
+	}
+	// Otherwise the new finding is less precise for this artifact and is
+	// already represented.
+	byPurl[purl] = fs
 	return nil
 }
 
@@ -174,6 +181,13 @@ func subcomponentSet(findings []*govulncheck.Finding) []Component {
 // statements combines all OSVs found by govulncheck and generates the list of
 // vex statements with the proper affected level and justification to match the
 // openVex specification.
+//
+// Each advisory is assessed per vulnerable artifact (PURL): the evidence
+// recorded for a module at one version determines only that artifact's status.
+// Artifacts that end up with the same status and justification are placed in
+// the same statement; artifacts with a different status (or reason) get their
+// own statement, so that no evidence is dropped merely because another module
+// had more detailed evidence.
 func statements(h *handler) []Statement {
 	var scanLevel findingLevel
 	switch h.cfg.ScanLevel {
@@ -189,7 +203,8 @@ func statements(h *handler) []Statement {
 	for id, osv := range h.osvs {
 		// if there are no findings emitted for a given OSV that means that
 		// the vulnerable module is not required at a vulnerable version.
-		if len(h.findings[id]) == 0 {
+		byPurl := h.findings[id]
+		if len(byPurl) == 0 {
 			continue
 		}
 		description := osv.Summary
@@ -197,47 +212,77 @@ func statements(h *handler) []Statement {
 			description = osv.Details
 		}
 
-		s := Statement{
-			Vulnerability: Vulnerability{
-				ID:          fmt.Sprintf("https://pkg.go.dev/vuln/%s", id),
-				Name:        id,
-				Description: description,
-				Aliases:     osv.Aliases,
-			},
-			Products: []Product{
-				{
-					Component:     Component{ID: DefaultPID},
-					Subcomponents: subcomponentSet(h.findings[id]),
-				},
-			},
+		// Group subcomponents by the status and justification their
+		// evidence implies. Iterate PURLs in sorted order so that the
+		// result does not depend on the order findings arrived in.
+		purls := make([]string, 0, len(byPurl))
+		for purl := range byPurl {
+			purls = append(purls, purl)
+		}
+		slices.Sort(purls)
+
+		type statusKey struct {
+			status        string
+			justification string
+		}
+		var order []statusKey
+		groups := make(map[statusKey][]Component)
+		for _, purl := range purls {
+			findings := byPurl[purl]
+
+			// Findings for a PURL are guaranteed to be at the same
+			// level, so we can just check the first element.
+			fLevel := foundAtLevel(findings[0])
+			key := statusKey{status: StatusAffected}
+			if fLevel < scanLevel {
+				key.status = StatusNotAffected
+				key.justification = JustificationNotPresent
+				// We only reach this case if running in symbol mode
+				if fLevel == imported {
+					key.justification = JustificationNotExecuted
+				}
+			}
+			if _, ok := groups[key]; !ok {
+				order = append(order, key)
+			}
+			groups[key] = append(groups[key], subcomponentSet(findings)...)
 		}
 
-		// Findings are guaranteed to be at the same level, so we can just check the first element
-		fLevel := foundAtLevel(h.findings[id][0])
-		if fLevel >= scanLevel {
-			s.Status = StatusAffected
-		} else {
-			s.Status = StatusNotAffected
-			s.ImpactStatement = Impact
-			s.Justification = JustificationNotPresent
-			// We only reach this case if running in symbol mode
-			if fLevel == imported {
-				s.Justification = JustificationNotExecuted
+		for _, key := range order {
+			s := Statement{
+				Vulnerability: Vulnerability{
+					ID:          fmt.Sprintf("https://pkg.go.dev/vuln/%s", id),
+					Name:        id,
+					Description: description,
+					Aliases:     osv.Aliases,
+				},
+				Products: []Product{
+					{
+						Component:     Component{ID: DefaultPID},
+						Subcomponents: groups[key],
+					},
+				},
+				Status: key.status,
 			}
+			if key.status == StatusNotAffected {
+				s.ImpactStatement = Impact
+				s.Justification = key.justification
+			}
+			statements = append(statements, s)
 		}
-		statements = append(statements, s)
 	}
 
 	slices.SortFunc(statements, func(a, b Statement) int {
-		if a.Vulnerability.ID > b.Vulnerability.ID {
-			return 1
+		if c := strings.Compare(a.Vulnerability.ID, b.Vulnerability.ID); c != 0 {
+			return c
 		}
-		if a.Vulnerability.ID < b.Vulnerability.ID {
-			return -1
+		// Statements for the same vulnerability are grouped by status
+		// and justification; sort on those too so the order does not
+		// depend on map iteration.
+		if c := strings.Compare(a.Status, b.Status); c != 0 {
+			return c
 		}
-		// this should never happen in practice, since statements are being
-		// populated from a map with the vulnerability IDs as keys
-		return 0
+		return strings.Compare(a.Justification, b.Justification)
 	})
 	return statements
 }
