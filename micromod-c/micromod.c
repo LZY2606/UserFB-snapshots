@@ -28,6 +28,8 @@ struct channel {
 	unsigned char vibrato_type, vibrato_phase, vibrato_speed, vibrato_depth;
 	unsigned char tremolo_type, tremolo_phase, tremolo_speed, tremolo_depth;
 	signed char tremolo_add, vibrato_add, arpeggio_add;
+	/* Non-zero once the phase has wrapped into the sample loop. */
+	unsigned char looped;
 };
 
 static const unsigned short fine_tuning[] = {
@@ -53,7 +55,7 @@ static struct instrument instruments[ 32 ];
 static long sample_rate, gain, c2_rate, tick_len, tick_offset;
 static long pattern, break_pattern, row, next_row, tick;
 static long speed, pl_count, pl_channel, random_seed;
-
+static long interpolation;
 static struct channel channels[ MAX_CHANNELS ];
 
 static long calculate_num_patterns( signed char *module_header ) {
@@ -186,6 +188,17 @@ static void trigger( struct channel *channel ) {
 			channel->instrument = channel->assigned;
 			channel->period = channel->porta_period;
 			channel->sample_idx = ( channel->sample_offset << FP_SHIFT );
+			/* A new note begins a new timeline. */
+			channel->looped = 0;
+			if( instruments[ channel->instrument ].loop_length > FP_ONE &&
+				channel->sample_idx >= instruments[ channel->instrument ].loop_start +
+					instruments[ channel->instrument ].loop_length ) {
+				/* Start point past the loop end: fold back, already crossed. */
+				channel->sample_idx = instruments[ channel->instrument ].loop_start +
+					( channel->sample_idx - instruments[ channel->instrument ].loop_start ) %
+						instruments[ channel->instrument ].loop_length;
+				channel->looped = 1;
+			}
 			if( channel->vibrato_type < 4 ) channel->vibrato_phase = 0;
 			if( channel->tremolo_type < 4 ) channel->tremolo_phase = 0;
 		}
@@ -343,6 +356,8 @@ static void channel_tick( struct channel *chan ) {
 			if( chan->fx_count >= param ) {
 				chan->fx_count = 0;
 				chan->sample_idx = 0;
+				/* Retrigger begins a new timeline. */
+				chan->looped = 0;
 			}
 			break;
 		case 0x1C: /* Note Cut.*/
@@ -409,6 +424,63 @@ static long sequence_tick( void ) {
 	return song_end;
 }
 
+/*
+	Read one sample byte at integer index idx, applying loop wrapping or
+	zero extension. l0/ll/le are the loop start, length and end in bytes;
+	looped marks a timeline whose phase has already wrapped into the loop.
+*/
+static long support_byte( signed char *sdat, long idx, long l0, long ll,
+		long le, unsigned char looped ) {
+	long r;
+	if( ll > 1 ) {
+		if( looped ) {
+			/* After the first wrap every support point is periodic,
+			   including points looked back before the loop start. */
+			r = idx - l0;
+			r %= ll;
+			if( r < 0 ) r += ll;
+			return sdat[ l0 + r ];
+		}
+		if( idx < 0 ) {
+			/* Look-back before the sample start: original prefix absent. */
+			return 0;
+		}
+		if( idx >= le ) {
+			/* First pass: a forward support point crosses the loop end
+			   and continues at the loop start immediately. */
+			r = ( idx - l0 ) % ll;
+			return sdat[ l0 + r ];
+		}
+		return sdat[ idx ];
+	}
+	/* One-shot sample: zero extension beyond both ends. */
+	if( idx < 0 || idx >= le ) return 0;
+	return sdat[ idx ];
+}
+
+/*
+	Catmull-Rom interpolation at fixed-point position sidx, returned as a
+	q14 fixed-point sample value. t is the fractional part of the phase.
+	Horner terms are kept in q14 so no fractional precision is discarded
+	before the final multiply.
+*/
+static long cubic_value( signed char *sdat, unsigned long sidx, long l0,
+		long ll, long le, unsigned char looped ) {
+	long p = ( long )( sidx >> FP_SHIFT );
+	long t = ( long )( sidx & FP_MASK );
+	long a = support_byte( sdat, p - 1, l0, ll, le, looped );
+	long b = support_byte( sdat, p, l0, ll, le, looped );
+	long c = support_byte( sdat, p + 1, l0, ll, le, looped );
+	long d = support_byte( sdat, p + 2, l0, ll, le, looped );
+	long long m3 = ( long long ) -a + 3 * b - 3 * c + d;
+	long long m2 = ( long long ) 2 * a - 5 * b + 4 * c - d;
+	long long m1 = ( long long ) c - a;
+	long long h2 = m2 * FP_ONE + ( long long ) t * m3;
+	long long h1 = m1 * FP_ONE + ( long long ) t * h2 / FP_ONE;
+	return ( long )( ( long long ) b * FP_ONE +
+		( long long ) t * h1 / ( 2 * FP_ONE ) );
+}
+
 static void resample( struct channel *chan, short *buf, long offset, long count ) {
 	unsigned long epos;
 	unsigned long buf_idx = offset << 1;
@@ -421,48 +493,108 @@ static void resample( struct channel *chan, short *buf, long offset, long count 
 	short ampl = buf && !chan->mute ? chan->ampl : 0;
 	short lamp = ampl * ( 127 - chan->panning ) >> 5;
 	short ramp = ampl * chan->panning >> 5;
-	while( buf_idx < buf_end ) {
-		if( sidx >= lep1 ) {
-			/* Handle loop. */
-			if( llen <= FP_ONE ) {
-				/* One-shot sample. */
-				sidx = lep1;
-				break;
+	if( !interpolation ) {
+		unsigned char looped = chan->looped;
+		while( buf_idx < buf_end ) {
+			if( sidx >= lep1 ) {
+				/* Handle loop. */
+				if( llen <= FP_ONE ) {
+					/* One-shot sample. */
+					sidx = lep1;
+					break;
+				}
+				/* Subtract loop-length until within loop points. */
+				while( sidx >= lep1 ) {
+					sidx -= llen;
+					looped = 1;
+				}
 			}
-			/* Subtract loop-length until within loop points. */
-			while( sidx >= lep1 ) sidx -= llen;
-		}
-		/* Calculate sample position at end. */
-		epos = sidx + ( ( buf_end - buf_idx ) >> 1 ) * step;
-		/* Most of the cpu time is spent here. */
-		if( lamp || ramp ) {
-			/* Only mix to end of current loop. */
-			if( epos > lep1 ) epos = lep1;
-			if( lamp && ramp ) {
-				/* Mix both channels. */
-				while( sidx < epos ) {
-					ampl = sdat[ sidx >> FP_SHIFT ];
-					buf[ buf_idx++ ] += ampl * lamp >> 2;
-					buf[ buf_idx++ ] += ampl * ramp >> 2;
-					sidx += step;
+			/* Calculate sample position at end. */
+			epos = sidx + ( ( buf_end - buf_idx ) >> 1 ) * step;
+			/* Most of the cpu time is spent here. */
+			if( lamp || ramp ) {
+				/* Only mix to end of current loop. */
+				if( epos > lep1 ) epos = lep1;
+				if( lamp && ramp ) {
+					/* Mix both channels. */
+					while( sidx < epos ) {
+						ampl = sdat[ sidx >> FP_SHIFT ];
+						buf[ buf_idx++ ] += ampl * lamp >> 2;
+						buf[ buf_idx++ ] += ampl * ramp >> 2;
+						sidx += step;
+					}
+				} else {
+					/* Only mix one channel. */
+					if( ramp ) buf_idx++;
+					while( sidx < epos ) {
+						buf[ buf_idx ] += sdat[ sidx >> FP_SHIFT ] * ampl;
+						buf_idx += 2;
+						sidx += step;
+					}
+					buf_idx &= -2;
 				}
 			} else {
-				/* Only mix one channel. */
-				if( ramp ) buf_idx++;
-				while( sidx < epos ) {
-					buf[ buf_idx ] += sdat[ sidx >> FP_SHIFT ] * ampl;
-					buf_idx += 2;
-					sidx += step;
-				}
-				buf_idx &= -2;
+				/* No need to mix.*/
+				buf_idx = buf_end;
+				sidx = epos;
 			}
-		} else {
-			/* No need to mix.*/
-			buf_idx = buf_end;
-			sidx = epos;
 		}
+		chan->sample_idx = sidx;
+		chan->looped = looped;
+		return;
 	}
-	chan->sample_idx = sidx;
+	/* Four-point Catmull-Rom path. */
+	{
+		long l0 = ( long )( instruments[ chan->instrument ].loop_start >> FP_SHIFT );
+		long ll = ( long )( llen >> FP_SHIFT );
+		long le = ( long )( lep1 >> FP_SHIFT );
+		unsigned char looped = chan->looped;
+		while( buf_idx < buf_end ) {
+			if( sidx >= lep1 ) {
+				if( llen <= FP_ONE ) {
+					/* One-shot sample. */
+					sidx = lep1;
+					break;
+				}
+				/* A fixed-point step may skip several whole cycles. */
+				do {
+					sidx -= llen;
+					looped = 1;
+				} while( sidx >= lep1 );
+			}
+			if( lamp || ramp ) {
+				long v = cubic_value( sdat, sidx, l0, ll, le, looped );
+				if( lamp && ramp ) {
+					/* Same /4 panning scaling as the integer path. */
+					buf[ buf_idx++ ] += ( short )( ( ( long long ) v * lamp ) >> 16 );
+					buf[ buf_idx++ ] += ( short )( ( ( long long ) v * ramp ) >> 16 );
+				} else if( ramp ) {
+					/* Mono path mirrors sdat * ampl in the integer path. */
+					buf[ buf_idx + 1 ] += ( short )( ( ( long long ) v * ampl ) >> 14 );
+					buf_idx += 2;
+				} else {
+					buf[ buf_idx ] += ( short )( ( ( long long ) v * ampl ) >> 14 );
+					buf_idx += 2;
+				}
+			} else {
+				/* Muted, silent or skipped output: phase still advances. */
+				buf_idx += 2;
+			}
+			sidx += step;
+			if( sidx >= lep1 ) {
+				if( llen <= FP_ONE ) {
+					sidx = lep1;
+					break;
+				}
+				do {
+					sidx -= llen;
+					looped = 1;
+				} while( sidx >= lep1 );
+			}
+		}
+		chan->sample_idx = sidx;
+		chan->looped = looped;
+	}
 }
 
 /*
@@ -539,6 +671,7 @@ long micromod_initialise( signed char *data, long sampling_rate ) {
 	}
 	c2_rate = ( num_channels > 4 ) ? 8363 : 8287;
 	gain = ( num_channels > 4 ) ? 32 : 64;
+	interpolation = 0;
 	micromod_mute_channel( -1 );
 	micromod_set_position( 0 );
 	return 0;
@@ -608,6 +741,7 @@ void micromod_set_position( long pos ) {
 		chan->id = chan_idx;
 		chan->instrument = chan->assigned = 0;
 		chan->volume = 0;
+		chan->looped = 0;
 		switch( chan_idx & 0x3 ) {
 			case 0: case 3: chan->panning = 0; break;
 			case 1: case 2: chan->panning = 127; break;
@@ -641,6 +775,14 @@ long micromod_mute_channel( long channel ) {
 */
 void micromod_set_gain( long value ) {
 	gain = value;
+}
+
+/*
+	Enable or disable four-point Catmull-Rom interpolation.
+	The mode never resets per-channel playback state.
+*/
+void micromod_set_interpolation( long enabled ) {
+	interpolation = enabled ? 1 : 0;
 }
 
 /*
