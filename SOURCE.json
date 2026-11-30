@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/berndporr/iir1",
+  "commit": "164c12e7c7979dd016629adcfa188374caad3233",
+  "license": "MIT",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cpp",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}
