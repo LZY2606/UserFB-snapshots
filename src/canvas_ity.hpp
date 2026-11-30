@@ -147,6 +147,7 @@ enum composite_operation {
     source_in = 1, source_copy, source_out, destination_in,
     destination_atop = 7, lighter = 10, destination_over, destination_out,
     source_atop, source_over, exclusive_or };
+enum blend_mode { normal, color, hue, saturation, luminosity };
 enum cap_style { butt, square, circle };
 enum join_style { miter, bevel, rounded };
 enum brush_type { fill_style, stroke_style };
@@ -328,6 +329,26 @@ public:
     /// lighter:           Sum the new with the old.
     ///
     composite_operation global_composite_operation;
+
+    /// @brief  Blend mode for mixing new drawing colors with old pixels.
+    ///
+    /// This is independent of the Porter-Duff compositing operation above.
+    /// When set to anything but normal, the color of each new fragment is
+    /// first combined with the opaque (unpremultiplied) color of the old
+    /// pixel beneath it using the given non-separable blend function,
+    /// computed on the linear RGB working values.  A fully transparent old
+    /// pixel has no color to blend with.  The blended color is interpolated
+    /// with the original new color in proportion to the old pixel's alpha,
+    /// premultiplied again by the new fragment's alpha, and only then fed
+    /// to the compositing operation and clipping as usual.  Defaults to
+    /// normal (no blending).
+    ///
+    /// color:       Keep old luminosity with the new hue and saturation.
+    /// hue:         Keep old luminosity and saturation with the new hue.
+    /// saturation:  Keep old luminosity and hue with the new saturation.
+    /// luminosity:  Keep old hue and saturation with the new luminosity.
+    ///
+    blend_mode global_blend_mode;
 
     // ======== SHADOWS ========
 
@@ -1295,6 +1316,89 @@ static rgba const clamped( rgba that ) {
                  std::min( std::max( that.g, 0.0f ), 1.0f ),
                  std::min( std::max( that.b, 0.0f ), 1.0f ),
                  std::min( std::max( that.a, 0.0f ), 1.0f ) ); }
+
+// Non-separable blend mode color operations.  These implement the color,
+// hue, saturation, and luminosity blend functions from the W3C compositing
+// and blending specification, working on unpremultiplied linear RGB values
+// in the 0.0 to 1.0 range.  Luminosity uses the 0.30/0.59/0.11 weights and
+// saturation is the spread between the maximum and minimum channels.
+static float luminosity_of( rgba color ) {
+    return 0.3f * color.r + 0.59f * color.g + 0.11f * color.b; }
+static float channel_min( rgba color ) {
+    return std::min( color.r, std::min( color.g, color.b ) ); }
+static float channel_max( rgba color ) {
+    return std::max( color.r, std::max( color.g, color.b ) ); }
+static float saturation_of( rgba color ) {
+    return channel_max( color ) - channel_min( color ); }
+
+// Shift a color to a target luminosity, compressing any channels that go
+// out of gamut back into range while keeping that luminosity.
+static rgba const with_luminosity( rgba color, float luminosity ) {
+    float delta = luminosity - luminosity_of( color );
+    color.r += delta; color.g += delta; color.b += delta;
+    float low = channel_min( color );
+    float high = channel_max( color );
+    luminosity = luminosity_of( color );
+    if ( low < 0.0f )
+    {
+        float scale = luminosity / ( luminosity - low );
+        color.r = luminosity + ( color.r - luminosity ) * scale;
+        color.g = luminosity + ( color.g - luminosity ) * scale;
+        color.b = luminosity + ( color.b - luminosity ) * scale;
+    }
+    if ( high > 1.0f )
+    {
+        float scale = ( 1.0f - luminosity ) / ( high - luminosity );
+        color.r = luminosity + ( color.r - luminosity ) * scale;
+        color.g = luminosity + ( color.g - luminosity ) * scale;
+        color.b = luminosity + ( color.b - luminosity ) * scale;
+    }
+    return color;
+}
+
+// Scale a color to a target saturation around its minimum channel.  An
+// achromatic color has no defined hue to preserve, so it degrades to black
+// rather than reading an undefined hue.
+static rgba const with_saturation( rgba color, float saturation ) {
+    float low = channel_min( color );
+    float high = channel_max( color );
+    float scale = high > low ? saturation / ( high - low ) : 0.0f;
+    return rgba( ( color.r - low ) * scale,
+                 ( color.g - low ) * scale,
+                 ( color.b - low ) * scale, color.a ); }
+
+// The blend function B(back, fore) itself, on opaque colors.
+static rgba const blend_channels( rgba back, rgba fore, blend_mode mode ) {
+    if ( mode == color )
+        return with_luminosity( fore, luminosity_of( back ) );
+    if ( mode == hue )
+        return with_luminosity(
+            with_saturation( fore, saturation_of( back ) ),
+            luminosity_of( back ) );
+    if ( mode == saturation )
+        return with_luminosity(
+            with_saturation( back, saturation_of( fore ) ),
+            luminosity_of( back ) );
+    return with_luminosity( back, luminosity_of( fore ) );
+}
+
+// Apply the blend mode to a premultiplied new fragment over a premultiplied
+// old pixel, producing the adjusted premultiplied fragment to feed into
+// the Porter-Duff compositing operation.  B is computed from the opaque
+// colors of both (a fully transparent old pixel has no color, so blending
+// is skipped), mixed into the new color in proportion to the old alpha,
+// and premultiplied again by the new fragment's alpha.
+static rgba const blended( rgba back, rgba fore, blend_mode mode ) {
+    if ( mode == normal || fore.a <= 0.0f || back.a <= 0.0f )
+        return fore;
+    rgba cs = rgba( fore.r / fore.a, fore.g / fore.a,
+                    fore.b / fore.a, 1.0f );
+    rgba cb = rgba( back.r / back.a, back.g / back.a,
+                    back.b / back.a, 1.0f );
+    rgba mixed = ( 1.0f - back.a ) * cs +
+        back.a * blend_channels( cb, cs, mode );
+    return rgba( fore.a * mixed.r, fore.a * mixed.g,
+                 fore.a * mixed.b, fore.a ); }
 
 // Helpers for TTF file parsing
 static int unsigned_8( std::vector< unsigned char > &data, int index ) {
@@ -2502,6 +2606,7 @@ void canvas::render_shadow(
             }
         }
     int operation = global_composite_operation;
+    blend_mode blending = global_blend_mode;
     int x = -1;
     int y = -1;
     float sum = 0.0f;
@@ -2520,6 +2625,8 @@ void canvas::render_shadow(
                         static_cast< size_t >( y + border - top ) * width +
                         static_cast< size_t >( x + border - left ) ] *
                     shadow_color;
+                if ( blending != normal )
+                    fore = blended( back, fore, blending );
                 float mix_fore = operation & 1 ? back.a : 0.0f;
                 if ( operation & 2 )
                     mix_fore = 1.0f - mix_fore;
@@ -2556,6 +2663,7 @@ void canvas::render_main(
     render_shadow( brush );
     lines_to_runs( xy( 0.0f, 0.0f ), 0 );
     int operation = global_composite_operation;
+    blend_mode blending = global_blend_mode;
     int x = -1;
     int y = -1;
     float path_sum = 0.0f;
@@ -2580,6 +2688,8 @@ void canvas::render_main(
                     paint_pixel( xy( static_cast< float >( x ) + 0.5f,
                                      static_cast< float >( y ) + 0.5f ),
                                  brush );
+                if ( blending != normal )
+                    fore = blended( back, fore, blending );
                 float mix_fore = operation & 1 ? back.a : 0.0f;
                 if ( operation & 2 )
                     mix_fore = 1.0f - mix_fore;
@@ -2608,6 +2718,7 @@ canvas::canvas(
     int width,
     int height )
     : global_composite_operation( source_over ),
+      global_blend_mode( normal ),
       shadow_offset_x( 0.0f ),
       shadow_offset_y( 0.0f ),
       line_cap( butt ),
@@ -3138,10 +3249,12 @@ void canvas::clear_rectangle(
     float height )
 {
     composite_operation saved_operation = global_composite_operation;
+    blend_mode saved_blend_mode = global_blend_mode;
     float saved_global_alpha = global_alpha;
     float saved_alpha = shadow_color.a;
     paint_brush::types saved_type = fill_brush.type;
     global_composite_operation = destination_out;
+    global_blend_mode = normal;
     global_alpha = 1.0f;
     shadow_color.a = 0.0f;
     fill_brush.type = paint_brush::color;
@@ -3149,6 +3262,7 @@ void canvas::clear_rectangle(
     fill_brush.type = saved_type;
     shadow_color.a = saved_alpha;
     global_alpha = saved_global_alpha;
+    global_blend_mode = saved_blend_mode;
     global_composite_operation = saved_operation;
 }
 
@@ -3411,6 +3525,7 @@ void canvas::save()
 {
     canvas *state = new canvas( 0, 0 );
     state->global_composite_operation = global_composite_operation;
+    state->global_blend_mode = global_blend_mode;
     state->shadow_offset_x = shadow_offset_x;
     state->shadow_offset_y = shadow_offset_y;
     state->line_cap = line_cap;
@@ -3440,6 +3555,7 @@ void canvas::restore()
         return;
     canvas *state = saves;
     global_composite_operation = state->global_composite_operation;
+    global_blend_mode = state->global_blend_mode;
     shadow_offset_x = state->shadow_offset_x;
     shadow_offset_y = state->shadow_offset_y;
     line_cap = state->line_cap;
