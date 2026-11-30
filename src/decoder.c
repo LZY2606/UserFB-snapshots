@@ -16,6 +16,7 @@ This library is licensed under the BSD license. See the file COPYING.
 #include "x86defs.h"
 #include "operands.h"
 #include "insts.h"
+#include "xop.h"
 #include "../include/mnemonics.h"
 
 
@@ -98,6 +99,19 @@ static _DecodeResult decode_inst(_CodeInfo* ci, _PrefixState* ps, const uint8_t*
 	/* The ModR/M byte of the current instruction. */
 	unsigned int modrm = 0;
 	int isPrefixed = 0;
+
+	/*
+	 * AMD XOP escape (0x8F with map 8/9). It overlaps the ordinary POP
+	 * opcode; xop_decode only claims the stream for genuine XOP encodings
+	 * and rewinds itself otherwise, so plain POP decoding is untouched.
+	 * 16 bit mode keeps the legacy behavior and never enters this path.
+	 */
+	if (ci->dt != Decode16Bits) {
+		int xopRet = xop_decode(ci, ps, startCode, di);
+		if (xopRet == XOP_DECODED) return DECRES_SUCCESS;
+		if (xopRet == XOP_INVALID) goto _Undecodable;
+		/* Not an XOP instruction: ps was restored, decode it normally. */
+	}
 
 	ii = inst_lookup(ci, ps, &isPrefixed);
 	if (ii == NULL) goto _Undecodable;

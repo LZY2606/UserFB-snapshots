@@ -217,11 +217,13 @@
     <ClCompile Include="..\..\src\operands.c" />
     <ClCompile Include="..\..\src\prefix.c" />
     <ClCompile Include="..\..\src\textdefs.c" />
+    <ClCompile Include="..\..\src\xop.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\src\config.h" />
     <ClInclude Include="..\..\include\distorm.h" />
     <ClInclude Include="..\..\src\decoder.h" />
+    <ClInclude Include="..\..\src\xop.h" />
     <ClInclude Include="..\..\src\instructions.h" />
     <ClInclude Include="..\..\src\insts.h" />
     <ClInclude Include="..\..\include\mnemonics.h" />

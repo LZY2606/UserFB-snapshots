@@ -363,6 +363,8 @@ typedef struct {
 #define ISC_AES 18
 /* Indicates the instruction belongs to the CLMUL (Intel) set. */
 #define ISC_CLMUL 19
+/* Indicates the instruction belongs to the AMD XOP set. */
+#define ISC_XOP 20
 
 /* Features for decompose: */
 #define DF_NONE 0

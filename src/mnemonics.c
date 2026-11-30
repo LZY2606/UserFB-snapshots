@@ -293,6 +293,10 @@ const unsigned char _MNEMONICS[] =
 "\x08" "VSTMXCSR\0" "\x07" "VMPTRLD\0" "\x07" "VMCLEAR\0" "\x05" "VMXON\0" \
 "\x06" "MOVSXD\0" "\x05" "PAUSE\0" "\x04" "WAIT\0" "\x06" "RDRAND\0" \
 "\x06" "_3DNOW\0" \
+/* AMD XOP instructions (handwritten decoder in xop.c), offsets stay in sync
+   with the I_VPCMOV..I_VPROTQ enum values in include/mnemonics.h. */ \
+"\x06" "VPCMOV\0" "\x06" "VPPERM\0" "\x06" "VPROTB\0" \
+"\x06" "VPROTW\0" "\x06" "VPROTD\0" "\x06" "VPROTQ\0" \
 "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"; /* Sentinel mnemonic. */
 
 const _WRegister _REGISTERS[] = {
