@@ -190,8 +190,10 @@ if(CAPSTONE_ARM_SUPPORT)
         arch/ARM/ARMInstPrinter.c
         arch/ARM/ARMMapping.c
         arch/ARM/ARMModule.c
+        arch/ARM/ThumbIR.c
     )
     set(HEADERS_ARM
+        include/capstone/thumb_ir.h
         arch/ARM/ARMAddressingModes.h
         arch/ARM/ARMBaseInfo.h
         arch/ARM/ARMDisassembler.h
@@ -746,6 +748,9 @@ source_group("Include\\TriCore" FILES ${HEADERS_TRICORE})
 if(CAPSTONE_INSTALL)
     include(GNUInstallDirs)
     install(FILES ${HEADERS_COMMON} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/capstone)
+    if(CAPSTONE_ARM_SUPPORT)
+        install(FILES include/capstone/thumb_ir.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/capstone)
+    endif()
 
     # Support absolute installation paths (discussion: https://github.com/NixOS/nixpkgs/issues/144170)
     if(IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})

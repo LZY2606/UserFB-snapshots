@@ -123,6 +123,7 @@ LIBOBJ_ARM =
 ifneq (,$(findstring arm,$(CAPSTONE_ARCHS)))
 	CFLAGS += -DCAPSTONE_HAS_ARM
 	LIBSRC_ARM += $(wildcard arch/ARM/ARM*.c)
+	LIBSRC_ARM += arch/ARM/ThumbIR.c
 	LIBOBJ_ARM += $(LIBSRC_ARM:%.c=$(OBJDIR)/%.o)
 endif
 

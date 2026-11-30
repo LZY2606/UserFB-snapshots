@@ -1,0 +1,9 @@
+[ 41%] Built target capstone
+[ 44%] Built target capstone_static
+[ 51%] Built target test_basic
+[ 58%] Built target test_detail
+[ 65%] Built target test_skipdata
+[ 79%] Built target test_iter
+[ 79%] Built target test_arm
+[ 89%] Built target test_arm_regression
+[100%] Built target fuzz_disasm
