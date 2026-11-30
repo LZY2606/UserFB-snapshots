@@ -116,7 +116,34 @@ func (f *Frame) SamplingFrequency() (int, error) {
 }
 
 func (f *Frame) Decode() []byte {
+	planes := f.decodePlanar()
 	out := make([]byte, f.header.BytesPerFrame())
+	for i := range planes[0] {
+		idx := 4 * i
+		s := floatToInt16(planes[0][i])
+		out[idx] = byte(s)
+		out[idx+1] = byte(s >> 8)
+		s = floatToInt16(planes[1][i])
+		out[idx+2] = byte(s)
+		out[idx+3] = byte(s >> 8)
+	}
+	return out
+}
+
+// DecodeFloat decodes the frame into planar floating point samples.
+//
+// The values use the same full scale as the 16-bit integer output: 1.0
+// corresponds to 32767. Values are neither clamped nor normalized, so
+// synthesized peaks whose magnitude exceeds 1.0 are preserved.
+func (f *Frame) DecodeFloat() [2][]float32 {
+	return f.decodePlanar()
+}
+
+func (f *Frame) decodePlanar() [2][]float32 {
+	samples := consts.SamplesPerGr * f.header.Granules()
+	var planes [2][]float32
+	planes[0] = make([]float32, samples)
+	planes[1] = make([]float32, samples)
 	nch := f.header.NumberOfChannels()
 	for gr := 0; gr < f.header.Granules(); gr++ {
 		for ch := 0; ch < nch; ch++ {
@@ -128,10 +155,25 @@ func (f *Frame) Decode() []byte {
 			f.antialias(gr, ch)
 			f.hybridSynthesis(gr, ch)
 			f.frequencyInversion(gr, ch)
-			f.subbandSynthesis(gr, ch, out[consts.SamplesPerGr*4*gr:])
+			f.subbandSynthesis(gr, ch, planes[ch][consts.SamplesPerGr*gr:])
 		}
 	}
-	return out
+	if nch == 1 {
+		// The integer decoder duplicates the single channel into both output
+		// channels; mirror that here so the planar float output matches.
+		copy(planes[1], planes[0])
+	}
+	return planes
+}
+
+func floatToInt16(x float32) int16 {
+	samp := int(x * 32767)
+	if samp > 32767 {
+		samp = 32767
+	} else if samp < -32767 {
+		samp = -32767
+	}
+	return int16(samp)
 }
 
 func (f *Frame) requantizeProcessLong(gr, ch, is_pos, sfb int) {
@@ -621,11 +663,10 @@ var synthDtbl = [512]float32{
 	0.000015259, 0.000015259, 0.000015259, 0.000015259,
 }
 
-func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
+func (f *Frame) subbandSynthesis(gr int, ch int, out []float32) {
 	u_vec := make([]float32, 512)
 	s_vec := make([]float32, 32)
 
-	nch := f.header.NumberOfChannels()
 	// Setup the n_win windowing vector and the v_vec intermediate vector
 	for ss := 0; ss < 18; ss++ { // Loop through 18 samples in 32 subbands
 		copy(f.v_vec[ch][64:1024], f.v_vec[ch][0:1024-64])
@@ -653,30 +694,9 @@ func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
 			for j := 0; j < 512; j += 32 {
 				sum += u_vec[j+i]
 			}
-			// sum now contains time sample 32*ss+i. Convert to 16-bit signed int
-			samp := int(sum * 32767)
-			if samp > 32767 {
-				samp = 32767
-			} else if samp < -32767 {
-				samp = -32767
-			}
-			s := int16(samp)
-			idx := 4 * (32*ss + i)
-			if nch == 1 {
-				// We always run in stereo mode and duplicate channels here for mono.
-				out[idx] = byte(s)
-				out[idx+1] = byte(s >> 8)
-				out[idx+2] = byte(s)
-				out[idx+3] = byte(s >> 8)
-				continue
-			}
-			if ch == 0 {
-				out[idx] = byte(s)
-				out[idx+1] = byte(s >> 8)
-			} else {
-				out[idx+2] = byte(s)
-				out[idx+3] = byte(s >> 8)
-			}
+			// sum now contains time sample 32*ss+i.
+			// Store it unclamped; the caller converts to int16 if needed.
+			out[32*ss+i] = sum
 		}
 	}
 }
