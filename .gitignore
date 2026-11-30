@@ -1,0 +1,5 @@
+dest/
+*.js
+
+# Include the locked local toolchain and task runner in the task snapshot.
+!/vendor/typescript/lib/*.js
