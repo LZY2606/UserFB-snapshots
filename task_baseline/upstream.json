@@ -1,0 +1,18 @@
+{
+  "repo": "jkuhlmann/cgltf",
+  "commit": "85cd62382dfea638278962690cf515023f33ed00",
+  "license": "MIT",
+  "archived_paths": [
+    "LICENSE",
+    "cgltf.h",
+    "cgltf_write.h"
+  ],
+  "archive_sha256": "745ed8e40c25a656cecfee9aeeecdaa1cf74302839ca4b63c375630b815dd7cf",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.c"
+  ]
+}
