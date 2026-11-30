@@ -1,0 +1,62 @@
+In file included from src/camera.cpp:1:
+In file included from src/ray.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/kdtree.cpp:3:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/markov_medium.cpp:1:
+In file included from src/markov_medium.h:6:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/markov_transport.cpp:1:
+In file included from src/markov_transport.h:6:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/material.cpp:3:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+src/material.cpp:47:1: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   47 | }
+      | ^
+2 warnings generated.
+In file included from src/objects.cpp:5:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/renderer.cpp:5:
+In file included from src/renderer.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/scene.cpp:1:
+In file included from src/scene.h:7:
+In file included from src/ray.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/texture.cpp:6:
+In file included from src/texture.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from task_support/baseline.cpp:1:
+In file included from ./src/scene.h:7:
+In file included from ./src/ray.h:4:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.

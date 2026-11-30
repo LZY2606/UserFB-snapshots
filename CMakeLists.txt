@@ -21,6 +21,8 @@ set(SOURCE_FILES
     src/texture.cpp
     src/camera.cpp
     src/scene.cpp
+    src/markov_medium.cpp
+    src/markov_transport.cpp
     src/renderer.cpp
     lib/rand48/rand48.c
     lib/lodepng/lodepng.cpp

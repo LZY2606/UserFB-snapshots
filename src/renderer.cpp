@@ -21,6 +21,8 @@ void Renderer::render(int samples) {
     int height = m_camera->get_height();
     double samples_recp = 1./samples;
 
+    m_scene->reset_markov_stats();      // Fresh counters for Markov medium mode
+
     // Main Loop
     #pragma omp parallel for schedule(dynamic, 1)       // OpenMP
     for (int y=0; y<height; y++){

@@ -1,0 +1,89 @@
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+src/material.cpp:47:1: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   47 | }
+      | ^
+2 warnings generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+API_CONSUMER_COMPLETE
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:6:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+Rendering (8 samples): 0.00% Rendering (8 samples): 0.83% Rendering (8 samples): 1.67% Rendering (8 samples): 2.50% Rendering (8 samples): 3.33% Rendering (8 samples): 4.17% Rendering (8 samples): 5.00% Rendering (8 samples): 5.83% Rendering (8 samples): 6.67% Rendering (8 samples): 7.50% Rendering (8 samples): 8.33% Rendering (8 samples): 9.17% Rendering (8 samples): 10.00% Rendering (8 samples): 10.83% Rendering (8 samples): 11.67% Rendering (8 samples): 12.50% Rendering (8 samples): 13.33% Rendering (8 samples): 14.17% Rendering (8 samples): 15.00% Rendering (8 samples): 15.83% Rendering (8 samples): 16.67% Rendering (8 samples): 17.50% Rendering (8 samples): 18.33% Rendering (8 samples): 19.17% Rendering (8 samples): 20.00% Rendering (8 samples): 20.83% Rendering (8 samples): 21.67% Rendering (8 samples): 22.50% Rendering (8 samples): 23.33% Rendering (8 samples): 24.17% Rendering (8 samples): 25.00% Rendering (8 samples): 25.83% Rendering (8 samples): 26.67% Rendering (8 samples): 27.50% Rendering (8 samples): 28.33% Rendering (8 samples): 29.17% Rendering (8 samples): 30.00% Rendering (8 samples): 30.83% Rendering (8 samples): 31.67% Rendering (8 samples): 32.50% Rendering (8 samples): 33.33% Rendering (8 samples): 34.17% Rendering (8 samples): 35.00% Rendering (8 samples): 35.83% Rendering (8 samples): 36.67% Rendering (8 samples): 37.50% Rendering (8 samples): 38.33% Rendering (8 samples): 39.17% Rendering (8 samples): 40.00% Rendering (8 samples): 40.83% Rendering (8 samples): 41.67% Rendering (8 samples): 42.50% Rendering (8 samples): 43.33% Rendering (8 samples): 44.17% Rendering (8 samples): 45.00% Rendering (8 samples): 45.83% Rendering (8 samples): 46.67% Rendering (8 samples): 47.50% Rendering (8 samples): 48.33% Rendering (8 samples): 49.17% Rendering (8 samples): 50.00% Rendering (8 samples): 50.83% Rendering (8 samples): 51.67% Rendering (8 samples): 52.50% Rendering (8 samples): 53.33% Rendering (8 samples): 54.17% Rendering (8 samples): 55.00% Rendering (8 samples): 55.83% Rendering (8 samples): 56.67% Rendering (8 samples): 57.50% Rendering (8 samples): 58.33% Rendering (8 samples): 59.17% Rendering (8 samples): 60.00% Rendering (8 samples): 60.83% Rendering (8 samples): 61.67% Rendering (8 samples): 62.50% Rendering (8 samples): 63.33% Rendering (8 samples): 64.17% Rendering (8 samples): 65.00% Rendering (8 samples): 65.83% Rendering (8 samples): 66.67% Rendering (8 samples): 67.50% Rendering (8 samples): 68.33% Rendering (8 samples): 69.17% Rendering (8 samples): 70.00% Rendering (8 samples): 70.83% Rendering (8 samples): 71.67% Rendering (8 samples): 72.50% Rendering (8 samples): 73.33% Rendering (8 samples): 74.17% Rendering (8 samples): 75.00% Rendering (8 samples): 75.83% Rendering (8 samples): 76.67% Rendering (8 samples): 77.50% Rendering (8 samples): 78.33% Rendering (8 samples): 79.17% Rendering (8 samples): 80.00% Rendering (8 samples): 80.83% Rendering (8 samples): 81.67% Rendering (8 samples): 82.50% Rendering (8 samples): 83.33% Rendering (8 samples): 84.17% Rendering (8 samples): 85.00% Rendering (8 samples): 85.83% Rendering (8 samples): 86.67% Rendering (8 samples): 87.50% Rendering (8 samples): 88.33% Rendering (8 samples): 89.17% Rendering (8 samples): 90.00% Rendering (8 samples): 90.83% Rendering (8 samples): 91.67% Rendering (8 samples): 92.50% Rendering (8 samples): 93.33% Rendering (8 samples): 94.17% Rendering (8 samples): 95.00% Rendering (8 samples): 95.83% Rendering (8 samples): 96.67% Rendering (8 samples): 97.50% Rendering (8 samples): 98.33% Rendering (8 samples): 99.17% wrote .task-build/output/markov.png and .task-build/output/markov.csv

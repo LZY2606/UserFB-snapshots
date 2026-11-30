@@ -1,6 +1,8 @@
 #include "scene.h"
 #include "objects.h"
 
+Scene::Scene() : m_markov_enabled(false), m_markov_max_events(1) {}
+
 void Scene::add(Object *object) {
     m_objects.push_back( object );
 }
@@ -21,6 +23,16 @@ ObjectIntersection Scene::intersect(const Ray &ray) {
 }
 
 Vec Scene::trace_ray(const Ray &ray, int depth, unsigned short*Xi) {
+
+    // Markov medium mode.  With a collision-free medium (both sigmas zero)
+    // and no point lights there is nothing the medium can do, so fall back
+    // to the original behaviour (and RNG sequence) exactly.
+    if (m_markov_enabled &&
+        !(m_markov_medium->phase(0).sigma == 0.0 &&
+          m_markov_medium->phase(1).sigma == 0.0 &&
+          m_markov_lights.empty())) {
+        return trace_ray_markov(ray, Xi);
+    }
 
     ObjectIntersection isct = intersect(ray);
 

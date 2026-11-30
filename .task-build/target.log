@@ -1,0 +1,32 @@
+CASE kernel validation checks=26
+CASE kernel expm_reference checks=803
+CASE kernel semigroup checks=24
+CASE kernel stationary checks=3
+GROUP kernel cases=4 checks=856 COMPLETE
+CASE flights escape checks=9
+CASE flights cdf_inversion checks=299
+NOTE flights_phase_frequency N=20000 tol_col=0.01765 tol_phase=0.01712 (5 sigma binomial) p0_given_collision=0.79317
+CASE flights phase_frequency checks=3
+NOTE flights_joint_cdf N=20000 tol=5 sigma binomial per cell
+CASE flights joint_cdf checks=6
+NOTE flights_avg_sigma_biased N=20000 tol=0.01766 S_true=0.47805 S_avg=0.0000454
+CASE flights avg_sigma_biased checks=4
+NOTE flights_pi_reset_biased S_full=0.108986 S_reset=0.080664 (resetting pi per segment is biased)
+CASE flights pi_reset_biased checks=2
+CASE flights validation checks=14
+CASE flights stability checks=1520
+GROUP flights cases=8 checks=1857 COMPLETE
+CASE transport vacuum_preserved checks=8
+NOTE transport_surface_lighting_posterior N=20000 tol=0.02607 expected=0.49430 wrong=0.36561
+CASE transport surface_lighting_posterior checks=6
+NOTE transport_shadow_occlusion N=20000 tol=0.01124 expected=0.21313
+CASE transport shadow_occlusion checks=4
+NOTE transport_posterior_across_bounce N=40000 tol=0.01605 expected=0.23339 wrong=0.17464
+CASE transport posterior_across_bounce checks=8
+NOTE transport_multi_volume_cutoff N=4000 collisions=12000 expected_p0=0.36699 tol=0.05 (~11 sigma)
+CASE transport multi_volume_cutoff checks=7
+NOTE transport_emit_through_medium N=20000 S2=0.16965 tol=5 sigma binomial
+CASE transport emit_through_medium checks=7
+CASE transport config_validation checks=17
+GROUP transport cases=7 checks=57 COMPLETE
+TARGET_COMPLETE cases=19
