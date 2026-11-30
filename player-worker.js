@@ -24,6 +24,31 @@
 var CPlayerWorker = function() {
 
   //----------------------------------------------------------------------------
+  // Seeded white noise source
+  //----------------------------------------------------------------------------
+
+  // The noise oscillator uses a seeded xorshift generator. This makes a render
+  // repeatable: the same song + seed always produces the same samples, no
+  // matter what was rendered before, so a selection matches the corresponding
+  // slice of a full render.
+  var rngState = 0;
+
+  var seedRng = function (seed) {
+    // Any non-zero 32 bit state works; fall back to a fixed non-zero value.
+    rngState = (seed >>> 0) || 0x9e3779b9;
+  };
+
+  var nextRandom = function () {
+    var x = rngState;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    rngState = x >>> 0;
+    // 32 bit unsigned -> [0, 1)
+    return rngState / 4294967296;
+  };
+
+  //----------------------------------------------------------------------------
   // Private methods
   //----------------------------------------------------------------------------
 
@@ -51,23 +76,26 @@ var CPlayerWorker = function() {
     return 0.003959503758 * Math.pow(2, (n-128)/12);
   };
 
-  var createNote = function (instr, n, rowLen) {
-    var osc1 = mOscillators[instr.i[0]],
-        o1vol = instr.i[1],
-        o1xenv = instr.i[3]/32,
-        osc2 = mOscillators[instr.i[4]],
-        o2vol = instr.i[5],
-        o2xenv = instr.i[8]/32,
-        noiseVol = instr.i[9],
-        attack = instr.i[10] * instr.i[10] * 4,
-        sustain = instr.i[11] * instr.i[11] * 4,
-        release = instr.i[12] * instr.i[12] * 4,
+  // Create one note (attack + sustain + release) from a snapshot of the
+  // instrument parameters. `ii` is an array of the 29 instrument parameters.
+  var createNote = function (ii, n, rowLen) {
+    var osc1 = mOscillators[ii[0]],
+        o1vol = ii[1],
+        o1xenv = ii[3]/32,
+        osc2 = mOscillators[ii[4]],
+        o2vol = ii[5],
+        o2xenv = ii[8]/32,
+        noiseVol = ii[9],
+        attack = ii[10] * ii[10] * 4,
+        sustain = ii[11] * ii[11] * 4,
+        release = ii[12] * ii[12] * 4,
         releaseInv = 1 / release,
-        expDecay = -instr.i[13]/16,
-        arp = instr.i[14],
-        arpInterval = rowLen * Math.pow(2, 2 - instr.i[15]);
+        expDecay = -ii[13]/16,
+        arp = ii[14],
+        arpInterval = rowLen * Math.pow(2, 2 - ii[15]);
 
-    var noteBuf = new Int32Array(attack + sustain + release);
+    var noteLen = attack + sustain + release;
+    var noteBuf = new Int32Array(noteLen);
 
     // Re-trig oscillators
     var c1 = 0, c2 = 0;
@@ -76,15 +104,15 @@ var CPlayerWorker = function() {
     var j, j2, e, t, rsample, o1t, o2t;
 
     // Generate one note (attack + sustain + release)
-    for (j = 0, j2 = 0; j < attack + sustain + release; j++, j2++) {
+    for (j = 0, j2 = 0; j < noteLen; j++, j2++) {
       if (j2 >= 0) {
         // Switch arpeggio note.
         arp = (arp >> 8) | ((arp & 255) << 4);
         j2 -= arpInterval;
 
         // Calculate note frequencies for the oscillators
-        o1t = getnotefreq(n + (arp & 15) + instr.i[2] - 128);
-        o2t = getnotefreq(n + (arp & 15) + instr.i[6] - 128) * (1 + 0.0008 * instr.i[7]);
+        o1t = getnotefreq(n + (arp & 15) + ii[2] - 128);
+        o2t = getnotefreq(n + (arp & 15) + ii[6] - 128) * (1 + 0.0008 * ii[7]);
       }
 
       // Envelope
@@ -106,7 +134,7 @@ var CPlayerWorker = function() {
 
       // Noise oscillator
       if (noiseVol) {
-        rsample += (2 * Math.random() - 1) * noiseVol;
+        rsample += (2 * nextRandom() - 1) * noiseVol;
       }
 
       // Add to (mono) channel buffer
@@ -135,29 +163,73 @@ var CPlayerWorker = function() {
   //----------------------------------------------------------------------------
 
   // Initialize buffers etc.
+  //
+  // opts (all optional):
+  //   firstRow, lastRow, firstCol, lastCol - the old row/column selection.
+  //   startSample, endSample               - sample range [start, end) in
+  //                                          stereo frames, measured from the
+  //                                          very start of the song.
+  //   seed                                 - seed for the noise oscillator.
   this.init = function (song, opts) {
     // Handle optional arguments
     this.firstRow = 0;
     this.lastRow = song.endPattern;
     this.firstCol = 0;
     this.lastCol = song.numChannels - 1;
+    this.seed = 0;
     if (opts) {
-      this.firstRow = opts.firstRow;
-      this.lastRow = opts.lastRow;
-      this.firstCol = opts.firstCol;
-      this.lastCol = opts.lastCol;
+      if (opts.firstRow !== undefined) this.firstRow = opts.firstRow;
+      if (opts.lastRow !== undefined) this.lastRow = opts.lastRow;
+      if (opts.firstCol !== undefined) this.firstCol = opts.firstCol;
+      if (opts.lastCol !== undefined) this.lastCol = opts.lastCol;
+      if (opts.seed !== undefined) this.seed = opts.seed;
     }
 
     // Prepare song info
     this.song = song;
+    this.rowLen = song.rowLen;
+    this.patternLen = song.patternLen;
+
+    // Old (row based) render range.
     this.numSamples = song.rowLen * song.patternLen * (this.lastRow - this.firstRow + 1);
     this.numWords = this.numSamples * 2;
 
-    // Create work buffers (initially cleared)
-    this.mixBufWork = new Int32Array(this.numWords);
+    // Optional sample selection, expressed in stereo frames relative to the
+    // start of the song. [start, end), left inclusive and right exclusive.
+    this.hasSelection = false;
+    this.selStart = 0;
+    this.selEnd = 0;
+    if (opts && (opts.startSample !== undefined || opts.endSample !== undefined)) {
+      var songLen = song.rowLen * song.patternLen * (song.endPattern + 1);
+      this.hasSelection = true;
+      this.selStart = opts.startSample !== undefined ? opts.startSample : 0;
+      this.selEnd = opts.endSample !== undefined ? opts.endSample : songLen;
+    }
   };
 
-  // Generate audio data for a single track
+  // The longest delay (in frames) used anywhere in the rendered track, so the
+  // selection renderer knows how much effect history it must retain. The delay
+  // length is instrument parameter 29 (i[28]) times the row length.
+  var maxDelayFrames = function (instr, firstRow, lastRow, patternLen, rowLen) {
+    var param = instr.i[28];
+    for (var p = firstRow; p <= lastRow; ++p) {
+      var cp = instr.p[p];
+      if (!cp) {
+        continue;
+      }
+      for (var row = 0; row < patternLen; ++row) {
+        if (instr.c[cp - 1].f[row] === 29) {
+          var v = instr.c[cp - 1].f[row + patternLen] || 0;
+          if (v > param) {
+            param = v;
+          }
+        }
+      }
+    }
+    return (param * rowLen & ~1) / 2;
+  };
+
+  // Generate audio data for a single track (old, row based selection).
   this.generate = function () {
     // Local variables
     var i, j, b, p, row, col, currentCol, n, cp,
@@ -170,8 +242,13 @@ var CPlayerWorker = function() {
           waveSamples = this.numSamples,
           waveWords = this.numWords,
           instr = this.song.songData[currentCol],
-          rowLen = this.song.rowLen,
-          patternLen = this.song.patternLen;
+          rowLen = this.rowLen,
+          patternLen = this.patternLen;
+
+      // Work on a snapshot of the instrument parameters so that effect
+      // commands run by this render cannot leak into a later render of the
+      // same song object.
+      var iState = instr.i.slice();
 
       // Clear effect state
       var low = 0, band = 0, high;
@@ -179,6 +256,9 @@ var CPlayerWorker = function() {
 
       // Clear note cache.
       var noteCache = [];
+
+      // Seed the noise generator for a repeatable render.
+      seedRng(this.seed);
 
       // Patterns
       for (p = this.firstRow; p <= this.lastRow; ++p) {
@@ -189,7 +269,7 @@ var CPlayerWorker = function() {
             // Execute effect command.
             var cmdNo = cp ? instr.c[cp - 1].f[row] : 0;
             if (cmdNo) {
-              instr.i[cmdNo - 1] = instr.c[cp - 1].f[row + patternLen] || 0;
+              iState[cmdNo - 1] = instr.c[cp - 1].f[row + patternLen] || 0;
 
               // Clear the note cache since the instrument has changed.
               if (cmdNo < 17) {
@@ -198,19 +278,19 @@ var CPlayerWorker = function() {
             }
 
             // Put performance critical instrument properties in local variables
-            var oscLFO = mOscillators[instr.i[16]],
-                lfoAmt = instr.i[17] / 512,
-                lfoFreq = Math.pow(2, instr.i[18] - 9) / rowLen,
-                fxLFO = instr.i[19],
-                fxFilter = instr.i[20],
-                fxFreq = instr.i[21] * 43.23529 * 3.141592 / 44100,
-                q = 1 - instr.i[22] / 255,
-                dist = instr.i[23] * 1e-5,
-                drive = instr.i[24] / 32,
-                panAmt = instr.i[25] / 512,
-                panFreq = 6.283184 * Math.pow(2, instr.i[26] - 9) / rowLen,
-                dlyAmt = instr.i[27] / 255,
-                dly = instr.i[28] * rowLen & ~1;  // Must be an even number
+            var oscLFO = mOscillators[iState[16]],
+                lfoAmt = iState[17] / 512,
+                lfoFreq = Math.pow(2, iState[18] - 9) / rowLen,
+                fxLFO = iState[19],
+                fxFilter = iState[20],
+                fxFreq = iState[21] * 43.23529 * 3.141592 / 44100,
+                q = 1 - iState[22] / 255,
+                dist = iState[23] * 1e-5,
+                drive = iState[24] / 32,
+                panAmt = iState[25] / 512,
+                panFreq = 6.283184 * Math.pow(2, iState[26] - 9) / rowLen,
+                dlyAmt = iState[27] / 255,
+                dly = iState[28] * rowLen & ~1;  // Must be an even number
 
             // Calculate start sample number for this row in the pattern
             rowStartSample = ((p - this.firstRow) * patternLen + row) * rowLen;
@@ -220,7 +300,7 @@ var CPlayerWorker = function() {
               n = cp ? instr.c[cp - 1].n[row + col * patternLen] : 0;
               if (n) {
                 if (!noteCache[n]) {
-                  noteCache[n] = createNote(instr, n, rowLen);
+                  noteCache[n] = createNote(iState, n, rowLen);
                 }
 
                 // Copy note from the note cache
@@ -303,6 +383,212 @@ var CPlayerWorker = function() {
     }
   };
 
+  // Generate a sample range of the selected tracks.
+  //
+  // The tracks are replayed from the very beginning of the song so that notes
+  // held over from earlier patterns, filter tails and the stereo cross delay
+  // are all correct inside the selection. No PCM is stored for the part of the
+  // song before the selection: the dry signal is streamed from the notes that
+  // are currently sounding, and only the delay history (bounded by the longest
+  // delay in the song) is kept besides the selection itself.
+  this.generateSelection = function () {
+    var selStart = this.selStart,
+        selEnd = this.selEnd,
+        selLen = selEnd - selStart,
+        song = this.song,
+        rowLen = this.rowLen,
+        patternLen = this.patternLen,
+        lastPattern = song.endPattern;
+
+    if (selLen <= 0) {
+      this.mixBufWork = new Int32Array(0);
+      return;
+    }
+
+    var mixBuf = new Int32Array(selLen * 2);
+
+    for (var currentCol = this.firstCol; currentCol <= this.lastCol; currentCol++) {
+      var instr = song.songData[currentCol];
+
+      // Snapshot of the instrument parameters (effect commands mutate it).
+      var iState = instr.i.slice();
+
+      // Effect state.
+      var low = 0, band = 0, high;
+      var lsample, filterActive = false;
+
+      // Note cache and the notes that are currently sounding.
+      var noteCache = [];
+      var active = [];
+
+      // Seeded noise, identical to the one used by a full render.
+      seedRng(this.seed);
+
+      // Cross-delay history. The delay length may differ between rows, so the
+      // ring is sized after the longest delay in the song. It starts out
+      // silent, exactly like the channel buffer of a full render.
+      var histFrames = maxDelayFrames(instr, 0, lastPattern, patternLen, rowLen);
+      var histL = histFrames > 0 ? new Int32Array(histFrames) : null;
+      var histR = histFrames > 0 ? new Int32Array(histFrames) : null;
+
+      var done = false;
+      for (var p = 0; p <= lastPattern && !done; ++p) {
+        var cp = instr.p[p];
+
+        for (var row = 0; row < patternLen; ++row) {
+          var cmdNo = cp ? instr.c[cp - 1].f[row] : 0;
+          if (cmdNo) {
+            iState[cmdNo - 1] = instr.c[cp - 1].f[row + patternLen] || 0;
+            if (cmdNo < 17) {
+              noteCache = [];
+            }
+          }
+
+          var oscLFO = mOscillators[iState[16]],
+              lfoAmt = iState[17] / 512,
+              lfoFreq = Math.pow(2, iState[18] - 9) / rowLen,
+              fxLFO = iState[19],
+              fxFilter = iState[20],
+              fxFreq = iState[21] * 43.23529 * 3.141592 / 44100,
+              q = 1 - iState[22] / 255,
+              dist = iState[23] * 1e-5,
+              drive = iState[24] / 32,
+              panAmt = iState[25] / 512,
+              panFreq = 6.283184 * Math.pow(2, iState[26] - 9) / rowLen,
+              dlyAmt = iState[27] / 255,
+              dlyFrames = (iState[28] * rowLen & ~1) / 2;
+
+          var rowStartSample = (p * patternLen + row) * rowLen;
+
+          // Nothing in this row (or any later row) can affect the selection.
+          if (rowStartSample >= selEnd) {
+            done = true;
+            break;
+          }
+
+          // Trigger the row's notes.
+          for (var col = 0; col < 4; ++col) {
+            var n = cp ? instr.c[cp - 1].n[row + col * patternLen] : 0;
+            if (n) {
+              if (!noteCache[n]) {
+                noteCache[n] = createNote(iState, n, rowLen);
+              }
+              active.push({buf: noteCache[n], start: rowStartSample});
+            }
+          }
+
+          // Forget notes that have already finished.
+          var keep = [];
+          for (var ai = 0; ai < active.length; ++ai) {
+            if (active[ai].start + active[ai].buf.length > rowStartSample) {
+              keep.push(active[ai]);
+            }
+          }
+          active = keep;
+
+          for (var j = 0; j < rowLen; ++j) {
+            var frame = rowStartSample + j;
+
+            // Dry mono-sample, streamed from the notes that cover it.
+            var dry = 0;
+            for (var bi = 0; bi < active.length; ++bi) {
+              var off = frame - active[bi].start;
+              if (off >= 0 && off < active[bi].buf.length) {
+                dry += active[bi].buf[off];
+              }
+            }
+            var rs = dry;
+
+            var k = frame * 2;
+
+            // We only do effects if we have some sound input
+            if (rs || filterActive) {
+              // State variable filter
+              var ff = fxFreq;
+              if (fxLFO) {
+                ff *= oscLFO(lfoFreq * k) * lfoAmt + 0.5;
+              }
+              ff = 1.5 * Math.sin(ff);
+              low += ff * band;
+              high = q * (rs - band) - low;
+              band += ff * high;
+              rs = fxFilter == 3 ? band : fxFilter == 1 ? high : low;
+
+              // Distortion
+              if (dist) {
+                rs *= dist;
+                rs = rs < 1 ? rs > -1 ? osc_sin(rs*.25) : -1 : 1;
+                rs /= dist;
+              }
+
+              // Drive
+              rs *= drive;
+
+              // Is the filter active (i.e. still audiable)?
+              filterActive = rs * rs > 1e-5;
+
+              // Panning
+              var t = Math.sin(panFreq * k) * panAmt + 0.5;
+              lsample = rs * (1 - t);
+              rs *= t;
+            } else {
+              lsample = 0;
+            }
+
+            // Delay is always done, since it does not need sound input.
+            if (dlyFrames === 0) {
+              // A zero delay means `k >= dly` is always true in the original
+              // renderer, so it reads the current frame before it is stored:
+              // the right channel then still holds the dry mono value, and the
+              // left (odd) slot has not been written at all.
+              rs += dry * dlyAmt;
+            } else if (frame >= dlyFrames) {
+              var di = (frame - dlyFrames) % histFrames;
+              // Left channel = left + right[-p] * t
+              lsample += histR[di] * dlyAmt;
+
+              // Right channel = right + left[-p] * t
+              rs += histL[di] * dlyAmt;
+            }
+
+            lsample = lsample | 0;
+            rs = rs | 0;
+
+            // Record this frame as delay history.
+            if (histFrames > 0) {
+              var hi = frame % histFrames;
+              histL[hi] = lsample;
+              histR[hi] = rs;
+            }
+
+            // Keep the sample if it belongs to the selection.
+            if (frame >= selStart) {
+              var w = (frame - selStart) * 2;
+              mixBuf[w] += lsample;
+              mixBuf[w+1] += rs;
+            }
+          }
+        }
+
+        if (done) {
+          break;
+        }
+
+        // Post progress to the main thread...
+        var progress = (currentCol - this.firstCol +
+                        (p + 1) / (lastPattern + 1)) /
+                       (this.lastCol - this.firstCol + 1);
+        postMessage({
+          cmd: "progress",
+          progress: progress,
+          buffer: null
+        });
+      }
+    }
+
+    this.mixBufWork = mixBuf;
+  };
+
   // Get the final buffer (as generated by the generate() method).
   this.getBuf = function () {
     // We no longer need the channel working buffer
@@ -318,7 +604,13 @@ onmessage = function (event) {
   if (event.data.cmd === "generate") {
     // Generate the sound data.
     gPlayerWorker.init(event.data.song, event.data.opts);
-    gPlayerWorker.generate();
+    if (gPlayerWorker.hasSelection) {
+      gPlayerWorker.generateSelection();
+    } else {
+      // Old messages: allocate the full mix buffer and render by row.
+      gPlayerWorker.mixBufWork = new Int32Array(gPlayerWorker.numWords);
+      gPlayerWorker.generate();
+    }
 
     // Signal that we are done, and send the resulting buffer over to the main
     // thread.
@@ -329,4 +621,3 @@ onmessage = function (event) {
     });
   }
 };
-
