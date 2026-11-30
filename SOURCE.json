@@ -1,0 +1,10 @@
+{
+  "repo": "https://github.com/ghaerr/agg-2.6",
+  "commit": "c4f36b4432142f22c0bf82c6fbdb41567a236be2",
+  "license": "Anti-Grain Geometry permissive notice (AGG 2.4)",
+  "exported": [
+    "README.md",
+    "agg-src/copying",
+    "agg-src/include"
+  ]
+}
