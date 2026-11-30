@@ -70,7 +70,8 @@ enum error {
   EBUR128_ERROR_NOMEM,
   EBUR128_ERROR_INVALID_MODE,
   EBUR128_ERROR_INVALID_CHANNEL_INDEX,
-  EBUR128_ERROR_NO_CHANGE
+  EBUR128_ERROR_NO_CHANGE,
+  EBUR128_ERROR_INVALID_STATE
 };
 
 /** \enum mode
@@ -91,7 +92,9 @@ enum mode {
   /** can call ebur128_true_peak */
   EBUR128_MODE_TRUE_PEAK = (1 << 5) | EBUR128_MODE_M | EBUR128_MODE_SAMPLE_PEAK,
   /** uses histogram algorithm to calculate loudness */
-  EBUR128_MODE_HISTOGRAM = (1 << 6)
+  EBUR128_MODE_HISTOGRAM = (1 << 6),
+  /** enable true peak overrun event detection (requires TRUE_PEAK) */
+  EBUR128_MODE_TRUE_PEAK_EVENTS = (1 << 7) | EBUR128_MODE_TRUE_PEAK
 };
 
 /** forward declaration of ebur128_state_internal */
@@ -414,6 +417,113 @@ int ebur128_prev_true_peak(ebur128_state* st,
  *      been set.
  */
 int ebur128_relative_threshold(ebur128_state* st, double* out);
+
+/** \brief A true peak overrun event for one channel.
+ *
+ *  All phase coordinates are quarter-frame positions (oversampled rate
+ *  is 4x the input rate), starting at zero for the first input frame.
+ *  The interval [start_phase, end_phase) is half-open: the event starts
+ *  at the first phase strictly above the high threshold and ends just
+ *  after the last phase that has not returned to or below the low
+ *  threshold.
+ */
+typedef struct {
+  unsigned int channel;     /**< Zero based channel index. */
+  unsigned long start_phase; /**< First phase strictly above high
+                                  threshold. */
+  unsigned long peak_phase;  /**< Phase with the largest absolute
+                                  amplitude in the event; the earliest
+                                  position wins ties. */
+  unsigned long end_phase;   /**< One past the last phase belonging to
+                                  the event. */
+  double peak_value;         /**< Absolute amplitude at peak_phase. */
+} ebur128_true_peak_event;
+
+/** \brief Enable true peak overrun event detection.
+ *
+ *  Turns on per-channel hysteresis event tracking on top of the existing
+ *  true peak measurement.  Once enabled the measurement is locked to the
+ *  current sample rate (must be 48000 Hz) and channel count; attempts to
+ *  change those parameters via ebur128_change_parameters() are rejected
+ *  with EBUR128_ERROR_INVALID_STATE and leave the state untouched.
+ *
+ *  The same polyphase FIR interpolator used for ebur128_true_peak() is
+ *  reused; integer sample maxima are never treated as true peak events.
+ *  Existing loudness, sample peak and true peak queries return exactly
+ *  the same values as before enabling events.
+ *
+ *  @param st library state.
+ *  @param high_threshold absolute amplitude that strictly opens an event
+ *                        (for example 1.0 for 0 dBTP).
+ *  @param low_threshold absolute amplitude at or below which an open
+ *                       event closes; must be <= high_threshold.
+ *  @param fifo_capacity maximum number of completed events retained for
+ *                       consumption; when full the oldest completed event
+ *                       is dropped and counted.  Must be at least 1.
+ *  @return
+ *    - EBUR128_SUCCESS on success.
+ *    - EBUR128_ERROR_INVALID_MODE if EBUR128_MODE_TRUE_PEAK is not set,
+ *      or events are already enabled.
+ *    - EBUR128_ERROR_INVALID_STATE if the sample rate is not 48000 Hz.
+ *    - EBUR128_ERROR_NOMEM on memory allocation failure.
+ */
+int ebur128_true_peak_events_enable(ebur128_state* st,
+                                    double high_threshold,
+                                    double low_threshold,
+                                    size_t fifo_capacity);
+
+/** \brief Finish pending interpolator phases and close open events.
+ *
+ *  Processes the remaining FIR delay line with zero padded input so
+ *  that every valid quarter-frame phase in [0, frames*4) is evaluated.
+ *  The padding is not fed into the loudness or peak measurements.  Any
+ *  event still open afterwards is closed at the last valid phase.
+ *
+ *  Calling this more than once has no effect.  Passing zero-length input
+ *  to add_frames() or querying measurements does not finalize.
+ *
+ *  @param st library state.
+ *  @return EBUR128_SUCCESS on success, EBUR128_ERROR_INVALID_MODE if
+ *          events are not enabled.
+ */
+int ebur128_true_peak_events_finish(ebur128_state* st);
+
+/** \brief Number of completed events waiting to be consumed.
+ *
+ *  Events that were dropped because the FIFO was full are not included;
+ *  use ebur128_true_peak_events_dropped() to count them.
+ *
+ *  @param st library state.
+ *  @param out number of retrievable events.
+ *  @return EBUR128_SUCCESS or EBUR128_ERROR_INVALID_MODE.
+ */
+int ebur128_true_peak_events_pending(ebur128_state* st, size_t* out);
+
+/** \brief Consume up to max_events completed events.
+ *
+ *  Events are ordered by end phase, then channel number.  Already
+ *  consumed events are removed; events whose hysteresis interval has not
+ *  closed yet are never returned.  Partial consumption in multiple calls
+ *  does not affect still-open events.
+ *
+ *  @param st library state.
+ *  @param events caller provided array of at least max_events entries.
+ *  @param max_events capacity of the events array.
+ *  @param out number of events written (may be less than max_events).
+ *  @return EBUR128_SUCCESS or EBUR128_ERROR_INVALID_MODE.
+ */
+int ebur128_true_peak_events_consume(ebur128_state* st,
+                                     ebur128_true_peak_event* events,
+                                     size_t max_events,
+                                     size_t* out);
+
+/** \brief Number of completed events dropped due to FIFO overflow.
+ *
+ *  @param st library state.
+ *  @param out cumulative dropped event count.
+ *  @return EBUR128_SUCCESS or EBUR128_ERROR_INVALID_MODE.
+ */
+int ebur128_true_peak_events_dropped(ebur128_state* st, size_t* out);
 
 #ifdef __cplusplus
 }

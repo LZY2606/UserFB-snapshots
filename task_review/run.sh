@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-log=$(mktemp)
+log=$(mktemp "${TMPDIR:-/tmp}/ebur128.XXXXXX")
 trap 'rm -f "$log"' EXIT
 export TASK_REVIEW_TARGET='task_support/overrun_events_test.c'
 export TASK_REVIEW_ROOT="$PWD"

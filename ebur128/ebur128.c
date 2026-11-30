@@ -164,6 +164,41 @@ typedef double (*interp_reduce_fn)(void* context,
                                    double accumulator,
                                    float sample);
 
+/** Per-channel hysteresis state and completed-event FIFO for the optional
+ *  true peak overrun event interface. */
+struct ebur128_tp_events {
+  /** Dedicated interpolator so event tracking never mutates the
+   *  interpolator state used by ebur128_true_peak().  It is created with
+   *  the same taps/factor and fed the same samples, so its phase values
+   *  are identical to the true peak interpolator's. */
+  interpolator* interp;
+  double high_threshold;
+  double low_threshold;
+  /** FIFO storage of completed events, kept in (end_phase, channel) order,
+   *  compacted toward index 0 after consumption. */
+  ebur128_true_peak_event* fifo;
+  size_t fifo_capacity;
+  size_t fifo_used;
+  /** Number of completed events dropped because the FIFO was full. */
+  size_t dropped;
+  /** One entry per channel: whether an event is currently open. */
+  unsigned char* active;
+  /** One entry per channel: event start phase. */
+  unsigned long* start_phase;
+  /** One entry per channel: phase of the current peak. */
+  unsigned long* peak_phase;
+  /** One entry per channel: amplitude of the current peak. */
+  double* peak_value;
+  /** One entry per channel: next causal interpolator output index. */
+  unsigned long* causal_phase;
+  /** FIR group delay in quarter-frame phases. */
+  unsigned long group_delay;
+  /** Total input frames fed to the interpolator since enabling. */
+  unsigned long frames_total;
+  /** Whether ebur128_true_peak_events_finish() has run. */
+  int finished;
+};
+
 /** BS.1770 filter state. */
 typedef double filter_state[FILTER_STATE_SIZE];
 
@@ -233,6 +268,8 @@ struct ebur128_state_internal {
   struct ebur128_block_energy* block_energy_cache;
   /** Number of 100 ms blocks in audio_data. */
   size_t block_energy_cache_size;
+  /** Optional true peak overrun event tracking; NULL when disabled. */
+  struct ebur128_tp_events* tp_events;
 };
 
 static const double relative_gate = -10.0;
@@ -723,6 +760,7 @@ ebur128_init(unsigned int channels, unsigned long samplerate, int mode) {
   st->d->audio_data = NULL;
   st->d->block_energy_cache = NULL;
   st->d->block_energy_cache_size = 0;
+  st->d->tp_events = NULL;
   errcode = ebur128_reinitialize_audio_data(st, st->d->window);
   CHECK_ERROR(errcode, 0, free_prev_true_peak)
 
@@ -815,6 +853,16 @@ void ebur128_destroy(ebur128_state** st) {
     free(entry);
   }
   ebur128_destroy_resampler(*st);
+  if ((*st)->d->tp_events) {
+    interp_destroy((*st)->d->tp_events->interp);
+    free((*st)->d->tp_events->fifo);
+    free((*st)->d->tp_events->active);
+    free((*st)->d->tp_events->start_phase);
+    free((*st)->d->tp_events->peak_phase);
+    free((*st)->d->tp_events->peak_value);
+    free((*st)->d->tp_events->causal_phase);
+    free((*st)->d->tp_events);
+  }
   free((*st)->d);
   free(*st);
   *st = NULL;
@@ -836,6 +884,179 @@ static EBUR128_FORCE_INLINE double ebur128_true_peak_sample(
 static void ebur128_check_true_peak(ebur128_state* st, size_t frames) {
   interp_process(st->d->interp, frames, st->d->resampler_buffer_input,
                  st->d->prev_true_peak, ebur128_true_peak_sample, NULL);
+}
+
+/* ---- Optional true peak overrun event tracking --------------------------- */
+
+/* Append a completed event to the per-state FIFO, keeping the storage
+ * sorted by (end_phase, channel) so consumption order matches the required
+ * output order and index 0 always holds the oldest completed event. */
+static void ebur128_tp_event_push(ebur128_state* st, unsigned int channel,
+                                  unsigned long start, unsigned long peak_pos,
+                                  double peak_val, unsigned long end) {
+  struct ebur128_tp_events* ev = st->d->tp_events;
+  ebur128_true_peak_event event;
+  size_t pos;
+  size_t i;
+
+  event.channel = channel;
+  event.start_phase = start;
+  event.peak_phase = peak_pos;
+  event.end_phase = end;
+  event.peak_value = peak_val;
+
+  if (ev->fifo_used == ev->fifo_capacity) {
+    /* FIFO full: drop the oldest completed event (smallest end phase,
+     * then smallest channel) and count it.  Active events are never
+     * dropped; they have no FIFO slot yet. */
+    memmove(&ev->fifo[0], &ev->fifo[1],
+            (ev->fifo_capacity - 1) * sizeof(ebur128_true_peak_event));
+    ev->fifo_used--;
+    ev->dropped++;
+  }
+
+  /* Find the first slot that sorts after the new event. */
+  pos = ev->fifo_used;
+  for (i = 0; i < ev->fifo_used; ++i) {
+    if (ev->fifo[i].end_phase > end ||
+        (ev->fifo[i].end_phase == end && ev->fifo[i].channel > channel)) {
+      pos = i;
+      break;
+    }
+  }
+  if (pos < ev->fifo_used) {
+    memmove(&ev->fifo[pos + 1], &ev->fifo[pos],
+            (ev->fifo_used - pos) * sizeof(ebur128_true_peak_event));
+  }
+  ev->fifo[pos] = event;
+  ev->fifo_used++;
+}
+
+/* Reduce callback invoked once per oversampled phase.  The per-channel
+ * accumulator is unused; the persistent causal output counter lives in the
+ * event state so that flush calls continue where streaming left off. */
+static double ebur128_tp_event_reduce(void* context, unsigned int channel,
+                                      double accumulator, float sample) {
+  ebur128_state* st = (ebur128_state*) context;
+  struct ebur128_tp_events* ev = st->d->tp_events;
+  double absolute;
+  unsigned long causal;
+  unsigned long phase;
+  unsigned long max_phase;
+
+  (void) accumulator;
+
+  causal = ev->causal_phase[channel]++;
+  /* Convert the causal FIR output coordinate to an input-aligned
+   * coordinate by subtracting the actual group delay. */
+  if (causal < ev->group_delay) {
+    /* Left side invalid phase: do not feed the hysteresis. */
+    return 0.0;
+  }
+  phase = causal - ev->group_delay;
+  max_phase = ev->frames_total * 4;
+  if (phase >= max_phase) {
+    /* Outside the valid input range; ignore. */
+    return 0.0;
+  }
+
+  absolute = fabs((double) sample);
+
+  if (!ev->active[channel]) {
+    if (absolute > ev->high_threshold) {
+      ev->active[channel] = 1;
+      ev->start_phase[channel] = phase;
+      ev->peak_phase[channel] = phase;
+      ev->peak_value[channel] = absolute;
+    }
+  } else {
+    if (absolute > ev->peak_value[channel]) {
+      /* Strictly larger only, so the earliest position wins ties. */
+      ev->peak_value[channel] = absolute;
+      ev->peak_phase[channel] = phase;
+    }
+    if (absolute <= ev->low_threshold) {
+      /* Half-open interval: this phase is no longer part of the event. */
+      ebur128_tp_event_push(st, channel, ev->start_phase[channel],
+                            ev->peak_phase[channel], ev->peak_value[channel],
+                            phase);
+      ev->active[channel] = 0;
+    }
+  }
+  return 0.0;
+}
+
+/* Runs the interpolator over the resampler input buffer while tracking
+ * hysteresis events.  The true peak accumulators are unaffected because
+ * event tracking uses its own accumulator array. */
+static void ebur128_tp_events_process(ebur128_state* st, size_t frames) {
+  struct ebur128_tp_events* ev = st->d->tp_events;
+  double accumulators[VALIDATE_MAX_CHANNELS];
+  size_t c;
+
+  (void) frames;
+
+  if (!ev || ev->finished) {
+    return;
+  }
+
+  for (c = 0; c < (size_t) st->channels; ++c) {
+    accumulators[c] = 0.0;
+  }
+
+  interp_process(ev->interp, frames, st->d->resampler_buffer_input,
+                 accumulators, ebur128_tp_event_reduce, st);
+}
+
+/* Pads the FIR delay line with zeros so every valid phase up to
+ * frames_total*4 is produced, then closes any event that is still open.
+ * The zero padding is never fed to the loudness/sample-peak/true-peak
+ * measurements. */
+static void ebur128_tp_events_flush(ebur128_state* st) {
+  struct ebur128_tp_events* ev = st->d->tp_events;
+  unsigned long max_phase;
+  unsigned int c;
+
+  if (!ev || ev->finished) {
+    return;
+  }
+  ev->finished = 1;
+
+  max_phase = ev->frames_total * 4;
+
+  /* Drive the event interpolator with zeros until every channel has
+   * produced the causal outputs covering all valid phases.  Feeding
+   * `delay` zero frames flushes every sample still held in the delay
+   * line; phases past the valid range are discarded by the reduce
+   * callback.  The measurement interpolator is not touched. */
+  {
+    const size_t channels = st->channels;
+    const size_t delay = ev->interp->delay;
+    float* zeros;
+    double accumulators[VALIDATE_MAX_CHANNELS];
+    size_t i;
+
+    zeros = (float*) calloc(delay * channels, sizeof(float));
+    if (!zeros) {
+      /* If the flush cannot be allocated, still close open events below. */
+    } else {
+      for (i = 0; i < channels; ++i) {
+        accumulators[i] = 0.0;
+      }
+      interp_process(ev->interp, delay, zeros, accumulators,
+                     ebur128_tp_event_reduce, st);
+      free(zeros);
+    }
+  }
+
+  /* Close any events still open at the end of the valid range. */
+  for (c = 0; c < st->channels; ++c) {
+    if (ev->active[c]) {
+      ebur128_tp_event_push(st, c, ev->start_phase[c], ev->peak_phase[c],
+                            ev->peak_value[c], max_phase);
+      ev->active[c] = 0;
+    }
+  }
 }
 
 #if (defined(__aarch64__) || defined(__arm64__)) && !defined(_MSC_VER)
@@ -980,6 +1201,12 @@ static EBUR128_FORCE_INLINE void ebur128_filter_impl(ebur128_state* st,
       }
     }
     ebur128_check_true_peak(st, frames);
+    if (st->d->tp_events) {
+      /* Reuse the already filled resampler buffer; the event pass keeps
+       * its own accumulators so the true peak readings above are untouched. */
+      st->d->tp_events->frames_total += (unsigned long) frames;
+      ebur128_tp_events_process(st, frames);
+    }
   }
 
   {
@@ -1219,6 +1446,13 @@ int ebur128_change_parameters(ebur128_state* st,
 #endif
 
   VALIDATE_CHANNELS_AND_SAMPLERATE(EBUR128_ERROR_NOMEM);
+
+  /* With event tracking enabled the measurement is fixed to the initial
+   * sample rate and channel count; reject any change but keep the state. */
+  if (st->d->tp_events &&
+      (channels != st->channels || samplerate != st->samplerate)) {
+    return EBUR128_ERROR_INVALID_STATE;
+  }
 
   if (channels == st->channels && samplerate == st->samplerate) {
     return EBUR128_ERROR_NO_CHANGE;
@@ -1890,5 +2124,148 @@ int ebur128_prev_true_peak(ebur128_state* st,
 
   *out = EBUR128_MAX(st->d->prev_true_peak[channel_number],
                      st->d->prev_sample_peak[channel_number]);
+  return EBUR128_SUCCESS;
+}
+
+/* ---- Optional true peak overrun event public API ------------------------- */
+
+static void ebur128_tp_events_free(struct ebur128_tp_events* ev) {
+  if (!ev) {
+    return;
+  }
+  interp_destroy(ev->interp);
+  free(ev->fifo);
+  free(ev->active);
+  free(ev->start_phase);
+  free(ev->peak_phase);
+  free(ev->peak_value);
+  free(ev->causal_phase);
+  free(ev);
+}
+
+int ebur128_true_peak_events_enable(ebur128_state* st,
+                                    double high_threshold,
+                                    double low_threshold,
+                                    size_t fifo_capacity) {
+  struct ebur128_tp_events* ev;
+  unsigned int c;
+
+  if ((st->mode & EBUR128_MODE_TRUE_PEAK) != EBUR128_MODE_TRUE_PEAK) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  if (st->d->tp_events) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  /* Only the 48 kHz / 4x oversampling true peak tier is supported. */
+  if (st->samplerate != 48000 || !st->d->interp ||
+      st->d->interp->factor != 4) {
+    return EBUR128_ERROR_INVALID_STATE;
+  }
+  if (!(high_threshold > 0.0) || !(low_threshold > 0.0) ||
+      low_threshold > high_threshold || fifo_capacity == 0) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+
+  ev = (struct ebur128_tp_events*) calloc(1, sizeof(*ev));
+  if (!ev) {
+    return EBUR128_ERROR_NOMEM;
+  }
+
+  /* A separate interpolator instance keeps the delay line used by the
+   * true peak queries untouched while producing identical phase values. */
+  ev->interp = interp_create(st->d->interp->taps, st->d->interp->factor,
+                             st->channels);
+  ev->fifo = (ebur128_true_peak_event*) malloc(
+      fifo_capacity * sizeof(ebur128_true_peak_event));
+  ev->active = (unsigned char*) calloc(st->channels, sizeof(unsigned char));
+  ev->start_phase =
+      (unsigned long*) calloc(st->channels, sizeof(unsigned long));
+  ev->peak_phase =
+      (unsigned long*) calloc(st->channels, sizeof(unsigned long));
+  ev->peak_value = (double*) calloc(st->channels, sizeof(double));
+  ev->causal_phase =
+      (unsigned long*) calloc(st->channels, sizeof(unsigned long));
+
+  if (!ev->interp || !ev->fifo || !ev->active || !ev->start_phase ||
+      !ev->peak_phase || !ev->peak_value || !ev->causal_phase) {
+    ebur128_tp_events_free(ev);
+    return EBUR128_ERROR_NOMEM;
+  }
+
+  ev->high_threshold = high_threshold;
+  ev->low_threshold = low_threshold;
+  ev->fifo_capacity = fifo_capacity;
+  ev->fifo_used = 0;
+  ev->dropped = 0;
+  ev->finished = 0;
+  ev->frames_total = 0;
+  /* For an odd-tap FIR the group delay is (taps - 1) / 2 oversampled
+   * phases, i.e. 24 quarter-frame phases for the 49-tap 4x interpolator. */
+  ev->group_delay = (unsigned long) ((ev->interp->taps - 1) / 2);
+  for (c = 0; c < st->channels; ++c) {
+    ev->causal_phase[c] = 0;
+    ev->active[c] = 0;
+  }
+
+  st->d->tp_events = ev;
+  st->mode |= EBUR128_MODE_TRUE_PEAK_EVENTS;
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_true_peak_events_finish(ebur128_state* st) {
+  if (!st->d->tp_events) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  /* Idempotent: a second call has no effect. */
+  ebur128_tp_events_flush(st);
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_true_peak_events_pending(ebur128_state* st, size_t* out) {
+  if (!st->d->tp_events) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  *out = st->d->tp_events->fifo_used;
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_true_peak_events_consume(ebur128_state* st,
+                                     ebur128_true_peak_event* events,
+                                     size_t max_events,
+                                     size_t* out) {
+  struct ebur128_tp_events* ev;
+  size_t take;
+  size_t i;
+
+  if (!st->d->tp_events) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  ev = st->d->tp_events;
+
+  take = ev->fifo_used < max_events ? ev->fifo_used : max_events;
+  for (i = 0; i < take; ++i) {
+    events[i] = ev->fifo[i];
+  }
+
+  /* Remove the consumed entries from the front of the sorted FIFO; open
+   * events are not in the FIFO and so are unaffected by partial
+   * consumption. */
+  ev->fifo_used -= take;
+  if (ev->fifo_used > 0) {
+    memmove(&ev->fifo[0], &ev->fifo[take],
+            ev->fifo_used * sizeof(ebur128_true_peak_event));
+  }
+
+  if (out) {
+    *out = take;
+  }
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_true_peak_events_dropped(ebur128_state* st, size_t* out) {
+  if (!st->d->tp_events) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  *out = st->d->tp_events->dropped;
   return EBUR128_SUCCESS;
 }
