@@ -1,0 +1,3 @@
+Third-party license completion for this task seed
+
+The main ln source retains its original MIT license. The vendored Freetype-Go dependency is fixed at v0.0.0-20170609003504-e2365dfdc4a0 (full commit e2365dfdc4a05e4b8299a783240d4a7d5a65d4e4). For this seed the FreeType License (FTL) alternative is selected. Its original full text is vendor/github.com/golang/freetype/licenses/ftl.txt; the original GPL alternative is also preserved at licenses/gpl.txt in the same dependency. The upstream LICENSE selection notice and all source copyright headers remain unchanged. Both full texts were copied without modification from the exact dependency revision. No runtime source changes are made by this packaging note.

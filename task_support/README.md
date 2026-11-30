@@ -1,0 +1,1 @@
+baseline 调用真实 Mesh.Intersect、Mesh.Paths 和 Scene.Render，并检查正常命中与坐标。target 要求新增 ln/suggestive_test.go，TestCurvatureFields、TestContourTopology、TestSceneIntegration 都使用 taskcheck.Run(t, func(c *taskcheck.C) { c.Check(实际条件, "说明") })。每组至少一条实际内容断言；不能 Skip 或提前终止进程。target 还会运行 cmd/suggestive 并检查产生的 SVG。此支架只检查测试确实运行，功能正确性须由新增测试的独立数值与连接断言证明。依赖已在 vendor，运行不需要联网。
