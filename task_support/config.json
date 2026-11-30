@@ -1,0 +1,9 @@
+{
+  "target": "tests/regression.mjs",
+  "baseline": "task_support/baseline.mjs",
+  "groups": [
+    "body_twist",
+    "rigid_transform",
+    "boundaries"
+  ]
+}
