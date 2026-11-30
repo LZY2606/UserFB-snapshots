@@ -80,6 +80,18 @@ enum class AudioFileFormat
 };
 
 //=============================================================
+/** Selects which AIFF-C encoding to produce when saving an Aiff file:
+ *  signed integer PCM ('sowt') or IEEE 754 single precision float ('fl32').
+ *  The default keeps the legacy plain-AIFF (big-endian integer) output.
+ */
+enum class AifcOutputType
+{
+    LegacyBigEndianInteger,
+    SowtInteger,
+    Fl32Float
+};
+
+//=============================================================
 template <class T>
 class AudioFile
 {
@@ -164,6 +176,18 @@ public:
     
     /** Sets the sample rate for the audio file. If you use the save() function, this sample rate will be used */
     void setSampleRate (const uint32_t newSampleRate);
+
+    //=============================================================
+    /** Selects the AIFF-C encoding used when saving an Aiff file.
+     *  SowtInteger writes little-endian signed integer PCM ('sowt', 16/24/32 bit),
+     *  Fl32Float writes big-endian IEEE 754 float32 ('fl32', needs a floating
+     *  point sample type and a 32 bit depth). The default keeps writing a plain
+     *  big-endian integer AIFF.
+     */
+    void setAifcOutputType (AifcOutputType type);
+
+    /** @Returns the AIFF-C encoding selected for Aiff output */
+    AifcOutputType getAifcOutputType() const;
     
     //=============================================================
     /** Sets whether the library should log error messages to the console. By default this is true */
@@ -212,6 +236,16 @@ private:
     //=============================================================
     static inline uint32_t getAiffSampleRate (const std::vector<uint8_t>& fileData, int sampleRateStartIndex);
     static inline void addSampleRateToAiffData (std::vector<uint8_t>& fileData, uint32_t sampleRate);
+
+    //=============================================================
+    /** Writes an AIFF-C compression code (four bytes, big-endian) followed by
+     *  its Pascal encoding name, padded so the chunk stays word-aligned */
+    static inline void addAifcCompressionName (std::vector<uint8_t>& fileData, const char* code, const std::string& name);
+
+    /** Reads an AIFF-C compression code and its Pascal encoding name at
+     *  codeIndex, validating the name length and padding bytes against the
+     *  number of COMM bytes remaining from codeIndex onwards */
+    static inline bool readAifcCompressionName (const std::vector<uint8_t>& fileData, int codeIndex, int bytesRemainingInComm, char (&codeOut)[5], std::string& nameOut);
     
     //=============================================================
     static inline void addStringToFileData (std::vector<uint8_t>& fileData, std::string s);
@@ -228,6 +262,7 @@ private:
     AudioFileFormat audioFileFormat;
     uint32_t sampleRate;
     int bitDepth;
+    AifcOutputType aifcOutputType {AifcOutputType::LegacyBigEndianInteger};
     bool logErrorsToConsole {true};
 };
 
@@ -303,6 +338,19 @@ enum AIFFAudioFormat
     Compressed,
     Error
 };
+
+//=============================================================
+/** The compression codes that may appear in an AIFF-C (AIFC) COMM chunk */
+enum class AifcCompression
+{
+    None,   /**< plain AIFF, no compression code */
+    Sowt,   /**< little-endian signed integer PCM ('sowt'), 16/24/32 bit */
+    Fl32    /**< big-endian IEEE 754 single precision float ('fl32'), 32 bit */
+};
+
+//=============================================================
+/** AIFF-C version 1 timestamp, held by the FVER chunk */
+static constexpr uint32_t AifcVersion1Timestamp = 0xA2805140;
 
 //=============================================================
 /* IMPLEMENTATION */
@@ -467,6 +515,20 @@ template <class T>
 void AudioFile<T>::setSampleRate (uint32_t newSampleRate)
 {
     sampleRate = newSampleRate;
+}
+
+//=============================================================
+template <class T>
+void AudioFile<T>::setAifcOutputType (AifcOutputType type)
+{
+    aifcOutputType = type;
+}
+
+//=============================================================
+template <class T>
+AifcOutputType AudioFile<T>::getAifcOutputType() const
+{
+    return aifcOutputType;
 }
 
 //=============================================================
@@ -712,15 +774,16 @@ bool AudioFile<T>::decodeAiffFile (const std::vector<uint8_t>& fileData)
     std::string headerChunkID (fileData.begin(), fileData.begin() + 4);
     //int32_t fileSizeInBytes = fourBytesToInt (fileData, 4, Endianness::BigEndian) + 8;
     std::string format (fileData.begin() + 8, fileData.begin() + 12);
-    
-    int audioFormat = format == "AIFF" ? AIFFAudioFormat::Uncompressed : format == "AIFC" ? AIFFAudioFormat::Compressed : AIFFAudioFormat::Error;
-    
+
+    bool isAifc = format == "AIFC";
+    int audioFormat = format == "AIFF" ? AIFFAudioFormat::Uncompressed : isAifc ? AIFFAudioFormat::Compressed : AIFFAudioFormat::Error;
+
     // -----------------------------------------------------------
     // try and find the start points of key chunks
     int indexOfCommChunk = getIndexOfChunk (fileData, "COMM", 12, Endianness::BigEndian);
     int indexOfSoundDataChunk = getIndexOfChunk (fileData, "SSND", 12, Endianness::BigEndian);
     int indexOfXMLChunk = getIndexOfChunk (fileData, "iXML", 12, Endianness::BigEndian);
-    
+
     // if we can't find the data or format chunks, or the IDs/formats don't seem to be as expected
     // then it is unlikely we'll able to read this file, so abort
     if (indexOfSoundDataChunk == -1 || indexOfCommChunk == -1 || headerChunkID != "FORM" || audioFormat == AIFFAudioFormat::Error)
@@ -732,13 +795,12 @@ bool AudioFile<T>::decodeAiffFile (const std::vector<uint8_t>& fileData)
     // -----------------------------------------------------------
     // COMM CHUNK
     int p = indexOfCommChunk;
-    std::string commChunkID (fileData.begin() + p, fileData.begin() + p + 4);
-    //int32_t commChunkSize = fourBytesToInt (fileData, p + 4, Endianness::BigEndian);
+    int32_t commChunkSize = fourBytesToInt (fileData, p + 4, Endianness::BigEndian);
     int16_t numChannels = twoBytesToInt (fileData, p + 8, Endianness::BigEndian);
     int32_t numSamplesPerChannel = fourBytesToInt (fileData, p + 10, Endianness::BigEndian);
     bitDepth = static_cast<int> (twoBytesToInt (fileData, p + 14, Endianness::BigEndian));
     sampleRate = getAiffSampleRate (fileData, p + 16);
-    
+
     if (bitDepth > sizeof (T) * 8)
     {
         std::string message = "ERROR: you are trying to read a ";
@@ -749,79 +811,172 @@ bool AudioFile<T>::decodeAiffFile (const std::vector<uint8_t>& fileData)
         reportError (message);
         return false;
     }
-    
+
     // check the sample rate was properly decoded
     if (sampleRate == 0)
     {
         reportError ("ERROR: this AIFF file has an unsupported sample rate");
         return false;
     }
-    
+
     // check the number of channels is mono or stereo
     if (numChannels < 1 ||numChannels > 2)
     {
         reportError ("ERROR: this AIFF file seems to be neither mono nor stereo (perhaps multi-track, or corrupted?)");
         return false;
     }
-    
+
+    // the COMM sample frame count cannot be negative
+    if (numSamplesPerChannel < 0)
+    {
+        reportError ("ERROR: this AIFF file has an invalid number of audio frames");
+        return false;
+    }
+
+    // -----------------------------------------------------------
+    // AIFF-C version and compression code
+    AifcCompression compression = AifcCompression::None;
+
+    if (isAifc)
+    {
+        // an AIFF-C file must carry an FVER chunk holding the v1 timestamp
+        int indexOfVersionChunk = getIndexOfChunk (fileData, "FVER", 12, Endianness::BigEndian);
+
+        if (indexOfVersionChunk == -1 || fourBytesToInt (fileData, indexOfVersionChunk + 8, Endianness::BigEndian) != static_cast<int32_t> (AifcVersion1Timestamp))
+        {
+            reportError ("ERROR: this AIFF-C file has an unsupported version");
+            return false;
+        }
+
+        char compressionCode[5] = {0};
+        std::string compressionName;
+
+        if (! readAifcCompressionName (fileData, p + 26, commChunkSize - 18, compressionCode, compressionName))
+        {
+            reportError ("ERROR: this AIFF-C file has a malformed COMM compression name");
+            return false;
+        }
+
+        if (std::strcmp (compressionCode, "sowt") == 0)
+            compression = AifcCompression::Sowt;
+        else if (std::strcmp (compressionCode, "fl32") == 0)
+            compression = AifcCompression::Fl32;
+        else
+        {
+            reportError ("ERROR: this AIFF-C file uses an unsupported compression code");
+            return false;
+        }
+    }
+    else if (commChunkSize != 18)
+    {
+        reportError ("ERROR: this AIFF file has a malformed COMM chunk");
+        return false;
+    }
+
     // check bit depth is either 8, 16, 24 or 32-bit
     if (bitDepth != 8 && bitDepth != 16 && bitDepth != 24 && bitDepth != 32)
     {
         reportError ("ERROR: this file has a bit depth that is not 8, 16, 24 or 32 bits");
         return false;
     }
-    
+
+    // the compression code and bit depth have to agree with each other
+    if (compression == AifcCompression::Sowt && (bitDepth != 16 && bitDepth != 24 && bitDepth != 32))
+    {
+        reportError ("ERROR: 'sowt' AIFF-C files must use 16, 24 or 32 bit samples");
+        return false;
+    }
+
+    if (compression == AifcCompression::Fl32 && bitDepth != 32)
+    {
+        reportError ("ERROR: 'fl32' AIFF-C files must use 32 bit samples");
+        return false;
+    }
+
+    // floating point samples can only be kept in a floating point sample type
+    if (compression == AifcCompression::Fl32 && ! std::is_floating_point_v<T>)
+    {
+        reportError ("ERROR: floating point AIFF-C samples cannot be stored in an integer sample type");
+        return false;
+    }
+
     // -----------------------------------------------------------
     // SSND CHUNK
     int s = indexOfSoundDataChunk;
-    std::string soundDataChunkID (fileData.begin() + s, fileData.begin() + s + 4);
     int32_t soundDataChunkSize = fourBytesToInt (fileData, s + 4, Endianness::BigEndian);
     int32_t offset = fourBytesToInt (fileData, s + 8, Endianness::BigEndian);
     //int32_t blockSize = fourBytesToInt (fileData, s + 12, Endianness::BigEndian);
-    
+
     int numBytesPerSample = bitDepth / 8;
     int numBytesPerFrame = numBytesPerSample * numChannels;
     int totalNumAudioSampleBytes = numSamplesPerChannel * numBytesPerFrame;
-    int samplesStartIndex = s + 16 + static_cast<int> (offset);
-        
+
+    // the sound begins after the SSND header (12 bytes) and the offset area;
+    // it ends where the chunk data ends. Offset bytes and any block padding
+    // are never counted as sound data
+    long samplesStartIndex = static_cast<long> (s) + 16 + static_cast<long> (offset);
+    long soundDataEndIndex = static_cast<long> (s) + 8 + static_cast<long> (soundDataChunkSize);
+
     // sanity check the data
-    if ((soundDataChunkSize - 8) != totalNumAudioSampleBytes || totalNumAudioSampleBytes > static_cast<long> (fileData.size() - samplesStartIndex))
+    if (offset < 0 || soundDataChunkSize < 8 || samplesStartIndex < (s + 16) || soundDataEndIndex > static_cast<long> (fileData.size())
+        || samplesStartIndex > soundDataEndIndex || totalNumAudioSampleBytes > (soundDataEndIndex - samplesStartIndex))
     {
         reportError ("ERROR: the metadatafor this file doesn't seem right");
         return false;
     }
-    
+
     clearAudioBuffer();
     samples.resize (numChannels);
-    
+
     for (int i = 0; i < numSamplesPerChannel; i++)
     {
         for (int channel = 0; channel < numChannels; channel++)
         {
-            size_t sampleIndex = samplesStartIndex + (numBytesPerFrame * i) + channel * numBytesPerSample;
-            
+            size_t sampleIndex = static_cast<size_t> (samplesStartIndex + (numBytesPerFrame * i) + channel * numBytesPerSample);
+
             if ((sampleIndex + (bitDepth / 8) - 1) >= fileData.size())
             {
                 reportError ("ERROR: read file error as the metadata indicates more samples than there are in the file data");
                 return false;
             }
-            
-            if (bitDepth == 8)
+
+            if (compression == AifcCompression::Fl32)
+            {
+                // big-endian IEEE 754 single precision; finite over-full values
+                // are preserved rather than clipped to [-1, 1]
+                uint32_t floatBits = (static_cast<uint32_t> (fileData[sampleIndex]) << 24)
+                                   | (static_cast<uint32_t> (fileData[sampleIndex + 1]) << 16)
+                                   | (static_cast<uint32_t> (fileData[sampleIndex + 2]) << 8)
+                                   | static_cast<uint32_t> (fileData[sampleIndex + 3]);
+                float floatValue;
+                std::memcpy (&floatValue, &floatBits, sizeof (float));
+                samples[channel].push_back (static_cast<T> (floatValue));
+            }
+            else if (bitDepth == 8)
             {
                 T sample = AudioSampleConverter<T>::signedByteToSample (static_cast<int8_t> (fileData[sampleIndex]));
                 samples[channel].push_back (sample);
             }
             else if (bitDepth == 16)
             {
-                int16_t sampleAsInt = twoBytesToInt (fileData, sampleIndex, Endianness::BigEndian);
+                Endianness endianness = compression == AifcCompression::Sowt ? Endianness::LittleEndian : Endianness::BigEndian;
+                int16_t sampleAsInt = twoBytesToInt (fileData, static_cast<int> (sampleIndex), endianness);
                 T sample = AudioSampleConverter<T>::sixteenBitIntToSample (sampleAsInt);
                 samples[channel].push_back (sample);
             }
             else if (bitDepth == 24)
             {
                 int32_t sampleAsInt = 0;
-                sampleAsInt = (fileData[sampleIndex] << 16) | (fileData[sampleIndex + 1] << 8) | fileData[sampleIndex + 2];
-                
+
+                if (compression == AifcCompression::Sowt)
+                {
+                    sampleAsInt = (fileData[sampleIndex + 2] << 16) | (fileData[sampleIndex + 1] << 8) | fileData[sampleIndex];
+                }
+                else
+                {
+                    sampleAsInt = (fileData[sampleIndex] << 16) | (fileData[sampleIndex + 1] << 8) | fileData[sampleIndex + 2];
+                }
+
                 if (sampleAsInt & 0x800000) //  if the 24th bit is set, this is a negative number in 24-bit world
                     sampleAsInt = sampleAsInt | ~0xFFFFFF; // so make sure sign is extended to the 32 bit float
 
@@ -830,14 +985,9 @@ bool AudioFile<T>::decodeAiffFile (const std::vector<uint8_t>& fileData)
             }
             else if (bitDepth == 32)
             {
-                int32_t sampleAsInt = fourBytesToInt (fileData, sampleIndex, Endianness::BigEndian);
-                T sample;
-                
-                if (audioFormat == AIFFAudioFormat::Compressed)
-                    sample = static_cast<T> (reinterpret_cast<float&> (sampleAsInt));
-                else // assume PCM
-                    sample = AudioSampleConverter<T>::thirtyTwoBitIntToSample (sampleAsInt);
-                
+                Endianness endianness = compression == AifcCompression::Sowt ? Endianness::LittleEndian : Endianness::BigEndian;
+                int32_t sampleAsInt = fourBytesToInt (fileData, static_cast<int> (sampleIndex), endianness);
+                T sample = AudioSampleConverter<T>::thirtyTwoBitIntToSample (sampleAsInt);
                 samples[channel].push_back (sample);
             }
             else
@@ -851,10 +1001,12 @@ bool AudioFile<T>::decodeAiffFile (const std::vector<uint8_t>& fileData)
     // iXML CHUNK
     if (indexOfXMLChunk != -1)
     {
-        int32_t chunkSize = fourBytesToInt (fileData, indexOfXMLChunk + 4);
-        iXMLChunk = std::string (reinterpret_cast<const char*> (&fileData[indexOfXMLChunk + 8]), chunkSize);
+        int32_t chunkSize = fourBytesToInt (fileData, indexOfXMLChunk + 4, Endianness::BigEndian);
+
+        if (chunkSize >= 0 && static_cast<size_t> (indexOfXMLChunk + 8) + chunkSize <= fileData.size())
+            iXMLChunk = std::string (reinterpret_cast<const char*> (&fileData[indexOfXMLChunk + 8]), chunkSize);
     }
-    
+
     return true;
 }
 
@@ -873,6 +1025,53 @@ void AudioFile<T>::addSampleRateToAiffData (std::vector<uint8_t>& fileData, uint
     std::array<uint8_t, 10> sampleRateData;
     AiffUtilities::encodeAiffSampleRate (static_cast<double> (sampleRateToAdd), sampleRateData.data());
     fileData.insert (fileData.end(), sampleRateData.begin(), sampleRateData.end());
+}
+
+//=============================================================
+template <class T>
+void AudioFile<T>::addAifcCompressionName (std::vector<uint8_t>& fileData, const char* code, const std::string& name)
+{
+    // four-byte compression code, big-endian in the file as-is
+    addStringToFileData (fileData, std::string (code, 4));
+
+    // Pascal string: one length byte followed by the characters, padded with a
+    // zero byte so the whole field stays word aligned
+    uint8_t nameLength = static_cast<uint8_t> (std::min<size_t> (name.size(), 255));
+    fileData.push_back (nameLength);
+
+    for (uint8_t i = 0; i < nameLength; ++i)
+        fileData.push_back (static_cast<uint8_t> (name[i]));
+
+    if ((nameLength % 2) == 0)
+        fileData.push_back (0);
+}
+
+//=============================================================
+template <class T>
+bool AudioFile<T>::readAifcCompressionName (const std::vector<uint8_t>& fileData, int codeIndex, int bytesRemainingInComm, char (&codeOut)[5], std::string& nameOut)
+{
+    // need four code bytes, a length byte and at least the named characters
+    if (bytesRemainingInComm < 5 || codeIndex < 0 || static_cast<size_t> (codeIndex) + 5 > fileData.size())
+        return false;
+
+    std::memcpy (codeOut, &fileData[codeIndex], 4);
+    codeOut[4] = '\0';
+
+    int lengthByteIndex = codeIndex + 4;
+    int nameLength = fileData[lengthByteIndex];
+    int fieldSize = 1 + nameLength + (nameLength % 2 == 0 ? 1 : 0);
+
+    // the whole code plus Pascal field must fit the COMM chunk and the file
+    if (fieldSize + 4 > bytesRemainingInComm || static_cast<size_t> (lengthByteIndex) + fieldSize > fileData.size())
+        return false;
+
+    nameOut.assign (reinterpret_cast<const char*> (&fileData[lengthByteIndex + 1]), nameLength);
+
+    // the padding byte, when present, has to be a zero
+    if (nameLength % 2 == 0 && fileData[lengthByteIndex + 1 + nameLength] != 0)
+        return false;
+
+    return true;
 }
 
 //=============================================================
@@ -1029,50 +1228,123 @@ bool AudioFile<T>::encodeWaveFile (std::vector<uint8_t>& fileData)
 //=============================================================
 template <class T>
 bool AudioFile<T>::encodeAiffFile (std::vector<uint8_t>& fileData)
-{    
+{
+    bool writeAifc = aifcOutputType != AifcOutputType::LegacyBigEndianInteger;
+    bool writeSowt = aifcOutputType == AifcOutputType::SowtInteger;
+    bool writeFl32 = aifcOutputType == AifcOutputType::Fl32Float;
+
+    // validate the bit depth against the selected encoding before emitting anything
+    if (writeFl32 && (bitDepth != 32 || ! std::is_floating_point_v<T>))
+    {
+        reportError ("ERROR: 'fl32' AIFF-C output needs a 32 bit depth and a floating point sample type");
+        return false;
+    }
+
+    if (writeSowt && (bitDepth != 16 && bitDepth != 24 && bitDepth != 32))
+    {
+        reportError ("ERROR: 'sowt' AIFF-C output needs a 16, 24 or 32 bit depth");
+        return false;
+    }
+
+    if (! writeAifc && (bitDepth != 8 && bitDepth != 16 && bitDepth != 24 && bitDepth != 32))
+    {
+        reportError ("ERROR: this file has a bit depth that is not 8, 16, 24 or 32 bits");
+        return false;
+    }
+
     int32_t numBytesPerSample = bitDepth / 8;
     int32_t numBytesPerFrame = numBytesPerSample * getNumChannels();
     int32_t totalNumAudioSampleBytes = getNumSamplesPerChannel() * numBytesPerFrame;
     int32_t soundDataChunkSize = totalNumAudioSampleBytes + 8;
     int32_t iXMLChunkSize = static_cast<int32_t> (iXMLChunk.size());
-    
+
+    // AIFF chunks are word aligned, so odd-sized chunk data gets one pad byte
+    int32_t soundDataPadding = (totalNumAudioSampleBytes % 2 != 0) ? 1 : 0;
+    int32_t iXMLPadding = (iXMLChunkSize > 0 && iXMLChunkSize % 2 != 0) ? 1 : 0;
+
+    // -----------------------------------------------------------
+    // COMM CHUNK SIZE
+    int32_t commChunkSize = 18;
+    const char* compressionCode = nullptr;
+    const char* compressionName = nullptr;
+
+    if (writeSowt)
+    {
+        compressionCode = "sowt";
+        compressionName = "sowt";
+    }
+    else if (writeFl32)
+    {
+        compressionCode = "fl32";
+        compressionName = "float32";
+    }
+
+    if (writeAifc)
+    {
+        int nameLength = static_cast<int> (std::strlen (compressionName));
+        int pascalFieldSize = 1 + nameLength + (nameLength % 2 == 0 ? 1 : 0);
+        commChunkSize = 18 + 4 + pascalFieldSize;
+    }
+
     // -----------------------------------------------------------
     // HEADER CHUNK
     addStringToFileData (fileData, "FORM");
-    
-    // The file size in bytes is the header chunk size (4, not counting FORM and AIFF) + the COMM
-    // chunk size (26) + the metadata part of the SSND chunk plus the actual data chunk size
-    int32_t fileSizeInBytes = 4 + 26 + 16 + totalNumAudioSampleBytes;
+
+    // The file size in bytes is the form type (4), plus the FVER, COMM and SSND
+    // chunks (and any iXML chunk). A plain AIFF keeps the legacy layout.
+    int32_t fileSizeInBytes = 4 + (8 + commChunkSize) + 16 + totalNumAudioSampleBytes + soundDataPadding;
+    if (writeAifc)
+        fileSizeInBytes += 12; // FVER chunk
     if (iXMLChunkSize > 0)
     {
-        fileSizeInBytes += (8 + iXMLChunkSize);
+        fileSizeInBytes += (8 + iXMLChunkSize + iXMLPadding);
     }
 
     addInt32ToFileData (fileData, fileSizeInBytes, Endianness::BigEndian);
-    
-    addStringToFileData (fileData, "AIFF");
-    
+
+    addStringToFileData (fileData, writeAifc ? "AIFC" : "AIFF");
+
+    // -----------------------------------------------------------
+    // FVER CHUNK (AIFF-C only)
+    if (writeAifc)
+    {
+        addStringToFileData (fileData, "FVER");
+        addInt32ToFileData (fileData, 4, Endianness::BigEndian);
+        addInt32ToFileData (fileData, static_cast<int32_t> (AifcVersion1Timestamp), Endianness::BigEndian);
+    }
+
     // -----------------------------------------------------------
     // COMM CHUNK
     addStringToFileData (fileData, "COMM");
-    addInt32ToFileData (fileData, 18, Endianness::BigEndian); // commChunkSize
+    addInt32ToFileData (fileData, commChunkSize, Endianness::BigEndian);
     addInt16ToFileData (fileData, getNumChannels(), Endianness::BigEndian); // num channels
     addInt32ToFileData (fileData, getNumSamplesPerChannel(), Endianness::BigEndian); // num samples per channel
     addInt16ToFileData (fileData, bitDepth, Endianness::BigEndian); // bit depth
     addSampleRateToAiffData (fileData, sampleRate);
-    
+
+    if (writeAifc)
+        addAifcCompressionName (fileData, compressionCode, compressionName);
+
     // -----------------------------------------------------------
     // SSND CHUNK
     addStringToFileData (fileData, "SSND");
     addInt32ToFileData (fileData, soundDataChunkSize, Endianness::BigEndian);
     addInt32ToFileData (fileData, 0, Endianness::BigEndian); // offset
     addInt32ToFileData (fileData, 0, Endianness::BigEndian); // block size
-    
+
     for (int i = 0; i < getNumSamplesPerChannel(); i++)
     {
         for (int channel = 0; channel < getNumChannels(); channel++)
         {
-            if (bitDepth == 8)
+            if (writeFl32)
+            {
+                // big-endian IEEE 754 float32; finite over-full values are kept as-is
+                float sampleAsFloat = static_cast<float> (samples[channel][i]);
+                uint32_t floatBits;
+                std::memcpy (&floatBits, &sampleAsFloat, sizeof (floatBits));
+                addInt32ToFileData (fileData, static_cast<int32_t> (floatBits), Endianness::BigEndian);
+            }
+            else if (bitDepth == 8)
             {
                 uint8_t byte = static_cast<uint8_t> (AudioSampleConverter<T>::sampleToSignedByte (samples[channel][i]));
                 fileData.push_back (byte);
@@ -1080,26 +1352,35 @@ bool AudioFile<T>::encodeAiffFile (std::vector<uint8_t>& fileData)
             else if (bitDepth == 16)
             {
                 int16_t sampleAsInt = AudioSampleConverter<T>::sampleToSixteenBitInt (samples[channel][i]);
-                addInt16ToFileData (fileData, sampleAsInt, Endianness::BigEndian);
+                addInt16ToFileData (fileData, sampleAsInt, writeSowt ? Endianness::LittleEndian : Endianness::BigEndian);
             }
             else if (bitDepth == 24)
             {
                 int32_t sampleAsIntAgain = AudioSampleConverter<T>::sampleToTwentyFourBitInt (samples[channel][i]);
-                
+
                 uint8_t bytes[3];
-                bytes[0] = static_cast<uint8_t> ((sampleAsIntAgain >> 16) & 0xFF);
-                bytes[1] = static_cast<uint8_t> ((sampleAsIntAgain >>  8) & 0xFF);
-                bytes[2] = static_cast<uint8_t> (sampleAsIntAgain & 0xFF);
-                
+
+                if (writeSowt)
+                {
+                    bytes[2] = static_cast<uint8_t> ((sampleAsIntAgain >> 16) & 0xFF);
+                    bytes[1] = static_cast<uint8_t> ((sampleAsIntAgain >>  8) & 0xFF);
+                    bytes[0] = static_cast<uint8_t> (sampleAsIntAgain & 0xFF);
+                }
+                else
+                {
+                    bytes[0] = static_cast<uint8_t> ((sampleAsIntAgain >> 16) & 0xFF);
+                    bytes[1] = static_cast<uint8_t> ((sampleAsIntAgain >>  8) & 0xFF);
+                    bytes[2] = static_cast<uint8_t> (sampleAsIntAgain & 0xFF);
+                }
+
                 fileData.push_back (bytes[0]);
                 fileData.push_back (bytes[1]);
                 fileData.push_back (bytes[2]);
             }
             else if (bitDepth == 32)
             {
-                // write samples as signed integers (no implementation yet for floating point, but looking at WAV implementation should help)
                 int32_t sampleAsInt = AudioSampleConverter<T>::sampleToThirtyTwoBitInt (samples[channel][i]);
-                addInt32ToFileData (fileData, sampleAsInt, Endianness::BigEndian);
+                addInt32ToFileData (fileData, sampleAsInt, writeSowt ? Endianness::LittleEndian : Endianness::BigEndian);
             }
             else
             {
@@ -1109,6 +1390,9 @@ bool AudioFile<T>::encodeAiffFile (std::vector<uint8_t>& fileData)
         }
     }
 
+    if (soundDataPadding)
+        fileData.push_back (0);
+
     // -----------------------------------------------------------
     // iXML CHUNK
     if (iXMLChunkSize > 0)
@@ -1116,15 +1400,18 @@ bool AudioFile<T>::encodeAiffFile (std::vector<uint8_t>& fileData)
         addStringToFileData (fileData, "iXML");
         addInt32ToFileData (fileData, iXMLChunkSize, Endianness::BigEndian);
         addStringToFileData (fileData, iXMLChunk);
+
+        if (iXMLPadding)
+            fileData.push_back (0);
     }
-    
+
     // check that the various sizes we put in the metadata are correct
     if (fileSizeInBytes != static_cast<int32_t> (fileData.size() - 8) || soundDataChunkSize != getNumSamplesPerChannel() *  numBytesPerFrame + 8)
     {
         reportError ("ERROR: Incorrect file or data chunk size.");
         return false;
     }
-    
+
     return true;
 }
 
@@ -1296,7 +1583,10 @@ int AudioFile<T>::getIndexOfChunk (const std::vector<uint8_t>& source, const std
             assert (false && "Invalid chunk size");
             return -1;
         }
-        i += (dataLen + chunkSize);
+        // AIFF chunks are word aligned: an odd-sized chunk is followed by one
+        // zero padding byte that is not counted in the chunk size
+        int padding = (endianness == Endianness::BigEndian && (chunkSize % 2 != 0)) ? 1 : 0;
+        i += (dataLen + chunkSize + padding);
     }
 
     return -1;
