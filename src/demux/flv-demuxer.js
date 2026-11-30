@@ -76,6 +76,7 @@ class FLVDemuxer {
         this._metadata = null;
         this._audioMetadata = null;
         this._videoMetadata = null;
+        this._keyframesTable = null;  // original AMF keyframes (times in milliseconds)
 
         this._naluLengthSize = 4;
         this._timestampBase = 0;  // int32, in milliseconds
@@ -249,6 +250,12 @@ class FLVDemuxer {
 
     resetMediaInfo() {
         this._mediaInfo = new MediaInfo();
+        this._keyframesTable = null;
+    }
+
+    // Original AMF keyframes table as exported by the file, times are seconds.
+    get keyframesTable() {
+        return this._keyframesTable;
     }
 
     _isInitialMetadataDispatched() {
@@ -430,6 +437,10 @@ class FLVDemuxer {
             if (typeof onMetaData.keyframes === 'object') {  // keyframes
                 this._mediaInfo.hasKeyframesIndex = true;
                 let keyframes = onMetaData.keyframes;
+                this._keyframesTable = {
+                    times: Array.isArray(keyframes.times) ? keyframes.times.slice(0) : [],
+                    filepositions: Array.isArray(keyframes.filepositions) ? keyframes.filepositions.slice(0) : []
+                };
                 this._mediaInfo.keyframesIndex = this._parseKeyframesIndex(keyframes);
                 onMetaData.keyframes = null;  // keyframes has been extracted, remove it
             } else {

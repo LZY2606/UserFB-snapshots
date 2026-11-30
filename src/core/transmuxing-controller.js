@@ -25,6 +25,7 @@ import MP4Remuxer from '../remux/mp4-remuxer.js';
 import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
 import TransmuxingEvents from './transmuxing-events.js';
+import {planVerifiedSeek} from './verified-seek.js';
 import {LoaderStatus, LoaderErrors} from '../io/loader.js';
 
 // Transmuxing (IO, Demuxing, Remuxing) controller, with multipart support
@@ -82,10 +83,16 @@ class TransmuxingController {
         this._pendingSeekTime = null;
         this._pendingResolveSeekPoint = null;
 
+        this._verifiedSeekReader = null;
+        this._pendingVerifiedSeekTime = null;
+        this._segmentKeyframes = [];  // full original AMF keyframes per segment, in program milliseconds
+        this._seekEpoch = 0;  // invalidates stale async seek verification
+
         this._statisticsReporter = null;
     }
 
     destroy() {
+        this._cancelVerifiedSeek();
         this._mediaInfo = null;
         this._mediaDataSource = null;
 
@@ -144,6 +151,7 @@ class TransmuxingController {
 
     stop() {
         this._internalAbort();
+        this._cancelVerifiedSeek();
         this._disableStatisticsReporter();
     }
 
@@ -168,11 +176,38 @@ class TransmuxingController {
         }
     }
 
+    /**
+     * Enable optional verified-seek: reader(segmentIndex, offset, size) returns
+     * a Promise<Uint8Array> for a small file range. Without a reader the
+     * original seek path is untouched.
+     */
+    setVerifiedSeekReader(reader) {
+        if (typeof reader !== 'function') {
+            this._verifiedSeekReader = null;
+            return;
+        }
+        this._verifiedSeekReader = reader;
+        // Data needed for a deferred verification may now be available.
+        Promise.resolve().then(() => {
+            this._retryDeferredVerifiedSeek();
+        });
+    }
+
     seek(milliseconds) {
         if (this._mediaInfo == null || !this._mediaInfo.isSeekable()) {
             return;
         }
 
+        if (this._verifiedSeekReader != null) {
+            this._seekVerified(milliseconds);
+            return;
+        }
+
+        this._seekByTable(milliseconds);
+    }
+
+    // Original synchronous seek path, used when verified seek isn't enabled.
+    _seekByTable(milliseconds) {
         let targetSegmentIndex = this._searchSegmentIndexContains(milliseconds);
 
         if (targetSegmentIndex === this._currentSegmentIndex) {
@@ -217,6 +252,160 @@ class TransmuxingController {
         }
 
         this._enableStatisticsReporter();
+    }
+
+    _seekVerified(milliseconds) {
+        this._pendingSeekTime = null;
+        this._seekEpoch++;
+        let epoch = this._seekEpoch;
+        this._pendingVerifiedSeekTime = milliseconds;
+
+        let targetSegmentIndex = this._searchSegmentIndexContains(milliseconds);
+
+        if (targetSegmentIndex !== this._currentSegmentIndex &&
+            this._segmentKeyframes[targetSegmentIndex] == null) {
+            // Target segment metadata is unknown. Load it from the beginning
+            // first, exactly like the original path; once its media info says
+            // the keyframes table, the pending seek is retried with verification.
+            this._pendingSeekTime = milliseconds;
+            this._internalAbort();
+            this._remuxer.seek();
+            this._remuxer.insertDiscontinuity();
+            this._loadSegment(targetSegmentIndex);
+            this._enableStatisticsReporter();
+            return;
+        }
+
+        // Verification needs the target segment's keyframes table and a known
+        // file length. Without them keep current playback; once both arrive the
+        // pending seek is retried.
+        if (!this._canVerifySegment(targetSegmentIndex)) {
+            return;
+        }
+
+        Promise.resolve().then(() => {
+            if (epoch !== this._seekEpoch) {
+                return;  // superseded by a newer seek / stop
+            }
+            this._verifyAndApplySeek(targetSegmentIndex, milliseconds, epoch);
+        });
+
+        this._enableStatisticsReporter();
+    }
+
+    _canVerifySegment(segmentIndex) {
+        if (this._verifiedSeekReader == null) {
+            return false;
+        }
+        return this._segmentKeyframes[segmentIndex] != null &&
+               this._getSegmentFileSize(segmentIndex) != null;
+    }
+
+    _getSegmentFileSize(segmentIndex) {
+        let segments = this._mediaDataSource.segments;
+        let segment = segments[segmentIndex];
+        if (segment == undefined) {
+            return null;
+        }
+        if (typeof segment.filesize === 'number' && segment.filesize > 0) {
+            return segment.filesize;
+        }
+        // filesize may be unknown until the loader learns the Content-Length
+        if (segmentIndex === this._currentSegmentIndex && this._ioctl != null) {
+            let totalLength = this._ioctl.totalLength;
+            if (typeof totalLength === 'number' && totalLength > 0) {
+                return totalLength;
+            }
+        }
+        return null;
+    }
+
+    _retryDeferredVerifiedSeek() {
+        if (this._pendingVerifiedSeekTime == null || this._verifiedSeekReader == null) {
+            return;
+        }
+        let target = this._pendingVerifiedSeekTime;
+        let targetSegmentIndex = this._searchSegmentIndexContains(target);
+        // A retry is only useful once the needed data exists; calling
+        // _seekVerified before that would re-trigger a from-0 segment load.
+        if (!this._canVerifySegment(targetSegmentIndex)) {
+            return;
+        }
+        this._pendingVerifiedSeekTime = null;
+        this._seekVerified(target);
+    }
+
+    _cancelVerifiedSeek() {
+        this._seekEpoch++;
+        this._pendingVerifiedSeekTime = null;
+        this._pendingSeekTime = null;
+    }
+
+    async _verifyAndApplySeek(targetSegmentIndex, milliseconds, epoch) {
+        let reader = this._verifiedSeekReader;
+        let segmentKeyframes = this._segmentKeyframes[targetSegmentIndex];
+        let fileSize = this._getSegmentFileSize(targetSegmentIndex);
+        let timestampBase = this._mediaDataSource.segments[targetSegmentIndex].timestampBase;
+
+        if (reader == null || segmentKeyframes == null || fileSize == null) {
+            return;
+        }
+
+        let table = {
+            times: segmentKeyframes.times,
+            filepositions: segmentKeyframes.filepositions
+        };
+
+        let readAt = function (offset, size) {
+            return reader(targetSegmentIndex, offset, size);
+        };
+
+        let verified = null;
+        try {
+            verified = await planVerifiedSeek(table, milliseconds, fileSize, readAt, timestampBase);
+        } catch (error) {
+            // A failed range read leaves playback untouched.
+            return;
+        }
+
+        if (epoch !== this._seekEpoch) {
+            return;  // a newer seek or stop happened while reading
+        }
+
+        if (verified == null) {
+            // No verified position: do not jump to the hinted address, and do
+            // not reset what is currently playing.
+            this._pendingVerifiedSeekTime = null;
+            return;
+        }
+
+        this._pendingVerifiedSeekTime = null;
+        this._applyVerifiedSeek(targetSegmentIndex, verified, milliseconds);
+        this._enableStatisticsReporter();
+    }
+
+    _applyVerifiedSeek(targetSegmentIndex, keyframe, milliseconds) {
+        if (targetSegmentIndex === this._currentSegmentIndex) {
+            if (this._mediaInfo.segments[targetSegmentIndex] == undefined) {
+                // metadata not ready yet, keep it pending
+                this._pendingSeekTime = keyframe.milliseconds;
+                return;
+            }
+            this._remuxer.seek(keyframe.milliseconds);
+            this._ioctl.seek(keyframe.fileposition);
+            this._pendingResolveSeekPoint = keyframe.milliseconds;
+        } else {
+            // Same structure as the original cross-segment path, but the file
+            // position comes from verification.
+            this._internalAbort();
+            this._remuxer.seek(milliseconds);
+            this._remuxer.insertDiscontinuity();
+            this._demuxer.resetMediaInfo();
+            this._demuxer.timestampBase = this._mediaDataSource.segments[targetSegmentIndex].timestampBase;
+            this._loadSegment(targetSegmentIndex, keyframe.fileposition);
+            this._pendingResolveSeekPoint = keyframe.milliseconds;
+            this._reportSegmentMediaInfo(targetSegmentIndex);
+        }
     }
 
     _searchSegmentIndexContains(milliseconds) {
@@ -304,6 +493,8 @@ class TransmuxingController {
         Object.setPrototypeOf(segmentInfo, MediaInfo.prototype);
         this._mediaInfo.segments[this._currentSegmentIndex] = segmentInfo;
 
+        this._captureSegmentKeyframes(this._currentSegmentIndex);
+
         // notify mediaInfo update
         this._reportSegmentMediaInfo(this._currentSegmentIndex);
 
@@ -313,7 +504,29 @@ class TransmuxingController {
                 this._pendingSeekTime = null;
                 this.seek(target);
             });
+        } else {
+            this._retryDeferredVerifiedSeek();
         }
+    }
+
+    // Keep the original AMF keyframes table (including its first entry) for the
+    // given segment, expressed in program milliseconds.
+    _captureSegmentKeyframes(segmentIndex) {
+        if (this._demuxer == null || this._demuxer.keyframesTable == null) {
+            return;
+        }
+        let source = this._demuxer.keyframesTable;
+        let timestampBase = this._mediaDataSource.segments[segmentIndex].timestampBase;
+        let times = [];
+        let filepositions = [];
+        for (let i = 0; i < source.times.length; i++) {
+            times.push(timestampBase + Math.floor(source.times[i] * 1000));
+            filepositions.push(source.filepositions[i]);
+        }
+        this._segmentKeyframes[segmentIndex] = {
+            times: times,
+            filepositions: filepositions
+        };
     }
 
     _onMetaDataArrived(metadata) {

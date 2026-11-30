@@ -216,6 +216,17 @@ class IOController {
         return this._loader.type;
     }
 
+    // Size of the entire file, if known (from dataSource.filesize or Content-Length)
+    get totalLength() {
+        if (this._totalLength != null) {
+            return this._totalLength;
+        }
+        if (this._loader && this._loader.totalLength != null) {
+            return this._loader.totalLength;
+        }
+        return null;
+    }
+
     _selectSeekHandler() {
         let config = this._config;
 
@@ -446,9 +457,16 @@ class IOController {
     }
 
     _onContentLengthKnown(contentLength) {
-        if (contentLength && this._fullRequestFlag) {
-            this._totalLength = contentLength;
-            this._fullRequestFlag = false;
+        if (contentLength) {
+            // Content-Length of the first request reflects the whole file, which
+            // is what seek verification needs before the total length is known.
+            if (this._totalLength == null) {
+                this._totalLength = contentLength;
+            }
+            if (this._fullRequestFlag) {
+                this._totalLength = contentLength;
+                this._fullRequestFlag = false;
+            }
         }
     }
 
