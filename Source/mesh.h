@@ -119,6 +119,11 @@ struct TESSvertex {
 	TESSindex idx;			/* to allow map result to original verts */
 };
 
+/* Maximum number of independent contour layers handled by the layered
+* fill entry point.  Layer masks therefore fit in an unsigned int.
+*/
+#define TESS_MAX_LAYERS 8
+
 struct TESSface {
 	TESSface *next;      /* next face (never NULL) */
 	TESSface *prev;      /* previous face (never NULL) */
@@ -129,6 +134,11 @@ struct TESSface {
 	TESSindex n;		/* to allow identiy unique faces */
 	char marked;     /* flag for conversion to strips */
 	char inside;     /* this face is in the polygon interior */
+	/* Layered fill: bit i is set when this arrangement region is inside
+	* layer i according to that layer's winding rule.  Only meaningful for
+	* layered tessellations; the scalar path leaves this at zero.
+	*/
+	unsigned int layerMask;
 };
 
 struct TESShalfEdge {
@@ -143,6 +153,12 @@ struct TESShalfEdge {
 	ActiveRegion *activeRegion;  /* a region with this upper edge (sweep.c) */
 	int winding;    /* change in winding number when crossing
 						  from the right face to the left face */
+	/* Layered fill: per-layer counterpart of "winding".  Entry i holds the
+	* change in layer i's winding number crossing this half edge.  The
+	* scalar winding field is the sum across layers and keeps the existing
+	* sweep geometry working unchanged.
+	*/
+	int layerWinding[TESS_MAX_LAYERS];
 	int mark; /* Used by the Edge Flip algorithm */
 };
 
@@ -255,6 +271,11 @@ TESShalfEdge *tessMeshConnect( TESSmesh *mesh, TESShalfEdge *eOrg, TESShalfEdge 
 TESSmesh *tessMeshNewMesh( TESSalloc* alloc );
 TESSmesh *tessMeshUnion( TESSalloc* alloc, TESSmesh *mesh1, TESSmesh *mesh2 );
 int tessMeshMergeConvexFaces( TESSmesh *mesh, int maxVertsPerFace );
+/* Layered fill variant of tessMeshMergeConvexFaces(): faces are only merged
+* when they also carry the same layer mask, so a material interface is never
+* crossed.  A NULL "masks" array selects the ordinary behaviour.
+*/
+int tessMeshMergeConvexFacesLayered( TESSmesh *mesh, int maxVertsPerFace, const unsigned char *masks );
 void tessMeshDeleteMesh( TESSalloc* alloc, TESSmesh *mesh );
 void tessMeshZapFace( TESSmesh *mesh, TESSface *fZap );
 

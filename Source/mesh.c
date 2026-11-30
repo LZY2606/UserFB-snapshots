@@ -31,6 +31,7 @@
 
 //#include "tesos.h"
 #include <stddef.h>
+#include <string.h>
 #include <assert.h>
 #include "mesh.h"
 #include "geom.h"
@@ -79,6 +80,7 @@ static TESShalfEdge *MakeEdge( TESSmesh* mesh, TESShalfEdge *eNext )
 	e->Org = NULL;
 	e->Lface = NULL;
 	e->winding = 0;
+	memset( e->layerWinding, 0, sizeof( e->layerWinding ) );
 	e->activeRegion = NULL;
 	e->mark = 0;
 
@@ -88,6 +90,7 @@ static TESShalfEdge *MakeEdge( TESSmesh* mesh, TESShalfEdge *eNext )
 	eSym->Org = NULL;
 	eSym->Lface = NULL;
 	eSym->winding = 0;
+	memset( eSym->layerWinding, 0, sizeof( eSym->layerWinding ) );
 	eSym->activeRegion = NULL;
 	eSym->mark = 0;
 
@@ -173,6 +176,8 @@ static void MakeFace( TESSface *newFace, TESShalfEdge *eOrig, TESSface *fNext )
 	* convenience for the common case where a face has been split in two.
 	*/
 	fNew->inside = fNext->inside;
+	/* Layered fill: a split keeps the same arrangement-region layer mask. */
+	fNew->layerMask = fNext->layerMask;
 
 	/* fix other edges on this face loop */
 	e = eOrig;
@@ -469,6 +474,8 @@ TESShalfEdge *tessMeshSplitEdge( TESSmesh *mesh, TESShalfEdge *eOrg )
 	eNew->Rface = eOrg->Rface;
 	eNew->winding = eOrg->winding;	/* copy old winding information */
 	eNew->Sym->winding = eOrg->Sym->winding;
+	memcpy( eNew->layerWinding, eOrg->layerWinding, sizeof( eNew->layerWinding ) );
+	memcpy( eNew->Sym->layerWinding, eOrg->Sym->layerWinding, sizeof( eNew->Sym->layerWinding ) );
 
 	return eNew;
 }
@@ -609,6 +616,19 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	mesh->vertexBucket = createBucketAlloc( alloc, "Mesh Vertices", sizeof(TESSvertex), alloc->meshVertexBucketSize );
 	mesh->faceBucket = createBucketAlloc( alloc, "Mesh Faces", sizeof(TESSface), alloc->meshFaceBucketSize );
 
+	if( mesh->edgeBucket == NULL || mesh->vertexBucket == NULL || mesh->faceBucket == NULL )
+	{
+		/* One of the initial bucket allocations failed: release whatever was
+		* created and the mesh itself so the caller never holds a half-built
+		* mesh (deleteBucketAlloc tolerates a NULL pool).
+		*/
+		if( mesh->edgeBucket ) deleteBucketAlloc( mesh->edgeBucket );
+		if( mesh->vertexBucket ) deleteBucketAlloc( mesh->vertexBucket );
+		if( mesh->faceBucket ) deleteBucketAlloc( mesh->faceBucket );
+		alloc->memfree( alloc->userData, mesh );
+		return NULL;
+	}
+
 	v = &mesh->vHead;
 	f = &mesh->fHead;
 	e = &mesh->eHead;
@@ -622,6 +642,7 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	f->trail = NULL;
 	f->marked = FALSE;
 	f->inside = FALSE;
+	f->layerMask = 0;
 
 	e->next = e;
 	e->Sym = eSym;
@@ -630,6 +651,7 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	e->Org = NULL;
 	e->Lface = NULL;
 	e->winding = 0;
+	memset( e->layerWinding, 0, sizeof( e->layerWinding ) );
 	e->activeRegion = NULL;
 
 	eSym->next = eSym;
@@ -639,6 +661,7 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	eSym->Org = NULL;
 	eSym->Lface = NULL;
 	eSym->winding = 0;
+	memset( eSym->layerWinding, 0, sizeof( eSym->layerWinding ) );
 	eSym->activeRegion = NULL;
 
 	return mesh;
@@ -697,24 +720,29 @@ static int CountFaceVerts( TESSface *f )
 	return n;
 }
 
-int tessMeshMergeConvexFaces( TESSmesh *mesh, int maxVertsPerFace )
+int tessMeshMergeConvexFacesLayered( TESSmesh *mesh, int maxVertsPerFace, const unsigned char *masks )
 {
 	TESShalfEdge *e, *eNext, *eSym;
 	TESShalfEdge *eHead = &mesh->eHead;
 	TESSvertex *va, *vb, *vc, *vd, *ve, *vf;
 	int leftNv, rightNv;
-	
+
 	for( e = eHead->next; e != eHead; e = eNext )
 	{
 		eNext = e->next;
 		eSym = e->Sym;
 		if( !eSym )
 			continue;
-		
+
 		// Both faces must be inside
 		if( !e->Lface || !e->Lface->inside )
 			continue;
 		if( !eSym->Lface || !eSym->Lface->inside )
+			continue;
+
+		// Layered fill: never merge across a material interface, i.e. an
+		// edge whose two sides belong to different layer sets.
+		if( masks && e->Lface->layerMask != eSym->Lface->layerMask )
 			continue;
 
 		leftNv = CountFaceVerts( e->Lface );
@@ -746,6 +774,11 @@ int tessMeshMergeConvexFaces( TESSmesh *mesh, int maxVertsPerFace )
 	}
 
 	return 1;
+}
+
+int tessMeshMergeConvexFaces( TESSmesh *mesh, int maxVertsPerFace )
+{
+	return tessMeshMergeConvexFacesLayered( mesh, maxVertsPerFace, NULL );
 }
 
 void tessMeshFlipEdge( TESSmesh *mesh, TESShalfEdge *edge )

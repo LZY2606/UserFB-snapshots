@@ -61,7 +61,14 @@ struct TESStesselator {
 
 	int processCDT;	/* option to run Constrained Delayney pass. */
 	int reverseContours; /* tessAddContour() will treat CCW contours as CW and vice versa */
-    
+
+	/*** layered fill state ***/
+	int	layerInputMax;	/* highest layer index supplied so far, -1 before any contour */
+	int	layerMode;		/* 1 while the current/last tessellation is a layered one */
+	int	layerCount;		/* number of layers of the active layered tessellation */
+	const int *layerRules;	/* per-layer winding rules of the active layered sweep */
+	const unsigned char *layerAccept;	/* region acceptance table (1<<layerCount) */
+
 	/*** state needed for the line sweep ***/
 	int	windingRule;	/* rule for determining polygon interior */
 
@@ -78,6 +85,10 @@ struct TESStesselator {
 	int vertexCount;
 	TESSindex *elements;
 	int elementCount;
+	/* Layered fill: one occupancy mask per output element (polygon modes
+	* only).  NULL when the last/active tessellation has no layer masks.
+	*/
+	unsigned int *elementLayerMasks;
 
 	TESSalloc alloc;
 

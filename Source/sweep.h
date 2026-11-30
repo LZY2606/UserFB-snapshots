@@ -66,9 +66,24 @@ struct ActiveRegion {
 	int fixUpperEdge;	/* marks temporary edges introduced when
 						* we process a "right vertex" (one without
 						* any edges leaving to the right) */
+	/* Layered fill state.  "layerWinding" is the per-layer winding number
+	* of this region (the scalar windingNumber above stays their sum).
+	* "layerMask" is the post-rule occupancy mask, cached until the region
+	* finishes and copied onto the resulting mesh face.  Both are unused by
+	* the single-set scalar path.
+	*/
+	int layerWinding[TESS_MAX_LAYERS];
+	unsigned int layerMask;
 };
 
 #define RegionBelow(r) ((ActiveRegion *) dictKey(dictPred((r)->nodeUp)))
 #define RegionAbove(r) ((ActiveRegion *) dictKey(dictSucc((r)->nodeUp)))
+
+/* Layered counterpart of tessComputeInterior(): the sweep tracks one winding
+* number per layer, marks each arrangement face with its rule-derived layer
+* mask, and marks "inside" exactly the faces accepted by the accept table.
+*/
+int tessComputeInteriorLayered( TESStesselator *tess, int layerCount,
+								const int *rules, const unsigned char *accept );
 
 #endif
