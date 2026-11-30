@@ -44,6 +44,27 @@
 // noise function. The current implementation only uses the bottom 8 bits
 // of 'seed', but possibly in the future more bits will be used.
 //
+// float  stb_perlin_noise3_seed_grad( float x,
+//                                     float y,
+//                                     float z,
+//                                     int   x_wrap,
+//                                     int   y_wrap,
+//                                     int   z_wrap,
+//                                     int   seed,
+//                                     float *out_value,
+//                                     float *out_dx,
+//                                     float *out_dy,
+//                                     float *out_dz)
+//
+// Returns the noise value together with its analytic partial derivatives
+// in a single lattice evaluation (no finite differences). The value follows
+// the exact same code path, permutation table, seed handling, power-of-two
+// lattice masks and fastfloor integer-cell convention as
+// stb_perlin_noise3_seed(), so *out_value is bit-for-bit identical to it.
+// Each wrap must be 0 (no wrap) or a power of two in [1,256]; anything else
+// is rejected. Returns 0 on success, non-zero on invalid arguments; in the
+// error case none of the output pointers are written.
+//
 // float  stb_perlin_noise3_wrap_nonpow2( float x,
 //                                        float y,
 //                                        float z,
@@ -115,6 +136,7 @@ extern     float stb_perlin_noise3(float x, float y, float z, int x_wrap, int y_
 extern "C" {
 #endif
 extern float stb_perlin_noise3_seed(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, int seed);
+extern int   stb_perlin_noise3_seed_grad(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, int seed, float *out_value, float *out_dx, float *out_dy, float *out_dz);
 extern float stb_perlin_noise3_wrap_nonpow2(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, unsigned char seed);
 extern float stb_perlin_noise3_derivatives(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, int seed, float *dx, float *dy, float *dz);
 extern float stb_perlin_ridge_noise3(float x, float y, float z, float lacunarity, float gain, float offset, int octaves);
@@ -415,6 +437,54 @@ float stb_perlin_noise3(float x, float y, float z, int x_wrap, int y_wrap, int z
 float stb_perlin_noise3_seed(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, int seed)
 {
     return stb_perlin_noise3_internal(x,y,z,x_wrap,y_wrap,z_wrap,(unsigned char)seed);
+}
+
+// Validates the same lattice wrap convention used by
+// stb_perlin_noise3_internal(): 0 means "no wrap" (mask 255), otherwise the
+// wrap must be a power of two no larger than the 256-entry table.
+static int stb__perlin_pow2_wrap_ok(int wrap)
+{
+    if (wrap == 0) return 1;
+    if (wrap < 1 || wrap > 256) return 0;
+    return (wrap & (wrap - 1)) == 0;
+}
+
+int stb_perlin_noise3_seed_grad(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, int seed, float *out_value, float *out_dx, float *out_dy, float *out_dz)
+{
+   int x_mask, y_mask, z_mask;
+   int px, py, pz;
+   int x0, x1, y0, y1, z0, z1;
+   int r0, r1;
+   float value, dx, dy, dz;
+
+   if (!stb__perlin_pow2_wrap_ok(x_wrap) ||
+       !stb__perlin_pow2_wrap_ok(y_wrap) ||
+       !stb__perlin_pow2_wrap_ok(z_wrap))
+      return -1;
+
+   x_mask = (x_wrap-1) & 255;
+   y_mask = (y_wrap-1) & 255;
+   z_mask = (z_wrap-1) & 255;
+   px = stb__perlin_fastfloor(x);
+   py = stb__perlin_fastfloor(y);
+   pz = stb__perlin_fastfloor(z);
+   x0 = px & x_mask, x1 = (px+1) & x_mask;
+   y0 = py & y_mask, y1 = (py+1) & y_mask;
+   z0 = pz & z_mask, z1 = (pz+1) & z_mask;
+   seed &= 255;
+   r0 = stb__perlin_randtab[x0+seed];
+   r1 = stb__perlin_randtab[x1+seed];
+   x -= (float)px;
+   y -= (float)py;
+   z -= (float)pz;
+
+   value = stb__perlin_noise3_impl(y0,z0,y1,z1,r0,r1,x,y,z,&dx,&dy,&dz);
+
+   if (out_value) *out_value = value;
+   if (out_dx)    *out_dx = dx;
+   if (out_dy)    *out_dy = dy;
+   if (out_dz)    *out_dz = dz;
+   return 0;
 }
 
 float stb_perlin_noise3_wrap_nonpow2(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, unsigned char seed)
