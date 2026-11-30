@@ -58,8 +58,59 @@ public:
   static std::vector<Triangle>
   clipByNearFarPlanes(const std::vector<Triangle>& triangles);
 
-  static std::vector<Triangle> 
+  static std::vector<Triangle>
   clipByAllPlanes(const std::vector<Triangle>& triangles);
+
+  /*
+  Generic convex-polygon variant of the production triangle clipping
+  chain. Uses the same plane order and the same signed-distance-ratio
+  intersection rule as clip()/clipByAllPlanes above, but keeps the
+  clipped polygon whole instead of fan-triangulating it, so no
+  interior fan diagonal is ever mistaken for an outer contour.
+
+  The vertex type V must provide:
+    bool outside(int ixyz, int planeSign) const
+    V clipLerpTo(const V& dst, int ixyz, int planeSign) const
+  where clipLerpTo returns the point on the segment to dst where the
+  signed distance to the plane is 0, i.e. lerp by d1/(d1-d2) with
+  d = xyz - w*planeSign, matching signedDistanceRatio().
+  */
+  template <class V>
+  static std::vector<V> clipPolygon(const std::vector<V>& polygon,
+                                    int ixyz,
+                                    int planeSign)
+  {
+    std::vector<V> out;
+    if (polygon.empty()) {
+      return out;
+    }
+    for (size_t i=0; i<polygon.size(); ++i) {
+      const V& cur = polygon[i];
+      const V& nxt = polygon[(i+1)%polygon.size()];
+      const bool curOut = cur.outside(ixyz, planeSign);
+      const bool nxtOut = nxt.outside(ixyz, planeSign);
+      if (!curOut) {
+        out.push_back(cur);
+      }
+      if (curOut != nxtOut) {
+        out.push_back(cur.clipLerpTo(nxt, ixyz, planeSign));
+      }
+    }
+    return out;
+  }
+
+  // Same plane sequence as clipByAllPlanes.
+  template <class V>
+  static std::vector<V> clipPolygonByAllPlanes(std::vector<V> polygon)
+  {
+    polygon = ClipSpace::clipPolygon(polygon, 2, -1); // near
+    polygon = ClipSpace::clipPolygon(polygon, 2, 1);  // far
+    polygon = ClipSpace::clipPolygon(polygon, 0, 1);  // right
+    polygon = ClipSpace::clipPolygon(polygon, 0, -1); // left
+    polygon = ClipSpace::clipPolygon(polygon, 1, 1);  // top
+    polygon = ClipSpace::clipPolygon(polygon, 1, -1); // bottom
+    return polygon;
+  }
 
 }; // class ClipSpace
 } // namespace al
