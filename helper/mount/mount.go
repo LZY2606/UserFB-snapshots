@@ -19,9 +19,10 @@ var separator = string(filepath.Separator)
 // Very useful to create a temporal dir, on filesystem where is a performance
 // penalty in doing so.
 type Mount struct {
-	underlying billy.Filesystem
-	source     billy.Filesystem
-	mountpoint string
+	underlying     billy.Filesystem
+	source         billy.Filesystem
+	mountpoint     string
+	readOnlySource bool
 }
 
 // New creates a new filesystem wrapping up 'fs' the intercepts all the calls
@@ -34,7 +35,35 @@ func New(fs billy.Basic, mountpoint string, source billy.Basic) *Mount {
 	}
 }
 
+// NewReadOnlySource behaves like New, but the mounted source filesystem is
+// exposed as read-only: its files can be read, listed and stat'ed, while any
+// operation that would modify it is rejected with an error satisfying
+// errors.Is(err, fs.ErrPermission). The underlying source is never asked to
+// perform those writes. Reads from the source return handles that only allow
+// reading; their write methods are rejected and no zero-copy Bytes view of the
+// source content is provided.
+func NewReadOnlySource(fs billy.Basic, mountpoint string, source billy.Basic) *Mount {
+	h := New(fs, mountpoint, source)
+	h.readOnlySource = true
+	return h
+}
+
+// writeFlags are the OpenFile flags that request write access.
+const writeFlags = os.O_WRONLY | os.O_RDWR | os.O_CREATE | os.O_TRUNC | os.O_APPEND
+
+func hasWriteFlag(flag int) bool {
+	return flag&writeFlags != 0
+}
+
+func permissionError(op, path string) error {
+	return &os.PathError{Op: op, Path: cleanPath(path), Err: fs.ErrPermission}
+}
+
 func (h *Mount) Create(path string) (billy.File, error) {
+	if h.readOnlySource && h.isMountpoint(path) {
+		return nil, permissionError("create", path)
+	}
+
 	fs, fullpath := h.getBasicAndPath(path)
 	if fullpath == "." {
 		return nil, os.ErrInvalid
@@ -51,20 +80,44 @@ func (h *Mount) Open(path string) (billy.File, error) {
 	}
 
 	f, err := fs.Open(fullpath)
-	return wrapFile(f, path), err
+	if err != nil {
+		return nil, err
+	}
+
+	if h.readOnlySource && h.isMountpoint(path) {
+		return wrapReadOnlyFile(f, path), nil
+	}
+
+	return wrapFile(f, path), nil
 }
 
 func (h *Mount) OpenFile(path string, flag int, mode fs.FileMode) (billy.File, error) {
+	if h.readOnlySource && h.isMountpoint(path) && hasWriteFlag(flag) {
+		return nil, permissionError("openfile", path)
+	}
+
 	fs, fullpath := h.getBasicAndPath(path)
 	if fullpath == "." {
 		return nil, os.ErrInvalid
 	}
 
 	f, err := fs.OpenFile(fullpath, flag, mode)
-	return wrapFile(f, path), err
+	if err != nil {
+		return nil, err
+	}
+
+	if h.readOnlySource && h.isMountpoint(path) {
+		return wrapReadOnlyFile(f, path), nil
+	}
+
+	return wrapFile(f, path), nil
 }
 
 func (h *Mount) Rename(from, to string) error {
+	if h.readOnlySource && (h.isMountpoint(from) || h.isMountpoint(to)) {
+		return permissionError("rename", from)
+	}
+
 	fromInSource := h.isMountpoint(from)
 	toInSource := h.isMountpoint(to)
 
@@ -102,6 +155,10 @@ func (h *Mount) Stat(path string) (os.FileInfo, error) {
 }
 
 func (h *Mount) Remove(path string) error {
+	if h.readOnlySource && h.isMountpoint(path) {
+		return permissionError("remove", path)
+	}
+
 	fs, fullpath := h.getBasicAndPath(path)
 	if fullpath == "." {
 		return os.ErrInvalid
@@ -120,6 +177,10 @@ func (h *Mount) ReadDir(path string) ([]fs.DirEntry, error) {
 }
 
 func (h *Mount) MkdirAll(filename string, perm fs.FileMode) error {
+	if h.readOnlySource && h.isMountpoint(filename) {
+		return permissionError("mkdir", filename)
+	}
+
 	fs, fullpath, err := h.getDirAndPath(filename)
 	if err != nil {
 		return err
@@ -137,6 +198,10 @@ func (h *Mount) Symlink(target, link string) error {
 	resolved := filepath.Join(filepath.Dir(link), target)
 	if h.isMountpoint(resolved) != h.isMountpoint(link) {
 		return fmt.Errorf("invalid symlink, target is crossing filesystems")
+	}
+
+	if h.readOnlySource && h.isMountpoint(link) {
+		return permissionError("symlink", link)
 	}
 
 	return fs.Symlink(target, fullpath)
@@ -295,5 +360,46 @@ func (f *file) Bytes() ([]byte, bool) {
 	if b, ok := f.File.(billy.BytesFile); ok {
 		return b.Bytes()
 	}
+	return nil, false
+}
+
+// readOnlyFile wraps a file opened from a read-only source. Reads are
+// forwarded, while write and truncate operations are rejected without reaching
+// the underlying file. It deliberately does not implement [billy.BytesFile].
+type readOnlyFile struct {
+	billy.File
+	name string
+}
+
+func wrapReadOnlyFile(f billy.File, filename string) billy.File {
+	if f == nil {
+		return nil
+	}
+
+	return &readOnlyFile{
+		File: f,
+		name: cleanPath(filename),
+	}
+}
+
+func (f *readOnlyFile) Name() string {
+	return f.name
+}
+
+func (f *readOnlyFile) Write(p []byte) (int, error) {
+	return 0, permissionError("write", f.name)
+}
+
+func (f *readOnlyFile) WriteAt(p []byte, off int64) (int, error) {
+	return 0, permissionError("writeat", f.name)
+}
+
+func (f *readOnlyFile) Truncate(size int64) error {
+	return permissionError("truncate", f.name)
+}
+
+// Bytes reports that no zero-copy view of the source content is available, so
+// callers fall back to Read or ReadAt.
+func (f *readOnlyFile) Bytes() ([]byte, bool) {
 	return nil, false
 }
