@@ -1,6 +1,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dir=$(mktemp -d)
+dir=$(mktemp -d) || dir=$(mktemp -d "${TMPDIR:-/tmp}/spc-echo.XXXXXXXX")
 trap 'rm -rf "$dir"' EXIT
 if [[ ${1:-baseline} == target ]]; then
   test -s tests/task_regression.cpp
