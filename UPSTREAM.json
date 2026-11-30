@@ -1,0 +1,35 @@
+{
+  "repo": "mlivesu/cinolib",
+  "commit": "151dc5c46309affedadb9b45619cc137fb7326ed",
+  "license": "MIT",
+  "selected": [
+    "include",
+    "LICENSE",
+    "README.md",
+    "external/eigen/Eigen",
+    "external/eigen/COPYING.APACHE",
+    "external/eigen/COPYING.BSD",
+    "external/eigen/COPYING.GPL",
+    "external/eigen/COPYING.LGPL",
+    "external/eigen/COPYING.MINPACK",
+    "external/eigen/COPYING.MPL2",
+    "external/eigen/COPYING.README"
+  ],
+  "embedded_dependency": {
+    "name": "Eigen",
+    "path": "external/eigen/Eigen",
+    "identity": "unmodified git tree of the same fixed upstream commit",
+    "license_files": [
+      "external/eigen/COPYING.APACHE",
+      "external/eigen/COPYING.BSD",
+      "external/eigen/COPYING.GPL",
+      "external/eigen/COPYING.LGPL",
+      "external/eigen/COPYING.MINPACK",
+      "external/eigen/COPYING.MPL2",
+      "external/eigen/COPYING.README"
+    ]
+  },
+  "excluded": "Git metadata, examples/data binary assets, optional OpenGL/STB/ImGui and exact-predicate dependencies, CI, developer tests, Eigen bench/test/debug/unsupported tools; none used by direct C++ entry",
+  "gitlinks": [],
+  "archive_sha256": "4db5b3973e091fc3f187de9a3f8051073d29f4dca450259fa386189a8729799b"
+}
