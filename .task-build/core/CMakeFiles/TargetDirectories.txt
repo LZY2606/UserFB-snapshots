@@ -1,0 +1,9 @@
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/src/CMakeFiles/samplerate.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/src/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/src/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/src/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261130T223834895131Z/repo/.task-build/core/src/CMakeFiles/rebuild_cache.dir

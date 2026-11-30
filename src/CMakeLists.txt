@@ -35,6 +35,9 @@ add_library(samplerate
   mid_qual_coeffs.h
   samplerate.c
   ${PROJECT_SOURCE_DIR}/include/samplerate.h
+  src_decimate.c
+  src_halfband.c
+  src_halfband.h
   src_linear.c
   src_sinc.c
   src_zoh.c

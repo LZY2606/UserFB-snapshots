@@ -32,7 +32,8 @@ enum
     SRC_SINC_MEDIUM_QUALITY     = 1,
     SRC_SINC_FASTEST            = 2,
     SRC_ZERO_ORDER_HOLD         = 3,
-    SRC_LINEAR                  = 4
+    SRC_LINEAR                  = 4,
+    SRC_HALFBAND_DECIMATE       = 5
 } ;
 ```
 
@@ -59,6 +60,12 @@ The details of these converters are as follows:
 - **SRC_LINEAR** - A linear converter. Again the quality is poor, but the
   conversion speed is blindingly fast. This interpolator is also not bandlimited, 
   and the user is responsible for adding anti-aliasing filtering.
+- **SRC_HALFBAND_DECIMATE** - A cascaded half-band FIR decimator for
+  power-of-two downsampling. It only accepts constant conversion ratios of
+  the form 1/P with P one of 2, 4, 8, 16, 32, 64, 128 or 256, and produces
+  exactly ceil (N / P) output frames for N input frames. See the
+  [half-band decimator notes](decimate.md) for details of its streaming,
+  end-of-input and position-reporting behaviour.
 
 There are two functions that give either a (text string) name or description for
 each converter:

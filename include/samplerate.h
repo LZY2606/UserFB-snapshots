@@ -14,6 +14,8 @@
 #ifndef SAMPLERATE_H
 #define SAMPLERATE_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif	/* __cplusplus */
@@ -151,6 +153,21 @@ int src_is_valid_ratio (double ratio) ;
 int src_error (SRC_STATE *state) ;
 
 /*
+**	Query the running position of a SRC_HALFBAND_DECIMATE converter.
+**	On success *factor holds the locked decimation factor P (zero if no
+**	factor has been locked in yet), *accepted the total number of source
+**	frames consumed from the caller and *generated the total number of
+**	target frames delivered to the caller.  All three are zero while no
+**	factor has been locked.
+**	Returns non zero (and leaves the output parameters untouched) if
+**	state is NULL or not a half-band decimate converter, or if any of
+**	the output pointers is NULL.
+*/
+
+int src_decimate_get_position (SRC_STATE *state, unsigned *factor,
+		uint64_t *accepted, uint64_t *generated) ;
+
+/*
 **	Convert the error number into a string.
 */
 const char* src_strerror (int error) ;
@@ -167,6 +184,7 @@ enum
 	SRC_SINC_FASTEST			= 2,
 	SRC_ZERO_ORDER_HOLD			= 3,
 	SRC_LINEAR					= 4,
+	SRC_HALFBAND_DECIMATE		= 5,
 } ;
 
 /*

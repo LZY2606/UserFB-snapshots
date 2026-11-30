@@ -17,6 +17,9 @@ target_link_libraries(timewarp-file
     samplerate
     $<$<BOOL:${SndFile_FOUND}>:${SNDFILE_TARGET}>)
 
+add_executable(decimate_example decimate_example.c)
+target_link_libraries(decimate_example PRIVATE samplerate)
+
 add_executable(varispeed-play varispeed-play.c audio_out.c audio_out.h)
 target_link_libraries(varispeed-play
   PRIVATE

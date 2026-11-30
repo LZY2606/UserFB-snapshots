@@ -192,6 +192,14 @@ const char* zoh_get_description (int src_enum) ;
 
 SRC_STATE *zoh_state_new (int channels, SRC_ERROR *error) ;
 
+/* In src_decimate.c */
+const char* decimate_get_name (int src_enum) ;
+const char* decimate_get_description (int src_enum) ;
+
+SRC_STATE *decimate_state_new (int channels, SRC_ERROR *error) ;
+
+SRC_ERROR decimate_set_ratio_check (SRC_STATE *state, double new_ratio) ;
+
 /*----------------------------------------------------------
 ** SIMD optimized math functions.
 */

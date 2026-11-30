@@ -239,12 +239,17 @@ src_callback_read (SRC_STATE *state, double src_ratio, long frames, float *data)
 
 int
 src_set_ratio (SRC_STATE *state, double new_ratio)
-{
+{	SRC_ERROR error ;
+
 	if (state == NULL)
 		return SRC_ERR_BAD_STATE ;
 
 	if (is_bad_src_ratio (new_ratio))
 		return SRC_ERR_BAD_SRC_RATIO ;
+
+	/* Converters with a locked constant ratio reject changes here too. */
+	if ((error = decimate_set_ratio_check (state, new_ratio)) != SRC_ERR_NO_ERROR)
+		return error ;
 
 	state->last_ratio = new_ratio ;
 
@@ -296,6 +301,9 @@ src_get_name (int converter_type)
 	if ((desc = linear_get_name (converter_type)) != NULL)
 		return desc ;
 
+	if ((desc = decimate_get_name (converter_type)) != NULL)
+		return desc ;
+
 	return NULL ;
 } /* src_get_name */
 
@@ -310,6 +318,9 @@ src_get_description (int converter_type)
 		return desc ;
 
 	if ((desc = linear_get_description (converter_type)) != NULL)
+		return desc ;
+
+	if ((desc = decimate_get_description (converter_type)) != NULL)
 		return desc ;
 
 	return NULL ;
@@ -513,6 +524,9 @@ psrc_set_converter (int converter_type, int channels, int *error)
 		break ;
 	case SRC_LINEAR :
 		state = linear_state_new (channels, &temp_error) ;
+		break ;
+	case SRC_HALFBAND_DECIMATE :
+		state = decimate_state_new (channels, &temp_error) ;
 		break ;
 	default :
 		temp_error = SRC_ERR_BAD_CONVERTER ;

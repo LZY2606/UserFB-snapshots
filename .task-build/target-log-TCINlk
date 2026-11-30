@@ -1,0 +1,14 @@
+CASE kernel single_stage checks=31
+CASE kernel channel_independence checks=10
+CASE kernel zero_group_delay checks=4
+GROUP kernel cases=3 checks=45 COMPLETE
+CASE cascade reference_matrix checks=2304
+CASE cascade stream_block_simple_callback checks=29
+CASE cascade sine_passband_alias checks=18
+GROUP cascade cases=3 checks=2351 COMPLETE
+CASE lifecycle factor_lock checks=48
+CASE lifecycle eof_sealing checks=326
+CASE lifecycle clone_independence checks=25
+CASE lifecycle two_instances checks=450
+GROUP lifecycle cases=4 checks=849 COMPLETE
+TARGET_COMPLETE cases=10
