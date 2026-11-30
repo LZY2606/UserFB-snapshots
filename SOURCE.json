@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/Chlumsky/msdfgen",
+  "commit": "ec84cd53590bb114c5a7fa4fe7be5adafec6276a",
+  "license": "MIT",
+  "exported": [
+    "LICENSE.txt",
+    "README.md",
+    "core",
+    "msdfgen.h"
+  ]
+}
