@@ -8816,7 +8816,7 @@ bool srt::CUDT::processCtrlAck(const CPacket &ctrlpkt, const steady_clock::time_
     // (RCVLASTACK + RTT + RTTVAR + BUFFERLEFT = 16 B). Anything else would OOB-read.
     const size_t pktlen = ctrlpkt.getLength();
     const size_t LITEACK_LEN = SEND_LITE_ACK; // type fix + prevent &extern
-    const bool isLiteAck = pktlen == LITEACK_LEN;
+    const bool isLiteAck = feedbackGateIsLiteAck(pktlen);
     if (!isLiteAck && pktlen < ACKD_TOTAL_SIZE_SMALL * ACKD_FIELD_SIZE)
     {
         LOGC(inlog.Warn,
@@ -8945,13 +8945,27 @@ bool srt::CUDT::processCtrlAck(const CPacket &ctrlpkt, const steady_clock::time_
          * which may go crazy and stay there, preventing proper stream recovery.
          */
 
-        if (CSeqNo::seqoff(m_iSndLastFullAck, ackdata_seqno) <= 0)
+        if (!feedbackGateFullAckAdvances(m_iSndLastFullAck, ackdata_seqno))
         {
             // discard it if it is a repeated ACK
             return true;
         }
         m_iSndLastFullAck = ackdata_seqno;
+
+        // Optional feedback silence protection: a full ACK that
+        // strictly advanced the frontier restores the normal sending
+        // pace immediately; the probe credits missed during the
+        // silence are not repaid.
+        if (m_FeedbackGate.noteFullAck(currtime))
+        {
+            // The gate was throttling - wake the sender up now.
+            m_pSndQueue->m_pSndUList->update(this, CSndUList::DO_RESCHEDULE);
+        }
     }
+
+    // With nothing in flight and nothing buffered, the feedback gate
+    // silence timing is released; it re-arms on the next selection.
+    updateFeedbackGateIdle();
     //
     // END of the new code with TLPKTDROP
     //
@@ -10396,6 +10410,27 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
     if (!m_bOpened)
         return false;
 
+    // Optional feedback silence protection: when the peer has stopped
+    // advancing the full ACK frontier, both fresh and retransmitted
+    // packets may only leave at probe pace. The check runs before any
+    // candidate is extracted, so a denied selection does not advance
+    // sequence numbers, pop loss records, consume payload or bump the
+    // sent statistics - and neither the packet-pair probing nor the
+    // send time compensation below can bypass it.
+    if (m_FeedbackGate.isEnabled())
+    {
+        time_point resume_at;
+        if (!m_FeedbackGate.maySelect(enter_time, feedbackGateHasCandidate(), (resume_at)))
+        {
+            // Definite next wakeup: put this socket back on the send
+            // list for the moment the next probe credit matures.
+            m_tsNextSendTime = resume_at;
+            w_nexttime       = resume_at;
+            m_pSndQueue->m_pSndUList->update(this, CSndUList::DO_RESCHEDULE, resume_at);
+            return false;
+        }
+    }
+
     // This function returns true if there is a regular packet candidate waiting
     // for being sent and sending this packet has a prioriry over retransmission candidate.
     if (!isRegularSendingPriority())
@@ -10438,6 +10473,7 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
         {
             m_tsNextSendTime = steady_clock::time_point();
             m_tdSendTimeDiff = steady_clock::duration();
+            updateFeedbackGateIdle();
             return false;
         }
 
@@ -10534,6 +10570,11 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
     HLOGC(qslog.Debug, log << "packData: Setting source address: " << m_SourceAddr.str());
     w_src_addr = m_SourceAddr;
     w_nexttime = m_tsNextSendTime;
+
+    // Feedback gate: a packet was actually selected for sending - arm
+    // the silence timing or consume the shared probe credit.
+    if (payload > 0)
+        m_FeedbackGate.noteSelected(enter_time);
 
     return payload >= 0; // XXX shouldn't be > 0 ? == 0 is only when buffer range exceeded.
 }
@@ -12659,6 +12700,78 @@ int srt::CUDT::rejectReason(SRTSOCKET u, int value)
 
     s->core().m_RejectReason = value;
     return 0;
+}
+
+int srt::CUDT::setFeedbackGate(SRTSOCKET u, int quiet_ms, int probe_ms)
+{
+#if ENABLE_BONDING
+    if (isgroup(u))
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+#endif
+
+    CUDTSocket* s = uglobal().locateSocket(u);
+    if (!s)
+        return APIError(MJ_NOTSUP, MN_SIDINVAL);
+
+    try
+    {
+        s->core().setFeedbackGate(quiet_ms, probe_ms);
+    }
+    catch (CUDTException& e)
+    {
+        return APIError(e);
+    }
+
+    return 0;
+}
+
+int srt::CUDT::setFeedbackGate(int quiet_ms, int probe_ms)
+{
+    // Validate everything before touching the current state so that a
+    // rejected call preserves it completely.
+    if (!FeedbackGate::validConfig(quiet_ms, probe_ms))
+        throw CUDTException(MJ_NOTSUP, MN_INVAL, 0);
+
+    // Only plain live/message sockets are eligible: file (stream)
+    // transfer and packet-filtered sockets are not supported, and
+    // groups are rejected by the SRTSOCKET form above.
+    if (!m_config.bMessageAPI)
+        throw CUDTException(MJ_NOTSUP, MN_INVAL, 0);
+
+    if (!m_config.sPacketFilterConfig.empty() || m_PacketFilter)
+        throw CUDTException(MJ_NOTSUP, MN_INVAL, 0);
+
+    m_FeedbackGate.configure(quiet_ms, probe_ms);
+    return 0;
+}
+
+bool srt::CUDT::feedbackGateHasCandidate() const
+{
+    // A retransmission candidate.
+    if (m_pSndLossList && m_pSndLossList->getLossLength() > 0)
+        return true;
+
+    // A fresh data candidate: there is an original packet that has
+    // never been sent, and the congestion/flow window would let it out.
+    if (m_pSndBuffer && !is_zero(m_pSndBuffer->peekNextOriginal()))
+    {
+        const int cwnd = std::min<int>(m_iFlowWindowSize, m_iCongestionWindow);
+        if (cwnd > getFlightSpan())
+            return true;
+    }
+
+    return false;
+}
+
+void srt::CUDT::updateFeedbackGateIdle()
+{
+    if (!m_FeedbackGate.isEnabled())
+        return;
+
+    // No packets in flight and no data waiting to be sent: release the
+    // silence timing. It re-arms when the next data shows up.
+    if (m_pSndBuffer && getFlightSpan() == 0 && m_pSndBuffer->getCurrBufSize() == 0)
+        m_FeedbackGate.noteIdle();
 }
 
 int64_t srt::CUDT::socketStartTime(SRTSOCKET u)

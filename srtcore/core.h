@@ -68,6 +68,7 @@ modified by
 #include "queue.h"
 #include "handshake.h"
 #include "congctl.h"
+#include "feedback_gate.h"
 #include "packetfilter.h"
 #include "socketconfig.h"
 #include "utilities.h"
@@ -381,6 +382,7 @@ public: //API
     static int getsndbuffer(SRTSOCKET u, size_t* blocks, size_t* bytes);
     static int rejectReason(SRTSOCKET s);
     static int rejectReason(SRTSOCKET s, int value);
+    static int setFeedbackGate(SRTSOCKET s, int quiet_ms, int probe_ms);
     static int64_t socketStartTime(SRTSOCKET s);
 
 public: // internal API
@@ -1015,6 +1017,7 @@ private:
 private: // Sending related data
     CSndBuffer* m_pSndBuffer;                    // Sender buffer
     CSndLossList* m_pSndLossList;                // Sender loss list
+    FeedbackGate m_FeedbackGate;                 // Optional feedback silence protection (probe-paced sending)
     CPktTimeWindow<16, 16> m_SndTimeWindow;      // Packet sending time window
 #ifdef ENABLE_MAXREXMITBW
     size_t m_zSndAveragePacketSize;
@@ -1308,6 +1311,20 @@ private: // Generation and processing of packets
     /// @retval true A packet was extracted for sending, the socket should be rechecked at @a nexttime
     /// @retval false Nothing was extracted for sending, @a nexttime should be ignored
     bool packData(CPacket& packet, time_point& nexttime, sockaddr_any& src_addr);
+
+    /// Configures the optional feedback silence protection on this
+    /// socket. Throws CUDTException on unsupported socket kinds or
+    /// invalid parameter combinations; the previous state is preserved
+    /// in that case.
+    int setFeedbackGate(int quiet_ms, int probe_ms);
+
+    /// Feedback gate support: true when a retransmission or fresh-data
+    /// packet candidate currently exists.
+    bool feedbackGateHasCandidate() const;
+
+    /// Releases the feedback gate silence timing when nothing is in
+    /// flight and no data is waiting to be sent.
+    void updateFeedbackGateIdle();
 
     /// Also excludes srt::CUDTUnited::m_GlobControlLock.
     SRT_ATTR_EXCLUDES(m_RcvTsbPdStartupLock, m_StatsLock, m_RecvLock, m_RcvLossLock, m_RcvBufferLock)

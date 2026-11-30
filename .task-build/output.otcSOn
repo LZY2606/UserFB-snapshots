@@ -1,0 +1,12 @@
+FAIL task_tests/feedback_gate.cpp:445 snd.buffer.getCurrBufSize() == 0
+CASE timing normal_sending checks=23
+CASE timing silence_boundary checks=12
+CASE timing shared_credit_contention checks=12
+CASE timing empty_candidate_then_refill checks=12
+CASE timing config_switch_resets checks=23
+GROUP timing cases=5 checks=82 COMPLETE
+CASE ack duplicate_and_lite_ack checks=10
+CASE ack full_ack_advances checks=12
+CASE ack seqno_wraparound checks=14
+CASE ack idle_rearm checks=14
+GROUP ack cases=4 checks=50 COMPLETE

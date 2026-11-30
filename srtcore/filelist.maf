@@ -12,6 +12,7 @@ core.cpp
 crypto.cpp
 epoll.cpp
 fec.cpp
+feedback_gate.cpp
 handshake.cpp
 list.cpp
 logger_default.cpp
@@ -62,6 +63,7 @@ common.h
 core.h
 crypto.h
 epoll.h
+feedback_gate.h
 handshake.h
 list.h
 logging.h

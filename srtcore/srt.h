@@ -914,6 +914,22 @@ SRT_API int srt_getsndbuffer(SRTSOCKET sock, size_t* blocks, size_t* bytes);
 
 SRT_API int srt_getrejectreason(SRTSOCKET sock);
 SRT_API int srt_setrejectreason(SRTSOCKET sock, int value);
+
+// Optional feedback silence protection for live/message senders.
+//
+// When the peer temporarily stops delivering full ACKs that advance
+// the acknowledged frontier, the connection is kept, but both fresh
+// transmission and retransmission are throttled to a probe pace:
+// after quiet_ms without an advancing full ACK one packet is allowed
+// immediately, and further packets leave at most one per probe_ms.
+//
+// Can be set on a regular live/message socket both before and after
+// connecting. quiet_ms == probe_ms == 0 disables the feature (the
+// default). Otherwise quiet_ms must be in [50, 60000] and probe_ms in
+// [1, quiet_ms]. Any other combination, as well as file (stream)
+// sockets, groups and sockets with a packet filter configured, make
+// the call return SRT_ERROR and preserve the previous state.
+SRT_API int srt_set_feedback_gate(SRTSOCKET u, int quiet_ms, int probe_ms);
 // The srt_rejectreason_msg[] array is deprecated (as unsafe).
 // Planned removal: v1.6.0.
 SRT_API SRT_ATR_DEPRECATED extern const char* const srt_rejectreason_msg [];

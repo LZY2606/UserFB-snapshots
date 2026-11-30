@@ -43,6 +43,55 @@ In live streaming configurations, the SRT protocol maintains a constant end-to-e
 
 ## Features
 
+## Feedback Silence Protection (optional, task scope)
+
+This tree adds an optional sender-side feedback gate for live/message
+transmissions, configured with the new C API:
+
+```c
+int srt_set_feedback_gate(SRTSOCKET u, int quiet_ms, int probe_ms);
+```
+
+When the peer temporarily stops delivering full ACKs that advance the
+acknowledged frontier, the SRT connection is kept alive, but both
+original transmission and retransmission are throttled to a probe pace
+so the sender does not keep burning bandwidth into a silent peer:
+
+* The silence timing starts at the first selected data packet and is
+  restarted only by a full ACK that strictly advances the full-ACK
+  frontier. LITE ACKs, repeated full ACKs, NAKs and keepalives do not
+  reset it; the regular ACK/losslist/send-window accounting is
+  unchanged.
+* After `quiet_ms` of silence one packet is allowed immediately, and
+  further packets (original and retransmitted sharing a single credit)
+  leave at most one per `probe_ms`. Late wakeups do not accumulate
+  credits, and an empty candidate never consumes one.
+* An advancing full ACK restores the normal pace immediately and wakes
+  the sender; credits missed during the silence are not repaid. When
+  nothing is in flight and nothing is buffered, the timing is released
+  and re-arms on the next data.
+* `quiet_ms == probe_ms == 0` disables the feature (the default, with
+  unchanged behavior and wire protocol). Otherwise `quiet_ms` must be
+  in [50, 60000] and `probe_ms` in [1, `quiet_ms`]. Any other
+  combination, as well as file (stream) sockets, groups and sockets
+  with a packet filter configured, make the call return `SRT_ERROR`
+  and preserve the previous state. The option can be set on a regular
+  live/message socket both before and after connecting.
+
+Scope of the changes: the gate state machine lives in
+`srtcore/feedback_gate.h` / `srtcore/feedback_gate.cpp` (registered in
+`srtcore/filelist.maf`) and is wired into the real `CUDT::packData`
+packet-selection path, the `CUDT::processCtrlAck` full-ACK handling
+and the send scheduling in `srtcore/core.cpp`. The public entry point
+is declared in `srtcore/srt.h` and implemented in
+`srtcore/srt_c_api.cpp`. An API example is in
+`examples/feedback_gate.cpp`; regression tests (timing, ack and
+integration groups, driven by controlled monotonic time - no sleeping,
+no sockets) are in `task_tests/feedback_gate.cpp` and run via
+`bash task_support/run.sh target`.
+
+## Features (upstream)
+
 > :point_down: Click on the &#9658; button to expand a feature description.
 
 <details>
