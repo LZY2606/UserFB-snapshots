@@ -1,0 +1,74 @@
+package mount
+
+import (
+	"errors"
+	billy "github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/memfs"
+	"io"
+	"io/fs"
+	"testing"
+)
+
+func TestTaskFixedProbe(t *testing.T) {
+	a, w := memfs.New(), memfs.New()
+	f, e := a.Create("note")
+	if e != nil {
+		t.Fatal(e)
+	}
+	io.WriteString(f, "keep")
+	f.Close()
+	m := NewReadOnlySource(w, "/archive", a)
+	r, e := m.Open("/archive/note")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := io.ReadAll(r)
+	if e != nil || string(b) != "keep" {
+		t.Fatal(string(b), e)
+	}
+	if _, e = r.Write([]byte("bad")); !errors.Is(e, fs.ErrPermission) {
+		t.Fatalf("write permission: %v", e)
+	}
+	if view, ok := r.(billy.BytesFile); ok {
+		if _, available := view.Bytes(); available {
+			t.Fatal("mutable zero-copy view")
+		}
+	}
+	r.Close()
+	if e = m.Rename("/archive/note", "/work"); !errors.Is(e, fs.ErrPermission) {
+		t.Fatalf("rename: %v", e)
+	}
+	wf, e := m.Create("/work")
+	if e != nil {
+		t.Fatal(e)
+	}
+	io.WriteString(wf, "scratch")
+	wf.Close()
+	if e = m.Rename("/work", "/archive/other"); !errors.Is(e, fs.ErrPermission) {
+		t.Fatalf("inbound rename: %v", e)
+	}
+	keepWork, e := m.Open("/work")
+	if e != nil {
+		t.Fatal(e)
+	}
+	workData, e := io.ReadAll(keepWork)
+	keepWork.Close()
+	if e != nil || string(workData) != "scratch" {
+		t.Fatal("working file changed", e)
+	}
+	x, e := m.Create("/work")
+	if e != nil {
+		t.Fatal(e)
+	}
+	io.WriteString(x, "scratch")
+	x.Close()
+	r, e = a.Open("note")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	b, e = io.ReadAll(r)
+	if e != nil || string(b) != "keep" {
+		t.Fatal(string(b), e)
+	}
+}
