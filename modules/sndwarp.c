@@ -10,13 +10,29 @@
  */
 
 #include <stdlib.h>
+#include <math.h>
 #include "soundpipe.h"
 
 #define unirand(x) ((SPFLOAT) sp_rand(x) / SP_RANDMAX)
 
+#define SP_SNDWARP_MAX_REGION_EVENTS 128
+
 struct sp_sndwarp_warpsection {
     int32_t cnt, wsize, flag;
     SPFLOAT ampincr, ampphs, offset;
+};
+
+struct sp_sndwarp_region_grain {
+    SPFLOAT pos, step;
+    SPFLOAT winphs, winincr;
+    int32_t age, len, active;
+};
+
+struct sp_sndwarp_region_event {
+    int64_t when;
+    SPFLOAT pos, step;
+    int32_t len;
+    SPFLOAT winincr;
 };
 
 
@@ -29,6 +45,8 @@ int sp_sndwarp_create(sp_sndwarp **p)
 int sp_sndwarp_destroy(sp_sndwarp **p)
 {
     sp_sndwarp *pp = *p;
+    sp_auxdata_free(&pp->reg_event_aux);
+    sp_auxdata_free(&pp->reg_grain_aux);
     sp_auxdata_free(&pp->auxch);
     free(*p);
     return SP_OK;
@@ -85,6 +103,24 @@ int sp_sndwarp_init(sp_data *sp, sp_sndwarp *p,
     p->amp = 1;
     p->timewarp = 2;
     p->resample = 2;
+
+    /* selection mode state: grains and launch events are allocated up
+     * front so rendering never allocates */
+    p->reg_start = 0;
+    p->reg_end = p->sampflen;
+    p->reg_clock = 0;
+    p->reg_ngrains = nsections;
+    sp_auxdata_alloc(&p->reg_grain_aux,
+                     (size_t)nsections*sizeof(sp_sndwarp_region_grain));
+    p->reg_grains = (sp_sndwarp_region_grain *)p->reg_grain_aux.ptr;
+    for (i = 0; i < p->reg_ngrains; i++) {
+        p->reg_grains[i].active = 0;
+    }
+    p->reg_nevents = 0;
+    p->reg_maxevents = SP_SNDWARP_MAX_REGION_EVENTS;
+    sp_auxdata_alloc(&p->reg_event_aux,
+                     (size_t)p->reg_maxevents*sizeof(sp_sndwarp_region_event));
+    p->reg_events = (sp_sndwarp_region_event *)p->reg_event_aux.ptr;
     return SP_OK;
 }
 
@@ -161,5 +197,134 @@ int sp_sndwarp_compute(sp_data *sp, sp_sndwarp *p, SPFLOAT *in, SPFLOAT *out)
     }
 
     *out = r1;
+    return SP_OK;
+}
+
+void sp_sndwarp_region_select(sp_sndwarp *p, int32_t start, int32_t end)
+{
+    if (start < 0) start = 0;
+    if (end > p->sampflen) end = p->sampflen;
+    if (end < start) end = start;
+    p->reg_start = start;
+    p->reg_end = end;
+}
+
+int sp_sndwarp_region_launch(sp_data *sp, sp_sndwarp *p,
+                             int64_t when, SPFLOAT pos, SPFLOAT step)
+{
+    sp_sndwarp_region_event *ev;
+    int32_t len;
+
+    if (p->reg_nevents >= p->reg_maxevents) return SP_NOT_OK;
+
+    len = (int32_t)(p->wsize * sp->sr);
+    if (len < 2) len = 2;
+
+    ev = &p->reg_events[p->reg_nevents++];
+    ev->when = when;
+    ev->pos = pos;
+    ev->step = step;
+    ev->len = len;
+    ev->winincr = (SPFLOAT)(p->flen - 1) / (len - 1);
+    return SP_OK;
+}
+
+static void sp_sndwarp_region_fire(sp_sndwarp *p, sp_sndwarp_region_event *ev)
+{
+    int32_t i;
+    sp_sndwarp_region_grain *g;
+
+    for (i = 0; i < p->reg_ngrains; i++) {
+        g = &p->reg_grains[i];
+        if (g->active) continue;
+        g->pos = ev->pos;
+        g->step = ev->step;
+        g->winphs = 0;
+        g->winincr = ev->winincr;
+        g->age = 0;
+        g->len = ev->len;
+        g->active = 1;
+        return;
+    }
+}
+
+static SPFLOAT sp_sndwarp_region_window(sp_sndwarp *p, SPFLOAT phs)
+{
+    int32_t ph;
+    SPFLOAT fr;
+
+    if (phs <= 0) return p->ft_win->tbl[0];
+    if (phs >= (SPFLOAT)(p->flen - 1)) return p->ft_win->tbl[p->flen - 1];
+    ph = (int32_t)phs;
+    fr = phs - ph;
+    return p->ft_win->tbl[ph] +
+        fr * (p->ft_win->tbl[ph + 1] - p->ft_win->tbl[ph]);
+}
+
+int sp_sndwarp_region_compute(sp_data *sp, sp_sndwarp *p,
+                              SPFLOAT *out, SPFLOAT *coverage,
+                              uint32_t nframes)
+{
+    uint32_t n;
+    int32_t i;
+    SPFLOAT num, wsum, w, pos, frac;
+    int32_t base, i0, i1;
+    sp_sndwarp_region_grain *g;
+
+    (void)sp;
+    for (n = 0; n < nframes; n++) {
+        /* fire every event scheduled at or before this output sample */
+        i = 0;
+        while (i < p->reg_nevents) {
+            if (p->reg_events[i].when <= p->reg_clock) {
+                sp_sndwarp_region_event ev = p->reg_events[i];
+                p->reg_events[i] = p->reg_events[p->reg_nevents - 1];
+                p->reg_nevents--;
+                sp_sndwarp_region_fire(p, &ev);
+            } else {
+                i++;
+            }
+        }
+
+        num = 0;
+        wsum = 0;
+        for (i = 0; i < p->reg_ngrains; i++) {
+            g = &p->reg_grains[i];
+            if (!g->active) continue;
+
+            w = sp_sndwarp_region_window(p, g->winphs);
+            pos = g->pos;
+            base = (int32_t)floor(pos);
+            frac = pos - base;
+            i0 = base;
+            i1 = base + 1;
+
+            /* each interpolation side sounds only if its frame lies
+             * inside both the selection and the sample table */
+            if (i0 >= p->reg_start && i0 < p->reg_end &&
+                i0 >= 0 && i0 < p->sampflen) {
+                num += (1 - frac) * w * p->ft_samp->tbl[i0];
+                wsum += (1 - frac) * w;
+            }
+            if (i1 >= p->reg_start && i1 < p->reg_end &&
+                i1 >= 0 && i1 < p->sampflen) {
+                num += frac * w * p->ft_samp->tbl[i1];
+                wsum += frac * w;
+            }
+
+            g->pos += g->step;
+            g->winphs += g->winincr;
+            if (++g->age >= g->len) g->active = 0;
+        }
+
+        if (wsum > 0) {
+            out[n] = num / wsum;
+            coverage[n] = wsum;
+        } else {
+            out[n] = 0;
+            coverage[n] = 0;
+        }
+        p->reg_clock++;
+    }
     return SP_OK;
 }
