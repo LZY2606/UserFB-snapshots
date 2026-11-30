@@ -1,5 +1,6 @@
 import * as glMatrix from "./common.js";
 import * as quat from "./quat.js";
+import * as vec3 from "./vec3.js";
 import * as mat4 from "./mat4.js";
 
 /**
@@ -917,4 +918,552 @@ export function equals(a, b) {
     Math.abs(a7 - b7) <=
       glMatrix.EPSILON * Math.max(1.0, Math.abs(a7), Math.abs(b7))
   );
+}
+
+// ---------------------------------------------------------------------------
+// Rigid-body Hermite sampling over SE(3), stored as normalized dual
+// quaternions.
+//
+// A body twist V = (omega, v) is a column 6-vector expressed in the body
+// frame: the rotation block of g^-1 dg/dt is the skew matrix [omega]_x and
+// its translation column is v.  With u = t / duration the curve is fixed as
+//   g(u) = g0 exp(X(u)),
+// where X is the ordinary cubic Hermite polynomial on R^6 with
+//   X(0) = 0, X(1) = L = log(g0^-1 g1) (principal log),
+//   X'(0) = duration * V0,
+//   J_r(X(1)) X'(1) = duration * V1  =>  X'(1) = J_r(L)^-1 (duration V1).
+// The actual body twist is V(u) = (1/duration) J_r(X(u)) X'(u), never the
+// raw polynomial derivative.
+// ---------------------------------------------------------------------------
+
+// Rotation angle within 1e-10 rad of pi has no unique principal logarithm.
+const NEAR_PI_TOLERANCE = 1e-10;
+// Below this angle the series forms of the SE(3) Jacobians are used.
+const SMALL_ANGLE = 1e-4;
+
+function isFiniteNumber(x) {
+  return typeof x === "number" && Number.isFinite(x);
+}
+
+// [a]_x: the skew-symmetric cross-product matrix of column vector a.
+function skew(out, a) {
+  out[0] = 0;
+  out[1] = a[2];
+  out[2] = -a[1];
+  out[3] = 0;
+  out[4] = -a[2];
+  out[5] = 0;
+  out[6] = a[0];
+  out[7] = 0;
+  out[8] = a[1];
+  out[9] = -a[0];
+  out[10] = 0;
+  out[11] = 0;
+  out[12] = 0;
+  out[13] = 0;
+  out[14] = 0;
+  out[15] = 1;
+  return out;
+}
+
+// Column-major indices of the 3x3 block inside a 4x4 homogeneous matrix.
+const MAT3_INDICES = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+
+// 3x3 (in a 4x4 homogeneous slot) matrix times a 3-vector.
+function mat3Vec(out, m, v) {
+  let x = v[0],
+    y = v[1],
+    z = v[2];
+  out[0] = m[0] * x + m[4] * y + m[8] * z;
+  out[1] = m[1] * x + m[5] * y + m[9] * z;
+  out[2] = m[2] * x + m[6] * y + m[10] * z;
+  return out;
+}
+
+// Right Jacobian of SO(3), J_r(theta) = I - (1-cos t)/t^2 [w]_x +
+// (t - sin t)/t^3 [w]_x^2, evaluated for the rotation vector w (|w| = t).
+// Used for the translation part of the SE(3) exponential, where only the
+// rotation vector w enters.
+function rightJacobianSO3(out, w) {
+  let theta2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+  let theta = Math.sqrt(theta2);
+  let s = skew([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], w);
+  let s2 = mat4.multiply([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], s, s);
+  let a, b;
+  if (theta < SMALL_ANGLE) {
+    // (1 - cos t)/t^2 = 1/2! - t^2/4! + t^4/6! - ...
+    a = 0.5 - theta2 / 24 + (theta2 * theta2) / 720;
+    // (t - sin t)/t^3 = 1/3! - t^2/5! + t^4/7! - ...
+    b = 1 / 6 - theta2 / 120 + (theta2 * theta2) / 5040;
+  } else {
+    a = (1 - Math.cos(theta)) / theta2;
+    b = (theta - Math.sin(theta)) / (theta2 * theta);
+  }
+  for (let k = 0; k < 9; k++) {
+    let i = MAT3_INDICES[k];
+    out[i] = (k === 0 || k === 4 || k === 8 ? 1 : 0) - a * s[i] + b * s2[i];
+  }
+  out[3] = out[7] = out[11] = 0;
+  out[12] = out[13] = out[14] = 0;
+  out[15] = 1;
+  return out;
+}
+
+// The adjoint action ad_X(Y) for twists X = (xW, xV), Y = (yW, yV), using the
+// column-vector body-frame convention [w]_x z = w x z:
+//   ad_X Y = (xW x yW, xV x yW + xW x yV).
+function adjointApply(xW, xV, yW, yV, outW, outV) {
+  vec3.cross(outW, xW, yW);
+  let c1 = vec3.cross([0, 0, 0], xV, yW);
+  let c2 = vec3.cross([0, 0, 0], xW, yV);
+  outV[0] = c1[0] + c2[0];
+  outV[1] = c1[1] + c2[1];
+  outV[2] = c1[2] + c2[2];
+  return;
+}
+
+// SE(3) right Jacobian acting on a twist, evaluated from its defining series
+//   J_r(X) V = sum_{n>=0} (-1)^n / (n+1)! * ad_X^n(V),
+// which is exactly log(exp(-X) exp(X + hV)) / h as h -> 0. The factorial
+// series converges for every finite X and needs no angle-dependent branches,
+// so it stays accurate through zero rotation without dropping translation.
+function applyRightJacobian(outW, outV, xW, xV, vW, vV) {
+  let a0 = vW[0],
+    a1 = vW[1],
+    a2 = vW[2];
+  let b0 = vV[0],
+    b1 = vV[1],
+    b2 = vV[2];
+  let r0 = a0,
+    r1 = a1,
+    r2 = a2;
+  let s0 = b0,
+    s1 = b1,
+    s2 = b2;
+  let factorial = 1;
+  let sign = -1;
+  for (let n = 1; n <= 40; n++) {
+    let pw = [0, 0, 0];
+    let pv = [0, 0, 0];
+    adjointApply(xW, xV, [a0, a1, a2], [b0, b1, b2], pw, pv);
+    a0 = pw[0];
+    a1 = pw[1];
+    a2 = pw[2];
+    b0 = pv[0];
+    b1 = pv[1];
+    b2 = pv[2];
+    factorial *= n + 1;
+    let k = sign / factorial;
+    r0 += k * a0;
+    r1 += k * a1;
+    r2 += k * a2;
+    s0 += k * b0;
+    s1 += k * b1;
+    s2 += k * b2;
+    let scale = Math.max(1, Math.abs(r0), Math.abs(r1), Math.abs(r2),
+      Math.abs(s0), Math.abs(s1), Math.abs(s2));
+    if (
+      Math.max(Math.abs(k * a0), Math.abs(k * a1), Math.abs(k * a2),
+        Math.abs(k * b0), Math.abs(k * b1), Math.abs(k * b2)) < 1e-16 * scale
+    ) {
+      break;
+    }
+    sign = -sign;
+  }
+  outW[0] = r0;
+  outW[1] = r1;
+  outW[2] = r2;
+  outV[0] = s0;
+  outV[1] = s1;
+  outV[2] = s2;
+  return;
+}
+
+// Invert a 6x6 matrix (row-major flat array of 36) with Gauss-Jordan
+// elimination and partial pivoting. Returns null if it is singular.
+function invert6(a) {
+  let n = 6;
+  let m = new Array(36);
+  for (let i = 0; i < 36; i++) m[i] = a[i];
+  let inv = new Array(36).fill(0);
+  for (let i = 0; i < n; i++) inv[i * n + i] = 1;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(m[r * n + col]) > Math.abs(m[pivot * n + col])) pivot = r;
+    }
+    let d = m[pivot * n + col];
+    if (!Number.isFinite(d) || Math.abs(d) < 1e-300) return null;
+    if (pivot !== col) {
+      for (let j = 0; j < n; j++) {
+        let tmp = m[col * n + j];
+        m[col * n + j] = m[pivot * n + j];
+        m[pivot * n + j] = tmp;
+        tmp = inv[col * n + j];
+        inv[col * n + j] = inv[pivot * n + j];
+        inv[pivot * n + j] = tmp;
+      }
+    }
+    for (let j = 0; j < n; j++) {
+      m[col * n + j] /= d;
+      inv[col * n + j] /= d;
+    }
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      let f = m[r * n + col];
+      if (f === 0) continue;
+      for (let j = 0; j < n; j++) {
+        m[r * n + j] -= f * m[col * n + j];
+        inv[r * n + j] -= f * inv[col * n + j];
+      }
+    }
+  }
+  for (let i = 0; i < 36; i++) {
+    if (!Number.isFinite(inv[i])) return null;
+  }
+  return inv;
+}
+
+// Assemble the full 6x6 J_r(X) one basis twist at a time (row-major, flat).
+function rightJacobianMatrix(xW, xV) {
+  let m = new Array(36).fill(0);
+  for (let col = 0; col < 6; col++) {
+    let vW = [col === 0 ? 1 : 0, col === 1 ? 1 : 0, col === 2 ? 1 : 0];
+    let vV = [col === 3 ? 1 : 0, col === 4 ? 1 : 0, col === 5 ? 1 : 0];
+    let oW = [0, 0, 0];
+    let oV = [0, 0, 0];
+    applyRightJacobian(oW, oV, xW, xV, vW, vV);
+    for (let row = 0; row < 3; row++) {
+      m[row * 6 + col] = oW[row];
+      m[(row + 3) * 6 + col] = oV[row];
+    }
+  }
+  return m;
+}
+
+// J_r(X)^-1 applied to a twist, via inversion of the series-built matrix.
+// Returns null when the Jacobian cannot be inverted.
+function applyRightJacobianInverse(outW, outV, xW, xV, yW, yV) {
+  let inv = invert6(rightJacobianMatrix(xW, xV));
+  if (inv === null) return false;
+  for (let row = 0; row < 3; row++) {
+    let base = row * 6;
+    outW[row] =
+      inv[base] * yW[0] + inv[base + 1] * yW[1] + inv[base + 2] * yW[2] +
+      inv[base + 3] * yV[0] + inv[base + 4] * yV[1] + inv[base + 5] * yV[2];
+  }
+  for (let row = 0; row < 3; row++) {
+    let base = (row + 3) * 6;
+    outV[row] =
+      inv[base] * yW[0] + inv[base + 1] * yW[1] + inv[base + 2] * yW[2] +
+      inv[base + 3] * yV[0] + inv[base + 4] * yV[1] + inv[base + 5] * yV[2];
+  }
+  return true;
+}
+
+// Build the normalized dual quaternion for exp(X) with X = (w, v):
+// rotation quaternion from the rotation vector w, translation from the SO(3)
+// left Jacobian applied to v (the translation part of the SE(3) exp).
+function expDualQuat(out, w, v) {
+  let theta2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+  let theta = Math.sqrt(theta2);
+  let q = [0, 0, 0, 1];
+  if (theta < SMALL_ANGLE) {
+    let half = theta * 0.5;
+    let s = Math.sin(half);
+    let k = theta > 0 ? s / theta : 0.5;
+    q[0] = w[0] * k;
+    q[1] = w[1] * k;
+    q[2] = w[2] * k;
+    q[3] = Math.cos(half);
+  } else {
+    quat.setAxisAngle(q, [w[0] / theta, w[1] / theta, w[2] / theta], theta);
+  }
+  // Translation of exp(X) is J_l(w) v with J_l(w) = J_r(-w).
+  let negW = [-w[0], -w[1], -w[2]];
+  let jl = rightJacobianSO3([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], negW);
+  let t = mat3Vec([0, 0, 0], jl, v);
+  fromRotationTranslation(out, q, t);
+  return normalize(out, out);
+}
+
+/**
+ * Rigid-body Hermite interpolation between two normalized dual quaternions.
+ *
+ * The curve g(u) = g0 exp(X(u)) uses a cubic Hermite polynomial X on the
+ * se(3) twist coordinates with endpoint values 0 and the principal logarithm
+ * of g0^-1 g1. Endpoint derivatives match the supplied body twists through
+ * the SE(3) right Jacobian, so the sampled pose reproduces the animator's
+ * entry/exit velocities exactly while staying on a single fixed path.
+ *
+ * @param {quat2} outPose receiving dual quaternion for the sampled pose
+ * @param {vec3} outTwistW receiving angular velocity (rad/s, body frame)
+ * @param {vec3} outTwistV receiving linear velocity (units/s, body frame)
+ * @param {ReadonlyQuat2} a start dual quaternion (normalized like quat2.normalize)
+ * @param {ReadonlyQuat2} b end dual quaternion (normalized like quat2.normalize)
+ * @param {ReadonlyVec3} twist0W start body angular velocity
+ * @param {ReadonlyVec3} twist0V start body linear velocity
+ * @param {ReadonlyVec3} twist1W end body angular velocity
+ * @param {ReadonlyVec3} twist1V end body linear velocity
+ * @param {Number} duration interval length in seconds (must be > 0, finite)
+ * @param {Number} t sample time in seconds within [0, duration]
+ * @returns {quat2|null} outPose, or null when the inputs cannot be sampled
+ */
+export function rigidHermite(
+  outPose,
+  outTwistW,
+  outTwistV,
+  a,
+  b,
+  twist0W,
+  twist0V,
+  twist1W,
+  twist1V,
+  duration,
+  t
+) {
+  // Validate everything before touching any output array.
+  if (
+    !outPose ||
+    !outTwistW ||
+    !outTwistV ||
+    !a ||
+    !b ||
+    !twist0W ||
+    !twist0V ||
+    !twist1W ||
+    !twist1V
+  ) {
+    return null;
+  }
+  let allFinite = isFiniteNumber(duration) && isFiniteNumber(t);
+  for (let i = 0; i < 8 && allFinite; i++) {
+    allFinite = isFiniteNumber(a[i]) && isFiniteNumber(b[i]);
+  }
+  for (
+    let i = 0;
+    i < 3 && allFinite;
+    i++
+  ) {
+    allFinite =
+      isFiniteNumber(twist0W[i]) &&
+      isFiniteNumber(twist0V[i]) &&
+      isFiniteNumber(twist1W[i]) &&
+      isFiniteNumber(twist1V[i]);
+  }
+  if (!allFinite) return null;
+  if (!(duration > 0)) return null;
+  if (t < 0 || t > duration) return null;
+
+  // A zero real quaternion cannot encode any rotation, so quat2.normalize
+  // would leave it untouched; reject it explicitly.
+  let realLen0 =
+    a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3];
+  let realLen1 =
+    b[0] * b[0] + b[1] * b[1] + b[2] * b[2] + b[3] * b[3];
+  if (!(realLen0 > 0) || !(realLen1 > 0)) return null;
+
+  // Normalize with the exact quat2.normalize rules so antipodal signs and
+  // any finite nonzero scaling of the same rigid body collapse together.
+  let g0 = normalize([0, 0, 0, 1, 0, 0, 0, 0], a);
+  let g1 = normalize([0, 0, 0, 1, 0, 0, 0, 0], b);
+  for (let i = 0; i < 8; i++) {
+    if (!Number.isFinite(g0[i]) || !Number.isFinite(g1[i])) return null;
+  }
+
+  // Relative transform h = g0^-1 g1 via dual-quaternion multiplication.
+  let g0Inv = conjugate([0, 0, 0, 1, 0, 0, 0, 0], g0);
+  let h = multiply([0, 0, 0, 1, 0, 0, 0, 0], g0Inv, g1);
+  normalize(h, h);
+
+  // Principal logarithm L = (w, v) of h.
+  let qRel = [h[0], h[1], h[2], h[3]];
+  quat.normalize(qRel, qRel);
+  // Prefer the shortest-arc representative of the relative rotation.
+  if (qRel[3] < 0) {
+    qRel[0] = -qRel[0];
+    qRel[1] = -qRel[1];
+    qRel[2] = -qRel[2];
+    qRel[3] = -qRel[3];
+  }
+  let cosHalf = Math.min(Math.max(qRel[3], -1), 1);
+  let angle = 2 * Math.acos(cosHalf); // principal angle in [0, pi]
+  if (Math.PI - angle < NEAR_PI_TOLERANCE) {
+    // No unique principal branch this close to pi: refuse rather than guess.
+    return null;
+  }
+
+  let tRel = getTranslation([0, 0, 0], h);
+  let logW = [0, 0, 0];
+  let logV = [0, 0, 0];
+  if (angle < SMALL_ANGLE) {
+    // Rotation vector w = 2 acos(qw)/|qv| * qv with a stable small-angle
+    // coefficient; the translation must survive even when rotation vanishes.
+    let qv2 = qRel[0] * qRel[0] + qRel[1] * qRel[1] + qRel[2] * qRel[2];
+    let k;
+    if (qv2 < 1e-20) {
+      k = 1; // qv ~ 0: w stays zero, only the translation matters
+    } else {
+      let halfAngle = Math.acos(cosHalf);
+      k = (2 * halfAngle) / Math.sqrt(qv2);
+    }
+    logW[0] = qRel[0] * k;
+    logW[1] = qRel[1] * k;
+    logW[2] = qRel[2] * k;
+    // v = J_l(w)^-1 t = J_r(-w)^-1 t
+    let negW = [-logW[0], -logW[1], -logW[2]];
+    let tmpW = [0, 0, 0];
+    if (!applyRightJacobianInverse(tmpW, logV, negW, [0, 0, 0], [0, 0, 0], tRel)) {
+      return null;
+    }
+  } else {
+    let halfAngle = angle * 0.5;
+    let s = Math.sin(halfAngle);
+    let axis = [qRel[0] / s, qRel[1] / s, qRel[2] / s];
+    logW[0] = axis[0] * angle;
+    logW[1] = axis[1] * angle;
+    logW[2] = axis[2] * angle;
+    let negW = [-logW[0], -logW[1], -logW[2]];
+    let tmpW = [0, 0, 0];
+    if (!applyRightJacobianInverse(tmpW, logV, negW, [0, 0, 0], [0, 0, 0], tRel)) {
+      return null;
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    if (
+      !Number.isFinite(logW[i]) ||
+      !Number.isFinite(logV[i]) ||
+      !Number.isFinite(tRel[i])
+    ) {
+      return null;
+    }
+  }
+
+  // Hermite endpoint derivatives in u.
+  let d0W = [duration * twist0W[0], duration * twist0W[1], duration * twist0W[2]];
+  let d0V = [duration * twist0V[0], duration * twist0V[1], duration * twist0V[2]];
+  let d1W = [0, 0, 0];
+  let d1V = [0, 0, 0];
+  if (
+    !applyRightJacobianInverse(
+      d1W,
+      d1V,
+      logW,
+      logV,
+      [duration * twist1W[0], duration * twist1W[1], duration * twist1W[2]],
+      [duration * twist1V[0], duration * twist1V[1], duration * twist1V[2]]
+    )
+  ) {
+    return null;
+  }
+
+  let u = t / duration;
+  let u2 = u * u;
+  let u3 = u2 * u;
+  let h00 = 2 * u3 - 3 * u2 + 1;
+  let h10 = u3 - 2 * u2 + u;
+  let h01 = -2 * u3 + 3 * u2;
+  let h11 = u3 - u2;
+
+  let xW = [
+    h00 * 0 + h10 * d0W[0] + h01 * logW[0] + h11 * d1W[0],
+    h00 * 0 + h10 * d0W[1] + h01 * logW[1] + h11 * d1W[1],
+    h00 * 0 + h10 * d0W[2] + h01 * logW[2] + h11 * d1W[2],
+  ];
+  let xV = [
+    h10 * d0V[0] + h01 * logV[0] + h11 * d1V[0],
+    h10 * d0V[1] + h01 * logV[1] + h11 * d1V[1],
+    h10 * d0V[2] + h01 * logV[2] + h11 * d1V[2],
+  ];
+
+  // Polynomial derivative dX/du (not the physical twist by itself).
+  let h00d = 6 * u2 - 6 * u;
+  let h10d = 3 * u2 - 4 * u + 1;
+  let h01d = -6 * u2 + 6 * u;
+  let h11d = 3 * u2 - 2 * u;
+  let dxW = [
+    h10d * d0W[0] + h01d * logW[0] + h11d * d1W[0],
+    h10d * d0W[1] + h01d * logW[1] + h11d * d1W[1],
+    h10d * d0W[2] + h01d * logW[2] + h11d * d1W[2],
+  ];
+  let dxV = [
+    h10d * d0V[0] + h01d * logV[0] + h11d * d1V[0],
+    h10d * d0V[1] + h01d * logV[1] + h11d * d1V[1],
+    h10d * d0V[2] + h01d * logV[2] + h11d * d1V[2],
+  ];
+
+  // Actual body twist V(t) = (1/duration) J_r(X) dX/du.
+  let bodyW = [0, 0, 0];
+  let bodyV = [0, 0, 0];
+  applyRightJacobian(bodyW, bodyV, xW, xV, dxW, dxV);
+  let invDur = 1 / duration;
+  bodyW[0] *= invDur;
+  bodyW[1] *= invDur;
+  bodyW[2] *= invDur;
+  bodyV[0] *= invDur;
+  bodyV[1] *= invDur;
+  bodyV[2] *= invDur;
+
+  // Pose g(u) = g0 exp(X(u)).
+  let expDQ = expDualQuat([0, 0, 0, 1, 0, 0, 0, 0], xW, xV);
+  let pose = multiply([0, 0, 0, 1, 0, 0, 0, 0], g0, expDQ);
+  normalize(pose, pose);
+  for (let i = 0; i < 8; i++) {
+    if (!Number.isFinite(pose[i])) return null;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (!Number.isFinite(bodyW[i]) || !Number.isFinite(bodyV[i])) return null;
+  }
+
+  // Only commit results after every computation has succeeded, so failed
+  // calls leave the caller's output arrays untouched.
+  for (let i = 0; i < 8; i++) outPose[i] = pose[i];
+  for (let i = 0; i < 3; i++) {
+    outTwistW[i] = bodyW[i];
+    outTwistV[i] = bodyV[i];
+  }
+  return outPose;
+}
+
+/**
+ * World-frame velocity of a local point on the rigid body.
+ *
+ * For a body-frame point p and body twist (omega, v), the world velocity of
+ * the point is R (omega x p + v), with R the rotation of the current pose.
+ *
+ * @param {vec3} out receiving world-space velocity
+ * @param {ReadonlyQuat2} pose current normalized dual quaternion
+ * @param {ReadonlyVec3} twistW body angular velocity
+ * @param {ReadonlyVec3} twistV body linear velocity
+ * @param {ReadonlyVec3} point body-frame point offset from the tool origin
+ * @returns {vec3|null} out, or null on invalid/non-finite arguments
+ */
+export function rigidPointVelocity(out, pose, twistW, twistV, point) {
+  if (!out || !pose || !twistW || !twistV || !point) return null;
+  for (let i = 0; i < 8; i++) {
+    if (!isFiniteNumber(pose[i])) return null;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (
+      !isFiniteNumber(twistW[i]) ||
+      !isFiniteNumber(twistV[i]) ||
+      !isFiniteNumber(point[i])
+    ) {
+      return null;
+    }
+  }
+  let q = [pose[0], pose[1], pose[2], pose[3]];
+  let realLen2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+  if (!(realLen2 > 0)) return null;
+  quat.normalize(q, q);
+  let local = [0, 0, 0];
+  vec3.cross(local, twistW, point);
+  local[0] += twistV[0];
+  local[1] += twistV[1];
+  local[2] += twistV[2];
+  vec3.transformQuat(out, local, q);
+  if (!Number.isFinite(out[0]) || !Number.isFinite(out[1]) || !Number.isFinite(out[2])) {
+    return null;
+  }
+  return out;
 }
