@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/tinyobjloader/tinyobjloader",
+  "commit": "bbcf7570374b1aac2e646e9ad09625bbb41caa3f",
+  "license": "MIT",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "tiny_obj_loader.h",
+    "tiny_obj_loader.cc"
+  ]
+}
