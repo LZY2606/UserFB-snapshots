@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-work=$(mktemp -d)
+work=$(mktemp -d 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/run.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export NODE_PATH="$PWD/vendor/node"
 if [[ ${1:-baseline} == target ]]; then
