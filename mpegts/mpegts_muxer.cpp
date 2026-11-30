@@ -159,12 +159,38 @@ void MpegTsMuxer::createPes(EsFrame &rFrame, SimpleBuffer &rSb) {
             lPesHeader.mMarkerBits = 0x02;
             lPesHeader.mOriginalOrCopy = 0x01;
 
+            // Carry PES_private_data and PES_extension_field_2 (extension 2)
+            // back out when the frame has them. MPEG-2 normal video stream_ids
+            // only; the raw extension-2 bytes are written verbatim.
+            const bool lIsMpeg2Video = rFrame.mStreamId >= 0xe0 && rFrame.mStreamId <= 0xef;
+            bool lHasPrivateData = lIsMpeg2Video && rFrame.mHasPesPrivateData &&
+                                   rFrame.mPesPrivateData.size() == 16;
+            bool lHasExtension2 = lIsMpeg2Video && rFrame.mHasPesExtension2 &&
+                                  rFrame.mPesExtension2.size() <= 0x7f;
+            uint8_t lPesExtensionFlags = 0;
+            uint16_t lPesExtensionLength = 0;
+            if (lHasPrivateData || lHasExtension2) {
+                lPesExtensionLength = 1;    // the extension flags byte itself
+                if (lHasPrivateData) {
+                    lPesExtensionFlags |= 0x80; // PES_private_data_flag
+                    lPesExtensionLength += 16;
+                }
+                if (lHasExtension2) {
+                    lPesExtensionFlags |= 0x01; // PES_extension_flag_2
+                    lPesExtensionLength += 1 + static_cast<uint16_t>(rFrame.mPesExtension2.size());
+                }
+            }
+
             if (rFrame.mPts != rFrame.mDts) {
                 lPesHeader.mPtsDtsFlags = 0x03;
-                lPesHeader.mHeaderDataLength = 0x0A;
+                lPesHeader.mHeaderDataLength = 0x0A + lPesExtensionLength;
             } else {
                 lPesHeader.mPtsDtsFlags = 0x2;
-                lPesHeader.mHeaderDataLength = 0x05;
+                lPesHeader.mHeaderDataLength = 0x05 + lPesExtensionLength;
+            }
+
+            if (lPesExtensionLength > 0) {
+                lPesHeader.mPesExtFlag = 0x01;
             }
 
             uint32_t lPesSize = (lPesHeader.mHeaderDataLength + rFrame.mData->size() + 3);
@@ -176,6 +202,20 @@ void MpegTsMuxer::createPes(EsFrame &rFrame, SimpleBuffer &rSb) {
                 writePts(lPacket, 1, rFrame.mDts);
             } else {
                 writePts(lPacket, 2, rFrame.mPts);
+            }
+
+            if (lPesExtensionLength > 0) {
+                lPacket.write1Byte(lPesExtensionFlags);
+                if (lHasPrivateData) {
+                    lPacket.append(rFrame.mPesPrivateData.data(), rFrame.mPesPrivateData.size());
+                }
+                if (lHasExtension2) {
+                    // marker_bit(1) + PES_extension_field_length(7)
+                    lPacket.write1Byte(static_cast<uint8_t>(0x80 | rFrame.mPesExtension2.size()));
+                    if (!rFrame.mPesExtension2.empty()) {
+                        lPacket.append(rFrame.mPesExtension2.data(), rFrame.mPesExtension2.size());
+                    }
+                }
             }
         } else {
             lTsHeader.encode(lPacket);

@@ -30,5 +30,9 @@ add_executable(mpeg_ts_mx_tests ${CMAKE_CURRENT_SOURCE_DIR}/main_mx.cpp)
 target_link_libraries(mpeg_ts_mx_tests mpegts Threads::Threads)
 
 file(GLOB unit_tests_sources ${CMAKE_CURRENT_SOURCE_DIR}/unit_tests/*.cpp)
+# pes_optional_data_test.cpp is a task-harness regression test: it is built by
+# task_support/run.sh together with task_support/driver.c (which provides main
+# and task_check), so it is not part of the upstream unit test executable.
+list(FILTER unit_tests_sources EXCLUDE REGEX "pes_optional_data_test\\.cpp$")
 add_executable(mpeg_ts_unit_tests ${unit_tests_sources} ${CMAKE_CURRENT_SOURCE_DIR}/unit_tests.cpp)
 target_link_libraries(mpeg_ts_unit_tests mpegts Threads::Threads)

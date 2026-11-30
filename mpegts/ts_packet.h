@@ -43,6 +43,15 @@ public:
     uint16_t mExpectedPayloadLength = 0;
     bool mCompleted = false;
     bool mBroken = false;
+
+    // PES optional header data carried by MPEG-2 normal stream_ids.
+    // Only populated when the corresponding flag is present in PES_extension.
+    // The bytes are kept out of mData so they never mix with the elementary
+    // stream payload.
+    bool mHasPesPrivateData = false;
+    std::vector<uint8_t> mPesPrivateData;   // 16 bytes of PES_private_data
+    bool mHasPesExtension2 = false;
+    std::vector<uint8_t> mPesExtension2;    // raw PES_extension_field_data
 };
 
 class TsHeader final {

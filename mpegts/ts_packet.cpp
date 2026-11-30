@@ -21,6 +21,10 @@ void EsFrame::reset() {
     mExpectedPayloadLength = 0;
     mCompleted = false;
     mBroken = false;
+    mHasPesPrivateData = false;
+    mPesPrivateData.clear();
+    mHasPesExtension2 = false;
+    mPesExtension2.clear();
     mData = std::make_shared<SimpleBuffer>();
 }
 
