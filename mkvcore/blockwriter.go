@@ -33,6 +33,50 @@ type blockWriter struct {
 	f           chan *frame
 	wg          *sync.WaitGroup
 	fin         chan struct{}
+	group       *writerGroup
+	tailCues    bool
+
+	mu     sync.Mutex
+	closed bool
+	result error
+}
+
+// writerGroup shares the finalization result between the writers and their
+// Close calls.
+type writerGroup struct {
+	mu        sync.Mutex
+	tracks    int
+	closes    int
+	finalized chan struct{}
+	err       error
+}
+
+func newWriterGroup(tracks int) *writerGroup {
+	return &writerGroup{
+		tracks:    tracks,
+		finalized: make(chan struct{}),
+	}
+}
+
+// track records a Close call and reports whether it is the final one.
+func (g *writerGroup) track() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closes++
+	return g.closes == g.tracks
+}
+
+func (g *writerGroup) setResult(err error) {
+	g.mu.Lock()
+	g.err = err
+	g.mu.Unlock()
+	close(g.finalized)
+}
+
+func (g *writerGroup) result() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.err
 }
 
 type frame struct {
@@ -53,11 +97,33 @@ func (w *blockWriter) Write(keyframe bool, timestamp int64, b []byte) (int, erro
 }
 
 func (w *blockWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.closed {
+		// Repeated close returns the saved result and appends nothing.
+		return w.result
+	}
+	w.closed = true
+
+	if w.tailCues {
+		// Tail-index mode: earlier tracks hand off and return promptly; the
+		// final Close waits for ordinary data, the tail Cues and the
+		// underlying Close, and reports the terminal error of this shutdown.
+		last := w.group.track()
+		w.wg.Done()
+		w.fin <- struct{}{}
+		if last {
+			<-w.group.finalized
+			w.result = w.group.result()
+		}
+		return w.result
+	}
+
+	// Reserved-header mode keeps the original close contract: hand off to the
+	// muxer and return without waiting for finalization.
 	w.wg.Done()
-
-	// If it is the last writer, block until closing output writer.
 	w.fin <- struct{}{}
-
 	return nil
 }
 
@@ -71,6 +137,11 @@ type TrackDescription struct {
 // Blocks will be written to the writer as EBML SimpleBlocks.
 // Given io.WriteCloser will be closed automatically; don't close it by yourself.
 // Frames written to each track must be sorted by their timestamp.
+//
+// With WithTailCues, the Cues index is appended after all tracks are closed and
+// each Close reports the stored shutdown result; the last Close waits for the
+// ordinary data, the tail Cues and the underlying Close. Without WithTailCues
+// (including WithCues), Close keeps its original non-blocking contract.
 func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...BlockWriterOption) ([]BlockWriteCloser, error) {
 	options := &BlockWriterOptions{
 		BlockReadWriterOptions: BlockReadWriterOptions{
@@ -89,6 +160,10 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 		if err := o.ApplyToBlockWriterOptions(options); err != nil {
 			return nil, err
 		}
+	}
+
+	if options.tailCues && options.cuesReservedSize > 0 {
+		return nil, ErrTailCuesConflictsWithCues
 	}
 
 	// Validate Cues requirements
@@ -140,8 +215,29 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 			return nil, err
 		}
 	}
-	if err := ebml.Marshal(&header, w, options.marshalOpts...); err != nil {
+
+	// For the append-only tail index, locate the Segment contents start in the
+	// marshalled header. The index cannot consult write positions afterwards
+	// and must not seek, so capture it from the marshaler hook instead.
+	marshalOpts := options.marshalOpts
+	var segmentElementPos uint64
+	if options.tailCues && !options.seekHead {
+		hook := func(e *ebml.Element) {
+			if e.Name == "Segment" {
+				segmentElementPos = e.Position
+			}
+		}
+		marshalOpts = append(append([]ebml.MarshalOption{}, options.marshalOpts...),
+			ebml.WithElementWriteHooks(hook))
+	}
+
+	if err := ebml.Marshal(&header, w, marshalOpts...); err != nil {
 		return nil, err
+	}
+	if options.tailCues && !options.seekHead {
+		// The Segment is marshalled with an unknown size, which always uses an
+		// 8-byte VINT after the 4-byte ID.
+		segmentDataStart = segmentElementPos + uint64(len(ebml.ElementSegment.Bytes())) + 8
 	}
 
 	// Reserve space for Cues by writing a Void element
@@ -161,6 +257,7 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 	ch := make(chan *frame)
 	fin := make(chan struct{}, len(tracks)-1)
 	wg := sync.WaitGroup{}
+	group := newWriterGroup(len(tracks))
 	var ws []BlockWriteCloser
 	var fw []BlockWriter
 	var fr []BlockReader
@@ -180,6 +277,8 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 			f:           chSrc,
 			wg:          &wg,
 			fin:         fin,
+			group:       group,
+			tailCues:    options.tailCues,
 		})
 	}
 
@@ -213,6 +312,21 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 		runningPos := posAfterHeader
 		var cuePoints []cuePoint
 
+		// Tail index state. Entries are appended in Cluster order and only
+		// include Clusters that contain an indexable keyframe block.
+		var tailEntries []tailCueEntry
+		activeTail := -1
+
+		var terminal error
+		fatal := func(err error) {
+			if terminal == nil {
+				terminal = err
+				if options.onFatal != nil {
+					options.onFatal(err)
+				}
+			}
+		}
+
 		defer func() {
 			// Finalize WebM
 			if tc0 == invalidTimestamp {
@@ -228,9 +342,7 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				},
 			}
 			if err := ebml.Marshal(&cluster, w, options.marshalOpts...); err != nil {
-				if options.onFatal != nil {
-					options.onFatal(err)
-				}
+				fatal(err)
 			}
 
 			// Write Cues to the reserved space
@@ -238,8 +350,15 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				writeCuesToReserved(
 					writerAt, cuePoints, options.marshalOpts,
 					cuesReservedStart, options.cuesReservedSize,
-					options.onFatal,
+					fatal,
 				)
+			}
+
+			// Append the tail index after all ordinary data.
+			if options.tailCues {
+				if err := writeTailCues(w, tailEntries, options.marshalOpts); err != nil {
+					fatal(err)
+				}
 			}
 
 			// Overwrite the placeholder Duration with the real value.
@@ -249,15 +368,20 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				var buf [8]byte
 				binary.BigEndian.PutUint64(buf[:], math.Float64bits(duration))
 				if _, err := writerAt.WriteAt(buf[:], int64(durationElementPos)+3); err != nil {
-					if options.onFatal != nil {
-						options.onFatal(err)
-					}
+					fatal(err)
 				}
 			}
 
-			w.Close()
-			<-fin // read one data to release blocked Close()
+			if err := w.Close(); err != nil {
+				fatal(err)
+			}
+			group.setResult(terminal)
+			<-fin // read one data to release the blocking final Close()
 		}()
+
+		// clusterHeaderLen is the byte length of a Cluster element header:
+		// its ID plus the 8-byte unknown-size VINT.
+		clusterHeaderLen := len(ebml.ElementCluster.Bytes()) + 8
 
 	L_WRITE:
 		for {
@@ -288,6 +412,19 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 							}},
 						})
 					}
+					if options.tailCues {
+						// The next Cluster starts at the current end of the
+						// stream. Total is independent of Clear.
+						tailEntries = append(tailEntries, tailCueEntry{
+							point: tailCuePoint{
+								CueTime: uint64(tc1 - tc0),
+								CueTrackPositions: []tailCueTrackPosition{{
+									CueClusterPosition: uint64(w.Total()) - segmentDataStart,
+								}},
+							},
+						})
+						activeTail = len(tailEntries) - 1
+					}
 
 					cluster := struct {
 						Cluster simpleBlockCluster `ebml:"Cluster,size=unknown"`
@@ -299,9 +436,7 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 					}
 					w.Clear()
 					if err := ebml.Marshal(&cluster, w, options.marshalOpts...); err != nil {
-						if options.onFatal != nil {
-							options.onFatal(err)
-						}
+						fatal(err)
 						return
 					}
 				}
@@ -311,6 +446,16 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 						options.onError(ErrIgnoreOldFrame)
 					}
 					continue
+				}
+
+				// Point the current Cluster's cue at its first keyframe block.
+				// The offset is measured from the start of the Cluster
+				// contents, so subtract the Cluster element header.
+				if options.tailCues && activeTail >= 0 && !tailEntries[activeTail].indexed && f.keyframe {
+					p := &tailEntries[activeTail].point.CueTrackPositions[0]
+					p.CueTrack = f.trackNumber
+					p.CueRelativePosition = uint64(w.Size()) - uint64(clusterHeaderLen)
+					tailEntries[activeTail].indexed = true
 				}
 
 				b := struct {
@@ -325,9 +470,7 @@ func NewSimpleBlockWriter(w0 io.WriteCloser, tracks []TrackDescription, opts ...
 				}
 				// Write SimpleBlock to the file
 				if err := ebml.Marshal(&b, w, options.marshalOpts...); err != nil {
-					if options.onFatal != nil {
-						options.onFatal(err)
-					}
+					fatal(err)
 					return
 				}
 			}

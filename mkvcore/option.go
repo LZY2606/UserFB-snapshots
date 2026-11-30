@@ -32,6 +32,10 @@ var ErrCuesRequiresSeeker = errors.New("WithCues requires an io.WriteSeeker or i
 // ErrCuesReservedTooSmall means WithCues was called with a reservedSize smaller than 9 bytes.
 var ErrCuesReservedTooSmall = errors.New("WithCues reservedSize must be at least 9")
 
+// ErrTailCuesConflictsWithCues means WithTailCues and WithCues were used together.
+// The append-only tail index and the reserved-header index are exclusive modes.
+var ErrTailCuesConflictsWithCues = errors.New("WithTailCues cannot be combined with WithCues")
+
 // ErrDurationInClusterOutOfRange means that a duration is not in the valid range. Duration in a cluster must be between 0 and 0x7FFF.
 var ErrDurationInClusterOutOfRange = errors.New("duration in cluster out of range")
 
@@ -104,6 +108,7 @@ type BlockWriterOptions struct {
 	interceptor        BlockInterceptor
 	mainTrackNumber    uint64
 	cuesReservedSize   int
+	tailCues           bool
 	minClusterDuration int64
 	maxClusterDuration int64
 }
@@ -160,6 +165,21 @@ func WithCues(reservedSize int) BlockWriterOptionFn {
 			return ErrCuesReservedTooSmall
 		}
 		o.cuesReservedSize = reservedSize
+		return nil
+	}
+}
+
+// WithTailCues enables an append-only tail index.
+// Cues are written after all tracks are closed, without reserving space in the
+// header and without seeking back. CueClusterPosition and CueRelativePosition
+// are relative to the start of the Segment contents and to the start of the
+// Cluster contents respectively.
+//
+// This mode works with a plain io.WriteCloser; it never calls Seek or WriteAt.
+// Exclusive with WithCues: combining the two modes is an error.
+func WithTailCues() BlockWriterOptionFn {
+	return func(o *BlockWriterOptions) error {
+		o.tailCues = true
 		return nil
 	}
 }
