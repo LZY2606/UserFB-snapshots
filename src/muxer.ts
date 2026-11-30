@@ -118,6 +118,10 @@ export class Muxer<T extends Target> {
 	#videoSampleQueue: Sample[] = [];
 	#audioSampleQueue: Sample[] = [];
 
+	// A track can be ended permanently in fragmented mode, after which no more samples may be added to it
+	#videoTrackEnded = false;
+	#audioTrackEnded = false;
+
 	#finalized = false;
 
 	constructor(options: Mp4MuxerOptions<T>) {
@@ -460,6 +464,7 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.video) throw new Error('No video track declared.');
+		if (this.#videoTrackEnded) throw new Error('Cannot add video chunks after the video track has been ended.');
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -476,6 +481,12 @@ export class Muxer<T extends Target> {
 
 		// Check if we need to interleave the samples in the case of a fragmented file
 		if (this.#options.fastStart === 'fragmented' && this.#audioTrack) {
+			if (this.#audioTrackEnded) {
+				// No further audio samples can order the held video samples, so drain them directly
+				this.#addSampleToTrack(this.#videoTrack, videoSample);
+				return;
+			}
+
 			// Add all audio samples with a timestamp smaller than the incoming video sample
 			while (
 				this.#audioSampleQueue.length > 0 &&
@@ -540,6 +551,7 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.audio) throw new Error('No audio track declared.');
+		if (this.#audioTrackEnded) throw new Error('Cannot add audio chunks after the audio track has been ended.');
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -554,6 +566,12 @@ export class Muxer<T extends Target> {
 
 		// Check if we need to interleave the samples in the case of a fragmented file
 		if (this.#options.fastStart === 'fragmented' && this.#videoTrack) {
+			if (this.#videoTrackEnded) {
+				// No further video samples can order the held audio samples, so drain them directly
+				this.#addSampleToTrack(this.#audioTrack, audioSample);
+				return;
+			}
+
 			// Add all video samples with a timestamp smaller than the incoming audio sample
 			while (
 				this.#videoSampleQueue.length > 0 &&
@@ -571,6 +589,60 @@ export class Muxer<T extends Target> {
 			}
 		} else {
 			this.#addSampleToTrack(this.#audioTrack, audioSample);
+		}
+	}
+
+	/**
+	 * Declares a track permanently finished. Only available when 'fastStart' is set to 'fragmented'. The track is
+	 * closed at the duration of its last sample; no silence or dummy frames are generated. Repeated calls on an
+	 * already-ended track are safe no-ops, and any further samples for the track will throw.
+	 */
+	endTrack(kind: 'audio' | 'video') {
+		if (this.#options.fastStart !== 'fragmented') {
+			throw new Error("'endTrack' is only supported when 'fastStart' is set to 'fragmented'.");
+		}
+
+		if (kind === 'video') {
+			this.#endTrackInternal(this.#videoTrack, true);
+		} else if (kind === 'audio') {
+			this.#endTrackInternal(this.#audioTrack, false);
+		} else {
+			throw new TypeError(`'endTrack' expects either 'audio' or 'video', received: ${String(kind)}.`);
+		}
+	}
+
+	#endTrackInternal(track: Track, isVideo: boolean) {
+		this.#ensureNotFinalized();
+		if (!track) throw new Error(`No ${isVideo ? 'video' : 'audio'} track declared.`);
+
+		const alreadyEnded = isVideo ? this.#videoTrackEnded : this.#audioTrackEnded;
+		if (alreadyEnded) return; // Repeated calls are safe and have no side effects
+
+		if (isVideo) this.#videoTrackEnded = true;
+		else this.#audioTrackEnded = true;
+
+		// No further samples will ever arrive to order the interleave queues, so commit every still-held sample in
+		// global decode-time order (the queues themselves are already ordered). This covers both this track's own
+		// queue and any samples of the still-active other track that were waiting on this one.
+		let videoIndex = 0;
+		let audioIndex = 0;
+		while (videoIndex < this.#videoSampleQueue.length || audioIndex < this.#audioSampleQueue.length) {
+			let nextVideo = this.#videoSampleQueue[videoIndex];
+			let nextAudio = this.#audioSampleQueue[audioIndex];
+			if (!nextAudio || (nextVideo && nextVideo.decodeTimestamp <= nextAudio.decodeTimestamp)) {
+				this.#addSampleToTrack(this.#videoTrack, nextVideo);
+				videoIndex++;
+			} else {
+				this.#addSampleToTrack(this.#audioTrack, nextAudio);
+				audioIndex++;
+			}
+		}
+		this.#videoSampleQueue.length = 0;
+		this.#audioSampleQueue.length = 0;
+
+		// Close out whatever this track has buffered so later fragments only carry the surviving track(s)
+		if (track.currentChunk) {
+			this.#finalizeFragment();
 		}
 	}
 
@@ -687,7 +759,10 @@ export class Muxer<T extends Target> {
 			if (this.#options.fastStart === 'fragmented') {
 				let mostImportantTrack = this.#videoTrack ?? this.#audioTrack;
 				const chunkDuration = this.#options.minFragmentDuration ?? 1;
-				if (track === mostImportantTrack && sample.type === 'key' && currentChunkDuration >= chunkDuration) {
+				// Once the other track is permanently gone, this track drives real-time fragment output itself
+				const otherTrackEnded = track === this.#videoTrack ? this.#audioTrackEnded : this.#videoTrackEnded;
+				const drivesFragmentOutput = track === mostImportantTrack || otherTrackEnded;
+				if (drivesFragmentOutput && sample.type === 'key' && currentChunkDuration >= chunkDuration) {
 					beginNewChunk = true;
 					this.#finalizeFragment();
 				}
@@ -940,9 +1015,13 @@ export class Muxer<T extends Target> {
 				}
 			}
 		} else if (this.#options.fastStart === 'fragmented') {
+			// Tracks that never carried a sample (e.g. an empty track ended before the first fragment) have no
+			// random-access entries, so omit them from the mfra box
+			let fragmentedTracks = tracks.filter(track => track.finalizedChunks.length > 0);
+
 			// Append the mfra box to the end of the file for better random access
 			let startPos = this.#writer.pos;
-			let mfraBox = mfra(tracks);
+			let mfraBox = mfra(fragmentedTracks);
 			this.#writer.writeBox(mfraBox);
 
 			// Patch the 'size' field of the mfro box at the end of the mfra box now that we know its actual size
