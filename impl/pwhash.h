@@ -279,3 +279,100 @@ hydro_pwhash_upgrade(uint8_t       stored[hydro_pwhash_STOREDBYTES],
     return hydro_secretbox_encrypt(secretbox, params, hydro_pwhash_PARAMSBYTES, (uint64_t) *enc_alg,
                                    hydro_pwhash_CONTEXT, master_key);
 }
+
+int
+hydro_pwhash_migrate_batch(uint8_t *records, size_t count, const uint8_t *old_key,
+                           const uint8_t *new_key, uint64_t opslimit, size_t memlimit,
+                           uint8_t threads, uint64_t step_budget, uint8_t *scratch,
+                           size_t scratch_len)
+{
+    uint8_t  params[hydro_pwhash_PARAMSBYTES];
+    uint64_t used_steps = 0;
+    size_t   needed;
+    size_t   i;
+    int      ret = 0;
+
+    if (count == 0) {
+        return 0;
+    }
+    if (records == NULL || old_key == NULL || new_key == NULL) {
+        return HYDRO_PWHASH_MIGRATE_INVALID;
+    }
+    if (count > SIZE_MAX / hydro_pwhash_STOREDBYTES) {
+        return HYDRO_PWHASH_MIGRATE_SCRATCH;
+    }
+    needed = count * hydro_pwhash_STOREDBYTES;
+    if (scratch == NULL || scratch_len < needed) {
+        return HYDRO_PWHASH_MIGRATE_SCRATCH;
+    }
+
+    /* First pass: authenticate each record with the key and parameters it was created with,
+       and account for the total number of extra Gimli steps. Nothing is written yet. */
+    for (i = 0; i < count; i++) {
+        const uint8_t *rec       = &records[i * hydro_pwhash_STOREDBYTES];
+        const uint8_t *secretbox = &rec[hydro_pwhash_ENC_ALGBYTES];
+        uint8_t       *hash_alg;
+        uint8_t       *threads_u8;
+        uint8_t       *opslimit_u8;
+        uint8_t       *memlimit_u8;
+        uint64_t       opslimit_prev;
+        uint64_t       memlimit_prev;
+        uint64_t       diff;
+
+        if (rec[0] != hydro_pwhash_ENC_ALG) {
+            ret = HYDRO_PWHASH_MIGRATE_PARAMS;
+            goto out;
+        }
+        if (hydro_secretbox_decrypt(params, secretbox,
+                                    hydro_secretbox_HEADERBYTES + hydro_pwhash_PARAMSBYTES,
+                                    (uint64_t) rec[0], hydro_pwhash_CONTEXT, old_key) != 0) {
+            ret = HYDRO_PWHASH_MIGRATE_RECORD;
+            goto out;
+        }
+        hash_alg    = &params[0];
+        threads_u8  = &hash_alg[hydro_pwhash_HASH_ALGBYTES];
+        opslimit_u8 = &threads_u8[hydro_pwhash_THREADSBYTES];
+        memlimit_u8 = &opslimit_u8[hydro_pwhash_OPSLIMITBYTES];
+        if (*hash_alg != hydro_pwhash_HASH_ALG) {
+            ret = HYDRO_PWHASH_MIGRATE_PARAMS;
+            goto out;
+        }
+        opslimit_prev = LOAD64_LE(opslimit_u8);
+        memlimit_prev = LOAD64_LE(memlimit_u8);
+        if (opslimit_prev > opslimit || memlimit_prev > (uint64_t) memlimit ||
+            *threads_u8 > threads) {
+            ret = HYDRO_PWHASH_MIGRATE_PARAMS;
+            goto out;
+        }
+        diff = opslimit - opslimit_prev;
+        if (diff > step_budget - used_steps) {
+            ret = HYDRO_PWHASH_MIGRATE_BUDGET;
+            goto out;
+        }
+        used_steps += diff;
+        hydro_memzero(params, sizeof params);
+    }
+
+    /* Second pass: stage the migrated records in scratch. */
+    for (i = 0; i < count; i++) {
+        uint8_t *stage = &scratch[i * hydro_pwhash_STOREDBYTES];
+
+        memcpy(stage, &records[i * hydro_pwhash_STOREDBYTES], hydro_pwhash_STOREDBYTES);
+        if (hydro_pwhash_upgrade(stage, old_key, opslimit, memlimit, threads) != 0) {
+            ret = HYDRO_PWHASH_MIGRATE_RECORD;
+            goto out;
+        }
+        if (hydro_pwhash_reencrypt(stage, old_key, new_key) != 0) {
+            ret = HYDRO_PWHASH_MIGRATE_RECORD;
+            goto out;
+        }
+    }
+
+    /* Only once every record has been migrated do the original bytes get replaced. */
+    memcpy(records, scratch, needed);
+
+out:
+    hydro_memzero(params, sizeof params);
+    hydro_memzero(scratch, needed);
+    return ret;
+}

@@ -305,6 +305,17 @@ int hydro_pwhash_upgrade(uint8_t       stored[hydro_pwhash_STOREDBYTES],
                          const uint8_t master_key[hydro_pwhash_MASTERKEYBYTES], uint64_t opslimit,
                          size_t memlimit, uint8_t threads);
 
+#define HYDRO_PWHASH_MIGRATE_BUDGET  (-1)
+#define HYDRO_PWHASH_MIGRATE_INVALID (-2)
+#define HYDRO_PWHASH_MIGRATE_SCRATCH (-3)
+#define HYDRO_PWHASH_MIGRATE_RECORD  (-4)
+#define HYDRO_PWHASH_MIGRATE_PARAMS  (-5)
+
+int hydro_pwhash_migrate_batch(uint8_t *records, size_t count, const uint8_t *old_key,
+                               const uint8_t *new_key, uint64_t opslimit, size_t memlimit,
+                               uint8_t threads, uint64_t step_budget, uint8_t *scratch,
+                               size_t scratch_len);
+
 /* ---------------- */
 
 void hydro_memzero(void *pnt, size_t len);
