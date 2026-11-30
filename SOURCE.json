@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/memononen/libtess2",
+  "commit": "8dbd6483e920311a58c9af10a10beb278efebc36",
+  "license": "SGI-B-2.0",
+  "exported": [
+    "LICENSE.txt",
+    "README.md",
+    "Include",
+    "Source",
+    "alg_outline.md"
+  ]
+}
