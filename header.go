@@ -118,7 +118,12 @@ var crcTable = [256]uint32{
 
 // "unreflected" crc used by libogg
 func crc32(p []byte) uint32 {
-	c := uint32(0)
+	return crc32Update(0, p)
+}
+
+// crc32Update continues an "unreflected" crc over p, allowing a page's crc to
+// be computed in pieces without holding the whole page in memory.
+func crc32Update(c uint32, p []byte) uint32 {
 	for _, n := range p {
 		c = crcTable[byte(c>>24)^n] ^ (c << 8)
 	}
