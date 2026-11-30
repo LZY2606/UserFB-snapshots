@@ -1,0 +1,9 @@
+{
+  "target": "task_support/feature_check.cjs",
+  "baseline": "task_support/baseline.cjs",
+  "groups": [
+    "roundtrip",
+    "masking",
+    "streaming"
+  ]
+}

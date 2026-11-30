@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/corbanbrook/dsp.js",
+  "commit": "219600bb0346ee9a00686c9875c81123e2d8780e",
+  "license": "MIT",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cjs",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}

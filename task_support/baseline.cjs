@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const { FFT } = require('../dsp.js');
+const n = 64;
+const input = Float32Array.from({length:n}, (_,i) => Math.cos(2*Math.PI*7*i/n));
+const f = new FFT(n, 48000);
+f.forward(input);
+assert.ok(Math.abs(f.spectrum[7]-1)<1e-5);
+assert.ok(f.spectrum[6]<1e-5);
+const restored = f.inverse(f.real.slice(), f.imag.slice());
+for (let i=0; i<n; i++) assert.ok(Math.abs(restored[i]-input[i])<2e-5);
+console.log('BASELINE_OK');
