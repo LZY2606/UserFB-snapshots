@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/jhasse/poly2tri",
+  "commit": "4732e46da88086c6b7b3935a5b4f6f87360062c3",
+  "license": "BSD-3-Clause",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "AUTHORS",
+    "poly2tri"
+  ]
+}
