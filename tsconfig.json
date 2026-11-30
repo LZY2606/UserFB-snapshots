@@ -1,0 +1,13 @@
+{
+	"compilerOptions": {
+		"target": "ES2021",
+		"strict": true,
+		"strictNullChecks": false,
+		"noImplicitAny": true,
+		"noImplicitOverride": true
+	},
+	"include": [
+		"src/**/*",
+		"build/**/*.ts"
+	]
+}
