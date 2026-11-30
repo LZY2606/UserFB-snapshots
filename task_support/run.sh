@@ -11,7 +11,7 @@ if [[ $mode == target ]]; then
 test -s visibility_gradient.cpp
 ${CXX:-c++} -std=c++17 -O2 -I. -c visibility_gradient.cpp -o .task-build/gradient.o
 ${CXX:-c++} -std=c++17 -O2 -I. -x c++ task_support/driver.c tests/visibility_gradient.cpp -x none .task-build/legacy.o .task-build/gradient.o -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-output.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
