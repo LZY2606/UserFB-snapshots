@@ -1,0 +1,97 @@
+{
+  "name": "primitive-geometry",
+  "version": "3.3.1",
+  "description": "Geometries for 3D rendering: planes, grids, solids, polyhedra and outline paths, as triangle meshes with normals and UVs, or as polygon and polyline complexes. Perfect if you want to supercharge your dependency folder... with 20KB of geometries.",
+  "keywords": [
+    "geometry",
+    "3d",
+    "mesh",
+    "primitive",
+    "simplicial-complex",
+    "polygonal-complex",
+    "typed-array",
+    "webgl",
+    "webgpu",
+    "plane",
+    "quad",
+    "grid",
+    "polygon",
+    "star",
+    "disc",
+    "circle",
+    "ellipse",
+    "annulus",
+    "squircle",
+    "superellipse",
+    "reuleaux",
+    "stadium",
+    "path",
+    "outline",
+    "cube",
+    "box",
+    "rounded-cube",
+    "sphere",
+    "ellipsoid",
+    "cylinder",
+    "cone",
+    "capsule",
+    "torus",
+    "prism",
+    "polyhedron",
+    "platonic-solid",
+    "tetrahedron",
+    "icosahedron",
+    "dodecahedron",
+    "icosphere",
+    "geodesic"
+  ],
+  "homepage": "https://github.com/dmnsgn/primitive-geometry",
+  "bugs": "https://github.com/dmnsgn/primitive-geometry/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dmnsgn/primitive-geometry.git"
+  },
+  "funding": [
+    {
+      "type": "individual",
+      "url": "https://paypal.me/dmnsgn"
+    },
+    {
+      "type": "individual",
+      "url": "https://commerce.coinbase.com/checkout/56cbdf28-e323-48d8-9c98-7019e72c97f3"
+    }
+  ],
+  "license": "MIT",
+  "author": "Damien Seguin (https://github.com/dmnsgn)",
+  "sideEffects": false,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "main": "./index.js",
+  "types": "./types/index.d.ts",
+  "scripts": {
+    "build": "npx snowdev build",
+    "deps": "npx snowdev install",
+    "dev": "npx snowdev dev",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "async-preloader": "^9.0.0",
+    "cameras": "^3.1.1",
+    "es-module-shims": "^2.8.4",
+    "gl-matrix": "^3.4.4",
+    "pex-context": "^4.1.0",
+    "pex-geom": "^3.1.2",
+    "tweakpane": "^4.0.5",
+    "typed-array-interleave": "^2.0.1"
+  },
+  "packageManager": "npm@10.5.1",
+  "engines": {
+    "node": ">=24.0.0",
+    "snowdev": ">=3.0.0-alpha.3"
+  }
+}
