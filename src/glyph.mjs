@@ -6,6 +6,66 @@ import Path from './path.mjs';
 import { getPaletteColor, formatColor } from './tables/cpal.mjs';
 // import glyf from './tables/glyf' Can't be imported here, because it's a circular dependency
 
+const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SLOT_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
+
+function validateDrawColor(value, label) {
+    if (typeof value !== 'string' || !HEX_COLOR_PATTERN.test(value)) {
+        throw new Error(`Invalid ${label}: ${String(value)}. Expected a #RRGGBB or #RRGGBBAA color.`);
+    }
+}
+
+/**
+ * Validates the per-draw color options and normalizes paletteOverrides to numeric keys.
+ * Validation is intentionally eager so that a bad option never results in a partially
+ * drawn glyph or text run.
+ * @param {opentype.Font} font
+ * @param {GlyphRenderOptions} options
+ * @returns {{overrides: Object<number, string>|null, foreground: string|undefined}}
+ */
+function resolveDrawColorOptions(font, options) {
+    const cpal = font && font.tables && font.tables.cpal;
+    const overridesInput = options.paletteOverrides;
+    let overrides = null;
+
+    if (overridesInput !== undefined) {
+        if (overridesInput === null || typeof overridesInput !== 'object' || Array.isArray(overridesInput)) {
+            throw new Error('Invalid paletteOverrides: expected an object keyed by zero-based palette slot indices.');
+        }
+        overrides = {};
+        const slots = Object.keys(overridesInput);
+        if (slots.length && !cpal) {
+            throw new Error('Invalid paletteOverrides: the font has no CPAL table.');
+        }
+        for (let i = 0; i < slots.length; i += 1) {
+            const key = slots[i];
+            if (!SLOT_INDEX_PATTERN.test(key)) {
+                throw new Error(`Invalid paletteOverrides key: ${key}. Expected a zero-based integer palette slot index.`);
+            }
+            const slot = Number(key);
+            validateDrawColor(overridesInput[key], `paletteOverrides[${key}]`);
+            if (!Number.isInteger(cpal.numPaletteEntries) || slot >= cpal.numPaletteEntries) {
+                throw new Error(`paletteOverrides slot out of range (numPaletteEntries: ${cpal.numPaletteEntries}, slot: ${slot})`);
+            }
+            overrides[slot] = overridesInput[key];
+        }
+    }
+
+    if (options.foreground !== undefined) {
+        validateDrawColor(options.foreground, 'foreground');
+    }
+
+    // `usePalette` always has a default value, so only validate it for fonts that
+    // actually declare palettes. Fonts without a usable CPAL table keep their old behavior.
+    if (cpal && cpal.colorRecordIndices && cpal.colorRecordIndices.length && options.usePalette !== undefined) {
+        if (!Number.isInteger(options.usePalette) || options.usePalette < 0 || options.usePalette >= cpal.colorRecordIndices.length) {
+            throw new Error(`Palette index out of range (colorRecordIndices.length: ${cpal.colorRecordIndices.length}, index: ${options.usePalette})`);
+        }
+    }
+
+    return {overrides, foreground: options.foreground};
+}
+
 function getPathDefinition(glyph, path) {
     let _path = path || new Path();
     return {
@@ -137,8 +197,8 @@ Glyph.prototype.getBoundingBox = function() {
  * @param  {number} [x=0] - Horizontal position of the beginning of the text.
  * @param  {number} [y=0] - Vertical position of the *baseline* of the text.
  * @param  {number} [fontSize=72] - Font size in pixels. We scale the glyph units by `1 / unitsPerEm * fontSize`.
+ * @param  {opentype.Font} font - if hinting is to be used, or CPAL/COLR / variation needs to be rendered, the font
  * @param  {GlyphRenderOptions=} options - xScale, yScale to stretch the glyph.
- * @param  {opentype.Font} font if hinting is to be used, or CPAL/COLR / variation needs to be rendered, the font
  * @return {opentype.Path}
  */
 Glyph.prototype.getPath = function(x, y, fontSize, options, font) {
@@ -146,6 +206,7 @@ Glyph.prototype.getPath = function(x, y, fontSize, options, font) {
     y = y !== undefined ? y : 0;
     fontSize = fontSize !== undefined ? fontSize : 72;
     options = Object.assign({}, font && font.defaultRenderOptions, options);
+    const drawColors = resolveDrawColorOptions(font, options);
     let commands;
     let hPoints;
     let xScale = options.xScale;
@@ -200,14 +261,26 @@ Glyph.prototype.getPath = function(x, y, fontSize, options, font) {
         const layers = this.getLayers(font);
         if ( layers && layers.length ) {
             p._layers = [];
+            // The caller's fill is the foreground fallback for the whole draw; the loop
+            // below replaces `options.fill` with each layer's resolved color.
+            const foregroundFallback = options.fill || 'black';
             for ( let i = 0; i < layers.length; i += 1 ) {
                 const layer = layers[i];
-                let color = getPaletteColor(font, layer.paletteIndex, options.usePalette);
-                
-                if ( color === 'currentColor' ) {
-                    color = options.fill || 'black'; 
+                let color;
+                if ( layer.paletteIndex === 0xffff ) {
+                    // COLR v0 foreground sentinel: use this draw's foreground color.
+                    color = drawColors.foreground !== undefined ?
+                        formatColor(drawColors.foreground, options.colorFormat || 'rgba') :
+                        foregroundFallback;
+                } else if ( drawColors.overrides && drawColors.overrides[layer.paletteIndex] !== undefined ) {
+                    color = formatColor(drawColors.overrides[layer.paletteIndex], options.colorFormat || 'rgba');
                 } else {
-                    color = formatColor(color, options.colorFormat || 'rgba');
+                    color = getPaletteColor(font, layer.paletteIndex, options.usePalette);
+                    if ( color === 'currentColor' ) {
+                        color = foregroundFallback;
+                    } else {
+                        color = formatColor(color, options.colorFormat || 'rgba');
+                    }
                 }
                 options = Object.assign({}, options, {fill: color});
                 p._layers.push(this.getPath.call(layer.glyph, x, y, fontSize, options, font));

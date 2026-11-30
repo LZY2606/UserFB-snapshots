@@ -347,6 +347,11 @@ Font.prototype.getKerningValue = function(leftGlyph, rightGlyph) {
  * @property {integer} [usePalette=0] For COLR/CPAL fonts, the zero-based index of the color palette to use. (Use `Font.palettes.get()` to get the available palettes)
  * @property {boolean} [drawLayers=true] For COLR/CPAL fonts, this can be turned to false in order to draw the fallback glyphs instead
  * @property {boolean} [drawSVG=true] For SVG fonts, this can be turned to false in order to draw the fallback glyphs instead
+ * @property {Object<integer, string>} [paletteOverrides] Per-draw overrides for individual zero-based CPAL palette
+ *                                                    slots. Values must be #RRGGBB or #RRGGBBAA. Slots that are not
+ *                                                    listed fall back to the selected `usePalette` palette.
+ * @property {string} [foreground] Per-draw foreground color (#RRGGBB or #RRGGBBAA) used by COLR v0 layers whose
+ *                                 palette index is the 0xFFFF foreground sentinel.
  */
 Font.prototype.defaultRenderOptions = {
     kerning: true,

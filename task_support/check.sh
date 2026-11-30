@@ -4,9 +4,9 @@ cd "$(dirname "$0")/.."
 export NODE_PATH=vendor
 node task_support/fixed_probe.mjs
 test -s task_support/regression.test.mjs
-out=$(mktemp)
+out=$(mktemp "${TMPDIR:-/tmp}/opentype-check.XXXXXX")
 trap 'rm -f "$out"' EXIT
-node --test task_support/regression.test.mjs >"$out" 2>&1 || { cat "$out"; exit 1; }
+node --test --test-reporter=tap task_support/regression.test.mjs >"$out" 2>&1 || { cat "$out"; exit 1; }
 cat "$out"
 grep -Eq '^# (pass|tests) [1-9][0-9]*$' "$out"
 grep -Eq '^# fail 0$' "$out"
