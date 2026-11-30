@@ -15,6 +15,127 @@
 namespace PeLib
 {
 
+// -------------------------------------------------- ResourceRvaMapper -------------------------------------------
+
+	void ResourceRvaMapper::addSpan(dword rvaStart, dword rvaEnd, dword fileStart, dword fileEnd)
+	{
+		// Reject degenerate or overflowing spans instead of silently clipping them.
+		if (rvaEnd <= rvaStart || fileEnd <= fileStart || (rvaEnd - rvaStart) != (fileEnd - fileStart))
+		{
+			m_ambiguous = true;
+			return;
+		}
+
+		for (const ResourceRvaSpan& existing : m_spans)
+		{
+			// Two spans claiming the same RVA make the mapping ambiguous.
+			if (rvaStart < existing.rvaEnd && existing.rvaStart < rvaEnd)
+			{
+				m_ambiguous = true;
+				return;
+			}
+		}
+
+		m_spans.push_back(ResourceRvaSpan{rvaStart, rvaEnd, fileStart, fileEnd});
+	}
+
+	const ResourceRvaSpan* ResourceRvaMapper::locateSpan(dword rva) const
+	{
+		for (const ResourceRvaSpan& span : m_spans)
+		{
+			if (span.rvaStart <= rva && rva < span.rvaEnd)
+			{
+				return &span;
+			}
+		}
+
+		return nullptr;
+	}
+
+	bool ResourceRvaMapper::isReadable(dword rva, std::size_t size) const
+	{
+		if (m_ambiguous || size == 0)
+		{
+			return false;
+		}
+
+		// Guard against an overflowing [rva, rva+size) interval.
+		if (static_cast<std::uint64_t>(rva) + size > 0xFFFFFFFFULL)
+		{
+			return false;
+		}
+
+		dword remaining = static_cast<dword>(size);
+		dword currentRva = rva;
+
+		while (remaining > 0)
+		{
+			const ResourceRvaSpan* span = locateSpan(currentRva);
+			if (span == nullptr)
+			{
+				return false;
+			}
+
+			const dword chunk = std::min<dword>(remaining, span->rvaEnd - currentRva);
+			currentRva += chunk;
+			remaining -= chunk;
+
+			// The next interval must either be covered by the same span or start
+			// exactly at the end of a span; a hole in between is a failure.
+			if (remaining > 0 && locateSpan(currentRva) == nullptr)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	bool ResourceRvaMapper::read(std::istream& inStream, dword rva, byte* buffer, std::size_t size) const
+	{
+		if (!isReadable(rva, size))
+		{
+			return false;
+		}
+
+		IStreamWrapper inStream_w(inStream);
+		if (!inStream_w)
+		{
+			return false;
+		}
+
+		dword remaining = static_cast<dword>(size);
+		dword currentRva = rva;
+		byte* output = buffer;
+
+		// Read span by span: adjacent spans are concatenated even though their
+		// backing file positions are not contiguous.
+		while (remaining > 0)
+		{
+			const ResourceRvaSpan* span = locateSpan(currentRva);
+			if (span == nullptr)
+			{
+				return false;
+			}
+
+			const dword chunk = std::min<dword>(remaining, span->rvaEnd - currentRva);
+			const dword fileOffset = span->fileStart + (currentRva - span->rvaStart);
+
+			inStream_w.seekg(fileOffset, std::ios_base::beg);
+			inStream_w.read(reinterpret_cast<char*>(output), chunk);
+			if (static_cast<dword>(inStream_w.gcount()) != chunk)
+			{
+				return false;
+			}
+
+			output += chunk;
+			currentRva += chunk;
+			remaining -= chunk;
+		}
+
+		return true;
+	}
+
 // -------------------------------------------------- ResourceChild -------------------------------------------
 
 	ResourceChild::ResourceChild() : child(nullptr)
@@ -303,37 +424,39 @@ namespace PeLib
 	/**
 	* Reads the next resource leaf from the input file.
 	* @param inStream An input stream.
-	* @param uiRsrcOffset Offset of resource directory in the file.
-	* @param uiOffset Offset of the resource leaf that's to be read.
-	* @param uiRva RVA of the beginning of the resource directory.
-	* @param uiFileSize Size of the input file.
+	* @param mapper Mapping from image RVAs to the file's real byte ranges.
+	* @param uiElementRva RVA of the leaf's IMAGE_RESOURCE_DATA_ENTRY.
 	* @param resDir Resource directory.
+	*
+	* The data entry is addressed by its own image RVA. Its OffsetToData field is an
+	* independent image RVA as well, not an offset relative to the resource directory,
+	* so the payload goes through the same mapper instead of a delta calculation.
 	**/
 	int ResourceLeaf::read(
 			std::istream& inStream,
-			unsigned int uiRsrcOffset,
-			unsigned int uiOffset,
-			unsigned int uiRva,
-			unsigned int uiFileSize,
-			unsigned int /* uiSizeOfImage */,
+			const ResourceRvaMapper& mapper,
+			unsigned int uiElementRva,
+			unsigned int /*uiRootRva*/,
+			unsigned int /*uiSizeOfImage*/,
 			ResourceDirectory* resDir)
 	{
-		IStreamWrapper inStream_w(inStream);
-
-		// Invalid leaf.
-		if (uiRsrcOffset + uiOffset + PELIB_IMAGE_RESOURCE_DATA_ENTRY::size() > fileSize(inStream_w))
+		if (resDir == nullptr)
 		{
 			return ERROR_INVALID_FILE;
 		}
 
-		uiElementRva = uiOffset + uiRva;
+		this->uiElementRva = uiElementRva;
 
+		// The 16-byte data descriptor may itself straddle two non-adjacent sections.
 		std::vector<unsigned char> vResourceDataEntry(PELIB_IMAGE_RESOURCE_DATA_ENTRY::size());
-		inStream_w.seekg(uiRsrcOffset + uiOffset, std::ios_base::beg);
-		inStream_w.read(reinterpret_cast<char*>(vResourceDataEntry.data()), PELIB_IMAGE_RESOURCE_DATA_ENTRY::size());
+		if (!mapper.read(inStream, uiElementRva, vResourceDataEntry.data(), vResourceDataEntry.size()))
+		{
+			return ERROR_INVALID_FILE;
+		}
 
 		InputBuffer inpBuffer(vResourceDataEntry);
 
+		// OffsetToData, Size, CodePage and Reserved keep the raw values from the image.
 		inpBuffer >> entry.OffsetToData;
 		inpBuffer >> entry.Size;
 		inpBuffer >> entry.CodePage;
@@ -343,32 +466,29 @@ namespace PeLib
 
 		m_data.clear();
 
-		unsigned int uiEntrySize = std::min(entry.Size, uiFileSize);
-
-		// No data.
-		if (!(entry.OffsetToData - uiRva + entry.Size))
-		{
-			return ERROR_NONE;
-		}
-		// Invalid leaf.
-		else if (uiRsrcOffset + (entry.OffsetToData - uiRva) + uiEntrySize > uiFileSize)
-		{
-			return ERROR_NONE;
-		}
-		else if (entry.OffsetToData < uiRva)
+		// No payload: nothing else to map.
+		if (entry.Size == 0)
 		{
 			return ERROR_NONE;
 		}
 
-		m_data.resize(uiEntrySize);
-
-		inStream_w.seekg(uiRsrcOffset + (entry.OffsetToData - uiRva), std::ios_base::beg);
-		inStream_w.read(reinterpret_cast<char*>(m_data.data()), uiEntrySize);
-
-		if (uiEntrySize > 0)
+		// The payload is an independent RVA: it may sit before the resource root, in
+		// another section or inside the headers region. A hole or ambiguous mapping
+		// makes the whole image invalid.
+		if (!mapper.isReadable(entry.OffsetToData, entry.Size))
 		{
-			resDir->addOccupiedAddressRange(entry.OffsetToData, entry.OffsetToData + uiEntrySize - 1);
+			return ERROR_INVALID_FILE;
 		}
+
+		m_data.resize(entry.Size);
+		if (!mapper.read(inStream, entry.OffsetToData, m_data.data(), m_data.size()))
+		{
+			m_data.clear();
+			return ERROR_INVALID_FILE;
+		}
+
+		// Occupied ranges stay in RVA coordinates, they are never file offsets.
+		resDir->addOccupiedAddressRange(entry.OffsetToData, entry.OffsetToData + entry.Size - 1);
 
 		return ERROR_NONE;
 	}
@@ -648,34 +768,39 @@ namespace PeLib
 	/**
 	* Reads the next resource node from the input file.
 	* @param inStream An input stream.
-	* @param uiRsrcOffset Offset of resource directory in the file.
-	* @param uiOffset Offset of the resource node that's to be read.
-	* @param uiRva RVA of the beginning of the resource directory.
-	* @param uiFileSize Size of the input file.
+	* @param mapper Mapping from image RVAs to the file's real byte ranges.
+	* @param uiElementRva RVA of this IMAGE_RESOURCE_DIRECTORY.
+	* @param uiRootRva RVA of the resource directory root. Every offset stored inside
+	*        the directory tree (entry offsets and name offsets) is relative to it.
+	* @param uiSizeOfImage SizeOfImage from the optional header.
 	* @param resDir Resource directory.
+	*
+	* Entries are expanded in their file order. A subdirectory referenced by two
+	* sibling entries is a legal alias and gets a freshly read, independently owned
+	* node for every path, while a reference back to one of the current ancestors is
+	* a cycle and rejected with ERROR_INVALID_FILE.
 	**/
 	int ResourceNode::read(
 			std::istream& inStream,
-			unsigned int uiRsrcOffset,
-			unsigned int uiOffset,
-			unsigned int uiRva,
-			unsigned int uiFileSize,
+			const ResourceRvaMapper& mapper,
+			unsigned int uiElementRva,
+			unsigned int uiRootRva,
 			unsigned int uiSizeOfImage,
 			ResourceDirectory* resDir)
 	{
-		IStreamWrapper inStream_w(inStream);
-
-		// Not enough space to be a valid node.
-		if (!resDir || uiRsrcOffset + uiOffset + PELIB_IMAGE_RESOURCE_DIRECTORY::size() > fileSize(inStream_w))
+		if (resDir == nullptr)
 		{
 			return ERROR_INVALID_FILE;
 		}
 
-		uiElementRva = uiOffset + uiRva;
+		this->uiElementRva = uiElementRva;
 
+		// The 16-byte directory header may straddle two non-adjacent sections.
 		std::vector<unsigned char> vResourceDirectory(PELIB_IMAGE_RESOURCE_DIRECTORY::size());
-		inStream_w.seekg(uiRsrcOffset + uiOffset, std::ios_base::beg);
-		inStream_w.read(reinterpret_cast<char*>(vResourceDirectory.data()), PELIB_IMAGE_RESOURCE_DIRECTORY::size());
+		if (!mapper.read(inStream, uiElementRva, vResourceDirectory.data(), vResourceDirectory.size()))
+		{
+			return ERROR_INVALID_FILE;
+		}
 
 		InputBuffer inpBuffer(vResourceDirectory);
 
@@ -686,7 +811,8 @@ namespace PeLib
 		inpBuffer >> header.NumberOfNamedEntries;
 		inpBuffer >> header.NumberOfIdEntries;
 
-		unsigned int uiNumberOfEntries = header.NumberOfNamedEntries + header.NumberOfIdEntries;
+		const unsigned int uiNumberOfEntries =
+				static_cast<unsigned int>(header.NumberOfNamedEntries) + header.NumberOfIdEntries;
 
 		resDir->addOccupiedAddressRange(uiElementRva, uiElementRva + PELIB_IMAGE_RESOURCE_DIRECTORY::size() - 1);
 
@@ -694,30 +820,44 @@ namespace PeLib
 		// If the total number of resource entries goes beyond the image, the file is refused to run
 		// Sample: 6318b0a1b57fc70bce5314aefb6cb06c90b7991afeae4e91ffc05ee0c88947d7
 		// However, such sample can still be executed in Windows XP - based emulator
-		if ((uiRva + (uiNumberOfEntries * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size())) > uiSizeOfImage)
+		if (static_cast<std::uint64_t>(uiRootRva)
+				+ static_cast<std::uint64_t>(uiNumberOfEntries) * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size()
+				> uiSizeOfImage)
 		{
 			resDir->setLoaderError(LDR_ERROR_RSRC_OVER_END_OF_IMAGE);
 			return ERROR_NONE;
 		}
 
-		// Not enough space to be a valid node.
-		if (uiRsrcOffset + uiOffset + PELIB_IMAGE_RESOURCE_DIRECTORY::size() + uiNumberOfEntries * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size() > fileSize(inStream_w))
+		const std::size_t uiEntriesBytes =
+				static_cast<std::size_t>(uiNumberOfEntries) * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size();
+
+		// The entry array may continue in another section than the header.
+		std::vector<unsigned char> vResourceChildren(uiEntriesBytes);
+		if (!mapper.read(inStream, uiElementRva + PELIB_IMAGE_RESOURCE_DIRECTORY::size(),
+				vResourceChildren.data(), uiEntriesBytes))
 		{
 			return ERROR_INVALID_FILE;
 		}
-
-		std::vector<unsigned char> vResourceChildren(uiNumberOfEntries * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size());
-		inStream_w.read(reinterpret_cast<char*>(vResourceChildren.data()), uiNumberOfEntries * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size());
 		InputBuffer childInpBuffer(vResourceChildren);
 
-		resDir->insertNodeOffset(uiOffset);
 		if (uiNumberOfEntries > 0)
 		{
 			resDir->addOccupiedAddressRange(
 					uiElementRva + PELIB_IMAGE_RESOURCE_DIRECTORY::size(),
-					uiElementRva + PELIB_IMAGE_RESOURCE_DIRECTORY::size() + uiNumberOfEntries * PELIB_IMAGE_RESOURCE_DIRECTORY_ENTRY::size() - 1
+					uiElementRva + PELIB_IMAGE_RESOURCE_DIRECTORY::size() + static_cast<unsigned int>(uiEntriesBytes) - 1
 				);
 		}
+
+		// Track the recursion path: sibling aliases are not on the path and stay
+		// readable, only back-references to a real ancestor are cycles. The guard
+		// makes sure the RVA is removed even on the error returns below.
+		struct ActiveNodeGuard
+		{
+			ResourceDirectory* directory;
+			dword rva;
+			ActiveNodeGuard(ResourceDirectory* d, dword r) : directory(d), rva(r) { directory->pushNodeRva(rva); }
+			~ActiveNodeGuard() { directory->popNodeRva(rva); }
+		} guard(resDir, uiElementRva);
 
 		for (unsigned int i = 0; i < uiNumberOfEntries; ++i)
 		{
@@ -725,53 +865,57 @@ namespace PeLib
 			childInpBuffer >> rc.entry.irde.Name;
 			childInpBuffer >> rc.entry.irde.OffsetToData;
 
-			unsigned int lastPos = inStream_w.tellg();
-
 			if (rc.entry.irde.Name & PELIB_IMAGE_RESOURCE_NAME_IS_STRING)
 			{
-				// Enough space to read string length?
-				if ((rc.entry.irde.Name & ~PELIB_IMAGE_RESOURCE_NAME_IS_STRING) + 2 < fileSize(inStream_w))
+				// The name offset is relative to the resource directory root RVA.
+				const dword uiNameRelOffset = rc.entry.irde.Name & ~PELIB_IMAGE_RESOURCE_NAME_IS_STRING;
+				if (static_cast<std::uint64_t>(uiRootRva) + uiNameRelOffset > 0xFFFFFFFFULL)
 				{
-					unsigned int uiNameOffset = rc.entry.irde.Name & ~PELIB_IMAGE_RESOURCE_NAME_IS_STRING;
-					if (uiRsrcOffset + uiNameOffset + sizeof(word) > fileSize(inStream_w))
-					{
-						return ERROR_INVALID_FILE;
-					}
+					return ERROR_INVALID_FILE;
+				}
+				const dword uiNameRva = uiRootRva + uiNameRelOffset;
 
-					inStream_w.seekg(uiRsrcOffset + uiNameOffset, std::ios_base::beg);
-
-					word len;
-					inStream_w.read(reinterpret_cast<char*>(&len), sizeof(word));
-
-					// Enough space to read string?
-					if (uiRsrcOffset + uiNameOffset + 2 * len > fileSize(inStream_w))
-					{
-						return ERROR_INVALID_FILE;
-					}
-
-					// jk: This construction is incorrect on 64bit systems
-					// wchar_t c;
-					word c;
-					for (word ii=0; ii<len; ++ii)
-					{
-						inStream_w.read(reinterpret_cast<char*>(&c), sizeof(word));
-						rc.entry.wstrName += c;
-					}
+				word len = 0;
+				if (!mapper.read(inStream, uiNameRva, reinterpret_cast<byte*>(&len), sizeof(word)))
+				{
+					return ERROR_INVALID_FILE;
 				}
 
-				inStream_w.seekg(lastPos, std::ios_base::beg);
+				// Length word plus the UTF-16 characters, all relative to the root RVA
+				// and possibly spread over section boundaries.
+				const std::size_t uiNameBytes = sizeof(word) + static_cast<std::size_t>(len) * sizeof(word);
+				std::vector<unsigned char> vName(uiNameBytes);
+				if (!mapper.read(inStream, uiNameRva, vName.data(), vName.size()))
+				{
+					return ERROR_INVALID_FILE;
+				}
+
+				InputBuffer nameBuffer(vName);
+				nameBuffer >> len;
+				word c;
+				for (word ii = 0; ii < len; ++ii)
+				{
+					nameBuffer >> c;
+					rc.entry.wstrName += static_cast<char>(c);
+				}
 			}
 
-			const auto value = (rc.entry.irde.OffsetToData & PELIB_IMAGE_RESOURCE_DATA_IS_DIRECTORY) ?
-				(rc.entry.irde.OffsetToData & ~PELIB_IMAGE_RESOURCE_DATA_IS_DIRECTORY) : rc.entry.irde.OffsetToData;
-			// Detect cycles to prevent infinite recursion.
-			if (resDir->hasNodeOffset(value))
+			// Entry offsets are relative to the resource directory root RVA as well.
+			const dword uiChildRelOffset = rc.entry.irde.OffsetToData & ~PELIB_IMAGE_RESOURCE_DATA_IS_DIRECTORY;
+			if (static_cast<std::uint64_t>(uiRootRva) + uiChildRelOffset > 0xFFFFFFFFULL)
 			{
-				return ERROR_NONE;
+				return ERROR_INVALID_FILE;
 			}
+			const dword uiChildRva = uiRootRva + uiChildRelOffset;
 
 			if (rc.entry.irde.OffsetToData & PELIB_IMAGE_RESOURCE_DATA_IS_DIRECTORY)
 			{
+				// A reference back to a directory on the current ancestor path is a real cycle.
+				if (resDir->isActiveNodeRva(uiChildRva))
+				{
+					return ERROR_INVALID_FILE;
+				}
+
 				rc.child = new ResourceNode;
 			}
 			else
@@ -779,13 +923,15 @@ namespace PeLib
 				rc.child = new ResourceLeaf;
 			}
 
-			if (rc.child->read(inStream_w, uiRsrcOffset, value, uiRva, uiFileSize, uiSizeOfImage, resDir) != ERROR_NONE)
+			if (rc.child->read(inStream, mapper, uiChildRva, uiRootRva, uiSizeOfImage, resDir) != ERROR_NONE)
 			{
+				// The local ResourceChild owns the freshly created element and frees
+				// it exactly once through its destructor on this error return.
 				return ERROR_INVALID_FILE;
 			}
 
+			// File order is preserved; each path owns its own freshly read subtree.
 			children.push_back(rc);
-			inStream_w.seekg(lastPos, std::ios_base::beg);
 		}
 
 		return ERROR_NONE;
@@ -1824,21 +1970,43 @@ namespace PeLib
 	}
 
 	/**
-	* Insert offset of loaded node.
-	* @param nodeOffset Offset of loaded node.
+	* Clears all state that belongs to a single read so reading the same
+	* ResourceDirectory object twice does not merge two images together.
 	*/
-	void ResourceDirectory::insertNodeOffset(std::size_t nodeOffset)
+	void ResourceDirectory::prepareForRead()
 	{
-		m_resourceNodeOffsets.insert(nodeOffset);
+		m_rnRoot = ResourceNode();
+		m_activeNodeRvas.clear();
+		m_occupiedAddresses.clear();
+		m_ldrError = LDR_ERROR_NONE;
+		m_readOffset = 0;
 	}
 
 	/**
-	* Check if node with specified offset was loaded.
-	* @param nodeOffset Offset of node.
+	* Marks a directory RVA as being read on the current recursion path.
+	* @param nodeRva RVA of the directory node.
 	*/
-	bool ResourceDirectory::hasNodeOffset(std::size_t nodeOffset) const
+	void ResourceDirectory::pushNodeRva(dword nodeRva)
 	{
-		return m_resourceNodeOffsets.find(nodeOffset) != m_resourceNodeOffsets.end();
+		m_activeNodeRvas.insert(nodeRva);
+	}
+
+	/**
+	* Removes a directory RVA from the current recursion path.
+	* @param nodeRva RVA of the directory node.
+	*/
+	void ResourceDirectory::popNodeRva(dword nodeRva)
+	{
+		m_activeNodeRvas.erase(nodeRva);
+	}
+
+	/**
+	* Checks if a directory RVA belongs to the current ancestor path.
+	* @param nodeRva RVA of a directory node.
+	*/
+	bool ResourceDirectory::isActiveNodeRva(dword nodeRva) const
+	{
+		return m_activeNodeRvas.find(nodeRva) != m_activeNodeRvas.end();
 	}
 
 	void ResourceDirectory::addOccupiedAddressRange(unsigned int start, unsigned int end)

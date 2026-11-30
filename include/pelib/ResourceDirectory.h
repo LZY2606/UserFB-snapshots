@@ -24,6 +24,52 @@ namespace PeLib
 	class ResourceDirectory;
 	template <int bits> class ResourceDirectoryT;
 
+	/// One contiguous, file-backed interval of virtual addresses.
+	/**
+	* A span covers the RVAs [rvaStart, rvaEnd) which are backed by the real file
+	* bytes [fileStart, fileEnd). Both intervals always have the same length.
+	* The headers region and the raw-data part of every section become a span.
+	**/
+	struct ResourceRvaSpan
+	{
+		dword rvaStart;  ///< First RVA covered by this span.
+		dword rvaEnd;    ///< One past the last RVA covered by this span.
+		dword fileStart; ///< File offset that backs rvaStart.
+		dword fileEnd;   ///< One past the last file offset covered by this span.
+	};
+
+	/// Maps resource RVAs to file offsets according to the real section table.
+	/**
+	* Resource directory internals are addressed relative to the resource directory
+	* RVA while leaf OffsetToData values are plain RVAs. Both coordinates are only
+	* converted through this mapper, never through a single rvaToOffset call.
+	* Spans that are adjacent in virtual address space are stitched together so a
+	* structure may cross the boundary between two sections whose file positions are
+	* not adjacent. A read that runs into an RVA with no backing span fails, and two
+	* spans claiming the same RVA make the whole mapper ambiguous, which also fails.
+	* Only bytes that really exist in the file are exposed: the zero-filled part of a
+	* section beyond its raw data is never part of a span.
+	**/
+	class ResourceRvaMapper
+	{
+		std::vector<ResourceRvaSpan> m_spans;
+		bool m_ambiguous;
+
+		const ResourceRvaSpan* locateSpan(dword rva) const;
+
+	public:
+		ResourceRvaMapper() : m_ambiguous(false) {}
+
+		/// Registers another file-backed RVA interval. Overlapping spans are ambiguous.
+		void addSpan(dword rvaStart, dword rvaEnd, dword fileStart, dword fileEnd);
+		/// True if two spans claim the same virtual address.
+		bool isAmbiguous() const { return m_ambiguous; }
+		/// True if the complete [rva, rva+size) interval is backed by file bytes.
+		bool isReadable(dword rva, std::size_t size) const;
+		/// Reads size bytes at rva, stitching adjacent spans and seeking per span.
+		bool read(std::istream& inStream, dword rva, byte* buffer, std::size_t size) const;
+	};
+
 	/// The class ResourceChild is used to store information about a resource node.
 	class ResourceChild
 	{
@@ -104,8 +150,14 @@ namespace PeLib
 		  /// Stores RVA of the resource element in the file.
 		  unsigned int uiElementRva;
 
-		  /// Reads the next resource element from the InputBuffer.
-		  virtual int read(std::istream&, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, ResourceDirectory* resDir) = 0;
+		  /// Reads the next resource element from the stream.
+		  /// @param inStream Input stream.
+		  /// @param mapper RVA to file-offset mapping built from the section table.
+		  /// @param uiElementRva RVA of the element itself (directory RVA or leaf data-entry RVA).
+		  /// @param uiRootRva RVA of the resource directory root; directory-internal offsets are relative to it.
+		  /// @param uiSizeOfImage SizeOfImage from the optional header.
+		  /// @param resDir Owning resource directory.
+		  virtual int read(std::istream& inStream, const ResourceRvaMapper& mapper, unsigned int uiElementRva, unsigned int uiRootRva, unsigned int uiSizeOfImage, ResourceDirectory* resDir) = 0;
 		  /// Writes the next resource element into the OutputBuffer.
 		  virtual void rebuild(OutputBuffer&, unsigned int, unsigned int, const std::string&) const = 0;
 		  /// Recalculates the tree for different RVA.
@@ -141,7 +193,7 @@ namespace PeLib
 		  PELIB_IMAGE_RESOURCE_DATA_ENTRY entry;
 
 		protected:
-		  int read(std::istream& inStream, unsigned int uiRsrcOffset, unsigned int uiOffset, unsigned int uiRva, unsigned int uiFileSize, unsigned int uiSizeOfImage, ResourceDirectory* resDir);
+		  int read(std::istream& inStream, const ResourceRvaMapper& mapper, unsigned int uiElementRva, unsigned int uiRootRva, unsigned int uiSizeOfImage, ResourceDirectory* resDir);
 		  /// Writes the next resource leaf into the OutputBuffer.
 		  void rebuild(OutputBuffer&, unsigned int uiOffset, unsigned int uiRva, const std::string&) const;
 		  /// Recalculates the tree for different RVA.
@@ -199,7 +251,7 @@ namespace PeLib
 
 		protected:
 		  /// Reads the next resource node.
-		  int read(std::istream& inStream, unsigned int uiRsrcOffset, unsigned int uiOffset, unsigned int uiRva, unsigned int uiFileSize, unsigned int uiSizeOfImage, ResourceDirectory* resDir);
+		  int read(std::istream& inStream, const ResourceRvaMapper& mapper, unsigned int uiElementRva, unsigned int uiRootRva, unsigned int uiSizeOfImage, ResourceDirectory* resDir);
 		  /// Writes the next resource node into the OutputBuffer.
 		  void rebuild(OutputBuffer&, unsigned int uiOffset, unsigned int uiRva, const std::string&) const;
 		  /// Recalculates the tree for different RVA.
@@ -338,6 +390,25 @@ namespace PeLib
 	* PeLib creates. This might cause a minor issue. The original resource tree might be smaller (due to
 	* different padding) so it's crucial that you check if there's enough space in the original resource
 	* directory before you write the rebuilt resource directory back to the file.
+	*
+	* <b>Address coordinates when reading.</b> Two coordinate systems are kept apart. The offsets stored
+	* inside the directory tree (the OffsetToData/Name fields of directory entries and the offsets of
+	* UTF-16 names) are relative to the resource directory's root RVA, whereas a leaf's
+	* IMAGE_RESOURCE_DATA_ENTRY::OffsetToData is an independent image RVA. Both are translated through an
+	* RVA-to-file mapper built from the real section table (plus the headers region), never through a
+	* single offset delta. Directory headers, entry arrays, names, data descriptors and payloads may each
+	* straddle two sections that are adjacent in virtual address space but not adjacent in the file; only
+	* bytes that really exist in the file are read, so the zero-filled tail of a section beyond its raw
+	* data is never treated as content. A virtual hole or an ambiguous (overlapping) mapping makes read()
+	* fail with ERROR_INVALID_FILE. The original values (OffsetToData, Size, CodePage, Reserved,
+	* getElementRva) and the occupied ranges stay in RVA coordinates.
+	*
+	* <b>Shared subdirectories and repeated reads.</b> Entries are expanded in file order. A subdirectory
+	* referenced by two sibling entries is a legal alias: every path gets its own freshly read subtree, so
+	* both paths keep working and destroying one does not affect the other; equal leaf contents never merge
+	* paths. A reference that points back to a current ancestor is a cycle and returns ERROR_INVALID_FILE.
+	* Calling read() again on the same object fully replaces the previous result: only the latest tree,
+	* occupied ranges and loader error remain, nodes from an earlier image are not accumulated.
 	**/
 	class ResourceDirectory
 	{
@@ -346,8 +417,8 @@ namespace PeLib
 		  unsigned int m_readOffset;
 		  /// The root node of the resource directory.
 		  ResourceNode m_rnRoot;
-		  /// Detection of invalid structure of nodes in directory.
-		  std::set<std::size_t> m_resourceNodeOffsets;
+		  /// RVAs of the directory nodes on the current recursion path (cycle detection only).
+		  std::set<dword> m_activeNodeRvas;
 		  /// Stores RVAs which are occupied by this export directory.
 		  std::vector<std::pair<unsigned int, unsigned int>> m_occupiedAddresses;
 		  /// Error detected by the import table parser
@@ -538,10 +609,14 @@ namespace PeLib
 		  /// Sets the name of a certain resource.
 		  void setResourceNameByIndex(unsigned int uiResTypeIndex, unsigned int uiResIndex, const std::string& strNewResName);
 
-		  /// Insert offset of loaded node.
-		  void insertNodeOffset(std::size_t nodeOffset);
-		  /// Check if node with specified offset was loaded.
-		  bool hasNodeOffset(std::size_t nodeOffset) const;
+		  /// Resets every piece of state so a second read replaces the previous tree instead of merging with it.
+		  void prepareForRead();
+		  /// Marks a directory RVA as being read on the current recursion path.
+		  void pushNodeRva(dword nodeRva);
+		  /// Removes a directory RVA from the current recursion path again.
+		  void popNodeRva(dword nodeRva);
+		  /// Checks if a directory RVA is an ancestor of the node currently being read.
+		  bool isActiveNodeRva(dword nodeRva) const;
 
 		  void addOccupiedAddressRange(unsigned int start, unsigned int end);
 		  const std::vector<std::pair<unsigned int, unsigned int>>& getOccupiedAddresses() const;
@@ -802,21 +877,20 @@ namespace PeLib
 	* @param inStream Input stream.
 	* @param peHeader A valid PE header which is necessary because some RVA
 	* calculations need to be done.
+	*
+	* Two coordinate systems are kept separate: offsets inside the resource directory
+	* tree are relative to the resource directory's RVA, while a leaf's OffsetToData
+	* is an independent image RVA. Both are translated through one RVA-to-file mapper
+	* built from the real section table (plus the headers region), so structures may
+	* span sections whose raw data is not file-adjacent, and payloads may live before
+	* the resource root or inside SizeOfHeaders.
 	**/
 	template <int bits>
 	int ResourceDirectoryT<bits>::read(
 			std::istream& inStream,
 			const PeHeaderT<bits>& peHeader)
 	{
-		unsigned int uiResDirRva = peHeader.getIddResourceRva();
-		unsigned int uiOffset = peHeader.rvaToOffset(uiResDirRva);
-
-		m_resourceNodeOffsets.clear();
-		m_readOffset = uiOffset;
-		if (!uiOffset)
-		{
-			return ERROR_INVALID_FILE;
-		}
+		const dword uiResDirRva = peHeader.getIddResourceRva();
 
 		IStreamWrapper inStream_w(inStream);
 
@@ -825,15 +899,67 @@ namespace PeLib
 			return ERROR_OPENING_FILE;
 		}
 
-		std::uint64_t ulFileSize = fileSize(inStream_w);
-		if (ulFileSize < uiOffset)
+		const std::uint64_t ulFileSize = fileSize(inStream_w);
+
+		// Every read replaces the tree, occupied ranges and loader error of a previous read.
+		prepareForRead();
+
+		if (uiResDirRva == 0 || uiResDirRva >= peHeader.getSizeOfImage())
 		{
 			return ERROR_INVALID_FILE;
 		}
 
-		inStream_w.seekg(uiOffset, std::ios::beg);
+		ResourceRvaMapper mapper;
 
-		return m_rnRoot.read(inStream_w, uiOffset, 0, uiResDirRva, ulFileSize, peHeader.getSizeOfImage(), this);
+		// The headers region itself may hold real file bytes (e.g. a payload placed there).
+		const dword uiSizeOfHeaders = peHeader.getSizeOfHeaders();
+		if (uiSizeOfHeaders > 0 && uiSizeOfHeaders <= ulFileSize)
+		{
+			mapper.addSpan(0, uiSizeOfHeaders, 0, uiSizeOfHeaders);
+		}
+
+		// One span per section, limited to the raw bytes that really exist in the file.
+		// The section table is not assumed to be sorted by virtual address.
+		const word uiNumberOfSections = peHeader.calcNumberOfSections();
+		for (word i = 0; i < uiNumberOfSections; ++i)
+		{
+			const dword va = peHeader.getVirtualAddress(i);
+			const dword rawSize = peHeader.getSizeOfRawData(i);
+			const dword rawPtr = peHeader.getPointerToRawData(i);
+
+			if (rawSize == 0 || rawPtr == 0)
+			{
+				continue;
+			}
+
+			// Only raw data present in the file is addressable. The virtual zero fill
+			// beyond the raw data must never be interpreted as resource content.
+			const dword available = rawPtr + rawSize <= ulFileSize
+					? rawSize
+					: (rawPtr < ulFileSize ? static_cast<dword>(ulFileSize - rawPtr) : 0);
+
+			if (available == 0)
+			{
+				continue;
+			}
+
+			mapper.addSpan(va, va + available, rawPtr, rawPtr + available);
+		}
+
+		if (mapper.isAmbiguous())
+		{
+			return ERROR_INVALID_FILE;
+		}
+
+		// The root directory itself has to be fully backed by file bytes.
+		if (!mapper.isReadable(uiResDirRva, PELIB_IMAGE_RESOURCE_DIRECTORY::size()))
+		{
+			return ERROR_INVALID_FILE;
+		}
+
+		m_readOffset = peHeader.rvaToOffset(uiResDirRva);
+
+		return m_rnRoot.read(inStream_w, mapper, uiResDirRva, uiResDirRva, peHeader.getSizeOfImage(), this);
 	}
 }
 
