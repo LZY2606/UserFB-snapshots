@@ -1,0 +1,84 @@
+package mp4
+
+import (
+	"encoding/binary"
+	"math/big"
+	"testing"
+)
+
+func TestTaskFixedProbe(t *testing.T) {
+	box := func(tag string, b []byte) []byte {
+		r := make([]byte, len(b)+8)
+		binary.BigEndian.PutUint32(r, uint32(len(r)))
+		copy(r[4:], tag)
+		copy(r[8:], b)
+		return r
+	}
+	tk := make([]byte, 84)
+	binary.BigEndian.PutUint32(tk[12:], 7)
+	for _, o := range []int{40, 56} {
+		binary.BigEndian.PutUint32(tk[o:], 1<<16)
+	}
+	binary.BigEndian.PutUint32(tk[72:], 1<<30)
+	av := make([]byte, 78)
+	binary.BigEndian.PutUint16(av[24:], 8)
+	binary.BigEndian.PutUint16(av[26:], 6)
+	pasp := make([]byte, 8)
+	binary.BigEndian.PutUint32(pasp, 2)
+	binary.BigEndian.PutUint32(pasp[4:], 1)
+	av = append(av, box("pasp", pasp)...)
+	stsd := make([]byte, 8)
+	binary.BigEndian.PutUint32(stsd[4:], 1)
+	stsd = append(stsd, box("avc1", av)...)
+	data := box("moov", box("trak", append(box("tkhd", tk), box("mdia", box("minf", box("stbl", box("stsd", stsd))))...)))
+	r, e := OpenFromBytes(data)
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := r.QueryDisplayGeometry(7, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	expect := [][2]int64{{0, 0}, {16, 0}, {16, 6}, {0, 6}}
+	for i, p := range g.Corners {
+		if p.X == nil || p.Y == nil || p.X.Cmp(big.NewRat(expect[i][0], 1)) != 0 || p.Y.Cmp(big.NewRat(expect[i][1], 1)) != 0 {
+			t.Fatalf("corner %d: %+v", i, p)
+		}
+	}
+	if _, e = r.QueryDisplayGeometry(7, 2); e == nil {
+		t.Fatal("missing description accepted")
+	}
+	clap := make([]byte, 32)
+	for i, v := range []int32{4, 1, 3, 1, 1, 2, -1, 2} {
+		binary.BigEndian.PutUint32(clap[4*i:], uint32(v))
+	}
+	// Replace the earlier AVC extensions with a rational crop and 3:2 samples.
+	binary.BigEndian.PutUint32(pasp, 3)
+	av = append(av[:78], box("pasp", pasp)...)
+	av = append(av, box("clap", clap)...)
+	stsd = append(stsd[:8], box("avc1", av)...)
+	binary.BigEndian.PutUint32(tk[40:], 0)
+	binary.BigEndian.PutUint32(tk[44:], 1<<16)
+	negative := int32(-1 << 16)
+	binary.BigEndian.PutUint32(tk[52:], uint32(negative))
+	binary.BigEndian.PutUint32(tk[56:], 0)
+	binary.BigEndian.PutUint32(tk[64:], 10<<16)
+	binary.BigEndian.PutUint32(tk[68:], 2<<16)
+	data = box("moov", box("trak", append(box("tkhd", tk), box("mdia", box("minf", box("stbl", box("stsd", stsd))))...)))
+	r, e = OpenFromBytes(data)
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e = r.QueryDisplayGeometry(7, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := [][4]int64{{9, 1, 23, 4}, {9, 1, 47, 4}, {6, 1, 47, 4}, {6, 1, 23, 4}}
+	for i, point := range g.Corners {
+		w := want[i]
+		if point.X == nil || point.Y == nil || point.X.Cmp(big.NewRat(w[0], w[1])) != 0 || point.Y.Cmp(big.NewRat(w[2], w[3])) != 0 {
+			t.Fatalf("crop rotation corner %d: %+v", i, point)
+		}
+	}
+
+}
