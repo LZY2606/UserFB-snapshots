@@ -83,8 +83,8 @@ function(ebur128_configure_library target)
   endif()
 
   target_sources(${target}
-    PRIVATE ${source_args} ebur128.c
-    PUBLIC FILE_SET HEADERS FILES ebur128.h
+    PRIVATE ${source_args} ebur128.c ebur128_dialog.c
+    PUBLIC FILE_SET HEADERS FILES ebur128.h ebur128_dialog.h
     PRIVATE FILE_SET private_headers TYPE HEADERS FILES ebur128/once.h
   )
 
