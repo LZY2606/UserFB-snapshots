@@ -232,6 +232,66 @@ struct spritebatch_sprite_t
 // Pushes a sprite onto an internal buffer. Does no other logic.
 void spritebatch_push(spritebatch_t* sb, spritebatch_sprite_t sprite);
 
+// -------------------------------------------------------------------------
+// Ordered alpha mode (explicit, opt-in).
+//
+// 2D passes that blend translucent sprites (fog layers, decals, foreground
+// sprites) with source-over arrive at the batcher in the exact draw order the
+// artist asked for. Reordering two sprites that may cover the same output
+// pixel changes the resulting colors, so the classic "sort everything by
+// atlas" strategy is not usable for these passes. Ordered alpha mode instead
+// keeps the submission order everywhere it matters, and only compresses
+// texture batches at positions where sprites are provably unable to cover the
+// same output pixel. It currently supports the default quad geometry and
+// regular source-over alpha within a single pass.
+//
+// Enable with `spritebatch_set_ordered_alpha_mode`, then submit each sprite
+// with `spritebatch_push_ordered`, passing a conservative half-open device-
+// pixel coverage rect [min_x, max_x) x [min_y, max_y). The rect must
+// conservatively contain every pixel the sprite may write to, including
+// rotation, mirroring and sampling edges, computed with the same transform
+// and clipping the submit callback will actually use. cute_spritebatch never
+// guesses how your callback projects geometry onto the device. Over-covering
+// is always safe: it can only reduce batching, never corrupt ordering.
+//
+// Batching decisions are made at flush time from the final texture handles
+// and uvs that are actually handed to your `submit_batch_fn` (i.e. after any
+// atlas repacking performed by `spritebatch_defrag`), never from `image_id`s.
+// Any two sprites whose coverage rects may share an output pixel keep their
+// original relative order; sprites that cannot overlap may be reordered to
+// share a batch. Barriers are submitted exactly in place: commands on either
+// side of a barrier are never swapped, and batches never merge across one.
+//
+// If you cannot provide a coverage guarantee for a sprite, submit an explicit
+// barrier with `spritebatch_push_barrier`, or mark the sprite itself as a
+// barrier with `spritebatch_push_ordered_barrier` (it is then submitted in
+// place as its own single-sprite batch).
+//
+// The classic `spritebatch_push` + `sprites_sorter_callback` behavior is
+// completely unchanged while this mode is disabled.
+// -------------------------------------------------------------------------
+
+// Conservative half-open device-pixel coverage rect for ordered alpha mode.
+typedef struct spritebatch_ordered_extent_t
+{
+	int min_x, min_y; // inclusive device-pixel coverage minimum
+	int max_x, max_y; // exclusive device-pixel coverage maximum
+} spritebatch_ordered_extent_t;
+
+// Enables/disables ordered alpha mode. Implemented in spritebatch_alpha_order.cpp.
+void spritebatch_set_ordered_alpha_mode(spritebatch_t* sb, int enabled);
+
+// Pushes a sprite with its conservative half-open device-pixel coverage rect.
+void spritebatch_push_ordered(spritebatch_t* sb, spritebatch_sprite_t sprite, spritebatch_ordered_extent_t extent);
+
+// Pushes a sprite that acts as a barrier: it is submitted in place as its own
+// batch, and no other sprite is reordered across it.
+void spritebatch_push_ordered_barrier(spritebatch_t* sb, spritebatch_sprite_t sprite);
+
+// Pushes an explicit barrier (draws nothing). Commands before and after the
+// barrier are never swapped, and batches never merge across it.
+void spritebatch_push_barrier(spritebatch_t* sb);
+
 // Ensures the image associated with your unique `image_id` is loaded up into spritebatch. This
 // function pretends to draw a sprite referencing `image_id` but doesn't actually do any
 // drawing at all. Use this function as an optimization to pre-load images you know will be
@@ -401,14 +461,28 @@ typedef struct spritebatch_map_t
 	int item_capacity;
 } spritebatch_map_t;
 
+// Ordered alpha mode per-sprite stream flags (see spritebatch_alpha_order.cpp).
+#define SPRITEBATCH_ORDERED_NONE 0
+#define SPRITEBATCH_ORDERED_BARRIER_MARKER 1
+#define SPRITEBATCH_ORDERED_BARRIER_SPRITE 2
+
+// Ordered alpha mode metadata, carried in parallel to `spritebatch_t::sprites`.
+typedef struct spritebatch_ordered_meta_t
+{
+	int flags;
+	spritebatch_ordered_extent_t extent;
+} spritebatch_ordered_meta_t;
+
 typedef struct spritebatch_internal_sprite_t
 {
 	SPRITEBATCH_U64 image_id;
 	int sort_bits;
 	SPRITEBATCH_SPRITE_GEOMETRY geom;
 	int w, h;                         // w/h of image in pixels
-	float premade_minx, premade_miny; // u coordinate for premade 
+	float premade_minx, premade_miny; // u coordinate for premade
 	float premade_maxx, premade_maxy; // v coordinate for premade
+	int ordered_flags;                // SPRITEBATCH_ORDERED_* stream flags
+	spritebatch_ordered_extent_t extent; // conservative device-pixel coverage
 #ifdef SPRITEBATCH_SPRITE_USERDATA
 	SPRITEBATCH_SPRITE_USERDATA udata;
 #endif // SPRITEBATCH_SPRITE_USERDATA
@@ -458,6 +532,7 @@ struct spritebatch_t
 	int sprite_capacity;
 	spritebatch_sprite_t* sprites;
 	spritebatch_sprite_t* sprites_scratch;
+	spritebatch_ordered_meta_t* sprites_meta; // parallel to `sprites` (ordered alpha mode)
 
 	int key_buffer_count;
 	int key_buffer_capacity;
@@ -487,6 +562,7 @@ struct spritebatch_t
 	generate_texture_handle_fn* generate_texture_callback;
 	destroy_texture_handle_fn* delete_texture_callback;
 	sprites_sorter_fn* sprites_sorter_callback;
+	int (*ordered_submit)(spritebatch_t* sb); // ordered alpha mode hook, see spritebatch_alpha_order.cpp
 	void* mem_ctx;
 	void* udata;
 };
@@ -546,6 +622,11 @@ struct spritebatch_t
 		#define SPRITEBATCH_LOG(...)
 	#endif
 #endif
+
+// Shared with spritebatch_alpha_order.cpp (ordered alpha mode).
+int spritebatch_internal_fill_internal_sprite(spritebatch_t* sb, spritebatch_sprite_t sprite, spritebatch_internal_sprite_t* out);
+void spritebatch_internal_append_sprite(spritebatch_t* sb, spritebatch_internal_sprite_t sprite);
+void spritebatch_internal_texture_dims(spritebatch_t* sb, SPRITEBATCH_U64 image_id, int* w_out, int* h_out);
 
 #define SPRITE_BATCH_INTERNAL_H
 #endif
@@ -821,6 +902,7 @@ int spritebatch_init(spritebatch_t* sb, spritebatch_config_t* config, void* udat
 	sb->generate_texture_callback = config->generate_texture_callback;
 	sb->delete_texture_callback = config->delete_texture_callback;
 	sb->sprites_sorter_callback = config->sprites_sorter_callback;
+	sb->ordered_submit = 0;
 	sb->mem_ctx = config->allocator_context;
 	sb->udata = udata;
 
@@ -856,6 +938,9 @@ int spritebatch_init(spritebatch_t* sb, spritebatch_config_t* config, void* udat
 		if (!sb->sprites_scratch) return 1;
 	}
 
+	sb->sprites_meta = (spritebatch_ordered_meta_t*)SPRITEBATCH_MALLOC(sizeof(spritebatch_ordered_meta_t) * sb->sprite_capacity, sb->mem_ctx);
+	if (!sb->sprites_meta) return 1;
+
 	// initialize key buffer (for marking hash table entries for deletion)
 	sb->key_buffer_count = 0;
 	sb->key_buffer_capacity = 1024;
@@ -879,6 +964,7 @@ void spritebatch_term(spritebatch_t* sb)
 {
 	SPRITEBATCH_FREE(sb->input_buffer, sb->mem_ctx);
 	SPRITEBATCH_FREE(sb->sprites, sb->mem_ctx);
+	SPRITEBATCH_FREE(sb->sprites_meta, sb->mem_ctx);
 	if (sb->sprites_scratch)
 	{
 		SPRITEBATCH_FREE(sb->sprites_scratch, sb->mem_ctx);
@@ -967,6 +1053,12 @@ int spritebatch_internal_fill_internal_sprite(spritebatch_t* sb, spritebatch_spr
 	out->premade_miny = sprite.miny;
 	out->premade_maxx = sprite.maxx;
 	out->premade_maxy = sprite.maxy;
+
+	out->ordered_flags = SPRITEBATCH_ORDERED_NONE;
+	out->extent.min_x = 0;
+	out->extent.min_y = 0;
+	out->extent.max_x = 0;
+	out->extent.max_y = 0;
 
 #ifdef SPRITEBATCH_SPRITE_USERDATA
 	out->udata = sprite.udata;
@@ -1221,6 +1313,13 @@ int spritebatch_internal_push_sprite(spritebatch_t* sb, spritebatch_internal_spr
 	sprite.udata = s->udata;
 #endif
 
+	if (s->ordered_flags == SPRITEBATCH_ORDERED_BARRIER_MARKER)
+	{
+		// Barrier markers carry no drawable; they only split the ordered stream.
+		sprite.texture_id = 0;
+	}
+	else
+	{
 	spritebatch_internal_premade_sprite_t* premade = spritebatch_internal_premade_sprite(sb, s->image_id, &sprite);
 
 	if(!premade)
@@ -1256,6 +1355,7 @@ int spritebatch_internal_push_sprite(spritebatch_t* sb, spritebatch_internal_spr
 	{
 		sprite.texture_id = premade->texture_id;
 	}
+	}
 
 	if (!skipped_tex)
 	{
@@ -1263,9 +1363,18 @@ int spritebatch_internal_push_sprite(spritebatch_t* sb, spritebatch_internal_spr
 			int new_capacity = sb->sprite_capacity * 2;
 			void* new_data = SPRITEBATCH_MALLOC(sizeof(spritebatch_sprite_t) * new_capacity, sb->mem_ctx);
 			if (!new_data) return 0;
+			void* new_meta = SPRITEBATCH_MALLOC(sizeof(spritebatch_ordered_meta_t) * new_capacity, sb->mem_ctx);
+			if (!new_meta)
+			{
+				SPRITEBATCH_FREE(new_data, sb->mem_ctx);
+				return 0;
+			}
 			SPRITEBATCH_MEMCPY(new_data, sb->sprites, sizeof(spritebatch_sprite_t) * sb->sprite_count);
+			SPRITEBATCH_MEMCPY(new_meta, sb->sprites_meta, sizeof(spritebatch_ordered_meta_t) * sb->sprite_count);
 			SPRITEBATCH_FREE(sb->sprites, sb->mem_ctx);
+			SPRITEBATCH_FREE(sb->sprites_meta, sb->mem_ctx);
 			sb->sprites = (spritebatch_sprite_t*)new_data;
+			sb->sprites_meta = (spritebatch_ordered_meta_t*)new_meta;
 			sb->sprite_capacity = new_capacity;
 
 			if (sb->sprites_scratch)
@@ -1278,7 +1387,10 @@ int spritebatch_internal_push_sprite(spritebatch_t* sb, spritebatch_internal_spr
 				sb->sprites_scratch = (spritebatch_sprite_t*)SPRITEBATCH_MALLOC(sizeof(spritebatch_sprite_t) * new_capacity, sb->mem_ctx);
 			}
 		}
-		sb->sprites[sb->sprite_count++] = sprite;
+		sb->sprites[sb->sprite_count] = sprite;
+		sb->sprites_meta[sb->sprite_count].flags = s->ordered_flags;
+		sb->sprites_meta[sb->sprite_count].extent = s->extent;
+		sb->sprite_count += 1;
 	}
 
 	return skipped_tex;
@@ -1318,6 +1430,42 @@ void spritebatch_tick(spritebatch_t* sb)
 	for (int i = 0; i < texture_count; ++i) lonely_textures[i].timestamp += 1;
 }
 
+void spritebatch_internal_texture_dims(spritebatch_t* sb, SPRITEBATCH_U64 image_id, int* w_out, int* h_out)
+{
+	int w, h;
+	spritebatch_internal_premade_sprite_t* premade = (spritebatch_internal_premade_sprite_t*)spritebatch_map_find(&sb->sprites_to_premades, image_id);
+	if (!premade)
+	{
+		void* atlas_ptr = spritebatch_map_find(&sb->sprites_to_atlases, image_id);
+
+		if (atlas_ptr)
+		{
+			w = sb->atlas_width_in_pixels;
+			h = sb->atlas_height_in_pixels;
+		}
+
+		else
+		{
+			spritebatch_internal_lonely_texture_t* tex = (spritebatch_internal_lonely_texture_t*)spritebatch_map_find(&sb->sprites_to_lonely_textures, image_id);
+			SPRITEBATCH_ASSERT(tex);
+			w = tex->w;
+			h = tex->h;
+			if (sb->atlas_use_border_pixels)
+			{
+				w += 2;
+				h += 2;
+			}
+		}
+	}
+	else
+	{
+		w = premade->atlas_w;
+		h = premade->atlas_h;
+	}
+	*w_out = w;
+	*h_out = h;
+}
+
 int spritebatch_flush(spritebatch_t* sb)
 {
 	// process input buffer, make any necessary lonely textures
@@ -1338,6 +1486,15 @@ int spritebatch_flush(spritebatch_t* sb)
 
 	// Reset each flush, since it's only used to id sprites on a per-sort basis.
 	sb->sort_id = 0;
+
+	// Ordered alpha mode bypasses the texture sort entirely; submission order is
+	// preserved except where sprites provably cannot cover the same output pixel.
+	if (sb->ordered_submit)
+	{
+		int ordered_count = sb->ordered_submit(sb);
+		sb->sprite_count = 0;
+		return ordered_count;
+	}
 
 	// sort internal sprite buffer and submit batches
 	spritebatch_internal_sort_sprites(sb);
@@ -1369,36 +1526,7 @@ int spritebatch_flush(spritebatch_t* sb)
 		if (batch_count)
 		{
 			int w, h;
-			spritebatch_internal_premade_sprite_t* premade = (spritebatch_internal_premade_sprite_t*)spritebatch_map_find(&sb->sprites_to_premades, image_id);
-			if (!premade)
-			{
-				void* atlas_ptr = spritebatch_map_find(&sb->sprites_to_atlases, image_id);
-
-				if (atlas_ptr)
-				{
-					w = sb->atlas_width_in_pixels;
-					h = sb->atlas_height_in_pixels;
-				}
-
-				else
-				{
-					spritebatch_internal_lonely_texture_t* tex = (spritebatch_internal_lonely_texture_t*)spritebatch_map_find(&sb->sprites_to_lonely_textures, image_id);
-					SPRITEBATCH_ASSERT(tex);
-					w = tex->w;
-					h = tex->h;
-					if (sb->atlas_use_border_pixels)
-					{
-						w += 2;
-						h += 2;
-					}
-				}
-			} 
-			else
-			{
-				w = premade->atlas_w;
-				h = premade->atlas_h;
-			}
-
+			spritebatch_internal_texture_dims(sb, image_id, &w, &h);
 			sb->batch_callback(sb->sprites + min, batch_count, w, h, sb->udata);
 			++count;
 		}
