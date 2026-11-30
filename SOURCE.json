@@ -1,0 +1,15 @@
+{
+  "repo": "https://github.com/sammycage/plutovg",
+  "commit": "557a81886f082cd57532cab0a9880e8393ecf52c",
+  "license": "MIT",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "CMakeLists.txt",
+    "cmake",
+    "meson.build",
+    "meson_options.txt",
+    "include",
+    "source"
+  ]
+}
