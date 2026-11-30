@@ -1,6 +1,7 @@
 #include "glsl_optimizer.h"
 #include "nir_optimize.h"
 #include "nir_printer.h"
+#include "shared_compaction.h"
 #include "buffer_layout.h"
 #include "image_formats.h"
 #include "main/mtypes.h"
@@ -181,6 +182,12 @@ struct glslopt_shader {
    char* optimizedOutput = nullptr;
    const char* infoLog = "Shader not compiled yet";
    bool status = false;
+
+   // kGlslOptionCompactShared results; names are ralloc copies in mem_ctx so
+   // they outlive the context.
+   std::vector<glslopt_shared_desc> sharedDescs;
+   glslopt_shared_stats sharedStats = {};
+   const glslopt_shared_stats* sharedStatsPtr = nullptr;
 
    const char* strdup(const char* s) { return s ? ralloc_strdup(mem_ctx, s) : nullptr; }
    void fail(const char* msg) { infoLog = ralloc_strdup(mem_ctx, msg); }
@@ -821,6 +828,28 @@ glslopt_shader* glslopt_optimize(glslopt_ctx* ctx, glslopt_shader_type type, con
       }
    }
 
+   if (options & kGlslOptionCompactShared) {
+      // First version scope: desktop OpenGL, GLSL 430 compute shaders.
+      if (ctx->target != kGlslTargetOpenGL || type != kGlslOptShaderCompute ||
+          info.es || info.version < 430) {
+         result->fail("shared compaction: only desktop OpenGL GLSL 430 (or newer) compute "
+                      "shaders support the kGlslOptionCompactShared option.");
+         return result;
+      }
+      glslopt_shared_compaction compact;
+      std::string compact_error;
+      if (!glslopt_compact_shared(nir, compact, compact_error)) {
+         result->fail(compact_error.c_str());
+         return result;
+      }
+      if (compact.ran && compact.stats.objectCount > 0) {
+         for (const auto& o : compact.objects)
+            result->sharedDescs.push_back({result->strdup(o.name.c_str()), o.words, o.offset});
+         result->sharedStats = compact.stats;
+         result->sharedStatsPtr = &result->sharedStats;
+      }
+   }
+
    glslopt_optimize_nir(nir);
    // aggregate copies print as one assignment where the dialect can express them
    glslopt_combine_copies(nir, [&](nir_deref_instr* dst, nir_deref_instr* src) {
@@ -954,4 +983,21 @@ void glslopt_shader_get_stats(glslopt_shader* shader, int* approxMath, int* appr
    *approxMath = shader->statsMath;
    *approxTex = shader->statsTex;
    *approxFlow = shader->statsFlow;
+}
+
+int glslopt_shader_get_shared_count(glslopt_shader* shader)
+{
+   return shader ? (int)shader->sharedDescs.size() : 0;
+}
+
+const glslopt_shared_desc* glslopt_shader_get_shared_desc(glslopt_shader* shader, int index)
+{
+   if (!shader || index < 0 || index >= (int)shader->sharedDescs.size())
+      return nullptr;
+   return &shader->sharedDescs[index];
+}
+
+const glslopt_shared_stats* glslopt_shader_get_shared_stats(glslopt_shader* shader)
+{
+   return shader ? shader->sharedStatsPtr : nullptr;
 }

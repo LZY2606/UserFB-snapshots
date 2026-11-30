@@ -23,7 +23,7 @@ if [[ ! -s .task-build/shared-example.txt ]]; then
   exit 47
 fi
 .task-build/check_example .task-build/shared-example.txt
-  output_log=$(mktemp)
+  output_log=$(mktemp -p "${TMPDIR:-/tmp}" task_run.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

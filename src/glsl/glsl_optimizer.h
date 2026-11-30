@@ -31,7 +31,29 @@ enum glslopt_shader_type {
 
 // Options flags for glsl_optimize
 enum glslopt_options {
-   kGlslOptionSkipPreprocessor = (1<<0), // Skip preprocessing shader source. Saves some time if you know you don't need it.
+   kGlslOptionSkipPreprocessor = (1<<0), // Skip preprocessing shader source. Saves some time if you know don't need it.
+   // Merge the shader's one-dimensional fixed-length shared uint arrays into
+   // a single backing array when barrier-proven phases make their lifetimes
+   // disjoint. First version: OpenGL GLSL 430 compute only; see README.
+   kGlslOptionCompactShared = (1<<1),
+};
+
+// One original shared object after kGlslOptionCompactShared, and where its
+// words now live in the generated backing array. Descriptors are owned by the
+// shader result and stay valid until glslopt_shader_delete, including after
+// the context is released.
+struct glslopt_shared_desc {
+   const char* name; // original variable name, byte-sorted ascending
+   int words;        // original array length
+   int offset;       // first word in the packed backing array
+};
+
+// Aggregate result of a shared compaction run. Owned by the shader result.
+struct glslopt_shared_stats {
+   int originalWords; // sum of the original array lengths
+   int packedWords;   // length of the generated backing array
+   int objectCount;   // number of original shared objects
+   int cutCount;      // statically proven whole-workgroup barrier cuts
 };
 
 // Optimizer target language
@@ -127,9 +149,6 @@ struct glslopt_buffer_desc {
 };
 // Buffer members form a tree in declaration order; parentIndex=-1 is for block fields.
 // Array nodes have one child describing element zero, with name "[]".
-// Offsets are relative to the block; add index * arrayStride for each array ancestor.
-// Struct nodes have field children.
-// Scalars/vectors/matrices are leaves.
 struct glslopt_buffer_member_desc {
    const char* name;
    const char* typeName; // GLSL type name, preserving uint vs int
@@ -138,7 +157,7 @@ struct glslopt_buffer_member_desc {
    int arraySize; // 0 for non-array nodes; -1 for runtime-sized arrays
    int arrayStride; // 0 when inapplicable
    int matrixStride; // 0 when inapplicable
-   bool rowMajor; // true only for row-major matrix leaves
+   bool rowMajor;
    bool used; // referenced by optimized IR (reads or writes); arrays combine usage across elements
    bool readOnly; // SSBO member access qualifiers, inherited by descendants
    bool writeOnly;
@@ -151,6 +170,16 @@ const glslopt_buffer_member_desc* glslopt_shader_get_buffer_member_desc(glslopt_
 // Get *very* approximate shader stats:
 // Number of math, texture and flow control instructions.
 void glslopt_shader_get_stats (glslopt_shader* shader, int* approxMath, int* approxTex, int* approxFlow);
+
+// Shared-memory compaction results. When kGlslOptionCompactShared was not
+// enabled, or the result failed or contains no shared objects, the count is
+// zero and the stats/descriptor pointers stay empty. All returned data is
+// owned by the shader result and remains valid after the context is released.
+int glslopt_shader_get_shared_count (glslopt_shader* shader);
+// Original objects, sorted by name. NULL outside [0, count).
+const glslopt_shared_desc* glslopt_shader_get_shared_desc (glslopt_shader* shader, int index);
+// NULL unless a compaction run produced objects.
+const glslopt_shared_stats* glslopt_shader_get_shared_stats (glslopt_shader* shader);
 
 
 #endif /* GLSL_OPTIMIZER_H */

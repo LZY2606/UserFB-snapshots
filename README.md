@@ -292,3 +292,52 @@ frontend, `glsl_to_nir`, NIR with the passes we run, and the util code they need
 `bcsel` table alone was 2.57M entries), only the two algebraic passes we use are
 generated, and `upgrade-tools/compact_c_tables.py` strips whitespace from generated
 tables. Original file was 51MB source, now about 4MB source.
+
+### Shared-memory compaction (`kGlslOptionCompactShared`)
+
+Passing `kGlslOptionCompactShared` (option bit `1<<1`) to `glslopt_optimize`
+merges a compute shader's one-dimensional fixed-length `shared uint name[N]`
+variables into a single positive-length backing `shared uint` array. Storage is
+reused only when the objects' lifetimes are provably disjoint.
+
+Scope of the first version:
+
+- Desktop OpenGL target (`kGlslTargetOpenGL`), GLSL 430 or newer compute
+  shaders only. Every other target/stage (OpenGL ES, Metal, vertex, fragment,
+  older GLSL) returns a failed result with a diagnostic when the option is on.
+- Only 1-D, fixed-length, scalar `shared uint` arrays are eligible. Any other
+  shared type (vectors, structs, multidimensional or runtime-sized arrays,
+  `atomic_uint`, ...) or unsupported shared address use fails the compilation
+  explicitly instead of silently dropping the object.
+- Images, SSBOs, ordinary arithmetic, function calls and side effects are
+  untouched and keep going through the normal pipeline.
+
+The layout decision is made on the production NIR after inlining, while the
+structured CFG is still intact (local scalars are normalized to SSA first for
+the proof only):
+
+- A barrier is a cut only when it is an execution barrier of at least workgroup
+  scope whose memory semantics are shared-memory AcquireRelease. A standalone
+  `memoryBarrierShared()` has no execution scope and is never a cut.
+- The block containing the barrier must be under workgroup-uniform control
+  flow. Constants, default uniforms, `gl_WorkGroupID`/`gl_NumWorkGroups` and
+  pure arithmetic/phi composition are uniform; invocation ids, shared/SSBO/
+  image reads, atomic results and anything unknown are divergent. Divergent
+  branches, and loop `break`/`continue`/`return` that are not themselves
+  uniform, keep the barrier conservative (no cut).
+- Blocks are split into segments at the proven cuts; segments connected
+  without a cut form one phase. An object occupies every phase on a directed
+  path between two of its access phases, so a non-trivial loop back edge that
+  reaches an access keeps the whole loop occupied.
+- Objects are placed with first-fit (largest length first, then name order) at
+  the lowest word offset that does not overlap an interfering object. Dynamic
+  indices, loads, stores, `atomicAdd`/`atomicExchange`/`atomicCompSwap` and
+  copies are all rewritten to `backing[offset + original_index]`; barriers,
+  local size, bindings and visible effects are preserved.
+
+The result is queried with `glslopt_shader_get_shared_count`,
+`glslopt_shader_get_shared_desc` and `glslopt_shader_get_shared_stats`. The
+descriptors and stats are owned by the shader result and stay valid after the
+context is released. With the option off, nothing changes: the output,
+reflection and errors keep their previous behavior and the shared queries stay
+empty. See `task_support/contract.md` and `examples/shared_compaction.cpp`.
