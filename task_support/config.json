@@ -1,0 +1,9 @@
+{
+  "target": "test/lod_transition.test.mjs",
+  "baseline": "task_support/baseline.mjs",
+  "groups": [
+    "endpoints",
+    "seams",
+    "interpolation"
+  ]
+}

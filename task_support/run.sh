@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-baseline}" in
+ baseline) exec node task_support/baseline.mjs;;
+ target) test -s test/lod_transition.test.mjs; exec node task_support/run.mjs;;
+ *) printf 'Use baseline or target.\n' >&2; exit 64;;
+esac

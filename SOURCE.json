@@ -1,0 +1,15 @@
+{
+  "upstream": "https://github.com/mapbox/martini",
+  "commit": "f9a7a96b583affff6f9196b9f816a7ee980c5751",
+  "license": "ISC",
+  "selected_upstream_files": [
+    "LICENSE",
+    "README.md",
+    "index.js",
+    "index.d.ts",
+    "package.json"
+  ],
+  "source_archive_sha256": "57f5977f1ee77b698812832fe496d41634f3fa46efb50530a3e00439d1022359",
+  "package_json_before_removing_dev_tools_sha256": "8e6414a2691a6dd2ba197541e9bfb2aa5d71e1f538e1f78cfe71ef0422506c25",
+  "omission_reason": "Library-only seed. Optional ESLint and pngjs fixture tooling, demo GIF and benchmark are excluded. Production index.js and type declarations are unchanged."
+}
