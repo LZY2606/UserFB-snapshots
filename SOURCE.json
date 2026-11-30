@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/mapbox/tiny-sdf",
+  "commit": "81da9d8c66bbaa55018296d00cc1f11755a0e004",
+  "license": "BSD-2-Clause",
+  "exported": [
+    "LICENSE.txt",
+    "README.md",
+    "package.json",
+    "index.js",
+    "index.d.ts"
+  ]
+}
