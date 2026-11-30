@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/PaulBatchelor/Soundpipe",
+  "commit": "3efb43bdabd0ed23b17c694292b5a79f1692a3ea",
+  "license": "MIT",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.c",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}
