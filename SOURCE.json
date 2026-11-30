@@ -1,0 +1,14 @@
+{
+  "repo": "https://github.com/uinosoft/t3d.js",
+  "commit": "015b137e3268fdfe73b2e8b78ec3d3313c986114",
+  "license": "BSD-3-Clause",
+  "included": [
+    "src/**",
+    "LICENSE",
+    "README.md",
+    "package.json",
+    "examples/jsm/probes/ReflectionProbe.js"
+  ],
+  "excluded": "除src/**、LICENSE、README.md、package.json、ReflectionProbe.js以外上游文件；上游浏览器测试/文档/图片和开发构建不在入口闭包内。",
+  "support": "Node加载/断言/记录型GL脚手架，不含目标ReflectionVolume、新测试或示例实现。"
+}
