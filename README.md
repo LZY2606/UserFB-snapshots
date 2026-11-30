@@ -26,6 +26,24 @@ transforms, Delays, Reverb.
     var spectrum = fft.spectrum;
     ```
 
+* `SpectralEditor(bufferSize, hopSize, sampleRate, masks)`: Block driven spectral editor
+  * Bakes local time/frequency attenuations into PCM with a real FFT and
+    weighted overlap-add (periodic Hann, normalised by the sum of squared
+    windows).
+  * `push(block)` accepts host-chosen blocks and returns finalised samples;
+    `flush()` returns the remainder. Concatenated output has the source length.
+  * Usage:
+    ```js
+    var editor = new SpectralEditor(1024, 256, 44100, [{
+      start: 1200, end: 4000,               // absolute sample range
+      lowFrequency: 2800, highFrequency: 3200,
+      gain: 0.02, timeEdge: 256, frequencyEdge: 150
+    }]);
+    var out = editor.process(signal);
+    ```
+  * `SpectralMask` (mask evaluation) and `OverlapAdd` (overlap-add
+    reconstruction) are exported separately so each stage can be tested alone.
+
 * `Oscillator(waveform, frequency, amplitude, bufferSize, sampleRate)`: Signal Generator
   * Sine wave
   * Square wave

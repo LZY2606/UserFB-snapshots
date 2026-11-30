@@ -528,6 +528,884 @@ FFT.prototype.inverse = function(real, imag) {
   return buffer;
 };
 
+////////////////////////////////////////////////////////////////////////////////
+//                       SPECTRAL EDITING (STFT) MODULE                       //
+////////////////////////////////////////////////////////////////////////////////
+//
+// The spectral editor bakes local time/frequency attenuations into a PCM
+// stream.  It is split into three independently testable pieces:
+//
+//   periodicHann  the shared (periodic, DFT-even) analysis/synthesis window
+//   SpectralMask  pure evaluation of a set of sample-range / frequency-band
+//                 edits and their per-point multiplier
+//   OverlapAdd    weighted overlap-add accumulator, normalised by the sum of
+//                 squared windows
+//   SpectralEditor block driven front end which ties the above together with
+//                 the real FFT (positive and negative bins scaled as a pair)
+//
+// An edit is an object of the form
+//
+//   {
+//     start: Number,           // first core sample (absolute, inclusive)
+//     end: Number,             // last core sample (absolute, inclusive)
+//     lowFrequency: Number,    // lower core frequency in Hz (inclusive)
+//     highFrequency: Number,   // upper core frequency in Hz (inclusive)
+//     gain: Number,            // target linear gain (default 1)
+//     timeEdge: Number,        // samples over which the time weight falls to 0
+//     frequencyEdge: Number    // Hz over which the frequency weight falls to 0
+//   }
+//
+// Inside the core range both axis weights are 1; outside the core each axis
+// weight falls linearly to 0 across its own edge width.  The multiplier of a
+// single edit at one point is
+//
+//   1 + (gain - 1) * timeWeight * frequencyWeight
+//
+// and the multipliers of all edits at the same point are multiplied together.
+
+/**
+ * Builds the periodic (DFT-even) Hann window used for analysis and synthesis.
+ *
+ * The existing WindowFunction.Hann helper is the symmetric variant and is
+ * intentionally not reused here; using the same periodic window for both
+ * stages makes the overlap-add normalisation exact for every hop.
+ *
+ * @param {Number} bufferSize Window length.
+ *
+ * @returns {Float64Array} The periodic Hann window.
+ */
+function periodicHann(bufferSize) {
+  var window = new Float64Array(bufferSize);
+  var TWO_PI = 2 * Math.PI;
+
+  for (var i = 0; i < bufferSize; i++) {
+    window[i] = 0.5 * (1 - Math.cos(TWO_PI * i / bufferSize));
+  }
+
+  return window;
+}
+
+/**
+ * Weight of one axis of an edit at a given coordinate.
+ *
+ * The core range [low, high] has weight 1.  Outside it the weight falls
+ * linearly to 0 at distance `edge` from the nearest core boundary.  An edge
+ * width of 0 makes the transition immediate.
+ *
+ * @param {Number} value Coordinate to evaluate.
+ * @param {Number} low Lower boundary of the core range.
+ * @param {Number} high Upper boundary of the core range.
+ * @param {Number} edge Edge width.
+ *
+ * @returns {Number} Weight in [0, 1].
+ */
+function spectralAxisWeight(value, low, high, edge) {
+  var distance;
+
+  if (value < low) {
+    distance = low - value;
+  } else if (value > high) {
+    distance = value - high;
+  } else {
+    return 1;
+  }
+
+  if (!(edge > 0) || distance >= edge) {
+    return 0;
+  }
+
+  return 1 - distance / edge;
+}
+
+function spectralEditValue(edit, names, fallback) {
+  var i;
+
+  for (i = 0; i < names.length; i++) {
+    if (edit[names[i]] !== undefined && edit[names[i]] !== null) {
+      return Number(edit[names[i]]);
+    }
+  }
+
+  return fallback;
+}
+
+/**
+ * Validates and normalises one edit description.
+ */
+function normalizeSpectralEdit(edit, sampleRate) {
+  if (!edit || typeof edit !== 'object') {
+    throw new Error('SpectralMask: edit must be an object');
+  }
+
+  var start = spectralEditValue(edit, ['start', 'startSample', 'from'], undefined);
+  if (start === undefined || !isFinite(start)) {
+    throw new Error('SpectralMask: edit requires a numeric start');
+  }
+
+  var end = spectralEditValue(edit, ['end', 'endSample', 'to'], start);
+  if (!isFinite(end) || end < start) {
+    throw new Error('SpectralMask: edit end must not precede start');
+  }
+
+  var lowFrequency = spectralEditValue(
+    edit,
+    ['lowFrequency', 'lowFreq', 'frequencyLow', 'bandLow', 'low'],
+    0
+  );
+  var highFrequency = spectralEditValue(
+    edit,
+    ['highFrequency', 'highFreq', 'frequencyHigh', 'bandHigh', 'high'],
+    sampleRate / 2
+  );
+
+  if (!isFinite(lowFrequency) || !isFinite(highFrequency) || highFrequency < lowFrequency) {
+    throw new Error('SpectralMask: invalid frequency band');
+  }
+
+  var gain = spectralEditValue(edit, ['gain', 'targetGain', 'multiplier'], 1);
+  var timeEdge = spectralEditValue(
+    edit,
+    ['timeEdge', 'sampleEdge', 'edgeTime', 'timeEdgeWidth'],
+    0
+  );
+  var frequencyEdge = spectralEditValue(
+    edit,
+    ['frequencyEdge', 'freqEdge', 'edgeFrequency', 'frequencyEdgeWidth'],
+    0
+  );
+
+  if (!isFinite(gain) || gain < 0) {
+    throw new Error('SpectralMask: invalid gain');
+  }
+  if (!isFinite(timeEdge) || timeEdge < 0) {
+    throw new Error('SpectralMask: invalid time edge');
+  }
+  if (!isFinite(frequencyEdge) || frequencyEdge < 0) {
+    throw new Error('SpectralMask: invalid frequency edge');
+  }
+
+  return {
+    start: start,
+    end: end,
+    lowFrequency: lowFrequency,
+    highFrequency: highFrequency,
+    gain: gain,
+    timeEdge: timeEdge,
+    frequencyEdge: frequencyEdge
+  };
+}
+
+/**
+ * A set of spectral edits whose multipliers are combined at every point.
+ *
+ * @param {Object|Array} edits A single edit description or an array of them.
+ * @param {Number} sampleRate Sample rate in Hz (used for default bands).
+ *
+ * @constructor
+ */
+function SpectralMask(edits, sampleRate) {
+  if (edits && !Array.isArray(edits)) {
+    edits = [edits];
+  }
+
+  this.sampleRate = sampleRate;
+  this.edits = [];
+
+  if (edits) {
+    for (var i = 0; i < edits.length; i++) {
+      this.edits.push(normalizeSpectralEdit(edits[i], sampleRate));
+    }
+  }
+}
+
+/**
+ * The combined multiplier of every edit at one sample/frequency point.
+ *
+ * @param {Number} sample Absolute sample coordinate.
+ * @param {Number} frequency Frequency in Hz.
+ *
+ * @returns {Number} Product of all per-edit multipliers.
+ */
+SpectralMask.prototype.gainAt = function(sample, frequency) {
+  var gain = 1;
+  var edits = this.edits;
+
+  for (var i = 0; i < edits.length; i++) {
+    var edit = edits[i];
+
+    if (edit.gain === 1) {
+      continue;
+    }
+
+    var timeWeight = spectralAxisWeight(sample, edit.start, edit.end, edit.timeEdge);
+    if (timeWeight === 0) {
+      continue;
+    }
+
+    var frequencyWeight = spectralAxisWeight(
+      frequency,
+      edit.lowFrequency,
+      edit.highFrequency,
+      edit.frequencyEdge
+    );
+    if (frequencyWeight === 0) {
+      continue;
+    }
+
+    gain *= 1 + (edit.gain - 1) * timeWeight * frequencyWeight;
+  }
+
+  return gain;
+};
+
+// Alias that reads naturally next to the editor internals.
+SpectralMask.prototype.multiplierAt = SpectralMask.prototype.gainAt;
+
+/**
+ * Whether this mask changes any bin of an analysis frame centred on `center`.
+ *
+ * Used to decide whether a late edit can still be accepted: if it would touch
+ * a frame that has already been analysed the edit is rejected.
+ *
+ * @param {Number} center Frame centre sample (window start + N / 2).
+ * @param {Number} bufferSize Analysis window length.
+ * @param {Number} sampleRate Sample rate in Hz.
+ *
+ * @returns {Boolean}
+ */
+SpectralMask.prototype.affectsFrame = function(center, bufferSize, sampleRate) {
+  var edits = this.edits;
+  var nyquist = sampleRate / 2;
+
+  for (var i = 0; i < edits.length; i++) {
+    var edit = edits[i];
+
+    if (edit.gain === 1) {
+      continue;
+    }
+
+    if (spectralAxisWeight(center, edit.start, edit.end, edit.timeEdge) === 0) {
+      continue;
+    }
+
+    // Evaluate the actual bin frequencies so that empty bands are ignored.
+    for (var k = 0; k <= bufferSize / 2; k++) {
+      var frequency = k * sampleRate / bufferSize;
+      if (frequency > nyquist) {
+        break;
+      }
+      if (spectralAxisWeight(
+        frequency,
+        edit.lowFrequency,
+        edit.highFrequency,
+        edit.frequencyEdge
+      ) > 0) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Whether this mask changes any bin of any frame in a regular schedule.
+ *
+ * Frames are centred at `centersStart + m * hop` for m in [0, count).  Because
+ * the time weight is piecewise linear with a plateau, only the grid points
+ * nearest to the four plateau/edge boundaries can be positive, so the check is
+ * exact and constant time per edit regardless of how many frames exist.
+ *
+ * @param {Number} centersStart Centre of the first frame.
+ * @param {Number} hop Frame hop.
+ * @param {Number} count Number of frames.
+ * @param {Number} bufferSize Analysis window length.
+ * @param {Number} sampleRate Sample rate in Hz.
+ *
+ * @returns {Boolean}
+ */
+SpectralMask.prototype.affectsAnyFrame = function(centersStart, hop, count, bufferSize, sampleRate) {
+  if (!(count > 0)) {
+    return false;
+  }
+
+  var edits = this.edits;
+  var nyquist = sampleRate / 2;
+
+  for (var i = 0; i < edits.length; i++) {
+    var edit = edits[i];
+
+    if (edit.gain === 1) {
+      continue;
+    }
+
+    // Does the band touch at least one real FFT bin?
+    var bandTouchesBin = false;
+    for (var k = 0; k <= bufferSize / 2; k++) {
+      var frequency = k * sampleRate / bufferSize;
+      if (frequency > nyquist) {
+        break;
+      }
+      if (spectralAxisWeight(
+        frequency,
+        edit.lowFrequency,
+        edit.highFrequency,
+        edit.frequencyEdge
+      ) > 0) {
+        bandTouchesBin = true;
+        break;
+      }
+    }
+    if (!bandTouchesBin) {
+      continue;
+    }
+
+    // Only the grid points closest to the plateau boundaries can be affected.
+    var boundaries = [edit.start, edit.end];
+    for (var b = 0; b < boundaries.length; b++) {
+      var below = Math.floor((boundaries[b] - centersStart) / hop);
+      var above = Math.ceil((boundaries[b] - centersStart) / hop);
+
+      for (var c = 0; c < 2; c++) {
+        var m = c === 0 ? below : above;
+        if (m < 0) {
+          m = 0;
+        } else if (m > count - 1) {
+          m = count - 1;
+        }
+
+        var center = centersStart + m * hop;
+        if (spectralAxisWeight(center, edit.start, edit.end, edit.timeEdge) > 0) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Weighted overlap-add accumulator.
+ *
+ * Frames are supplied in the time domain (already inverse transformed); the
+ * synthesis window is applied here.  Reads are normalised by the sum of the
+ * squared windows that touched each sample, which makes an unmasked stream
+ * reconstruct exactly for any hop up to N / 2.
+ *
+ * @param {Number} bufferSize Frame length.
+ * @param {Number} hopSize Advance between frame starts.
+ * @param {Float64Array} window Optional synthesis window (periodic Hann by
+ *                              default).
+ *
+ * @constructor
+ */
+function OverlapAdd(bufferSize, hopSize, window) {
+  this.bufferSize = bufferSize;
+  this.hopSize = hopSize;
+  this.window = window ? new Float64Array(window) : periodicHann(bufferSize);
+
+  if (this.window.length !== bufferSize) {
+    throw new Error('OverlapAdd: window length must equal buffer size');
+  }
+
+  this.squareWindow = new Float64Array(bufferSize);
+  for (var i = 0; i < bufferSize; i++) {
+    this.squareWindow[i] = this.window[i] * this.window[i];
+  }
+
+  this.origin = 0;
+  this.values = new Float64Array(0);
+  this.weights = new Float64Array(0);
+}
+
+/**
+ * Grows the accumulator so that the absolute range [start, end) is covered.
+ */
+OverlapAdd.prototype._ensure = function(start, end) {
+  var length = this.values.length;
+
+  if (length === 0) {
+    this.origin = start;
+    this.values = new Float64Array(end - start);
+    this.weights = new Float64Array(end - start);
+    return;
+  }
+
+  var currentEnd = this.origin + length;
+  var newStart = Math.min(this.origin, start);
+  var newEnd = Math.max(currentEnd, end);
+
+  if (newStart === this.origin && newEnd === currentEnd) {
+    return;
+  }
+
+  var values = new Float64Array(newEnd - newStart);
+  var weights = new Float64Array(newEnd - newStart);
+  var shift = this.origin - newStart;
+
+  values.set(this.values, shift);
+  weights.set(this.weights, shift);
+
+  this.values = values;
+  this.weights = weights;
+  this.origin = newStart;
+};
+
+/**
+ * Adds one frame (without its synthesis window) at an absolute start sample.
+ *
+ * @param {Number} start Absolute start sample of the frame.
+ * @param {Array|Float64Array} frame Frame samples, length bufferSize.
+ */
+OverlapAdd.prototype.addFrame = function(start, frame) {
+  if (frame.length !== this.bufferSize) {
+    throw new Error('OverlapAdd: frame length must equal buffer size');
+  }
+
+  this._ensure(start, start + this.bufferSize);
+
+  var values = this.values;
+  var weights = this.weights;
+  var window = this.window;
+  var squareWindow = this.squareWindow;
+  var origin = this.origin;
+
+  for (var i = 0; i < this.bufferSize; i++) {
+    var index = start + i - origin;
+    values[index] += frame[i] * window[i];
+    weights[index] += squareWindow[i];
+  }
+};
+
+/**
+ * Reads normalised output samples from an absolute range.
+ *
+ * @param {Number} start Absolute start sample.
+ * @param {Number} length Number of samples.
+ *
+ * @returns {Float64Array}
+ */
+OverlapAdd.prototype.read = function(start, length) {
+  var output = new Float64Array(length);
+  var values = this.values;
+  var weights = this.weights;
+  var origin = this.origin;
+  var available = values.length;
+
+  for (var i = 0; i < length; i++) {
+    var index = start + i - origin;
+    if (index >= 0 && index < available && weights[index] > 1e-12) {
+      output[i] = values[index] / weights[index];
+    }
+  }
+
+  return output;
+};
+
+/**
+ * Discards accumulated data before an absolute sample index.
+ *
+ * @param {Number} sample Absolute sample index.
+ */
+OverlapAdd.prototype.trimBefore = function(sample) {
+  var drop = sample - this.origin;
+
+  if (drop <= 0) {
+    return;
+  }
+
+  if (drop >= this.values.length) {
+    this.origin = sample;
+    this.values = new Float64Array(0);
+    this.weights = new Float64Array(0);
+    return;
+  }
+
+  var values = new Float64Array(this.values.length - drop);
+  var weights = new Float64Array(this.weights.length - drop);
+
+  values.set(this.values.subarray(drop));
+  weights.set(this.weights.subarray(drop));
+
+  this.values = values;
+  this.weights = weights;
+  this.origin = sample;
+};
+
+/**
+ * Number of accumulated samples still retained.
+ */
+OverlapAdd.prototype.retainedSampleCount = function() {
+  return this.values.length;
+};
+
+////////////////////////////////////////////////////////////////////////////////
+//                             SPECTRAL EDITOR                                //
+////////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Block driven spectral editor.
+ *
+ * Usage:
+ *
+ *   var editor = new SpectralEditor({bufferSize: 1024, hopSize: 256,
+ *                                    sampleRate: 44100, masks: [edit]});
+ *   var part1 = editor.push(input.subarray(0, 500));
+ *   var part2 = editor.push(input.subarray(500));
+ *   var rest  = editor.flush();
+ *
+ * `push` accepts an arbitrary host-chosen block and returns whatever source
+ * samples have become final.  `flush` zero-pads the tail, completes the
+ * remaining analysis frames and returns the final samples; concatenating all
+ * returned blocks yields exactly the original source length.
+ *
+ * @constructor
+ */
+function SpectralEditor(bufferSize, hopSize, sampleRate, masks) {
+  var positionalSampleRate = false;
+
+  if (bufferSize && typeof bufferSize === 'object') {
+    var options = bufferSize;
+    bufferSize = options.bufferSize !== undefined ? options.bufferSize : options.fftSize;
+    hopSize = options.hopSize !== undefined ? options.hopSize : options.hop;
+    sampleRate = options.sampleRate;
+    masks = options.masks;
+  } else if (arguments.length === 2) {
+    // (bufferSize, sampleRate) convenience form.
+    positionalSampleRate = true;
+  }
+
+  bufferSize = Number(bufferSize);
+  sampleRate = Number(sampleRate);
+
+  if (hopSize === undefined || hopSize === null) {
+    hopSize = Math.max(1, Math.floor(bufferSize / 4));
+  }
+  hopSize = Number(hopSize);
+
+  if (positionalSampleRate) {
+    sampleRate = hopSize;
+    hopSize = Math.max(1, Math.floor(bufferSize / 4));
+  }
+
+  var power = Math.floor(Math.log(bufferSize) / Math.LN2);
+  if (bufferSize < 2 || Math.pow(2, power) !== bufferSize) {
+    throw new Error('SpectralEditor: buffer size must be a power of 2');
+  }
+  if (!isFinite(sampleRate) || sampleRate <= 0) {
+    throw new Error('SpectralEditor: sample rate must be positive');
+  }
+  if (hopSize !== Math.floor(hopSize) || hopSize < 1 || hopSize > bufferSize / 2) {
+    throw new Error('SpectralEditor: hop size must be an integer in [1, N / 2]');
+  }
+
+  this.bufferSize = bufferSize;
+  this.hopSize = hopSize;
+  this.sampleRate = sampleRate;
+
+  this.window = periodicHann(bufferSize);
+  this.fft = new FFT(bufferSize, sampleRate);
+  this.overlap = new OverlapAdd(bufferSize, hopSize, this.window);
+
+  this.masks = [];
+
+  // First analysis window: the earliest multiple of the hop that is not after
+  // sample 0 while still covering sample 0.
+  this.firstWindowStart = -hopSize * Math.floor((bufferSize - 1) / hopSize);
+  this.nextWindowStart = this.firstWindowStart;
+
+  // Absolute source coordinates: input lives in [inputOrigin, totalInput).
+  this.inputOrigin = 0;
+  this.inputSamples = new Float64Array(0);
+  this.totalInput = 0;
+
+  this.emitted = 0;
+
+  // Number of analysis frames already rendered.  Their centres form a regular
+  // grid starting at firstWindowStart + N / 2 with step hopSize, so late edits
+  // can be checked exactly against it without storing every frame start.
+  this.analysedFrames = 0;
+
+  this.finalized = false;
+
+  if (masks) {
+    if (!Array.isArray(masks)) {
+      masks = [masks];
+    }
+    for (var i = 0; i < masks.length; i++) {
+      this.addMask(masks[i]);
+    }
+  }
+}
+
+/**
+ * Appends a host block to the retained input suffix.
+ */
+SpectralEditor.prototype._appendInput = function(chunk) {
+  if (!chunk || chunk.length === 0) {
+    return;
+  }
+
+  var oldLength = this.inputSamples.length;
+  var samples = new Float64Array(oldLength + chunk.length);
+  samples.set(this.inputSamples, 0);
+  samples.set(chunk, oldLength);
+
+  this.inputSamples = samples;
+  this.totalInput += chunk.length;
+};
+
+/**
+ * Source sample lookup with zero padding outside the known input.
+ */
+SpectralEditor.prototype._sampleAt = function(sample) {
+  var index = sample - this.inputOrigin;
+
+  if (index < 0 || index >= this.inputSamples.length) {
+    return 0;
+  }
+
+  return this.inputSamples[index];
+};
+
+/**
+ * Per-bin multipliers for a frame centred at `center`.
+ */
+SpectralEditor.prototype._maskGains = function(center) {
+  var bufferSize = this.bufferSize;
+  var sampleRate = this.sampleRate;
+  var half = bufferSize / 2;
+  var gains = new Float64Array(half + 1);
+
+  for (var k = 0; k <= half; k++) {
+    var frequency = k * sampleRate / bufferSize;
+    var gain = 1;
+
+    for (var m = 0; m < this.masks.length; m++) {
+      gain *= this.masks[m].gainAt(center, frequency);
+    }
+
+    gains[k] = gain;
+  }
+
+  return gains;
+};
+
+/**
+ * Analyses, masks and overlap-adds one frame at an absolute start sample.
+ */
+SpectralEditor.prototype._processFrame = function(start) {
+  var bufferSize = this.bufferSize;
+  var half = bufferSize / 2;
+  var window = this.window;
+  var fft = this.fft;
+  var buffer = new Float64Array(bufferSize);
+
+  for (var i = 0; i < bufferSize; i++) {
+    buffer[i] = this._sampleAt(start + i) * window[i];
+  }
+
+  fft.forward(buffer);
+
+  var gains = this._maskGains(start + half);
+  var real = fft.real;
+  var imag = fft.imag;
+
+  // DC and Nyquist are single real bins and are scaled exactly once.
+  real[0] *= gains[0];
+  imag[0] *= gains[0];
+  real[half] *= gains[half];
+  imag[half] *= gains[half];
+
+  // Every other positive bin is scaled together with its negative partner so
+  // that the spectrum of the real signal stays conjugate symmetric.
+  for (var k = 1; k < half; k++) {
+    var gain = gains[k];
+    if (gain !== 1) {
+      real[k] *= gain;
+      imag[k] *= gain;
+      real[bufferSize - k] *= gain;
+      imag[bufferSize - k] *= gain;
+    }
+  }
+
+  var frame = fft.inverse(real, imag);
+
+  this.overlap.addFrame(start, frame);
+  this.analysedFrames++;
+  this.nextWindowStart += this.hopSize;
+};
+
+/**
+ * Publishes finalised output up to an absolute limit and trims retained state.
+ */
+SpectralEditor.prototype._publish = function(limit) {
+  limit = Math.min(limit, this.totalInput);
+
+  if (limit <= this.emitted) {
+    return new Float64Array(0);
+  }
+
+  var output = this.overlap.read(this.emitted, limit - this.emitted);
+  this.emitted = limit;
+
+  var keepFrom = this.finalized ? this.emitted : this.nextWindowStart;
+  if (keepFrom < 0) {
+    keepFrom = 0;
+  }
+
+  // Only the suffix which future overlapping windows can still touch is kept.
+  var inputDrop = Math.min(keepFrom, this.totalInput) - this.inputOrigin;
+  if (inputDrop > 0) {
+    if (inputDrop >= this.inputSamples.length) {
+      this.inputOrigin = this.totalInput;
+      this.inputSamples = new Float64Array(0);
+    } else {
+      var retained = new Float64Array(this.inputSamples.length - inputDrop);
+      retained.set(this.inputSamples.subarray(inputDrop));
+      this.inputSamples = retained;
+      this.inputOrigin += inputDrop;
+    }
+  }
+
+  this.overlap.trimBefore(keepFrom);
+
+  return output;
+};
+
+/**
+ * Accepts a host block and returns the newly finalised source samples.
+ *
+ * @param {Array|Float32Array|Float64Array} chunk Host chosen input block.
+ *
+ * @returns {Float64Array} Newly finalised output samples (possibly empty).
+ */
+SpectralEditor.prototype.push = function(chunk) {
+  if (this.finalized) {
+    throw new Error('SpectralEditor: cannot push after flush');
+  }
+
+  this._appendInput(chunk);
+
+  while (this.nextWindowStart + this.bufferSize <= this.totalInput) {
+    this._processFrame(this.nextWindowStart);
+  }
+
+  return this._publish(this.nextWindowStart);
+};
+
+/**
+ * Completes the tail (zero padding to the last analysis window) and returns
+ * the remaining source samples.
+ *
+ * @returns {Float64Array}
+ */
+SpectralEditor.prototype.flush = function() {
+  if (this.finalized) {
+    return new Float64Array(0);
+  }
+
+  while (this.nextWindowStart < this.totalInput) {
+    this._processFrame(this.nextWindowStart);
+  }
+
+  this.finalized = true;
+
+  return this._publish(this.totalInput);
+};
+
+/**
+ * Convenience: push a whole signal and flush it.
+ *
+ * @param {Array|Float32Array|Float64Array} input Source block.
+ *
+ * @returns {Float64Array} Processed PCM of the same length as the input.
+ */
+SpectralEditor.prototype.process = function(input) {
+  var head = this.push(input);
+  var tail = this.flush();
+
+  if (head.length === 0) {
+    return tail;
+  }
+  if (tail.length === 0) {
+    return head;
+  }
+
+  var output = new Float64Array(head.length + tail.length);
+  output.set(head, 0);
+  output.set(tail, head.length);
+
+  return output;
+};
+
+/**
+ * Resets all streaming state so the same editor (and its masks) can process a
+ * new source from sample 0.
+ */
+SpectralEditor.prototype.reset = function() {
+  this.overlap = new OverlapAdd(this.bufferSize, this.hopSize, this.window);
+  this.firstWindowStart = -this.hopSize * Math.floor((this.bufferSize - 1) / this.hopSize);
+  this.nextWindowStart = this.firstWindowStart;
+  this.inputOrigin = 0;
+  this.inputSamples = new Float64Array(0);
+  this.totalInput = 0;
+  this.emitted = 0;
+  this.analysedFrames = 0;
+  this.finalized = false;
+};
+
+/**
+ * Adds a late edit.
+ *
+ * Returns false (and leaves the editor untouched) when the edit would need any
+ * already analysed frame to be recomputed, preserving all published results.
+ * When no frame has been analysed yet the edit is always accepted.
+ *
+ * @param {Object|SpectralMask} mask Edit description or SpectralMask instance.
+ *
+ * @returns {Boolean} True when the edit was accepted.
+ */
+SpectralEditor.prototype.addMask = function(mask) {
+  if (this.finalized) {
+    return false;
+  }
+
+  var candidate = mask instanceof SpectralMask
+    ? mask
+    : new SpectralMask(mask, this.sampleRate);
+
+  // Every frame that has been rendered has its centre on this grid.  If the
+  // new edit changes any bin there, it would require that frame to be redone
+  // and the edit must be refused to keep published results immutable.  Edits
+  // added before any frame is rendered are always accepted and then simply
+  // take part in the normal masking pass.
+  var firstCenter = this.firstWindowStart + this.bufferSize / 2;
+  if (this.analysedFrames > 0 && candidate.affectsAnyFrame(
+    firstCenter,
+    this.hopSize,
+    this.analysedFrames,
+    this.bufferSize,
+    this.sampleRate
+  )) {
+    return false;
+  }
+
+  this.masks.push(candidate);
+  return true;
+};
+
+// Edit oriented alias.
+SpectralEditor.prototype.addEdit = SpectralEditor.prototype.addMask;
+
+/**
+ * Number of source samples retained internally for future overlapping frames.
+ */
+SpectralEditor.prototype.retainedInputSampleCount = function() {
+  return this.inputSamples.length;
+};
+
 /**
  * RFFT is a class for calculating the Discrete Fourier Transform of a signal
  * with the Fast Fourier Transform algorithm.
@@ -2312,6 +3190,10 @@ if (typeof module !== 'undefined' && module && module.exports) {
     IIRFilter: IIRFilter,
     IIRFilter2: IIRFilter2,
     WindowFunction: WindowFunction,
+    periodicHann: periodicHann,
+    SpectralMask: SpectralMask,
+    OverlapAdd: OverlapAdd,
+    SpectralEditor: SpectralEditor,
     sinh: sinh,
     Biquad: Biquad,
     GraphicalEq: GraphicalEq,
