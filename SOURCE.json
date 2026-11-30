@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/adamstark/Gist",
+  "commit": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+  "license": "GPL-3.0",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cpp",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}
