@@ -1,0 +1,28 @@
+name: Unit tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v2
+    - name: get the ts test file
+      run: |
+        wget https://github.com/andersc/assets/raw/master/bars.ts
+        cp bars.ts bars-github.ts
+    - name: build unit tests
+      run: |
+        mkdir build
+        cd build
+        cmake -DCMAKE_BUILD_TYPE=Release ..
+        cmake --build . --config Release --target mpeg_ts_unit_tests
+    - name: run unit tests
+      run: |
+        build/mpeg_ts_unit_tests 
