@@ -6,11 +6,21 @@ type Mesh struct {
 	Box       Box
 	Triangles []*Triangle
 	Tree      *Tree
+
+	// revision changes whenever the geometry is mutated (e.g. Transform).
+	// It lets Scene know when its acceleration tree is stale.
+	revision uint64
+
+	// Eye-independent caches for suggestive contours. They are invalidated by
+	// Transform. Eye-dependent quantities are never cached here so that
+	// interleaved views of a shared mesh cannot leak into each other.
+	suggestiveTopo *suggestiveTopology
+	suggestiveGeom *suggestiveGeometry
 }
 
 func NewMesh(triangles []*Triangle) *Mesh {
 	box := BoxForTriangles(triangles)
-	return &Mesh{box, triangles, nil}
+	return &Mesh{Box: box, Triangles: triangles}
 }
 
 func (m *Mesh) Compile() {
@@ -76,6 +86,9 @@ func (m *Mesh) Transform(matrix Matrix) {
 	}
 	m.UpdateBoundingBox()
 	m.Tree = nil // dirty
+	m.revision++
+	m.suggestiveTopo = nil
+	m.suggestiveGeom = nil
 }
 
 func (m *Mesh) SaveBinarySTL(path string) error {

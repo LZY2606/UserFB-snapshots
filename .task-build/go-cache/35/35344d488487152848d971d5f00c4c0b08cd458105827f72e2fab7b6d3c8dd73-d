@@ -1,0 +1,10 @@
+=== RUN   TestProbe
+plane verts 81
+  valid=80/81 nz=1.0000 k=0
+  paths 0 err <nil>
+sphere verts 266
+  valid=120/266 nz=0.6527 k=0.6042
+  paths 0 err <nil>
+--- PASS: TestProbe (0.00s)
+PASS
+ok  	github.com/fogleman/ln/ln	0.207s
