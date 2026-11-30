@@ -1,0 +1,336 @@
+{
+  "repo": "https://github.com/google/liblc3",
+  "commit": "f9c127fd35975a0494b9e187589501ee984dc4b6",
+  "license": "Apache-2.0",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "mode": "644"
+    },
+    {
+      "path": "README.md",
+      "sha256": "71ef012ea6625cea2690f579582a66960a02270641cb01ba6ad80a0da59dba3d",
+      "mode": "644"
+    },
+    {
+      "path": "include/lc3.h",
+      "sha256": "95f7684efdc4fbd183cbf6692dcc8fed18e1d8bad98855c929f4272640b76098",
+      "mode": "644"
+    },
+    {
+      "path": "include/lc3_cpp.h",
+      "sha256": "ee746a6926d71735a3e99c139565a6262fee8f8601da67b6cd36daef3a1f9760",
+      "mode": "644"
+    },
+    {
+      "path": "include/lc3_private.h",
+      "sha256": "73a532324b286469a8cd5380614c9d0dc4ed1507fef51ec3dd440c1bf1ad50fd",
+      "mode": "644"
+    },
+    {
+      "path": "src/attdet.c",
+      "sha256": "fa109979931fb72119f962807e4b9d5fcf2c62113df6c778ad724d04db10f7f6",
+      "mode": "644"
+    },
+    {
+      "path": "src/attdet.h",
+      "sha256": "e6cba23dea78d694405a26448ef1dfba48e433db6ea631ecf344f10c42aeb2d3",
+      "mode": "644"
+    },
+    {
+      "path": "src/bits.c",
+      "sha256": "79d0ea8984a6be7b99ea0025a19dae216cfc29de417a649b1683de74854256e8",
+      "mode": "644"
+    },
+    {
+      "path": "src/bits.h",
+      "sha256": "b9080b1b60d368848e744f3a7855d4852b9ab6bbefa8d1e5fb035a20e90a0488",
+      "mode": "644"
+    },
+    {
+      "path": "src/bwdet.c",
+      "sha256": "c31af798bb75dec645625778dc30b860e96b22c726c477a1538b928758ddd249",
+      "mode": "644"
+    },
+    {
+      "path": "src/bwdet.h",
+      "sha256": "3abaefbc286145a25157b95ab419a7f2d0ef2193c5b259c81900cc2811a3964f",
+      "mode": "644"
+    },
+    {
+      "path": "src/common.h",
+      "sha256": "a4949ea1a026137532f47873a20732a30bc62d600e31060affc8296d3db78a1c",
+      "mode": "644"
+    },
+    {
+      "path": "src/energy.c",
+      "sha256": "bee68f82d47ce860f7bebae0a12b2a98c54242248af72cd8e41426317c4d8f2e",
+      "mode": "644"
+    },
+    {
+      "path": "src/energy.h",
+      "sha256": "1e59bccba0ac1c601605ee823788f50f63eb85a34652ecf5636b8560907fcb47",
+      "mode": "644"
+    },
+    {
+      "path": "src/fastmath.h",
+      "sha256": "d216042352a370d1cd0b219220d92f6ee6e32f99074b193caff7c4696f3a69f0",
+      "mode": "644"
+    },
+    {
+      "path": "src/lc3.c",
+      "sha256": "6223c150f2c651137004df992cc52a894f2982617bae96f5ee85f0a6d29ee36b",
+      "mode": "644"
+    },
+    {
+      "path": "src/ltpf.c",
+      "sha256": "0eac5d3b6394aabd581d2618263f29a6fd7c36012736165d3df7e0669feb30a6",
+      "mode": "644"
+    },
+    {
+      "path": "src/ltpf.h",
+      "sha256": "5be7d1c5977198840917ec0689986cd87028ad912e17052e23cf9d11bd6434ff",
+      "mode": "644"
+    },
+    {
+      "path": "src/ltpf_arm.h",
+      "sha256": "25f962dfad0f19bf89759c6b85a1e2de09f231c23f83edc6a2e90c9469051f69",
+      "mode": "644"
+    },
+    {
+      "path": "src/ltpf_mve.h",
+      "sha256": "379c5d893b7ccfabb83f85f82ef80060f9b7d784a229dc20b7a1af6755159c34",
+      "mode": "644"
+    },
+    {
+      "path": "src/ltpf_neon.h",
+      "sha256": "4a4c2e11585e99c1a58f1bc875277f7d1de20ea369223d051020b2dfd7a0097c",
+      "mode": "644"
+    },
+    {
+      "path": "src/makefile.mk",
+      "sha256": "0b94f1c3fb7994e7f0dd18d8dd1a23e83eeb07ea1d05528f05de27de69694f84",
+      "mode": "644"
+    },
+    {
+      "path": "src/mdct.c",
+      "sha256": "57eddd5597c5a5b3ec547eb32e517ec7a2c0fda186aac98cf38bf65959fa7ca3",
+      "mode": "644"
+    },
+    {
+      "path": "src/mdct.h",
+      "sha256": "7ebe6ae187489bf1d076a88d31c11315e47ca93fa2ba2da3355dd411495184bf",
+      "mode": "644"
+    },
+    {
+      "path": "src/mdct_neon.h",
+      "sha256": "6c23af2bfd363889b51c5cf0ad6ffdd7058df5d9a24630050e184e4316467885",
+      "mode": "644"
+    },
+    {
+      "path": "src/meson.build",
+      "sha256": "8ee72d5b7551068f021f0f736534840313c0279db045ac5453b0508e970f2063",
+      "mode": "644"
+    },
+    {
+      "path": "src/plc.c",
+      "sha256": "b307cbcde8dadfa39b00f8a3227efd088a034701f9119e53dd5d8e06c226300c",
+      "mode": "644"
+    },
+    {
+      "path": "src/plc.h",
+      "sha256": "703cefdaa9355e10597cb107a1d75400b78c0ec84363509475def8f21fcbe455",
+      "mode": "644"
+    },
+    {
+      "path": "src/sns.c",
+      "sha256": "2eada2a454df085ac9451cde4fd8c01136d8d958758f406327105cac1ecc511b",
+      "mode": "644"
+    },
+    {
+      "path": "src/sns.h",
+      "sha256": "46a1978bfc2426e3739381006fb81f04c64f9a9ac6274d6f6550c3e8d1a5358e",
+      "mode": "644"
+    },
+    {
+      "path": "src/spec.c",
+      "sha256": "a4fd35a2b7a80ef39cb9c3fe1c2822b9f8842d69c7df6158607aa74472208c70",
+      "mode": "644"
+    },
+    {
+      "path": "src/spec.h",
+      "sha256": "43631212c0eee627bdb55612af8d68183235e308b3ba602bdc50cc64b07e03fd",
+      "mode": "644"
+    },
+    {
+      "path": "src/tables.c",
+      "sha256": "8f325e60f185472eaef727a6dc7adb23a322f7dea2f2b607784e097adfa5c828",
+      "mode": "644"
+    },
+    {
+      "path": "src/tables.h",
+      "sha256": "c6ca665cac2b4e55ed83fd63a934840f74ea26ef3dbb4e558524616624b66e41",
+      "mode": "644"
+    },
+    {
+      "path": "src/tns.c",
+      "sha256": "b6f2a8e2677c527ee96d83b843d581c0a6890d6cc4aec7eeaf5dcef3d477797c",
+      "mode": "644"
+    },
+    {
+      "path": "src/tns.h",
+      "sha256": "7175ac02efd0cc2201eee69e2f318a8e858317751e1653a8e64765ba85e9e459",
+      "mode": "644"
+    },
+    {
+      "path": "test/ltpf.py",
+      "sha256": "88545cfa01ef85de49fd58e0358f8f6770a9f1f5b62d6d892592a987893761da",
+      "mode": "644"
+    },
+    {
+      "path": "test/ltpf_py.c",
+      "sha256": "a4e5579e7f71577da49ea51adc6a02cc66a67a5820d6eef1916cdc09c1e4c11f",
+      "mode": "644"
+    },
+    {
+      "path": "Makefile",
+      "sha256": "53ff4cb0d7384805f831dd10bee2ba02d1f8a6dd72bf475c20e98aa2c02a9ec0",
+      "mode": "644"
+    },
+    {
+      "path": "tools/elc3.c",
+      "sha256": "c73f1c2d34a6c0533afc817abf80d46e4f3ec2537f4e0fce2805a86568dcbe68",
+      "mode": "644"
+    }
+  ],
+  "excluded": [
+    ".gitattributes",
+    ".github/workflows/ci.yaml",
+    ".github/workflows/pypi.yaml",
+    ".gitignore",
+    "CONTRIBUTING.md",
+    "conformance/README.md",
+    "conformance/lc3plus_decode.html",
+    "conformance/lc3plus_encdec.html",
+    "conformance/lc3plus_encode.html",
+    "conformance/lc3plus_hr_decode.html",
+    "conformance/lc3plus_hr_encdec.html",
+    "conformance/lc3plus_hr_encode.html",
+    "conformance/lc3plus_hr_fallback.html",
+    "conformance/lc3plus_hr_precision.html",
+    "conformance/music_decode_10m.html",
+    "conformance/music_decode_7m5.html",
+    "conformance/music_encdec_10m.html",
+    "conformance/music_encdec_7m5.html",
+    "conformance/music_encode_10m.html",
+    "conformance/music_encode_7m5.html",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_48kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_48kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_96kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_96kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_48kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_96kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_48kHz_600.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_96kHz_600.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_48kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_48kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_96kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_96kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_48kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_96kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_48kHz_600.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_96kHz_600.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_48kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_48kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_96kHz_300.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_96kHz_500.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_48kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_96kHz_672.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_48kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_48kHz_600.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_96kHz_400.0kbps.png",
+    "conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_96kHz_600.0kbps.png",
+    "conformance/speech_decode_10m.html",
+    "conformance/speech_decode_7m5.html",
+    "conformance/speech_encdec_10m.html",
+    "conformance/speech_encdec_7m5.html",
+    "conformance/speech_encode_10m.html",
+    "conformance/speech_encode_7m5.html",
+    "fuzz/dfuzz.cc",
+    "fuzz/efuzz.cc",
+    "fuzz/makefile.mk",
+    "meson.build",
+    "meson_options.txt",
+    "pyproject.toml",
+    "python/LICENSE",
+    "python/lc3.py",
+    "python/meson.build",
+    "python/tests/basic_test.py",
+    "python/tools/decoder.py",
+    "python/tools/encoder.py",
+    "python/tools/specgram.py",
+    "tables/fastmath.py",
+    "tables/mktables.py",
+    "test/appendix_c.py",
+    "test/arm/ltpf_arm.c",
+    "test/arm/makefile.mk",
+    "test/arm/simd32.h",
+    "test/arm/test_arm.c",
+    "test/attdet.py",
+    "test/attdet_py.c",
+    "test/bitstream.py",
+    "test/bwdet.py",
+    "test/bwdet_py.c",
+    "test/ctypes.h",
+    "test/decoder.py",
+    "test/encoder.py",
+    "test/energy.py",
+    "test/energy_py.c",
+    "test/lc3_py.c",
+    "test/makefile.mk",
+    "test/mdct.py",
+    "test/mdct_py.c",
+    "test/module_py.c",
+    "test/mve/ltpf_mve.c",
+    "test/mve/makefile.mk",
+    "test/mve/mve.h",
+    "test/mve/test_mve.c",
+    "test/neon/ltpf_neon.c",
+    "test/neon/makefile.mk",
+    "test/neon/mdct_neon.c",
+    "test/neon/neon.h",
+    "test/neon/test_neon.c",
+    "test/run.py",
+    "test/setup.py",
+    "test/sns.py",
+    "test/sns_py.c",
+    "test/spec.py",
+    "test/spec_py.c",
+    "test/tables.py",
+    "test/tns.py",
+    "test/tns_py.c",
+    "tools/dlc3.c",
+    "tools/lc3bin.c",
+    "tools/lc3bin.h",
+    "tools/makefile.mk",
+    "tools/meson.build",
+    "tools/wave.c",
+    "tools/wave.h",
+    "wasm/math.h",
+    "wasm/string.h",
+    "zephyr/module.yml"
+  ],
+  "exclusion_reason": "复用同提交已锁哈希的生产源码及来源清单；增加原Makefile与真实工具elc3源作原生构建和能力证据，其余排除不变。",
+  "previous_manifest_sha256": "e2dd7083e1927b04c0f2b79835752c85b799b394c22707af587e5128b71cdaad"
+}
