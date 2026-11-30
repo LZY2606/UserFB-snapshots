@@ -56,6 +56,7 @@ class FLVDemuxer {
         this._onScriptDataArrived = null;
         this._onTrackMetadata = null;
         this._onDataAvailable = null;
+        this._onRawKeyframesIndex = null;
 
         this._dataOffset = probeData.dataOffset;
         this._firstParse = true;
@@ -128,6 +129,7 @@ class FLVDemuxer {
         this._onScriptDataArrived = null;
         this._onTrackMetadata = null;
         this._onDataAvailable = null;
+        this._onRawKeyframesIndex = null;
     }
 
     static probe(buffer) {
@@ -211,6 +213,17 @@ class FLVDemuxer {
 
     set onDataAvailable(callback) {
         this._onDataAvailable = callback;
+    }
+
+    // Fired with the unmodified AMF keyframes table
+    // ({times, filepositions}, including the AVC sequence header entry),
+    // used by the optional verified-seek path which validates every entry.
+    get onRawKeyframesIndex() {
+        return this._onRawKeyframesIndex;
+    }
+
+    set onRawKeyframesIndex(callback) {
+        this._onRawKeyframesIndex = callback;
     }
 
     // timestamp base for output samples, must be in milliseconds
@@ -431,6 +444,20 @@ class FLVDemuxer {
                 this._mediaInfo.hasKeyframesIndex = true;
                 let keyframes = onMetaData.keyframes;
                 this._mediaInfo.keyframesIndex = this._parseKeyframesIndex(keyframes);
+
+                // Hand the full, unfiltered AMF table (AVC sequence header entry
+                // included) to the verified-seek path, on the program timeline (ms)
+                if (this._onRawKeyframesIndex) {
+                    let rawTimes = new Array(keyframes.times.length);
+                    for (let i = 0; i < keyframes.times.length; i++) {
+                        rawTimes[i] = this._timestampBase + Math.floor(keyframes.times[i] * 1000);
+                    }
+                    this._onRawKeyframesIndex({
+                        times: rawTimes,
+                        filepositions: keyframes.filepositions.slice()
+                    });
+                }
+
                 onMetaData.keyframes = null;  // keyframes has been extracted, remove it
             } else {
                 this._mediaInfo.hasKeyframesIndex = false;

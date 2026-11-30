@@ -141,6 +141,11 @@ class IOController {
         this._extraData = data;
     }
 
+    // Known file length in bytes: declared filesize, or content length learned at runtime
+    get totalLength() {
+        return this._totalLength || this._refTotalLength || null;
+    }
+
     // prototype: function onDataArrival(chunks: ArrayBuffer, byteStart: number): number
     get onDataArrival() {
         return this._onDataArrival;
