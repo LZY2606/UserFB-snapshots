@@ -2283,6 +2283,7 @@ export namespace glm {
 		using glm::cubicEaseInOut;
 		using glm::cubicEaseOut;
 		using glm::decompose;
+		using glm::decomposeContinuous;
 		using glm::degrees;
 		using glm::derivedEulerAngleX;
 		using glm::derivedEulerAngleY;

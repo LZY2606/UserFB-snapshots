@@ -1,5 +1,6 @@
 /// @ref gtx_matrix_decompose
 
+#include <cmath>
 #include "../gtc/constants.hpp"
 #include "../gtc/epsilon.hpp"
 #include "../gtx/transform.hpp"
@@ -230,5 +231,186 @@ namespace detail
 		m *= glm::scale(scale);
 
 		return m;
+	}
+
+	// Decomposes an affine model matrix while keeping the equivalent sign branch
+	// close to a reference pose.
+	//
+	// A matrix with a negative determinant admits four equivalent decompositions
+	// that all recompose to the same matrix: the scale axes may be flipped in
+	// pairs while the orientation, skew and mirror direction are adjusted so that
+	// the product stays identical. The candidate sign vectors are, in the stable
+	// order used to break remaining ties:
+	//   (+,+,+) -> no flip
+	//   (-,-,+) -> flip (x,y)
+	//   (-,+,-) -> flip (x,z)
+	//   (+,-,-) -> flip (y,z)
+	// For a flip on axes a and b the orientation is post-multiplied by the
+	// corresponding 180 degree quaternion, the scale components of the flipped
+	// axes are negated and every skew component flips with the sign of its own
+	// axis (the three flip signs multiply to +1, so this keeps the product).
+	// Recompose expects skew = (k_x, k_y, k_z) with k_i = dot(n_j, n_k) for the
+	// orthonormal rows; the decomposition derives the same values, therefore all
+	// four branches recompose to the original matrix.
+	GLM_FUNC_QUALIFIER bool decomposeContinuous(
+		mat<4, 4, float, defaultp> const& ModelMatrix,
+		vec<3, float, defaultp> const& ReferenceScale,
+		qua<float, defaultp> const& ReferenceOrientation,
+		vec<3, float, defaultp> & Scale,
+		qua<float, defaultp> & Orientation,
+		vec<3, float, defaultp> & Translation,
+		vec<3, float, defaultp> & Skew)
+	{
+		typedef float T;
+
+		// Only affine matrices with a last row exactly equal to (0, 0, 0, 1)
+		// and no perspective partition are supported.
+		for(length_t c = 0; c < 3; ++c)
+		{
+			if(ModelMatrix[c][3] != static_cast<T>(0))
+				return false;
+		}
+		if(ModelMatrix[3][3] != static_cast<T>(1))
+			return false;
+
+		// Every input value has to be finite.
+		for(length_t c = 0; c < 4; ++c)
+		{
+			for(length_t r = 0; r < 4; ++r)
+			{
+				if(!std::isfinite(ModelMatrix[c][r]))
+					return false;
+			}
+		}
+		if(
+			!std::isfinite(ReferenceScale.x) || !std::isfinite(ReferenceScale.y) || !std::isfinite(ReferenceScale.z) ||
+			!std::isfinite(ReferenceOrientation.w) || !std::isfinite(ReferenceOrientation.x) ||
+			!std::isfinite(ReferenceOrientation.y) || !std::isfinite(ReferenceOrientation.z))
+		{
+			return false;
+		}
+
+		// A zero reference quaternion cannot define a reference branch.
+		T const referenceLengthSquared =
+			ReferenceOrientation.w * ReferenceOrientation.w + ReferenceOrientation.x * ReferenceOrientation.x +
+			ReferenceOrientation.y * ReferenceOrientation.y + ReferenceOrientation.z * ReferenceOrientation.z;
+		if(!(referenceLengthSquared > static_cast<T>(0)))
+			return false;
+
+		qua<float, defaultp> const referenceOrientation = normalize(ReferenceOrientation);
+
+		// Use the regular decomposition as the canonical branch and as the
+		// singularity check, so matrices rejected by decompose() are rejected
+		// here as well.
+		vec<3, T, defaultp> baseScale, baseTranslation, baseSkew;
+		qua<T, defaultp> baseOrientation;
+		vec<4, T, defaultp> perspective;
+		if(!decompose(ModelMatrix, baseScale, baseOrientation, baseTranslation, baseSkew, perspective))
+			return false;
+		baseOrientation = normalize(baseOrientation);
+
+		struct Branch
+		{
+			T dx, dy, dz;
+			T w, x, y, z;
+		};
+
+		// Stable axis-sign order: no flip, flip (x,y), flip (x,z), flip (y,z).
+		static Branch const branches[4] =
+		{
+			{  static_cast<T>(1),  static_cast<T>(1),  static_cast<T>(1), static_cast<T>(1), static_cast<T>(0), static_cast<T>(0), static_cast<T>(0) },
+			{ static_cast<T>(-1), static_cast<T>(-1),  static_cast<T>(1), static_cast<T>(0), static_cast<T>(0), static_cast<T>(0), static_cast<T>(1) },
+			{ static_cast<T>(-1),  static_cast<T>(1), static_cast<T>(-1), static_cast<T>(0), static_cast<T>(0), static_cast<T>(1), static_cast<T>(0) },
+			{  static_cast<T>(1), static_cast<T>(-1), static_cast<T>(-1), static_cast<T>(0), static_cast<T>(1), static_cast<T>(0), static_cast<T>(0) }
+		};
+
+		int bestMismatch = 4;
+		T bestAbsoluteDot = static_cast<T>(-1);
+		int bestBranch = 0;
+
+		for(int b = 0; b < 4; ++b)
+		{
+			vec<3, T, defaultp> const candidateScale(
+				baseScale.x * branches[b].dx,
+				baseScale.y * branches[b].dy,
+				baseScale.z * branches[b].dz);
+
+			qua<T, defaultp> const candidateOrientation = normalize(baseOrientation * qua<T, defaultp>::wxyz(
+				branches[b].w, branches[b].x, branches[b].y, branches[b].z));
+
+			// Count the axes whose scale sign disagrees with the reference scale.
+			// Axes with a zero reference scale are skipped.
+			int mismatch = 0;
+			for(length_t a = 0; a < 3; ++a)
+			{
+				T const referenceValue = ReferenceScale[a];
+				if(referenceValue == static_cast<T>(0))
+					continue;
+
+				T const candidateValue = candidateScale[a];
+				int const candidateSign = (candidateValue > static_cast<T>(0)) ? 1 : ((candidateValue < static_cast<T>(0)) ? -1 : 0);
+				int const referenceSign = (referenceValue > static_cast<T>(0)) ? 1 : -1;
+				if(candidateSign != referenceSign)
+					++mismatch;
+			}
+
+			T const absoluteDot = std::fabs(dot(candidateOrientation, referenceOrientation));
+
+			bool const better =
+				(mismatch < bestMismatch) ||
+				(mismatch == bestMismatch && absoluteDot > bestAbsoluteDot);
+			if(better)
+			{
+				bestMismatch = mismatch;
+				bestAbsoluteDot = absoluteDot;
+				bestBranch = b;
+			}
+		}
+
+		Branch const& selected = branches[bestBranch];
+
+		vec<3, T, defaultp> const finalScale(
+			baseScale.x * selected.dx,
+			baseScale.y * selected.dy,
+			baseScale.z * selected.dz);
+
+		vec<3, T, defaultp> const finalSkew(
+			baseSkew.x * selected.dy * selected.dz,
+			baseSkew.y * selected.dx * selected.dz,
+			baseSkew.z * selected.dx * selected.dy);
+
+		qua<T, defaultp> finalOrientation = normalize(baseOrientation * qua<T, defaultp>::wxyz(
+			selected.w, selected.x, selected.y, selected.z));
+
+		// Keep q and -q in the same hemisphere as the reference orientation.
+		// When the dot product is exactly zero, fix the sign by making the first
+		// non-zero component of (w, x, y, z) positive.
+		T signedDot = dot(finalOrientation, referenceOrientation);
+		if(signedDot < static_cast<T>(0))
+		{
+			finalOrientation = -finalOrientation;
+		}
+		else if(signedDot == static_cast<T>(0))
+		{
+			bool flip = false;
+			if(finalOrientation.w != static_cast<T>(0))
+				flip = finalOrientation.w < static_cast<T>(0);
+			else if(finalOrientation.x != static_cast<T>(0))
+				flip = finalOrientation.x < static_cast<T>(0);
+			else if(finalOrientation.y != static_cast<T>(0))
+				flip = finalOrientation.y < static_cast<T>(0);
+			else
+				flip = finalOrientation.z < static_cast<T>(0);
+
+			if(flip)
+				finalOrientation = -finalOrientation;
+		}
+
+		Scale = finalScale;
+		Orientation = finalOrientation;
+		Translation = baseTranslation;
+		Skew = finalSkew;
+
+		return true;
 	}
 }//namespace glm
