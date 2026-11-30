@@ -15,7 +15,16 @@ int mov_read_tfhd(struct mov_t* mov, const struct mov_box_t* box)
 	if (NULL == mov->track)
 		return -1;
 
+	if (mov->track->fragment_traf_count > 0)
+		return -1; // at most one traf per track per moof
+
 	mov->track->tfhd.flags = flags;
+	mov->track->fragment_track_id = track_ID;
+	mov->track->fragment_has_tfdt = 0;
+	mov->track->fragment_run_count = 0;
+	mov->track->fragment_first_run_offset = 1;
+	mov->track->fragment_traf_count = 1;
+	mov->track->fragment_efit = mov->moof_offset; // first run counts from the moof base
 
 	if (MOV_TFHD_FLAG_BASE_DATA_OFFSET & flags)
 		mov->track->tfhd.base_data_offset = mov_buffer_r64(&mov->io); /* base_data_offset*/

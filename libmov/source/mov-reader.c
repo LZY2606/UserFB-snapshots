@@ -16,14 +16,6 @@
 
 #define MOV_READER_FLAG_FMP4_FAST 0x01
 
-struct mov_reader_t
-{
-	int flags;
-	int have_read_mfra;
-	
-	struct mov_t mov;
-};
-
 #define MOV_READER_FROM_MOV(ptr) ((struct mov_reader_t*)((char*)(ptr)-(ptrdiff_t)(&((struct mov_reader_t*)0)->mov)))
 
 struct mov_parse_t
@@ -125,9 +117,11 @@ static int mov_read_dref(struct mov_t* mov, const struct mov_box_t* box)
 	for (i = 0; i < entry_count; i++)
 	{
 		uint32_t size = mov_buffer_r32(&mov->io);
-		/*uint32_t type = */mov_buffer_r32(&mov->io);
-		/*uint32_t vern = */mov_buffer_r32(&mov->io); /* version + flags */
-		mov_buffer_skip(&mov->io, size-12);
+		uint32_t type = mov_buffer_r32(&mov->io);
+		uint32_t flags = mov_buffer_r32(&mov->io); /* version + flags */
+		if (!(MOV_TAG('u', 'r', 'l', ' ') == type && 1 == flags))
+			mov->parse_flags |= MOV_PARSE_EXTERNAL_DREF; // not self-contained
+		mov_buffer_skip(&mov->io, size > 12 ? size - 12 : 0);
 	}
 
 	(void)box;
@@ -158,13 +152,30 @@ static int mov_read_uuid(struct mov_t* mov, const struct mov_box_t* box)
 
 static int mov_read_moof(struct mov_t* mov, const struct mov_box_t* box)
 {
+	int i;
+	struct mov_box_t* root;
     // 8.8.7 Track Fragment Header Box (p71)
     // If base-data-offset-present not provided and if the default-base-is-moof flag is not set,
     // the base-data-offset for the first track in the movie fragment is the position of
-    // the first byte of the enclosing Movie Fragment Box, for second and subsequent track fragments, 
+    // the first byte of the enclosing Movie Fragment Box, for second and subsequent track fragments,
     // the default is the end of the data defined by the preceding track fragment.
+	root = MOV_READER_FROM_MOV(mov)->root_ref;
 	mov->moof_offset = mov->implicit_offset = mov_buffer_tell(&mov->io) - 8 /*box size */;
-	return mov_reader_box(mov, box);
+	mov->moof_end = mov_buffer_tell(&mov->io) + box->size;
+	if (root && MOV_ROOT == root->type && 0 == mov->moof_in_moof)
+		mov->moof_count++;
+	mov->moof_in_moof++;
+	for (i = 0; i < mov->track_count; i++)
+	{
+		mov->tracks[i].fragment_traf_count = 0;
+		mov->tracks[i].fragment_started = 0;
+		mov->tracks[i].fragment_efit = mov->moof_offset;
+	}
+	{
+		int r = mov_reader_box(mov, box);
+		mov->moof_in_moof--;
+		return r;
+	}
 }
 
 static int mov_read_mfra(struct mov_t* mov, const struct mov_box_t* box)
@@ -204,6 +215,28 @@ static int mov_read_default(struct mov_t* mov, const struct mov_box_t* box)
 	return mov_reader_box(mov, box);
 }
 
+static int mov_read_moov(struct mov_t* mov, const struct mov_box_t* box)
+{
+	int r;
+	mov->parse_flags |= MOV_PARSE_MOOV;
+	r = mov_reader_box(mov, box);
+	return r;
+}
+
+static int mov_read_mvex(struct mov_t* mov, const struct mov_box_t* box)
+{
+	mov->parse_flags |= MOV_PARSE_MVEX;
+	return mov_reader_box(mov, box);
+}
+
+// 8.8.12 Track fragment decode time (p76) etc. are shared with the live reader.
+
+static int mov_read_traf(struct mov_t* mov, const struct mov_box_t* box)
+{
+	mov->track = NULL;
+	return mov_reader_box(mov, box);
+}
+
 static struct mov_parse_t s_mov_parse_table[] = {
 	{ MOV_TAG('a', 'v', '1', 'C'), MOV_NULL, mov_read_extra }, // av1-isobmff
 	{ MOV_TAG('a', 'v', 'c', 'C'), MOV_NULL, mov_read_extra }, // ISO/IEC 14496-15:2010(E) avcC
@@ -235,9 +268,9 @@ static struct mov_parse_t s_mov_parse_table[] = {
 	{ MOV_TAG('m', 'f', 'r', 'a'), MOV_ROOT, mov_read_mfra },
 	{ MOV_TAG('m', 'f', 'r', 'o'), MOV_MFRA, mov_read_mfro },
 	{ MOV_TAG('m', 'i', 'n', 'f'), MOV_MDIA, mov_read_default },
-	{ MOV_TAG('m', 'o', 'o', 'v'), MOV_ROOT, mov_read_default },
+	{ MOV_TAG('m', 'o', 'o', 'v'), MOV_ROOT, mov_read_moov },
 	{ MOV_TAG('m', 'o', 'o', 'f'), MOV_ROOT, mov_read_moof },
-	{ MOV_TAG('m', 'v', 'e', 'x'), MOV_MOOV, mov_read_default },
+	{ MOV_TAG('m', 'v', 'e', 'x'), MOV_MOOV, mov_read_mvex },
 	{ MOV_TAG('m', 'v', 'h', 'd'), MOV_MOOV, mov_read_mvhd },
 	{ MOV_TAG('n', 'm', 'h', 'd'), MOV_MINF, mov_read_nmhd }, // ISO/IEC 14496-12:2015(E) 8.4.5.2 Null Media Header Box (p45)
 	{ MOV_TAG('p', 'a', 's', 'p'), MOV_NULL, mov_read_pasp },
@@ -262,7 +295,7 @@ static struct mov_parse_t s_mov_parse_table[] = {
 	{ MOV_TAG('t', 'k', 'h', 'd'), MOV_TRAK, mov_read_tkhd },
 	{ MOV_TAG('t', 'r', 'a', 'k'), MOV_MOOV, mov_read_trak },
 	{ MOV_TAG('t', 'r', 'e', 'x'), MOV_MVEX, mov_read_trex },
-	{ MOV_TAG('t', 'r', 'a', 'f'), MOV_MOOF, mov_read_default },
+	{ MOV_TAG('t', 'r', 'a', 'f'), MOV_MOOF, mov_read_traf },
 	{ MOV_TAG('t', 'r', 'u', 'n'), MOV_TRAF, mov_read_trun },
 	{ MOV_TAG('u', 'd', 't', 'a'), MOV_MOOV, mov_read_udta },
 	{ MOV_TAG('u', 'u', 'i', 'd'), MOV_NULL, mov_read_uuid },
@@ -283,6 +316,7 @@ int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent)
 	int (*parse)(struct mov_t* mov, const struct mov_box_t* box);
 
 	reader = MOV_READER_FROM_MOV(mov);
+	reader->root_ref = NULL;
 	while (bytes + 8 < parent->size && 0 == mov_buffer_error(&mov->io))
 	{
 		uint64_t n = 8;
@@ -313,6 +347,10 @@ int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent)
 		{
 			bytes = parent->size;
 		}
+		else if (box.size < n)
+		{
+			return -1; // box size smaller than its header
+		}
 		else
 		{
 			bytes += box.size;
@@ -334,14 +372,21 @@ int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent)
 
 		if (NULL == parse)
 		{
+			// 'mdat' media payload is never needed while parsing; data
+			// references are resolved independently by mov_apply_stco().
+			if (MOV_TAG('m', 'd', 'a', 't') == box.type && 0xFFFFFFFFFFFFFFFFULL == box.size)
+				return 0; // extends to end of input
 			mov_buffer_skip(&mov->io, box.size);
 		}
 		else
 		{
 			int r;
 			uint64_t pos, pos2;
+			if (MOV_ROOT == parent->type)
+				reader->root_ref = (struct mov_box_t*)parent;
 			pos = mov_buffer_tell(&mov->io);
 			r = parse(mov, &box);
+			reader->root_ref = NULL;
 			assert(0 == r || mov_buffer_error(&mov->io));
 			if (0 != r) return r;
 			pos2 = mov_buffer_tell(&mov->io);
@@ -367,15 +412,19 @@ int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent)
 	return mov_buffer_error(&mov->io) ? -1 : 0;
 }
 
-static int mov_reader_init(struct mov_reader_t* reader)
+static int mov_reader_init(struct mov_reader_t* reader, uint64_t root_bytes)
 {
 	int i, r;
 	struct mov_t* mov;
 	struct mov_track_t* track;
 
 	mov = &reader->mov;
-	r = mov_reader_root(mov);
-	if (0 != r) { /*return r;*/ }  // ignore file read error(for streaming file)
+	// 'moov' is required; skip any payload referenced by the (normally empty)
+	// sample tables instead of reading it, so a synthetic root spanning only the
+	// initialization bytes is safe.
+	reader->root.size = root_bytes;
+	r = mov_reader_box(mov, &reader->root);
+	if (0 != r) return r;
 
 	for (i = 0; i < mov->track_count; i++)
 	{
@@ -395,7 +444,7 @@ static int mov_reader_init(struct mov_reader_t* reader)
 	return 0;
 }
 
-struct mov_reader_t* mov_reader_create(const struct mov_buffer_t* buffer, void* param)
+struct mov_reader_t* mov_reader_create_internal(const struct mov_buffer_t* buffer, void* param, uint64_t root_size, int parse_init)
 {
 	struct mov_reader_t* reader;
 	reader = (struct mov_reader_t*)calloc(1, sizeof(*reader));
@@ -407,21 +456,38 @@ struct mov_reader_t* mov_reader_create(const struct mov_buffer_t* buffer, void* 
 #endif
 
 	// ISO/IEC 14496-12:2012(E) 4.3.1 Definition (p17)
-	// Files with no file-type box should be read as if they contained an FTYP box 
+	// Files with no file-type box should be read as if they contained an FTYP box
 	// with Major_brand='mp41', minor_version=0, and the single compatible brand 'mp41'.
 	reader->mov.ftyp.major_brand = MOV_BRAND_MP41;
 	reader->mov.ftyp.minor_version = 0;
 	reader->mov.ftyp.brands_count = 0;
 	reader->mov.header = 0;
 
+	// init segment is parsed once; no root-level single-fragment fast path here
+	reader->root.type = MOV_ROOT;
+	reader->root.size = root_size;
+#if defined(DEBUG) || defined(_DEBUG)
+	reader->root.level = 0;
+#endif
+
 	reader->mov.io.param = param;
 	memcpy(&reader->mov.io.io, buffer, sizeof(reader->mov.io.io));
-	if (0 != mov_reader_init(reader))
+	if (parse_init && 0 != mov_reader_init(reader, root_size))
 	{
-		mov_reader_destroy(reader);
-		return NULL;
+		// The public file reader historically tolerated a partial/streaming
+		// root parse; only the bounded internal (live reader) path is strict.
+		if (UINT64_MAX != root_size)
+		{
+			mov_reader_destroy(reader);
+			return NULL;
+		}
 	}
 	return reader;
+}
+
+struct mov_reader_t* mov_reader_create(const struct mov_buffer_t* buffer, void* param)
+{
+	return mov_reader_create_internal(buffer, param, UINT64_MAX, 1);
 }
 
 void mov_reader_destroy(struct mov_reader_t* reader)

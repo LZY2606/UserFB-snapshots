@@ -14,6 +14,7 @@ int mov_read_elst(struct mov_t* mov, const struct mov_box_t* box)
 	mov_buffer_r24(&mov->io); /* flags */
 	entry_count = mov_buffer_r32(&mov->io);
 
+	mov->parse_flags |= MOV_PARSE_ELST;
 	assert(0 == track->elst_count && NULL == track->elst);
 	if (track->elst_count < entry_count)
 	{

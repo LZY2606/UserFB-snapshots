@@ -28,6 +28,9 @@ static int mov_read_sample_entry(struct mov_t* mov, struct mov_box_t* box, uint1
 {
 	box->size = mov_buffer_r32(&mov->io);
 	box->type = mov_buffer_r32(&mov->io);
+	if (MOV_TAG('e', 'n', 'c', 'v') == box->type || MOV_TAG('e', 'n', 'c', 'a') == box->type
+		|| MOV_TAG('d', 'r', 'm', 's') == box->type || MOV_TAG('d', 'r', 'm', 'i') == box->type)
+		mov->parse_flags |= MOV_PARSE_ENCRYPTED;
 	mov_buffer_skip(&mov->io, 6); // const unsigned int(8)[6] reserved = 0;
 	*data_reference_index = (uint16_t)mov_buffer_r16(&mov->io); // ref [dref]
 	return 0;
@@ -315,6 +318,9 @@ int mov_read_stsd(struct mov_t* mov, const struct mov_box_t* box)
 	mov_buffer_r8(&mov->io);
 	mov_buffer_r24(&mov->io);
 	entry_count = mov_buffer_r32(&mov->io);
+
+	if (0 == entry_count)
+		mov->parse_flags |= MOV_PARSE_EMPTY_STSD;
 
 	if (track->stsd.entry_count < entry_count)
 	{

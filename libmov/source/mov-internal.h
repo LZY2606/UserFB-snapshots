@@ -143,6 +143,7 @@ struct mov_sample_t
 	int flags; // MOV_AV_FLAG_KEYFREAME
 	int64_t pts; // track mdhd timescale
 	int64_t dts;
+	uint32_t duration; // sample duration in track timescale (fragment trun/tfhd/trex)
 
 	void* data;
 	uint64_t offset; // is a 32 or 64 bit integer that gives the offset of the start of a chunk into its containing media file.
@@ -192,21 +193,43 @@ struct mov_track_t
     int64_t last_dts; // write fmp4 only
     int64_t turn_last_duration; // write fmp4 only
 
+	uint32_t fragment_track_id; // track_ID of the last tfhd that addressed this track
+	int fragment_started; // samples queued during the current moof
+	int fragment_has_tfdt; // tfdt seen for the track in the current moof
+	int fragment_trex_present; // trex defined for this track in init
+	uint32_t fragment_traf_count; // number of tfhd boxes for this track in the current moof
+	uint32_t fragment_run_count; // number of trun boxes for this track in the current moof
+	int fragment_first_run_offset; // first trun in the current moof had data_offset_present
+	uint64_t fragment_efit; // end of the most recent fragment media data (default-base-is-moof)
 	unsigned int flags;
 };
+
+// parsed-file bookkeeping flags (init segment validation, live reader)
+#define MOV_PARSE_FTYP			0x0001
+#define MOV_PARSE_MOOV			0x0002
+#define MOV_PARSE_ENCRYPTED		0x0004
+#define MOV_PARSE_ELST			0x0008
+#define MOV_PARSE_MDAT			0x0010
+#define MOV_PARSE_EMPTY_STSD	0x0020
+#define MOV_PARSE_MVEX			0x0040
+#define MOV_PARSE_EXTERNAL_DREF	0x0080
 
 struct mov_t
 {
 	struct mov_ioutil_t io;
-	
+
 	struct mov_ftyp_t ftyp;
 	struct mov_mvhd_t mvhd;
 
 	int flags;
 	int header;
+	int parse_flags; // MOV_PARSE_XXX bookkeeping
+	int moof_count; // number of root-level moof boxes parsed since the last reset
+	int moof_in_moof; // nested-moof depth (defensive, not a valid fragment)
 	uint32_t mfro; // mfro size
 	uint64_t moof_offset; // last moof offset(from file begin)
     uint64_t implicit_offset;
+	uint64_t moof_end; // absolute offset just past the current moof box
 
 	struct mov_track_t* track; // current stream
 	struct mov_track_t* tracks;
@@ -216,8 +239,21 @@ struct mov_t
 	uint64_t udta_size;
 };
 
+// shared with mov-reader.c; gives the live reader access to the same production
+// box parser and to the synthetic root container.
+struct mov_reader_t
+{
+	int flags;
+	int have_read_mfra;
+	struct mov_box_t root; // synthetic root box covering the whole input
+	struct mov_box_t* root_ref; // root currently used for box parsing
+
+	struct mov_t mov;
+};
+
 int mov_reader_root(struct mov_t* mov);
 int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent);
+struct mov_reader_t* mov_reader_create_internal(const struct mov_buffer_t* buffer, void* param, uint64_t root_size, int parse_init);
 int mp4_read_extra(struct mov_t* mov, const struct mov_box_t* parent);
 
 int mov_read_ftyp(struct mov_t* mov, const struct mov_box_t* box);

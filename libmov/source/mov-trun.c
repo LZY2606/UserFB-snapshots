@@ -22,6 +22,8 @@ int mov_read_trun(struct mov_t* mov, const struct mov_box_t* box)
 	sample_count = mov_buffer_r32(&mov->io); /* sample_count */
 
 	track = mov->track;
+	if (NULL == track)
+		return -EINVAL;
 	if (sample_count > 0)
 	{
 		void* p = realloc(track->samples, sizeof(struct mov_sample_t) * (track->sample_count + sample_count + 1));
@@ -32,7 +34,21 @@ int mov_read_trun(struct mov_t* mov, const struct mov_box_t* box)
 
 	data_offset = track->tfhd.base_data_offset;
 	if (MOV_TRUN_FLAG_DATA_OFFSET_PRESENT & flags)
+	{
 		data_offset += (int32_t)mov_buffer_r32(&mov->io); /* data_offset */
+		if (0 == track->fragment_run_count)
+			track->fragment_first_run_offset = 1;
+	}
+	else if (track->fragment_run_count > 0 && track->fragment_efit > track->tfhd.base_data_offset)
+	{
+		data_offset = track->fragment_efit; // subsequent run without data_offset continues previous data
+	}
+	else if (0 == track->fragment_run_count)
+	{
+		track->fragment_first_run_offset = 0; // first run of the track has no explicit data_offset
+	}
+
+	track->fragment_run_count++;
 
 	if (MOV_TRUN_FLAG_FIRST_SAMPLE_FLAGS_PRESENT & flags)
 		first_sample_flags = mov_buffer_r32(&mov->io); /* first_sample_flags */
@@ -68,6 +84,7 @@ int mov_read_trun(struct mov_t* mov, const struct mov_box_t* box)
 
 		sample[i].offset = data_offset;
 		sample[i].bytes = sample_size;
+		sample[i].duration = sample_duration;
 		sample[i].dts = track->tfdt_dts;
 		sample[i].pts = sample[i].dts + sample_composition_time_offset;
 		sample[i].flags = (sample_flags & (MOV_TREX_FLAG_SAMPLE_IS_NO_SYNC_SAMPLE | 0x01000000)) ? 0 : MOV_AV_FLAG_KEYFREAME;
@@ -77,6 +94,8 @@ int mov_read_trun(struct mov_t* mov, const struct mov_box_t* box)
 		track->tfdt_dts += sample_duration;
 	}
 	track->sample_count += sample_count;
+	track->fragment_efit = data_offset;
+	track->fragment_started = 1;
     mov->implicit_offset = data_offset;
 
 	(void)box;

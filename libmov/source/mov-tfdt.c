@@ -8,6 +8,7 @@
 int mov_read_tfdt(struct mov_t* mov, const struct mov_box_t* box)
 {
     unsigned int version;
+    if (NULL == mov->track) return -1;
     version = mov_buffer_r8(&mov->io); /* version */
     mov_buffer_r24(&mov->io); /* flags */
 
@@ -18,6 +19,7 @@ int mov_read_tfdt(struct mov_t* mov, const struct mov_box_t* box)
 
     // baseMediaDecodeTime + ELST start offset
     mov_apply_elst_tfdt(mov->track, mov->mvhd.timescale);
+    mov->track->fragment_has_tfdt = 1;
 
 	(void)box;
     return mov_buffer_error(&mov->io);
