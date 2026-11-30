@@ -71,6 +71,13 @@ public class AudioEvent {
 	private int bytesProcessing;
 
 	/**
+	 * Describes the absolute source frame range that is present in the current
+	 * buffer. This is only set when the dispatcher runs with an explicit frame
+	 * range; otherwise it is <code>null</code>.
+	 */
+	private FrameSpan frameSpan;
+
+	/**
 	 * Creates a new audio event with a certain audio format
 	 * @param format The format to use to convert from bytes to floats.
 	 */
@@ -110,6 +117,26 @@ public class AudioEvent {
 	 */
 	public int getOverlap(){
 		return overlap;
+	}
+
+	/**
+	 * Describes the absolute source frame range that is present in the current
+	 * buffer. The returned instance is immutable and is not changed by later
+	 * windows.
+	 *
+	 * @return the frame span for the current buffer, or <code>null</code> if the
+	 *         dispatcher was not run with an explicit frame range.
+	 */
+	public FrameSpan getFrameSpan(){
+		return frameSpan;
+	}
+
+	/**
+	 * Set the frame span that describes the current buffer.
+	 * @param frameSpan The frame span, or <code>null</code>.
+	 */
+	public void setFrameSpan(FrameSpan frameSpan){
+		this.frameSpan = frameSpan;
 	}
 
 	/**

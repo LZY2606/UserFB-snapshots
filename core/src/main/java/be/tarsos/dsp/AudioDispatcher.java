@@ -33,6 +33,7 @@ import java.util.logging.Logger;
 import be.tarsos.dsp.io.TarsosDSPAudioFloatConverter;
 import be.tarsos.dsp.io.TarsosDSPAudioFormat;
 import be.tarsos.dsp.io.TarsosDSPAudioInputStream;
+import be.tarsos.dsp.io.TarsosDSPAudioFormat.Encoding;
 
 
 /**
@@ -135,6 +136,49 @@ public class AudioDispatcher implements Runnable {
 	private boolean zeroPadLastBuffer;
 
 	/**
+	 * The explicitly selected absolute frame range [rangeStart, rangeEnd).
+	 */
+	private long rangeStart, rangeEnd;
+	private boolean hasFrameRange;
+
+	/**
+	 * Absolute frame of the next window start while running in explicit range
+	 * mode.
+	 */
+	private long rangeNextWindowStart;
+
+	/**
+	 * Absolute frame of the next byte to be read from the input. In explicit
+	 * range mode the source is only ever read up to {@link #rangeEnd}.
+	 */
+	private long rangeNextReadFrame;
+
+	/**
+	 * True once the input has been positioned at {@link #rangeStart}.
+	 */
+	private boolean rangePrepared;
+
+	/**
+	 * True when no more real input is available in the selected range.
+	 */
+	private boolean rangeReachedEnd;
+
+	/**
+	 * True once a window has been produced in explicit range mode.
+	 */
+	private boolean rangeEmittedAnyWindow;
+
+	/**
+	 * True once {@link #skip(double)} was called.
+	 */
+	private boolean skipCalled;
+
+	/**
+	 * True as soon as {@link #run()} has been entered.
+	 */
+	private boolean runStarted;
+
+	/**
 	 * Create a new dispatcher from a stream.
 	 * 
 	 * @param stream
@@ -176,7 +220,62 @@ public class AudioDispatcher implements Runnable {
 	 * @param seconds The number of seconds to skip
 	 */
 	public void skip(double seconds){
-		bytesToSkip = Math.round(seconds * format.getSampleRate()) * format.getFrameSize(); 
+		if(hasFrameRange){
+			throw new IllegalStateException("skip(seconds) can not be combined with setFrameRange");
+		}
+		skipCalled = true;
+		bytesToSkip = Math.round(seconds * format.getSampleRate()) * format.getFrameSize();
+	}
+
+	/**
+	 * Restrict processing to an explicit absolute range of sample frames.
+	 * The range is half-open: <code>[start, end)</code>. It may only be called
+	 * before {@link #run()} and is mutually exclusive with {@link #skip(double)}.
+	 * <p>
+	 * Windows are laid out so that the first window starts at the requested
+	 * start frame (or earlier when the first buffer is zero padded), regardless
+	 * of any step-size alignment. Processing stops after the last frame before
+	 * <code>end</code>. Reading never goes beyond the selected range, so the
+	 * input stream is left positioned at <code>end</code> and stays open; the
+	 * caller keeps ownership of it.
+	 * <p>
+	 * This mode currently supports mono, fixed size PCM only. Each dispatched
+	 * event carries a {@link FrameSpan} describing the absolute frames in the
+	 * buffer.
+	 *
+	 * @param start The first absolute sample frame to process (inclusive).
+	 * @param end   The absolute sample frame to stop at (exclusive).
+	 * @throws IllegalArgumentException if the range is invalid or the format is
+	 *         not supported.
+	 * @throws IllegalStateException if called after {@link #run()} started.
+	 */
+	public void setFrameRange(long start, long end){
+		if(runStarted){
+			throw new IllegalStateException("setFrameRange must be called before run()");
+		}
+		if(bytesToSkip != 0 || skipCalled){
+			throw new IllegalStateException("setFrameRange can not be combined with skip(seconds)");
+		}
+		if(start < 0 || end < start){
+			throw new IllegalArgumentException(String.format("Invalid frame range [%d,%d)", start, end));
+		}
+		if(format.getChannels() != 1){
+			throw new IllegalArgumentException("setFrameRange only supports mono input");
+		}
+		Encoding encoding = format.getEncoding();
+		if(!Encoding.PCM_SIGNED.equals(encoding) && !Encoding.PCM_UNSIGNED.equals(encoding)
+				&& !TarsosDSPAudioFloatConverter.PCM_FLOAT.equals(encoding)){
+			throw new IllegalArgumentException("setFrameRange only supports fixed size PCM input");
+		}
+		int expectedFrameSize = ((format.getSampleSizeInBits() + 7) / 8) * format.getChannels();
+		if(format.getSampleSizeInBits() <= 0 || format.getFrameSize() != expectedFrameSize){
+			throw new IllegalArgumentException("setFrameRange only supports fixed size PCM input");
+		}
+		rangeStart = start;
+		rangeEnd = end;
+		rangeNextWindowStart = start;
+		rangeNextReadFrame = start;
+		hasFrameRange = true;
 	}
 	
 	/**
@@ -246,60 +345,271 @@ public class AudioDispatcher implements Runnable {
 	}
 
 	public void run() {
-		
+
 		int bytesRead = 0;
-		
+
+		runStarted = true;
+
 		if(bytesToSkip!=0){
 			skipToStart();
 		}
-	
+
+		if(hasFrameRange){
+			runFrameRange();
+			return;
+		}
+
 		//Read the first (and in some cases last) audio block.
 		try {
 			//needed to get correct time info when skipping first x seconds
 			audioEvent.setBytesProcessed(bytesProcessed);
 			bytesRead = readNextAudioBlock();
 		} catch (IOException e) {
-			String message="Error while reading audio input stream: " + e.getMessage();	
+			String message="Error while reading audio input stream: " + e.getMessage();
 			LOG.warning(message);
 			throw new Error(message);
 		}
 
 		// As long as the stream has not ended
 		while (bytesRead != 0 && !stopped) {
-			
+
 			//Makes sure the right buffers are processed, they can be changed by audio processors.
 			for (final AudioProcessor processor : audioProcessors) {
 				if(!processor.process(audioEvent)){
 					//skip to the next audio processors if false is returned.
 					break;
-				}	
+				}
 			}
-			
-			if(!stopped){			
+
+			if(!stopped){
 				//Update the number of bytes processed;
 				bytesProcessed += bytesRead;
 				audioEvent.setBytesProcessed(bytesProcessed);
-					
+
 				// Read, convert and process consecutive overlapping buffers.
 				// Slide the buffer.
 				try {
 					bytesRead = readNextAudioBlock();
 					audioEvent.setOverlap(floatOverlap);
 				} catch (IOException e) {
-					String message="Error while reading audio input stream: " + e.getMessage();	
+					String message="Error while reading audio input stream: " + e.getMessage();
 					LOG.warning(message);
 					throw new Error(message);
 				}
 			}
 		}
 
-		// Notify all processors that no more data is available. 
+		// Notify all processors that no more data is available.
 		// when stop() is called processingFinished is called explicitly, no need to do this again.
 		// The explicit call is to prevent timing issues.
 		if(!stopped){
 			stop();
 		}
 	}
+
+	/**
+	 * Runs the dispatcher over an explicit absolute frame range. The input is
+	 * positioned at the range start, windows are laid out from there and no
+	 * byte outside the range is consumed. The input is left open for the
+	 * caller.
+	 */
+	private void runFrameRange() {
+		// Anchor the window grid at the selection start. When the first buffer
+		// is zero padded, the real input starts at array position 'overlap', so
+		// the array itself starts 'overlap' frames before the selection.
+		rangeNextWindowStart = zeroPadFirstBuffer ? rangeStart - floatOverlap : rangeStart;
+		try {
+			positionAtRangeStart();
+
+			while(!stopped){
+				if(nextFrameRangeWindow()){
+					for (final AudioProcessor processor : audioProcessors) {
+						if(!processor.process(audioEvent)){
+							break;
+						}
+					}
+				}
+				if(stopped || rangeReachedEnd){
+					break;
+				}
+			}
+		} catch (IOException e) {
+			String message="Error while reading audio input stream: " + e.getMessage();
+			LOG.warning(message);
+			throw new Error(message);
+		} finally {
+			if(!stopped){
+				// Notify all processors exactly once. In explicit frame range
+				// mode the caller owns the input stream, so it is not closed.
+				stopped = true;
+				for (final AudioProcessor processor : audioProcessors) {
+					processor.processingFinished();
+				}
+			}
+			bytesProcessed = rangeNextReadFrame * format.getFrameSize();
+		}
+	}
+
+	/**
+	 * Positions the input at the start of the explicit frame range. Bytes
+	 * before the range are skipped so that the caller's stream is advanced
+	 * exactly to the selection start.
+	 */
+	private void positionAtRangeStart() throws IOException {
+		if(rangePrepared){
+			return;
+		}
+		rangePrepared = true;
+		if(rangeStart >= rangeEnd){
+			// An empty selection never touches the input.
+			rangeReachedEnd = true;
+			return;
+		}
+		long bytesToSkipToRange = rangeStart * format.getFrameSize();
+		long skipped = 0;
+		while(skipped < bytesToSkipToRange){
+			long step = audioInputStream.skip(bytesToSkipToRange - skipped);
+			if(step <= 0){
+				// The input ended before the selection start: the selection
+				// contains no audio.
+				rangeReachedEnd = true;
+				return;
+			}
+			skipped += step;
+		}
+	}
+
+	/**
+	 * Produces the next window for the explicit frame range.
+	 * <p>
+	 * Windows are anchored at the selection start: the first window starts at
+	 * {@code rangeStart - overlap} when the first buffer is zero padded (so the
+	 * real input sits at array position {@code overlap}), and at
+	 * {@code rangeStart} otherwise. Consecutive windows advance by the step
+	 * size.
+	 * <p>
+	 * A window is only dispatched when it contains at least one frame that was
+	 * not yet seen in an earlier window. A trailing window that would only
+	 * repeat overlap is therefore not dispatched again.
+	 *
+	 * @return true if a window was produced and should be processed.
+	 */
+	private boolean nextFrameRangeWindow() throws IOException {
+		if(rangeReachedEnd){
+			return false;
+		}
+
+		final long windowStart = rangeNextWindowStart;
+		if(windowStart >= rangeEnd){
+			rangeReachedEnd = true;
+			return false;
+		}
+
+		final int frameSize = format.getFrameSize();
+		final int windowSize = audioFloatBuffer.length;
+		final boolean isFirst = !rangeEmittedAnyWindow;
+
+		// Position in the array where the fresh step of audio is written. The
+		// leading overlap positions either hold zeros (first, padded) or the
+		// overlap copied from the previous window.
+		final int windowOffset = (isFirst && !zeroPadFirstBuffer) ? 0 : floatOverlap;
+
+		final long arrayEnd = windowStart + windowSize;
+		long validFrom = Math.max(windowStart, rangeStart);
+		long validTo = Math.min(arrayEnd, rangeEnd);
+		long readFrom = Math.max(validFrom, rangeNextReadFrame);
+		long readTo = validTo;
+
+		// No fresh frames means this window would only repeat the previous
+		// overlap; do not dispatch it.
+		if(readFrom >= readTo){
+			rangeReachedEnd = true;
+			return false;
+		}
+
+		// Read exactly the new frames into the byte buffer.
+		int newFrameOffset = (int) (readFrom - windowStart);
+		int bytesWanted = (int) (readTo - readFrom) * frameSize;
+		int totalBytesRead = 0;
+		boolean endOfStream = false;
+		while(totalBytesRead < bytesWanted){
+			int bytesRead = audioInputStream.read(audioByteBuffer,
+					newFrameOffset * frameSize + totalBytesRead, bytesWanted - totalBytesRead);
+			if(bytesRead < 0){
+				endOfStream = true;
+				break;
+			}
+			if(bytesRead == 0){
+				continue;
+			}
+			totalBytesRead += bytesRead;
+		}
+
+		if(endOfStream){
+			// The input ended early: process what actually exists.
+			if(totalBytesRead % frameSize != 0){
+				throw new IOException(String.format(
+						"The audio input ended with an incomplete PCM frame (%d trailing bytes).",
+						totalBytesRead % frameSize));
+			}
+			readTo = readFrom + totalBytesRead / frameSize;
+			validTo = readTo;
+			rangeReachedEnd = true;
+			if(readTo <= readFrom){
+				// Nothing new was read for this window.
+				return false;
+			}
+		}else{
+			rangeReachedEnd = (readTo >= rangeEnd);
+		}
+
+		// Build the array contents.
+		if(isFirst && zeroPadFirstBuffer){
+			java.util.Arrays.fill(audioFloatBuffer, 0f);
+		}else if(!isFirst && floatOverlap > 0){
+			// The previous window's trailing overlap becomes this window's
+			// leading overlap.
+			System.arraycopy(audioFloatBuffer, floatStepSize, audioFloatBuffer, 0, floatOverlap);
+		}
+
+		int validFromInArray = (int) (validFrom - windowStart);
+		int validToInArray = (int) (validTo - windowStart);
+		java.util.Arrays.fill(audioFloatBuffer, 0,
+				Math.min(Math.max(validFromInArray, 0), windowSize), 0f);
+		java.util.Arrays.fill(audioFloatBuffer,
+				Math.min(Math.max(validToInArray, 0), windowSize), windowSize, 0f);
+
+		int newFrames = (int) (readTo - readFrom);
+		if(newFrames > 0){
+			converter.toFloatArray(audioByteBuffer, newFrameOffset * frameSize,
+					audioFloatBuffer, newFrameOffset, newFrames);
+		}
+
+		FrameSpan span = new FrameSpan(windowStart, validFrom, validTo, readFrom, readTo);
+
+		audioEvent.setFloatBuffer(audioFloatBuffer);
+		audioEvent.setOverlap(windowOffset);
+		audioEvent.setFrameSpan(span);
+		audioEvent.setBytesProcessing((int) ((validTo - validFrom) * frameSize));
+		// Absolute clock: the event is anchored at the window start.
+		bytesProcessed = windowStart * frameSize;
+		audioEvent.setBytesProcessed(bytesProcessed);
+
+		// The last-buffer zero padding switch still decides the array shape.
+		if(!zeroPadLastBuffer && validTo < arrayEnd){
+			audioFloatBuffer = java.util.Arrays.copyOf(audioFloatBuffer, validToInArray);
+			audioEvent.setFloatBuffer(audioFloatBuffer);
+		}
+
+		rangeEmittedAnyWindow = true;
+		rangeNextWindowStart = windowStart + floatStepSize;
+		if(readTo > rangeNextReadFrame){
+			rangeNextReadFrame = readTo;
+		}
+
+		return true;
+	}
+
 	
 	
 	private void skipToStart() {
@@ -324,6 +634,10 @@ public class AudioDispatcher implements Runnable {
 		stopped = true;
 		for (final AudioProcessor processor : audioProcessors) {
 			processor.processingFinished();
+		}
+		if(hasFrameRange){
+			// The caller owns the input stream in explicit frame range mode.
+			return;
 		}
 		try {
 			audioInputStream.close();
