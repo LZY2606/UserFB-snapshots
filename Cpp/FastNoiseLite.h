@@ -51,6 +51,9 @@
 #define FASTNOISELITE_H
 
 #include <cmath>
+#include <cstdint>
+
+class FastNoiseFlow;
 
 class FastNoiseLite
 {
@@ -391,6 +394,170 @@ public:
             DomainWarpFractalIndependent(x, y, z);
             break;
         }
+    }
+
+    // --- Periodic lattice Perlin derivative kernels (used by FastNoiseFlow) ---
+    //
+    // Same seed, gradient table, primes and quintic interpolation as
+    // SinglePerlin, but the integer lattice wraps with an explicit period.
+    // A non-positive period selects the ordinary (non-periodic) lattice, so
+    // existing non-periodic sampling keeps identical configuration and results.
+    // The output scale matches SinglePerlin's 2D Perlin normalization.
+
+    // Periodic 2D Perlin value and first derivatives at (x, y).
+    void SinglePerlinGradPeriodic(int seed, double x, double y, int periodX, int periodY,
+                                  float& value, float& gradX, float& gradY) const
+    {
+        int ix = FastFloor(x);
+        int iy = FastFloor(y);
+        double xd0 = x - ix;
+        double yd0 = y - iy;
+        double xd1 = xd0 - 1.0;
+        double yd1 = yd0 - 1.0;
+
+        double xs = InterpQuintic((float)xd0);
+        double ys = InterpQuintic((float)yd0);
+        double dxs = InterpQuinticDeriv((float)xd0);
+        double dys = InterpQuinticDeriv((float)yd0);
+
+        int gx0 = LatticeX(ix, periodX);
+        int gx1 = LatticeX(ix + 1, periodX);
+        int gy0 = LatticeY(iy, periodY);
+        int gy1 = LatticeY(iy + 1, periodY);
+
+        float g00x, g00y, g10x, g10y, g01x, g01y, g11x, g11y;
+        Gradient2D(seed, gx0, gy0, g00x, g00y);
+        Gradient2D(seed, gx1, gy0, g10x, g10y);
+        Gradient2D(seed, gx0, gy1, g01x, g01y);
+        Gradient2D(seed, gx1, gy1, g11x, g11y);
+
+        double n00 = g00x * xd0 + g00y * yd0;
+        double n10 = g10x * xd1 + g10y * yd0;
+        double n01 = g01x * xd0 + g01y * yd1;
+        double n11 = g11x * xd1 + g11y * yd1;
+
+        double xf0 = LerpD(n00, n10, xs);
+        double xf1 = LerpD(n01, n11, xs);
+        double yf0 = LerpD(xf0, xf1, ys);
+
+        // d/dx of the x-interpolated rows
+        double dxf0 = (n10 - n00) * dxs + LerpD(g00x, g10x, xs);
+        double dxf1 = (n11 - n01) * dxs + LerpD(g01x, g11x, xs);
+        // d/dy of the y-interpolated columns
+        double dyf0 = (n01 - n00) * dys + LerpD(g00y, g01y, ys);
+        double dyf1 = (n11 - n10) * dys + LerpD(g10y, g11y, ys);
+
+        value = (float)(yf0 * Perlin2DScale);
+        gradX = (float)(LerpD(dxf0, dxf1, ys) * Perlin2DScale);
+        gradY = (float)(LerpD(dyf0, dyf1, xs) * Perlin2DScale);
+    }
+
+    // Periodic 2D Perlin value, gradient and Hessian at (x, y).
+    void SinglePerlinGradHessianPeriodic(int seed, double x, double y, int periodX, int periodY,
+                                         float& value, float& gradX, float& gradY,
+                                         float& hessXX, float& hessXY, float& hessYY) const
+    {
+        int ix = FastFloor(x);
+        int iy = FastFloor(y);
+        double xd0 = x - ix;
+        double yd0 = y - iy;
+        double xd1 = xd0 - 1.0;
+        double yd1 = yd0 - 1.0;
+
+        double xs = InterpQuintic((float)xd0);
+        double ys = InterpQuintic((float)yd0);
+        double dxs = InterpQuinticDeriv((float)xd0);
+        double dys = InterpQuinticDeriv((float)yd0);
+        double ddxs = InterpQuinticSecondDeriv((float)xd0);
+        double ddys = InterpQuinticSecondDeriv((float)yd0);
+
+        int gx0 = LatticeX(ix, periodX);
+        int gx1 = LatticeX(ix + 1, periodX);
+        int gy0 = LatticeY(iy, periodY);
+        int gy1 = LatticeY(iy + 1, periodY);
+
+        float g00x, g00y, g10x, g10y, g01x, g01y, g11x, g11y;
+        Gradient2D(seed, gx0, gy0, g00x, g00y);
+        Gradient2D(seed, gx1, gy0, g10x, g10y);
+        Gradient2D(seed, gx0, gy1, g01x, g01y);
+        Gradient2D(seed, gx1, gy1, g11x, g11y);
+
+        double n00 = g00x * xd0 + g00y * yd0;
+        double n10 = g10x * xd1 + g10y * yd0;
+        double n01 = g01x * xd0 + g01y * yd1;
+        double n11 = g11x * xd1 + g11y * yd1;
+
+        double xf0 = LerpD(n00, n10, xs);
+        double xf1 = LerpD(n01, n11, xs);
+        double yf0 = LerpD(xf0, xf1, ys);
+
+        double dxf0 = (n10 - n00) * dxs + LerpD(g00x, g10x, xs);
+        double dxf1 = (n11 - n01) * dxs + LerpD(g01x, g11x, xs);
+        double dyf0 = (n01 - n00) * dys + LerpD(g00y, g01y, ys);
+        double dyf1 = (n11 - n10) * dys + LerpD(g10y, g11y, ys);
+
+        // Second derivatives of the x-interpolated rows (holding y fixed)
+        double ddxf0 = (n10 - n00) * ddxs + 2.0 * (g10x - g00x) * dxs;
+        double ddxf1 = (n11 - n01) * ddxs + 2.0 * (g11x - g01x) * dxs;
+        // Second derivatives of the y-interpolated columns (holding x fixed)
+        double ddyf0 = (n01 - n00) * ddys + 2.0 * (g01y - g00y) * dys;
+        double ddyf1 = (n11 - n10) * ddys + 2.0 * (g11y - g10y) * dys;
+
+        value = (float)(yf0 * Perlin2DScale);
+        gradX = (float)(LerpD(dxf0, dxf1, ys) * Perlin2DScale);
+        gradY = (float)(LerpD(dyf0, dyf1, xs) * Perlin2DScale);
+        hessXX = (float)(LerpD(ddxf0, ddxf1, ys) * Perlin2DScale);
+        hessYY = (float)(LerpD(ddyf0, ddyf1, xs) * Perlin2DScale);
+        hessXY = (float)((dys * (dxf1 - dxf0)
+                          + dxs * LerpD((double)(g10y - g00y), (double)(g11y - g01y), ys))
+                         * Perlin2DScale);
+    }
+
+private:
+    friend class FastNoiseFlow;
+
+    static constexpr float Perlin2DScale = 1.4247691104677813f;
+
+    static double LerpD(double a, double b, double t) { return a + t * (b - a); }
+
+    static float InterpQuinticDeriv(float t)
+    {
+        return 30.0f * t * t * (t * (t - 2.0f) + 1.0f);
+    }
+
+    static float InterpQuinticSecondDeriv(float t)
+    {
+        return 60.0f * t * (2.0f * t * t - 3.0f * t + 1.0f);
+    }
+
+    // Prime-multiplied lattice coordinate. A non-positive period keeps the
+    // ordinary non-periodic lattice; otherwise the integer cell wraps first.
+    static int LatticeX(int cell, int period)
+    {
+        if (period > 0) cell = ModPositive(cell, period);
+        return cell * PrimeX;
+    }
+
+    static int LatticeY(int cell, int period)
+    {
+        if (period > 0) cell = ModPositive(cell, period);
+        return cell * PrimeY;
+    }
+
+    static int ModPositive(int value, int period)
+    {
+        int r = value % period;
+        return r < 0 ? r + period : r;
+    }
+
+    // Gradient vector selected by the shared 2D gradient table.
+    void Gradient2D(int seed, int xPrimed, int yPrimed, float& gx, float& gy) const
+    {
+        int hash = Hash(seed, xPrimed, yPrimed);
+        hash ^= hash >> 15;
+        hash &= 127 << 1;
+        gx = Lookup<float>::Gradients2D[hash];
+        gy = Lookup<float>::Gradients2D[hash | 1];
     }
 
 private:
