@@ -1,0 +1,2 @@
+# task runner build output (objects, binaries, logs, generated .dsp)
+.task-build/
