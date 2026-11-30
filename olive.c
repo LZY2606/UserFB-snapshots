@@ -462,6 +462,88 @@ OLIVECDEF bool olivec_normalize_rect(int x, int y, int w, int h,
                                      size_t canvas_width, size_t canvas_height,
                                      Olivec_Normalized_Rect *nr);
 
+// ------------------------------------------------------------------
+// Palette quantization with Floyd-Steinberg error diffusion
+//
+// An Olivec_Quant_Session converts the RGBA pixels of an Olivec_Canvas
+// into 8-bit palette indices. The session keeps the diffusion state
+// between runs, so an update for a small dirty rectangle only
+// reprocesses the rows that can observe different error values.
+// Dirty rectangles use the view's own coordinates; subcanvases and
+// their padding are handled transparently and the source pixels are
+// never modified.
+//
+// Fixed point: color values are scaled by 16, matching the /16
+// diffusion weights. Every weighted error split is rounded with
+// olivec_quant_round16(): round to nearest, ties away from zero, so
+// negative values follow an explicit rule instead of relying on
+// implementation-defined signed shifts.
+typedef struct {
+    Olivec_Canvas canvas;
+    const uint32_t *palette;
+    size_t palette_count;
+    uint32_t background;
+    uint8_t *indices;
+    size_t index_stride;
+
+    // Caller-provided scratch storage. Layout (in ints):
+    //   current row input errors : 3*width
+    //   next row output errors   : 3*width
+    //   saved per-row inputs     : 3*width*height
+    int *scratch;
+    size_t scratch_ints;
+
+    // Configuration observed on the previous primed run, used to
+    // detect palette/background/size changes that invalidate state.
+    uint32_t *seen_pixels;
+    size_t seen_width, seen_height, seen_stride;
+    const uint32_t *seen_palette;
+    size_t seen_palette_count;
+    uint32_t seen_background;
+    uint8_t *seen_indices;
+    size_t seen_index_stride;
+    int *seen_scratch;
+    size_t seen_scratch_ints;
+    int primed;
+} Olivec_Quant_Session;
+
+// Scratch storage size, in ints, required for a canvas of this size.
+OLIVECDEF size_t olivec_quant_scratch_ints(size_t width, size_t height);
+
+// Round numerator*weight/16 to nearest, ties away from zero. Exposed
+// so callers can rely on the exact negative-number rounding rule.
+OLIVECDEF int olivec_quant_round16(int numerator, int weight);
+
+// (Re)bind a session to a canvas/palette/output triple. The scratch
+// buffer must stay alive for the session's lifetime. If the canvas
+// geometry, palette pointer/count or background changed since the
+// last primed run, the saved propagation state is discarded and the
+// next update processes the whole image. Returns 0 on success, -1 on
+// invalid arguments.
+OLIVECDEF int olivec_quant_begin(Olivec_Quant_Session *q, Olivec_Canvas oc,
+                                 const uint32_t *palette, size_t palette_count,
+                                 uint32_t background,
+                                 uint8_t *indices, size_t index_stride,
+                                 int *scratch, size_t scratch_ints);
+
+// Force the next update to recompute the whole image. Use this when
+// palette contents change in place (same pointer, new colors).
+OLIVECDEF void olivec_quant_invalidate(Olivec_Quant_Session *q);
+
+// Quantize the canvas. A not-yet-primed session always processes the
+// full image regardless of the rectangle. On a primed session the
+// rectangle (view coordinates, x/y/w/h) describes the modified area;
+// a zero-width or zero-height rectangle is a no-op. Processing starts
+// at the rectangle's top row and, once below its bottom row, stops as
+// soon as the error vector passed to the next row is bit-identical to
+// the saved one. *out_y1/*out_y2 receive the inclusive range of rows
+// whose index bytes actually changed (y1 > y2 means no changes).
+// Returns 0 on success, -1 on invalid arguments.
+OLIVECDEF int olivec_quant_update(Olivec_Quant_Session *q,
+                                  int dirty_x, int dirty_y,
+                                  int dirty_w, int dirty_h,
+                                  int *out_y1, int *out_y2);
+
 #endif // OLIVE_C_
 
 #ifdef OLIVEC_IMPLEMENTATION
@@ -1010,6 +1092,296 @@ OLIVECDEF void olivec_sprite_copy_bilinear(Olivec_Canvas oc, int x, int y, int w
             OLIVEC_PIXEL(oc, x, y) = olivec_pixel_bilinear(sprite, nx, ny, w, h);
         }
     }
+}
+
+// ------------------------------------------------------------------
+// Palette quantization with Floyd-Steinberg error diffusion
+//
+// Fixed point scale: 1 unit = 1/16 of an 8-bit color component.
+#define OLIVEC_QUANT_SCALE 16
+#define OLIVEC_QUANT_W_RIGHT 7
+#define OLIVEC_QUANT_W_BELOW_LEFT 3
+#define OLIVEC_QUANT_W_BELOW 5
+#define OLIVEC_QUANT_W_BELOW_RIGHT 1
+
+OLIVECDEF size_t olivec_quant_scratch_ints(size_t width, size_t height)
+{
+    // current row + next row + one saved input row per canvas row,
+    // three components each.
+    return 3*width*2 + 3*width*height;
+}
+
+// Round a fixed-point error split back to the integer scale used in
+// the row buffers. Round to nearest, ties away from zero, so negative
+// numerators have a defined result (e.g. -1/2 -> -1, not 0).
+OLIVECDEF int olivec_quant_round16(int numerator, int weight)
+{
+    int value = numerator*weight;
+    int half = 8; // 16/2
+    if (value >= 0) return (value + half)/16;
+    return -(((-value) + half)/16);
+}
+
+OLIVECDEF void olivec_quant_invalidate(Olivec_Quant_Session *q)
+{
+    q->primed = 0;
+}
+
+OLIVECDEF int olivec_quant_begin(Olivec_Quant_Session *q, Olivec_Canvas oc,
+                                 const uint32_t *palette, size_t palette_count,
+                                 uint32_t background,
+                                 uint8_t *indices, size_t index_stride,
+                                 int *scratch, size_t scratch_ints)
+{
+    if (q == NULL || oc.pixels == NULL || oc.width == 0 || oc.height == 0 ||
+        oc.stride < oc.width || palette == NULL || palette_count == 0 ||
+        palette_count > 256 || indices == NULL || index_stride < oc.width ||
+        scratch == NULL) {
+        return -1;
+    }
+    if (scratch_ints < olivec_quant_scratch_ints(oc.width, oc.height)) {
+        return -1;
+    }
+
+    // A different canvas geometry, palette, background or storage
+    // buffer makes every saved error row and every output index
+    // unusable.
+    int same_setup = q->primed &&
+        q->seen_pixels == oc.pixels &&
+        q->seen_width == oc.width &&
+        q->seen_height == oc.height &&
+        q->seen_stride == oc.stride &&
+        q->seen_palette == palette &&
+        q->seen_palette_count == palette_count &&
+        q->seen_background == background &&
+        q->seen_indices == indices &&
+        q->seen_index_stride == index_stride &&
+        q->seen_scratch == scratch &&
+        q->seen_scratch_ints == scratch_ints;
+
+    q->canvas = oc;
+    q->palette = palette;
+    q->palette_count = palette_count;
+    q->background = background;
+    q->indices = indices;
+    q->index_stride = index_stride;
+    q->scratch = scratch;
+    q->scratch_ints = scratch_ints;
+
+    if (!same_setup) {
+        q->primed = 0;
+        size_t n = 3*oc.width*2 + 3*oc.width*oc.height;
+        for (size_t i = 0; i < n; ++i) q->scratch[i] = 0;
+    }
+
+    q->seen_pixels = oc.pixels;
+    q->seen_width = oc.width;
+    q->seen_height = oc.height;
+    q->seen_stride = oc.stride;
+    q->seen_palette = palette;
+    q->seen_palette_count = palette_count;
+    q->seen_background = background;
+    q->seen_indices = indices;
+    q->seen_index_stride = index_stride;
+    q->seen_scratch = scratch;
+    q->seen_scratch_ints = scratch_ints;
+    return 0;
+}
+
+// Alpha-composite a source RGBA pixel over the fixed background and
+// return the opaque RGB scaled to the fixed-point error scale.
+static void olivec_quant_composite(uint32_t pixel, uint32_t background,
+                                   int *r, int *g, int *b)
+{
+    uint32_t sr = OLIVEC_RED(pixel);
+    uint32_t sg = OLIVEC_GREEN(pixel);
+    uint32_t sb = OLIVEC_BLUE(pixel);
+    uint32_t sa = OLIVEC_ALPHA(pixel);
+    uint32_t br = OLIVEC_RED(background);
+    uint32_t bg = OLIVEC_GREEN(background);
+    uint32_t bb = OLIVEC_BLUE(background);
+
+    // Integer over blend, matching olivec_blend_color()'s arithmetic.
+    uint32_t rr = (br*(255 - sa) + sr*sa)/255;
+    uint32_t gg = (bg*(255 - sa) + sg*sa)/255;
+    uint32_t bbb = (bb*(255 - sa) + sb*sa)/255;
+
+    *r = (int) rr*OLIVEC_QUANT_SCALE;
+    *g = (int) gg*OLIVEC_QUANT_SCALE;
+    *b = (int) bbb*OLIVEC_QUANT_SCALE;
+}
+
+// Nearest palette entry by sum of squared error on 8-bit RGB. The
+// comparison is strict, so an equal-distance tie keeps the smaller
+// index. Values are compared in fixed point; the common 16^2 factor
+// does not change the ordering.
+static size_t olivec_quant_nearest(const Olivec_Quant_Session *q,
+                                   int r, int g, int b)
+{
+    size_t best = 0;
+    int64_t best_dist = 0;
+    for (size_t i = 0; i < q->palette_count; ++i) {
+        uint32_t color = q->palette[i];
+        int pr = (int) OLIVEC_RED(color)*OLIVEC_QUANT_SCALE;
+        int pg = (int) OLIVEC_GREEN(color)*OLIVEC_QUANT_SCALE;
+        int pb = (int) OLIVEC_BLUE(color)*OLIVEC_QUANT_SCALE;
+        int dr = r - pr;
+        int dg = g - pg;
+        int db = b - pb;
+        int64_t dist = (int64_t) dr*dr + (int64_t) dg*dg + (int64_t) db*db;
+        if (i == 0 || dist < best_dist) {
+            best_dist = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+OLIVECDEF int olivec_quant_update(Olivec_Quant_Session *q,
+                                  int dirty_x, int dirty_y,
+                                  int dirty_w, int dirty_h,
+                                  int *out_y1, int *out_y2)
+{
+    if (q == NULL || q->scratch == NULL) return -1;
+
+    size_t width = q->canvas.width;
+    size_t height = q->canvas.height;
+    int *cur = q->scratch;                 // 3*width
+    int *next = q->scratch + 3*width;      // 3*width
+    int *saved = q->scratch + 6*width;     // 3*width*height
+
+    int y_start;
+    int y_dirty_last;
+    if (!q->primed) {
+        // First run (or invalidated setup): the whole image.
+        y_start = 0;
+        y_dirty_last = -1;
+    } else {
+        if (dirty_w == 0 || dirty_h == 0) {
+            if (out_y1) *out_y1 = 1;
+            if (out_y2) *out_y2 = 0;
+            return 0;
+        }
+        Olivec_Normalized_Rect nr = {0};
+        if (!olivec_normalize_rect(dirty_x, dirty_y, dirty_w, dirty_h,
+                                   width, height, &nr)) {
+            if (out_y1) *out_y1 = 1;
+            if (out_y2) *out_y2 = 0;
+            return 0;
+        }
+        y_start = nr.y1;
+        y_dirty_last = nr.y2;
+    }
+
+    // A fresh propagation starts with zero error entering the top row.
+    for (size_t x = 0; x < 3*width; ++x) {
+        cur[x] = 0;
+        next[x] = 0;
+    }
+    if (y_start > 0) {
+        // Resume from the error vector the saved run produced in the
+        // previous row: saved[k] holds the input vector of row k+1.
+        int *resume = &saved[3*width*(size_t) (y_start - 1)];
+        for (size_t x = 0; x < 3*width; ++x) cur[x] = resume[x];
+    }
+
+    int changed_y1 = -1;
+    int changed_y2 = -1;
+
+    for (int y = y_start; y < (int) height; ++y) {
+        // Recompute every row from y_start on: source pixels outside
+        // the dirty rectangle still participate through diffusion.
+        for (size_t x = 0; x < 3*width; ++x) next[x] = 0;
+
+        int mirrored = (y & 1) != 0;
+        int row_changed = 0;
+
+        for (int xx = 0; xx < (int) width; ++xx) {
+            int x = mirrored ? ((int) width - 1 - xx) : xx;
+            int er = cur[3*x + 0];
+            int eg = cur[3*x + 1];
+            int eb = cur[3*x + 2];
+
+            int sr, sg, sb;
+            olivec_quant_composite(OLIVEC_PIXEL(q->canvas, x, y),
+                                   q->background, &sr, &sg, &sb);
+            sr += er;
+            sg += eg;
+            sb += eb;
+
+            size_t index = olivec_quant_nearest(q, sr, sg, sb);
+            uint32_t chosen = q->palette[index];
+            int pr = (int) OLIVEC_RED(chosen)*OLIVEC_QUANT_SCALE;
+            int pg = (int) OLIVEC_GREEN(chosen)*OLIVEC_QUANT_SCALE;
+            int pb = (int) OLIVEC_BLUE(chosen)*OLIVEC_QUANT_SCALE;
+
+            int dr = sr - pr;
+            int dg = sg - pg;
+            int db = sb - pb;
+
+            uint8_t *out = &q->indices[(size_t) y*q->index_stride + x];
+            if (*out != (uint8_t) index) {
+                *out = (uint8_t) index;
+                row_changed = 1;
+            }
+
+            // Floyd-Steinberg neighbors, mirrored on odd rows.
+            // Off-canvas targets drop their share of the error.
+            int x_right = mirrored ? x - 1 : x + 1;
+            int x_left = mirrored ? x + 1 : x - 1;
+
+            if (x_right >= 0 && x_right < (int) width) {
+                next[3*x_right + 0] += olivec_quant_round16(dr, OLIVEC_QUANT_W_RIGHT);
+                next[3*x_right + 1] += olivec_quant_round16(dg, OLIVEC_QUANT_W_RIGHT);
+                next[3*x_right + 2] += olivec_quant_round16(db, OLIVEC_QUANT_W_RIGHT);
+            }
+            if (y + 1 < (int) height) {
+                if (x_left >= 0 && x_left < (int) width) {
+                    next[3*x_left + 0] += olivec_quant_round16(dr, OLIVEC_QUANT_W_BELOW_LEFT);
+                    next[3*x_left + 1] += olivec_quant_round16(dg, OLIVEC_QUANT_W_BELOW_LEFT);
+                    next[3*x_left + 2] += olivec_quant_round16(db, OLIVEC_QUANT_W_BELOW_LEFT);
+                }
+                next[3*x + 0] += olivec_quant_round16(dr, OLIVEC_QUANT_W_BELOW);
+                next[3*x + 1] += olivec_quant_round16(dg, OLIVEC_QUANT_W_BELOW);
+                next[3*x + 2] += olivec_quant_round16(db, OLIVEC_QUANT_W_BELOW);
+                if (x_right >= 0 && x_right < (int) width) {
+                    next[3*x_right + 0] += olivec_quant_round16(dr, OLIVEC_QUANT_W_BELOW_RIGHT);
+                    next[3*x_right + 1] += olivec_quant_round16(dg, OLIVEC_QUANT_W_BELOW_RIGHT);
+                    next[3*x_right + 2] += olivec_quant_round16(db, OLIVEC_QUANT_W_BELOW_RIGHT);
+                }
+            }
+        }
+
+        if (row_changed) {
+            if (changed_y1 < 0) changed_y1 = y;
+            changed_y2 = y;
+        }
+
+        // Past the last dirty row, identical propagation means every
+        // following row would reproduce the saved run bit for bit.
+        // Compare before overwriting the saved vector for row y.
+        int *slot = &saved[3*width*(size_t) y];
+        if (q->primed && y >= y_dirty_last && y + 1 < (int) height) {
+            int equal = 1;
+            for (size_t x = 0; x < 3*width; ++x) {
+                if (next[x] != slot[x]) { equal = 0; break; }
+            }
+            if (equal) break;
+        }
+
+        // Save the error vector that enters the next row.
+        for (size_t x = 0; x < 3*width; ++x) slot[x] = next[x];
+
+        int *swap = cur;
+        cur = next;
+        next = swap;
+    }
+
+    q->primed = 1;
+
+    if (out_y1) *out_y1 = changed_y1 < 0 ? 1 : changed_y1;
+    if (out_y2) *out_y2 = changed_y2 < 0 ? 0 : changed_y2;
+    return 0;
 }
 
 #endif // OLIVEC_IMPLEMENTATION
