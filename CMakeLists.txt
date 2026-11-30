@@ -123,6 +123,7 @@ set(SRC
 	src/sequence/Double.cpp
 	src/sequence/DoubleReader.cpp
 	src/sequence/PingPong.cpp
+	src/sequence/PlaybackCurve.cpp
 	src/sequence/Sequence.cpp
 	src/sequence/SequenceData.cpp
 	src/sequence/SequenceEntry.cpp
@@ -245,6 +246,7 @@ set(PUBLIC_HDR
 	include/sequence/Double.h
 	include/sequence/DoubleReader.h
 	include/sequence/PingPong.h
+	include/sequence/PlaybackCurve.h
 	include/sequence/SequenceData.h
 	include/sequence/SequenceEntry.h
 	include/sequence/Sequence.h
@@ -1303,8 +1305,5 @@ if(WITH_DOCS OR WITH_BINDING_DOCS)
 	install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/doc/ DESTINATION ${DOCUMENTATION_INSTALL_PATH})
 endif()
 
-# Task entry binds the requested new production implementation and header.
-if(AUD_TASK_TARGET)
-  target_sources(audaspace PRIVATE src/sequence/PlaybackCurve.cpp)
-  target_compile_options(audaspace PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/include/sequence/PlaybackCurve.h")
-endif()
+# The playback speed curve implementation is part of the regular source and
+# header lists above, so it is built in every configuration.

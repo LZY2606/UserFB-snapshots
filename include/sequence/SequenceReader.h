@@ -24,11 +24,17 @@
 
 #include "IReader.h"
 #include "devices/ReadDevice.h"
+#include "util/Buffer.h"
+
+#include <list>
+#include <memory>
+#include <utility>
 
 AUD_NAMESPACE_BEGIN
 
 class SequenceHandle;
 class SequenceData;
+class SequenceEntry;
 
 /**
  * This reader plays back sequenced entries.
@@ -66,9 +72,35 @@ private:
 	 */
 	int m_entry_status;
 
+	/**
+	 * Readers for entries with a local playback speed curve.
+	 * Each entry id is paired with its resampling reader.
+	 */
+	std::list<std::pair<int, std::shared_ptr<IReader> > > m_curve_readers;
+
+	/**
+	 * Reusable buffer for curved entry PCM.
+	 */
+	Buffer m_curve_buffer;
+
 	// delete copy constructor and operator=
 	SequenceReader(const SequenceReader&) = delete;
 	SequenceReader& operator=(const SequenceReader&) = delete;
+
+	/**
+	 * Creates, updates or disposes the readers of curved entries so that they
+	 * follow curve replacement, clearing, moves and sound replacement.
+	 */
+	void updateCurveReaders();
+
+	/**
+	 * Renders all curved entries active at the current output position and
+	 * adds their PCM to the buffer produced by the read device.
+	 * \param buffer The output buffer shared with the read device.
+	 * \param pos Offset of the chunk inside the current read request.
+	 * \param length Chunk length in output frames.
+	 */
+	void mixCurveReaders(sample_t* buffer, int pos, int length);
 
 public:
 	/**

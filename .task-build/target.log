@@ -1,0 +1,23 @@
+CASE phase halfframe_window checks=5
+CASE phase knot_mixed_rates_tail checks=2
+CASE phase skip_absolute_offset checks=2
+CASE phase chunk_equivalence checks=601
+CASE phase rate_boundaries checks=3
+GROUP phase cases=5 checks=613 COMPLETE
+CASE live_edits replace_curve checks=130
+CASE live_edits clear_restores_plain checks=130
+CASE live_edits move_entry checks=193
+CASE live_edits set_sound checks=3
+CASE live_edits null_sound checks=65
+CASE live_edits invalid_keeps_state checks=11
+CASE live_edits seek_suffix checks=160
+GROUP live_edits cases=7 checks=692 COMPLETE
+CASE streaming continuous_budget checks=4
+CASE streaming seek_budget checks=3
+CASE streaming block_boundary_tail checks=23
+CASE streaming two_readers checks=4
+CASE streaming overlapping_entries checks=400
+CASE streaming reader_before_curve checks=193
+CASE streaming extreme_source_rates checks=3
+GROUP streaming cases=7 checks=630 COMPLETE
+TARGET_COMPLETE cases=19

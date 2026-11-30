@@ -45,7 +45,8 @@ SequenceEntry::SequenceEntry(std::shared_ptr<ISound> sound, double begin, double
 	m_volume(1, 1.0f),
 	m_pitch(1, 1.0f),
 	m_location(3),
-	m_orientation(4)
+	m_orientation(4),
+	m_curve_status(0)
 {
 	Quaternion q;
 	m_orientation.write(q.get());

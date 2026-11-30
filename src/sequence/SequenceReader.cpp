@@ -16,14 +16,18 @@
 
 #include "sequence/SequenceReader.h"
 #include "sequence/SequenceData.h"
+#include "sequence/SequenceEntry.h"
 #include "Exception.h"
 #include "SequenceHandle.h"
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <cmath>
 
 AUD_NAMESPACE_BEGIN
+
+std::shared_ptr<IReader> createPlaybackEntryReader(std::shared_ptr<SequenceEntry> entry, Specs specs);
 
 SequenceReader::SequenceReader(std::shared_ptr<SequenceData> sequence, ResampleQuality quality) :
 	m_position(0), m_device(sequence->m_specs), m_sequence(sequence), m_status(0), m_entry_status(0)
@@ -51,6 +55,11 @@ void SequenceReader::seek(int position)
 	{
 		handle->seek(position / (double)m_sequence->m_specs.rate);
 	}
+
+	for(auto& curved : m_curve_readers)
+	{
+		curved.second->seek(position);
+	}
 }
 
 int SequenceReader::getLength() const
@@ -66,6 +75,75 @@ int SequenceReader::getPosition() const
 Specs SequenceReader::getSpecs() const
 {
 	return m_sequence->m_specs;
+}
+
+void SequenceReader::updateCurveReaders()
+{
+	std::list<std::pair<int, std::shared_ptr<IReader> > > readers;
+
+	auto hit = m_curve_readers.begin();
+
+	for(auto& entry : m_sequence->m_entries)
+	{
+		bool curved = false;
+		int id = entry->getID();
+
+		{
+			std::lock_guard<ILockable> lock(*entry);
+			curved = entry->hasPlaybackCurve();
+		}
+
+		// readers are kept ordered by entry id, mirroring the handle list
+		while(hit != m_curve_readers.end() && hit->first < id)
+			hit++;
+
+		if(!curved)
+			continue;
+
+		if(hit != m_curve_readers.end() && hit->first == id)
+		{
+			readers.push_back(*hit);
+			hit++;
+			continue;
+		}
+
+		try
+		{
+			std::shared_ptr<IReader> reader =
+				createPlaybackEntryReader(entry, m_sequence->m_specs);
+			reader->seek(m_position);
+			readers.emplace_back(id, reader);
+		}
+		catch(Exception&)
+		{
+			// unreadable sound: skip until it becomes readable again
+		}
+	}
+
+	m_curve_readers = readers;
+}
+
+void SequenceReader::mixCurveReaders(sample_t* buffer, int pos, int length)
+{
+	if(m_curve_readers.empty())
+		return;
+
+	const int channels = int(m_sequence->m_specs.channels);
+	m_curve_buffer.assureSize((long long)length * channels * sizeof(sample_t));
+	sample_t* temp = m_curve_buffer.getBuffer();
+
+	for(auto& curved : m_curve_readers)
+	{
+		std::memset(temp, 0, (long long)length * channels * sizeof(sample_t));
+
+		int got = length;
+		bool eos = false;
+		curved.second->read(got, eos, temp);
+
+		for(int i = 0; i < got; i++)
+			for(int c = 0; c < channels; c++)
+				buffer[(pos + i) * channels + c] += temp[i * channels + c];
+	}
 }
 
 void SequenceReader::read(int& length, bool& eos, sample_t* buffer)
@@ -148,6 +226,10 @@ void SequenceReader::read(int& length, bool& eos, sample_t* buffer)
 		m_entry_status = m_sequence->m_entry_status;
 	}
 
+	// curved entries can appear, disappear or change without touching the
+	// entry list status, so their readers are reconciled on every read
+	updateCurveReaders();
+
 	Specs specs = m_sequence->m_specs;
 	int pos = 0;
 	double time = double(m_position) / double(specs.rate);
@@ -184,6 +266,10 @@ void SequenceReader::read(int& length, bool& eos, sample_t* buffer)
 		m_device.setListenerVelocity(v2 * m_sequence->m_fps);
 
 		m_device.read(reinterpret_cast<data_t*>(buffer + specs.channels * pos), len);
+
+		// curved entries bypass the read device and are added directly so
+		// their sample accurate mapping is preserved
+		mixCurveReaders(buffer, pos, len);
 
 		pos += len;
 		time += double(len) / double(specs.rate);

@@ -23,15 +23,18 @@
  */
 
 #include "sequence/AnimateableProperty.h"
+#include "sequence/PlaybackCurve.h"
 #include "sequence/SequenceData.h"
 #include "util/ILockable.h"
 
 #include <mutex>
 #include <memory>
+#include <vector>
 
 AUD_NAMESPACE_BEGIN
 
 class ISound;
+class PlaybackEntryReader;
 
 /**
  * This class represents a sequenced entry in a sequencer sound.
@@ -39,6 +42,7 @@ class ISound;
 class AUD_API SequenceEntry : public ILockable
 {
 	friend class SequenceHandle;
+	friend class PlaybackEntryReader;
 private:
 	/// The status of the entry. Changes every time a non-animated parameter changes.
 	int m_status;
@@ -114,6 +118,12 @@ private:
 
 	/// The animated orientation.
 	AnimateableProperty m_orientation;
+
+	/// The local playback speed curve, empty if not configured.
+	std::vector<PlaybackPoint> m_playback_curve;
+
+	/// Bumped every time the playback curve is replaced or cleared.
+	int m_curve_status;
 
 	// delete copy constructor and operator=
 	SequenceEntry(const SequenceEntry&) = delete;
@@ -315,6 +325,33 @@ public:
 	 * \return Whether the action succeeded.
 	 */
 	void setConeVolumeOuter(float volume);
+
+	/**
+	 * Installs a local playback speed curve.
+	 * The curve needs at least two points, the first point must have time 0,
+	 * all times must be finite, non negative and strictly increasing and all
+	 * rates must be finite within [0.125, 8]. Curve time is measured in
+	 * seconds relative to the entry begin.
+	 * \param curve The new playback speed curve.
+	 * \exception std::invalid_argument The curve does not satisfy the
+	 *            constraints above; the previously installed curve and the
+	 *            playback state are left unchanged in that case.
+	 */
+	void setPlaybackCurve(const std::vector<PlaybackPoint>& curve);
+
+	/**
+	 * Removes the local playback speed curve.
+	 * Without an installed curve the entry keeps using the ordinary pitch
+	 * based playback path. Calling this on an entry without a curve has no
+	 * side effects.
+	 */
+	void clearPlaybackCurve();
+
+	/**
+	 * Reports whether a local playback speed curve is installed.
+	 * \return Whether a curve is currently configured.
+	 */
+	bool hasPlaybackCurve() const;
 };
 
 AUD_NAMESPACE_END

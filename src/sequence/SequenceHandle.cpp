@@ -143,6 +143,20 @@ void SequenceHandle::stop()
 
 void SequenceHandle::update(double position, float frame, float fps)
 {
+	{
+		std::lock_guard<ILockable> lock(*m_entry);
+
+		// while a local playback speed curve is installed, the dedicated
+		// PlaybackEntryReader owns the mapping, so the device path must stay
+		// silent and never create a second stream for the sound
+		if(m_entry->hasPlaybackCurve())
+		{
+			if(m_handle.get())
+				stop();
+			return;
+		}
+	}
+
 	if(m_sound_status != m_entry->m_sound_status)
 	{
 		// if a new sound has been set, it's possible to get valid again!
@@ -235,6 +249,18 @@ bool SequenceHandle::seek(double position)
 	if(!m_valid)
 		// sound not valid, aborting
 		return false;
+
+	{
+		std::lock_guard<ILockable> lock(*m_entry);
+
+		// curved entries are rendered by PlaybackEntryReader, not the device
+		if(m_entry->hasPlaybackCurve())
+		{
+			if(m_handle.get())
+				stop();
+			return false;
+		}
+	}
 
 	if(!updatePosition(position))
 		// no handle, aborting
