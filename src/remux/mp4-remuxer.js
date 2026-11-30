@@ -158,6 +158,20 @@ class MP4Remuxer {
                 metabox = MP4.generateInitSegment(metadata);
             }
         } else if (type === 'video') {
+            let previousMeta = this._videoMeta;
+            if (previousMeta != null && this._isSameVideoConfig(previousMeta, metadata)) {
+                // Identical configuration: keep the current initialization segment,
+                // do not start a new generation.
+                Log.v(this.TAG, 'Video configuration unchanged, skipping init segment');
+                this._videoMeta = metadata;
+                return;
+            }
+            if (previousMeta != null) {
+                // A real configuration change: release the last frame still waiting
+                // in the remuxer under the outgoing configuration before emitting
+                // the new initialization segment.
+                this.flushStashedSamples();
+            }
             this._videoMeta = metadata;
             metabox = MP4.generateInitSegment(metadata);
         } else {
@@ -175,6 +189,40 @@ class MP4Remuxer {
             container: `${type}/${container}`,
             mediaDuration: metadata.duration  // in timescale 1000 (milliseconds)
         });
+    }
+
+    _isSameVideoConfig(a, b) {
+        return MP4Remuxer._isSameAudioVisualConfig(a, b);
+    }
+
+    static _isSameAudioVisualConfig(a, b) {
+        let colorA = a.videoColorConfig || null;
+        let colorB = b.videoColorConfig || null;
+
+        if (colorA == null || colorB == null) {
+            if (colorA !== colorB) {
+                return false;
+            }
+        } else if (colorA.colour_primaries !== colorB.colour_primaries ||
+                   colorA.transfer_characteristics !== colorB.transfer_characteristics ||
+                   colorA.matrix_coefficients !== colorB.matrix_coefficients ||
+                   colorA.full_range !== colorB.full_range) {
+            return false;
+        }
+
+        return MP4Remuxer._isSameBytes(a.avcc, b.avcc);
+    }
+
+    static _isSameBytes(a, b) {
+        if (a == null || b == null || a.byteLength !== b.byteLength) {
+            return false;
+        }
+        for (let i = 0; i < a.byteLength; i++) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     _calculateDtsBase(audioTrack, videoTrack) {

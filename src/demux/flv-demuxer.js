@@ -876,27 +876,8 @@ class FLVDemuxer {
             return;
         }
 
-        let meta = this._videoMetadata;
-        let track = this._videoTrack;
         let le = this._littleEndian;
         let v = new DataView(arrayBuffer, dataOffset, dataSize);
-
-        if (!meta) {
-            if (this._hasVideo === false && this._hasVideoFlagOverrided === false) {
-                this._hasVideo = true;
-                this._mediaInfo.hasVideo = true;
-            }
-
-            meta = this._videoMetadata = {};
-            meta.type = 'video';
-            meta.id = track.id;
-            meta.timescale = this._timescale;
-            meta.duration = this._duration;
-        } else {
-            if (typeof meta.avcc !== 'undefined') {
-                Log.w(this.TAG, 'Found another AVCDecoderConfigurationRecord!');
-            }
-        }
 
         let version = v.getUint8(0);  // configurationVersion
         let avcProfile = v.getUint8(1);  // avcProfileIndication
@@ -908,9 +889,9 @@ class FLVDemuxer {
             return;
         }
 
-        this._naluLengthSize = (v.getUint8(4) & 3) + 1;  // lengthSizeMinusOne
-        if (this._naluLengthSize !== 3 && this._naluLengthSize !== 4) {  // holy shit!!!
-            this._onError(DemuxErrors.FORMAT_ERROR, `Flv: Strange NaluLengthSizeMinusOne: ${this._naluLengthSize - 1}`);
+        let naluLengthSize = (v.getUint8(4) & 3) + 1;  // lengthSizeMinusOne
+        if (naluLengthSize !== 3 && naluLengthSize !== 4) {  // holy shit!!!
+            this._onError(DemuxErrors.FORMAT_ERROR, `Flv: Strange NaluLengthSizeMinusOne: ${naluLengthSize - 1}`);
             return;
         }
 
@@ -923,24 +904,112 @@ class FLVDemuxer {
         }
 
         let offset = 6;
+        let spsList = [];
 
         for (let i = 0; i < spsCount; i++) {
+            if (offset + 2 > dataSize) {
+                Log.w(this.TAG, 'Flv: Invalid AVCDecoderConfigurationRecord, SPS length overflow!');
+                return;
+            }
             let len = v.getUint16(offset, !le);  // sequenceParameterSetLength
             offset += 2;
 
             if (len === 0) {
                 continue;
             }
+            if (offset + len > dataSize) {
+                Log.w(this.TAG, 'Flv: Invalid AVCDecoderConfigurationRecord, SPS data overflow!');
+                return;
+            }
 
             // Notice: Nalu without startcode header (00 00 00 01)
             let sps = new Uint8Array(arrayBuffer, dataOffset + offset, len);
             offset += len;
 
-            let config = SPSParser.parseSPS(sps);
-            if (i !== 0) {
-                // ignore other sps's config
+            spsList.push({
+                data: sps,
+                config: SPSParser.parseSPS(sps)
+            });
+        }
+
+        // Check the video signal colour description of every non-empty SPS in this
+        // record before applying the candidate configuration. Do not wait for a PPS
+        // or for a picture to select an SPS.
+        let colorConfig = FLVDemuxer._resolveVideoColorConfig(spsList);
+        if (colorConfig.conflict) {
+            // Reject the candidate configuration as a whole and keep using the
+            // previous one, so that previously buffered material stays playable.
+            Log.w(this.TAG, 'Flv: Conflicting AVC video signal colour descriptions, ' +
+                'rejecting AVCDecoderConfigurationRecord');
+            return;
+        }
+
+        if (offset >= dataSize) {
+            this._onError(DemuxErrors.FORMAT_ERROR, 'Flv: Invalid AVCDecoderConfigurationRecord: No PPS');
+            return;
+        }
+        let ppsCount = v.getUint8(offset);  // numOfPictureParameterSets
+        if (ppsCount === 0) {
+            this._onError(DemuxErrors.FORMAT_ERROR, 'Flv: Invalid AVCDecoderConfigurationRecord: No PPS');
+            return;
+        } else if (ppsCount > 1) {
+            Log.w(this.TAG, `Flv: Strange AVCDecoderConfigurationRecord: PPS Count = ${ppsCount}`);
+        }
+
+        offset++;
+
+        for (let i = 0; i < ppsCount; i++) {
+            if (offset + 2 > dataSize) {
+                Log.w(this.TAG, 'Flv: Invalid AVCDecoderConfigurationRecord, PPS length overflow!');
+                return;
+            }
+            let len = v.getUint16(offset, !le);  // pictureParameterSetLength
+            offset += 2;
+
+            if (len === 0) {
                 continue;
             }
+            if (offset + len > dataSize) {
+                Log.w(this.TAG, 'Flv: Invalid AVCDecoderConfigurationRecord, PPS data overflow!');
+                return;
+            }
+
+            // pps is useless for extracting video information
+            offset += len;
+        }
+
+        let track = this._videoTrack;
+        let previousMeta = this._videoMetadata;
+        let meta = null;
+
+        if (!previousMeta) {
+            if (this._hasVideo === false && this._hasVideoFlagOverrided === false) {
+                this._hasVideo = true;
+                this._mediaInfo.hasVideo = true;
+            }
+
+            meta = {};
+            meta.type = 'video';
+            meta.id = track.id;
+            meta.timescale = this._timescale;
+            meta.duration = this._duration;
+        } else {
+            if (typeof previousMeta.avcc !== 'undefined') {
+                Log.w(this.TAG, 'Found another AVCDecoderConfigurationRecord!');
+            }
+            // Emit a fresh metadata object for every accepted record, so that the
+            // remuxer still holds the previous configuration while finishing the
+            // pending samples of the outgoing one.
+            meta = Object.assign({}, previousMeta);
+        }
+
+        this._videoMetadata = meta;
+        this._naluLengthSize = naluLengthSize;
+
+        // Extract video information from the first non-empty SPS only
+        let firstSPS = spsList.length > 0 ? spsList[0] : null;
+        if (firstSPS) {
+            let config = firstSPS.config;
 
             meta.codecWidth = config.codec_size.width;
             meta.codecHeight = config.codec_size.height;
@@ -964,7 +1033,7 @@ class FLVDemuxer {
             let fps_num = meta.frameRate.fps_num;
             meta.refSampleDuration = meta.timescale * (fps_den / fps_num);
 
-            let codecArray = sps.subarray(1, 4);
+            let codecArray = firstSPS.data.subarray(1, 4);
             let codecString = 'avc1.';
             for (let j = 0; j < 3; j++) {
                 let h = codecArray[j].toString(16);
@@ -999,26 +1068,10 @@ class FLVDemuxer {
             }
         }
 
-        let ppsCount = v.getUint8(offset);  // numOfPictureParameterSets
-        if (ppsCount === 0) {
-            this._onError(DemuxErrors.FORMAT_ERROR, 'Flv: Invalid AVCDecoderConfigurationRecord: No PPS');
-            return;
-        } else if (ppsCount > 1) {
-            Log.w(this.TAG, `Flv: Strange AVCDecoderConfigurationRecord: PPS Count = ${ppsCount}`);
-        }
-
-        offset++;
-
-        for (let i = 0; i < ppsCount; i++) {
-            let len = v.getUint16(offset, !le);  // pictureParameterSetLength
-            offset += 2;
-
-            if (len === 0) {
-                continue;
-            }
-
-            // pps is useless for extracting video information
-            offset += len;
+        if (colorConfig.color) {
+            meta.videoColorConfig = colorConfig.color;
+        } else {
+            delete meta.videoColorConfig;
         }
 
         meta.avcc = new Uint8Array(dataSize);
@@ -1036,6 +1089,52 @@ class FLVDemuxer {
         // notify new metadata
         this._dispatch = false;
         this._onTrackMetadata('video', meta);
+    }
+
+    static _resolveVideoColorConfig(spsList) {
+        let declaredCount = 0;
+        let reference = null;
+
+        for (let i = 0; i < spsList.length; i++) {
+            let signal = spsList[i].config.video_signal;
+            if (!signal || !signal.present) {
+                continue;
+            }
+            declaredCount++;
+
+            // A video signal declaration without detailed colour fields is
+            // compared using three unspecified values (2, 2, 2).
+            let color = {
+                colour_primaries: signal.colour_description_present ? signal.colour_primaries : 2,
+                transfer_characteristics: signal.colour_description_present ? signal.transfer_characteristics : 2,
+                matrix_coefficients: signal.colour_description_present ? signal.matrix_coefficients : 2,
+                full_range: signal.full_range === true
+            };
+
+            if (reference === null) {
+                reference = color;
+            } else if (!FLVDemuxer._isSameVideoColorConfig(reference, color)) {
+                return {conflict: true, color: null};
+            }
+        }
+
+        if (declaredCount === 0) {
+            // No video signal declared at all: do not guess a colour description.
+            return {conflict: false, color: null};
+        }
+        if (declaredCount !== spsList.length) {
+            // Mixing declared and undeclared SPSs is a conflict.
+            return {conflict: true, color: null};
+        }
+
+        return {conflict: false, color: reference};
+    }
+
+    static _isSameVideoColorConfig(a, b) {
+        return a.colour_primaries === b.colour_primaries &&
+               a.transfer_characteristics === b.transfer_characteristics &&
+               a.matrix_coefficients === b.matrix_coefficients &&
+               a.full_range === b.full_range;
     }
 
     _parseAVCVideoData(arrayBuffer, dataOffset, dataSize, tagTimestamp, tagPosition, frameType, cts) {

@@ -127,6 +127,14 @@ class SPSParser {
         let sar_width = 1, sar_height = 1;
         let fps = 0, fps_fixed = true, fps_num = 0, fps_den = 0;
 
+        let video_signal_type_present_flag = false;
+        let video_format = 5;  // unspecified
+        let video_full_range_flag = false;
+        let colour_description_present_flag = false;
+        let colour_primaries = 2;  // unspecified
+        let transfer_characteristics = 2;  // unspecified
+        let matrix_coefficients = 2;  // unspecified
+
         let vui_parameters_present_flag = gb.readBool();
         if (vui_parameters_present_flag) {
             if (gb.readBool()) {  // aspect_ratio_info_present_flag
@@ -147,9 +155,14 @@ class SPSParser {
                 gb.readBool();  // overscan_appropriate_flag
             }
             if (gb.readBool()) {  // video_signal_type_present_flag
-                gb.readBits(4);  // video_format & video_full_range_flag
+                video_signal_type_present_flag = true;
+                video_format = gb.readBits(3);  // video_format
+                video_full_range_flag = gb.readBool();
                 if (gb.readBool()) {  // colour_description_present_flag
-                    gb.readBits(24);  // colour_primaries & transfer_characteristics & matrix_coefficients
+                    colour_description_present_flag = true;
+                    colour_primaries = gb.readByte();
+                    transfer_characteristics = gb.readByte();
+                    matrix_coefficients = gb.readByte();
                 }
             }
             if (gb.readBool()) {  // chroma_loc_info_present_flag
@@ -222,6 +235,16 @@ class SPSParser {
             present_size: {
                 width: present_width,
                 height: codec_height
+            },
+
+            video_signal: {
+                present: video_signal_type_present_flag,
+                video_format: video_format,
+                full_range: video_full_range_flag,
+                colour_description_present: colour_description_present_flag,
+                colour_primaries: colour_primaries,
+                transfer_characteristics: transfer_characteristics,
+                matrix_coefficients: matrix_coefficients
             }
         };
     }

@@ -22,7 +22,7 @@ class MP4 {
 
     static init() {
         MP4.types = {
-            avc1: [], avcC: [], btrt: [], dinf: [],
+            avc1: [], avcC: [], btrt: [], colr: [], dinf: [],
             dref: [], esds: [], ftyp: [], hdlr: [],
             mdat: [], mdhd: [], mdia: [], mfhd: [],
             minf: [], moof: [], moov: [], mp4a: [],
@@ -429,7 +429,27 @@ class MP4 {
             0x00, 0x18,              // depth
             0xFF, 0xFF               // pre_defined = -1
         ]);
-        return MP4.box(MP4.types.avc1, data, MP4.box(MP4.types.avcC, avcc));
+        let children = [data, MP4.box(MP4.types.avcC, avcc)];
+        if (meta.videoColorConfig) {
+            children.push(MP4.colr(meta.videoColorConfig));
+        }
+        return MP4.box.apply(null, [MP4.types.avc1].concat(children));
+    }
+
+    // Colour information box, using the nclx colour type
+    static colr(colorConfig) {
+        let fullRange = colorConfig.full_range ? 0x80 : 0x00;
+        let data = new Uint8Array([
+            0x6E, 0x63, 0x6C, 0x78,                 // colour_type: 'nclx'
+            (colorConfig.colour_primaries >>> 8) & 0xFF,  // colour_primaries: 2 bytes
+            (colorConfig.colour_primaries) & 0xFF,
+            (colorConfig.transfer_characteristics >>> 8) & 0xFF,  // transfer_characteristics
+            (colorConfig.transfer_characteristics) & 0xFF,
+            (colorConfig.matrix_coefficients >>> 8) & 0xFF,  // matrix_coefficients
+            (colorConfig.matrix_coefficients) & 0xFF,
+            fullRange                               // full_range_flag: 1 bit + reserved: 7 bits
+        ]);
+        return MP4.box(MP4.types.colr, data);
     }
 
     // Movie Extends box
