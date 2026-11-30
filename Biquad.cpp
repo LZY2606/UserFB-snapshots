@@ -91,6 +91,10 @@ BiquadChain::BiquadChain(int count){
 }
 
 
+BiquadChain::~BiquadChain(){
+}
+
+
 void BiquadChain::resize(int count){
     allocate(count);
 }

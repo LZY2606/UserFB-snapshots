@@ -28,6 +28,9 @@
  */
 
 
+#ifndef BUTTERWORTH_H
+#define BUTTERWORTH_H
+
 #include "Biquad.h"
 
 typedef complex <double> complex_double;
@@ -115,4 +118,6 @@ private:
     int nba;
     double * ba;
 };
+
+#endif // BUTTERWORTH_H
 
