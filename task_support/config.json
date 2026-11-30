@@ -1,0 +1,14 @@
+{
+  "target": "test/scene/shadow-face-atlas.target.mjs",
+  "production": [
+    "src/scene/lighting/shadow-face-atlas.js"
+  ],
+  "groups": [
+    "allocator",
+    "pipeline",
+    "shader"
+  ],
+  "example": "examples/shadow-face-atlas.mjs",
+  "artifact": "atlas.json",
+  "kind": "atlas"
+}

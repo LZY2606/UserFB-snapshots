@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/playcanvas/engine",
+  "commit": "966b8fe18998ffe4a70fcef5001e76f288a099f0",
+  "license": "MIT",
+  "export": [
+    "src/**",
+    "LICENSE",
+    "package.json"
+  ],
+  "support": "task_support为固定运行脚手架，不含目标生产实现、新测试或新示例",
+  "excluded": "examples原素材、上游test/docs/scripts/npm锁/开发工具；不属于direct ESM入口运行闭包。"
+}
