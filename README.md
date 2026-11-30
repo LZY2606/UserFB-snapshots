@@ -20,6 +20,85 @@ Here's one of my drawings from the plotter...
 
 ![Example](http://i.imgur.com/NbgpUhQ.jpg)
 
+## Styled Ink Rendering and Crossing Knock-Out
+
+`Render`, `RenderWithMatrix` and `Paths` keep producing plain unstyled
+polylines. For drawings that carry stroke styles, the scene additionally
+exposes `RenderInk` and `RenderInkWithMatrix`, which return `InkSegments`:
+
+```go
+type InkStyle struct {
+    ID      uint64   // unique, non-zero ID assigned by the caller
+    Width   float64  // pixel stroke width, must be > 0
+    Gap     float64  // extra white margin around a nearer crossing, >= 0
+    DashOn  float64  // both zero => solid; otherwise both must be > 0
+    DashOff float64
+    Phase   float64  // dash grid shift, may be negative
+}
+
+type InkStyleFunc func(shapeIndex, pathIndex int) (InkStyle, error)
+
+segments, err := scene.RenderInk(eye, center, up, width, height,
+    fovy, near, far, step, styleFunc)
+```
+
+`RenderInk` builds the same `LookAt`/`Perspective` matrix as `Render` and
+delegates to `RenderInkWithMatrix`. The callback is keyed by the top-level
+shape slot and the path slot inside that shape's `Paths`. Every style is
+resolved and validated before geometry is produced, so an error (including a
+duplicate or zero ID, an invalid width/gap/dash, or a callback error) returns
+no partial results.
+
+Each returned `InkSegment` carries its `ID`, pixel-coordinate polyline,
+`Width`, `Gap`, and `StartS`/`EndS` accumulated along the **complete source
+path**. `s` is pixel arc length measured after perspective division and the
+viewport transform; parts removed by occlusion, frustum clipping or dashing
+still consume length, while zero-length edges consume none. Solid ink covers
+the whole `s` domain. Dashed ink is present where
+`mod(s+Phase, DashOn+DashOff)` lies in `[0, DashOn)`: the grid is global to
+the source path, so polyline refinement, viewport detours, occlusion and
+clipping never restart the phase.
+
+The pipeline preserves the original solid-occlusion sampling: with
+`step > 0` the paths are `Chop(step)`-ed by world length, `Scene.Visible` is
+called on each pair of adjacent samples, and only an edge whose two endpoints
+are both visible survives; with `step == 0` the original adjacent points are
+tested the same way. No continuous occlusion solver is added. Surviving edges
+then undergo continuous clipping against the six homogeneous frustum planes
+(`-w <= x,y,z <= w`), retaining the source parameter at every cut rather than
+just checking whether both projected endpoints lie inside the clip box.
+
+### Frozen candidate set
+
+All clipped, occlusion-filtered and dash-expanded ink pieces are frozen into
+one candidate set before any crossing is resolved. For two candidates A and B
+with different IDs, a point `p` on B is erased from B's centerline when its
+clamped nearest point `q` on A's screen segment satisfies
+
+```
+distance(p, q) < WidthA/2 + GapA + WidthB/2
+```
+
+and the NDC depth of `q` (linearly interpolated along A's screen segment) is
+strictly smaller than that of `p`. If the absolute depth difference is at
+most `1e-10`, the smaller ID wins instead. Round end caps follow the same
+clamped-nearest-point definition, so dash gaps produce no capsule. Segments
+sharing an ID never erase each other, which keeps polyline joints intact.
+Coverage and the depth inequality are solved jointly as piecewise analytic
+intervals — no fixed-step sampling guesses the gaps — so near-parallel lines
+that swap depth inside one overlapping capsule region are truncated exactly
+at the switch. Candidates that are themselves deleted remain in the frozen
+set and still participate in every other comparison, so results never depend
+on submission order. Each target segment loses the union of all qualifying
+intervals; surviving pieces are joined only when they stay `s`-continuous on
+the same source path.
+
+`InkSegments` can be serialized with `ToSVG`/`WriteToSVG`. Every fragment
+keeps its own width with round line caps and joins, and no
+`stroke-dasharray` is emitted because the dash geometry has already been
+expanded into real ink. See `examples/ink` for a solid crossing, a dashed
+gap crossing and a depth-swap crossing.
+
 ## Installation
 
 	go get github.com/fogleman/ln/ln
