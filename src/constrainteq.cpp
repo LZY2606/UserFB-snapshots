@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -1010,11 +1011,22 @@ void ConstraintBase::GenerateEquations(Sketch *sketch, IdList<Equation,hEquation
             EntityBase *arc  = sketch->GetEntity(entityA);
             EntityBase *line = sketch->GetEntity(entityB);
 
+            ExprVector ld = line->VectorGetExprs();
+
+            if(arc->type == Entity::Type::ELLIPTIC_ARC) {
+                // The true tangent to the ellipse at the selected endpoint;
+                // the line must be parallel to it within the workplane.
+                ExprVector tangent = arc->EllipticArcTangentExprs(other);
+                ExprVector wn = (workplane == EntityBase::FREE_IN_3D)
+                                    ? arc->Normal()->NormalExprsN()
+                                    : sketch->GetEntity(workplane)->Normal()->NormalExprsN();
+                AddEq(l, ld.Cross(tangent).Dot(wn), 0);
+                return;
+            }
+
             ExprVector ac = sketch->GetEntity(arc->point[0])->PointGetExprs();
             ExprVector ap =
                 sketch->GetEntity(arc->point[other ? 2 : 1])->PointGetExprs();
-
-            ExprVector ld = line->VectorGetExprs();
 
             // The line is perpendicular to the radius
             AddEq(l, ld.Dot(ac.Minus(ap)), 0);
@@ -1063,6 +1075,10 @@ void ConstraintBase::GenerateEquations(Sketch *sketch, IdList<Equation,hEquation
                     // an endpoint; so that's normal to the tangent, not
                     // parallel.
                     parallel = !parallel;
+                } else if(e->type == Entity::Type::ELLIPTIC_ARC) {
+                    // The true tangent to the ellipse at the chosen end,
+                    // never the center-to-endpoint radius.
+                    dir[i] = e->EllipticArcTangentExprs(oth);
                 } else if(e->type == Entity::Type::CUBIC) { // BRANCH_ALWAYS_TAKEN
                     if(oth) {
                         dir[i] = e->CubicGetFinishTangentExprs();

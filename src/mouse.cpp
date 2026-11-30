@@ -52,6 +52,7 @@ void GraphicsWindow::StartDraggingByEntity(hEntity he) {
         AddPointToDraggedList(e->h);
     } else if(e->type == Entity::Type::LINE_SEGMENT ||
               e->type == Entity::Type::ARC_OF_CIRCLE ||
+              e->type == Entity::Type::ELLIPTIC_ARC ||
               e->type == Entity::Type::CUBIC ||
               e->type == Entity::Type::CUBIC_PERIODIC ||
               e->type == Entity::Type::CIRCLE ||

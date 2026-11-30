@@ -18,6 +18,7 @@ compile_source(){
 for source in src/util.cpp src/entity.cpp src/expr.cpp src/constrainteq.cpp src/system.cpp src/request.cpp src/group.cpp src/drawentity.cpp src/style.cpp src/polygon.cpp src/srf/curve.cpp src/srf/ratpoly.cpp task_support/host.cpp; do
   compile_source "$source"
 done
-if [[ $1 == target ]]; then
-  compile_source src/elliptic.cpp
-fi
+# The elliptic arc translation unit shares Entity/System/SBezier evaluation
+# with the baseline sources above, which now reference it unconditionally, so
+# it must be built in every mode.
+compile_source src/elliptic.cpp

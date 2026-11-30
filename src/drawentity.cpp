@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -101,6 +102,7 @@ void Entity::GetReferencePoints(std::vector<Vector> *refs) {
         case Type::WORKPLANE:
         case Type::CIRCLE:
         case Type::ARC_OF_CIRCLE:
+        case Type::ELLIPTIC_ARC:
         case Type::CUBIC:
         case Type::CUBIC_PERIODIC:
         case Type::TTF_TEXT:
@@ -470,6 +472,52 @@ void Entity::GenerateBezierCurves(SBezierList *sbl) const {
             break;
         }
 
+        case Type::ELLIPTIC_ARC: {
+            EllipticArcFrame f = GetEllipticArcFrame(*this);
+
+            double a = f.axisU.Magnitude(), b = f.axisV.Magnitude();
+            if(a < LENGTH_EPS || b < LENGTH_EPS) {
+                // An ellipse dragged through a zero semi-axis generates
+                // nothing, the same as a circle at zero radius.
+                break;
+            }
+
+            // Build from the positive-normal parameter, so the output runs
+            // through the actual stored start and finish points.
+            double naturalSweep = f.sweep;
+
+            // Split into rational quadratic spans of no more than 90 degrees.
+            int n = (int)ceil(naturalSweep / (PI/2.0));
+            if(n < 1) n = 1;
+            double dtheta = naturalSweep / n;
+
+            double theta = f.start;
+            for(int j = 0; j < n; j++) {
+                double c0 = cos(theta), s0 = sin(theta);
+                // Start point and tangent there.
+                Vector p0 = f.center.Plus(f.axisU.ScaledBy(c0))
+                                      .Plus(f.axisV.ScaledBy(s0));
+                Vector t0 = f.axisU.ScaledBy(-s0).Plus(f.axisV.ScaledBy(c0));
+
+                theta += dtheta;
+                double c1 = cos(theta), s1 = sin(theta);
+                Vector p2 = f.center.Plus(f.axisU.ScaledBy(c1))
+                                      .Plus(f.axisV.ScaledBy(s1));
+                Vector t2 = f.axisU.ScaledBy(-s1).Plus(f.axisV.ScaledBy(c1));
+
+                // The middle control point lies on both endpoint tangents.
+                Vector p1 = Vector::AtIntersectionOfLines(p0, p0.Plus(t0),
+                                                          p2, p2.Plus(t2),
+                                                          NULL);
+
+                SBezier sb = SBezier::From(p0, p1, p2);
+                sb.weight[1] = cos(dtheta/2.0);
+                sb.entity = h.v;
+                sbl->l.Add(&sb);
+            }
+            break;
+        }
+
         case Type::TTF_TEXT: {
             Vector topLeft = Owner()->GetEntity(point[0])->PointGetNum();
             Vector botLeft = Owner()->GetEntity(point[1])->PointGetNum();
@@ -752,6 +800,7 @@ void Entity::Draw(DrawAs how, Canvas *canvas) {
         case Type::LINE_SEGMENT:
         case Type::CIRCLE:
         case Type::ARC_OF_CIRCLE:
+        case Type::ELLIPTIC_ARC:
         case Type::CUBIC:
         case Type::CUBIC_PERIODIC:
         case Type::TTF_TEXT: {

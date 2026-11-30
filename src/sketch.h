@@ -414,6 +414,9 @@ public:
         CUBIC_PERIODIC         = 301,
         CIRCLE                 = 400,
         ARC_OF_CIRCLE          = 500,
+        // An elliptic arc in a workplane: center, start, finish and major
+        // axis endpoint points, plus the minor semi-axis distance.
+        ELLIPTIC_ARC           = 550,
         TTF_TEXT               = 600,
         IMAGE                  = 700,
         // A named parameter (variable) that can be used in dimensions.
@@ -510,6 +513,7 @@ public:
         CUBIC_PERIODIC         = 12001,
         CIRCLE                 = 13000,
         ARC_OF_CIRCLE          = 14000,
+        ELLIPTIC_ARC           = 14500,
         TTF_TEXT               = 15000,
         IMAGE                  = 16000
     };
@@ -615,6 +619,11 @@ public:
     ExprVector CubicGetFinishTangentExprs() const;
     Vector CubicGetStartTangentNum() const;
     Vector CubicGetFinishTangentNum() const;
+
+    // For an elliptic arc, the (non-unit) tangent vector dP/dtheta at either
+    // the start or the finish endpoint, built from the symbolic point and
+    // distance expressions, so it differentiates through the normal Jacobian.
+    ExprVector EllipticArcTangentExprs(bool finish) const;
 
     bool HasEndpoints() const;
     Vector EndpointStart() const;

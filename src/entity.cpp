@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -851,7 +852,8 @@ Vector EntityBase::FaceGetPointNum() const {
 bool EntityBase::HasEndpoints() const {
     return (type == Type::LINE_SEGMENT) ||
            (type == Type::CUBIC) ||
-           (type == Type::ARC_OF_CIRCLE);
+           (type == Type::ARC_OF_CIRCLE) ||
+           (type == Type::ELLIPTIC_ARC);
 }
 Vector EntityBase::EndpointStart() const {
     if(type == Type::LINE_SEGMENT) {
@@ -859,6 +861,8 @@ Vector EntityBase::EndpointStart() const {
     } else if(type == Type::CUBIC) {
         return CubicGetStartNum();
     } else if(type == Type::ARC_OF_CIRCLE) {
+        return Owner()->GetEntity(point[1])->PointGetNum();
+    } else if(type == Type::ELLIPTIC_ARC) {
         return Owner()->GetEntity(point[1])->PointGetNum();
     } else ssassert(false, "Unexpected entity type");
 }
@@ -868,6 +872,8 @@ Vector EntityBase::EndpointFinish() const {
     } else if(type == Type::CUBIC) {
         return CubicGetFinishNum();
     } else if(type == Type::ARC_OF_CIRCLE) {
+        return Owner()->GetEntity(point[2])->PointGetNum();
+    } else if(type == Type::ELLIPTIC_ARC) {
         return Owner()->GetEntity(point[2])->PointGetNum();
     } else ssassert(false, "Unexpected entity type");
 }
@@ -898,6 +904,14 @@ bool EntityBase::IsInPlane(Vector norm, double distance) const {
             // are parallel and the mid point is in the plane.
             Vector n = Normal()->NormalN();
             if (!norm.Equals(n) && !norm.Equals(n.Negated())) return false;
+            return PointInPlane(Owner(), point[0], norm, distance);
+        }
+
+        case Type::ELLIPTIC_ARC: {
+            // Same test as a circle or arc: the workplane normal must be
+            // parallel to the plane normal, and the center lies in it.
+            Vector n = Normal()->NormalN();
+            if(!norm.Equals(n) && !norm.Equals(n.Negated())) return false;
             return PointInPlane(Owner(), point[0], norm, distance);
         }
 
@@ -971,6 +985,30 @@ void EntityBase::GenerateEquations(IdList<Equation,hEquation> *l) const {
             Expr *ra = Constraint::Distance(Owner(), workplane, point[0], point[1]);
             Expr *rb = Constraint::Distance(Owner(), workplane, point[0], point[2]);
             AddEq(l, ra->Minus(rb), 0);
+            break;
+        }
+
+        case Type::ELLIPTIC_ARC: {
+            // Copied entities have their defining points already fixed, so
+            // they don't generate their own on-ellipse equations.
+            if(Owner()->GetEntity(point[0])->type != Type::POINT_IN_2D) break;
+
+            // If the two endpoints are constrained coincident (a full turn),
+            // the two on-ellipse equations are identical; emit only one, so a
+            // redundant equation isn't mistaken for overconstraint.
+            bool endpointsCoincident =
+                std::any_of(Owner()->constraint.begin(), Owner()->constraint.end(),
+                            [&](ConstraintBase const &con) {
+                                return (con.group == group) &&
+                                       (con.type == Constraint::Type::POINTS_COINCIDENT) &&
+                                       ((con.ptA == point[1] && con.ptB == point[2]) ||
+                                        (con.ptA == point[2] && con.ptB == point[1]));
+                            });
+
+            AddEq(l, EllipticArcConicExpr(*this, point[1]), 0);
+            if(!endpointsCoincident) {
+                AddEq(l, EllipticArcConicExpr(*this, point[2]), 1);
+            }
             break;
         }
 
