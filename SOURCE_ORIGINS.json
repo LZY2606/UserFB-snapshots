@@ -1,0 +1,110 @@
+{
+  "primary": {
+    "repo": "https://github.com/xiph/libopusenc",
+    "commit": "3c65f440baff6220872ec11b0cbde37ef7a48f78",
+    "license": "BSD-3-Clause",
+    "license_path": "COPYING"
+  },
+  "dependencies": [
+    {
+      "repo": "https://github.com/xiph/opus",
+      "commit": "82ac57d9f1aaf575800cf17373348e45b7ce6c0d",
+      "license": "BSD-3-Clause and source-specific notices",
+      "path": "deps/opus",
+      "license_path": "deps/opus/COPYING"
+    }
+  ],
+  "exclusions": [
+    {
+      "repo": "xiph/opus",
+      "path": ".gitattributes",
+      "reason": "upstream git archive export-ignore"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": ".gitignore",
+      "reason": "upstream git archive export-ignore"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "update_version",
+      "reason": "upstream git archive export-ignore"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/.gitignore",
+      "reason": "upstream git archive export-ignore"
+    }
+  ],
+  "archive_eol_restored": [
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/common.props",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/opus.sln",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/opus.vcxproj",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/opus.vcxproj.filters",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/opus_demo.vcxproj",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/opus_demo.vcxproj.filters",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_api.vcxproj",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_api.vcxproj.filters",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_decode.vcxproj",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_decode.vcxproj.filters",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_encode.vcxproj",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/VS2015/test_opus_encode.vcxproj.filters",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    },
+    {
+      "repo": "xiph/opus",
+      "path": "win32/genversion.bat",
+      "action": "restore exact Git blob bytes after git archive eol conversion"
+    }
+  ],
+  "gitlinks": [],
+  "gitmodules": false,
+  "runtime": "C99, libc, libm; CMake builds bundled Opus source; no package/network/cache dependency",
+  "lineage": "Own libopusenc encoder/packer, credited embedded Speex resampler, explicit libopus dependency; not a renamed fork."
+}
