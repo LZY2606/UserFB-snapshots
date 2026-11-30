@@ -31,7 +31,10 @@
   },
   "homepage": "https://github.com/mapbox/tiny-sdf#readme",
   "files": [
-    "index.d.ts"
+    "index.js",
+    "index.d.ts",
+    "sdf-core.js",
+    "glyph-edit.js"
   ],
   "devDependencies": {
     "canvas": "^3.2.3",

@@ -51,6 +51,41 @@ In Node, you can't use `require` — only `import` in ESM-capable versions (v12.
 import TinySDF from '@mapbox/tiny-sdf';
 ```
 
+## Incremental glyph editing
+
+For editing a fixed-size alpha texture (e.g. erasing part of a glyph with a brush)
+without rebuilding the whole SDF, the package exposes a Canvas-free, reusable
+session built on the same distance encoding as `draw`:
+
+```js
+import {createGlyphEditSession} from '@mapbox/tiny-sdf';
+
+const session = createGlyphEditSession(alpha, width, height, stride, {
+    radius: 8,   // finite positive; how far around a change the field is re-encoded
+    cutoff: 0.25 // in the [0, 1] range, same convention as TinySDF
+});
+
+session.snapshot(); // compact Uint8ClampedArray copy of the whole encoded texture
+
+const result = session.update([
+    // each patch is fully inside the texture; later overlapping patches win
+    {x, y, width, height, stride, data}
+]);
+// result: {x, y, width, height, data, workPixels}
+// `data` is compact and, written back at (x, y), reproduces every changed byte;
+// it is empty when nothing changed. `workPixels` is the number of input pixels
+// the distance transform actually processed — always a local window around the
+// change plus the radius, never the whole texture — and is not multiplied by the
+// number of transform passes. Pixels outside the texture are transparent seeds,
+// so a local update matches a full rebuild byte for byte.
+```
+
+An invalid layout, option or patch throws and leaves the previous state
+untouched. The underlying raw-alpha entry point is also available as
+`encodeAlphaSDF(alpha, width, height, stride, radius, cutoff)` for a one-shot,
+Canvas-independent SDF encoding.
+
+
 ## Development
 
 ```bash

@@ -1,12 +1,8 @@
-const INF = 1e20;
+import {edt, seedAlphaGrids} from './sdf-core.js';
+import {createGlyphEditSession} from './glyph-edit.js';
 
-// lookup table for gamma-corrected, signed squared alpha distance values
-const alphaTable = new Float64Array(256);
-for (let i = 0; i < 256; i++) {
-    const d = 0.5 - Math.pow(i / 255, 1 / 2.2);
-    alphaTable[i] = d * Math.abs(d);
-}
-alphaTable[255] = -INF;
+export {createGlyphEditSession};
+export {encodeAlphaSDF} from './sdf-core.js';
 
 export default class TinySDF {
     constructor({
@@ -92,24 +88,20 @@ export default class TinySDF {
         ctx.fillText(char, buffer - glyphLeft, buffer + glyphTop);
         const imgData = ctx.getImageData(buffer, buffer, glyphWidth, glyphHeight);
 
-        // default: outside the glyph (INF distance) for outer, inside (0 distance) for inner
-        gridOuter.fill(INF, 0, len);
-        gridInner.fill(0, 0, len);
-
-        // for anti-aliased pixels, treat partial coverage as a distance approximation:
-        // a fully covered pixel gets 0 outer / INF inner; a partial pixel gets a small
-        // non-zero outer or inner distance based on how far its coverage deviates from 0.5
+        // compact alpha grid of the full output rectangle: transparent buffer pixels
+        // stay 0 and participate as outside seeds in the distance encoding
+        const alpha = new Uint8ClampedArray(len);
         let imgIdx = 3; // start at the alpha channel of the first pixel
         for (let y = 0; y < glyphHeight; y++) {
-            let j = (y + buffer) * width + buffer;
-            for (let x = 0; x < glyphWidth; x++, imgIdx += 4, j++) {
-                const a = imgData.data[imgIdx]; // alpha value
-                if (a === 0) continue; // empty pixels
-                const t = alphaTable[a];
-                gridOuter[j] = Math.max(0, t);
-                gridInner[j] = Math.max(0, -t);
+            const j = (y + buffer) * width + buffer;
+            for (let x = 0; x < glyphWidth; x++, imgIdx += 4) {
+                alpha[j + x] = imgData.data[imgIdx];
             }
         }
+
+        // seed the distance grids from raw alpha, the same Canvas-free entry
+        // reused by the incremental glyph edit session
+        seedAlphaGrids(alpha, width, height, width, gridOuter, gridInner);
 
         // columns left and right of the glyph have no seeds and stay INF in the column pass, so skip them
         edt(gridOuter, 0, 0, width, height, width, this.f, this.v, this.z, buffer);
@@ -129,41 +121,5 @@ export default class TinySDF {
         }
 
         return glyph;
-    }
-}
-
-// 2D Euclidean squared distance transform by Felzenszwalb & Huttenlocher https://cs.brown.edu/~pff/papers/dt-final.pdf
-function edt(data, x0, y0, width, height, gridSize, f, v, z, skipCols = 0) {
-    for (let x = x0 + skipCols; x < x0 + width - skipCols; x++) edt1d(data, y0 * gridSize + x, gridSize, height, f, v, z);
-    for (let y = y0; y < y0 + height; y++) edt1d(data, y * gridSize + x0, 1, width, f, v, z);
-}
-
-// 1D squared distance transform
-function edt1d(grid, offset, stride, length, f, v, z) {
-    v[0] = 0;
-    z[0] = -INF;
-    z[1] = INF;
-    f[0] = grid[offset];
-
-    for (let q = 1, k = 0; q < length; q++) {
-        const fq = f[q] = grid[offset + q * stride];
-        const q2 = q * q;
-        let s;
-        do {
-            const r = v[k];
-            s = (fq - f[r] + q2 - r * r) / (q - r) / 2;
-        } while (s <= z[k] && --k > -1);
-
-        k++;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = INF;
-    }
-
-    for (let q = 0, k = 0; q < length; q++) {
-        while (z[k + 1] < q) k++;
-        const r = v[k];
-        const qr = q - r;
-        grid[offset + q * stride] = f[r] + qr * qr;
     }
 }

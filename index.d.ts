@@ -9,6 +9,34 @@ export declare type TinySDFOptions = {
     lang?: string;
 };
 
+export declare type GlyphEditOptions = {
+    radius: number;
+    cutoff: number;
+};
+
+export declare type GlyphPatch = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    data: Uint8Array | Uint8ClampedArray;
+    stride: number;
+};
+
+export declare type GlyphEditResult = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    data: Uint8ClampedArray;
+    workPixels: number;
+};
+
+export declare type GlyphEditSession = {
+    snapshot(): Uint8ClampedArray;
+    update(patches: GlyphPatch[]): GlyphEditResult;
+};
+
 export default class TinySDF {
     constructor(options: TinySDFOptions);
     draw(char: string): {
@@ -22,3 +50,22 @@ export default class TinySDF {
         glyphAdvance: number;
     };
 }
+
+// Canvas-free raw-alpha entry of the same distance encoding used by TinySDF.draw
+export declare function encodeAlphaSDF(
+    alpha: Uint8Array | Uint8ClampedArray,
+    width: number,
+    height: number,
+    stride: number,
+    radius: number,
+    cutoff: number
+): Uint8ClampedArray;
+
+// reusable incremental editing session for a fixed-size alpha texture
+export declare function createGlyphEditSession(
+    alpha: Uint8Array | Uint8ClampedArray,
+    width: number,
+    height: number,
+    stride: number,
+    options: GlyphEditOptions
+): GlyphEditSession;
