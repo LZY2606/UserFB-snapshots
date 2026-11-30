@@ -333,6 +333,9 @@ namespace Simplify
 	void update_triangles(int i0,Vertex &v,std::vector<int> &deleted,int &deleted_triangles);
 	void update_mesh(int iteration);
 	void compact_mesh();
+
+	// Skin-aware collapse mode (definitions stay in the included header).
+#include "SimplifySkin.h"
 	//
 	// Main simplification function
 	//
@@ -342,12 +345,28 @@ namespace Simplify
 	//                 more iterations yield higher quality
 	//
 
-	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false)
+	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false,
+	                   SkinContext* skin=NULL)
 	{
+		// Skin mode: validate everything before touching the public mesh or
+		// the context, so invalid input throws with all inputs untouched.
+		if (skin != NULL)
+			skin_validate(*skin);
+
 		// init
 		loopi(0,triangles.size())
 		{
 			triangles[i].deleted=0;
+		}
+
+		if (skin != NULL)
+		{
+			active_skin = skin;
+			skin_init(*skin);
+		}
+		else
+		{
+			active_skin = NULL;
 		}
 
 		// main iteration loop
@@ -386,12 +405,71 @@ namespace Simplify
 			loopi(0,triangles.size())
 			{
 				Triangle &t=triangles[i];
-				if(t.err[3]>threshold) continue;
+				// Skin mode gates each edge on its own pulled-back cost;
+				// the static triangle-level error filter stays static-only.
+				if(active_skin == NULL && t.err[3]>threshold) continue;
 				if(t.deleted) continue;
 				if(t.dirty) continue;
 
-				loopj(0,3)if(t.err[j]<threshold)
+				loopj(0,3)
 				{
+					if (active_skin != NULL)
+					{
+						// Skin mode: every edge is evaluated with the
+						// pulled-back pose quadrics and admission checks.
+						int si0=t.v[j]; int si1=t.v[(j+1)%3];
+						if (si0 == si1) continue;
+						Vertex &sv0 = vertices[si0];
+						Vertex &sv1 = vertices[si1];
+						// Static border restriction still applies.
+						if(sv0.border != sv1.border) continue;
+
+						std::vector<Influence> merged;
+						SkinEval sev = skin_evaluate_edge(si0, si1, merged);
+						// Costs still follow the original threshold schedule.
+						if (!(std::isfinite(sev.raw_cost) &&
+						      sev.raw_cost <= threshold))
+							continue;
+						// No legal candidate for this edge: keep searching.
+						if (!sev.legal) continue;
+
+						vec3f p = sev.p;
+						deleted0.resize(sv0.tcount);
+						deleted1.resize(sv1.tcount);
+						// Static flip / boundary restrictions stay in force.
+						if( flipped(p,si0,si1,sv0,sv1,deleted0) ) continue;
+						if( flipped(p,si1,si0,sv1,sv0,deleted1) ) continue;
+
+						if ( (t.attr & TEXCOORD) == TEXCOORD  )
+						{
+							update_uvs(si0,sv0,p,deleted0);
+							update_uvs(si0,sv1,p,deleted1);
+						}
+
+						// Record the collapse before the topology changes.
+						skin_accept_collapse(si0, si1, p, sev.cost);
+
+						sv0.p=p;
+						sv0.q=sv1.q+sv0.q;
+						int tstart=refs.size();
+
+						update_triangles(si0,sv0,deleted0,deleted_triangles);
+						update_triangles(si0,sv1,deleted1,deleted_triangles);
+
+						int tcount=refs.size()-tstart;
+
+						if(tcount<=sv0.tcount)
+						{
+							if(tcount)memcpy(&refs[sv0.tstart],&refs[tstart],tcount*sizeof(Ref));
+						}
+						else
+							sv0.tstart=tstart;
+
+						sv0.tcount=tcount;
+						break;
+					}
+
+					if(t.err[j]>=threshold) continue;
 
 					int i0=t.v[ j     ]; Vertex &v0 = vertices[i0];
 					int i1=t.v[(j+1)%3]; Vertex &v1 = vertices[i1];
@@ -441,7 +519,15 @@ namespace Simplify
 			}
 		}
 		// clean up mesh
-		compact_mesh();
+		if (active_skin != NULL)
+		{
+			skin_compact();
+			active_skin = NULL;
+		}
+		else
+		{
+			compact_mesh();
+		}
 	} //simplify_mesh()
 
 	void simplify_mesh_lossless(bool verbose=false)
