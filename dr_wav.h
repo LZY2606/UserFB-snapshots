@@ -929,6 +929,22 @@ typedef struct
     drwav_uint32 metadataCount;
 
 
+    /* State for writers opened with drwav_init_write_with_peak(). Zeroed for every other kind of object. */
+    struct
+    {
+        drwav_bool32 isEnabled;             /* Whether or not a "PEAK" chunk needs to be emitted at close time. */
+        drwav_uint32 timestamp;             /* Fixed timestamp stored verbatim in the "PEAK" chunk. Never derived from the machine clock. */
+        drwav_uint32 bytesPerSample;        /* 2 for PCM16, 3 for PCM24. */
+        drwav_uint32 bytesPerFrame;         /* bytesPerSample * channels. */
+        drwav_uint32 peakMagnitude[8];      /* Largest absolute sample magnitude seen so far, per channel, in the sample's native integer units. */
+        drwav_uint32 peakFrame[8];          /* Frame index (0-based) at which peakMagnitude was first reached. Ties keep the earliest frame. */
+        drwav_uint64 framesCommitted;       /* Number of complete interleaved frames fully written and measured. */
+        drwav_uint8 pendingFrame[24];       /* Staging for a frame split across several write callbacks. Holds at most bytesPerFrame - 1 bytes. */
+        drwav_uint32 pendingCount;          /* Number of valid bytes in pendingFrame. Non-zero at close time means a half frame was written. */
+        drwav_bool32 writeFailed;           /* Sticky flag set as soon as a write callback returns fewer bytes than requested. */
+    } peak;
+
+
     /* A hack to avoid a DRWAV_MALLOC() when opening a decoder with drwav_init_memory(). */
     drwav__memory_stream memoryStream;
     drwav__memory_stream_write memoryStreamWrite;
@@ -1021,6 +1037,28 @@ DRWAV_API drwav_bool32 drwav_init_write(drwav* pWav, const drwav_data_format* pF
 DRWAV_API drwav_bool32 drwav_init_write_sequential(drwav* pWav, const drwav_data_format* pFormat, drwav_uint64 totalSampleCount, drwav_write_proc onWrite, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks);
 DRWAV_API drwav_bool32 drwav_init_write_sequential_pcm_frames(drwav* pWav, const drwav_data_format* pFormat, drwav_uint64 totalPCMFrameCount, drwav_write_proc onWrite, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks);
 DRWAV_API drwav_bool32 drwav_init_write_with_metadata(drwav* pWav, const drwav_data_format* pFormat, drwav_write_proc onWrite, drwav_seek_proc onSeek, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks, drwav_metadata* pMetadata, drwav_uint32 metadataCount);
+
+/*
+Initializes a pre-allocated drwav object for writing a RIFF WAV file that carries a "PEAK" chunk.
+
+The writer measures the per-channel peak of every interleaved PCM frame it actually commits and
+writes a little-endian "PEAK" chunk when the writer is closed with drwav_uninit(). Only seekable
+RIFF container output using signed, little-endian integer PCM at 16 or 24 bits per sample with 1
+to 8 channels is supported. RF64, Wave64, RIFX, sequential (non-seekable) writers, compressed and
+floating point formats are rejected up front, as is metadata that already contains a hand-written
+"PEAK" chunk.
+
+peakTimestamp [in] The fixed 32-bit timestamp stored verbatim in the "PEAK" chunk. The current
+                   machine time is never read; the caller fully controls this value.
+
+In this mode drwav_write_raw() is rejected and writes no bytes; feed the writer through
+drwav_write_pcm_frames() instead. Only fully committed interleaved frames contribute to the peak
+report - partial frames left over from a short write are reported as failures at close time.
+
+Close the writer with drwav_uninit(), which returns a failure code if any write callback failed,
+if a partial PCM frame was committed, or if the chunk sizes could not be back-filled.
+*/
+DRWAV_API drwav_bool32 drwav_init_write_with_peak(drwav* pWav, const drwav_data_format* pFormat, drwav_uint32 peakTimestamp, drwav_write_proc onWrite, drwav_seek_proc onSeek, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks, drwav_metadata* pMetadata, drwav_uint32 metadataCount);
 
 /*
 Utility function to determine the target size of the entire data to be written (including all headers and chunks).
@@ -4618,6 +4656,260 @@ DRWAV_PRIVATE drwav_uint64 drwav__data_chunk_size_rf64(drwav_uint64 dataChunkSiz
 
 
 
+/*
+PEAK chunk support.
+
+A "PEAK" chunk stores one little-endian peak record per channel:
+
+    chunkID  : 4 bytes  - "PEAK"
+    chunkSize: uint32   - 8 + 8 * channels (the body size, excluding this 8-byte header)
+    version  : uint32   - always 1
+    timestamp: uint32   - supplied by the caller, never read from the machine clock
+    peaks[]  - one { float value; uint32 frame; } record per channel
+
+Peak values are signed PCM absolute magnitudes divided by the negative full-scale range of the
+sample width. Everything below only runs for seekable RIFF PCM16/PCM24 writers opened through
+drwav_init_write_with_peak().
+*/
+#define DRWAV__PEAK_VERSION            1U
+#define DRWAV__PEAK_HEADER_SIZE        8    /* chunkID + chunkSize. */
+#define DRWAV__PEAK_BODY_PREFIX_SIZE   8    /* version + timestamp. */
+#define DRWAV__PEAK_RECORD_SIZE        8    /* float32 value + uint32 frame index, per channel. */
+
+DRWAV_PRIVATE drwav_bool32 drwav__peak_metadata_has_peak_chunk(const drwav_metadata* pMetadata, drwav_uint32 metadataCount)
+{
+    drwav_uint32 iMetadata;
+
+    if (pMetadata == NULL) {
+        return DRWAV_FALSE;
+    }
+
+    for (iMetadata = 0; iMetadata < metadataCount; ++iMetadata) {
+        const drwav_metadata* pItem = &pMetadata[iMetadata];
+        if (pItem->type == drwav_metadata_type_unknown &&
+            pItem->data.unknown.chunkLocation == drwav_metadata_location_top_level &&
+            drwav_fourcc_equal(pItem->data.unknown.id, "PEAK")) {
+            return DRWAV_TRUE;
+        }
+    }
+
+    return DRWAV_FALSE;
+}
+
+/* Decodes one signed little-endian integer PCM sample of 16 or 24 bits from its on-disk bytes. */
+DRWAV_PRIVATE drwav_int32 drwav__peak_decode_sample_le(const drwav_uint8* pSample, drwav_uint32 bytesPerSample)
+{
+    if (bytesPerSample == 2) {
+        drwav_int16 value = (drwav_int16)((drwav_uint16)pSample[0] | ((drwav_uint16)pSample[1] << 8));
+        return (drwav_int32)value;
+    }
+
+    /* 24-bit, sign extended into 32 bits. */
+    {
+        drwav_uint32 value = (drwav_uint32)pSample[0] | ((drwav_uint32)pSample[1] << 8) | ((drwav_uint32)pSample[2] << 16);
+        if ((value & 0x00800000U) != 0) {
+            value |= 0xFF000000U;
+        }
+        return (drwav_int32)value;
+    }
+}
+
+DRWAV_PRIVATE drwav_uint32 drwav__peak_sample_magnitude(drwav_int32 sample)
+{
+    /*
+    Negating the negative full-scale value would overflow, so take the absolute value without
+    negating: the magnitude of the most negative integer is its own bit pattern.
+    */
+    if (sample < 0) {
+        return (drwav_uint32)(0U - (drwav_uint32)sample);
+    }
+
+    return (drwav_uint32)sample;
+}
+
+/* Measures one fully committed interleaved frame. Ties keep the earliest frame index. */
+DRWAV_PRIVATE void drwav__peak_measure_frame(drwav* pWav, const drwav_uint8* pFrame)
+{
+    drwav_uint32 channel;
+    drwav_uint32 frameIndex32;
+
+    DRWAV_ASSERT(pWav->peak.framesCommitted <= 0xFFFFFFFFUL);
+    frameIndex32 = (drwav_uint32)pWav->peak.framesCommitted;
+
+    for (channel = 0; channel < pWav->channels; ++channel) {
+        drwav_int32 sample = drwav__peak_decode_sample_le(pFrame + (channel * pWav->peak.bytesPerSample), pWav->peak.bytesPerSample);
+        drwav_uint32 magnitude = drwav__peak_sample_magnitude(sample);
+
+        if (magnitude > pWav->peak.peakMagnitude[channel]) {
+            pWav->peak.peakMagnitude[channel] = magnitude;
+            pWav->peak.peakFrame[channel]      = frameIndex32;
+        }
+    }
+
+    pWav->peak.framesCommitted += 1;
+}
+
+/*
+Feeds bytes that have been fully accepted by the write callback into the peak machinery. A frame
+split across several callback invocations is reassembled in pendingFrame before it is measured.
+*/
+DRWAV_PRIVATE void drwav__peak_accept_bytes(drwav* pWav, const drwav_uint8* pData, size_t bytesAccepted)
+{
+    size_t i;
+
+    for (i = 0; i < bytesAccepted; ++i) {
+        pWav->peak.pendingFrame[pWav->peak.pendingCount] = pData[i];
+        pWav->peak.pendingCount += 1;
+
+        if (pWav->peak.pendingCount == pWav->peak.bytesPerFrame) {
+            drwav__peak_measure_frame(pWav, pWav->peak.pendingFrame);
+            pWav->peak.pendingCount = 0;
+        }
+    }
+}
+
+/* The size in bytes the "PEAK" chunk occupies in the outer RIFF chunk (always even). */
+DRWAV_PRIVATE drwav_uint32 drwav__peak_chunk_size(drwav_uint32 channels)
+{
+    return DRWAV__PEAK_HEADER_SIZE + DRWAV__PEAK_BODY_PREFIX_SIZE + (channels * DRWAV__PEAK_RECORD_SIZE);
+}
+
+/*
+Writes dataSize bytes, retrying short writes with the remaining bytes. A write callback is
+allowed to accept only part of a request, so this only fails when it stops making progress
+entirely. Used for everything the PEAK path emits after the sound data.
+*/
+DRWAV_PRIVATE drwav_bool32 drwav__peak_write_full(drwav* pWav, const void* pData, size_t dataSize)
+{
+    const drwav_uint8* pRunningData = (const drwav_uint8*)pData;
+
+    while (dataSize > 0) {
+        size_t bytesJustWritten = pWav->onWrite(pWav->pUserData, pRunningData, dataSize);
+        if (bytesJustWritten == 0) {
+            return DRWAV_FALSE;
+        }
+        if (bytesJustWritten > dataSize) {
+            bytesJustWritten = dataSize;   /* Defensive: a misbehaving callback. */
+        }
+        pRunningData += bytesJustWritten;
+        dataSize    -= bytesJustWritten;
+    }
+
+    return DRWAV_TRUE;
+}
+
+DRWAV_PRIVATE drwav_bool32 drwav__peak_write_u32_le(drwav* pWav, drwav_uint32 value)
+{
+    drwav_uint8 bytes[4];
+
+    bytes[0] = (drwav_uint8)(value);
+    bytes[1] = (drwav_uint8)(value >> 8);
+    bytes[2] = (drwav_uint8)(value >> 16);
+    bytes[3] = (drwav_uint8)(value >> 24);
+
+    return drwav__peak_write_full(pWav, bytes, sizeof(bytes));
+}
+
+DRWAV_PRIVATE drwav_bool32 drwav__peak_write_f32_le(drwav* pWav, float value)
+{
+    drwav_uint32 bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return drwav__peak_write_u32_le(pWav, bits);
+}
+
+/*
+Emits the "PEAK" chunk after the data chunk alignment padding. The padding and this chunk are
+counted in the outer RIFF size but never in the data chunk's sound length. Returns DRWAV_FALSE if
+any write callback fails.
+*/
+DRWAV_PRIVATE drwav_bool32 drwav__peak_write_chunk(drwav* pWav)
+{
+    static const drwav_uint8 peakID[4] = { 'P', 'E', 'A', 'K' };
+    const float negativeFullScale16 = 32768.0f;
+    const float negativeFullScale24 = 8388608.0f;
+    float negativeFullScale;
+    drwav_uint32 chunkBodySize;
+    drwav_uint32 channel;
+
+    DRWAV_ASSERT(pWav->peak.isEnabled);
+    DRWAV_ASSERT(pWav->container == drwav_container_riff);
+
+    negativeFullScale = (pWav->peak.bytesPerSample == 2) ? negativeFullScale16 : negativeFullScale24;
+    chunkBodySize = DRWAV__PEAK_BODY_PREFIX_SIZE + (pWav->channels * DRWAV__PEAK_RECORD_SIZE);
+
+    if (!drwav__peak_write_full(pWav, peakID, 4)) {
+        return DRWAV_FALSE;
+    }
+    if (!drwav__peak_write_u32_le(pWav, chunkBodySize)) {
+        return DRWAV_FALSE;
+    }
+    if (!drwav__peak_write_u32_le(pWav, DRWAV__PEAK_VERSION)) {
+        return DRWAV_FALSE;
+    }
+    if (!drwav__peak_write_u32_le(pWav, pWav->peak.timestamp)) {
+        return DRWAV_FALSE;
+    }
+
+    for (channel = 0; channel < pWav->channels; ++channel) {
+        float peakValue;
+
+        /* A silent channel stores 0.0 with frame index 0. */
+        if (pWav->peak.peakMagnitude[channel] == 0) {
+            peakValue = 0.0f;
+        } else {
+            peakValue = (float)pWav->peak.peakMagnitude[channel] / negativeFullScale;
+        }
+
+        if (!drwav__peak_write_f32_le(pWav, peakValue)) {
+            return DRWAV_FALSE;
+        }
+        if (!drwav__peak_write_u32_le(pWav, pWav->peak.peakFrame[channel])) {
+            return DRWAV_FALSE;
+        }
+    }
+
+    return DRWAV_TRUE;
+}
+
+/*
+Back-fills the outer RIFF chunk size and the data chunk size after the "PEAK" chunk has been
+appended. The data size only covers sound bytes; the RIFF size additionally covers the data
+alignment padding and the whole "PEAK" chunk. Returns DRWAV_FALSE if a seek or write fails.
+*/
+DRWAV_PRIVATE drwav_bool32 drwav__peak_backfill_sizes(drwav* pWav)
+{
+    drwav_uint32 paddingSize;
+    drwav_uint32 peakChunkSize;
+    drwav_uint32 riffChunkSize;
+    drwav_uint32 dataChunkSize;
+
+    DRWAV_ASSERT(pWav->container == drwav_container_riff);
+
+    paddingSize   = drwav_calculate_padding_size(pWav->container, pWav->dataChunkDataSize);
+    peakChunkSize = drwav__peak_chunk_size(pWav->channels);
+
+    /* 4 = "WAVE", 24 = "fmt " chunk, 8 = data chunk header, then sound, padding and the PEAK chunk. */
+    riffChunkSize = 4 + 24 + (drwav_uint32)drwav__write_or_count_metadata(NULL, pWav->pMetadata, pWav->metadataCount)
+                  + 8 + (drwav_uint32)pWav->dataChunkDataSize + paddingSize + peakChunkSize;
+    dataChunkSize = drwav__data_chunk_size_riff(pWav->dataChunkDataSize);
+
+    if (!pWav->onSeek(pWav->pUserData, 4, DRWAV_SEEK_SET)) {
+        return DRWAV_FALSE;
+    }
+    if (!drwav__peak_write_u32_le(pWav, riffChunkSize)) {
+        return DRWAV_FALSE;
+    }
+
+    if (!pWav->onSeek(pWav->pUserData, (int)pWav->dataChunkDataPos - 4, DRWAV_SEEK_SET)) {
+        return DRWAV_FALSE;
+    }
+    if (!drwav__peak_write_u32_le(pWav, dataChunkSize)) {
+        return DRWAV_FALSE;
+    }
+
+    return DRWAV_TRUE;
+}
+
 DRWAV_PRIVATE drwav_bool32 drwav_preinit_write(drwav* pWav, const drwav_data_format* pFormat, drwav_bool32 isSequential, drwav_write_proc onWrite, drwav_seek_proc onSeek, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks)
 {
     if (pWav == NULL || onWrite == NULL) {
@@ -4812,6 +5104,62 @@ DRWAV_API drwav_bool32 drwav_init_write_with_metadata(drwav* pWav, const drwav_d
     pWav->metadataCount = metadataCount;
 
     return drwav_init_write__internal(pWav, pFormat, 0);
+}
+
+DRWAV_API drwav_bool32 drwav_init_write_with_peak(drwav* pWav, const drwav_data_format* pFormat, drwav_uint32 peakTimestamp, drwav_write_proc onWrite, drwav_seek_proc onSeek, void* pUserData, const drwav_allocation_callbacks* pAllocationCallbacks, drwav_metadata* pMetadata, drwav_uint32 metadataCount)
+{
+    drwav_uint32 bytesPerSample;
+    drwav_uint32 channel;
+
+    if (pWav == NULL || pFormat == NULL || onWrite == NULL || onSeek == NULL) {
+        return DRWAV_FALSE;
+    }
+
+    /* The "PEAK" chunk is a RIFF construct. RF64, Wave64 and RIFX output keep their existing behavior. */
+    if (pFormat->container != drwav_container_riff) {
+        return DRWAV_FALSE;
+    }
+
+    /* Only signed, little-endian integer PCM at 16 or 24 bits per sample is measured. */
+    if (pFormat->format != DR_WAVE_FORMAT_PCM || (pFormat->bitsPerSample != 16 && pFormat->bitsPerSample != 24)) {
+        return DRWAV_FALSE;
+    }
+
+    if (pFormat->channels < 1 || pFormat->channels > 8) {
+        return DRWAV_FALSE;
+    }
+
+    /* Refuse to emit a second "PEAK" chunk if the caller already supplied one in the metadata. */
+    if (drwav__peak_metadata_has_peak_chunk(pMetadata, metadataCount)) {
+        return DRWAV_FALSE;
+    }
+
+    if (!drwav_preinit_write(pWav, pFormat, DRWAV_FALSE, onWrite, onSeek, pUserData, pAllocationCallbacks)) {
+        return DRWAV_FALSE;
+    }
+
+    pWav->pMetadata     = pMetadata;
+    pWav->metadataCount = metadataCount;
+
+    bytesPerSample = pFormat->bitsPerSample / 8;
+
+    pWav->peak.isEnabled      = DRWAV_TRUE;
+    pWav->peak.timestamp      = peakTimestamp;   /* Fixed caller-supplied value; the machine clock is never consulted. */
+    pWav->peak.bytesPerSample = bytesPerSample;
+    pWav->peak.bytesPerFrame  = bytesPerSample * pFormat->channels;
+    for (channel = 0; channel < 8; ++channel) {
+        pWav->peak.peakMagnitude[channel] = 0;
+        pWav->peak.peakFrame[channel]      = 0;
+    }
+    pWav->peak.framesCommitted = 0;
+    pWav->peak.pendingCount    = 0;
+    pWav->peak.writeFailed     = DRWAV_FALSE;
+
+    if (!drwav_init_write__internal(pWav, pFormat, 0)) {
+        return DRWAV_FALSE;
+    }
+
+    return DRWAV_TRUE;
 }
 
 
@@ -5850,6 +6198,58 @@ DRWAV_PRIVATE drwav_uint32 drwav_write_padding(drwav* pWav)
     return paddingSize;
 }
 
+/*
+Finishes a PEAK writer: validates that every callback byte formed whole frames, appends the data
+alignment padding and the "PEAK" chunk, then back-fills the RIFF and data chunk sizes. Any failure
+returns an error code and leaves the file without a "PEAK" chunk so a truncated run can never look
+like a complete peak report.
+*/
+DRWAV_PRIVATE drwav_result drwav__peak_finalize(drwav* pWav)
+{
+    drwav_uint32 paddingSize;
+    drwav_uint64 fullRiffSize;
+
+    DRWAV_ASSERT(pWav->peak.isEnabled);
+
+    /* A dangling partial sample frame means the last frame was never fully committed. */
+    if (pWav->peak.pendingCount != 0) {
+        return DRWAV_INVALID_FILE;
+    }
+
+    /* A write callback that stopped making progress makes the report unusable. */
+    if (pWav->peak.writeFailed) {
+        return DRWAV_IO_ERROR;
+    }
+
+    paddingSize = drwav_calculate_padding_size(pWav->container, pWav->dataChunkDataSize);
+
+    /* Refuse to silently overflow the 32-bit outer RIFF size field. */
+    fullRiffSize = (drwav_uint64)4 + 24                                                            /* "WAVE" + "fmt " chunk. */
+                 + (drwav_uint64)drwav__write_or_count_metadata(NULL, pWav->pMetadata, pWav->metadataCount)
+                 + 8 + pWav->dataChunkDataSize + paddingSize + drwav__peak_chunk_size(pWav->channels);  /* 8 = data chunk header. */
+    if (fullRiffSize > 0xFFFFFFFFUL) {
+        return DRWAV_TOO_BIG;
+    }
+
+    /* Data alignment padding. It sits after the sound data and is never part of the data length. */
+    if (paddingSize > 0) {
+        drwav_uint8 paddingByte = 0;
+        if (!drwav__peak_write_full(pWav, &paddingByte, 1)) {
+            return DRWAV_IO_ERROR;
+        }
+    }
+
+    if (!drwav__peak_write_chunk(pWav)) {
+        return DRWAV_IO_ERROR;
+    }
+
+    if (!drwav__peak_backfill_sizes(pWav)) {
+        return DRWAV_IO_ERROR;
+    }
+
+    return DRWAV_SUCCESS;
+}
+
 DRWAV_PRIVATE void drwav_write_chunk_sizes(drwav* pWav)
 {
     /*
@@ -5909,7 +6309,12 @@ DRWAV_API drwav_result drwav_uninit(drwav* pWav)
     }
 
     if (pWav->onWrite != NULL) {
-        if (pWav->isSequentialWrite) {
+        if (pWav->peak.isEnabled) {
+            /* PEAK writers are always seekable RIFF writers; finalize the padding, PEAK chunk and chunk sizes here. */
+            if (result == DRWAV_SUCCESS) {
+                result = drwav__peak_finalize(pWav);
+            }
+        } else if (pWav->isSequentialWrite) {
             /*
             Padding will not have been written in `drwav_write_*()` in sequential mode so we'll want to
             do it explicitly here.
@@ -6292,6 +6697,14 @@ DRWAV_API size_t drwav_write_raw(drwav* pWav, size_t bytesToWrite, const void* p
         return 0;
     }
 
+    /*
+    In PEAK mode the peak report is derived from whole interleaved PCM frames, which raw byte
+    writes cannot guarantee. Refuse the data outright so no unmeasured bytes can be appended.
+    */
+    if (pWav->peak.isEnabled) {
+        return 0;
+    }
+
     bytesWritten = pWav->onWrite(pWav->pUserData, pData, bytesToWrite);
     pWav->dataChunkDataSize += bytesWritten;
 
@@ -6313,6 +6726,94 @@ DRWAV_API size_t drwav_write_raw(drwav* pWav, size_t bytesToWrite, const void* p
     return bytesWritten;
 }
 
+/*
+PCM frame writer used in PEAK mode. It talks to the write callback directly (drwav_write_raw()
+is rejected in this mode), counts only whole interleaved frames into the peak report and records
+any short write so drwav_uninit() can fail instead of producing a plausible but incomplete peak
+report. needsByteSwap is set for the big-endian input entry point on any architecture.
+
+Short writes are retried with the remaining bytes, matching the non-PEAK writers. A frame split
+across several callbacks is reassembled in pendingFrame before it is measured; a half frame left
+over at close time is reported as a failure by drwav_uninit().
+*/
+DRWAV_PRIVATE drwav_uint64 drwav__write_pcm_frames_peak(drwav* pWav, drwav_uint64 framesToWrite, const void* pData, drwav_bool32 needsByteSwap)
+{
+    drwav_uint64 srcRemaining;
+    drwav_uint64 framesAtStart;
+    const drwav_uint8* pSrc;
+    const drwav_uint8* pOut;
+    size_t outRemaining;
+    size_t preparedSrcBytes;
+    drwav_uint8 temp[4096];   /* Only used when the input needs byte swapping. */
+
+    DRWAV_ASSERT(pWav != NULL);
+    DRWAV_ASSERT(pWav->peak.isEnabled);
+
+    if (framesToWrite == 0 || pData == NULL) {
+        return 0;
+    }
+
+    srcRemaining = ((framesToWrite * pWav->channels * pWav->bitsPerSample) / 8);
+    if (srcRemaining > DRWAV_SIZE_MAX) {
+        return 0;
+    }
+
+    framesAtStart   = pWav->peak.framesCommitted;
+    pSrc            = (const drwav_uint8*)pData;
+    pOut            = pSrc;
+    outRemaining    = 0;
+    preparedSrcBytes = 0;
+
+    while (srcRemaining > 0 || outRemaining > 0) {
+        size_t bytesJustWritten;
+
+        if (outRemaining == 0) {
+            /* Prepare the next chunk, byte swapping into temp when the input is big-endian. */
+            size_t chunkSize = (srcRemaining > sizeof(temp)) ? sizeof(temp) : (size_t)srcRemaining;
+
+            if (needsByteSwap) {
+                drwav_uint32 sampleCount = (drwav_uint32)(chunkSize / pWav->peak.bytesPerSample);
+
+                /* Keep each converted chunk aligned to a whole number of samples. */
+                chunkSize = (size_t)sampleCount * pWav->peak.bytesPerSample;
+                DRWAV_COPY_MEMORY(temp, pSrc, chunkSize);
+                drwav__bswap_samples(temp, sampleCount, pWav->peak.bytesPerSample);
+                pOut = temp;
+            } else {
+                pOut = pSrc;
+            }
+
+            outRemaining     = chunkSize;
+            preparedSrcBytes = chunkSize;
+        }
+
+        bytesJustWritten = pWav->onWrite(pWav->pUserData, pOut, outRemaining);
+        if (bytesJustWritten == 0) {
+            pWav->peak.writeFailed = DRWAV_TRUE;    /* The write callback refused to make progress. */
+            break;
+        }
+
+        if (bytesJustWritten > outRemaining) {
+            bytesJustWritten = outRemaining;         /* Defensive: a misbehaving callback. */
+        }
+
+        /* Everything the callback accepted is sound data, even if it is only part of a frame. */
+        pWav->dataChunkDataSize += bytesJustWritten;
+        drwav__peak_accept_bytes(pWav, pOut, bytesJustWritten);
+
+        pOut         += bytesJustWritten;
+        outRemaining -= bytesJustWritten;
+
+        if (outRemaining == 0) {
+            /* The whole prepared chunk is on disk, so the matching source bytes are now consumed. */
+            pSrc         += preparedSrcBytes;
+            srcRemaining -= preparedSrcBytes;
+        }
+    }
+
+    return pWav->peak.framesCommitted - framesAtStart;
+}
+
 DRWAV_API drwav_uint64 drwav_write_pcm_frames_le(drwav* pWav, drwav_uint64 framesToWrite, const void* pData)
 {
     drwav_uint64 bytesToWrite;
@@ -6321,6 +6822,10 @@ DRWAV_API drwav_uint64 drwav_write_pcm_frames_le(drwav* pWav, drwav_uint64 frame
 
     if (pWav == NULL || framesToWrite == 0 || pData == NULL) {
         return 0;
+    }
+
+    if (pWav->peak.isEnabled) {
+        return drwav__write_pcm_frames_peak(pWav, framesToWrite, pData, DRWAV_FALSE);
     }
 
     bytesToWrite = ((framesToWrite * pWav->channels * pWav->bitsPerSample) / 8);
@@ -6360,6 +6865,10 @@ DRWAV_API drwav_uint64 drwav_write_pcm_frames_be(drwav* pWav, drwav_uint64 frame
 
     if (pWav == NULL || framesToWrite == 0 || pData == NULL) {
         return 0;
+    }
+
+    if (pWav->peak.isEnabled) {
+        return drwav__write_pcm_frames_peak(pWav, framesToWrite, pData, DRWAV_TRUE);
     }
 
     bytesToWrite = ((framesToWrite * pWav->channels * pWav->bitsPerSample) / 8);
