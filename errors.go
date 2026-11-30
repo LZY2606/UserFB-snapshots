@@ -99,6 +99,10 @@ var (
 	ErrSCTE35MissingOut = errors.New("In descriptor received with no matching out")
 	// ErrSCTE35DescriptorNotFound is returned when a descriptor is closed that's not in the open list
 	ErrSCTE35DescriptorNotFound = errors.New("Cannot close descriptor that's not in the open list")
+	// ErrSCTE35EmptyComponentProjection is returned when a component projection mapping is empty
+	ErrSCTE35EmptyComponentProjection = errors.New("SCTE35 component projection mapping is empty")
+	// ErrSCTE35ConflictingComponentProjection is returned when a component projection maps two source tags to the same egress tag
+	ErrSCTE35ConflictingComponentProjection = errors.New("SCTE35 component projection maps multiple source component tags to the same egress tag")
 	// ErrNilPAT is returned when a PAT is passed into a function for which it cannot be nil.
 	ErrNilPAT = errors.New("Nil PAT not allowed here.")
 	// ErrSyncByteNotFound is returned when a packet sync byte could not be found

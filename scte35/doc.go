@@ -251,6 +251,12 @@ type SCTE35 interface {
 	// UpdateData will encode the SCTE35 information to bytes and return it.
 	// UpdateData will make the next call to Data() return these new bytes.
 	UpdateData() []byte
+	// ProjectComponents returns a copy of this signal with component-level
+	// references filtered and re-tagged according to the given source to
+	// egress component tag mapping. It returns (nil, nil) when the section
+	// only addresses removed components and must not be forwarded. The
+	// receiver is not modified.
+	ProjectComponents(mapping ComponentProjection) (SCTE35, error)
 	// Data returns the raw data bytes of the scte signal. It will not change
 	// unless a call to UpdateData() is issued before this.
 	Data() []byte
