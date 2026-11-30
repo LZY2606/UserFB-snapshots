@@ -1,0 +1,132 @@
+package mp3
+
+import (
+	"bytes"
+	"io"
+	"math"
+	"os"
+	"testing"
+)
+
+func TestTaskFixedProbe(t *testing.T) {
+	data, e := os.ReadFile("task_support/tone.mp3")
+	if e != nil {
+		t.Fatal(e)
+	}
+	old, e := NewDecoder(bytes.NewReader(data))
+	if e != nil {
+		t.Fatal(e)
+	}
+	pcm, e := io.ReadAll(old)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, e := NewFloatDecoder(bytes.NewReader(data))
+	if e != nil {
+		t.Fatal(e)
+	}
+	total := 0
+	left, right := make([]float32, 17), make([]float32, 17)
+	for {
+		n, e := d.ReadPlanar(left, right)
+		for j := 0; j < n; j++ {
+			for ch, x := range []float32{left[j], right[j]} {
+				if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+					t.Fatal(x)
+				}
+				v := int(x * 32767)
+				if v > 32767 {
+					v = 32767
+				}
+				if v < -32767 {
+					v = -32767
+				}
+				at := (total+j)*4 + ch*2
+				if at+1 >= len(pcm) || byte(v) != pcm[at] || byte(v>>8) != pcm[at+1] {
+					t.Fatalf("PCM mismatch %d channel %d", total+j, ch)
+				}
+			}
+		}
+		total += n
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n == 0 {
+			t.Fatal("no progress")
+		}
+	}
+	if total*4 != len(pcm) || total == 0 {
+		t.Fatal(total, len(pcm))
+	}
+	hot, e := os.ReadFile("task_support/hot.mp3")
+	if e != nil {
+		t.Fatal(e)
+	}
+	hotOld, e := NewDecoder(bytes.NewReader(hot))
+	if e != nil {
+		t.Fatal(e)
+	}
+	hotPCM, e := io.ReadAll(hotOld)
+	if e != nil {
+		t.Fatal(e)
+	}
+	hotOffset := 0
+	peak := float32(0)
+	hd, e := NewFloatDecoder(bytes.NewReader(hot))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var expected [2]uint64
+	for {
+		n, e := hd.ReadPlanar(left, right)
+		for i := 0; i < n; i++ {
+			for ch, x := range []float32{left[i], right[i]} {
+				if x > peak {
+					peak = x
+				}
+				if -x > peak {
+					peak = -x
+				}
+				v := int(x * 32767)
+				if v > 32767 {
+					v = 32767
+				}
+				if v < -32767 {
+					v = -32767
+				}
+				at := hotOffset + i*4 + ch*2
+				if at+1 >= len(hotPCM) || byte(v) != hotPCM[at] || byte(v>>8) != hotPCM[at+1] {
+					t.Fatal("hot PCM parity")
+				}
+			}
+
+			if math.Abs(float64(left[i])) > 1 {
+				expected[0]++
+			}
+			if math.Abs(float64(right[i])) > 1 {
+				expected[1]++
+			}
+		}
+		hotOffset += n * 4
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n == 0 {
+			t.Fatal("no hot progress")
+		}
+	}
+	if expected[0] == 0 || expected[1] == 0 || hd.Overloads() != expected {
+		t.Fatalf("missing preclip peaks: actual=%v reported=%v", expected, hd.Overloads())
+	}
+
+	if hotOffset != len(hotPCM) || peak < 1.65 || peak > 1.8 {
+		t.Fatalf("pre-clip evidence offset=%d peak=%f", hotOffset, peak)
+	}
+
+}
