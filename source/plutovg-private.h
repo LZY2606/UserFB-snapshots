@@ -152,6 +152,30 @@ typedef struct plutovg_state {
     struct plutovg_state* next;
 } plutovg_state_t;
 
+/*
+ * A nested compositing group. Pixel planes are stored as normalized
+ * premultiplied floats so that deeply nested groups do not accumulate
+ * repeated byte quantization:
+ *
+ *   backdrop B - snapshot of the direct parent target (or transparent)
+ *   color    C - group color including the backdrop
+ *   alpha    A - contribution alpha (excluding the backdrop)
+ *   shape    K - accumulated object coverage (excluding color alpha)
+ */
+typedef struct plutovg_group {
+    struct plutovg_group* parent;
+    plutovg_surface_t* surface;
+    float* backdrop;
+    float* color;
+    float* alpha;
+    float* shape;
+    plutovg_path_t* saved_path;
+    plutovg_state_t* base_state;
+    float opacity;
+    bool knockout;
+    bool isolated;
+} plutovg_group_t;
+
 struct plutovg_canvas {
     plutovg_ref_count_t ref_count;
     plutovg_surface_t* surface;
@@ -162,6 +186,7 @@ struct plutovg_canvas {
     plutovg_rect_t clip_rect;
     plutovg_span_buffer_t clip_spans;
     plutovg_span_buffer_t fill_spans;
+    plutovg_group_t* group;
 };
 
 void plutovg_span_buffer_init(plutovg_span_buffer_t* span_buffer);
@@ -176,5 +201,9 @@ void plutovg_span_buffer_intersect(plutovg_span_buffer_t* span_buffer, const plu
 void plutovg_rasterize(plutovg_span_buffer_t* span_buffer, const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_rect_t* clip_rect, const plutovg_stroke_data_t* stroke_data, plutovg_fill_rule_t winding);
 void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer);
 void plutovg_memfill32(unsigned int* dest, int length, unsigned int value);
+
+/* Composites the spans of one object into the active group, keeping the
+ * geometric shape (coverage) separate from the premultiplied source color. */
+void plutovg_blend_group(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer);
 
 #endif // PLUTOVG_PRIVATE_H

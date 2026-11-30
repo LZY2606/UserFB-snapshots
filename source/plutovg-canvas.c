@@ -91,6 +91,7 @@ plutovg_canvas_t* plutovg_canvas_create(plutovg_surface_t* surface)
     canvas->clip_rect = PLUTOVG_MAKE_RECT(0, 0, surface->width, surface->height);
     plutovg_span_buffer_init(&canvas->clip_spans);
     plutovg_span_buffer_init(&canvas->fill_spans);
+    canvas->group = NULL;
     return canvas;
 }
 
@@ -103,6 +104,26 @@ plutovg_canvas_t* plutovg_canvas_reference(plutovg_canvas_t* canvas)
 void plutovg_canvas_destroy(plutovg_canvas_t* canvas)
 {
     if(plutovg_destroy_reference(canvas)) {
+        /* Unfinished groups are discarded: release their resources only and
+         * never publish them to the parent target. */
+        while(canvas->group) {
+            plutovg_group_t* group = canvas->group;
+            canvas->group = group->parent;
+            while(canvas->state != group->base_state) {
+                plutovg_state_t* state = canvas->state;
+                canvas->state = state->next;
+                plutovg_state_destroy(state);
+            }
+            plutovg_path_destroy(canvas->path);
+            canvas->path = group->saved_path;
+            free(group->backdrop);
+            free(group->color);
+            free(group->alpha);
+            free(group->shape);
+            plutovg_surface_destroy(group->surface);
+            free(group);
+        }
+
         while(canvas->state) {
             plutovg_state_t* state = canvas->state;
             canvas->state = state->next;
@@ -148,6 +169,9 @@ void plutovg_canvas_save(plutovg_canvas_t* canvas)
 
 void plutovg_canvas_restore(plutovg_canvas_t* canvas)
 {
+    /* A restore must not cross a group boundary. */
+    if(canvas->group && canvas->state == canvas->group->base_state)
+        return;
     if(canvas->state->next == NULL)
         return;
     plutovg_state_t* old_state = canvas->state;
@@ -155,6 +179,181 @@ void plutovg_canvas_restore(plutovg_canvas_t* canvas)
     plutovg_state_reset(old_state);
     old_state->next = canvas->freed_state;
     canvas->freed_state = old_state;
+}
+
+static float* plutovg_group_plane_alloc(size_t count)
+{
+    float* plane = malloc(count * sizeof(float));
+    if(plane)
+        memset(plane, 0, count * sizeof(float));
+    return plane;
+}
+
+bool plutovg_canvas_begin_group(plutovg_canvas_t* canvas, bool isolated, bool knockout, float opacity)
+{
+    if(!isfinite(opacity) || opacity < 0.f || opacity > 1.f)
+        return false;
+
+    plutovg_surface_t* parent_surface = canvas->group ? canvas->group->surface : canvas->surface;
+    const int width = parent_surface->width;
+    const int height = parent_surface->height;
+    const size_t pixels = (size_t)width * height;
+
+    plutovg_group_t* group = malloc(sizeof(plutovg_group_t));
+    if(group == NULL)
+        return false;
+
+    group->parent = canvas->group;
+    group->opacity = opacity;
+    group->knockout = knockout;
+    group->isolated = isolated;
+    group->saved_path = NULL;
+    group->base_state = NULL;
+    group->surface = plutovg_surface_create(width, height);
+    group->backdrop = plutovg_group_plane_alloc(pixels * 4);
+    group->color = plutovg_group_plane_alloc(pixels * 4);
+    group->alpha = plutovg_group_plane_alloc(pixels);
+    group->shape = plutovg_group_plane_alloc(pixels);
+    if(group->surface == NULL || group->backdrop == NULL || group->color == NULL || group->alpha == NULL || group->shape == NULL) {
+        free(group->backdrop);
+        free(group->color);
+        free(group->alpha);
+        free(group->shape);
+        plutovg_surface_destroy(group->surface);
+        free(group);
+        return false;
+    }
+
+    if(!isolated) {
+        /* Snapshot the direct parent target as the group backdrop, and start
+         * the group color from that same backdrop. When the parent is itself
+         * a group, its current target pixels live in its accumulated color
+         * plane (its scratch surface only ever holds one object at a time). */
+        if(canvas->group) {
+            const float* parent_color = canvas->group->color;
+            memcpy(group->backdrop, parent_color, pixels * 4 * sizeof(float));
+            memcpy(group->color, parent_color, pixels * 4 * sizeof(float));
+        } else {
+            const uint32_t* src = (const uint32_t*)canvas->surface->data;
+            for(size_t i = 0; i < pixels; ++i) {
+                uint32_t pixel = src[i];
+                float a = ((pixel >> 24) & 0xff) / 255.f;
+                group->backdrop[4 * i + 0] = ((pixel >> 16) & 0xff) / 255.f;
+                group->backdrop[4 * i + 1] = ((pixel >> 8) & 0xff) / 255.f;
+                group->backdrop[4 * i + 2] = (pixel & 0xff) / 255.f;
+                group->backdrop[4 * i + 3] = a;
+                group->color[4 * i + 0] = group->backdrop[4 * i + 0];
+                group->color[4 * i + 1] = group->backdrop[4 * i + 1];
+                group->color[4 * i + 2] = group->backdrop[4 * i + 2];
+                group->color[4 * i + 3] = group->backdrop[4 * i + 3];
+            }
+        }
+    }
+
+    group->saved_path = canvas->path;
+    canvas->path = plutovg_path_create();
+
+    /* The copied state marks the group boundary: saves inside the group
+     * stack above it, restores cannot descend below it. */
+    plutovg_canvas_save(canvas);
+    group->base_state = canvas->state;
+    canvas->group = group;
+    return true;
+}
+
+bool plutovg_canvas_end_group(plutovg_canvas_t* canvas)
+{
+    plutovg_group_t* group = canvas->group;
+    if(group == NULL)
+        return false;
+    canvas->group = group->parent;
+
+    /* Discard unmatched saves made inside the group. */
+    while(canvas->state != group->base_state) {
+        plutovg_state_t* state = canvas->state;
+        canvas->state = state->next;
+        plutovg_state_destroy(state);
+    }
+
+    /* Pop the boundary state, restoring the parent drawing state. */
+    plutovg_state_t* boundary = canvas->state;
+    canvas->state = boundary->next;
+    plutovg_state_reset(boundary);
+    boundary->next = canvas->freed_state;
+    canvas->freed_state = boundary;
+
+    plutovg_path_destroy(canvas->path);
+    canvas->path = group->saved_path;
+
+    const int width = group->surface->width;
+    const int height = group->surface->height;
+    const size_t pixels = (size_t)width * height;
+    const float opacity = group->opacity;
+
+    /* Extract the contribution S = C - (1 - A) B and apply the group opacity
+     * to S and A; the shape K is not multiplied by opacity. The group is then
+     * published as a single object. */
+    if(canvas->group) {
+        plutovg_group_t* parent = canvas->group;
+        for(size_t i = 0; i < pixels; ++i) {
+            const float remain = 1.f - group->alpha[i];
+            float s[4], k = group->shape[i];
+            s[0] = opacity * (group->color[4 * i + 0] - remain * group->backdrop[4 * i + 0]);
+            s[1] = opacity * (group->color[4 * i + 1] - remain * group->backdrop[4 * i + 1]);
+            s[2] = opacity * (group->color[4 * i + 2] - remain * group->backdrop[4 * i + 2]);
+            s[3] = opacity * group->alpha[i];
+
+            const float pa = parent->alpha[i];
+            float* pc = parent->color + 4 * i;
+            if(parent->knockout) {
+                const float kb = k - s[3];
+                pc[0] = s[0] + (1.f - k) * pc[0] + kb * parent->backdrop[4 * i + 0];
+                pc[1] = s[1] + (1.f - k) * pc[1] + kb * parent->backdrop[4 * i + 1];
+                pc[2] = s[2] + (1.f - k) * pc[2] + kb * parent->backdrop[4 * i + 2];
+                parent->alpha[i] = s[3] + (1.f - k) * pa;
+            } else {
+                pc[0] = s[0] + (1.f - s[3]) * pc[0];
+                pc[1] = s[1] + (1.f - s[3]) * pc[1];
+                pc[2] = s[2] + (1.f - s[3]) * pc[2];
+                parent->alpha[i] = s[3] + (1.f - s[3]) * pa;
+            }
+            parent->shape[i] = k + (1.f - k) * parent->shape[i];
+        }
+    } else {
+        /* The root target receives the contribution with ordinary SRC_OVER. */
+        uint32_t* dest = (uint32_t*)canvas->surface->data;
+        for(size_t i = 0; i < pixels; ++i) {
+            const float remain = 1.f - group->alpha[i];
+            float s[4];
+            s[0] = opacity * (group->color[4 * i + 0] - remain * group->backdrop[4 * i + 0]);
+            s[1] = opacity * (group->color[4 * i + 1] - remain * group->backdrop[4 * i + 1]);
+            s[2] = opacity * (group->color[4 * i + 2] - remain * group->backdrop[4 * i + 2]);
+            s[3] = opacity * group->alpha[i];
+
+            const uint32_t d = dest[i];
+            const float dr = ((d >> 16) & 0xff) / 255.f;
+            const float dg = ((d >> 8) & 0xff) / 255.f;
+            const float db = (d & 0xff) / 255.f;
+            const float da = ((d >> 24) & 0xff) / 255.f;
+
+            const float out_r = s[0] + (1.f - s[3]) * dr;
+            const float out_g = s[1] + (1.f - s[3]) * dg;
+            const float out_b = s[2] + (1.f - s[3]) * db;
+            const float out_a = s[3] + (1.f - s[3]) * da;
+            dest[i] = ((uint32_t)lroundf(plutovg_clamp(out_a, 0.f, 1.f) * 255.f) << 24)
+                | ((uint32_t)lroundf(plutovg_clamp(out_r, 0.f, 1.f) * 255.f) << 16)
+                | ((uint32_t)lroundf(plutovg_clamp(out_g, 0.f, 1.f) * 255.f) << 8)
+                | (uint32_t)lroundf(plutovg_clamp(out_b, 0.f, 1.f) * 255.f);
+        }
+    }
+
+    free(group->backdrop);
+    free(group->color);
+    free(group->alpha);
+    free(group->shape);
+    plutovg_surface_destroy(group->surface);
+    free(group);
+    return true;
 }
 
 void plutovg_canvas_set_rgb(plutovg_canvas_t* canvas, float r, float g, float b)

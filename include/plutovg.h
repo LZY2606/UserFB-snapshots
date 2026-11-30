@@ -1545,6 +1545,52 @@ PLUTOVG_API void plutovg_canvas_save(plutovg_canvas_t* canvas);
 PLUTOVG_API void plutovg_canvas_restore(plutovg_canvas_t* canvas);
 
 /**
+ * @brief Begins a nested compositing group.
+ *
+ * All subsequent drawing operations are redirected to an offscreen group
+ * surface and are combined there with the SRC_OVER operator only; the
+ * current operator of the canvas is ignored inside the group. The group is
+ * published to its parent target as a single object when
+ * `plutovg_canvas_end_group()` is called.
+ *
+ * The parent path, the complete drawing state and the save stack are
+ * preserved. The group inherits the current state but starts with an empty
+ * path, and `plutovg_canvas_restore()` cannot cross a group boundary. State
+ * changes and unmatched saves made inside the group are discarded when the
+ * group ends, restoring the parent path and state. The parent target is not
+ * modified until the group ends.
+ *
+ * When `isolated` is true, the group backdrop is transparent; otherwise it is
+ * a snapshot of the direct parent target taken when the group begins. When
+ * `knockout` is true, the shape of each object removes the contribution of
+ * earlier siblings, even when the object itself is fully transparent. The
+ * `opacity` is applied to the whole group when it is published, and does not
+ * affect the accumulated group shape.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @param isolated `true` to start with a transparent backdrop.
+ * @param knockout `true` to enable sibling knockout compositing.
+ * @param opacity Group opacity in the range 0 to 1.
+ * @return `true` on success; `false` if `opacity` is not finite or lies
+ * outside the range 0 to 1, in which case the canvas state is unchanged.
+ */
+PLUTOVG_API bool plutovg_canvas_begin_group(plutovg_canvas_t* canvas, bool isolated, bool knockout, float opacity);
+
+/**
+ * @brief Ends the current compositing group and publishes it as one object.
+ *
+ * The group contribution is extracted from the offscreen surface, multiplied
+ * by the group opacity (the group shape is not multiplied), and composited
+ * into the parent group or the root target as a single SRC_OVER object. The
+ * parent path and drawing state are restored, discarding any unmatched saves
+ * made inside the group.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @return `true` on success; `false` if no group is currently active.
+ */
+PLUTOVG_API bool plutovg_canvas_end_group(plutovg_canvas_t* canvas);
+
+/**
  * @brief Sets the current paint to a solid color.
  *
  * If not set, the default paint is opaque black color.

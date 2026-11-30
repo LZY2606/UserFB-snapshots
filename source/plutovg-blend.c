@@ -1121,10 +1121,8 @@ static void plutovg_blend_texture(plutovg_canvas_t* canvas, const plutovg_textur
     }
 }
 
-void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
+static void plutovg_blend_dispatch(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
 {
-    if(span_buffer->spans.size == 0)
-        return;
     if(canvas->state->paint == NULL) {
         plutovg_blend_color(canvas, &canvas->state->color, span_buffer);
         return;
@@ -1140,5 +1138,87 @@ void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_b
     } else {
         plutovg_texture_paint_t* texture = (plutovg_texture_paint_t*)(paint);
         plutovg_blend_texture(canvas, texture, span_buffer);
+    }
+}
+
+void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
+{
+    if(span_buffer->spans.size == 0)
+        return;
+    if(canvas->group) {
+        plutovg_blend_group(canvas, span_buffer);
+        return;
+    }
+    plutovg_blend_dispatch(canvas, span_buffer);
+}
+
+/*
+ * Composites one object into the active group. The object color is rendered
+ * through the existing paint pipeline onto a transparent scratch surface;
+ * the geometric coverage k is read straight from the span (it already
+ * includes the clip), never derived from the color alpha. Group accumulation
+ * stays in normalized premultiplied floats.
+ */
+void plutovg_blend_group(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
+{
+    plutovg_group_t* group = canvas->group;
+    plutovg_surface_t* scratch = group->surface;
+
+    /* Groups composite with SRC_OVER regardless of the canvas operator. */
+    plutovg_surface_t* target = canvas->surface;
+    plutovg_operator_t op = canvas->state->op;
+    canvas->surface = scratch;
+    canvas->state->op = PLUTOVG_OPERATOR_SRC_OVER;
+    plutovg_blend_dispatch(canvas, span_buffer);
+    canvas->state->op = op;
+    canvas->surface = target;
+
+    const int width = scratch->width;
+    const uint32_t* pixels = (const uint32_t*)scratch->data;
+    float* backdrop = group->backdrop;
+    float* color = group->color;
+    float* alpha = group->alpha;
+    float* shape = group->shape;
+
+    const int count = span_buffer->spans.size;
+    const plutovg_span_t* spans = span_buffer->spans.data;
+    for(int n = 0; n < count; ++n) {
+        const int y = spans[n].y;
+        const int x0 = spans[n].x;
+        const int len = spans[n].len;
+        const float k = spans[n].coverage / 255.f;
+        uint32_t* row = (uint32_t*)(scratch->data + y * scratch->stride) + x0;
+
+        for(int x = 0; x < len; ++x) {
+            const size_t index = (size_t)y * width + x0 + x;
+            const uint32_t pixel = pixels[index];
+            const float sa = ((pixel >> 24) & 0xff) / 255.f;
+            const float sr = ((pixel >> 16) & 0xff) / 255.f;
+            const float sg = ((pixel >> 8) & 0xff) / 255.f;
+            const float sb = (pixel & 0xff) / 255.f;
+
+            float* c = color + 4 * index;
+            float* b = backdrop + 4 * index;
+            if(group->knockout) {
+                /* C = s + (1 - k) C + (k - a) B, A = a + (1 - k) A */
+                const float kb = k - sa;
+                c[0] = sr + (1.f - k) * c[0] + kb * b[0];
+                c[1] = sg + (1.f - k) * c[1] + kb * b[1];
+                c[2] = sb + (1.f - k) * c[2] + kb * b[2];
+                alpha[index] = sa + (1.f - k) * alpha[index];
+            } else {
+                /* C = s + (1 - a) C, A = a + (1 - a) A */
+                const float ia = 1.f - sa;
+                c[0] = sr + ia * c[0];
+                c[1] = sg + ia * c[1];
+                c[2] = sb + ia * c[2];
+                alpha[index] = sa + ia * alpha[index];
+            }
+            /* K = k + (1 - k) K for both normal and knockout groups. */
+            shape[index] = k + (1.f - k) * shape[index];
+        }
+
+        /* The scratch only ever holds one object at a time. */
+        plutovg_memfill32(row, len, 0);
     }
 }
