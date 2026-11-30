@@ -83,6 +83,26 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 		p.buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
 	}
 
+	if p.ContentSteering != nil {
+		p.buf.WriteString("#EXT-X-CONTENT-STEERING:")
+		first := true
+		if p.ContentSteering.ServerURI != "" {
+			p.buf.WriteString("SERVER-URI=\"")
+			p.buf.WriteString(p.ContentSteering.ServerURI)
+			p.buf.WriteRune('"')
+			first = false
+		}
+		if p.ContentSteering.PathwayID != "" {
+			if !first {
+				p.buf.WriteRune(',')
+			}
+			p.buf.WriteString("PATHWAY-ID=\"")
+			p.buf.WriteString(p.ContentSteering.PathwayID)
+			p.buf.WriteRune('"')
+		}
+		p.buf.WriteRune('\n')
+	}
+
 	// Write any custom master tags
 	if p.Custom != nil {
 		for _, v := range p.Custom {
@@ -155,6 +175,11 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 					p.buf.WriteString(alt.URI)
 					p.buf.WriteRune('"')
 				}
+				if alt.StableRenditionID != "" {
+					p.buf.WriteString(",STABLE-RENDITION-ID=\"")
+					p.buf.WriteString(alt.StableRenditionID)
+					p.buf.WriteRune('"')
+				}
 				p.buf.WriteRune('\n')
 			}
 		}
@@ -188,6 +213,16 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 			if pl.HDCPLevel != "" {
 				p.buf.WriteString(",HDCP-LEVEL=")
 				p.buf.WriteString(pl.HDCPLevel)
+			}
+			if pl.PathwayID != "" {
+				p.buf.WriteString(",PATHWAY-ID=\"")
+				p.buf.WriteString(pl.PathwayID)
+				p.buf.WriteRune('"')
+			}
+			if pl.StableVariantID != "" {
+				p.buf.WriteString(",STABLE-VARIANT-ID=\"")
+				p.buf.WriteString(pl.StableVariantID)
+				p.buf.WriteRune('"')
 			}
 			if pl.URI != "" {
 				p.buf.WriteString(",URI=\"")
@@ -254,6 +289,16 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 			if pl.HDCPLevel != "" {
 				p.buf.WriteString(",HDCP-LEVEL=")
 				p.buf.WriteString(pl.HDCPLevel)
+			}
+			if pl.PathwayID != "" {
+				p.buf.WriteString(",PATHWAY-ID=\"")
+				p.buf.WriteString(pl.PathwayID)
+				p.buf.WriteRune('"')
+			}
+			if pl.StableVariantID != "" {
+				p.buf.WriteString(",STABLE-VARIANT-ID=\"")
+				p.buf.WriteString(pl.StableVariantID)
+				p.buf.WriteRune('"')
 			}
 
 			p.buf.WriteRune('\n')

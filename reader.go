@@ -324,6 +324,18 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 		}
 	case line == "#EXT-X-INDEPENDENT-SEGMENTS":
 		p.SetIndependentSegments(true)
+	case strings.HasPrefix(line, "#EXT-X-CONTENT-STEERING:"):
+		state.listType = MASTER
+		steering := new(ContentSteering)
+		for k, v := range decodeParamsLine(line[24:]) {
+			switch k {
+			case "SERVER-URI":
+				steering.ServerURI = v
+			case "PATHWAY-ID":
+				steering.PathwayID = v
+			}
+		}
+		p.ContentSteering = steering
 	case strings.HasPrefix(line, "#EXT-X-MEDIA:"):
 		var alt Alternative
 		state.listType = MASTER
@@ -355,6 +367,8 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 				alt.Subtitles = v
 			case "URI":
 				alt.URI = v
+			case "STABLE-RENDITION-ID":
+				alt.StableRenditionID = v
 			}
 		}
 		state.alternatives = append(state.alternatives, &alt)
@@ -408,6 +422,10 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 				state.variant.VideoRange = v
 			case "HDCP-LEVEL":
 				state.variant.HDCPLevel = v
+			case "PATHWAY-ID":
+				state.variant.PathwayID = v
+			case "STABLE-VARIANT-ID":
+				state.variant.StableVariantID = v
 			}
 		}
 	case state.tagStreamInf && !strings.HasPrefix(line, "#"):
@@ -459,6 +477,10 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 				state.variant.VideoRange = v
 			case "HDCP-LEVEL":
 				state.variant.HDCPLevel = v
+			case "PATHWAY-ID":
+				state.variant.PathwayID = v
+			case "STABLE-VARIANT-ID":
+				state.variant.StableVariantID = v
 			}
 		}
 	case strings.HasPrefix(line, "#"):
