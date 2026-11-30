@@ -36,6 +36,9 @@ type Demuxer struct {
 	programMap   *programMap
 	r            io.Reader
 	streamMap    *elementaryStreamMap
+
+	// seekIndex is the last index successfully built by this demuxer.
+	seekIndex *SeekIndex
 }
 
 // PacketsParser represents an object capable of parsing a set of packets containing a unique payload spanning over those packets

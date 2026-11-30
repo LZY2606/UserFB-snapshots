@@ -73,6 +73,11 @@ type packetPool struct {
 	// We use map[uint32] instead map[uint16] as go runtime provide optimized hash functions for (u)int32/64 keys
 	b map[uint32]*packetAccumulator // Indexed by PID
 
+	// seekMode is set when the stream is entered mid-way (after a seek): every PID drops
+	// continuation packets until its first payload unit start.
+	seekMode  bool
+	activated map[uint32]bool
+
 	programMap *programMap
 }
 
@@ -96,6 +101,16 @@ func (b *packetPool) addUnlocked(p *Packet) (ps []*Packet) {
 	// TODO figure out what we're going to do with them :D
 	if !p.Header.HasPayload {
 		return
+	}
+
+	// After a seek, drop continuation packets of a PID until its first payload unit start.
+	if b.seekMode {
+		if !b.activated[uint32(p.Header.PID)] {
+			if !p.Header.PayloadUnitStartIndicator {
+				return
+			}
+			b.activated[uint32(p.Header.PID)] = true
+		}
 	}
 
 	// Make sure accumulator exists

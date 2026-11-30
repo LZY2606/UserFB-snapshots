@@ -140,6 +140,42 @@ p := func(ps []*astits.Packet) (ds []*astits.Data, skip bool, err error) {
 dmx := NewDemuxer(ctx, f, DemuxerOptPacketSize(192), DemuxerOptPacketsParser(p))
 ```
 
+## Seek index
+
+For offline recordings, a demuxer backed by an `io.ReadSeeker` can build a random access index so
+that playback can jump to a program's picture without replaying the program tables from the
+beginning of the file.
+
+```go
+f, _ := os.Open("/path/to/file.ts")
+defer f.Close()
+
+dmx := astits.NewDemuxer(ctx, f, astits.DemuxerOptPacketSize(188))
+
+// BuildSeekIndex scans the file from the start. It can be called at any time, including after
+// the stream has been partially or fully read; the reader position and the demuxer's pending
+// data are left untouched.
+index, _ := dmx.BuildSeekIndex()
+
+// Pick the last point of program 1, epoch 0, whose PTS is <= the target (90 kHz units).
+point, _ := dmx.SeekIndexed(index, 1, 0, 90000*30) // 30 seconds
+
+// The reader now sits on the first TS packet of point.Offset and NextData continues from there.
+for {
+    d, err := dmx.NextData()
+    if err == astits.ErrNoMorePackets {
+        break
+    }
+    // Media, and any real table change that follows, are demuxed normally.
+    _ = d
+}
+```
+
+`SeekIndex.Points()` returns a copy of the indexed `SeekPoint`s (`ProgramNumber`, `Epoch`, `PID`,
+`PTS90k` and the packet-aligned `Offset`). The scan requires unscrambled 188-byte packets with no
+loss, and is not available when a custom `PacketsParser` or `PacketSkipper` is configured.
+
+
 # CLI
 
 This library provides 2 CLIs that will automatically get installed in `GOPATH/bin` on `go get` execution.
