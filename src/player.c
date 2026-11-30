@@ -2396,3 +2396,268 @@ void xmp_get_frame_info(xmp_context opaque, struct xmp_frame_info *info)
 		}
 	}
 }
+
+/*
+ * Offline tempo/beat table export
+ *
+ * Drives the same sequencing machinery as xmp_play_frame (row advancement,
+ * pattern loops, order jumps, row delays and tempo changes) but never touches
+ * the software mixer: no audio device is opened and no PCM is rendered and
+ * discarded. The PCM frame range of each tick is computed from the same
+ * clock as the mixer (libxmp_mixer_get_ticksize), so the table stays aligned
+ * with the output of a real xmp_play_frame render at the requested rate.
+ *
+ * The caller's context is only borrowed: player and mixer state are saved and
+ * restored, so an ongoing playback is neither repositioned nor silenced.
+ */
+
+struct tempo_scan {
+	struct xmp_tempo_entry *entry;
+	int count;
+	int cap;
+};
+
+static int tempo_append(struct tempo_scan *ts,
+			const struct context_data *ctx, int visit,
+			long frame_start, int ticksize)
+{
+	const struct player_data *p = &ctx->p;
+	const struct module_data *m = &ctx->m;
+	const struct xmp_module *mod = &m->mod;
+	struct xmp_tempo_entry *e;
+
+	if (frame_start > INT_MAX || frame_start + ticksize > INT_MAX)
+		return -1;
+
+	if (ts->count >= ts->cap) {
+		int newcap = ts->cap ? ts->cap * 2 : 256;
+		struct xmp_tempo_entry *ne;
+
+		ne = (struct xmp_tempo_entry *) realloc(ts->entry,
+					newcap * sizeof(struct xmp_tempo_entry));
+		if (ne == NULL)
+			return -1;
+		ts->entry = ne;
+		ts->cap = newcap;
+	}
+
+	e = &ts->entry[ts->count++];
+	e->order = p->ord;
+	e->pattern = mod->xxo[p->ord];
+	e->row = p->row;
+	e->frame = p->frame;
+	e->visit = visit;
+	e->speed = p->speed;
+	e->bpm = p->bpm;
+	e->frame_start = (int)frame_start;
+	e->frame_size = ticksize;
+
+	return 0;
+}
+int xmp_get_tempo_table(xmp_context opaque, int rate, int sequence,
+			long max_ticks, struct xmp_tempo_entry *dest,
+			int dest_cap, int *needed)
+{
+	struct context_data *ctx = (struct context_data *)opaque;
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	struct module_data *m = &ctx->m;
+	struct xmp_module *mod = &m->mod;
+	struct flow_control *f = &p->flow;
+	struct player_data *save_p;
+	struct mixer_data *save_s;
+	struct rng_state save_rng;
+	struct tempo_scan ts;
+	long out_frame;
+	long ticks;
+	int *visits;
+	int max_rows;
+	int ret, save_state, i, chn, visit, ticksize;
+
+	if (needed != NULL)
+		*needed = 0;
+
+	if (ctx->state < XMP_STATE_LOADED)
+		return -XMP_ERROR_STATE;
+	if (rate < XMP_MIN_SRATE || rate > XMP_MAX_SRATE)
+		return -XMP_ERROR_INVALID;
+	if (sequence < 0 || sequence >= m->num_sequences)
+		return -XMP_ERROR_INVALID;
+	if (max_ticks <= 0 || dest_cap < 0)
+		return -XMP_ERROR_INVALID;
+	if (mod->len <= 0)
+		return -XMP_ERROR_INVALID;
+
+	save_p = (struct player_data *) malloc(sizeof(struct player_data));
+	save_s = (struct mixer_data *) malloc(sizeof(struct mixer_data));
+	if (save_p == NULL || save_s == NULL) {
+		free(save_p);
+		free(save_s);
+		return -XMP_ERROR_SYSTEM;
+	}
+
+	/* Borrow the context: every mutated field is restored on exit. */
+	save_state = ctx->state;
+	*save_p = *p;
+	*save_s = *s;
+	save_rng = ctx->rng;
+
+	memset(&ts, 0, sizeof(ts));
+	ret = 0;
+	out_frame = 0;
+	ticks = 0;
+
+	/* Per-cell visit counters, keyed by (order, row). Pattern loops and
+	 * order jumps legitimately revisit cells, so these never stop the
+	 * scan; they only label how often each cell was reached. */
+	max_rows = 1;
+	for (i = 0; i < mod->pat; i++) {
+		if (mod->xxp[i] != NULL && mod->xxp[i]->rows > max_rows)
+			max_rows = mod->xxp[i]->rows;
+	}
+	visits = (int *) calloc((size_t)mod->len * max_rows, sizeof(int));
+	if (visits == NULL) {
+		free(save_p);
+		free(save_s);
+		return -XMP_ERROR_SYSTEM;
+	}
+
+	/* Fresh player state, mirroring xmp_start_player. Module-bound arrays
+	 * (scan data and sequence ownership) stay referenced: only player/
+	 * mixer runtime state is rebuilt, and everything is restored on exit. */
+	memset(p, 0, sizeof(struct player_data));
+	p->scan = save_p->scan;
+	memcpy(p->sequence_control, save_p->sequence_control,
+		sizeof(p->sequence_control));
+	p->time_factor_relative = 1.0;
+	p->master_vol = 100;
+	p->smix_vol = 100;
+	p->gvol = m->volbase;
+	p->pos = p->ord = 0;
+	p->frame = -1;
+	p->row = 0;
+	p->current_time = 0;
+	p->loop_count = 0;
+	p->sequence = sequence;
+	p->bad_sequence = 0;
+	p->flags = save_p->flags;
+	p->player_flags = save_p->player_flags;
+	p->mode = save_p->mode;
+
+	if (libxmp_virt_on(ctx, mod->chn) != 0) {
+		ret = -XMP_ERROR_SYSTEM;
+		goto out;
+	}
+
+	libxmp_reset_flow(ctx);
+
+	f->loop = (struct pattern_loop *) calloc(p->virt.virt_channels,
+						sizeof(struct pattern_loop));
+	p->xc_data = (struct channel_data *) calloc(p->virt.virt_channels,
+						sizeof(struct channel_data));
+	if (f->loop == NULL || p->xc_data == NULL) {
+		ret = -XMP_ERROR_SYSTEM;
+		goto out_engine;
+	}
+
+	p->ord = m->seq_data[sequence].entry_point;
+	if (skip_invalid_orders(ctx) < 0) {
+		ret = -XMP_ERROR_INVALID;
+		goto out_engine;
+	}
+	p->pos = p->ord;
+	f->num_rows = mod->xxp[mod->xxo[p->ord]]->rows;
+	f->end_point = p->scan[sequence].num;
+
+	update_from_ord_info(ctx);
+	reset_channels(ctx);
+
+	for (;;) {
+		if (ticks >= max_ticks) {
+			ret = -XMP_ERROR_OVERFLOW;
+			break;
+		}
+
+		p->frame++;
+		if (p->frame >= p->speed * (1 + f->delay)) {
+			if (next_row(ctx) < 0) {
+				/* First time the player reports the end of
+				 * the sequence: stop before this tick. */
+				break;
+			}
+		}
+
+		for (chn = 0; chn < mod->chn; chn++)
+			RESET_FLAG(p->xc_data[chn].flags, KEY_OFF);
+
+		if (p->frame == 0) {
+			check_end_of_module(ctx);
+			if (p->loop_count > 0) {
+				/* First module loop: the rewind tick is not
+				 * part of the exported table. */
+				break;
+			}
+
+			visit = ++visits[p->ord * max_rows + p->row];
+
+			read_row(ctx, mod->xxo[p->ord], p->row);
+		} else {
+			visit = visits[p->ord * max_rows + p->row];
+		}
+
+		inject_event(ctx);
+
+		for (chn = 0; chn < p->virt.virt_channels; chn++)
+			play_channel(ctx, chn);
+
+		f->rowdelay_set &= ~ROWDELAY_FIRST_FRAME;
+
+		/* Same clock the mixer uses in libxmp_mixer_prepare(), using
+		 * the tempo in effect after this tick's events. */
+		ticksize = libxmp_mixer_get_ticksize(rate,
+			m->time_factor * p->time_factor_relative,
+			m->rrate, p->bpm);
+		if (ticksize < 0) {
+			ret = -XMP_ERROR_INTERNAL;
+			break;
+		}
+
+		if (tempo_append(&ts, ctx, visit, out_frame, ticksize) < 0) {
+			ret = -XMP_ERROR_SYSTEM;
+			break;
+		}
+		out_frame += ticksize;
+		ticks++;
+	}
+
+	if (needed != NULL)
+		*needed = ts.count;
+
+	if (ret == 0 && dest != NULL) {
+		if (dest_cap < ts.count) {
+			/* Never expose a partially usable table. */
+			ret = -XMP_ERROR_INVALID;
+		} else {
+			memcpy(dest, ts.entry,
+				ts.count * sizeof(struct xmp_tempo_entry));
+		}
+	}
+
+out_engine:
+	free(p->xc_data);
+	free(f->loop);
+	p->xc_data = save_p->xc_data;
+	f->loop = save_p->flow.loop;
+	libxmp_virt_off(ctx);
+out:
+	*p = *save_p;
+	*s = *save_s;
+	ctx->rng = save_rng;
+	ctx->state = save_state;
+	free(save_p);
+	free(save_s);
+	free(visits);
+	free(ts.entry);
+
+	return ret;
+}

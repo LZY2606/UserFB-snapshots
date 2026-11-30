@@ -146,6 +146,7 @@ extern "C" {
 #define XMP_ERROR_SYSTEM	6	/* System error */
 #define XMP_ERROR_INVALID	7	/* Invalid parameter */
 #define XMP_ERROR_STATE		8	/* Invalid player state */
+#define XMP_ERROR_OVERFLOW	9	/* Bound or quota exceeded */
 
 struct xmp_channel {
 	int pan;			/* Channel pan (0x80 is center) */
@@ -351,6 +352,20 @@ struct xmp_callbacks {
 	int		(*close_func)(void *priv);
 };
 
+/* Offline tempo/beat table. Each entry describes one tick actually
+ * executed by the player while rendering a sequence. */
+struct xmp_tempo_entry {
+	int order;		/* Order (position) playing during this tick */
+	int pattern;		/* Pattern playing during this tick */
+	int row;		/* Row playing during this tick */
+	int frame;		/* Tick index inside the row (0 = row start) */
+	int visit;		/* Number of times the row has been reached */
+	int speed;		/* Replay speed active during this tick */
+	int bpm;		/* Replay BPM active during this tick */
+	int frame_start;	/* First rendered PCM frame of this tick */
+	int frame_size;		/* Number of PCM frames rendered for this tick */
+};
+
 typedef char *xmp_context;
 
 LIBXMP_EXPORT_VAR extern const char *xmp_version;
@@ -408,6 +423,15 @@ LIBXMP_EXPORT int         xmp_smix_play_sample (xmp_context, int, int, int, int)
 LIBXMP_EXPORT int         xmp_smix_channel_pan (xmp_context, int, int);
 LIBXMP_EXPORT int         xmp_smix_load_sample (xmp_context, int, const char *);
 LIBXMP_EXPORT int         xmp_smix_release_sample (xmp_context, int);
+
+/* Offline beat/tempo table export. Runs the real player sequencing logic
+ * without opening an audio device or rendering sample data. The table is
+ * bounded by the first end of the selected sequence, or the first module
+ * loop; the rewind tick that triggers a loop is not included. Passing a
+ * NULL table only reports the number of entries. On any return, *needed
+ * (when non-NULL) receives the number of entries required (or reached). */
+LIBXMP_EXPORT int         xmp_get_tempo_table  (xmp_context, int, int,
+					long, struct xmp_tempo_entry *, int, int *);
 
 #ifdef __cplusplus
 }
