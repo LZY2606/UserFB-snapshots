@@ -1,0 +1,26 @@
+{
+  "repo": "aras-p/hlsl2glslfork",
+  "commit": "8d899a244779fc133c2661c58f763a92e5d7a697",
+  "license": "BSD-3-Clause AND Zlib；Bison/Flex 生成文件保留许可及 exception",
+  "archived_paths": [
+    "LICENSE.txt",
+    "include",
+    "hlslang/GLSLCodeGen",
+    "hlslang/Include",
+    "hlslang/MachineIndependent",
+    "hlslang/OSDependent/Mac",
+    "hlslang/OSDependent/Linux"
+  ],
+  "archive_sha256": "db27370eb399a8cfe2787accff06683905dbe55c247b73f605e160ad3529fb1b",
+  "overlay": [
+    "hlslang/MachineIndependent/Gen_hlslang.cpp",
+    "hlslang/MachineIndependent/hlslang_tab.cpp",
+    "hlslang/MachineIndependent/hlslang_tab.h"
+  ],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
