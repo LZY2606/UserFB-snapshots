@@ -12,6 +12,8 @@
 #include "texture_cube_array.hpp"
 #include "sampler.hpp"
 
+#include <vector>
+
 namespace gli
 {
 	/// Allocate a texture and generate all the mipmaps of the texture using the Minification filter.
@@ -43,6 +45,43 @@ namespace gli
 		texture2d_array::size_type BaseLayer, texture2d_array::size_type MaxLayer,
 		texture2d_array::size_type BaseLevel, texture2d_array::size_type MaxLevel,
 		filter Minification);
+
+	/// Generate the mipmaps of a 2D array texture in place, preserving the alpha test coverage of each layer.
+	///
+	/// The alpha of each generated level is scaled by a single factor k/4096 per level and per layer
+	/// (k an integer in [0, 32768]) chosen so that the ratio of texels passing the alpha test
+	/// (alpha byte >= AlphaThreshold, AlphaThreshold in [1, 255]) stays as close as possible to the
+	/// pass ratio of the base level of the window for that layer. Ties are broken by preferring the
+	/// factor closest to 1 (k closest to 4096), then the smaller k.
+	///
+	/// Downsampling is performed in linear space with premultiplied alpha using area averaging:
+	/// the i-th destination texel covers [i*SrcLen/DstLen, (i+1)*SrcLen/DstLen) on each source axis,
+	/// including fractional coverage of the outer edge texels. Each level is generated from the
+	/// floating point averages of the previous level before any coverage correction is applied.
+	/// Written texels are linear, non-premultiplied RGBA8: RGB is restored with the uncorrected
+	/// average alpha as divisor and texels whose average alpha is zero or whose final alpha byte
+	/// is zero get a zero RGB so that hidden colors of transparent texels never leak out.
+	///
+	/// Generation reads and writes the existing texture object, which may be a view starting at a
+	/// non-zero mip or array layer: the source level, the levels outside [BaseLevel, MaxLevel] and
+	/// the layers outside [BaseLayer, MaxLayer] are left untouched, including unselected layers
+	/// sharing the underlying storage.
+	///
+	/// Only FORMAT_RGBA8_UNORM_PACK8 is supported; anything else is reported to stderr and false is returned.
+	///
+	/// @param Scales If not NULL, receives the chosen k of each generated level, ordered by layer then by level.
+	bool generate_mipmaps_alpha_coverage(
+		texture2d_array const& Texture,
+		texture2d_array::size_type BaseLayer, texture2d_array::size_type MaxLayer,
+		texture2d_array::size_type BaseLevel, texture2d_array::size_type MaxLevel,
+		unsigned int AlphaThreshold,
+		std::vector<unsigned int>* Scales = NULL);
+
+	/// Generate all the mipmaps of a 2D array texture in place, preserving the alpha test coverage of each layer.
+	bool generate_mipmaps_alpha_coverage(
+		texture2d_array const& Texture,
+		unsigned int AlphaThreshold,
+		std::vector<unsigned int>* Scales = NULL);
 
 	/// Allocate a texture and generate the mipmaps of the texture from the BaseLevel to the MaxLevel included using the Minification filter.
 	texture3d generate_mipmaps(
