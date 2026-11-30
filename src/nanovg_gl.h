@@ -112,13 +112,20 @@ enum NVGimageFlagsGL {
 #include <string.h>
 #include <math.h>
 #include "nanovg.h"
+#include "nvg_transformed_clip.h"
 
 enum GLNVGuniformLoc {
 	GLNVG_LOC_VIEWSIZE,
 	GLNVG_LOC_TEX,
 	GLNVG_LOC_FRAG,
+	GLNVG_LOC_CLIP_PLANES,
+	GLNVG_LOC_CLIP_MODE,
+	GLNVG_LOC_CLIP_FRINGE,
 	GLNVG_MAX_LOCS
 };
+
+// The convex clip shader supports up to this many polygon edges.
+#define GLNVG_MAX_CLIP_PLANES NVG_CLIP_MAX_VERTS
 
 enum GLNVGshaderType {
 	NSVG_SHADER_FILLGRAD,
@@ -176,8 +183,20 @@ struct GLNVGcall {
 	int triangleCount;
 	int uniformOffset;
 	GLNVGblend blendFunc;
+	// Snapshot of the precise clip state active when this call was queued.
+	// Index into GLNVGcontext.clipStates, -1 when clipping was disabled.
+	int clipStateId;
 };
 typedef struct GLNVGcall GLNVGcall;
+
+// Immutable per-call snapshot of a convex clip region.
+// mode: -1 disabled, 0 active polygon, 1 empty (draw nothing).
+struct GLNVGclipState {
+	float planes[GLNVG_MAX_CLIP_PLANES][4];
+	int count;
+	int mode;
+};
+typedef struct GLNVGclipState GLNVGclipState;
 
 struct GLNVGpath {
 	int fillOffset;
@@ -258,6 +277,13 @@ struct GLNVGcontext {
 	unsigned char* uniforms;
 	int cuniforms;
 	int nuniforms;
+
+	// Precise convex clipping.
+	GLNVGclipState* clipStates;
+	int cclipStates;
+	int nclipStates;
+	int curClipId;		// clip state id handed out by renderClipMesh
+	float clipFringe;	// one device pixel in point units
 
 	// cached state
 	#if NANOVG_GL_USE_STATE_FILTER
@@ -500,6 +526,10 @@ static void glnvg__getUniforms(GLNVGshader* shader)
 #else
 	shader->loc[GLNVG_LOC_FRAG] = glGetUniformLocation(shader->prog, "frag");
 #endif
+
+	shader->loc[GLNVG_LOC_CLIP_PLANES] = glGetUniformLocation(shader->prog, "clipPlanes");
+	shader->loc[GLNVG_LOC_CLIP_MODE] = glGetUniformLocation(shader->prog, "clipMode");
+	shader->loc[GLNVG_LOC_CLIP_FRINGE] = glGetUniformLocation(shader->prog, "clipFringe");
 }
 
 static int glnvg__renderCreateTexture(void* uptr, int type, int w, int h, int imageFlags, const unsigned char* data);
@@ -530,6 +560,7 @@ static int glnvg__renderCreate(void* uptr)
 #else
 	"#define UNIFORMARRAY_SIZE 11\n"
 #endif
+	"#define GLNVG_MAX_CLIP_PLANES 16\n"
 	"\n";
 
 	static const char* fillVertShader =
@@ -606,6 +637,27 @@ static int glnvg__renderCreate(void* uptr)
 		"	#define type int(frag[10].w)\n"
 		"#endif\n"
 		"\n"
+		"// Precise convex clipping. clipMode: -1 disabled, 0 polygon, 1 empty.\n"
+		"// Each active plane (w == 1.0) is stored as (nx, ny, c, 1.0) with the\n"
+		"// interior at nx*x + ny*y + c >= 0. Inactive planes have w == 0.0 and\n"
+		"// contribute full coverage, which keeps the loop bounds constant on\n"
+		"// GLSL ES 1.00.\n"
+		"uniform vec4 clipPlanes[GLNVG_MAX_CLIP_PLANES];\n"
+		"uniform int clipMode;\n"
+		"uniform float clipFringe;\n"
+		"float convexClipMask(vec2 p) {\n"
+		"	if (clipMode == 1) return 0.0;\n"
+		"	if (clipMode == -1) return 1.0;\n"
+		"	float m = 1.0;\n"
+		"	for (int i = 0; i < GLNVG_MAX_CLIP_PLANES; i++) {\n"
+		"		vec4 pl = clipPlanes[i];\n"
+		"		float d = dot(pl.xy, p) + pl.z;\n"
+		"		float edge = clamp(d / clipFringe + 0.5, 0.0, 1.0);\n"
+		"		m *= edge * pl.w + (1.0 - pl.w);\n"
+		"	}\n"
+		"	return m;\n"
+		"}\n"
+		"\n"
 		"float sdroundrect(vec2 pt, vec2 ext, float rad) {\n"
 		"	vec2 ext2 = ext - vec2(rad,rad);\n"
 		"	vec2 d = abs(pt) - ext2;\n"
@@ -628,6 +680,10 @@ static int glnvg__renderCreate(void* uptr)
 		"void main(void) {\n"
 		"   vec4 result;\n"
 		"	float scissor = scissorMask(fpos);\n"
+		"	// A precise convex clip is the authority while active; the legacy\n"
+		"	// rectangle scissor only applies when precise clipping is off.\n"
+		"	if (clipMode == 0) scissor = 1.0;\n"
+		"	scissor *= convexClipMask(fpos);\n"
 		"#ifdef EDGE_AA\n"
 		"	float strokeAlpha = strokeMask();\n"
 		"	if (strokeAlpha < strokeThr) discard;\n"
@@ -707,6 +763,9 @@ static int glnvg__renderCreate(void* uptr)
 	// Some platforms does not allow to have samples to unset textures.
 	// Create empty one which is bound when there's no texture specified.
 	gl->dummyTex = glnvg__renderCreateTexture(gl, NVG_TEXTURE_ALPHA, 1, 1, 0, NULL);
+
+	gl->curClipId = -1;
+	gl->clipFringe = 1.0f;
 
 	glnvg__checkError(gl, "create done");
 
@@ -978,6 +1037,7 @@ static int glnvg__convertPaint(GLNVGcontext* gl, GLNVGfragUniforms* frag, NVGpai
 }
 
 static GLNVGfragUniforms* nvg__fragUniformPtr(GLNVGcontext* gl, int i);
+static void glnvg__setClipUniforms(GLNVGcontext* gl, GLNVGcall* call);
 
 static void glnvg__setUniforms(GLNVGcontext* gl, int uniformOffset, int image)
 {
@@ -1130,6 +1190,8 @@ static void glnvg__renderCancel(void* uptr) {
 	gl->npaths = 0;
 	gl->ncalls = 0;
 	gl->nuniforms = 0;
+	gl->nclipStates = 0;
+	gl->curClipId = -1;
 }
 
 static GLenum glnvg_convertBlendFuncFactor(int factor)
@@ -1237,6 +1299,10 @@ static void glnvg__renderFlush(void* uptr)
 
 		for (i = 0; i < gl->ncalls; i++) {
 			GLNVGcall* call = &gl->calls[i];
+			// An empty precise clip swallows the whole queued draw.
+			if (call->clipStateId >= 0 && gl->clipStates[call->clipStateId].mode == 1)
+				continue;
+			glnvg__setClipUniforms(gl, call);
 			glnvg__blendFuncSeparate(gl,&call->blendFunc);
 			if (call->type == GLNVG_FILL)
 				glnvg__fill(gl, call);
@@ -1264,6 +1330,8 @@ static void glnvg__renderFlush(void* uptr)
 	gl->npaths = 0;
 	gl->ncalls = 0;
 	gl->nuniforms = 0;
+	gl->nclipStates = 0;
+	gl->curClipId = -1;
 }
 
 static int glnvg__maxVertCount(const NVGpath* paths, int npaths)
@@ -1289,6 +1357,9 @@ static GLNVGcall* glnvg__allocCall(GLNVGcontext* gl)
 	}
 	ret = &gl->calls[gl->ncalls++];
 	memset(ret, 0, sizeof(GLNVGcall));
+	// Snapshot the clip active at queue time; the queued clip data keeps
+	// its own lifetime even if the core changes the clip later in the frame.
+	ret->clipStateId = gl->curClipId;
 	return ret;
 }
 
@@ -1343,6 +1414,99 @@ static int glnvg__allocFragUniforms(GLNVGcontext* gl, int n)
 static GLNVGfragUniforms* nvg__fragUniformPtr(GLNVGcontext* gl, int i)
 {
 	return (GLNVGfragUniforms*)&gl->uniforms[i];
+}
+
+// Precise convex clipping -----------------------------------------------
+
+static int glnvg__allocClipState(GLNVGcontext* gl)
+{
+	GLNVGclipState* states;
+	if (gl->nclipStates + 1 > gl->cclipStates) {
+		int cclipStates = glnvg__maxi(gl->nclipStates + 1, 32) + gl->cclipStates / 2;
+		states = (GLNVGclipState*)realloc(gl->clipStates, sizeof(GLNVGclipState) * cclipStates);
+		if (states == NULL) return -1;
+		gl->clipStates = states;
+		gl->cclipStates = cclipStates;
+	}
+	return gl->nclipStates++;
+}
+
+// Core callback: clip == NULL disables precise clipping, an empty polygon
+// marks a region that swallows every draw, otherwise the polygon edges are
+// converted to inward half planes. The data is copied immediately, so the
+// core may mutate or free its polygon afterwards.
+static void glnvg__renderClipMesh(void* uptr, const NVGconvexClip* clip, float fringe)
+{
+	GLNVGcontext* gl = (GLNVGcontext*)uptr;
+	int id, i;
+
+	gl->clipFringe = fringe > 0.0f ? fringe : 1.0f;
+
+	if (clip == NULL) {
+		gl->curClipId = -1;
+		return;
+	}
+
+	id = glnvg__allocClipState(gl);
+	if (id < 0) {
+		// Out of memory: keep the previously queued clip in force rather
+		// than rendering outside the requested region. The pool pre-grows
+		// in batches, so this only happens under hard allocation failure.
+		return;
+	}
+	memset(&gl->clipStates[id], 0, sizeof(GLNVGclipState));
+
+	if (clip->nverts < 3) {
+		gl->clipStates[id].mode = 1; // empty
+		gl->curClipId = id;
+		return;
+	}
+
+	gl->clipStates[id].mode = 0;
+	gl->clipStates[id].count = clip->nverts;
+	if (gl->clipStates[id].count > GLNVG_MAX_CLIP_PLANES)
+		gl->clipStates[id].count = GLNVG_MAX_CLIP_PLANES;
+	for (i = 0; i < gl->clipStates[id].count; i++) {
+		float ax = clip->verts[(i % clip->nverts) * 2];
+		float ay = clip->verts[(i % clip->nverts) * 2 + 1];
+		float bx = clip->verts[((i + 1) % clip->nverts) * 2];
+		float by = clip->verts[((i + 1) % clip->nverts) * 2 + 1];
+		float ex = bx - ax, ey = by - ay;
+		float len = sqrtf(ex * ex + ey * ey);
+		float nx, ny;
+		if (len < 1e-12f) {
+			gl->clipStates[id].planes[i][0] = 1.0f;
+			gl->clipStates[id].planes[i][1] = 0.0f;
+			gl->clipStates[id].planes[i][2] = 0.0f;
+		} else {
+			// The polygon is counter clockwise, so the inward normal is
+			// the left hand normal of the directed edge.
+			nx = -ey / len;
+			ny = ex / len;
+			gl->clipStates[id].planes[i][0] = nx;
+			gl->clipStates[id].planes[i][1] = ny;
+			gl->clipStates[id].planes[i][2] = -(nx * ax + ny * ay);
+		}
+		gl->clipStates[id].planes[i][3] = 1.0f; // active plane
+	}
+	gl->curClipId = id;
+}
+
+static void glnvg__setClipUniforms(GLNVGcontext* gl, GLNVGcall* call)
+{
+	GLNVGclipState empty;
+	const GLNVGclipState* st;
+	if (call->clipStateId < 0) {
+		memset(&empty, 0, sizeof(empty));
+		empty.mode = -1; // disabled
+		st = &empty;
+	} else {
+		st = &gl->clipStates[call->clipStateId];
+	}
+	glUniform1i(gl->shader.loc[GLNVG_LOC_CLIP_MODE], st->mode);
+	glUniform1f(gl->shader.loc[GLNVG_LOC_CLIP_FRINGE], gl->clipFringe);
+	glUniform4fv(gl->shader.loc[GLNVG_LOC_CLIP_PLANES], GLNVG_MAX_CLIP_PLANES,
+				 (const GLfloat*)st->planes);
 }
 
 static void glnvg__vset(NVGvertex* vtx, float x, float y, float u, float v)
@@ -1555,6 +1719,7 @@ static void glnvg__renderDelete(void* uptr)
 	free(gl->verts);
 	free(gl->uniforms);
 	free(gl->calls);
+	free(gl->clipStates);
 
 	free(gl);
 }
@@ -1589,6 +1754,7 @@ NVGcontext* nvgCreateGLES3(int flags)
 	params.renderStroke = glnvg__renderStroke;
 	params.renderTriangles = glnvg__renderTriangles;
 	params.renderDelete = glnvg__renderDelete;
+	params.renderClipMesh = glnvg__renderClipMesh;
 	params.userPtr = gl;
 	params.edgeAntiAlias = flags & NVG_ANTIALIAS ? 1 : 0;
 

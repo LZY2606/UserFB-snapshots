@@ -442,6 +442,30 @@ void nvgIntersectScissor(NVGcontext* ctx, float x, float y, float w, float h);
 void nvgResetScissor(NVGcontext* ctx);
 
 //
+// Transformed (convex polygon) clipping
+//
+// When precise clipping is enabled with nvgEnableTransformedClip(), each
+// nvgScissor() call captures the rectangle through the transform active at
+// call time as a device-space convex polygon, and nvgIntersectScissor()
+// intersects the current clip with the actual convex region instead of an
+// axis aligned approximation. Multiple nested intersections keep the exact
+// convex intersection. Mirrored windows, degenerate (zero area) rectangles
+// and fully disjoint windows are handled: an empty clip discards every
+// subsequent draw until the clip is reset or restored away.
+// The clip edges use a one device-pixel anti-aliased transition and apply to
+// fills, strokes and text alike. Disabling the mode restores the legacy
+// rectangle scissor behavior.
+void nvgEnableTransformedClip(NVGcontext* ctx);
+void nvgDisableTransformedClip(NVGcontext* ctx);
+int nvgIsTransformedClipEnabled(NVGcontext* ctx);
+// Returns 1 when the current precise clip is empty (all drawing is clipped
+// away), 0 otherwise. Always returns 0 while precise clipping is disabled.
+int nvgTransformedClipIsEmpty(NVGcontext* ctx);
+// Resets the precise convex clip. The legacy rectangle scissor state is left
+// untouched.
+void nvgResetTransformedClip(NVGcontext* ctx);
+
+//
 // Paths
 //
 // Drawing a new shape starts with nvgBeginPath(), it clears all the currently defined paths.
@@ -638,6 +662,16 @@ struct NVGscissor {
 };
 typedef struct NVGscissor NVGscissor;
 
+// Precise convex clip in device space. The polygon is stored in counter
+// clockwise order and may hold up to NVG_CLIP_MAX_VERTS vertices. An empty
+// polygon (nverts == 0) clips everything away.
+#define NVG_CLIP_MAX_VERTS 16
+struct NVGconvexClip {
+	float verts[NVG_CLIP_MAX_VERTS * 2];
+	int nverts;
+};
+typedef struct NVGconvexClip NVGconvexClip;
+
 struct NVGvertex {
 	float x,y,u,v;
 };
@@ -672,6 +706,14 @@ struct NVGparams {
 	void (*renderStroke)(void* uptr, NVGpaint* paint, NVGcompositeOperationState compositeOperation, NVGscissor* scissor, float fringe, float strokeWidth, const NVGpath* paths, int npaths);
 	void (*renderTriangles)(void* uptr, NVGpaint* paint, NVGcompositeOperationState compositeOperation, NVGscissor* scissor, const NVGvertex* verts, int nverts, float fringe);
 	void (*renderDelete)(void* uptr);
+	// Precise convex clipping. When renderClipMesh is non-NULL the core keeps
+	// the legacy scissor callbacks above untouched and emits an anti-aliased
+	// convex clip cover mesh through this callback instead. A NULL clip (or
+	// clip->nverts < 3) disables clipping for the following draws until the
+	// next clip update; a clip with nverts == 0 marks an empty region which
+	// must swallow the whole draw. The clip data is copied immediately at
+	// call time and the backend owns the lifetime of its copy.
+	void (*renderClipMesh)(void* uptr, const NVGconvexClip* clip, float fringe);
 };
 typedef struct NVGparams NVGparams;
 

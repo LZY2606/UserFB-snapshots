@@ -11,7 +11,9 @@ case "$mode" in
   *) printf 'usage: %s baseline|target\n' "$0" >&2; exit 64 ;;
 esac
 sources=("$driver")
-if [[ "$mode" == target ]]; then sources+=('src/nvg_transformed_clip.c'); fi
+# The precise convex clip is a separate reusable translation unit that
+# nanovg.c hooks into unconditionally; both build modes need it linked.
+sources+=('src/nvg_transformed_clip.c')
 build=$(mktemp -d "${TMPDIR:-/tmp}/task-build.XXXXXX")
 trap 'rm -rf "$build"' EXIT
 cc "${sources[@]}" -std=c11 -O2 -DNVG_NO_STB -Isrc src/nanovg.c -lm -o "$build/check"

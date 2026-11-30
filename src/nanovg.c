@@ -24,6 +24,7 @@
 #include "nanovg.h"
 #define FONTSTASH_IMPLEMENTATION
 #include "fontstash.h"
+#include "nvg_transformed_clip.h"
 
 #ifndef NVG_NO_STB
 #define STB_IMAGE_IMPLEMENTATION
@@ -83,6 +84,11 @@ struct NVGstate {
 	float alpha;
 	float xform[6];
 	NVGscissor scissor;
+	// Precise convex clip state (device space). tclipActive tracks whether
+	// a precise clip was set in this state; an empty polygon means the clip
+	// swallows every draw.
+	NVGconvexClip tclip;
+	int tclipActive;
 	float fontSize;
 	float letterSpacing;
 	float lineHeight;
@@ -135,6 +141,10 @@ struct NVGcontext {
 	int fillTriCount;
 	int strokeTriCount;
 	int textTriCount;
+	// Precise convex clipping mode and deferred backend submission state.
+	int tclipEnabled;
+	int tclipDirty;		// clip data changed, backend copy needs a refresh
+	int tclipEmitted;	// current clip data has been sent to the backend
 };
 
 static float nvg__sqrtf(float a) { return sqrtf(a); }
@@ -346,6 +356,30 @@ NVGparams* nvgInternalParams(NVGcontext* ctx)
     return &ctx->params;
 }
 
+// Precise convex clip glue ----------------------------------------------
+
+void nvg__tclipGetView(NVGcontext* ctx, NVGtclipView* view)
+{
+	NVGstate* state = nvg__getState(ctx);
+	view->clip = &state->tclip;
+	view->active = &state->tclipActive;
+	view->xform = state->xform;
+	view->enabled = &ctx->tclipEnabled;
+	view->dirty = &ctx->tclipDirty;
+	view->emitted = &ctx->tclipEmitted;
+}
+
+int nvg__clipBackendSupported(NVGcontext* ctx)
+{
+	return ctx->params.renderClipMesh != NULL;
+}
+
+void nvg__clipEmitMesh(NVGcontext* ctx, const NVGconvexClip* clip)
+{
+	if (ctx->params.renderClipMesh != NULL)
+		ctx->params.renderClipMesh(ctx->params.userPtr, clip, ctx->fringeWidth);
+}
+
 void nvgDeleteInternal(NVGcontext* ctx)
 {
 	int i;
@@ -387,6 +421,9 @@ void nvgBeginFrame(NVGcontext* ctx, float windowWidth, float windowHeight, float
 	ctx->fillTriCount = 0;
 	ctx->strokeTriCount = 0;
 	ctx->textTriCount = 0;
+
+	// A new frame starts with no clip; the backend must (re)sync lazily.
+	nvg__tclipOnBeginFrame(ctx);
 }
 
 void nvgCancelFrame(NVGcontext* ctx)
@@ -642,6 +679,9 @@ void nvgRestore(NVGcontext* ctx)
 	if (ctx->nstates <= 1)
 		return;
 	ctx->nstates--;
+	// The restored state owns its own clip polygon; queued backend clip
+	// data must be refreshed on the next draw.
+	nvg__tclipOnRestore(ctx);
 }
 
 void nvgReset(NVGcontext* ctx)
@@ -669,6 +709,9 @@ void nvgReset(NVGcontext* ctx)
 	state->fontBlur = 0.0f;
 	state->textAlign = NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE;
 	state->fontId = 0;
+
+	// memset above cleared the precise clip; tell the backend to drop it.
+	nvg__tclipOnReset(ctx);
 }
 
 // State setting
@@ -964,7 +1007,7 @@ NVGpaint nvgImagePattern(NVGcontext* ctx,
 }
 
 // Scissoring
-void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
+static void nvg__scissorRect(NVGcontext* ctx, float x, float y, float w, float h)
 {
 	NVGstate* state = nvg__getState(ctx);
 
@@ -978,6 +1021,12 @@ void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
 
 	state->scissor.extent[0] = w*0.5f;
 	state->scissor.extent[1] = h*0.5f;
+}
+
+void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
+{
+	nvg__scissorRect(ctx, x, y, w, h);
+	nvg__tclipOnScissor(ctx, x, y, w, h);
 }
 
 static void nvg__isectRects(float* dst,
@@ -1003,7 +1052,8 @@ void nvgIntersectScissor(NVGcontext* ctx, float x, float y, float w, float h)
 
 	// If no previous scissor has been set, set the scissor as current scissor.
 	if (state->scissor.extent[0] < 0) {
-		nvgScissor(ctx, x, y, w, h);
+		nvg__scissorRect(ctx, x, y, w, h);
+		nvg__tclipOnScissor(ctx, x, y, w, h);
 		return;
 	}
 
@@ -1020,7 +1070,8 @@ void nvgIntersectScissor(NVGcontext* ctx, float x, float y, float w, float h)
 	// Intersect rects.
 	nvg__isectRects(rect, pxform[4]-tex,pxform[5]-tey,tex*2,tey*2, x,y,w,h);
 
-	nvgScissor(ctx, rect[0], rect[1], rect[2], rect[3]);
+	nvg__scissorRect(ctx, rect[0], rect[1], rect[2], rect[3]);
+	nvg__tclipOnIntersect(ctx, x, y, w, h);
 }
 
 void nvgResetScissor(NVGcontext* ctx)
@@ -1029,6 +1080,7 @@ void nvgResetScissor(NVGcontext* ctx)
 	memset(state->scissor.xform, 0, sizeof(state->scissor.xform));
 	state->scissor.extent[0] = -1.0f;
 	state->scissor.extent[1] = -1.0f;
+	nvg__tclipOnResetScissor(ctx);
 }
 
 // Global composite operation.
@@ -2243,6 +2295,10 @@ void nvgFill(NVGcontext* ctx)
 	fillPaint.innerColor.a *= state->alpha;
 	fillPaint.outerColor.a *= state->alpha;
 
+	// An empty precise clip swallows the whole draw.
+	if (!nvg__tclipBeforeDraw(ctx))
+		return;
+
 	ctx->params.renderFill(ctx->params.userPtr, &fillPaint, state->compositeOperation, &state->scissor, ctx->fringeWidth,
 						   ctx->cache->bounds, ctx->cache->paths, ctx->cache->npaths);
 
@@ -2284,6 +2340,10 @@ void nvgStroke(NVGcontext* ctx)
 		nvg__expandStroke(ctx, strokeWidth*0.5f, ctx->fringeWidth, state->lineCap, state->lineJoin, state->miterLimit);
 	else
 		nvg__expandStroke(ctx, strokeWidth*0.5f, 0.0f, state->lineCap, state->lineJoin, state->miterLimit);
+
+	// An empty precise clip swallows the whole draw.
+	if (!nvg__tclipBeforeDraw(ctx))
+		return;
 
 	ctx->params.renderStroke(ctx->params.userPtr, &strokePaint, state->compositeOperation, &state->scissor, ctx->fringeWidth,
 							 strokeWidth, ctx->cache->paths, ctx->cache->npaths);
@@ -2452,6 +2512,10 @@ static void nvg__renderText(NVGcontext* ctx, NVGvertex* verts, int nverts)
 	// Apply global alpha
 	paint.innerColor.a *= state->alpha;
 	paint.outerColor.a *= state->alpha;
+
+	// An empty precise clip swallows the whole draw (text included).
+	if (!nvg__tclipBeforeDraw(ctx))
+		return;
 
 	ctx->params.renderTriangles(ctx->params.userPtr, &paint, state->compositeOperation, &state->scissor, verts, nverts, ctx->fringeWidth);
 
