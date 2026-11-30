@@ -232,3 +232,6 @@ uv.lock
 
 objdiff.json
 /*.s
+
+# Local offline test builds from support/run.sh
+.offline-build/

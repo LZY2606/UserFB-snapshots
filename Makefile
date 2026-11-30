@@ -73,7 +73,9 @@ HXX_FILES       := $(foreach dir,$(IINC_XX),$(wildcard $(dir)/**/*.hpp))
 OXX_FILES       := $(foreach f,$(CXX_FILES:.cpp=.o),build/$f)
 
 TESTS_DIRS      := $(shell find tests -mindepth 1 -type d -not -path "tests/asm*")
-TESTS_C         := $(foreach dir,$(TESTS_DIRS),$(wildcard $(dir)/*.c))
+# delay_graph_cases.c exports task_cases to support/main.c instead of providing
+# its own main; it is driven by support/run.sh rather than linked standalone.
+TESTS_C         := $(filter-out tests/c/delay_graph_cases.c,$(foreach dir,$(TESTS_DIRS),$(wildcard $(dir)/*.c)))
 TESTS_CXX       := $(foreach dir,$(TESTS_DIRS),$(wildcard $(dir)/*.cpp))
 TESTS_ELFS      := $(foreach f,$(TESTS_C:.c=.elf) $(TESTS_CXX:.cpp=.elf),build/$f)
 
