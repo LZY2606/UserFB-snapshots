@@ -111,6 +111,8 @@ public class ProresConsts {
         public int frameType;
         public boolean topFieldFirst;
         public int chromaType;
+        public int alphaInfo;
+        public int version;
 
         public int[] scan;
         public int[] qMatLuma;
@@ -118,6 +120,11 @@ public class ProresConsts {
 
         public FrameHeader(int frameSize, int width, int height, int frameType, boolean topFieldFirst, int[] scan, int[] qMatLuma,
                 int[] qMatChroma, int chromaType) {
+            this(frameSize, width, height, frameType, topFieldFirst, scan, qMatLuma, qMatChroma, chromaType, 0, 0);
+        }
+
+        public FrameHeader(int frameSize, int width, int height, int frameType, boolean topFieldFirst, int[] scan,
+                int[] qMatLuma, int[] qMatChroma, int chromaType, int alphaInfo, int version) {
             this.payloadSize = frameSize;
             this.width = width;
             this.height = height;
@@ -127,6 +134,8 @@ public class ProresConsts {
             this.qMatChroma = qMatChroma;
             this.qMatLuma = qMatLuma;
             this.chromaType = chromaType;
+            this.alphaInfo = alphaInfo;
+            this.version = version;
         }
     }
     

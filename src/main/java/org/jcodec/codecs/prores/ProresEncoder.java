@@ -424,6 +424,303 @@ public class ProresEncoder extends VideoEncoder {
         return new EncodedFrame(out, true);
     }
 
+    private static final int ALPHA_INFO_16BIT = 2;
+    private static final int FRAME_VERSION_4444 = 1;
+
+    /**
+     * Encodes a progressive ProRes 4444 frame with a full 16-bit alpha plane.
+     *
+     * The color planes keep the existing 10-bit DCT pipeline and HQ-style
+     * quantization matrices; alpha is a lossless differential/run-length coded
+     * plane, never DCT transformed, premultiplied or converted through RGB. The
+     * source arrays are only read.
+     */
+    public EncodedFrame encodeFrameWithAlpha(Picture picture, short[] alpha16, ByteBuffer output) {
+        validateAlphaInput(picture, alpha16, output);
+
+        ByteBuffer out = output.duplicate();
+        ByteBuffer fork = out.duplicate();
+
+        writeFrameHeader4444(out, picture);
+        encodePicture4444(out, picture, alpha16, progressive_scan);
+        out.flip();
+        int frameSize = out.remaining();
+        if (frameSize < 0 || frameSize > 0x7fffffff)
+            throw new IllegalArgumentException("ProRes frame is too large");
+        fork.putInt(frameSize);
+
+        return new EncodedFrame(out, true);
+    }
+
+    private void validateAlphaInput(Picture picture, short[] alpha16, ByteBuffer output) {
+        if (interlaced)
+            throw new IllegalArgumentException("encodeFrameWithAlpha requires a progressive encoder");
+        if (output == null)
+            throw new IllegalArgumentException("Output buffer is null");
+        if (picture == null)
+            throw new IllegalArgumentException("Picture is null");
+        if (picture.getColor() != ColorSpace.YUV444)
+            throw new IllegalArgumentException("encodeFrameWithAlpha requires ColorSpace.YUV444");
+        if (picture.getWidth() <= 0 || picture.getHeight() <= 0)
+            throw new IllegalArgumentException("Picture has no pixels");
+        byte[][] data = picture.getData();
+        if (data == null || data.length < 3 || data[0] == null || data[1] == null || data[2] == null)
+            throw new IllegalArgumentException("Picture planes are missing");
+        int planeSize = picture.getWidth() * picture.getHeight();
+        if (data[0].length < planeSize || data[1].length < planeSize || data[2].length < planeSize)
+            throw new IllegalArgumentException("Picture planes are too small");
+        byte[][] lowBits = picture.getLowBits();
+        if (lowBits != null
+                && (lowBits.length < 3 || lowBits[0] == null || lowBits[1] == null || lowBits[2] == null
+                        || lowBits[0].length < planeSize || lowBits[1].length < planeSize
+                        || lowBits[2].length < planeSize))
+            throw new IllegalArgumentException("Picture low-bit planes are too small");
+        if (alpha16 == null)
+            throw new IllegalArgumentException("Alpha plane is null");
+        if (alpha16.length != planeSize)
+            throw new IllegalArgumentException("Alpha plane length does not match the picture storage");
+    }
+
+    private void writeFrameHeader4444(ByteBuffer outp, Picture picture) {
+        int headerSize = 148;
+        outp.putInt(headerSize + 8);
+        outp.put(new byte[] { 'i', 'c', 'p', 'f' });
+
+        outp.putShort((short) headerSize);
+        outp.putShort((short) FRAME_VERSION_4444);
+
+        outp.put(new byte[] { 'a', 'p', 'l', '0' });
+
+        outp.putShort((short) picture.getCroppedWidth());
+        outp.putShort((short) picture.getCroppedHeight());
+
+        // chroma_type 3 (4:4:4), progressive frame type 0
+        outp.put((byte) 0xc3);
+
+        // low nibble of the pixel format byte is alpha_info = 2 (16-bit alpha)
+        outp.put(new byte[] { 0, 2, 2, 6, 0x20 | ALPHA_INFO_16BIT, 0 });
+
+        outp.put((byte) 3); // flags2: custom luma and chroma matrices
+        writeQMat(outp, profile.qmatLuma);
+        writeQMat(outp, profile.qmatChroma);
+    }
+
+    private void encodePicture4444(ByteBuffer out, Picture picture, short[] alpha16, int[] scan) {
+        int width = picture.getWidth();
+        int height = picture.getHeight();
+        int mbWidth = (width + 15) >> 4;
+        int mbHeight = (height + 15) >> 4;
+        int qp = profile.firstQp;
+
+        int nSlices = calcNSlices(mbWidth, mbHeight);
+        writePictureHeader(LOG_DEFAULT_SLICE_MB_WIDTH, nSlices, out);
+        ByteBuffer fork = out.duplicate();
+        NIOUtils.skip(out, nSlices << 1);
+
+        int i = 0;
+        for (int mbY = 0; mbY < mbHeight; mbY++) {
+            int mbX = 0;
+            int sliceMbCount = DEFAULT_SLICE_MB_WIDTH;
+            while (mbX < mbWidth) {
+                while (mbWidth - mbX < sliceMbCount)
+                    sliceMbCount >>= 1;
+
+                int sliceStart = out.position();
+                boolean unsafeBottom = (height % 16) != 0 && mbY == mbHeight - 1;
+                boolean unsafeRight = (width % 16) != 0 && mbX + sliceMbCount == mbWidth;
+                qp = encodeSlice4444(out, scan, sliceMbCount, mbX, mbY, picture, alpha16, qp,
+                        unsafeBottom || unsafeRight);
+                int sliceSize = out.position() - sliceStart;
+                if ((sliceSize & 0xffff0000) != 0)
+                    throw new IllegalArgumentException("Slice length does not fit 16 bits");
+                fork.putShort((short) sliceSize);
+                i++;
+
+                mbX += sliceMbCount;
+            }
+        }
+        if (i != nSlices)
+            throw new IllegalArgumentException("Slice table does not match the slice layout");
+    }
+
+    private int encodeSlice4444(ByteBuffer out, int[] scan, int sliceMbCount, int mbX, int mbY, Picture picture,
+            short[] alpha16, int prevQp, boolean unsafe) {
+
+        int sliceW = sliceMbCount << 4;
+        int sliceH = 16;
+        int width = picture.getWidth();
+        int height = picture.getHeight();
+
+        Picture filled = Picture.createCroppedHiBD(sliceW, sliceH, picture.getLowBitsNum(), ColorSpace.YUV444, null);
+        for (int plane = 0; plane < 3; plane++) {
+            fillPlane444(picture.getData()[plane], width, height, mbX << 4, mbY << 4, filled.getData()[plane], sliceW,
+                    sliceH, unsafe);
+            if (picture.getLowBits() != null)
+                fillPlane444(picture.getLowBits()[plane], width, height, mbX << 4, mbY << 4,
+                        filled.getLowBits()[plane], sliceW, sliceH, unsafe);
+        }
+        short[] alphaRect = new short[sliceW * sliceH];
+        fillAlphaRect(alpha16, width, height, mbX << 4, mbY << 4, alphaRect, sliceW, sliceH, unsafe);
+
+        Picture striped = Picture.createCroppedHiBD(sliceW, sliceH, picture.getLowBitsNum(), ColorSpace.YUV444, null);
+        split444(filled, striped, sliceMbCount);
+
+        int blocks = sliceMbCount << 2;
+        int[][] ac = new int[][] { new int[blocks << 6], new int[blocks << 6], new int[blocks << 6] };
+        byte[][] data = striped.getData();
+        byte[][] lowBits = striped.getLowBits();
+        dctOnePlane(blocks, data[0], lowBits == null ? null : lowBits[0], ac[0]);
+        dctOnePlane(blocks, data[1], lowBits == null ? null : lowBits[1], ac[1]);
+        dctOnePlane(blocks, data[2], lowBits == null ? null : lowBits[2], ac[2]);
+
+        int est = (sliceMbCount >> 2) * profile.bitrate;
+        int low = est - (est >> 3); // 12% bitrate fluctuation
+        int high = est + (est >> 3);
+
+        int qp = prevQp;
+
+        out.put((byte) (8 << 3)); // 8-byte slice header, Y/U/V lengths present
+        ByteBuffer hdrFork = out.duplicate();
+        NIOUtils.skip(out, 7);
+        int rem = out.position();
+        int[] sizes = new int[3];
+        encodeSliceData4444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, sliceMbCount, ac, qp, sizes);
+        if (bits(sizes) > high && qp < profile.lastQp) {
+            do {
+                ++qp;
+                out.position(rem);
+                encodeSliceData4444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, sliceMbCount, ac, qp, sizes);
+            } while (bits(sizes) > high && qp < profile.lastQp);
+        } else if (bits(sizes) < low && qp > profile.firstQp) {
+            do {
+                --qp;
+                out.position(rem);
+                encodeSliceData4444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, sliceMbCount, ac, qp, sizes);
+            } while (bits(sizes) < low && qp > profile.firstQp);
+        }
+        for (int p = 0; p < 3; p++)
+            if ((sizes[p] & 0xffff0000) != 0)
+                throw new IllegalArgumentException("Plane length does not fit 16 bits");
+
+        hdrFork.put((byte) qp);
+        hdrFork.putShort((short) sizes[0]);
+        hdrFork.putShort((short) sizes[1]);
+        hdrFork.putShort((short) sizes[2]);
+
+        BitWriter alphaBits = new BitWriter(out);
+        encodeAlphaPlane(alphaBits, alphaRect, 16);
+        alphaBits.flush();
+
+        return qp;
+    }
+
+    private static void encodeSliceData4444(ByteBuffer out, int[] qmatLuma, int[] qmatChroma, int[] scan,
+            int sliceMbCount, int[][] ac, int qp, int[] sizes) {
+        int blocks = sliceMbCount << 2;
+        sizes[0] = onePlane(out, blocks, qmatLuma, scan, ac[0]);
+        sizes[1] = onePlane(out, blocks, qmatChroma, scan, ac[1]);
+        sizes[2] = onePlane(out, blocks, qmatChroma, scan, ac[2]);
+    }
+
+    private static void fillPlane444(byte[] src, int srcW, int srcH, int offX, int offY, byte[] dst, int dstW,
+            int dstH, boolean unsafe) {
+        int dstOff = 0;
+        for (int y = 0; y < dstH; y++) {
+            int srcY = unsafe ? min(offY + y, srcH - 1) : offY + y;
+            int row = srcY * srcW;
+            for (int x = 0; x < dstW; x++) {
+                int srcX = unsafe ? min(offX + x, srcW - 1) : offX + x;
+                dst[dstOff + x] = src[row + srcX];
+            }
+            dstOff += dstW;
+        }
+    }
+
+    private static void fillAlphaRect(short[] src, int srcW, int srcH, int offX, int offY, short[] dst, int dstW,
+            int dstH, boolean unsafe) {
+        int dstOff = 0;
+        for (int y = 0; y < dstH; y++) {
+            int srcY = unsafe ? min(offY + y, srcH - 1) : offY + y;
+            int row = srcY * srcW;
+            for (int x = 0; x < dstW; x++) {
+                int srcX = unsafe ? min(offX + x, srcW - 1) : offX + x;
+                dst[dstOff + x] = src[row + srcX];
+            }
+            dstOff += dstW;
+        }
+    }
+
+    private void split444(Picture src, Picture dst, int sliceMbCount) {
+        for (int plane = 0; plane < 3; plane++) {
+            doSplit444(src.getData()[plane], dst.getData()[plane], src.getPlaneWidth(plane), sliceMbCount);
+            if (src.getLowBits() != null)
+                doSplit444(src.getLowBits()[plane], dst.getLowBits()[plane], src.getPlaneWidth(plane), sliceMbCount);
+        }
+    }
+
+    private void doSplit444(byte[] _in, byte[] out, int stride, int sliceMbCount) {
+        int outOff = 0;
+        int off = 0;
+        for (int i = 0; i < sliceMbCount; i++) {
+            // ProRes 4:4:4 wire order is TL, BL, TR, BR
+            splitBlock(_in, stride, off, out, outOff);
+            splitBlock(_in, stride, off + (stride << 3), out, outOff + 64);
+            splitBlock(_in, stride, off + 8, out, outOff + 128);
+            splitBlock(_in, stride, off + (stride << 3) + 8, out, outOff + 192);
+
+            outOff += 256;
+            off += 16;
+        }
+    }
+
+    static void encodeAlphaPlane(BitWriter bits, short[] rect, int depth) {
+        int mask = (1 << depth) - 1;
+        int shortLimit = 1 << (depth == 16 ? 6 : 3);
+        int prev = mask;
+        int i = 0;
+        int n = rect.length;
+        while (i < n) {
+            int val = rect[i] & 0xffff;
+            int diff = (val - prev) & mask;
+            writeAlphaDiff(bits, diff, depth, shortLimit);
+            prev = val;
+            i++;
+            if (i < n) {
+                int run = 0;
+                while (i + run < n && (rect[i + run] & 0xffff) == prev)
+                    run++;
+                if (run == 0) {
+                    bits.write1Bit(1);
+                } else {
+                    if (run > 2047)
+                        throw new IllegalArgumentException("Alpha run is longer than the slice rectangle");
+                    bits.write1Bit(0);
+                    if (run < 16) {
+                        bits.writeNBit(run, 4);
+                    } else {
+                        bits.writeNBit(0, 4);
+                        bits.writeNBit(run, 11);
+                    }
+                    i += run;
+                }
+            }
+        }
+    }
+
+    private static void writeAlphaDiff(BitWriter bits, int diff, int depth, int shortLimit) {
+        if (diff >= 1 && diff <= shortLimit) {
+            bits.write1Bit(0);
+            bits.writeNBit((diff - 1) << 1, depth == 16 ? 7 : 4);
+        } else if (diff >= (1 << depth) - shortLimit) {
+            int magnitude = (1 << depth) - diff;
+            bits.write1Bit(0);
+            bits.writeNBit((magnitude << 1) - 1, depth == 16 ? 7 : 4);
+        } else {
+            bits.write1Bit(1);
+            bits.writeNBit(diff, depth);
+        }
+    }
+
     public static void writeFrameHeader(ByteBuffer outp, ProresConsts.FrameHeader header) {
 
         short headerSize = 148;

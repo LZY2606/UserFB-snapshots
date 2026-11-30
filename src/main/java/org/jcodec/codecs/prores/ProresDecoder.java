@@ -194,9 +194,213 @@ public class ProresDecoder extends VideoDecoder {
         }
         
         ColorSpace color = fh.chromaType == 2 ? ColorSpace.YUV422 : ColorSpace.YUV444;
-        
+
         return new Picture(codedWidth, codedHeight, target, lowBits, color, lowBits == null ? 0 : 2, new Rect(0,
                 0, fh.width & color.getWidthMask(), fh.height & color.getHeightMask()));
+    }
+
+    /**
+     * Decodes a progressive ProRes frame, restoring the full 16-bit alpha plane.
+     *
+     * 4:4:4 frames (chroma_type 3) recover four full-resolution chroma blocks per
+     * macroblock in wire order TL, BL, TR, BR. Alpha is either 8-bit (alpha_info
+     * 1, expanded by 257) or 16-bit (alpha_info 2, returned as is). Frames
+     * without alpha get a fully opaque (65535) plane. Interlaced input is
+     * rejected; the legacy entry points keep their interlaced behavior.
+     */
+    public Picture decodeFrameWithAlpha(ByteBuffer data, byte[][] target, byte[][] lowBits, short[] alpha16) {
+        FrameHeader fh = readFrameHeader(data);
+        if (fh.frameType != 0)
+            throw new IllegalArgumentException("Interlaced ProRes 4444 frames are not supported");
+        if (fh.chromaType != 2 && fh.chromaType != 3)
+            throw new IllegalArgumentException("Unsupported chroma type " + fh.chromaType);
+
+        int codedWidth = (fh.width + 15) & ~0xf;
+        int codedHeight = (fh.height + 15) & ~0xf;
+        int lumaSize = codedWidth * codedHeight;
+        int chromaSize = lumaSize >> (3 - fh.chromaType);
+
+        if (target == null || target.length < 3 || target[0] == null || target[1] == null || target[2] == null
+                || target[0].length < lumaSize || target[1].length < chromaSize || target[2].length < chromaSize) {
+            throw new IllegalArgumentException("Provided output picture won't fit into provided buffer");
+        }
+        if (lowBits != null
+                && (lowBits.length < 3 || lowBits[0] == null || lowBits[1] == null || lowBits[2] == null
+                        || lowBits[0].length < lumaSize || lowBits[1].length < chromaSize
+                        || lowBits[2].length < chromaSize)) {
+            throw new IllegalArgumentException("Provided low-bit picture won't fit into provided buffer");
+        }
+        if (alpha16 == null || alpha16.length < lumaSize)
+            throw new IllegalArgumentException("Alpha buffer must hold the full coded frame");
+
+        if (fh.chromaType == 2) {
+            decodePicture(data, target, lowBits, codedWidth, codedHeight, codedWidth >> 4, fh.qMatLuma, fh.qMatChroma,
+                    fh.scan, 0, fh.chromaType);
+            fill(alpha16, 0, lumaSize, (short) 65535);
+        } else {
+            decodePicture444(data, target, lowBits, alpha16, codedWidth, codedHeight, fh.qMatLuma, fh.qMatChroma,
+                    fh.scan, fh.alphaInfo);
+        }
+
+        ColorSpace color = fh.chromaType == 2 ? ColorSpace.YUV422 : ColorSpace.YUV444;
+        return new Picture(codedWidth, codedHeight, target, lowBits, color, lowBits == null ? 0 : 2, new Rect(0, 0,
+                fh.width & color.getWidthMask(), fh.height & color.getHeightMask()));
+    }
+
+    private void decodePicture444(ByteBuffer data, byte[][] result, byte[][] lowBits, short[] alpha16, int codedWidth,
+            int codedHeight, int[] qMatLuma, int[] qMatChroma, int[] scan, int alphaInfo) {
+        ProresConsts.PictureHeader ph = readPictureHeader(data);
+
+        int mbWidth = codedWidth >> 4;
+        int mbHeight = codedHeight >> 4;
+        int mbX = 0, mbY = 0;
+        int sliceMbCount = 1 << ph.log2SliceMbWidth;
+        for (int i = 0; i < ph.sliceSizes.length; i++) {
+
+            if (mbY >= mbHeight)
+                throw new IllegalArgumentException("Slice table exceeds the picture");
+            while (mbWidth - mbX < sliceMbCount)
+                sliceMbCount >>= 1;
+
+            int sliceSize = ph.sliceSizes[i] & 0xffff;
+            if (sliceSize <= 0 || sliceSize > data.remaining())
+                throw new IllegalArgumentException("Damaged ProRes slice size " + sliceSize);
+            ByteBuffer slice = NIOUtils.read(data, sliceSize);
+
+            decodeSlice444(slice, sliceSize, qMatLuma, qMatChroma, scan, sliceMbCount, mbX, mbY, result, lowBits,
+                    codedWidth, alphaInfo, alpha16);
+
+            mbX += sliceMbCount;
+            if (mbX == mbWidth) {
+                sliceMbCount = 1 << ph.log2SliceMbWidth;
+                mbX = 0;
+                mbY++;
+            }
+        }
+        if (mbY != mbHeight)
+            throw new IllegalArgumentException("Slice table does not cover the picture");
+    }
+
+    private void decodeSlice444(ByteBuffer data, int sliceSize, int[] qMatLuma, int[] qMatChroma, int[] scan,
+            int sliceMbCount, int mbX, int mbY, byte[][] result, byte[][] lowBits, int lumaStride, int alphaInfo,
+            short[] alpha16) {
+
+        int hdrSize = (data.get() & 0xff) >> 3;
+        if (hdrSize != 6 && hdrSize != 8)
+            throw new IllegalArgumentException("Damaged ProRes slice header");
+        int qScale = clip(data.get() & 0xff, 1, 224);
+        qScale = qScale > 128 ? qScale - 96 << 2 : qScale;
+        int yDataSize = data.getShort() & 0xffff;
+        int uDataSize = data.getShort() & 0xffff;
+        int vDataSize;
+        if (hdrSize > 7) {
+            vDataSize = data.getShort() & 0xffff;
+        } else if (alphaInfo == 0) {
+            vDataSize = sliceSize - hdrSize - yDataSize - uDataSize;
+        } else {
+            throw new IllegalArgumentException("Alpha frame slice is missing the V plane size");
+        }
+
+        int colorBytes = hdrSize + yDataSize + uDataSize + vDataSize;
+        if (yDataSize == 0 || uDataSize == 0 || vDataSize == 0 || colorBytes > sliceSize)
+            throw new IllegalArgumentException("Damaged ProRes plane lengths");
+
+        int blocks = sliceMbCount << 2;
+        int[] y = new int[sliceMbCount << 8];
+        decodeOnePlane(bitstream(data, yDataSize), blocks, y, scaleMat(qMatLuma, qScale), scan, mbX, mbY, 0);
+        int[] u = new int[blocks << 6];
+        decodeOnePlane(bitstream(data, uDataSize), blocks, u, scaleMat(qMatChroma, qScale), scan, mbX, mbY, 1);
+        int[] v = new int[blocks << 6];
+        decodeOnePlane(bitstream(data, vDataSize), blocks, v, scaleMat(qMatChroma, qScale), scan, mbX, mbY, 2);
+
+        putSlice444(result, lowBits, lumaStride, mbX, mbY, y, u, v, sliceMbCount);
+
+        int sliceW = sliceMbCount << 4;
+        int sliceH = 16;
+        int nSamples = sliceW * sliceH;
+        int alphaBytes = sliceSize - colorBytes;
+        if (alphaInfo == 1 || alphaInfo == 2) {
+            if (alphaBytes <= 0 || data.remaining() < alphaBytes)
+                throw new IllegalArgumentException("Missing alpha plane");
+            int depth = alphaInfo == 2 ? 16 : 8;
+            BitReader alphaBits = BitReader.createBitReader(NIOUtils.read(data, alphaBytes));
+            short[] rect = new short[nSamples];
+            decodeSliceAlpha(alphaBits, depth, rect, alphaBytes << 3);
+            int base = (mbY << 4) * lumaStride + (mbX << 4);
+            if (base + ((sliceH - 1) * lumaStride) + sliceW > alpha16.length)
+                throw new IllegalArgumentException("Alpha rectangle outside the picture");
+            for (int row = 0; row < sliceH; row++)
+                System.arraycopy(rect, row * sliceW, alpha16, base + row * lumaStride, sliceW);
+        } else if (alphaInfo == 0) {
+            // No declared alpha: any trailing slice bytes are encoder padding,
+            // the whole plane is reported opaque.
+            int base = (mbY << 4) * lumaStride + (mbX << 4);
+            for (int row = 0; row < sliceH; row++)
+                fill(alpha16, base + row * lumaStride, sliceW, (short) 65535);
+        } else {
+            throw new IllegalArgumentException("Unsupported alpha info " + alphaInfo);
+        }
+    }
+
+    static void decodeSliceAlpha(BitReader bits, int depth, short[] dst, int regionBits) {
+        int mod = 1 << depth;
+        int mask = mod - 1;
+        int dbits = depth == 16 ? 7 : 4;
+        int prev = mask;
+        int i = 0;
+        while (i < dst.length) {
+            int flag = readAlphaBits(bits, 1, regionBits);
+            int val;
+            if (flag == 1) {
+                val = (prev + readAlphaBits(bits, depth, regionBits)) & mask;
+            } else {
+                int code = readAlphaBits(bits, dbits, regionBits);
+                int mag = (code + 2) >> 1;
+                int delta = (code & 1) == 1 ? -mag : mag;
+                val = (prev + delta) & mask;
+            }
+            dst[i] = (short) (depth == 16 ? val : val * 257);
+            prev = val;
+            i++;
+            if (i < dst.length) {
+                int control = readAlphaBits(bits, 1, regionBits);
+                if (control == 0) {
+                    int run = readAlphaBits(bits, 4, regionBits);
+                    if (run == 0)
+                        run = readAlphaBits(bits, 11, regionBits);
+                    if (run <= 0 || i + run > dst.length)
+                        throw new IllegalArgumentException("Alpha run exceeds the slice rectangle");
+                    short repeated = (short) (depth == 16 ? prev : prev * 257);
+                    while (run-- > 0)
+                        dst[i++] = repeated;
+                }
+            }
+        }
+    }
+
+    private static int readAlphaBits(BitReader bits, int n, int regionBits) {
+        if (bits.position() + n > regionBits)
+            throw new IllegalArgumentException("Truncated alpha bitstream");
+        return bits.readNBit(n);
+    }
+
+    private void putSlice444(byte[][] result, byte[][] lowBits, int lumaStride, int mbX, int mbY, int[] y, int[] u,
+            int[] v, int sliceMbCount) {
+        putPlane444(result[0], lowBits != null ? lowBits[0] : null, lumaStride, mbX, mbY, y, sliceMbCount);
+        putPlane444(result[1], lowBits != null ? lowBits[1] : null, lumaStride, mbX, mbY, u, sliceMbCount);
+        putPlane444(result[2], lowBits != null ? lowBits[2] : null, lumaStride, mbX, mbY, v, sliceMbCount);
+    }
+
+    private void putPlane444(byte[] plane, byte[] lowBits, int stride, int mbX, int mbY, int[] blocks, int mbPerSlice) {
+        int off = (mbX << 4) + (mbY << 4) * stride;
+        for (int k = 0; k < mbPerSlice; k++) {
+            int blk = k << 8;
+            putBlock(plane, lowBits, off, stride, blocks, blk, 0, 0);
+            putBlock(plane, lowBits, off + 8 * stride, stride, blocks, blk + 64, 0, 0);
+            putBlock(plane, lowBits, off + 8, stride, blocks, blk + 128, 0, 0);
+            putBlock(plane, lowBits, off + 8 * stride + 8, stride, blocks, blk + 192, 0, 0);
+            off += 16;
+        }
     }
 
     public Picture[] decodeFields(ByteBuffer data, byte[][][] target) {
@@ -273,12 +477,12 @@ public class ProresDecoder extends VideoDecoder {
                 topFieldFirst = true;
         }
 
-        byte res2 = inp.get();
-        byte prim = inp.get();
-        byte transFunc = inp.get();
-        byte matrix = inp.get();
-        byte pixFmt = inp.get();
-        byte res3 = inp.get();
+        inp.get(); // reserved
+        inp.get(); // primaries
+        inp.get(); // transfer function
+        inp.get(); // matrix
+        int pixFmt = inp.get() & 0xff;
+        inp.get(); // reserved
 
         int flags2 = inp.get() & 0xff;
 
@@ -301,7 +505,7 @@ public class ProresDecoder extends VideoDecoder {
                 inp.position() + hdrSize - (20 + (hasQMatLuma(flags2) ? 64 : 0) + (hasQMatChroma(flags2) ? 64 : 0)));
 
         return new FrameHeader(frameSize - hdrSize - 8, width, height, frameType, topFieldFirst, scan, qMatLuma,
-                qMatChroma, chromaType);
+                qMatChroma, chromaType, pixFmt & 0xf, version & 0xffff);
     }
 
     static final String readSig(ByteBuffer inp) {
