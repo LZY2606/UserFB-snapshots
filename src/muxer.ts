@@ -1,5 +1,14 @@
-import { EBML, EBMLElement, EBMLFloat32, EBMLFloat64, EBMLId } from './ebml';
+import { EBML, EBMLElement, EBMLElementSignedInt, EBMLFloat32, EBMLFloat64, EBMLId } from './ebml';
 import { readBits, writeBits } from './misc';
+import {
+	AudioChunkTiming,
+	OpusTrimOptions,
+	OPUS_SEEK_PREROLL_NS,
+	assertOpusTrimSupported,
+	readOpusHeadPreSkip,
+	samplesToNanoseconds,
+	validateAudioChunkTiming
+} from './opus-trim';
 import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, StreamTarget, Target } from './target';
 import { EncodedSubtitleChunk, EncodedSubtitleChunkMetadata } from './subtitles';
 import {
@@ -36,7 +45,10 @@ interface MuxerOptions<T extends Target> {
 		codec: string,
 		numberOfChannels: number,
 		sampleRate: number,
-		bitDepth?: number
+		bitDepth?: number,
+		/** Enables container-level Opus trimming (CodecDelay and DiscardPadding). Only supported for non-streaming
+		 * ArrayBufferTarget with an A_OPUS track at 48 kHz. Requires timed raw audio chunks. */
+		opusTrim?: OpusTrimOptions
 	},
 	subtitles?: {
 		codec: string
@@ -52,7 +64,11 @@ interface InternalMediaChunk {
 	timestamp: number,
 	duration?: number,
 	type: 'key' | 'delta',
-	trackNumber: number
+	trackNumber: number,
+	/** Present only on audio chunks written with Opus trimming enabled. */
+	decodedSamples?: number,
+	/** Non-zero only on the final audio chunk of a trimmed track. */
+	discardPaddingSamples?: number
 }
 
 interface SeekHead {
@@ -103,6 +119,15 @@ export class Muxer<T extends Target> {
 	#colorSpace: VideoColorSpaceInit;
 	#finalized = false;
 
+	/** Whether container-level Opus trimming is enabled for the audio track. */
+	#opusTrimEnabled = false;
+	#opusPreSkipSamples: number;
+	#opusCodecDelayNs: number;
+	/** Set once a positive DiscardPadding has been accepted; no further audio chunks may follow. */
+	#opusEndReached = false;
+	/** Presentation tail of the audio track in whole nanoseconds, accounting for delay and end trim. */
+	#opusPresentationEndNs: number;
+
 	constructor(options: MuxerOptions<T>) {
 		this.#validateOptions(options);
 
@@ -112,6 +137,22 @@ export class Muxer<T extends Target> {
 			...options
 		};
 		this.target = options.target;
+
+		if (options.audio?.opusTrim) {
+			assertOpusTrimSupported({
+				isArrayBufferTarget: options.target instanceof ArrayBufferTarget,
+				streaming: !!options.streaming,
+				codec: options.audio.codec,
+				sampleRate: options.audio.sampleRate,
+				trim: options.audio.opusTrim
+			});
+			this.#opusTrimEnabled = true;
+			this.#opusPreSkipSamples = options.audio.opusTrim.preSkipSamples;
+			this.#opusCodecDelayNs = samplesToNanoseconds(
+				options.audio.opusTrim.preSkipSamples,
+				options.audio.sampleRate
+			);
+		}
 
 		let ensureMonotonicity = !!this.#options.streaming;
 
@@ -345,7 +386,12 @@ export class Muxer<T extends Target> {
 						{ id: EBMLId.BitDepth, data: this.#options.audio.bitDepth } :
 						null
 					)
-				] }
+				] },
+				(this.#opusTrimEnabled ? [
+					// CodecDelay carries the pre-skip as a whole-nanosecond unsigned integer, never rounded to ms.
+					{ id: EBMLId.CodecDelay, data: this.#opusCodecDelayNs },
+					{ id: EBMLId.SeekPreRoll, data: OPUS_SEEK_PREROLL_NS }
+				] : [])
 			] });
 		}
 
@@ -546,6 +592,14 @@ export class Muxer<T extends Target> {
 	}
 
 	addAudioChunk(chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata, timestamp?: number) {
+		if (this.#opusTrimEnabled) {
+			// Trimming needs per-chunk sample timing that an EncodedAudioChunk cannot provide, so reject it outright.
+			// The check happens before any state is touched, so throwing leaves queues and output unchanged.
+			throw new Error(
+				'addAudioChunk cannot be used while Opus trimming is enabled. Use addAudioChunkRaw with timing ' +
+				'information instead.'
+			);
+		}
 		if (!(chunk instanceof EncodedAudioChunk)) {
 			throw new TypeError("addAudioChunk's first argument (chunk) must be of type EncodedAudioChunk.");
 		}
@@ -564,7 +618,13 @@ export class Muxer<T extends Target> {
 		this.addAudioChunkRaw(data, chunk.type, timestamp ?? chunk.timestamp, meta);
 	}
 
-	addAudioChunkRaw(data: Uint8Array, type: 'key' | 'delta', timestamp: number, meta?: EncodedAudioChunkMetadata) {
+	addAudioChunkRaw(
+		data: Uint8Array,
+		type: 'key' | 'delta',
+		timestamp: number,
+		meta?: EncodedAudioChunkMetadata,
+		timing?: AudioChunkTiming
+	) {
 		if (!(data instanceof Uint8Array)) {
 			throw new TypeError("addAudioChunkRaw's first argument (data) must be an instance of Uint8Array.");
 		}
@@ -581,6 +641,37 @@ export class Muxer<T extends Target> {
 		this.#ensureNotFinalized();
 		if (!this.#options.audio) throw new Error('No audio track declared.');
 
+		// All trimming-specific validation happens before any state below is mutated, so a rejection leaves both the
+		// chunk queues and the written output untouched.
+		let decodedSamples: number;
+		let discardPaddingSamples = 0;
+		if (this.#opusTrimEnabled) {
+			if (this.#opusEndReached) {
+				throw new Error(
+					'Cannot add another audio chunk after a chunk with positive discardPaddingSamples: the padding ' +
+					'marks the end of the audio track.'
+				);
+			}
+
+			({ decodedSamples, discardPaddingSamples } = validateAudioChunkTiming(timing));
+
+			if (this.#firstAudioTimestamp === undefined) {
+				// The very first packet must bring a legal OpusHead whose pre-skip matches the configured trim.
+				if (!meta?.decoderConfig?.description) {
+					throw new Error(
+						'The first audio chunk must carry decoderConfig.description containing a legal OpusHead packet.'
+					);
+				}
+				let headPreSkip = readOpusHeadPreSkip(meta.decoderConfig.description);
+				if (headPreSkip !== this.#opusPreSkipSamples) {
+					throw new Error(
+						`OpusHead pre-skip (${headPreSkip} samples) does not match the configured ` +
+						`opusTrim.preSkipSamples (${this.#opusPreSkipSamples} samples).`
+					);
+				}
+			}
+		}
+
 		if (this.#firstAudioTimestamp === undefined) this.#firstAudioTimestamp = timestamp;
 
 		// Write possible audio decoder metadata to the file
@@ -593,6 +684,11 @@ export class Muxer<T extends Target> {
 		}
 
 		let audioChunk = this.#createInternalChunk(data, type, timestamp, AUDIO_TRACK_NUMBER);
+		if (this.#opusTrimEnabled) {
+			audioChunk.decodedSamples = decodedSamples;
+			audioChunk.discardPaddingSamples = discardPaddingSamples;
+			if (discardPaddingSamples > 0) this.#opusEndReached = true;
+		}
 
 		// Algorithm explained in `addVideoChunkRaw`
 		this.#lastAudioTimestamp = audioChunk.timestamp;
@@ -781,7 +877,11 @@ export class Muxer<T extends Target> {
 		view.setUint8(0, 0x80 | chunk.trackNumber);
 		view.setInt16(1, relativeTimestamp, false);
 
-		if (chunk.duration === undefined && !chunk.additions) {
+		let isTrimmedAudioChunk = this.#opusTrimEnabled && chunk.trackNumber === AUDIO_TRACK_NUMBER;
+		// Only the final packet (the one carrying end padding) needs a BlockGroup; other packets stay SimpleBlocks.
+		let hasDiscardPadding = isTrimmedAudioChunk && chunk.discardPaddingSamples > 0;
+
+		if (chunk.duration === undefined && !chunk.additions && !hasDiscardPadding) {
 			// No duration or additions, we can write out a SimpleBlock
 			view.setUint8(3, Number(chunk.type === 'key') << 7); // Flags (keyframe flag only present for SimpleBlock)
 
@@ -798,9 +898,33 @@ export class Muxer<T extends Target> {
 					chunk.data
 				] },
 				chunk.duration !== undefined ? { id: EBMLId.BlockDuration, data: msDuration } : null,
-				chunk.additions ? { id: EBMLId.BlockAdditions, data: chunk.additions } : null
+				chunk.additions ? { id: EBMLId.BlockAdditions, data: chunk.additions } : null,
+				// DiscardPadding is a signed integer and only present on the final packet of the trimmed track.
+				(hasDiscardPadding ?
+					{
+						id: EBMLId.DiscardPadding,
+						data: new EBMLElementSignedInt(
+							samplesToNanoseconds(chunk.discardPaddingSamples, this.#options.audio.sampleRate)
+						)
+					} :
+					null
+				)
 			] };
 			this.#writer.writeEBML(blockGroup);
+		}
+
+		if (isTrimmedAudioChunk) {
+			// Presentation tail of this chunk: encoded end timestamp minus pre-skip delay and end padding. Sample
+			// counts are converted to whole nanoseconds (nearest integer, never rounded to whole ms); the conversion
+			// to the millisecond float used by the Segment Duration happens only when finalizing.
+			let chunkEndNs = chunk.timestamp * 1000 +
+				samplesToNanoseconds(chunk.decodedSamples, this.#options.audio.sampleRate);
+			let presentationEndNs = chunkEndNs - this.#opusCodecDelayNs -
+				samplesToNanoseconds(chunk.discardPaddingSamples, this.#options.audio.sampleRate);
+			this.#opusPresentationEndNs = Math.max(
+				this.#opusPresentationEndNs ?? -Infinity,
+				presentationEndNs
+			);
 		}
 
 		this.#duration = Math.max(this.#duration, msTimestamp);
@@ -922,8 +1046,14 @@ export class Muxer<T extends Target> {
 			this.#writer.seek(this.#writer.offsets.get(this.#segment) + 4);
 			this.#writer.writeEBMLVarInt(segmentSize, SEGMENT_SIZE_BYTES);
 
-			// Write the duration of the media to the Segment
-			this.#segmentDuration.data = new EBMLFloat64(this.#duration);
+			// Write the duration of the media to the Segment. With Opus trimming, the audio track's true
+			// presentation end (after pre-skip and end padding) participates in the maximum; the nanosecond value is
+			// expressed in the millisecond float convention used for the duration, keeping its fractional part.
+			let duration = this.#duration;
+			if (this.#opusTrimEnabled && this.#opusPresentationEndNs !== undefined) {
+				duration = Math.max(duration, this.#opusPresentationEndNs / 10**6);
+			}
+			this.#segmentDuration.data = new EBMLFloat64(duration);
 			this.#writer.seek(this.#writer.offsets.get(this.#segmentDuration));
 			this.#writer.writeEBML(this.#segmentDuration);
 

@@ -1,5 +1,14 @@
-import { EBML, EBMLFloat32, EBMLFloat64, measureEBMLVarInt, measureUnsignedInt } from './ebml';
+import { EBML, EBMLFloat32, EBMLFloat64, EBMLElementSignedInt, measureEBMLVarInt, measureUnsignedInt } from './ebml';
 import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, StreamTarget } from './target';
+
+/** Minimal byte width of a big-endian two's complement signed integer able to hold `value`. */
+const measureSignedInt = (value: number) => {
+	for (let width = 1; width <= 6; width++) {
+		let limit = 2 ** (8 * width - 1);
+		if (value >= -limit && value < limit) return width;
+	}
+	throw new Error('Signed integer too large to encode: ' + value);
+};
 
 export abstract class Writer {
 	pos = 0;
@@ -63,6 +72,15 @@ export abstract class Writer {
 		}
 
 		this.write(this.#helper.subarray(0, pos));
+	}
+
+	#writeSignedInt(value: number, width: number) {
+		// Floor division keeps the two's complement bytes correct for negative values as well.
+		for (let i = width - 1; i >= 0; i--) {
+			this.#helperView.setUint8(width - 1 - i, Math.floor(value / 2 ** (8 * i)) & 0xff);
+		}
+
+		this.write(this.#helper.subarray(0, width));
 	}
 
 	writeEBMLVarInt(value: number, width: number = measureEBMLVarInt(value)) {
@@ -171,6 +189,10 @@ export abstract class Writer {
 			} else if (data.data instanceof EBMLFloat64) {
 				this.writeEBMLVarInt(8);
 				this.#writeFloat64(data.data.value);
+			} else if (data.data instanceof EBMLElementSignedInt) {
+				let size = data.size ?? measureSignedInt(data.data.value);
+				this.writeEBMLVarInt(size);
+				this.#writeSignedInt(data.data.value, size);
 			}
 		}
 	}

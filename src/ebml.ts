@@ -1,7 +1,7 @@
 export interface EBMLElement {
 	id: number,
 	size?: number,
-	data: number | string | Uint8Array | EBMLFloat32 | EBMLFloat64 | EBML[]
+	data: number | string | Uint8Array | EBMLFloat32 | EBMLFloat64 | EBMLElementSignedInt | EBML[]
 }
 
 export type EBML = EBMLElement | Uint8Array | EBML[];
@@ -17,6 +17,15 @@ export class EBMLFloat32 {
 
 /** Wrapper around a number to be able to differentiate it in the writer. */
 export class EBMLFloat64 {
+	value: number;
+
+	constructor(value: number) {
+		this.value = value;
+	}
+}
+
+/** Wrapper for EBML signed integer elements (e.g. DiscardPadding), written as a big-endian two's complement int. */
+export class EBMLElementSignedInt {
 	value: number;
 
 	constructor(value: number) {
@@ -59,6 +68,9 @@ export enum EBMLId {
 	SamplingFrequency = 0xb5,
 	Channels = 0x9f,
 	BitDepth = 0x6264,
+	CodecDelay = 0x56aa,
+	SeekPreRoll = 0x56bb,
+	DiscardPadding = 0x75a2,
 	Segment = 0x18538067,
 	SimpleBlock = 0xa3,
 	BlockGroup = 0xa0,
