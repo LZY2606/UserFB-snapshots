@@ -68,6 +68,37 @@ mapbox::refine(indices, coords);
 
 It assumes a valid manifold triangulation, such as the output of `earcut` (though any manifold triangle-index array works), and reads `coords` through the same `nth<0>`/`nth<1>` accessors. It doesn't repair invalid polygon input or make the mesh conforming. Note also that `refine` uses **non-robust** predicates: float input is fine, and the worst case is a not-quite-Delaunay edge, never an invalid mesh — but unlike `earcut` it does not promise bit-identical output across compilers.
 
+### Edge provenance (which outline does each triangle edge come from?)
+
+`earcut()` only returns indices, so a renderer can't tell a strokeable outline edge from an interior diagonal or the slit inserted to eliminate a hole — and consecutive collinear outline vertices, which earcut filters away, break a naive "look up the edge by its endpoints" mapping. `earcutWithEdges()` returns the same indices plus, for each of the three edges of every triangle (in the triangle's own winding), where that edge came from:
+
+```cpp
+mapbox::Triangulation<N> result = mapbox::earcutWithEdges<N>(polygon);
+// result.indices: identical payload to mapbox::earcut<N>(polygon)
+// result.edges:   three TriangleEdge entries per triangle, in winding order
+for (const auto& e : result.edges) {
+    switch (e.kind) {
+    case mapbox::EdgeKind::ring:
+        // e.segments names every original ring edge covered by this triangle edge, in the
+        // direction the brush travels (forward == the ring's own vertex order). A run of
+        // consecutive collinear ring edges merges into one triangle edge but keeps one segment
+        // per source edge; coincident vertices of different rings stay separate segments.
+        // Zero-length and repeated-closure ring edges contribute no segment.
+        strokeTexture(e.a, e.b, e.segments);
+        break;
+    case mapbox::EdgeKind::bridge:
+        // slit inserted to merge a hole: never stroke it. The two opposite sides of one bridge
+        // share a nonzero e.slitId.
+        break;
+    case mapbox::EdgeKind::diagonal:
+        // ordinary interior ear-cutting diagonal: never stroke it.
+        break;
+    }
+}
+```
+
+Provenance is tracked on the same linked list that drives hole elimination and ear slicing — it is not reconstructed by scanning the finished edges against the input outline, so a filtered collinear point or a merged hole slit never loses its source segments. A slit that collinear healing fuses with a ring edge keeps its non-`ring` kind (so it is never stroked) while still naming the ring fragments it covers. The legacy `earcut()` index API is unchanged and produces the identical index payload.
+
 ## Performance
 
 Earcut is heavily optimized for its primary workload — triangulating polygons from

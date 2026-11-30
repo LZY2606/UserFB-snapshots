@@ -22,7 +22,57 @@ struct nth {
 
 } // namespace util
 
+// How a triangulation edge relates to the input rings.
+enum class EdgeKind : uint8_t {
+    ring = 0,     // covers one or more original ring edges — stroke it with the ring's texture
+    bridge = 1,   // slit inserted to eliminate a hole — never stroked; paired via TriangleEdge::slitId
+    diagonal = 2, // ordinary interior ear-cutting diagonal — never stroked
+};
+
+// One original ring edge covered by a triangulation edge. `ring`/`edge` index the caller's
+// polygon: ring `ring`, the edge from its vertex `edge` to vertex `edge + 1` (wrapping). When
+// `forward` is false the triangulation edge traverses that source edge in reverse.
+struct EdgeSegment {
+    uint32_t ring;
+    uint32_t edge;
+    bool forward;
+};
+
+// One edge of one result triangle, oriented in that triangle's own winding.
+template <typename N>
+struct TriangleEdge {
+    N a = 0;
+    N b = 0;                       // endpoints, oriented a -> b
+    EdgeKind kind = EdgeKind::ring;
+    uint32_t slitId = 0;           // nonzero pairing id for the two sides of a hole bridge
+    double length = 0;             // length of the whole triangle edge
+    // source ring fragments in traversal (brush) order, collinear runs merged into one edge.
+    // Non-empty for ring edges; bridge/diagonal edges are normally empty, but a slit that
+    // collinear healing fused with a ring edge still names the ring fragments it covers while
+    // keeping its non-ring kind (so renderers skip it). Fragments from coincident vertices of
+    // different rings stay distinct entries.
+    std::vector<EdgeSegment> segments;
+};
+
+// Full triangulation: the same index payload as earcut(), plus per-edge provenance.
+template <typename N>
+struct Triangulation {
+    std::vector<N> indices;        // flat triangle indices, 3 per triangle
+    std::vector<TriangleEdge<N>> edges; // 3 edges per triangle, in winding order
+};
+
 namespace detail {
+
+// One provenance fragment in a node edge's chain. Ring fragments name an original ring edge;
+// slit fragments mark a hole bridge or an interior diagonal created by splitPolygon. Keeping
+// them in one ordered chain lets collinear healing concatenate rather than overwrite provenance.
+struct EdgeFragment {
+    bool isSlit = false;
+    uint32_t ring = 0;       // ring index (ring fragments only)
+    uint32_t edge = 0;       // ring edge index, or slit pairing id for a slit fragment
+    bool forward = true;     // traversal direction vs the ring edge's own order
+    EdgeKind kind = EdgeKind::ring; // slit kind for slit fragments
+};
 
 template <typename N = uint32_t>
 class Earcut {
@@ -31,7 +81,13 @@ public:
     std::size_t vertices = 0;
 
     template <typename Polygon>
-    void operator()(const Polygon& points);
+    void operator()(const Polygon& points, bool withEdgeProvenance = false);
+
+    // Provenance snapshot of the triangles emitted so far; valid only while tracking. Nodes are
+    // pooled and cleared at the end of operator(), so each triangle is recorded the moment it is
+    // clipped rather than reconstructed from the finished index list.
+    std::vector<TriangleEdge<N>> trackedEdges;
+
 
 private:
     struct Node {
@@ -63,6 +119,13 @@ private:
         // previous and next nodes in z-order
         Node* prevZ = nullptr;
         Node* nextZ = nullptr;
+
+        // Provenance of this node's outgoing live edge (this -> next), populated only when the
+        // Earcut runs with trackEdges: a [srcStart, srcStart + srcLen) slice of Earcut::edgeStore
+        // listing the fragments (ring edges, hole-bridge slits, diagonals) covered by it, in
+        // traversal order. An empty range means an unmarked interior edge (diagonal fallback).
+        uint32_t srcStart = 0;
+        uint32_t srcLen = 0;
     };
 
     // Cache-optimized Triangle structure for repeated geometric tests
@@ -102,7 +165,7 @@ private:
     };
 
     template <typename Ring>
-    Node* linkedList(const Ring& points, const bool clockwise);
+    Node* linkedList(const Ring& points, const bool clockwise, uint32_t ringIndex);
     Node* filterPoints(Node* start, Node* end = nullptr);
     void earcutLinked(Node* ear);
     bool isEar(Node* ear);
@@ -132,10 +195,17 @@ private:
     bool intersectsPolygon(const Node* a, const Node* b);
     bool locallyInside(const Node* a, const Node* b);
     bool middleInside(const Node* a, const Node* b);
-    Node* splitPolygon(Node* a, Node* b);
+    Node* splitPolygon(Node* a, Node* b, bool isBridge);
     template <typename Point>
     Node* insertNode(std::size_t i, const Point& p, Node* last);
-    void removeNode(Node* p);
+    // mergeProvenance: filterPoints collinear/coincident removals set it so the surviving edge
+    // inherits both old fragment chains (it geometrically covers both); structural ear/cure
+    // removals leave it false, because the new prev->next chord is an interior diagonal.
+    void removeNode(Node* p, bool mergeProvenance = false);
+    // append one triangle (a, b, c) plus the provenance of its three winding-order edges
+    void emitTrackedTriangle(const Node* a, const Node* b, const Node* c);
+    // snapshot one node's outgoing edge (or its reverse) as a triangle edge a -> b
+    TriangleEdge<N> snapshotEdge(const Node* from, const Node* to) const;
 
     bool hashing;
     // set by filterPoints whenever it removes at least one node; read by earcutLinked's stall
@@ -239,14 +309,62 @@ private:
     std::size_t numBlocks = 0;
     // true only while eliminateHoles merges holes, so removeNode keeps the block index live (growBlock)
     bool indexActive = false;
+
+    // --- edge provenance tracking (see earcutWithEdges) ---
+    // When trackEdges is set, linkedList tags every original ring edge with its (ring, edge,
+    // orientation); removeNode splices tags onto the surviving edge and splitPolygon marks the
+    // slit copies. Provenance rides the existing hole-elimination and ear-slicing data structures,
+    // so the triangulation result is computed by exactly the same code path as plain earcut().
+    bool trackEdges = false;
+    // flat pool of source fragments; nodes reference slices [srcStart, srcStart + srcLen)
+    std::vector<EdgeFragment> edgeStore;
+    // next slit pairing id; each hole bridge consumes one (its two slit copies share it)
+    uint32_t nextSlitId = 1;
+
+    // give node's outgoing edge a fresh one-fragment chain
+    void setSingleFragment(Node* node, const EdgeFragment& frag) {
+        if (!trackEdges || !node) return;
+        node->srcStart = static_cast<uint32_t>(edgeStore.size());
+        node->srcLen = 1;
+        edgeStore.push_back(frag);
+    }
+    // mark a node's outgoing edge as one original ring edge (skip zero-length edges at call site)
+    void tagRingEdge(Node* node, uint32_t ring, uint32_t edge, bool forward) {
+        setSingleFragment(node, EdgeFragment{false, ring, edge, forward, EdgeKind::ring});
+    }
+    // mark a node's outgoing edge as a slit (hole bridge or interior diagonal)
+    void tagSlitEdge(Node* node, uint32_t slitId, EdgeKind kind) {
+        setSingleFragment(node, EdgeFragment{true, 0, slitId, true, kind});
+    }
+    // splice two fragment chains into node's outgoing edge; an empty side contributes nothing.
+    // `node` may itself be one of the sources (the common prev->next healing case), so capture the
+    // source ranges before overwriting node's slice.
+    void spliceTags(Node* node, const Node* first, const Node* second) {
+        if (!trackEdges) return;
+        const uint32_t fStart = first->srcStart;
+        const uint32_t fLen = first->srcLen;
+        const uint32_t sStart = second ? second->srcStart : 0;
+        const uint32_t sLen = second ? second->srcLen : 0;
+        const uint32_t out = static_cast<uint32_t>(edgeStore.size());
+        if (fLen)
+            edgeStore.insert(edgeStore.end(), edgeStore.begin() + fStart, edgeStore.begin() + fStart + fLen);
+        if (sLen)
+            edgeStore.insert(edgeStore.end(), edgeStore.begin() + sStart, edgeStore.begin() + sStart + sLen);
+        node->srcStart = out;
+        node->srcLen = fLen + sLen;
+    }
 };
 
 template <typename N>
 template <typename Polygon>
-void Earcut<N>::operator()(const Polygon& points) {
+void Earcut<N>::operator()(const Polygon& points, bool withEdgeProvenance) {
     // reset
     indices.clear();
     vertices = 0;
+    trackEdges = withEdgeProvenance;
+    trackedEdges.clear();
+    edgeStore.clear();
+    nextSlitId = 1;
 
     if (points.empty()) return;
 
@@ -268,7 +386,7 @@ void Earcut<N>::operator()(const Polygon& points) {
     }
     indices.reserve(len + static_cast<std::size_t>(points[0].size()));
 
-    Node* outerNode = linkedList(points[0], true);
+    Node* outerNode = linkedList(points[0], true, 0);
     if (!outerNode || outerNode->prev == outerNode->next) return;
 
     if (points.size() > 1) outerNode = eliminateHoles(points, outerNode);
@@ -300,13 +418,150 @@ void Earcut<N>::operator()(const Polygon& points) {
     holeQueue.clear();
 }
 
+// Snapshot one triangle edge. A triangle edge coincides with either a live linked-list edge
+// (from->next == to), the reverse of one (to->next == from — ear clipping reuses each chord in
+// both orientations as the mesh grows), or neither. The last case is normally an interior
+// diagonal, but it can still trace ring fragments when a surviving duplicate/collinear node sits
+// between its endpoints on the live list (e.g. a repeated closed-loop point): resolve it by
+// walking the list and checking every intervening step stays on the same directed segment.
+template <typename N>
+TriangleEdge<N> Earcut<N>::snapshotEdge(const Node* from, const Node* to) const {
+    TriangleEdge<N> out;
+    out.a = from->i;
+    out.b = to->i;
+    const double dx = to->x - from->x;
+    const double dy = to->y - from->y;
+    out.length = std::sqrt(dx * dx + dy * dy);
+
+    const Node* anchor = nullptr;
+    bool reversed = false;
+    if (from->next == to) {
+        anchor = from;
+    } else if (to->next == from) {
+        anchor = to;
+        reversed = true;
+    } else {
+        // non-adjacent endpoints: try a collinear walk along the live list, in either direction
+        const Node* a = from;
+        const Node* b = to;
+        double adx = dx;
+        double ady = dy;
+        for (int attempt = 0; attempt < 2 && !anchor; ++attempt) {
+            const double ab2 = adx * adx + ady * ady;
+            const Node* cur = a;
+            do {
+                const Node* nxt = cur->next;
+                const double ex = nxt->x - a->x;
+                const double ey = nxt->y - a->y;
+                const double dot = ex * adx + ey * ady;
+                // every intermediate node must lie on the directed segment a -> b, no backtracking
+                // or overshoot; zero-length steps (duplicate points) are allowed
+                if (area(a, b, nxt) != 0 || dot < 0 || dot > ab2) break;
+                cur = nxt;
+            } while (cur != b && cur != a);
+            if (cur == b) {
+                anchor = a;
+                reversed = attempt == 1;
+            } else {
+                std::swap(a, b);
+                adx = -adx;
+                ady = -ady;
+            }
+        }
+        if (!anchor) {
+            out.kind = EdgeKind::diagonal;
+            return out;
+        }
+    }
+
+    out.kind = EdgeKind::ring;
+
+    // Collect the fragment slices of anchor -> ... -> endp: one slice per live list edge on the
+    // way (a single slice for the ordinary adjacent case), preserving traversal order.
+    const Node* endp = (anchor == from) ? to : from;
+    std::vector<const EdgeFragment*> chains;
+    std::vector<uint32_t> lens;
+    const Node* cur = anchor;
+    if (cur != endp) do {
+        if (cur->srcLen) {
+            chains.push_back(edgeStore.data() + cur->srcStart);
+            lens.push_back(cur->srcLen);
+        }
+        cur = cur->next;
+    } while (cur != endp);
+
+    // Walk the path's fragment chains. A slit fragment (hole bridge or cut diagonal) dominates:
+    // such an edge is never stroked, even when collinear healing fused it with ring fragments.
+    // Ring fragments from more than one ring mean coincident vertices of distinct rings — never
+    // claim the edge as one ring's boundary. Otherwise every ring fragment is emitted in
+    // traversal (brush) order, reversing directions on a backwards walk.
+    bool hasSlit = false;
+    EdgeKind slitKind = EdgeKind::diagonal;
+    uint32_t slitId = 0;
+    std::vector<EdgeSegment> ringSegs;
+    uint32_t ringId = 0;
+    bool ringIdSet = false;
+    bool mixedRings = false;
+    auto consume = [&](const EdgeFragment& f) {
+        if (f.isSlit) {
+            hasSlit = true;
+            slitKind = f.kind;
+            if (slitId == 0) slitId = f.edge;
+        } else {
+            if (!ringIdSet) {
+                ringId = f.ring;
+                ringIdSet = true;
+            } else if (f.ring != ringId) {
+                mixedRings = true;
+            }
+            ringSegs.push_back(EdgeSegment{f.ring, f.edge, reversed ? !f.forward : f.forward});
+        }
+    };
+    if (!reversed) {
+        for (std::size_t c = 0; c < chains.size(); ++c)
+            for (uint32_t k = 0; k < lens[c]; ++k) consume(chains[c][k]);
+    } else {
+        // reverse traversal: chains and fragments within each chain are read back to front,
+        // each in the opposite direction
+        for (std::size_t c = chains.size(); c-- > 0;)
+            for (uint32_t k = lens[c]; k-- > 0;) consume(chains[c][k]);
+    }
+
+    if (hasSlit) {
+        // fused edge: still name every ring fragment it covers (nothing is lost), but type it as
+        // the slit so rendering never strokes it; the two slit sides keep their shared slitId
+        out.kind = slitKind;
+        out.slitId = slitId;
+        out.segments = std::move(ringSegs);
+    } else if (mixedRings) {
+        // coincident vertices of distinct rings landed on one edge: expose each fragment but
+        // never claim the edge belongs to a single ring's strokeable boundary
+        out.kind = EdgeKind::diagonal;
+        out.segments = std::move(ringSegs);
+    } else if (ringSegs.empty()) {
+        out.kind = EdgeKind::diagonal;
+    } else {
+        out.kind = EdgeKind::ring;
+        out.segments = std::move(ringSegs);
+    }
+    return out;
+}
+
+template <typename N>
+void Earcut<N>::emitTrackedTriangle(const Node* a, const Node* b, const Node* c) {
+    trackedEdges.push_back(snapshotEdge(a, b));
+    trackedEdges.push_back(snapshotEdge(b, c));
+    trackedEdges.push_back(snapshotEdge(c, a));
+}
+
 // create a circular doubly linked list from polygon points in the specified winding order
 template <typename N>
 template <typename Ring>
-typename Earcut<N>::Node* Earcut<N>::linkedList(const Ring& points, const bool clockwise) {
+typename Earcut<N>::Node* Earcut<N>::linkedList(const Ring& points, const bool clockwise, uint32_t ringIndex) {
     using Point = typename Ring::value_type;
     double sum = 0;
     const std::size_t len = static_cast<std::size_t>(points.size());
+    const std::size_t base = vertices;
     std::size_t i, j;
     Node* last = nullptr;
 
@@ -333,6 +588,36 @@ typename Earcut<N>::Node* Earcut<N>::linkedList(const Ring& points, const bool c
         last = last->next;
     }
 
+    // Tag each live list edge with the original ring edge it covers. Node i values are base + the
+    // ring-local input index, so a list step u -> v identifies its source edge from u/v's local
+    // indices. Zero-length original edges carry no strokeable length and stay untagged; repeated
+    // closed-loop points were just removed and never reach here.
+    if (trackEdges && last && last->next != last) {
+        const bool sameWinding = (clockwise == (sum > 0));
+        Node* p = last;
+        do {
+            Node* q = p->next;
+            const std::size_t kp = static_cast<std::size_t>(p->i) - base;
+            const std::size_t kq = static_cast<std::size_t>(q->i) - base;
+            std::size_t edgeIdx;
+            bool forward;
+            if (sameWinding) {
+                edgeIdx = kp; // list follows input order: edge kp -> kp+1
+                forward = true;
+            } else {
+                edgeIdx = kq; // list runs backwards across input edge kq -> kq+1
+                forward = false;
+            }
+            const auto& p0 = points[edgeIdx];
+            const auto& p1 = points[(edgeIdx + 1) % len];
+            if (util::nth<0, Point>::get(p0) != util::nth<0, Point>::get(p1) ||
+                util::nth<1, Point>::get(p0) != util::nth<1, Point>::get(p1)) {
+                tagRingEdge(p, ringIndex, static_cast<uint32_t>(edgeIdx), forward);
+            }
+            p = q;
+        } while (p != last);
+    }
+
     vertices += len;
 
     return last;
@@ -356,7 +641,7 @@ typename Earcut<N>::Node* Earcut<N>::filterPoints(Node* start, Node* end) {
         if (p != p->next && !p->steiner && (equals(p, p->next) || area(p->prev, p, p->next) == 0)) {
             if (full || p == end) end = p->prev; // pull the stop bound back past the removal
             filteredOut = true;
-            removeNode(p);
+            removeNode(p, trackEdges); // collinear/coincident: surviving edge covers both old ones
             p = p->prev; // re-check the predecessor
             again = true;
         } else if (full || p != end) {
@@ -392,6 +677,7 @@ void Earcut<N>::earcutLinked(Node* ear) {
             indices.emplace_back(prev->i);
             indices.emplace_back(ear->i);
             indices.emplace_back(next->i);
+            if (trackEdges) emitTrackedTriangle(prev, ear, next);
 
             removeNode(ear);
 
@@ -502,6 +788,7 @@ typename Earcut<N>::Node* Earcut<N>::cureLocalIntersections(Node* start) {
             indices.emplace_back(a->i);
             indices.emplace_back(p->i);
             indices.emplace_back(b->i);
+            if (trackEdges) emitTrackedTriangle(a, p, b);
 
             // remove two nodes involved
             removeNode(p);
@@ -526,7 +813,7 @@ void Earcut<N>::splitEarcut(Node* start) {
         while (b != a->prev) {
             if (a->i != b->i && isValidDiagonal(a, b)) {
                 // split the polygon in two by the diagonal
-                Node* c = splitPolygon(a, b);
+                Node* c = splitPolygon(a, b, false);
 
                 // filter colinear points around the cuts
                 a = filterPoints(a, a->next);
@@ -551,7 +838,7 @@ typename Earcut<N>::Node* Earcut<N>::eliminateHoles(const Polygon& points, Node*
 
     holeQueue.clear();
     for (size_t i = 1; i < len; i++) {
-        Node* list = linkedList(points[i], false);
+        Node* list = linkedList(points[i], false, static_cast<uint32_t>(i));
         if (list) {
             if (list == list->next) list->steiner = true;
             holeQueue.push_back(getLeftmost(list));
@@ -595,7 +882,7 @@ typename Earcut<N>::Node* Earcut<N>::eliminateHole(Node* hole, Node* outerNode) 
         return outerNode;
     }
 
-    Node* bridgeReverse = splitPolygon(bridge, hole);
+    Node* bridgeReverse = splitPolygon(bridge, hole, true);
 
     // index the merged-in segment before filtering: in ring order the splice runs
     // bridge -> hole -> bridgeReverse -> bridge2 -> (bridge's old next), covering the hole's edges
@@ -958,7 +1245,7 @@ bool Earcut<N>::middleInside(const Node* a, const Node* b) {
 // polygon into two; if one belongs to the outer ring and another to a hole, it merges it into a
 // single ring
 template <typename N>
-typename Earcut<N>::Node* Earcut<N>::splitPolygon(Node* a, Node* b) {
+typename Earcut<N>::Node* Earcut<N>::splitPolygon(Node* a, Node* b, bool isBridge) {
     Node* a2 = nodes->construct(a->i, a->x, a->y);
     Node* b2 = nodes->construct(b->i, b->x, b->y);
     Node* an = a->next;
@@ -975,6 +1262,24 @@ typename Earcut<N>::Node* Earcut<N>::splitPolygon(Node* a, Node* b) {
 
     bp->next = b2;
     b2->prev = bp;
+
+    if (trackEdges) {
+        // a->an's provenance moves to the copy a2->an; a itself becomes one side of the new slit
+        // and b2->a2 the opposite side, sharing a pairing id. bp's own outgoing chain stays valid:
+        // bp->b2 covers the same geometry as the old bp->b.
+        const uint32_t savedStart = a->srcStart;
+        const uint32_t savedLen = a->srcLen;
+        const EdgeKind kind = isBridge ? EdgeKind::bridge : EdgeKind::diagonal;
+        const uint32_t id = nextSlitId++;
+        tagSlitEdge(a, id, kind);
+        tagSlitEdge(b2, id, kind);
+        a2->srcStart = static_cast<uint32_t>(edgeStore.size());
+        a2->srcLen = savedLen;
+        if (savedLen) {
+            edgeStore.insert(edgeStore.end(), edgeStore.begin() + savedStart,
+                             edgeStore.begin() + savedStart + savedLen);
+        }
+    }
 
     return b2;
 }
@@ -1000,7 +1305,7 @@ typename Earcut<N>::Node* Earcut<N>::insertNode(std::size_t i, const Point& pt, 
 }
 
 template <typename N>
-void Earcut<N>::removeNode(Node* p) {
+void Earcut<N>::removeNode(Node* p, bool mergeProvenance) {
     p->next->prev = p->prev;
     p->prev->next = p->next;
 
@@ -1009,6 +1314,15 @@ void Earcut<N>::removeNode(Node* p) {
 
     // keep the hole-bridge index's block bboxes covering the healed prev->next edge
     if (indexActive) growBlock(p->prev, p->next);
+
+    // Only a collinear/coincident filter removal geometrically fuses the two old edges into the
+    // surviving prev->next edge; an ear/cure removal's new chord is an interior diagonal and must
+    // not inherit the clipped edges' ring provenance.
+    if (trackEdges && mergeProvenance) spliceTags(p->prev, p->prev, p);
+    else if (trackEdges) {
+        p->prev->srcStart = 0;
+        p->prev->srcLen = 0;
+    }
 }
 } // namespace detail
 
@@ -1017,6 +1331,23 @@ std::vector<N> earcut(const Polygon& poly) {
     mapbox::detail::Earcut<N> earcut;
     earcut(poly);
     return std::move(earcut.indices);
+}
+
+// Like earcut(), but additionally reports the provenance of each of the three edges of every
+// triangle (in the triangle's own winding). Ring edges name every original ring segment they
+// cover, merged collinear runs included; hole bridges and interior diagonals are typed instead,
+// with the two sides of each bridge sharing a slitId. Provenance is maintained on the same linked
+// list that drives hole elimination and ear slicing — it is not recovered by scanning the finished
+// triangle edges against the input outline.
+template <typename N = uint32_t, typename Polygon>
+Triangulation<N> earcutWithEdges(const Polygon& poly) {
+    mapbox::detail::Earcut<N> earcut;
+    earcut(poly, true);
+    Triangulation<N> result;
+    result.indices = std::move(earcut.indices);
+    result.edges = std::move(earcut.trackedEdges);
+    assert(result.edges.size() == result.indices.size());
+    return result;
 }
 
 namespace detail {
