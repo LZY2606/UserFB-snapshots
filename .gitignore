@@ -1,0 +1,119 @@
+# =============================================================================
+# DSPark - gitignore
+# =============================================================================
+
+# -- AI agents / working notes ------------------------------------------------
+.claude/
+CLAUDE.md
+AGENTS.md
+AUDIT_*.md
+PLAN_*.md
+
+# -- Compiled binaries --------------------------------------------------------
+*.exe
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+*.lai
+*.la
+*.exp
+
+# -- Compiled object files / debug info ---------------------------------------
+*.o
+*.obj
+*.pdb
+*.idb
+*.ilk
+*.tlog
+*.iobj
+*.ipdb
+*.map
+*.gch
+*.pch
+
+# -- MSVC / Visual Studio build output ----------------------------------------
+[Dd]ebug/
+[Rr]elease/
+[Xx]64/
+[Xx]86/
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
+
+# -- CMake / Ninja ------------------------------------------------------------
+build/
+build-*/
+build_*/
+cmake-build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+Makefile
+*.cbp
+
+# -- DSParkLab runtime artefacts ---------------------------------------------
+DSParkLab/imgui.ini
+DSParkLab/build_log.txt
+
+# -- Test suite artefacts -----------------------------------------------------
+# Object directories from ad-hoc multi-arch builds, and the scratch audio files
+# TestIO writes next to the executable (normally deleted, but not after a crash).
+tests/obj*/
+tests/dspark_test_*.wav
+tests/dspark_test*.mp3
+
+# -- Generated artefacts -------------------------------------------------------
+dspark_single_header.hpp
+
+# -- Python bytecode ----------------------------------------------------------
+# The repository ships its own tooling under tools/; running or importing any
+# of it leaves a cache directory behind.
+__pycache__/
+*.pyc
+
+# -- Local branding variants --------------------------------------------------
+docs/img/dspark-icon.png
+docs/img/dspark-logo.png
+docs/img/dspark-text.png
+
+# -- Diagnostic / log files ---------------------------------------------------
+*.log
+
+# -- IDEs ---------------------------------------------------------------------
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.code-workspace
+
+# -- Backup / swap / editor temp files ---------------------------------------
+*~
+*.bak
+*.swp
+*.swo
+*.orig
+*.rej
+
+# -- OS metadata --------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Scripts
+*.bat
+*.ps1
+*.sh
+*.command

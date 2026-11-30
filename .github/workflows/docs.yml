@@ -1,0 +1,110 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Serialize Pages deployments and let the in-progress one finish. GitHub's
+# Pages backend rejects a new deployment ("Deployment failed, try again
+# later") when a previous deployment is cancelled mid-flight, so a rapid
+# burst of pushes with cancel-in-progress: true poisons the next deploy.
+# With false, only one deployment runs at a time, queued runs superseded by
+# a newer one are skipped, and the running production deployment always
+# completes. This is GitHub's documented setting for Pages workflows.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Doxygen
+        shell: bash
+        run: |
+          # Each attempt refreshes the index and installs, both bounded in time. The
+          # attempts alternate between the runner's own mirror list and Ubuntu's
+          # archive: either has stalled or answered 503 for minutes at a time.
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [[ -f "$mirrors" ]]; then sudo cp "$mirrors" "$RUNNER_TEMP/apt-mirrors.runner"; fi
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          installed=no
+          for attempt in 1 2 3 4; do
+            if [[ -f "$mirrors" ]]; then
+              sudo cp "$RUNNER_TEMP/apt-mirrors.runner" "$mirrors"
+              if (( attempt % 2 == 0 )); then
+                sudo sed -i -E 's#https?://(azure|[a-z0-9-]+[.]ec2)[.]archive[.]ubuntu[.]com/ubuntu#https://archive.ubuntu.com/ubuntu#g' "$mirrors"
+              fi
+            fi
+            if sudo timeout --kill-after=10s 120s apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update -q; then
+              if sudo timeout --kill-after=10s 240s apt-get "${apt_options[@]}" install -y -q doxygen graphviz g++-13 clang-18; then
+                installed=yes
+                break
+              fi
+            fi
+            echo "package attempt $attempt failed"
+            sleep $((15 * attempt))
+          done
+          [[ "$installed" == yes ]]
+      - name: Check the closed public-text policy and correction contract
+        run: |
+          python3 tools/check_public_text.py
+          python3 tools/check_public_text.py --self-test
+          python3 -B tools/verify_global_validation_contract.py --live
+      - name: Generate API reference
+        run: |
+          doxygen Doxyfile
+          python3 tools/check_generated_docs.py --html-root docs/api --repair-doxygen-indexes
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/api
+
+  deploy:
+    needs: build-docs
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}
+    steps:
+      # GitHub's Pages publish backend fails intermittently ("Deployment
+      # failed, try again later") on an artifact that is otherwise fine: the
+      # exact same upload succeeds on a later attempt. deploy-pages has no
+      # cross-deployment retry (its error_count only tolerates status-poll
+      # errors, not a terminal "failed" deployment), so each retry has to
+      # create a fresh deployment, i.e. re-run the whole action.
+      #
+      # Up to three spaced attempts. The first two are continue-on-error so a
+      # transient failure falls through to the next; the third is NOT, so if
+      # Pages is genuinely down all three fail and the job goes red. Every
+      # attempt is its own named step, visible in the log.
+      - name: Deploy to GitHub Pages (attempt 1)
+        id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before attempt 2
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: deploy2
+        if: steps.deploy1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before attempt 3
+        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (attempt 3, final)
+        id: deploy3
+        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
+        uses: actions/deploy-pages@v5
