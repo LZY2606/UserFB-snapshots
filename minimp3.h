@@ -238,6 +238,28 @@ typedef struct
     uint8_t ist_pos[2][39];
 } mp3dec_scratch_t;
 
+#ifdef MINIMP3_L3_CONTRACT
+/* Read-only observation points for the independent Layer III contract tests
+   (tests/l3_contract.c). Compiled out in normal builds: no interface, sound
+   or instance-state-layout change unless MINIMP3_L3_CONTRACT is defined.
+   The implementations are provided by the test suite and must only observe. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define L3C_EV_READ  0
+#define L3C_EV_REUSE 1
+#define L3C_EV_ZERO  2
+void l3c_granule(const uint8_t *hdr, const L3_gr_info_t *gr, int nch, int igr);
+void l3c_event_scf(int ch, int kind, int pos, int nbits, unsigned value);
+void l3c_state_iscf(int ch, const uint8_t *iscf, const uint8_t *ist_pos);
+void l3c_state_scf(int ch, const float *scf, int n);
+void l3c_spectrum(int nch, const float *left, const float *right);
+#ifdef __cplusplus
+}
+#endif
+static int g_l3c_ch;
+#endif /* MINIMP3_L3_CONTRACT */
+
 static void bs_init(bs_t *bs, const uint8_t *data, int bytes)
 {
     bs->buf   = data;
@@ -630,6 +652,9 @@ static void L3_read_scalefactors(uint8_t *scf, uint8_t *ist_pos, const uint8_t *
         if (scfsi & 8)
         {
             memcpy(scf, ist_pos, cnt);
+#ifdef MINIMP3_L3_CONTRACT
+            l3c_event_scf(g_l3c_ch, L3C_EV_REUSE, i, cnt, 0);
+#endif
         } else
         {
             int bits = scf_size[i];
@@ -637,12 +662,21 @@ static void L3_read_scalefactors(uint8_t *scf, uint8_t *ist_pos, const uint8_t *
             {
                 memset(scf, 0, cnt);
                 memset(ist_pos, 0, cnt);
+#ifdef MINIMP3_L3_CONTRACT
+                l3c_event_scf(g_l3c_ch, L3C_EV_ZERO, i, cnt, 0);
+#endif
             } else
             {
                 int max_scf = (scfsi < 0) ? (1 << bits) - 1 : -1;
                 for (k = 0; k < cnt; k++)
                 {
+#ifdef MINIMP3_L3_CONTRACT
+                    int pos = bitbuf->pos;
                     int s = get_bits(bitbuf, bits);
+                    l3c_event_scf(g_l3c_ch, L3C_EV_READ, pos, bits, (unsigned)s);
+#else
+                    int s = get_bits(bitbuf, bits);
+#endif
                     ist_pos[k] = (s == max_scf ? -1 : s);
                     scf[k] = s;
                 }
@@ -700,7 +734,13 @@ static void L3_decode_scalefactors(const uint8_t *hdr, uint8_t *ist_pos, bs_t *b
         scf_partition += k;
         scfsi = -16;
     }
+#ifdef MINIMP3_L3_CONTRACT
+    g_l3c_ch = ch;
+#endif
     L3_read_scalefactors(iscf, ist_pos, scf_size, scf_partition, bs, scfsi);
+#ifdef MINIMP3_L3_CONTRACT
+    l3c_state_iscf(ch, iscf, ist_pos);
+#endif
 
     if (gr->n_short_sfb)
     {
@@ -735,6 +775,9 @@ static void L3_decode_scalefactors(const uint8_t *hdr, uint8_t *ist_pos, bs_t *b
     {
         scf[i] = L3_ldexp_q2(gain, iscf[i] << scf_shift);
     }
+#ifdef MINIMP3_L3_CONTRACT
+    l3c_state_scf(ch, scf, (int)(gr->n_long_sfb + gr->n_short_sfb));
+#endif
 }
 
 static const float g_pow43[129 + 16] = {
@@ -1278,6 +1321,9 @@ static void L3_decode(mp3dec_t *h, mp3dec_scratch_t *s, L3_gr_info_t *gr_info, i
     {
         L3_midside_stereo(s->grbuf[0], 576);
     }
+#ifdef MINIMP3_L3_CONTRACT
+    l3c_spectrum(nch, s->grbuf[0], s->grbuf[1]);
+#endif
 
     for (ch = 0; ch < nch; ch++, gr_info++)
     {
@@ -1859,6 +1905,9 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
         {
             for (igr = 0; igr < (HDR_TEST_MPEG1(hdr) ? 2 : 1); igr++, pcm += 576*info->channels)
             {
+#ifdef MINIMP3_L3_CONTRACT
+                l3c_granule(dec->header, scratch.gr_info + igr*info->channels, info->channels, igr);
+#endif
                 memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
                 L3_decode(dec, &scratch, scratch.gr_info + igr*info->channels, info->channels);
                 mp3d_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
