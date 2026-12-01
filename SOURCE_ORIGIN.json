@@ -1,0 +1,10 @@
+{
+  "repo": "ultravideo/kvazaar",
+  "commit": "c997f08c805bd7ec82233654e417e06fe7c83cba",
+  "license": "LICENSE",
+  "dependency": {
+    "repo": "ultravideo/greatest",
+    "commit": "60e25ce7658ced49f03b52ac14c553cf6ea33de4",
+    "license": "LICENSE.EXT.greatest"
+  }
+}
