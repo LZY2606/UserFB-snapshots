@@ -7,9 +7,9 @@ SUFFIXES = .rc
 	$(AM_V_GEN)$(LIBTOOL) --tag=RC --mode=compile $(WINDRES) $< -o $@
 
 lib_LTLIBRARIES = libfuzzy.la
-libfuzzy_la_SOURCES = fuzzy.c edit_dist.c
+libfuzzy_la_SOURCES = fuzzy.c edit_dist.c fuzzy_edit.c
 libfuzzy_la_LDFLAGS = -no-undefined -version-info 3:0:1
-fuzzy_dll_SOURCES_ = $(srcdir)/fuzzy.c $(srcdir)/edit_dist.c
+fuzzy_dll_SOURCES_ = $(srcdir)/fuzzy.c $(srcdir)/edit_dist.c $(srcdir)/fuzzy_edit.c
 if WIN_WITH_WINDRES
 nodist_libfuzzy_la_SOURCES = fuzzy-win32res.rc
 endif
@@ -21,14 +21,19 @@ endif
 ssdeep_SOURCES = \
 	main.cpp match.cpp engine.cpp filedata.cpp               \
 	dig.cpp cycles.cpp helpers.cpp ui.cpp edit_dist.h        \
-	main.h fuzzy.h tchar-local.h ssdeep.h filedata.h match.h \
+	main.h fuzzy.h fuzzy_edit.h tchar-local.h ssdeep.h filedata.h match.h \
 	find-file-size.c sum_table.h
 ssdeep_LDADD = libfuzzy.la
 if WIN_WITH_WINDRES
 nodist_ssdeep_SOURCES = ssdeep-win32res.rc
 endif
 
-include_HEADERS = fuzzy.h edit_dist.h
+# Standalone C usage example for the incremental editable buffer API.
+noinst_PROGRAMS = fuzzy_edit_example
+fuzzy_edit_example_SOURCES = fuzzy_edit_example.c
+fuzzy_edit_example_LDADD = libfuzzy.la
+
+include_HEADERS = fuzzy.h edit_dist.h fuzzy_edit.h
 
 nodist_man_MANS = ssdeep.1
 
@@ -39,7 +44,8 @@ dll: $(fuzzy_dll_SOURCES_)
 
 CLEANFILES = fuzzy.dll fuzzy.def
 
-EXTRA_DIST = $(man_MANS) bootstrap sample.c FILEFORMAT m4/README
+EXTRA_DIST = $(man_MANS) bootstrap sample.c fuzzy_edit_example.c \
+	fuzzy_edit.md FILEFORMAT m4/README
 
 WINDOWSDOCS = README.TXT API.TXT FILEFORMAT.TXT NEWS.TXT
 
@@ -63,7 +69,9 @@ win-package: win-docs
 	$(MAKE) dll
 	$(STRIP) ssdeep.exe
 	mkdir $(distdir)
-	cp $(WINDOWSDOCS) ssdeep.exe fuzzy.dll fuzzy.def $(srcdir)/fuzzy.h $(srcdir)/sample.c $(distdir)
+	cp $(WINDOWSDOCS) ssdeep.exe fuzzy.dll fuzzy.def $(srcdir)/fuzzy.h \
+		$(srcdir)/fuzzy_edit.h $(srcdir)/sample.c \
+		$(srcdir)/fuzzy_edit_example.c $(srcdir)/fuzzy_edit.md $(distdir)
 	zip -lr9 $(distdir).zip $(distdir)
 	rm -rf $(distdir) $(WINDOWSDOCS)
 
