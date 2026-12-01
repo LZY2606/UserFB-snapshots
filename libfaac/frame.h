@@ -112,6 +112,23 @@ typedef struct faacEncStruct {
      * [0] and sf[] at [MAX_SCFAC_BANDS]. */
     int *peakSnap[MAX_CHANNELS];
 
+    /* Read-only debug observation points for correlated PNS. They are not part
+     * of the public API and do not influence any coding decision. Reset on
+     * every faacEncApplyConfig and accumulated per frame:
+     *   corrPnsCandidates - double-NOISE_HCB bands evaluated for sharing
+     *   corrPnsShared     - those emitted as shared noise (ms_used=1)
+     *   quantRetries      - peak-limiter re-quantization passes that redid the
+     *                       shared-noise decision, over the handle's lifetime */
+    unsigned int corrPnsCandidates;
+    unsigned int corrPnsShared;
+    unsigned int quantRetries;
+
+    /* Snapshot of each element's regular-M/S ms_used[]/is_present as AACstereo
+     * left them, so a peak-limiter retry can rewind the shared-noise flags the
+     * resolver adds before re-running the quantizers. Indexed by element. */
+    uint8_t msUsedSnap[MAX_CHANNELS][MAX_SCFAC_BANDS];
+    uint8_t msPresentSnap[MAX_CHANNELS];
+
     RateControl rc;
 } faacEncStruct;
 

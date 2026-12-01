@@ -112,6 +112,22 @@ typedef struct CoderInfo {
     float msEl[MAX_SCFAC_BANDS];          /* M/S band: this channel's L/R energy; 0 = not M/S */
     const float *msPeer;                  /* the other channel's msEl[] */
     uint8_t *msUsed;                      /* the element's ms_used[], set on the left */
+
+    /* Correlated (shared-noise) PNS scratch, used only when the encoder was
+     * opened with correlated_pns on an MPEG-4 AAC-LC, two-channel, M/S CPE.
+     * corrMask holds the per-band in-phase decision taken on the pre-M/S
+     * spectra; it is cleared with the rest of the per-frame state in
+     * ResetCoderSections, so nothing carries across frames or retries.
+     *
+     * corrObs{El,Er,C} are read-only debug observation points: the raw
+     * pre-transform energies/cross-correlation AACCorrelationScan measured for
+     * each band of the left channel, published so tests can re-derive the
+     * threshold decision with their own arithmetic instead of trusting the
+     * encoder's boolean. They never feed a coding decision. */
+    uint8_t corrMask[MAX_SCFAC_BANDS];
+    double corrObsEl[MAX_SCFAC_BANDS];
+    double corrObsEr[MAX_SCFAC_BANDS];
+    double corrObsC[MAX_SCFAC_BANDS];
 } CoderInfo;
 
 typedef struct {

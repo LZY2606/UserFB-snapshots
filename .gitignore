@@ -1,0 +1,3 @@
+# Task harness build output (task_support/build.sh, run.sh)
+.task-build/
+.task-asan/

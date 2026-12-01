@@ -16,6 +16,7 @@
 #define _USE_MATH_DEFINES
 #include <math.h>
 #include "stereo.h"
+#include "frame.h"
 #include "huff2.h"
 #include "util.h"
 #include "faac_internal.h"
@@ -261,8 +262,52 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
     return msused;
 }
 
+void AACCorrelationScan(CoderInfo *left,
+                        const float *sl0, const float *sr0)
+{
+    int band = 0, wstart = 0;
+
+    memset(left->corrMask, 0, sizeof(left->corrMask));
+    memset(left->corrObsEl, 0, sizeof(left->corrObsEl));
+    memset(left->corrObsEr, 0, sizeof(left->corrObsEr));
+    memset(left->corrObsC, 0, sizeof(left->corrObsC));
+
+    for (int g = 0; g < left->groups.n; g++) {
+        int wend = wstart + left->groups.len[g];
+        for (int sfb = 0; sfb < left->sfbn; sfb++, band++) {
+            int start = left->sfb_offset[sfb];
+            int len = left->sfb_offset[sfb + 1] - start;
+
+            /* Double precision: C*C can be ~1e24 for full-scale PCM, where
+             * float accumulation would risk rounding the threshold comparison
+             * and overflow the single-precision product. */
+            double el = 0.0, er = 0.0, cc = 0.0;
+            for (int win = wstart; win < wend; win++) {
+                const float *sl = sl0 + win * BLOCK_LEN_SHORT + start;
+                const float *sr = sr0 + win * BLOCK_LEN_SHORT + start;
+                for (int i = 0; i < len; i++) {
+                    double l = sl[i], r = sr[i];
+                    el += l * l;
+                    er += r * r;
+                    cc += l * r;
+                }
+            }
+            /* Read-only observation points; see coder.h. */
+            left->corrObsEl[band] = el;
+            left->corrObsEr[band] = er;
+            left->corrObsC[band] = cc;
+            /* Share only strongly in-phase, non-silent pairs. Anti-phase
+             * (C < 0), uncorrelated (|rho| < 0.9) and zero-energy bands stay
+             * on independent noise. */
+            left->corrMask[band] = (el > 0.0 && er > 0.0 && cc > 0.0
+                                    && cc * cc >= 0.81 * el * er) ? 1u : 0u;
+        }
+        wstart = wend;
+    }
+}
+
 void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s[MAX_CHANNELS],
-               float quality, const StereoConfig *cfg)
+               float quality, const StereoConfig *cfg, int correlatedPns)
 {
     float inv_quality = 1.0f / quality;
     float isthr;
@@ -317,6 +362,12 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         coder[lch].msPeer = coder[rch].msEl;
         coder[rch].msPeer = coder[lch].msEl;
 
+        /* Correlated PNS: capture L/R in-phase-ness on the spectra before any
+         * M/S or intensity butterfly touches them. The mask then outlives the
+         * transform and drives the per-attempt shared-noise decision below. */
+        if (correlatedPns)
+            AACCorrelationScan(&coder[lch], s[lch], s[rch]);
+
         int start = 0, sfcnt = 0, msused = 0;
         for (int g = 0; g < coder[lch].groups.n; g++) {
             int end = start + coder[lch].groups.len[g];
@@ -328,5 +379,45 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         /* Mid and side levels would skew each channel's allocation; keep the
          * group reference on the L/R energies. */
         coder[lch].useRef = coder[rch].useRef = ms_end > 0;
+    }
+}
+
+void AACCorrelatedPnsResolve(faacEncStruct *hEncoder, CoderInfo *coder,
+                             AACElement *elements, int numElements)
+{
+    if (!hEncoder->config.correlatedPns)
+        return;
+
+    for (int e = 0; e < numElements; e++) {
+        AACElement *elem = &elements[e];
+        if (elem->type != ID_CPE || !elem->common_window)
+            continue;
+
+        CoderInfo *cl = &coder[elem->channels[0]];
+        CoderInfo *cr = &coder[elem->channels[1]];
+        int n = cl->groups.n * cl->sfbn;
+
+        for (int band = 0; band < n; band++) {
+            if (cl->book[band] != HCB_PNS || cr->book[band] != HCB_PNS)
+                continue;
+
+            hEncoder->corrPnsCandidates++;
+
+            /* Both final codebooks are NOISE_HCB and the pre-M/S spectra of
+             * this group/band were strongly in phase: share one noise vector.
+             * Only a NOISE_HCB pair ever reaches here, so the flag cannot be
+             * mistaken for an ordinary M/S band by a compliant decoder, and no
+             * M/S inverse transform is applied to noise codebooks. cl->msUsed
+             * aliases elem->msInfo.ms_used, so writing the element is enough. */
+            if (cl->corrMask[band]) {
+                elem->msInfo.ms_used[band] = 1;
+                elem->msInfo.is_present = 1;
+                hEncoder->corrPnsShared++;
+            } else {
+                /* Anti-phase, uncorrelated or zero-energy double-noise bands
+                 * stay independent. */
+                elem->msInfo.ms_used[band] = 0;
+            }
+        }
     }
 }

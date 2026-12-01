@@ -70,6 +70,9 @@ typedef struct faacEncConfiguration
     int shortctl;
     int channel_map[64];             /* MAX_CHANNELS entries; identity by default */
     unsigned int rateControl;        /* enum rate_control_mode; AUTO resolves on apply */
+    unsigned int correlatedPns;      /* shared-noise PNS for in-phase CPE bands;
+                                      * resolved to 0 in faacEncApplyConfig unless the
+                                      * whole configuration supports it */
 } faacEncConfiguration, *faacEncConfigurationPtr;
 
 typedef void *faacEncHandle;

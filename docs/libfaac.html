@@ -26,6 +26,7 @@ Contents
   <li><a href="#api-funcref">Function reference</a>
   <li><a href="#api-rate">Rate control modes</a>
   <li><a href="#api-peak">Capping the peak frame size</a>
+  <li><a href="#api-corrpns">Correlated perceptual noise substitution</a>
  </menu>
  <li><a href="#porting">Porting from the legacy faacEnc* API</a>
 </menu>
@@ -184,6 +185,64 @@ scalefactors, so a small enough cap is still exceeded on a few percent of frames
 (measured on transient-heavy stereo, the cap holds everywhere at and above
 roughly 64 kbit/s and starts to slip around 48). Callers that must guarantee the
 packet fits should check <i>bytes_written</i> and drop the frame themselves.
+
+<a name="api-corrpns">
+<h5>Correlated perceptual noise substitution (<i>correlated_pns</i>)</h5>
+Perceptual noise substitution (PNS, enabled with <i>use_pns</i>) replaces a
+scalefactor band's spectrum with synthetic noise described only by an energy
+value. By default the two channels of a stereo pair draw <b>independent</b>
+noise, so a bed that was strongly in phase in the source (e.g. analogue tape
+hiss panned center) is reconstructed as two unrelated noise fields and its
+image widens. <i>correlated_pns</i> restores the shared image for the bands
+that qualify, using the shared-noise representation AAC already provides.
+<br><br>
+<b>Scope.</b> The option is an <i>faac_params</i> boolean appended after the
+baseline struct (zero-initialized to false by
+<i>faac_params_init()</i>). It takes effect only on a two-channel,
+MPEG-4, AAC-LC encoder whose <i>joint_mode</i> is <i>FAAC_JOINT_MS</i> and
+whose <i>use_pns</i> is on. Any other configuration &mdash; mono or
+multi-channel, MPEG-2, HE-AAC, or <i>FAAC_JOINT_NONE</i>/<i>FAAC_JOINT_IS</i>/
+<i>FAAC_JOINT_MIXED</i> &mdash; still opens normally and encodes; the option is
+simply ignored. A caller built against the baseline
+<i>faac_params</i> does not cover the new byte, so the library treats its
+<i>struct_size</i> as "off"; the struct grows only additively and every
+existing field keeps its offset. With the option left off the output bytes are
+identical to the encoder without the feature.
+<br><br>
+<b>Correlation threshold.</b> The unit of the decision is one scalefactor band
+of one window group, within one channel pair element (CPE). Before the stereo
+transform, the encoder accumulates over all corresponding spectral lines of
+that group:
+<pre>
+    EL = sum(L*L),  ER = sum(R*R),  C = sum(L*R)
+</pre>
+in double precision so large full-scale products cannot overflow or round the
+boundary. A band is a sharing candidate only when EL &gt; 0, ER &gt; 0,
+C &gt; 0 <b>and</b>
+<pre>
+    C*C &gt;= 0.81 * EL * ER
+</pre>
+i.e. a squared correlation coefficient of at least 0.81 (|&rho;| &ge; 0.9) with
+a positive sign. Anti-phase noise (C &lt; 0), uncorrelated noise
+(|&rho;| &lt; 0.9) and zero-energy bands never share.
+<br><br>
+<b>Same flag, two meanings.</b> AAC carries both ordinary mid/side stereo and
+shared PNS noise in the single <i>ms_used</i> bit. The distinction is made by
+the band's codebook: on an ordinary spectral band <i>ms_used</i>=1 means a
+mid/side butterfly, whereas on a band both channels code with the noise
+codebook (NOISE_HCB, 13) <i>ms_used</i>=1 means the decoder synthesizes one
+<b>common</b> noise vector instead of two independent ones. A compliant decoder
+never applies the mid/side inverse transform to a noise codebook, so the two
+uses never conflict. The encoder therefore sets <i>ms_used</i>=1 for shared
+noise <b>only</b> when both channels' final codebooks for that band are
+NOISE_HCB and the CPE has a common window; every other double-noise band keeps
+<i>ms_used</i>=0. The shared vector is scaled by each channel's own noise
+energy, so the original L/R amplitude balance is preserved &mdash; the option
+changes neither which bands become PNS nor the energy scalefactor rounding and
+delta rules, and it never forces ordinary spectral bands onto PNS or collapses
+the frame to mono. On a peak-capacity re-quantization the shared decision is
+redone from that attempt's final codebooks rather than inherited from the
+previous attempt or frame.
 
 <a name="porting">
 <h4>Porting from the legacy faacEnc* API</h4>

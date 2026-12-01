@@ -404,8 +404,12 @@ void ResetCoderSections(CoderInfo *coder)
     coder->useRef = 0;
     coder->msUsed = NULL;
     coder->msPeer = NULL;
-    /* msEl[] is only read below n. */
+    /* msEl[] and the correlation scratch are only read below n. */
     memset(coder->msEl, 0, n * sizeof(coder->msEl[0]));
+    memset(coder->corrMask, 0, n * sizeof(coder->corrMask[0]));
+    memset(coder->corrObsEl, 0, n * sizeof(coder->corrObsEl[0]));
+    memset(coder->corrObsEr, 0, n * sizeof(coder->corrObsEr[0]));
+    memset(coder->corrObsC, 0, n * sizeof(coder->corrObsC[0]));
     for (i = 0; i < n; i++)
     {
         coder->book[i] = HCB_NONE;

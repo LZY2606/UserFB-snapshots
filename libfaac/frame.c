@@ -342,6 +342,22 @@ int faacEncApplyConfig(faacEncStruct* hEncoder,
             (outputRate <= 16000 && hEncoder->numChannels == 1)
                 ? PNSLEVEL_NARROWBAND_MONO : PNSLEVEL_DEFAULT;
     }
+
+    /* Shared-noise PNS is defined only for an MPEG-4 AAC-LC stereo CPE under
+     * M/S joint coding. Every other configuration still opens successfully;
+     * the request is simply ignored here rather than rejected at the API. */
+    hEncoder->config.correlatedPns = config->correlatedPns
+        && hEncoder->numChannels == 2
+        && hEncoder->config.jointmode == JOINT_MS
+        && hEncoder->config.aacObjectType == LOW
+        && hEncoder->config.mpegVersion == MPEG4
+        && config->usePns;
+
+    /* Read-only debug observation points (see frame.h): zeroed on every apply,
+     * accumulated across frames until the handle closes. */
+    hEncoder->corrPnsCandidates = 0;
+    hEncoder->corrPnsShared = 0;
+    hEncoder->quantRetries = 0;
     /* set quantization quality */
     hEncoder->aacquantCfg.quality = config->quantqual;
     /* A rate that already codes the treble well spends its margin better on
@@ -964,7 +980,21 @@ int faacEncEncode(faacEncHandle hpEncoder,
         ResetCoderSections(&coderInfo[channel]);
 
     AACstereo(coderInfo, hEncoder->elements, hEncoder->numElements, hEncoder->freqBuff,
-              (float)hEncoder->aacquantCfg.quality/DEFQUAL, &hEncoder->stereoCfg);
+              (float)hEncoder->aacquantCfg.quality/DEFQUAL, &hEncoder->stereoCfg,
+              hEncoder->config.correlatedPns);
+
+    /* Snapshot the regular-M/S mask before any correlated-PNS resolution so a
+     * retry can rewind shared-noise flags and redo them from that attempt's
+     * final codebooks rather than inheriting the previous attempt's. Only the
+     * correlated path reads it, so skip the copy entirely when the feature is
+     * off and the frame stays on the historical path. */
+    if (hEncoder->config.correlatedPns) {
+        for (int e = 0; e < hEncoder->numElements; e++) {
+            AACElement *el = &hEncoder->elements[e];
+            hEncoder->msPresentSnap[e] = el->msInfo.is_present ? 1u : 0u;
+            memcpy(hEncoder->msUsedSnap[e], el->msInfo.ms_used, sizeof(el->msInfo.ms_used));
+        }
+    }
 
     /* AACstereo has already consumed freqBuff in place and BlocQuant
      * accumulates into sf[] while reading book[], so a retry can re-run
@@ -1029,6 +1059,25 @@ int faacEncEncode(faacEncHandle hpEncoder,
      * exact-fit: an exact fit can fail to terminate on pathological input. */
     for (attempt = 0; attempt <= PEAK_MAX_RETRIES; attempt++)
     {
+        if (attempt > 0) {
+            hEncoder->quantRetries++;
+            /* Only the correlated-PNS path rewinds the mask. With the feature
+             * off the encoder keeps its historical behaviour, including the
+             * M/S-to-PNS fallback flag which is deliberately not restored on
+             * a retry, so off-mode output stays byte-identical. On, each
+             * attempt starts from the AACstereo snapshot and re-derives every
+             * flag (regular fallback and shared noise alike) from this pass's
+             * own final codebooks, so nothing inherits the failed attempt. */
+            if (hEncoder->config.correlatedPns) {
+                for (int e = 0; e < hEncoder->numElements; e++) {
+                    AACElement *el = &hEncoder->elements[e];
+                    el->msInfo.is_present = hEncoder->msPresentSnap[e] != 0;
+                    memcpy(el->msInfo.ms_used, hEncoder->msUsedSnap[e],
+                           sizeof(el->msInfo.ms_used));
+                }
+            }
+        }
+
         for (channel = 0; channel < numChannels; channel++) {
             BlocQuant(&coderInfo[channel], hEncoder->freqBuff[channel],
                       &(hEncoder->aacquantCfg));
@@ -1041,6 +1090,13 @@ int faacEncEncode(faacEncHandle hpEncoder,
             if (cir)
                 cil->sfbn = cir->sfbn = max(cil->sfbn, cir->sfbn);
         }
+
+        /* Re-derive the shared-noise flags from THIS attempt's final codebooks.
+         * The regular-M/S mask (including BlocQuant's noise-fallback clears) is
+         * left untouched; only bands both channels finally code as NOISE_HCB
+         * are considered, so the previous attempt's PNS decisions never carry
+         * over. */
+        AACCorrelatedPnsResolve(hEncoder, coderInfo, hEncoder->elements, hEncoder->numElements);
 
         /* Write the AAC bitstream; the write doubles as the size probe. */
         bitStream = OpenBitStream(bufferSize, outputBuffer);

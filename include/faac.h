@@ -212,6 +212,25 @@ typedef struct faac_params {
     uint32_t                max_bit_rate;  /* whole-stream peak bits/sec; 0 = unlimited */
 
     enum faac_rate_control  rate_control;  /* see enum; AUTO = ABR if bit_rate, else VBR */
+
+    /* Explicit reservation of the baseline layout's tail padding. It occupies
+     * only bytes inside the baseline sizeof(faac_params), so every field named
+     * above keeps its original offset and every field appended below starts at
+     * (or past) the baseline sizeof rather than reusing this padding. Must
+     * remain 0. */
+    uint8_t                 pns_pad[4];
+
+    /* Correlated perceptual noise substitution (off by default). When on, a
+     * scalefactor band of a common-window channel pair whose L and R spectra
+     * are strongly in phase (C > 0 and C^2 >= 0.81 * EL * ER) and which the
+     * existing PNS decision codes as noise in both channels is emitted as
+     * AAC shared noise: ms_used=1 on a NOISE_HCB pair, so a decoder
+     * reconstructs one common noise vector at the two channels' own energies
+     * instead of two independent ones. Effective only for two-channel
+     * AAC-LC, MPEG-4, FAAC_JOINT_MS encoders; other configurations open
+     * normally but ignore it. Callers built against the baseline struct do
+     * not cover this byte, so struct_size reconciliation leaves it false. */
+    bool                    correlated_pns;
 } faac_params;
 
 /* Upper bound on faac_params.max_bit_rate: far above any real stream rate, and

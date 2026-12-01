@@ -58,12 +58,43 @@ _Static_assert((int)FAAC_INPUT_NULL  == INPUT_NULL  && (int)FAAC_INPUT_16BIT == 
             && (int)FAAC_INPUT_24BIT == INPUT_24BIT && (int)FAAC_INPUT_32BIT == INPUT_32BIT
             && (int)FAAC_INPUT_FLOAT == INPUT_FLOAT, "input format drift");
 
-/* Baseline layout as first shipped. Frozen by the append-only rule: new fields
- * go after max_bit_rate, so this offset never moves. Not sizeof(), which
- * grows with every appended field and would reject older callers' binaries.
- * A literal would be wrong too: the layout depends on pointer width. */
+/* Baseline layout as first shipped. Frozen by the append-only rule: new
+ * fields go after the explicitly-reserved tail padding (pns_pad), at or past
+ * this size, so the offsets of every baseline field never move. Not
+ * sizeof(), which grows with every appended field and would reject older
+ * callers' binaries. A literal would be wrong too: the layout depends on
+ * pointer width. */
 #define PARAMS_BASELINE_SIZE \
     ((uint32_t)(offsetof(faac_params, max_bit_rate) + sizeof(uint32_t)))
+
+/* The baseline struct's actual sizeof rounded the last named field
+ * (rate_control) up to the struct's 8-byte alignment, leaving 4 bytes of tail
+ * padding. It is that whole size that an old caller stamps into struct_size,
+ * and the appended field has to start at or beyond it rather than reuse the
+ * padding. */
+#define FAAC_PARAMS_ALIGNMENT  _Alignof(faac_params)
+#define PARAMS_LEGACY_SIZE \
+    ((((uint32_t)offsetof(faac_params, rate_control) + (uint32_t)sizeof(unsigned int)) \
+      + FAAC_PARAMS_ALIGNMENT - 1) & ~(FAAC_PARAMS_ALIGNMENT - 1))
+
+/* First byte beyond the baseline layout: a caller whose struct_size stops
+ * short of it cannot have populated any appended field, so those fields are
+ * treated as their zero/default values regardless of stack garbage. */
+#define PARAMS_CORRELATED_PNS_SIZE \
+    ((uint32_t)(offsetof(faac_params, correlated_pns) + sizeof(bool)))
+
+/* Append-only ABI: the reserved bytes claim the baseline tail padding (on
+ * LP64 they fill it exactly; on a platform with no tail padding they are an
+ * explicit append), every baseline field keeps its offset, and the new bool
+ * starts at or beyond the legacy sizeof rather than inside the padding. */
+_Static_assert(offsetof(faac_params, pns_pad)
+               == offsetof(faac_params, rate_control) + sizeof(unsigned int),
+               "pns_pad must sit immediately after the last baseline field");
+_Static_assert(offsetof(faac_params, pns_pad) + sizeof(((faac_params *)0)->pns_pad)
+               >= PARAMS_LEGACY_SIZE, "pns_pad must cover the baseline tail padding");
+_Static_assert(offsetof(faac_params, correlated_pns) >= PARAMS_LEGACY_SIZE,
+               "correlated_pns must not reuse baseline tail padding");
+_Static_assert(sizeof(((faac_params *)0)->correlated_pns) == 1, "correlated_pns must be one byte");
 
 /* Same pattern as PARAMS_BASELINE_SIZE above. */
 #define LIBRARY_INFO_BASELINE_SIZE \
@@ -215,6 +246,14 @@ static faac_status validate_params(const faac_params *p)
     /* reserved padding must be zero so future fields can claim it safely */
     if (p->reserved[0])
         return FAAC_ERR_INVALID_ARGUMENT;
+    /* pns_pad occupies the baseline struct's old tail padding. Only callers
+     * whose struct extends past that legacy size can have initialized those
+     * bytes; a legacy-sized struct leaves them as uninitialized padding. */
+    if (p->struct_size > PARAMS_LEGACY_SIZE) {
+        for (uint32_t i = 0; i < sizeof(p->pns_pad); i++)
+            if (p->pns_pad[i])
+                return FAAC_ERR_INVALID_ARGUMENT;
+    }
     return FAAC_OK;
 }
 
@@ -261,6 +300,9 @@ FAACAPI faac_status faac_encoder_open(const faac_params *p, faac_encoder **out)
     cfg->usePns        = p->use_pns ? 1 : 0;
     cfg->maxBitRate    = p->max_bit_rate;
     cfg->rateControl   = (unsigned int)p->rate_control;
+    /* Appended after the baseline layout: a caller whose struct_size stops
+     * before this byte could not have initialized it, so it reads as off. */
+    cfg->correlatedPns = (p->struct_size >= PARAMS_CORRELATED_PNS_SIZE && p->correlated_pns) ? 1 : 0;
     if (p->channel_map) {
         uint32_t i;
         for (i = 0; i < p->num_channels; i++)
