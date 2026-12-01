@@ -454,8 +454,24 @@ TESShalfEdge *stackPop( EdgeStack *stack )
 
 //	Starting with a valid triangulation, uses the Edge Flip algorithm to
 //	refine the triangulation into a Constrained Delaunay Triangulation.
-void tessMeshRefineDelaunay( TESSmesh *mesh, TESSalloc *alloc )
+
+/* An edge may be flipped only when it is an interior diagonal of a single
+* material region.  In layered mode an edge shared by two faces carrying
+* different occupancy masks is a material interface (a constrained edge) and
+* must never be flipped, even though both adjacent faces are kept.
+*/
+static int EdgeFlipCandidate( TESStesselator *tess, TESShalfEdge *e )
 {
+	if( !EdgeIsInternal(e) )
+		return 0;
+	if( tess->layerMode && e->Lface->layerMask != e->Rface->layerMask )
+		return 0;
+	return 1;
+}
+
+void tessMeshRefineDelaunay( TESStesselator *tess, TESSmesh *mesh )
+{
+	TESSalloc *alloc = &tess->alloc;
 	// At this point, we have a valid, but not optimal, triangulation.
 	// We refine the triangulation using the Edge Flip algorithm
 	//
@@ -474,7 +490,7 @@ void tessMeshRefineDelaunay( TESSmesh *mesh, TESSalloc *alloc )
 		if ( f->inside) {
 			e = f->anEdge;
 			do {
-				e->mark = EdgeIsInternal(e); // Mark internal edges
+				e->mark = EdgeFlipCandidate( tess, e ); // Mark flip-able internal edges
 				if (e->mark && !e->Sym->mark) stackPush(&stack, e); // Insert into queue
 				e = e->Lnext;
 			} while (e != f->anEdge);
@@ -492,6 +508,8 @@ void tessMeshRefineDelaunay( TESSmesh *mesh, TESSalloc *alloc )
 	while (!stackEmpty(&stack) && iter < maxIter) {
 		e = stackPop(&stack);
 		e->mark = e->Sym->mark = 0;
+		if (!EdgeFlipCandidate(tess, e))
+			continue;
 		if (!tesedgeIsLocallyDelaunay(e)) {
 			TESShalfEdge *edges[4];
 			int i;
@@ -502,7 +520,7 @@ void tessMeshRefineDelaunay( TESSmesh *mesh, TESSalloc *alloc )
 			edges[2] = e->Sym->Lnext;
 			edges[3] = e->Sym->Lprev;
 			for (i = 0; i < 4; i++) {
-				if (!edges[i]->mark && EdgeIsInternal(edges[i])) {
+				if (!edges[i]->mark && EdgeFlipCandidate(tess, edges[i])) {
 					edges[i]->mark = edges[i]->Sym->mark = 1;
 					stackPush(&stack, edges[i]);
 				}
@@ -646,6 +664,10 @@ TESStesselator* tessNewTess( TESSalloc* alloc )
 		tess->alloc.regionBucketSize = 4096;
 	tess->regionPool = createBucketAlloc( &tess->alloc, "Regions",
 										 sizeof(ActiveRegion), tess->alloc.regionBucketSize );
+	if (tess->regionPool == NULL) {
+		alloc->memfree( alloc->userData, tess );
+		return 0;          /* out of memory */
+	}
 
 	// Initialize to begin polygon.
 	tess->mesh = NULL;
@@ -658,6 +680,20 @@ TESStesselator* tessNewTess( TESSalloc* alloc )
 	tess->vertexCount = 0;
 	tess->elements = 0;
 	tess->elementCount = 0;
+
+	tess->layerMode = 0;
+	tess->layerCount = 0;
+	tess->contourLayerMask = 0;
+	tess->elementLayerMasks = 0;
+	{
+		int i;
+		for( i = 0; i < TESS_MAX_LAYERS; ++i )
+			tess->layerRules[i] = TESS_WINDING_NONZERO;
+		for( i = 0; i < TESS_MAX_LAYER_MASKS; ++i )
+			tess->layerAccept[i] = 0;
+	}
+	tess->dict = NULL;
+	tess->pq = NULL;
 
 	return tess;
 }
@@ -685,6 +721,10 @@ void tessDeleteTess( TESStesselator *tess )
 		alloc.memfree( alloc.userData, tess->elements );
 		tess->elements = 0;
 	}
+	if (tess->elementLayerMasks != NULL) {
+		alloc.memfree( alloc.userData, tess->elementLayerMasks );
+		tess->elementLayerMasks = 0;
+	}
 
 	alloc.memfree( alloc.userData, tess );
 }
@@ -699,7 +739,7 @@ static TESSindex GetNeighbourFace(TESShalfEdge* edge)
 	return edge->Rface->n;
 }
 
-void OutputPolymesh( TESStesselator *tess, TESSmesh *mesh, int elementType, int polySize, int vertexSize )
+void OutputPolymesh( TESStesselator *tess, TESSmesh *mesh, int elementType, int polySize, int vertexSize, int withLayerMasks )
 {
 	TESSvertex* v = 0;
 	TESSface* f = 0;
@@ -753,6 +793,23 @@ void OutputPolymesh( TESStesselator *tess, TESSmesh *mesh, int elementType, int 
 	}
 
 	tess->elementCount = maxFaceCount;
+
+	/* Layer masks have one entry per output polygon (== tess->elementCount).
+	* Allocate before publishing the element array so an allocation failure
+	* leaves the mask query empty; the values are filled while emitting.
+	*/
+	tess->elementLayerMasks = 0;
+	if (withLayerMasks && maxFaceCount > 0)
+	{
+		tess->elementLayerMasks = (unsigned int*)tess->alloc.memalloc( tess->alloc.userData,
+													sizeof(unsigned int) * maxFaceCount );
+		if (!tess->elementLayerMasks)
+		{
+			tess->status = TESS_STATUS_OUT_OF_MEMORY;
+			return;
+		}
+	}
+
 	if (elementType == TESS_CONNECTED_POLYGONS)
 		maxFaceCount *= 2;
 	tess->elements = (TESSindex*)tess->alloc.memalloc( tess->alloc.userData,
@@ -801,6 +858,12 @@ void OutputPolymesh( TESStesselator *tess, TESSmesh *mesh, int elementType, int 
 	for ( f = mesh->fHead.next; f != &mesh->fHead; f = f->next )
 	{
 		if ( !f->inside ) continue;
+
+		/* Publish this polygon's layer mask at its element slot (f->n was
+		* assigned in the face numbering pass and matches element order).
+		*/
+		if ( withLayerMasks )
+			tess->elementLayerMasks[ f->n ] = f->layerMask;
 
 		// Store polygon
 		edge = f->anEdge;
@@ -924,24 +987,41 @@ int IsValidCoord(TESSreal coord) {
       coord >= TESS_MIN_VALID_INPUT_VALUE;
 }
 
-void tessAddContour( TESStesselator *tess, int size, const void* vertices,
-					int stride, int numVertices )
+void tessAddContourLayer( TESStesselator *tess, int layer, int size,
+						   const void* vertices, int stride, int numVertices )
 {
 	const unsigned char *src = (const unsigned char*)vertices;
 	TESShalfEdge *e;
 	int i;
+	int windSign;
 
-	if ( tess->mesh == NULL )
-	  	tess->mesh = tessMeshNewMesh( &tess->alloc );
+	if ( tess == NULL )
+		return;
+	if ( layer < 0 || layer >= TESS_MAX_LAYERS ) {
+		tess->status = TESS_STATUS_INVALID_INPUT;
+		return;
+	}
+
+	if ( tess->mesh == NULL ) {
+	 	tess->mesh = tessMeshNewMesh( &tess->alloc );
+		/* Fresh contour collection: drop any layer tags left by a previous
+		* tessellation on this reused object.
+		*/
+		tess->contourLayerMask = 0;
+	}
  	if ( tess->mesh == NULL ) {
 		tess->status = TESS_STATUS_OUT_OF_MEMORY;
 		return;
 	}
 
+	tess->contourLayerMask |= (1u << layer);
+
 	if ( size < 2 )
 		size = 2;
 	if ( size > 3 )
 		size = 3;
+
+	windSign = tess->reverseContours ? -1 : 1;
 
 	e = NULL;
 	for( i = 0; i < numVertices; ++i )
@@ -990,10 +1070,26 @@ void tessAddContour( TESStesselator *tess, int size, const void* vertices,
 		* cross from the edge''s right face to its left face.  We add the
 		* vertices in such an order that a CCW contour will add +1 to
 		* the winding number of the region inside the contour.
+		*
+		* The scalar winding keeps the original single-set sweep arithmetic
+		* intact; the matching per-layer slot carries the same directed delta
+		* for this contour's layer only, so coincident/opposite edges of
+		* different layers never cancel each other's identity.
 		*/
-        e->winding = tess->reverseContours ? -1 : 1;
-        e->Sym->winding = tess->reverseContours ? 1 : -1;
+        e->winding = windSign;
+        e->Sym->winding = -windSign;
+        e->layerWind[layer] = windSign;
+        e->Sym->layerWind[layer] = -windSign;
 	}
+}
+
+void tessAddContour( TESStesselator *tess, int size, const void* vertices,
+					int stride, int numVertices )
+{
+	/* The plain entry collects contours as layer 0, so the layered entry
+	* sees them exactly like the old single contour set.
+	*/
+	tessAddContourLayer( tess, 0, size, vertices, stride, numVertices );
 }
 
 void tessSetOption( TESStesselator *tess, int option, int value )
@@ -1010,12 +1106,12 @@ void tessSetOption( TESStesselator *tess, int option, int value )
 }
 
 
-int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
-				  int polySize, int vertexSize, const TESSreal* normal )
+/* Release all result arrays owned by the tesselator and reset the query
+* counts.  Called at the start of every tessellation entry so that a reused
+* object never exposes the previous run's results.
+*/
+static void FreeTessOutputs( TESStesselator *tess )
 {
-	TESSmesh *mesh;
-	int rc = 1;
-
 	if (tess->vertices != NULL) {
 		tess->alloc.memfree( tess->alloc.userData, tess->vertices );
 		tess->vertices = 0;
@@ -1028,6 +1124,42 @@ int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
 		tess->alloc.memfree( tess->alloc.userData, tess->vertexIndices );
 		tess->vertexIndices = 0;
 	}
+	if (tess->elementLayerMasks != NULL) {
+		tess->alloc.memfree( tess->alloc.userData, tess->elementLayerMasks );
+		tess->elementLayerMasks = 0;
+	}
+	tess->vertexCount = 0;
+	tess->elementCount = 0;
+}
+
+/* Release sweep dictionary/priority queue left behind by a longjmp out of
+* tessComputeInterior().  After a normal completion both are already torn
+* down and the pointers are NULL.
+*/
+static void CleanupSweepState( TESStesselator *tess )
+{
+	if (tess->dict != NULL) {
+		dictDeleteDict( &tess->alloc, tess->dict );
+		tess->dict = NULL;
+	}
+	if (tess->pq != NULL) {
+		pqDeletePriorityQ( &tess->alloc, tess->pq );
+		tess->pq = NULL;
+	}
+}
+
+int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
+				  int polySize, int vertexSize, const TESSreal* normal )
+{
+	TESSmesh *mesh;
+	int rc = 1;
+
+	FreeTessOutputs( tess );
+
+	/* The plain entry always runs the original single-set pipeline and never
+	* produces layer masks.
+	*/
+	tess->layerMode = 0;
 
 	tess->vertexIndexCounter = 0;
 
@@ -1047,6 +1179,7 @@ int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
 
 	if (setjmp(tess->env) != 0) {
 		/* come back here if out of memory */
+		CleanupSweepState( tess );
 		return 0;
 	}
 
@@ -1081,7 +1214,7 @@ int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
 	} else {
 		rc = tessMeshTessellateInterior( mesh );
 		if (rc != 0 && tess->processCDT != 0)
-			tessMeshRefineDelaunay( mesh, &tess->alloc );
+			tessMeshRefineDelaunay( tess, mesh );
 	}
 	if (rc == 0) longjmp(tess->env,1);  /* could've used a label */
 
@@ -1092,13 +1225,152 @@ int tessTesselate( TESStesselator *tess, int windingRule, int elementType,
 	}
 	else
 	{
-		OutputPolymesh( tess, mesh, elementType, polySize, vertexSize );     /* output polygons */
+		OutputPolymesh( tess, mesh, elementType, polySize, vertexSize, 0 );     /* output polygons */
 	}
 
 	tessMeshDeleteMesh( &tess->alloc, mesh );
 	tess->mesh = NULL;
 
 	return tess->status == TESS_STATUS_OK;
+}
+
+int tessTesselateLayers( TESStesselator *tess, int layerCount, const int* rules,
+						 const unsigned char* accept, int elementType, int polySize,
+						 int vertexSize, const TESSreal* normal )
+{
+	TESSmesh *mesh;
+	int rc = 1;
+	int i;
+
+	if ( tess == NULL )
+		return 0;
+
+	/* Invalidate the previous run's results before validating the new
+	* configuration, so a rejected call leaves every query empty.
+	*/
+	FreeTessOutputs( tess );
+
+	/* Validate the layered configuration.  Any violation is an invalid
+	* input error and the object stays safe to delete.
+	*/
+	if ( layerCount < 1 || layerCount > TESS_MAX_LAYERS ||
+		 rules == NULL || accept == NULL || accept[0] != 0 ||
+		 elementType < TESS_POLYGONS || elementType > TESS_BOUNDARY_CONTOURS ||
+		 polySize < 3 )
+	{
+		tess->status = TESS_STATUS_INVALID_INPUT;
+		return 0;
+	}
+	for( i = 0; i < layerCount; ++i ) {
+		if ( rules[i] < TESS_WINDING_ODD || rules[i] > TESS_WINDING_ABS_GEQ_TWO ) {
+			tess->status = TESS_STATUS_INVALID_INPUT;
+			return 0;
+		}
+	}
+	/* Every layer tag collected into the current contour set must fit the
+	* requested layer count (tessAddContour() is layer 0).
+	*/
+	if ( (tess->contourLayerMask & ~((1u << layerCount) - 1u)) != 0 ) {
+		tess->status = TESS_STATUS_INVALID_INPUT;
+		return 0;
+	}
+	/* A contour addition or coordinate check already reported an error. */
+	if ( tess->status != TESS_STATUS_OK || tess->mesh == NULL )
+		return 0;
+
+	/* Publish the per-layer configuration used by the shared sweep. */
+	tess->layerMode = 1;
+	tess->layerCount = layerCount;
+	for( i = 0; i < layerCount; ++i )
+		tess->layerRules[i] = rules[i];
+	for( i = 0; i < (1 << layerCount); ++i )
+		tess->layerAccept[i] = accept[i];
+	/* The scalar winding rule is only a fallback; layered regions decide
+	* their inside flag through accept[mask].
+	*/
+	tess->windingRule = TESS_WINDING_NONZERO;
+
+	tess->vertexIndexCounter = 0;
+
+	if (normal)
+	{
+		tess->normal[0] = normal[0];
+		tess->normal[1] = normal[1];
+		tess->normal[2] = normal[2];
+	}
+
+	if (vertexSize < 2)
+		vertexSize = 2;
+	if (vertexSize > 3)
+		vertexSize = 3;
+
+	if (setjmp(tess->env) != 0) {
+		/* Out of memory during the sweep or mesh work: the object is still
+		* fully owned by tess and can be deleted safely.
+		*/
+		CleanupSweepState( tess );
+		if ( tess->status == TESS_STATUS_OK )
+			tess->status = TESS_STATUS_OUT_OF_MEMORY;
+		return 0;
+	}
+
+	/* Determine the polygon normal and project vertices onto the plane. */
+	tessProjectPolygon( tess );
+
+	/* One shared line sweep over the whole half-edge mesh maintains the
+	* scalar winding as usual plus an independent winding count per layer;
+	* each arrangement region gets its occupancy mask and is selected via
+	* accept[mask].  Geometry is never re-run per layer.
+	*/
+	if ( !tessComputeInterior( tess ) ) {
+		longjmp(tess->env,1);
+	}
+
+	mesh = tess->mesh;
+
+	if (elementType == TESS_BOUNDARY_CONTOURS) {
+		/* Boundary extraction keeps only edges separating an accepted
+		* region from a rejected one; material interfaces between two
+		* accepted regions have equal inside flags and are removed, so the
+		* result is the overall inner/outer boundary of the selected union.
+		*/
+		rc = tessMeshSetWindingNumber( mesh, 1, TRUE );
+	} else {
+		rc = tessMeshTessellateInterior( mesh );
+		if (rc != 0 && tess->processCDT != 0)
+			tessMeshRefineDelaunay( tess, mesh );
+	}
+	if (rc == 0) longjmp(tess->env,1);
+
+	tessMeshCheckMesh( mesh );
+
+	if (elementType == TESS_BOUNDARY_CONTOURS) {
+		OutputContours( tess, mesh, vertexSize );
+		/* Boundary contours carry no per-element masks. */
+		tess->elementLayerMasks = 0;
+	} else {
+		OutputPolymesh( tess, mesh, elementType, polySize, vertexSize, 1 );
+	}
+
+	tessMeshDeleteMesh( &tess->alloc, mesh );
+	tess->mesh = NULL;
+
+	if ( tess->status != TESS_STATUS_OK ) {
+		/* An output allocation failed after some arrays may already have
+		* been published: release every result array and reset the query
+		* counts so that no half-built result is exposed.  The tesselator
+		* object itself remains fully owned and safe to delete.
+		*/
+		FreeTessOutputs( tess );
+		return 0;
+	}
+
+	return 1;
+}
+
+const unsigned int* tessGetElementLayerMasks( TESStesselator *tess )
+{
+	return tess->elementLayerMasks;
 }
 
 int tessGetVertexCount( TESStesselator *tess )

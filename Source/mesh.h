@@ -129,6 +129,8 @@ struct TESSface {
 	TESSindex n;		/* to allow identiy unique faces */
 	char marked;     /* flag for conversion to strips */
 	char inside;     /* this face is in the polygon interior */
+	unsigned int layerMask; /* layered mode: occupancy mask of this arrangement
+						   region (bit i = layer i rule result) */
 };
 
 struct TESShalfEdge {
@@ -143,6 +145,11 @@ struct TESShalfEdge {
 	ActiveRegion *activeRegion;  /* a region with this upper edge (sweep.c) */
 	int winding;    /* change in winding number when crossing
 						  from the right face to the left face */
+	/* Layered mode: same winding delta as 'winding', tracked independently for
+	* each material layer so coincident/opposite edges of different layers never
+	* cancel each other's identity. Slot i is used only by contours of layer i.
+	*/
+	int layerWind[TESS_MAX_LAYERS];
 	int mark; /* Used by the Edge Flip algorithm */
 };
 

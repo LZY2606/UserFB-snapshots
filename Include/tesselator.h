@@ -146,6 +146,14 @@ typedef struct TESSalloc TESSalloc;
 #define TESS_MAX_VALID_INPUT_VALUE ((TESSreal) (1<<23))
 #define TESS_MIN_VALID_INPUT_VALUE (-TESS_MAX_VALID_INPUT_VALUE)
 
+// Layered boolean entry limits. Contours are tagged with a layer index in
+// [0, TESS_MAX_LAYERS-1]; a layered tessellation combines at most
+// TESS_MAX_LAYERS independent winding classifications into one arrangement.
+// The per-region occupancy mask has one bit per layer, so the accept table has
+// 1 << layerCount entries (at most 1 << TESS_MAX_LAYERS).
+#define TESS_MAX_LAYERS 8
+#define TESS_MAX_LAYER_MASKS (1 << TESS_MAX_LAYERS)
+
 // Custom memory allocator interface.
 // The internal memory allocator allocates mesh edges, vertices and faces
 // as well as dictionary nodes and active regions in buckets and uses simple
@@ -206,6 +214,59 @@ void tessDeleteTess( TESStesselator *tess );
 //   stride - defines offset in bytes between consecutive vertices.
 //   count - number of vertices in contour.
 void tessAddContour( TESStesselator *tess, int size, const void* pointer, int stride, int count );
+
+// tessAddContourLayer() - Adds a contour tagged with a material layer.
+//
+// layer must be in [0, TESS_MAX_LAYERS-1]. All contours of one layer are
+// classified together with the winding rule given for that layer in
+// tessTesselateLayers(). Contours added with the plain tessAddContour() are
+// treated as layer 0 by the layered entry.
+//
+// The geometry is collected exactly like tessAddContour(); several layers are
+// cut by a single line sweep over the shared half-edge mesh, each layer keeping
+// its own directed winding state. Coordinate/stride/count semantics are
+// identical to tessAddContour().
+void tessAddContourLayer( TESStesselator *tess, int layer, int size, const void* pointer, int stride, int count );
+
+// tessTesselateLayers() - Tesselate contours carrying per-layer state and
+// select regions with a per-mask accept table.
+//
+// Parameters:
+//   layerCount - number of active layers, in [1, TESS_MAX_LAYERS]. Every layer
+//                index used by tessAddContourLayer()/tessAddContour() since the
+//                last successful tessellation must be smaller than layerCount.
+//   rules      - layerCount winding rules, each one of TessWindingRule. Layer i
+//                uses rules[i] to turn its directed winding number into the
+//                occupancy bit i of a region mask.
+//   accept     - table of 1 << layerCount bytes; accept[mask] == 0 discards the
+//                region, non-zero keeps it. accept[0] must be 0 (the exterior
+//                mask is never selected).
+//   elementType, polySize, vertexSize, normal - same meaning as tessTesselate().
+//
+// Every output polygon (TESS_POLYGONS / TESS_CONNECTED_POLYGONS) carries one
+// layer mask from tessGetElementLayerMasks(); all polygons produced from one
+// arrangement region share the same mask. Edges separating regions with
+// different masks are material interfaces and are preserved by convex face
+// merging and CDT flipping. TESS_BOUNDARY_CONTOURS reports only the outer and
+// inner boundaries of the accepted union and has no layer masks.
+//
+// Returns 1 on success (including a successful empty result), 0 on failure.
+// Invalid configuration sets TESS_STATUS_INVALID_INPUT and clears all query
+// results; an object that failed can still be deleted with tessDeleteTess().
+int tessTesselateLayers( TESStesselator *tess, int layerCount, const int* rules,
+						 const unsigned char* accept, int elementType, int polySize,
+						 int vertexSize, const TESSreal* normal );
+
+// tessGetElementLayerMasks() - Returns the per-element layer mask array produced
+// by the last successful tessTesselateLayers() call for TESS_POLYGONS and
+// TESS_CONNECTED_POLYGONS. The array has tessGetElementCount() entries, one
+// unsigned int per output element, with bit i set when layer i occupies the
+// element's region under rules[i]. Returns NULL before the first layered
+// tessellation, after a failure, after TESS_BOUNDARY_CONTOURS output, after the
+// plain tessTesselate() entry, or when the successful result has zero elements.
+// The storage is owned by the tesselator and invalidated by the next
+// tessellation call or by tessDeleteTess().
+const unsigned int* tessGetElementLayerMasks( TESStesselator *tess );
 
 // tessSetOption() - Toggles optional tessellation parameters
 // Parameters:

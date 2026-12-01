@@ -66,6 +66,11 @@ struct ActiveRegion {
 	int fixUpperEdge;	/* marks temporary edges introduced when
 						* we process a "right vertex" (one without
 						* any edges leaving to the right) */
+	/* Layered mode: per-layer accumulated directed winding numbers and the
+	* resulting occupancy mask (bit i set when layer i's rule accepts wind[i]).
+	*/
+	int layerWind[TESS_MAX_LAYERS];
+	unsigned int layerMask;
 };
 
 #define RegionBelow(r) ((ActiveRegion *) dictKey(dictPred((r)->nodeUp)))

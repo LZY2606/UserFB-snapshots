@@ -81,6 +81,11 @@ static TESShalfEdge *MakeEdge( TESSmesh* mesh, TESShalfEdge *eNext )
 	e->winding = 0;
 	e->activeRegion = NULL;
 	e->mark = 0;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			e->layerWind[li] = 0;
+	}
 
 	eSym->Sym = e;
 	eSym->Onext = eSym;
@@ -90,6 +95,11 @@ static TESShalfEdge *MakeEdge( TESSmesh* mesh, TESShalfEdge *eNext )
 	eSym->winding = 0;
 	eSym->activeRegion = NULL;
 	eSym->mark = 0;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			eSym->layerWind[li] = 0;
+	}
 
 	return e;
 }
@@ -173,6 +183,7 @@ static void MakeFace( TESSface *newFace, TESShalfEdge *eOrig, TESSface *fNext )
 	* convenience for the common case where a face has been split in two.
 	*/
 	fNew->inside = fNext->inside;
+	fNew->layerMask = fNext->layerMask;
 
 	/* fix other edges on this face loop */
 	e = eOrig;
@@ -469,6 +480,13 @@ TESShalfEdge *tessMeshSplitEdge( TESSmesh *mesh, TESShalfEdge *eOrg )
 	eNew->Rface = eOrg->Rface;
 	eNew->winding = eOrg->winding;	/* copy old winding information */
 	eNew->Sym->winding = eOrg->Sym->winding;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li ) {
+			eNew->layerWind[li] = eOrg->layerWind[li];
+			eNew->Sym->layerWind[li] = eOrg->Sym->layerWind[li];
+		}
+	}
 
 	return eNew;
 }
@@ -608,6 +626,13 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	mesh->edgeBucket = createBucketAlloc( alloc, "Mesh Edges", sizeof(EdgePair), alloc->meshEdgeBucketSize );
 	mesh->vertexBucket = createBucketAlloc( alloc, "Mesh Vertices", sizeof(TESSvertex), alloc->meshVertexBucketSize );
 	mesh->faceBucket = createBucketAlloc( alloc, "Mesh Faces", sizeof(TESSface), alloc->meshFaceBucketSize );
+	if( mesh->edgeBucket == NULL || mesh->vertexBucket == NULL || mesh->faceBucket == NULL ) {
+		if( mesh->edgeBucket != NULL ) deleteBucketAlloc( mesh->edgeBucket );
+		if( mesh->vertexBucket != NULL ) deleteBucketAlloc( mesh->vertexBucket );
+		if( mesh->faceBucket != NULL ) deleteBucketAlloc( mesh->faceBucket );
+		alloc->memfree( alloc->userData, mesh );
+		return NULL;
+	}
 
 	v = &mesh->vHead;
 	f = &mesh->fHead;
@@ -622,6 +647,7 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	f->trail = NULL;
 	f->marked = FALSE;
 	f->inside = FALSE;
+	f->layerMask = 0;
 
 	e->next = e;
 	e->Sym = eSym;
@@ -631,6 +657,12 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	e->Lface = NULL;
 	e->winding = 0;
 	e->activeRegion = NULL;
+	e->mark = 0;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			e->layerWind[li] = 0;
+	}
 
 	eSym->next = eSym;
 	eSym->Sym = e;
@@ -640,6 +672,12 @@ TESSmesh *tessMeshNewMesh( TESSalloc* alloc )
 	eSym->Lface = NULL;
 	eSym->winding = 0;
 	eSym->activeRegion = NULL;
+	eSym->mark = 0;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			eSym->layerWind[li] = 0;
+	}
 
 	return mesh;
 }
@@ -715,6 +753,13 @@ int tessMeshMergeConvexFaces( TESSmesh *mesh, int maxVertsPerFace )
 		if( !e->Lface || !e->Lface->inside )
 			continue;
 		if( !eSym->Lface || !eSym->Lface->inside )
+			continue;
+
+		// Never merge across a material interface: adjacent regions with
+		// different layer occupancy masks must stay separate polygons even
+		// when the combined polygon would be convex. In the single-set path
+		// all face masks are zero, so this is a no-op there.
+		if( e->Lface->layerMask != eSym->Lface->layerMask )
 			continue;
 
 		leftNv = CountFaceVerts( e->Lface );

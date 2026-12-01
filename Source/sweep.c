@@ -85,10 +85,22 @@ extern void DebugEvent( TESStesselator *tess );
 #define MIN(x,y)	((x) <= (y) ? (x) : (y))
 
 /* When we merge two edges into one, we need to compute the combined
-* winding of the new edge.
+* winding of the new edge.  The per-layer winding slots are merged with the
+* same addition so that coincident edges from different layers keep their
+* independent identities instead of cancelling in the scalar total.
 */
+static void AddLayerWinding( TESShalfEdge *eDst, TESShalfEdge *eSrc )
+{
+	int li;
+	for( li = 0; li < TESS_MAX_LAYERS; ++li ) {
+		eDst->layerWind[li] += eSrc->layerWind[li];
+		eDst->Sym->layerWind[li] += eSrc->Sym->layerWind[li];
+	}
+}
+
 #define AddWinding(eDst,eSrc)	(eDst->winding += eSrc->winding, \
-	eDst->Sym->winding += eSrc->Sym->winding)
+	eDst->Sym->winding += eSrc->Sym->winding, \
+	AddLayerWinding( eDst, eSrc ))
 
 static void SweepEvent( TESStesselator *tess, TESSvertex *vEvent );
 static void WalkDirtyRegions( TESStesselator *tess, ActiveRegion *regUp );
@@ -218,14 +230,20 @@ static ActiveRegion *AddRegionBelow( TESStesselator *tess,
 	regNew->fixUpperEdge = FALSE;
 	regNew->sentinel = FALSE;
 	regNew->dirty = FALSE;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			regNew->layerWind[li] = 0;
+	}
+	regNew->layerMask = 0;
 
 	eNewUp->activeRegion = regNew;
 	return regNew;
 }
 
-static int IsWindingInside( TESStesselator *tess, int n )
+static int WindingRuleInside( int rule, int n )
 {
-	switch( tess->windingRule ) {
+	switch( rule ) {
 		case TESS_WINDING_ODD:
 			return (n & 1);
 		case TESS_WINDING_NONZERO:
@@ -244,11 +262,47 @@ static int IsWindingInside( TESStesselator *tess, int n )
 	return( FALSE );
 }
 
+static int IsWindingInside( TESStesselator *tess, int n )
+{
+	return WindingRuleInside( tess->windingRule, n );
+}
+
+/* Compute the occupancy mask of an active region from its per-layer directed
+* winding numbers: bit i is set exactly when rules[i] accepts layer i's count.
+*/
+static unsigned int ComputeLayerMask( TESStesselator *tess, const int layerWind[TESS_MAX_LAYERS] )
+{
+	unsigned int mask = 0;
+	int i;
+	for( i = 0; i < tess->layerCount; ++i ) {
+		if( WindingRuleInside( tess->layerRules[i], layerWind[i] ) )
+			mask |= (1u << i);
+	}
+	return mask;
+}
+
+/* Refresh the layered state (mask + accept decision) of a region whose
+* layerWind[] has just been updated.
+*/
+static void UpdateRegionLayerState( TESStesselator *tess, ActiveRegion *reg )
+{
+	reg->layerMask = ComputeLayerMask( tess, reg->layerWind );
+	reg->inside = (tess->layerAccept[reg->layerMask] != 0);
+}
+
 
 static void ComputeWinding( TESStesselator *tess, ActiveRegion *reg )
 {
-	reg->windingNumber = RegionAbove(reg)->windingNumber + reg->eUp->winding;
-	reg->inside = IsWindingInside( tess, reg->windingNumber );
+	ActiveRegion *above = RegionAbove(reg);
+	reg->windingNumber = above->windingNumber + reg->eUp->winding;
+	if( tess->layerMode ) {
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			reg->layerWind[li] = above->layerWind[li] + reg->eUp->layerWind[li];
+		UpdateRegionLayerState( tess, reg );
+	} else {
+		reg->inside = IsWindingInside( tess, reg->windingNumber );
+	}
 }
 
 
@@ -265,6 +319,7 @@ static void FinishRegion( TESStesselator *tess, ActiveRegion *reg )
 	TESSface *f = e->Lface;
 
 	f->inside = reg->inside;
+	f->layerMask = reg->layerMask;
 	f->anEdge = e;   /* optimization for tessMeshTessellateMonoRegion() */
 	DeleteRegion( tess, reg );
 }
@@ -373,7 +428,17 @@ static void AddRightEdges( TESStesselator *tess, ActiveRegion *regUp,
 		}
 		/* Compute the winding number and "inside" flag for the new regions */
 		reg->windingNumber = regPrev->windingNumber - e->winding;
-		reg->inside = IsWindingInside( tess, reg->windingNumber );
+		if( tess->layerMode ) {
+			int li;
+			/* reg->eUp == e->Sym, whose per-layer delta is the negation of
+			* the right-going edge e, hence the same subtraction as above.
+			*/
+			for( li = 0; li < TESS_MAX_LAYERS; ++li )
+				reg->layerWind[li] = regPrev->layerWind[li] - e->layerWind[li];
+			UpdateRegionLayerState( tess, reg );
+		} else {
+			reg->inside = IsWindingInside( tess, reg->windingNumber );
+		}
 
 		/* Check for two outgoing edges with same slope -- process these
 		* before any intersection tests (see example in tessComputeInterior).
@@ -548,15 +613,17 @@ static int CheckForLeftSplice( TESStesselator *tess, ActiveRegion *regUp )
 		if (e == NULL) longjmp(tess->env,1);
 		if ( !tessMeshSplice( tess->mesh, eLo->Sym, e ) ) longjmp(tess->env,1);
 		e->Lface->inside = regUp->inside;
+		e->Lface->layerMask = regUp->layerMask;
 	} else {
 		if( EdgeSign( eLo->Dst, eUp->Dst, eLo->Org ) > 0 ) return FALSE;
 
 		/* eUp->Dst is below eLo, so splice eUp->Dst into eLo */
 		regUp->dirty = regLo->dirty = TRUE;
 		e = tessMeshSplitEdge( tess->mesh, eLo );
-		if (e == NULL) longjmp(tess->env,1);    
+		if (e == NULL) longjmp(tess->env,1);
 		if ( !tessMeshSplice( tess->mesh, eUp->Lnext, eLo->Sym ) ) longjmp(tess->env,1);
 		e->Rface->inside = regUp->inside;
+		e->Rface->layerMask = regUp->layerMask;
 	}
 	return TRUE;
 }
@@ -1113,6 +1180,12 @@ static void AddSentinel( TESStesselator *tess, TESSreal smin, TESSreal smax, TES
 	reg->fixUpperEdge = FALSE;
 	reg->sentinel = TRUE;
 	reg->dirty = FALSE;
+	{
+		int li;
+		for( li = 0; li < TESS_MAX_LAYERS; ++li )
+			reg->layerWind[li] = 0;
+	}
+	reg->layerMask = 0;
 	reg->nodeUp = dictInsert( tess->dict, reg );
 	if (reg->nodeUp == NULL) longjmp(tess->env,1);
 }
@@ -1166,6 +1239,7 @@ static void DoneEdgeDict( TESStesselator *tess )
 		/*    tessMeshDelete( reg->eUp );*/
 	}
 	dictDeleteDict( &tess->alloc, tess->dict );
+	tess->dict = NULL;
 }
 
 
@@ -1242,6 +1316,7 @@ static int InitPriorityQ( TESStesselator *tess )
 static void DonePriorityQ( TESStesselator *tess )
 {
 	pqDeletePriorityQ( &tess->alloc, tess->pq );
+	tess->pq = NULL;
 }
 
 

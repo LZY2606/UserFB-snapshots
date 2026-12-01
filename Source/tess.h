@@ -65,6 +65,15 @@ struct TESStesselator {
 	/*** state needed for the line sweep ***/
 	int	windingRule;	/* rule for determining polygon interior */
 
+	/*** layered boolean state (tessTesselateLayers) ***/
+	int layerMode;			/* 1 while the layered entry drives the sweep */
+	int layerCount;			/* active layer count, 1..TESS_MAX_LAYERS */
+	int layerRules[TESS_MAX_LAYERS]; /* winding rule per layer */
+	unsigned char layerAccept[TESS_MAX_LAYER_MASKS]; /* accept[mask] table */
+	unsigned int *elementLayerMasks; /* per output element mask, owned here */
+	int contourLayerMask;	/* bit i set if the current contour collection
+							 * contains contours tagged with layer i */
+
 	Dict *dict;		/* edge dictionary for sweep line */
 	PriorityQ *pq;		/* priority queue of vertex events */
 	TESSvertex *event;		/* current sweep event being processed */
