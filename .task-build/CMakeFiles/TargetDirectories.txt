@@ -1,0 +1,4 @@
+/Users/lzy/pro/UserFB/workspace/V3022/attempts/20261201T212821597124Z/repo/.task-build/CMakeFiles/taskrnnoise.dir
+/Users/lzy/pro/UserFB/workspace/V3022/attempts/20261201T212821597124Z/repo/.task-build/CMakeFiles/baseline.dir
+/Users/lzy/pro/UserFB/workspace/V3022/attempts/20261201T212821597124Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/V3022/attempts/20261201T212821597124Z/repo/.task-build/CMakeFiles/rebuild_cache.dir

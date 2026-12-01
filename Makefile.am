@@ -4,7 +4,8 @@ AM_CFLAGS = -I$(top_srcdir)/include $(DEPS_CFLAGS)
 
 dist_doc_DATA = COPYING AUTHORS README
 
-include_HEADERS = include/rnnoise.h
+include_HEADERS = include/rnnoise.h \
+		  include/rnnoise_linked.h
 
 lib_LTLIBRARIES = librnnoise.la
 noinst_HEADERS = src/arch.h  \
@@ -16,10 +17,13 @@ noinst_HEADERS = src/arch.h  \
 		 src/pitch.h  \
 		 src/rnn_data.h  \
 		 src/rnn.h  \
+		 src/rnnoise_engine.h  \
+		 src/linked_obs.h  \
 		 src/tansig_table.h
 
 librnnoise_la_SOURCES = \
 	src/denoise.c \
+	src/rnnoise_linked.c \
 	src/rnn.c \
 	src/rnn_data.c \
 	src/pitch.c \
@@ -47,7 +51,13 @@ EXTRA_DIST = \
  rnnoise.pc.in \
  rnnoise-uninstalled.pc.in \
  doc/Doxyfile.in \
- doc/Makefile
+ doc/Makefile \
+ doc/linked_denoise.md \
+ tests/linked_denoise.c \
+ task_support/check.h \
+ task_support/driver.c \
+ task_support/baseline.c \
+ task_support/run.sh
 
 # Targets to build and install just the library without the docs
 librnnoise install-librnnoise: NO_DOXYGEN = 1

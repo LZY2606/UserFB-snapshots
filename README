@@ -14,3 +14,19 @@ PCM files sampled at 48 kHz. It can be used as:
 ./examples/rnnoise_demo input.pcm output.pcm
 
 The output is also a 16-bit raw PCM file.
+
+Channel-linked multichannel denoising
+-------------------------------------
+
+For 1..8 interleaved float channels at 48 kHz (480 frames per call), the
+optional API in include/rnnoise_linked.h provides one shared pitch/RNN
+decision driven by cross-channel-averaged statistics while keeping every
+channel's own high-pass, analysis, pitch-history and WOLA state, so the
+processing is equivariant under orthogonal basis changes (L/R vs mid/side
+etc.) and preserves anti-phase content. See doc/linked_denoise.md for the
+full contract and algorithm description. The registered C test suite in
+tests/linked_denoise.c (groups basis, pitch, stream, legacy) is run with:
+
+bash task_support/run.sh target
+
+The original mono API, model and baseline behaviour are unchanged.

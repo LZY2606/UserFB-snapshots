@@ -3,7 +3,7 @@
    Written by Jean-Marc Valin */
 /**
    @file pitch.h
-   @brief Pitch analysis
+   @brief Pitch analysis (mono stages and channel-linked aggregation)
  */
 
 /*
@@ -12,11 +12,11 @@
    are met:
 
    - Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
+     notice, this list of conditions and the following disclaimer.
 
    - Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
 
    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
    ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
@@ -34,18 +34,50 @@
 #ifndef PITCH_H
 #define PITCH_H
 
-//#include "modes.h"
-//#include "cpu_support.h"
 #include "arch.h"
 
-void pitch_downsample(celt_sig *x[], opus_val16 *x_lp,
-      int len, int C);
+/* RNNoise pitch geometry (48 kHz frame of 480 samples). */
+#define PITCH_MIN_PERIOD 60
+#define PITCH_MAX_PERIOD 768
+#define PITCH_FRAME_SIZE 960
+#define PITCH_BUF_SIZE (PITCH_MAX_PERIOD+PITCH_FRAME_SIZE)
 
-void pitch_search(const opus_val16 *x_lp, opus_val16 *y,
-                  int len, int max_pitch, int *pitch);
+/* First stage of the original pitch_downsample(): the same 2x decimation
+ * filter applied to one channel's full-rate pitch history.  Writes
+ * PITCH_BUF_SIZE/2 samples to x_lp. */
+void pitch_decimate(const celt_sig *x, opus_val16 *x_lp, int len);
 
-opus_val16 remove_doubling(opus_val16 *x, int maxperiod, int minperiod,
-      int N, int *T0, int prev_period, opus_val16 prev_gain);
+/* Build the single 5-tap whitening FIR (lpc2[0..4]) from the
+ * autocorrelation of one decimated buffer, or from the cross-channel
+ * MEAN autocorrelation used by the linked path.  This replicates the
+ * noise-floor, lag-windowing, LPC and 0.9 damping steps of the original
+ * pitch_downsample(). */
+void pitch_lpc_coeffs(const opus_val16 *x_lp, int n, opus_val16 lpc2[5]);
+void pitch_lpc_from_ac(opus_val32 *ac, opus_val16 lpc2[5]);
+
+/* Apply the whitening FIR in place with the original zero FIR memory. */
+void pitch_whiten(opus_val16 *x_lp, const opus_val16 lpc2[5], int n);
+
+/*
+ * Channel-linked pitch analysis.
+ *
+ * w[c] points to C decimated (PITCH_BUF_SIZE/2 samples) and whitened
+ * buffers, all filtered with the SAME common LPC coefficients.  The
+ * original coarse search, fine search, doubling removal and previous
+ * period/gain continuation rules are used unchanged, but every inner
+ * product, correlation and window energy is averaged across channels at
+ * identical time indices; no per-channel normalization is applied before
+ * candidate ranking.  There is exactly one returned period (full-rate
+ * convention, already through remove_doubling and the min-period clamp)
+ * and one pitch gain.  @p prev_period/@p prev_gain are the shared
+ * history values.
+ */
+opus_val16 rn_pitch_analyze_linked(const float *const w[], int C,
+                                   int *pitch_index,
+                                   int prev_period, opus_val16 prev_gain);
+
+void celt_pitch_xcorr(const opus_val16 *_x, const opus_val16 *_y,
+      opus_val32 *xcorr, int len, int max_pitch);
 
 
 /* OPT: This is the kernel you really want to optimize. It gets used a lot
@@ -142,8 +174,5 @@ static OPUS_INLINE opus_val32 celt_inner_prod(const opus_val16 *x,
       xy = MAC16_16(xy, x[i], y[i]);
    return xy;
 }
-
-void celt_pitch_xcorr(const opus_val16 *_x, const opus_val16 *_y,
-      opus_val32 *xcorr, int len, int max_pitch);
 
 #endif
