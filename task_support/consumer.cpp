@@ -1,0 +1,5 @@
+#include "fixture.h"
+#include <MaterialXGenGlsl/Sensitivity.h>
+#include <iostream>
+#include <stdexcept>
+int main(){try{auto doc=fixture();auto gen=mx::GlslShaderGenerator::create();mx::GenContext c(gen);sourcePaths(c);auto r=mx::GlslSensitivityGenerator::generate("fixed_probe",doc->getOutput("root"),mx::StringVec{"m/in1"},c);if(!r.shader||r.parameterUniforms.size()!=1||r.parameterUniforms[0].empty()||r.pullbackDefinitions!=0||r.pullbackCalls!=0)throw std::runtime_error("SENSITIVITY_METADATA_MISMATCH");auto& p=r.shader->getStage(mx::Stage::PIXEL);if(p.getSourceCode().find("mx_sensitivity(")==std::string::npos||p.getSourceCode().find("void main()") == std::string::npos||p.getOutputBlock(mx::HW::PIXEL_OUTPUTS).size()!=1)throw std::runtime_error("SENSITIVITY_SOURCE_MISMATCH");const auto& u=p.getUniformBlock(mx::HW::PUBLIC_UNIFORMS);bool found=false;for(size_t i=0;i<u.size();++i)found|=u[i]->getVariable()==r.parameterUniforms[0];if(!found)throw std::runtime_error("SENSITIVITY_UNIFORM_MISMATCH");std::cout<<"SENSITIVITY_API_CONSUMER_OK parameters=1 pullbacks=0 calls=0\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}
