@@ -1,0 +1,51 @@
+libs/linne_encoder/src/linne_encoder.c:743:20: runtime error: left shift of negative value -1851
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_encoder/src/linne_encoder.c:743:20 
+libs/linne_encoder/src/linne_encoder.c:766:24: runtime error: left shift of negative value -96
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_encoder/src/linne_encoder.c:766:24 
+libs/static_huffman/src/static_huffman.c:141:5: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/static_huffman/src/static_huffman.c:141:5 
+libs/linne_coder/src/linne_coder.c:239:29: runtime error: left shift of negative value -522
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:239:29 
+libs/linne_coder/src/linne_coder.c:263:65: runtime error: left shift of negative value -522
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:263:65 
+libs/linne_coder/src/linne_coder.c:269:44: runtime error: left shift of negative value -1
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:269:44 
+libs/linne_coder/src/linne_coder.c:298:39: runtime error: left shift of negative value -522
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:298:39 
+libs/linne_coder/src/linne_coder.c:140:9: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:140:9 
+libs/linne_coder/src/linne_coder.c:294:39: runtime error: left shift of negative value -1
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:294:39 
+libs/linne_coder/src/linne_coder.c:144:9: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:144:9 
+libs/linne_coder/src/linne_coder.c:139:9: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:139:9 
+libs/linne_coder/src/linne_coder.c:100:5: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:100:5 
+libs/linne_coder/src/linne_coder.c:145:9: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:145:9 
+libs/linne_coder/src/linne_coder.c:102:5: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:102:5 
+libs/linne_coder/src/linne_coder.c:93:9: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_coder/src/linne_coder.c:93:9 
+libs/linne_encoder/src/linne_encoder.c:763:13: runtime error: shift exponent 32 is too large for 32-bit type 'uint32_t' (aka 'unsigned int')
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior libs/linne_encoder/src/linne_encoder.c:763:13 
+CASE precision in_phase checks=6156
+CASE precision anti_phase checks=3009
+CASE precision negative_odd_extremes checks=785
+CASE precision smooth_cross_24bit checks=6009
+CASE precision all_presets checks=8264
+CASE precision short_tails checks=16932
+GROUP precision cases=6 checks=41155 COMPLETE
+CASE entropy real_compression_beats_raw checks=4109
+CASE entropy handcrafted_nonzero_params checks=134
+CASE entropy handcrafted_rice_thresholds checks=69
+CASE entropy truncation_and_bad_length checks=6
+GROUP entropy cases=4 checks=4318 COMPLETE
+CASE compatibility legacy16_exact_bytes checks=11
+CASE compatibility legacy_bit_depths checks=1824
+CASE compatibility block_vs_whole checks=2057
+CASE compatibility external_work_sentinels checks=1159
+CASE compatibility two_instances_interleaved checks=3215
+GROUP compatibility cases=5 checks=8266 COMPLETE
+TARGET_COMPLETE cases=15

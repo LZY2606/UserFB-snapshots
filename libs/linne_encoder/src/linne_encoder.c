@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include "linne_encoder_internal.h"
 #include "linne_lpc_predict.h"
 #include "linne_internal.h"
 #include "linne_utility.h"
@@ -13,33 +14,6 @@
 #include "linne_coder.h"
 #include "static_huffman.h"
 
-/* エンコーダハンドル */
-struct LINNEEncoder {
-    struct LINNEHeader header; /* ヘッダ */
-    struct LINNECoder *coder; /* 符号化ハンドル */
-    uint32_t max_num_channels; /* バッファチャンネル数 */
-    uint32_t max_num_samples_per_block; /* バッファサンプル数 */
-    uint32_t max_num_layers; /* 最大レイヤー数 */
-    uint32_t max_num_parameters_per_layer; /* 最大レイヤーあたりパラメータ数 */
-    uint8_t set_parameter; /* パラメータセット済み？ */
-    uint8_t enable_learning; /* ネットワークの学習を行う？ */
-    uint8_t num_afmethod_iterations; /* 補助関数法の繰り返し回数(0で実行しない) */
-    struct LINNEPreemphasisFilter **pre_emphasis; /* プリエンファシスフィルタ */
-    int32_t **pre_emphasis_prev; /* プリエンファシスフィルタの直前のサンプル */
-    struct LINNENetwork *network; /* ネットワーク */
-    struct LINNENetworkTrainer *trainer; /* LPCネットワークトレーナー */
-    double ***params_double; /* LPC係数(double) */
-    int32_t ***params_int; /* LPC係数(int) */
-    uint32_t **num_units; /* 各層のユニット数 */
-    uint32_t **rshifts; /* 各層のLPC係数右シフト量 */
-    int32_t **buffer_int; /* 信号バッファ(int) */
-    int32_t **residual; /* 残差信号 */
-    double *buffer_double; /* 信号バッファ(double) */
-    const struct LINNEParameterPreset *parameter_preset; /* パラメータプリセット */
-    struct StaticHuffmanCodes coef_code; /* 係数ハフマン符号 */
-    uint8_t alloced_by_own; /* 領域を自前確保しているか？ */
-    void *work; /* ワーク領域先頭ポインタ */
-};
 
 /* エンコードパラメータをヘッダに変換 */
 static LINNEError LINNEEncoder_ConvertParameterToHeader(
@@ -83,6 +57,26 @@ LINNEApiResult LINNEEncoder_EncodeHeader(
     if (header->bits_per_sample == 0) {
         return LINNE_APIRESULT_INVALID_FORMAT;
     }
+    /* 対応ビット深度: 8/16/24/32 */
+    if ((header->bits_per_sample != LINNE_BITS_PER_SAMPLE_8)
+            && (header->bits_per_sample != LINNE_BITS_PER_SAMPLE_16)
+            && (header->bits_per_sample != LINNE_BITS_PER_SAMPLE_24)
+            && (header->bits_per_sample != LINNE_BITS_PER_SAMPLE_32)) {
+        return LINNE_APIRESULT_INVALID_FORMAT;
+    }
+    /* 32bitロスレス経路の制約 */
+    if (header->bits_per_sample == LINNE_BITS_PER_SAMPLE_32) {
+        if ((header->num_channels != 1) && (header->num_channels != 2)) {
+            return LINNE_APIRESULT_INVALID_FORMAT;
+        }
+        if (header->sampling_rate != 48000U) {
+            return LINNE_APIRESULT_INVALID_FORMAT;
+        }
+        if ((header->num_samples_per_block < 256U)
+                || (header->num_samples_per_block > 4096U)) {
+            return LINNE_APIRESULT_INVALID_FORMAT;
+        }
+    }
     /* ブロックあたりサンプル数 */
     if (header->num_samples_per_block == 0) {
         return LINNE_APIRESULT_INVALID_FORMAT;
@@ -113,8 +107,10 @@ LINNEApiResult LINNEEncoder_EncodeHeader(
     * 補足）ヘッダの設定値は無視してマクロ値を書き込む */
     ByteArray_PutUint32BE(data_pos, LINNE_FORMAT_VERSION);
     /* コーデックバージョン
-    * 補足）ヘッダの設定値は無視してマクロ値を書き込む */
-    ByteArray_PutUint32BE(data_pos, LINNE_CODEC_VERSION);
+    * 補足）32bitロスレス拡張のみv3、それ以外は従来通りv2 */
+    ByteArray_PutUint32BE(data_pos,
+        (header->bits_per_sample == LINNE_BITS_PER_SAMPLE_32)
+            ? LINNE_CODEC_VERSION_WIDE : LINNE_CODEC_VERSION);
     /* チャンネル数 */
     ByteArray_PutUint16BE(data_pos, header->num_channels);
     /* サンプル数 */
@@ -167,6 +163,26 @@ static LINNEError LINNEEncoder_ConvertParameterToHeader(
     }
     if (parameter->ch_process_method >= LINNE_CH_PROCESS_METHOD_INVALID) {
         return LINNE_ERROR_INVALID_FORMAT;
+    }
+    /* 対応ビット深度: 8/16/24/32 */
+    if ((parameter->bits_per_sample != LINNE_BITS_PER_SAMPLE_8)
+            && (parameter->bits_per_sample != LINNE_BITS_PER_SAMPLE_16)
+            && (parameter->bits_per_sample != LINNE_BITS_PER_SAMPLE_24)
+            && (parameter->bits_per_sample != LINNE_BITS_PER_SAMPLE_32)) {
+        return LINNE_ERROR_INVALID_FORMAT;
+    }
+    /* 32bitロスレス経路の制約 */
+    if (parameter->bits_per_sample == LINNE_BITS_PER_SAMPLE_32) {
+        if ((parameter->num_channels != 1) && (parameter->num_channels != 2)) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+        if (parameter->sampling_rate != 48000U) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+        if ((parameter->num_samples_per_block < 256U)
+                || (parameter->num_samples_per_block > 4096U)) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
     }
 
     /* プリセットのパラメータ数がブロックサイズを超えていないかチェック */
@@ -260,6 +276,14 @@ int32_t LINNEEncoder_CalculateWorkSize(const struct LINNEEncoderConfig *config)
     work_size += config->max_num_samples_per_block * sizeof(double) + LINNE_MEMORY_ALIGNMENT;
     /* 残差信号のサイズ */
     work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(int32_t, config->max_num_channels, config->max_num_samples_per_block);
+
+    /* v3 32bitロスレス拡張用ワーク領域 */
+    /* 64bitプリエンファシスフィルタ */
+    work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(struct LINNEWidePreemphasisFilter, config->max_num_channels, LINNE_NUM_PREEMPHASIS_FILTERS);
+    /* 64bit信号バッファ */
+    work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(int64_t, config->max_num_channels, config->max_num_samples_per_block);
+    /* 64bit残差バッファ */
+    work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(int64_t, config->max_num_channels, config->max_num_samples_per_block);
 
     return work_size;
 }
@@ -381,6 +405,17 @@ struct LINNEEncoder *LINNEEncoder_Create(const struct LINNEEncoderConfig *config
     encoder->buffer_double = (double *)work_ptr;
     work_ptr += config->max_num_samples_per_block * sizeof(double);
 
+    /* v3 32bitロスレス拡張用ワーク領域 */
+    /* 64bitプリエンファシスフィルタ */
+    LINNE_ALLOCATE_2DIMARRAY(encoder->wide_pre_emphasis,
+            work_ptr, struct LINNEWidePreemphasisFilter, config->max_num_channels, LINNE_NUM_PREEMPHASIS_FILTERS);
+    /* 64bit信号バッファ */
+    LINNE_ALLOCATE_2DIMARRAY(encoder->wide_buffer,
+            work_ptr, int64_t, config->max_num_channels, config->max_num_samples_per_block);
+    /* 64bit残差バッファ */
+    LINNE_ALLOCATE_2DIMARRAY(encoder->wide_residual,
+            work_ptr, int64_t, config->max_num_channels, config->max_num_samples_per_block);
+
     /* バッファオーバーランチェック */
     /* 補足）既にメモリを破壊している可能性があるので、チェックに失敗したら落とす */
     LINNE_ASSERT((work_ptr - (uint8_t *)work) <= work_size);
@@ -389,6 +424,7 @@ struct LINNEEncoder *LINNEEncoder_Create(const struct LINNEEncoderConfig *config
     for (ch = 0; ch < config->max_num_channels; ch++) {
         for (l = 0; l < LINNE_NUM_PREEMPHASIS_FILTERS; l++) {
             LINNEPreemphasisFilter_Initialize(&encoder->pre_emphasis[ch][l]);
+            LINNEWidePreemphasisFilter_Initialize(&encoder->wide_pre_emphasis[ch][l]);
         }
     }
 
@@ -797,6 +833,43 @@ LINNEApiResult LINNEEncoder_EncodeBlock(
     /* エンコードサンプル数チェック */
     if (num_samples > header->num_samples_per_block) {
         return LINNE_APIRESULT_INSUFFICIENT_BUFFER;
+    }
+
+    /* v3 32bitロスレス拡張 */
+    if (header->bits_per_sample == LINNE_BITS_PER_SAMPLE_32) {
+        uint8_t *payload_ptr;
+        uint32_t block_header_size_v3, block_data_size_v3;
+
+        /* ブロックヘッダ領域を確保（同期/サイズ/CRCは後で埋める） */
+        payload_ptr = data + 11U;
+        block_header_size_v3 = 11U;
+        if (data_size <= block_header_size_v3) {
+            return LINNE_APIRESULT_INSUFFICIENT_BUFFER;
+        }
+
+        ret = LINNEWideEncoder_EncodeBlock(encoder, input, num_samples,
+                payload_ptr, data_size - block_header_size_v3,
+                &block_data_size_v3, &block_type);
+        if (ret != LINNE_APIRESULT_OK) {
+            return ret;
+        }
+
+        /* ブロックヘッダを書き込み */
+        data_ptr = data;
+        ByteArray_PutUint16BE(data_ptr, LINNE_BLOCK_SYNC_CODE);
+        ByteArray_PutUint32BE(data_ptr, 0);
+        ByteArray_PutUint16BE(data_ptr, 0);
+        ByteArray_PutUint8(data_ptr, block_type);
+        ByteArray_PutUint16BE(data_ptr, num_samples);
+        LINNE_ASSERT((uint32_t)(data_ptr - data) == block_header_size_v3);
+
+        ByteArray_WriteUint32BE(&data[2], block_data_size_v3 + 5);
+        {
+            const uint16_t crc16 = LINNEUtility_CalculateCRC16(&data[8], block_data_size_v3 + 3);
+            ByteArray_WriteUint16BE(&data[6], crc16);
+        }
+        (*output_size) = block_header_size_v3 + block_data_size_v3;
+        return LINNE_APIRESULT_OK;
     }
 
     /* 圧縮手法の判定 */

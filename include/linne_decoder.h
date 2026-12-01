@@ -10,6 +10,7 @@ struct LINNEDecoderConfig {
     uint32_t max_num_layers; /* 最大レイヤー数 */
     uint32_t max_num_parameters_per_layer; /* レイヤーあたり最大パラメータ数 */
     uint8_t check_crc; /* CRCによるデータ破損検査を行うか？ 1:ON それ意外:OFF */
+    uint32_t max_num_samples_per_block; /* 最大ブロックあたりサンプル数(v3用、0でもv2は利用可) */
 };
 
 /* デコーダハンドル */

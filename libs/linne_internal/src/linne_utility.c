@@ -146,6 +146,52 @@ void LINNEUtility_LRConversion(int32_t **buffer, uint32_t num_samples)
     }
 }
 
+/* 負无穷方向への丸めによる2除算 */
+static int64_t LINNEUtility_FloorDiv2(int64_t value)
+{
+    int64_t q = value / 2;
+    if ((value % 2 != 0) && (value < 0)) {
+        q--;
+    }
+    return q;
+}
+
+/* LR -> MS (64bit広域、in-place) */
+void LINNEUtility_WideMSConversion(int64_t **buffer, uint32_t num_samples)
+{
+    uint32_t smpl;
+    int64_t s;
+
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(buffer[0] != NULL);
+    LINNE_ASSERT(buffer[1] != NULL);
+
+    for (smpl = 0; smpl < num_samples; smpl++) {
+        /* S = R - L */
+        s = buffer[1][smpl] - buffer[0][smpl];
+        /* M = L + floor(S / 2) */
+        buffer[0][smpl] = buffer[0][smpl] + LINNEUtility_FloorDiv2(s);
+        buffer[1][smpl] = s;
+    }
+}
+
+/* MS -> LR (64bit広域、in-place) */
+void LINNEUtility_WideLRConversion(int64_t **buffer, uint32_t num_samples)
+{
+    uint32_t smpl;
+
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(buffer[0] != NULL);
+    LINNE_ASSERT(buffer[1] != NULL);
+
+    for (smpl = 0; smpl < num_samples; smpl++) {
+        const int64_t s = buffer[1][smpl];
+        const int64_t l = buffer[0][smpl] - LINNEUtility_FloorDiv2(s);
+        buffer[0][smpl] = l;
+        buffer[1][smpl] = s + l;
+    }
+}
+
 /* プリエンファシスフィルタ初期化 */
 void LINNEPreemphasisFilter_Initialize(struct LINNEPreemphasisFilter *preem)
 {
@@ -238,4 +284,117 @@ void LINNEPreemphasisFilter_MultiStageDeemphasis(
     preem[0].prev = buffer[num_samples - 1];
     buffer[num_samples - 1] += (buffer[num_samples - 2] * c0) >> LINNE_PREEMPHASIS_COEF_SHIFT;
     preem[1].prev = buffer[num_samples - 1];
+}
+
+/* ====================================================================== */
+/* 64bit広域プリエンファシス関連                                          */
+/* ====================================================================== */
+
+/* 128bit上で係数積を負无穷方向丸めシフト（結果はint64に収まる） */
+static int64_t LINNEUtility_WideCoefShift(int64_t prev, int32_t coef)
+{
+    __int128_t product = (__int128_t)prev * (__int128_t)coef;
+    if (product >= 0) {
+        return (int64_t)(product >> LINNE_PREEMPHASIS_COEF_SHIFT);
+    }
+    return (int64_t)((product - (((__int128_t)1 << LINNE_PREEMPHASIS_COEF_SHIFT) - 1)) >> LINNE_PREEMPHASIS_COEF_SHIFT);
+}
+
+void LINNEWidePreemphasisFilter_Initialize(struct LINNEWidePreemphasisFilter *preem)
+{
+    LINNE_ASSERT(preem != NULL);
+    preem->prev = 0;
+    preem->coef = 0;
+}
+
+void LINNEWidePreemphasisFilter_CalculateCoefficient(
+        struct LINNEWidePreemphasisFilter *preem, const int64_t *buffer, uint32_t num_samples)
+{
+    uint32_t smpl;
+    int32_t coef;
+    double corr[2] = { 0.0, 0.0 };
+    double curr;
+
+    LINNE_ASSERT(preem != NULL);
+    LINNE_ASSERT(buffer != NULL);
+
+    /* 相関の計算（64bit値をdoubleで扱う。係数は小精度なので量子化誤差は許容） */
+    curr = (double)buffer[0];
+    for (smpl = 0; smpl < num_samples - 1; smpl++) {
+        const double succ = (double)buffer[smpl + 1];
+        corr[0] += curr * curr;
+        corr[1] += curr * succ;
+        curr = succ;
+    }
+    /* 分散(=0次相関)で正規化 */
+    corr[1] /= corr[0];
+
+    /* 固定小数化 */
+    if ((corr[0] < 1e-6) || (corr[1] < 0.0)) {
+        /* 1次相関が負の場合は振動しているためプリエンファシスの効果は薄い */
+        coef = 0;
+    } else {
+        double coef_real = LINNEUtility_Round(corr[1] * pow(2.0f, LINNE_PREEMPHASIS_COEF_SHIFT));
+        const double coef_max = (double)((1 << (LINNE_PREEMPHASIS_COEF_SHIFT - 1)) - 1);
+        /* int32へキャストする前にクランプし、オーバーフローを避ける */
+        if (coef_real > coef_max) {
+            coef_real = coef_max;
+        }
+        if (coef_real < 0.0) {
+            coef_real = 0.0;
+        }
+        coef = (int32_t)coef_real;
+    }
+
+    preem->coef = coef;
+}
+
+void LINNEWidePreemphasisFilter_Preemphasis(
+        struct LINNEWidePreemphasisFilter *preem, int64_t *buffer, uint32_t num_samples)
+{
+    uint32_t smpl;
+    int64_t prev, tmp;
+
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(preem != NULL);
+
+    prev = preem->prev;
+    for (smpl = 0; smpl < num_samples; smpl++) {
+        tmp = buffer[smpl];
+        /* 負无穷方向への丸め */
+        buffer[smpl] -= LINNEUtility_WideCoefShift(prev, preem->coef);
+        prev = tmp;
+    }
+    preem->prev = prev;
+}
+
+/* 1段分の64bitデエンファシス（in-orderで完全可逆） */
+static void LINNEWidePreemphasisFilter_DeemphasisOneStage(
+        const struct LINNEWidePreemphasisFilter *preem, int64_t *buffer, uint32_t num_samples)
+{
+    uint32_t smpl;
+    int64_t prev = preem->prev;
+
+    for (smpl = 0; smpl < num_samples; smpl++) {
+        buffer[smpl] += LINNEUtility_WideCoefShift(prev, preem->coef);
+        prev = buffer[smpl];
+    }
+}
+
+void LINNEWidePreemphasisFilter_MultiStageDeemphasis(
+    struct LINNEWidePreemphasisFilter *preem, uint32_t num_preem, int64_t *buffer, uint32_t num_samples)
+{
+    int32_t stage;
+
+    /* 注意）現段階では2回を前提 */
+    LINNE_STATIC_ASSERT(LINNE_NUM_PREEMPHASIS_FILTERS == 2);
+    LINNE_ASSERT(num_preem == 2);
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(preem != NULL);
+
+    /* 適用順の逆順（段1→段0）に復元 */
+    for (stage = (int32_t)num_preem - 1; stage >= 0; stage--) {
+        LINNEWidePreemphasisFilter_DeemphasisOneStage(&preem[stage], buffer, num_samples);
+        preem[stage].prev = buffer[num_samples - 1];
+    }
 }

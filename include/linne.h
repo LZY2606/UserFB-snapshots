@@ -9,6 +9,15 @@
 /* コーデックバージョン */
 #define LINNE_CODEC_VERSION         2
 
+/* 32bitロスレス拡張のコーデックバージョン */
+#define LINNE_CODEC_VERSION_WIDE    3
+
+/* 対応するビット深度 */
+#define LINNE_BITS_PER_SAMPLE_8     8
+#define LINNE_BITS_PER_SAMPLE_16    16
+#define LINNE_BITS_PER_SAMPLE_24    24
+#define LINNE_BITS_PER_SAMPLE_32    32
+
 /* ヘッダサイズ */
 #define LINNE_HEADER_SIZE           30
 

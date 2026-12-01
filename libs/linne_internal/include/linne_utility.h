@@ -113,6 +113,12 @@ struct LINNEPreemphasisFilter {
     int32_t coef;
 };
 
+/* 64bit広域演算用プリエンファシス/デエンファシスフィルタ */
+struct LINNEWidePreemphasisFilter {
+    int64_t prev;
+    int32_t coef;
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -138,8 +144,29 @@ void LINNEUtility_MSConversion(int32_t **buffer, uint32_t num_samples);
 /* MS -> LR (in-place) */
 void LINNEUtility_LRConversion(int32_t **buffer, uint32_t num_samples);
 
+/* LR -> MS (64bit広域、in-place) */
+void LINNEUtility_WideMSConversion(int64_t **buffer, uint32_t num_samples);
+
+/* MS -> LR (64bit広域、in-place) */
+void LINNEUtility_WideLRConversion(int64_t **buffer, uint32_t num_samples);
+
 /* プリエンファシスフィルタ初期化 */
 void LINNEPreemphasisFilter_Initialize(struct LINNEPreemphasisFilter *preem);
+
+/* 64bit広域プリエンファシスフィルタ初期化 */
+void LINNEWidePreemphasisFilter_Initialize(struct LINNEWidePreemphasisFilter *preem);
+
+/* 64bit広域プリエンファシスフィルタ係数計算 */
+void LINNEWidePreemphasisFilter_CalculateCoefficient(
+        struct LINNEWidePreemphasisFilter *preem, const int64_t *buffer, uint32_t num_samples);
+
+/* 64bit広域プリエンファシス */
+void LINNEWidePreemphasisFilter_Preemphasis(
+        struct LINNEWidePreemphasisFilter *preem, int64_t *buffer, uint32_t num_samples);
+
+/* 64bit広域デエンファシスを複数回適用 */
+void LINNEWidePreemphasisFilter_MultiStageDeemphasis(
+    struct LINNEWidePreemphasisFilter *preem, uint32_t num_preem, int64_t *buffer, uint32_t num_samples);
 
 /* プリエンファシスフィルタ係数計算 */
 void LINNEPreemphasisFilter_CalculateCoefficient(
