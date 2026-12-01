@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "emu76489.h"
+#include "sng_regs.h"
 
 static uint32_t voltbl[16] = {
   0xff, 0xcb, 0xa1, 0x80, 0x65, 0x50, 0x40, 0x33, 0x28, 0x20, 0x19, 0x14, 0x10, 0x0c, 0x0a, 0x00
@@ -163,7 +164,7 @@ static inline int parity(int val) {
 	val^=val>>2;
 	val^=val>>1;
 	return val&1;
-};
+}
 
 static inline void
 update_output (SNG * sng)
@@ -300,4 +301,53 @@ void
 SNG_writeGGIO(SNG *sng, uint32_t val)
 {
   sng->stereo = val;
+}
+
+/*
+  Readback helpers.  The field interpretation (latch bits, 10-bit tone
+  words, 4-bit volumes, noise control) is the canonical one exposed by
+  sng_regs; these wrappers project the live SNG state through it so a
+  second parser cannot drift out of sync.
+*/
+uint8_t
+SNG_readReg(SNG *sng, uint32_t reg)
+{
+  struct sng_regs r;
+  int i;
+
+  if (reg > 7)
+    return 0;
+
+  for (i = 0; i < 3; i++) {
+    r.freq[i] = (uint16_t) (sng->freq[i] & 0x3FF);
+    r.vol[i] = (uint8_t) (sng->volume[i] & 0x0F);
+  }
+  r.vol[3] = (uint8_t) (sng->noise_volume & 0x0F);
+  r.adr = (uint8_t) (sng->adr & 0x07);
+  r.noise_mode = (uint8_t) sng->noise_mode;
+  if (sng->noise_fref)
+    r.noise_low = 3;
+  else if (sng->noise_freq >= 128)
+    r.noise_low = 2;
+  else if (sng->noise_freq >= 64)
+    r.noise_low = 1;
+  else
+    r.noise_low = 0;
+  r.noise_fref = (uint8_t) sng->noise_fref;
+
+  return sng_regs_read(&r, reg);
+}
+
+uint8_t
+SNG_readIO(SNG *sng)
+{
+  return SNG_readReg(sng, sng->adr);
+}
+
+void
+SNG_setVolumeMode(SNG *sng, int type)
+{
+  /* Retained for API compatibility; the volume table is fixed. */
+  (void) sng;
+  (void) type;
 }

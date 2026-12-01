@@ -58,3 +58,6 @@ x86/
 Win32/
 *.dir/
 build/
+
+# Task harness build output
+.task-build/
