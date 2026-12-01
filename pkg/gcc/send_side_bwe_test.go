@@ -49,7 +49,9 @@ func (m *mockGCCWriteStream) Write(header *rtp.Header, payload []byte, _ interce
 
 	m.twccResponder.rtpChan <- pkt
 
-	return 0, err
+	// A successful write reports the real wire length so the estimator only
+	// commits fully written packets as feedbackable samples.
+	return len(pkt), err
 }
 
 func TestSendSideBWE(t *testing.T) {

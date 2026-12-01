@@ -42,23 +42,29 @@ func NewFeedbackAdapter() *FeedbackAdapter {
 	return &FeedbackAdapter{history: newFeedbackHistory(250)}
 }
 
-func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentRFC8888(
+	ts time.Time, header *rtp.Header, size int, phase uint64, applicationLimited bool,
+) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
 	f.history.add(Acknowledgment{
-		SequenceNumber: header.SequenceNumber,
-		SSRC:           header.SSRC,
-		Size:           size,
-		Departure:      ts,
-		Arrival:        time.Time{},
-		ECN:            0,
+		SequenceNumber:     header.SequenceNumber,
+		SSRC:               header.SSRC,
+		Size:               size,
+		Departure:          ts,
+		Arrival:            time.Time{},
+		ECN:                0,
+		Phase:              phase,
+		ApplicationLimited: applicationLimited,
 	})
 
 	return nil
 }
 
-func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentTWCC(
+	ts time.Time, extID uint8, header *rtp.Header, size int, phase uint64, applicationLimited bool,
+) error {
 	sequenceNumber := header.GetExtension(extID)
 	var tccExt rtp.TransportCCExtension
 	err := tccExt.Unmarshal(sequenceNumber)
@@ -69,27 +75,56 @@ func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Head
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	f.history.add(Acknowledgment{
-		SequenceNumber: tccExt.TransportSequence,
-		SSRC:           0,
-		Size:           header.MarshalSize() + size,
-		Departure:      ts,
-		Arrival:        time.Time{},
-		ECN:            0,
+		SequenceNumber:     tccExt.TransportSequence,
+		SSRC:               0,
+		Size:               header.MarshalSize() + size,
+		Departure:          ts,
+		Arrival:            time.Time{},
+		ECN:                0,
+		Phase:              phase,
+		ApplicationLimited: applicationLimited,
 	})
 
 	return nil
 }
 
 // OnSent records that and when an outgoing packet was sent for later mapping to
-// acknowledgments.
-func (f *FeedbackAdapter) OnSent(ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes) error {
+// acknowledgments. phase and applicationLimited are the send-phase attribution
+// captured before the underlying writer is invoked; they are preserved on the
+// history entry and on every Acknowledgment derived from it.
+func (f *FeedbackAdapter) OnSent(
+	ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes,
+	phase uint64, applicationLimited bool,
+) error {
 	hdrExtensionID := attributes.Get(TwccExtensionAttributesKey)
 	id, ok := hdrExtensionID.(uint8)
 	if ok && hdrExtensionID != 0 {
-		return f.onSentTWCC(ts, id, header, size)
+		return f.onSentTWCC(ts, id, header, size, phase, applicationLimited)
 	}
 
-	return f.onSentRFC8888(ts, header, size)
+	return f.onSentRFC8888(ts, header, size, phase, applicationLimited)
+}
+
+// RollbackSent removes the send history entry that OnSent stored for header.
+// A packet whose underlying write failed or short-wrote must never become a
+// feedbackable sample. The key derivation mirrors OnSent so the same entry is
+// removed regardless of the feedback path (TWCC or RFC 8888).
+func (f *FeedbackAdapter) RollbackSent(header *rtp.Header, attributes interceptor.Attributes) {
+	var key feedbackHistoryKey
+	hdrExtensionID := attributes.Get(TwccExtensionAttributesKey)
+	if id, ok := hdrExtensionID.(uint8); ok && hdrExtensionID != 0 {
+		var tccExt rtp.TransportCCExtension
+		if err := tccExt.Unmarshal(header.GetExtension(id)); err != nil {
+			return
+		}
+		key = feedbackHistoryKey{ssrc: 0, sequenceNumber: tccExt.TransportSequence}
+	} else {
+		key = feedbackHistoryKey{ssrc: header.SSRC, sequenceNumber: header.SequenceNumber}
+	}
+
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	f.history.remove(key)
 }
 
 // unpackRunLengthChunk reads at most maxStatuses packet statuses from the
@@ -299,6 +334,13 @@ func (f *feedbackHistory) add(ack Acknowledgment) {
 	// Evict if necessary
 	if f.evictList.Len() > f.size {
 		f.removeOldest()
+	}
+}
+
+func (f *feedbackHistory) remove(key feedbackHistoryKey) {
+	if ent, ok := f.items[key]; ok {
+		f.evictList.Remove(ent)
+		delete(f.items, key)
 	}
 }
 

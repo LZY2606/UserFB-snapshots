@@ -14,7 +14,6 @@ import (
 	"github.com/pion/interceptor/internal/ntp"
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
-	"github.com/pion/rtp"
 )
 
 const (
@@ -55,6 +54,26 @@ type SendSideBWE struct {
 	latestBitrate int
 	minBitrate    int
 	maxBitrate    int
+
+	// phaseLock guards the application-limited state. Writers and callbacks
+	// must never be invoked while holding it: a send takes a snapshot before
+	// reaching the underlying writer and feedback keeps the snapshot's
+	// attribution for the whole lifetime of the packet.
+	phaseLock sync.Mutex
+	phaseID   uint64
+	limited   bool
+
+	// controlWG tracks feedback batches still being processed so Close waits
+	// for the control work to finish before releasing the controller state.
+	controlWG sync.WaitGroup
+
+	// sampleTracker deduplicates feedback so a successfully sent packet feeds
+	// each of the loss and delay controllers at most once.
+	sampleTracker *feedbackSampleTracker
+
+	// nowFn is the single clock source shared by send/feedback entry points and
+	// the loss and rate controllers.
+	nowFn func() time.Time
 
 	close     chan struct{}
 	closeLock sync.RWMutex
@@ -123,6 +142,11 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 		latestBitrate:         latestBitrate,
 		minBitrate:            minBitrate,
 		maxBitrate:            maxBitrate,
+		phaseLock:             sync.Mutex{},
+		phaseID:               0,
+		limited:               false,
+		sampleTracker:         newFeedbackSampleTracker(sampleHistorySize),
+		nowFn:                 time.Now,
 		close:                 make(chan struct{}),
 	}
 	for _, opt := range opts {
@@ -136,9 +160,9 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 	if send.pacer == nil {
 		send.pacer = newLeakyBucketPacer(send.latestBitrate, send.loggerFactory)
 	}
-	send.lossController = newLossBasedBWE(send.latestBitrate, send.loggerFactory)
+	send.lossController = newLossBasedBWE(send.latestBitrate, send.nowFn, send.loggerFactory)
 	send.delayController = newDelayController(delayControllerConfig{
-		nowFn:          time.Now,
+		nowFn:          send.nowFn,
 		initialBitrate: send.latestBitrate,
 		minBitrate:     send.minBitrate,
 		maxBitrate:     send.maxBitrate,
@@ -152,29 +176,15 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 // AddStream adds a new stream to the bandwidth estimator.
 func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor.RTPWriter) interceptor.RTPWriter {
 	var hdrExtID uint8
-	for _, e := range info.RTPHeaderExtensions {
-		if e.URI == transportCCURI {
-			hdrExtID = uint8(e.ID) //nolint:gosec // G115
+	for _, ext := range info.RTPHeaderExtensions {
+		if ext.URI == transportCCURI {
+			hdrExtID = uint8(ext.ID) //nolint:gosec // G115
 
 			break
 		}
 	}
 
-	e.pacer.AddStream(info.SSRC, interceptor.RTPWriterFunc(
-		func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
-			if hdrExtID != 0 {
-				if attributes == nil {
-					attributes = make(interceptor.Attributes)
-				}
-				attributes.Set(cc.TwccExtensionAttributesKey, hdrExtID)
-			}
-			if err := e.feedbackAdapter.OnSent(time.Now(), header, len(payload), attributes); err != nil {
-				return 0, err
-			}
-
-			return writer.Write(header, payload, attributes)
-		},
-	))
+	e.pacer.AddStream(info.SSRC, e.applicationLimitedWriter(hdrExtID, writer))
 
 	return e.pacer
 }
@@ -183,13 +193,15 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 //
 //nolint:cyclop
 func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) error {
-	now := time.Now()
+	now := e.nowFn()
 	e.closeLock.RLock()
 	defer e.closeLock.RUnlock()
 
 	if e.isClosed() {
 		return ErrSendSideBWEClosed
 	}
+	e.beginControlWork()
+	defer e.endControlWork()
 
 	for _, pkt := range pkts {
 		var acks []cc.Acknowledgment
@@ -231,11 +243,24 @@ func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) er
 			e.delayController.updateRTT(feedbackMinRTT)
 		}
 
-		e.lossController.updateLossEstimate(acks)
-		e.delayController.updateDelayEstimate(acks)
+		// Each controller receives every successfully sent packet at most once.
+		// Attribution comes from the send-time snapshot carried on the acks, so
+		// late, reordered or wrapping feedback is never relabeled by the current
+		// application-limited switch.
+		lossAcks := e.sampleTracker.takeLossAcks(acks)
+		delayAcks := e.sampleTracker.takeDelayAcks(acks)
+		e.lossController.updateLossEstimate(lossAcks)
+		e.delayController.updateDelayEstimate(delayAcks)
 	}
 
 	return nil
+}
+
+// waitForFeedback blocks until both asynchronous delay pipelines have consumed
+// every feedback batch already enqueued. It is an explicit synchronization
+// barrier; tests never use sleeps to guess pipeline progress.
+func (e *SendSideBWE) waitForFeedback() {
+	e.delayController.waitForFeedback()
 }
 
 // GetTargetBitrate returns the current target bitrate in bits per second.
@@ -283,34 +308,51 @@ func (e *SendSideBWE) isClosed() bool {
 func (e *SendSideBWE) Close() error {
 	e.closeLock.Lock()
 	defer e.closeLock.Unlock()
+	if e.isClosed() {
+		return ErrSendSideBWEClosed
+	}
 
+	// Stop and drain the asynchronous delay pipeline first: no control update
+	// may touch the estimator after its work has been released.
 	if err := e.delayController.Close(); err != nil {
 		return err
 	}
+	// Wait for any remaining in-flight control work (feedback batches and the
+	// updates they scheduled) before releasing the records.
+	e.controlWG.Wait()
 	close(e.close)
 
 	return e.pacer.Close()
 }
 
 func (e *SendSideBWE) onDelayUpdate(delayStats DelayStats) {
-	e.lock.Lock()
-	defer e.lock.Unlock()
+	e.beginControlWork()
+	defer e.endControlWork()
 
+	e.lock.Lock()
 	lossStats := e.lossController.getEstimate(delayStats.TargetBitrate)
 	bitrateChanged := false
 	bitrate := min(delayStats.TargetBitrate, lossStats.TargetBitrate)
+	// Candidates produced in an application-limited phase can only hold or
+	// lower the target; the attribution travels with the update through the
+	// asynchronous pipeline instead of being read from the current switch.
+	bitrate = limitedTargetClamp(delayStats, e.latestBitrate, bitrate)
 	if bitrate != e.latestBitrate {
 		bitrateChanged = true
 		e.latestBitrate = bitrate
 		e.pacer.SetTargetBitrate(e.latestBitrate)
 	}
 
-	if bitrateChanged && e.onTargetBitrateChange != nil {
-		go e.onTargetBitrateChange(bitrate)
-	}
-
 	e.latestStats = Stats{
 		LossStats:  lossStats,
 		DelayStats: delayStats,
+	}
+	callback := e.onTargetBitrateChange
+	e.lock.Unlock()
+
+	// Run the callback without holding any internal lock: it is allowed to
+	// query or toggle the application-limited state.
+	if bitrateChanged && callback != nil {
+		go callback(bitrate)
 	}
 }

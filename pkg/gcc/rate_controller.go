@@ -7,6 +7,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"github.com/pion/interceptor/internal/cc"
 )
 
 const (
@@ -30,7 +32,11 @@ type rateController struct {
 	lastState          state
 	latestRTT          time.Duration
 	latestReceivedRate int
-	latestDecreaseRate *exponentialMovingAverage
+	// latestReceivedRatePhase attributes latestReceivedRate. A rate update from
+	// a new application phase replaces the cached rate rather than being merged
+	// with bytes of another phase.
+	latestReceivedRatePhase uint64
+	latestDecreaseRate      *exponentialMovingAverage
 }
 
 type exponentialMovingAverage struct {
@@ -70,9 +76,16 @@ func newRateController(
 	}
 }
 
-func (c *rateController) onReceivedRate(rate int) {
+func (c *rateController) onReceivedRate(rate int, ack cc.Acknowledgment) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
+	if c.latestReceivedRate != 0 && ack.Phase != c.latestReceivedRatePhase {
+		// The throughput window was restarted at the phase boundary; drop the
+		// cached rate from the previous phase so the first sample of the new
+		// phase seeds its own window.
+		c.latestReceivedRate = 0
+	}
+	c.latestReceivedRatePhase = ack.Phase
 	c.latestReceivedRate = rate
 }
 
@@ -83,7 +96,9 @@ func (c *rateController) updateRTT(rtt time.Duration) {
 }
 
 func (c *rateController) onDelayStats(ds DelayStats) {
-	now := time.Now()
+	// Use the injected clock so rate decisions share the same time source as
+	// the loss controller and the send/feedback entry points.
+	now := c.now()
 
 	if !c.init {
 		c.delayStats = ds
@@ -107,27 +122,38 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 	case stateHold:
 		// should never occur due to check above, but makes the linter happy
 	case stateIncrease:
-		c.target = clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		increased := clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		if c.delayStats.ApplicationLimited {
+			// Application-limited samples are not evidence of headroom: the
+			// delay target can hold or decrease, never increase. The attribution
+			// is carried on the update, so a stale limited batch stays limited.
+			increased = min(increased, c.target)
+		}
+		c.target = increased
 		next = DelayStats{
-			Measurement:      c.delayStats.Measurement,
-			Estimate:         c.delayStats.Estimate,
-			Threshold:        c.delayStats.Threshold,
-			LastReceiveDelta: c.delayStats.LastReceiveDelta,
-			Usage:            c.delayStats.Usage,
-			State:            c.delayStats.State,
-			TargetBitrate:    c.target,
+			Measurement:        c.delayStats.Measurement,
+			Estimate:           c.delayStats.Estimate,
+			Threshold:          c.delayStats.Threshold,
+			LastReceiveDelta:   c.delayStats.LastReceiveDelta,
+			Usage:              c.delayStats.Usage,
+			State:              c.delayStats.State,
+			TargetBitrate:      c.target,
+			Phase:              c.delayStats.Phase,
+			ApplicationLimited: c.delayStats.ApplicationLimited,
 		}
 
 	case stateDecrease:
 		c.target = clampInt(c.decrease(), c.minBitrate, c.maxBitrate)
 		next = DelayStats{
-			Measurement:      c.delayStats.Measurement,
-			Estimate:         c.delayStats.Estimate,
-			Threshold:        c.delayStats.Threshold,
-			LastReceiveDelta: c.delayStats.LastReceiveDelta,
-			Usage:            c.delayStats.Usage,
-			State:            c.delayStats.State,
-			TargetBitrate:    c.target,
+			Measurement:        c.delayStats.Measurement,
+			Estimate:           c.delayStats.Estimate,
+			Threshold:          c.delayStats.Threshold,
+			LastReceiveDelta:   c.delayStats.LastReceiveDelta,
+			Usage:              c.delayStats.Usage,
+			State:              c.delayStats.State,
+			TargetBitrate:      c.target,
+			Phase:              c.delayStats.Phase,
+			ApplicationLimited: c.delayStats.ApplicationLimited,
 		}
 	}
 

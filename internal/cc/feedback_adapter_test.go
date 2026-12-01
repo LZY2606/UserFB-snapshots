@@ -223,7 +223,7 @@ func TestUnpackRunLengthChunk(t *testing.T) {
 				tc.acks[i].Size += headers[i].MarshalSize()
 			}
 			for _, h := range headers {
-				assert.NoError(t, fa.OnSent(time.Time{}, h, 0, attributes))
+				assert.NoError(t, fa.OnSent(time.Time{}, h, 0, attributes, 0, false))
 			}
 
 			n, refTime, _, acks, err := fa.unpackRunLengthChunk(tc.start, time.Time{}, &tc.chunk, tc.deltas, math.MaxUint16)
@@ -406,7 +406,7 @@ func TestUnpackStatusVectorChunk(t *testing.T) {
 				tc.acks[i].Size += headers[i].MarshalSize()
 			}
 			for _, h := range headers {
-				assert.NoError(t, fa.OnSent(time.Time{}, h, 0, attributes))
+				assert.NoError(t, fa.OnSent(time.Time{}, h, 0, attributes, 0, false))
 			}
 
 			n, refTime, _, acks, err := fa.unpackStatusVectorChunk(tc.start, time.Time{}, &tc.chunk, tc.deltas, math.MaxUint16)
@@ -458,7 +458,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			headers = append(headers, pkt.Header)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 		results, err := adapter.OnTransportCCFeedback(t0, &rtcp.TransportLayerCC{
@@ -628,11 +628,11 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 		pkt0 := getPacketWithTransportCCExt(t, 0)
 		assert.NoError(
 			t,
-			adapter.OnSent(t0, &pkt65535.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+			adapter.OnSent(t0, &pkt65535.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 		)
 		assert.NoError(
 			t,
-			adapter.OnSent(t0, &pkt0.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+			adapter.OnSent(t0, &pkt0.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 		)
 
 		results, err := adapter.OnTransportCCFeedback(t0, &rtcp.TransportLayerCC{
@@ -697,7 +697,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			headers = append(headers, pkt.Header)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 
@@ -759,7 +759,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 		packets, err := adapter.OnTransportCCFeedback(t0, &rtcp.TransportLayerCC{
@@ -803,7 +803,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 		packets, err := adapter.OnTransportCCFeedback(t0, &rtcp.TransportLayerCC{
@@ -863,7 +863,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 
@@ -932,7 +932,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 
@@ -982,7 +982,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 
@@ -1026,7 +1026,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 				adapter := NewFeedbackAdapter()
 				pkt := getPacketWithTransportCCExt(t, 1)
 				assert.NoError(t, adapter.OnSent(time.Time{}, &pkt.Header, 1200,
-					interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}))
+					interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false))
 				results, err := adapter.OnTransportCCFeedback(time.Time{}, &rtcp.TransportLayerCC{
 					PacketStatusCount: 2,
 					PacketChunks:      chunks,
@@ -1048,7 +1048,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			pkt := getPacketWithTransportCCExt(t, i)
 			assert.NoError(
 				t,
-				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}),
+				adapter.OnSent(t0, &pkt.Header, 1200, interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false),
 			)
 		}
 
@@ -1174,7 +1174,7 @@ func TestFeedbackAdapterTWCCReferenceRollover(t *testing.T) {
 		for seq, reference := range references {
 			packet := getPacketWithTransportCCExt(t, uint16(seq)) //nolint:gosec // Small test sequence.
 			require.NoError(t, adapter.OnSent(time.Time{}, &packet.Header, 1200,
-				interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}))
+				interceptor.Attributes{TwccExtensionAttributesKey: hdrExtID}, 0, false))
 			acks, err := adapter.OnTransportCCFeedback(time.Time{}, &rtcp.TransportLayerCC{
 				BaseSequenceNumber: uint16(seq), //nolint:gosec // Small test sequence.
 				PacketStatusCount:  1,

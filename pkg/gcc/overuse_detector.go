@@ -75,12 +75,14 @@ func (d *overuseDetector) onDelayStats(ds DelayStats) {
 	d.lastEstimate = estimate
 
 	d.dsWriter(DelayStats{
-		Measurement:      ds.Measurement,
-		Estimate:         estimate,
-		Threshold:        currentThreshold,
-		LastReceiveDelta: ds.LastReceiveDelta,
-		Usage:            use,
-		State:            0,
-		TargetBitrate:    0,
+		Measurement:        ds.Measurement,
+		Estimate:           estimate,
+		Threshold:          currentThreshold,
+		LastReceiveDelta:   ds.LastReceiveDelta,
+		Usage:              use,
+		State:              0,
+		TargetBitrate:      0,
+		Phase:              ds.Phase,
+		ApplicationLimited: ds.ApplicationLimited,
 	})
 }

@@ -19,6 +19,14 @@ type Acknowledgment struct {
 	Departure      time.Time
 	Arrival        time.Time
 	ECN            rtcp.ECN
+	// Phase is the identifier of the application-limited phase the packet was
+	// sent in. It is captured before the packet reaches the underlying writer
+	// and is never re-derived from the current state when feedback arrives.
+	Phase uint64
+	// ApplicationLimited records whether the packet's send phase was an
+	// application-limited phase. Late or reordered feedback keeps the value that
+	// was attached at send time.
+	ApplicationLimited bool
 }
 
 func (a Acknowledgment) String() string {

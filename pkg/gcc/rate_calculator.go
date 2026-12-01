@@ -23,6 +23,7 @@ type rateCalculator struct {
 type rateSample struct {
 	arrival time.Time
 	size    int
+	phase   uint64
 }
 
 type rateHistory struct {
@@ -30,14 +31,36 @@ type rateHistory struct {
 	start   int
 	count   int
 	sum     int
+	// phase is the send phase every sample in the window belongs to. Bytes from
+	// different phases are never mixed into one throughput window.
+	phase uint64
+}
+
+func (h *rateHistory) reset(next rateSample) {
+	*h = rateHistory{
+		phase: next.phase,
+	}
+	h.samples[0] = next
+	h.count = 1
+	h.sum = next.size
 }
 
 func (h *rateHistory) add(next cc.Acknowledgment, window time.Duration) bool {
+	sample := rateSample{arrival: next.Arrival, size: next.Size, phase: next.Phase}
+	if h.count > 0 && sample.phase != h.phase {
+		// A phase boundary ends the throughput window: restart it instead of
+		// mixing bytes of different application-limited phases.
+		h.reset(sample)
+
+		return true
+	}
 	latest := next.Arrival
 	if h.count > 0 {
 		previous := h.latestArrival()
 		if previous.Sub(next.Arrival) > maxRateReorderingTime {
-			*h = rateHistory{}
+			h.reset(sample)
+
+			return true
 		} else if previous.After(latest) {
 			latest = previous
 		}
@@ -53,7 +76,7 @@ func (h *rateHistory) add(next cc.Acknowledgment, window time.Duration) bool {
 		}
 		h.removeOldest()
 	}
-	h.insert(rateSample{arrival: next.Arrival, size: next.Size})
+	h.insert(sample)
 
 	return true
 }
@@ -96,36 +119,51 @@ func newRateCalculator(window time.Duration) *rateCalculator {
 	}
 }
 
-func (c *rateCalculator) run(in <-chan []cc.Acknowledgment, onRateUpdate func(int)) {
+func (c *rateCalculator) run(in <-chan []cc.Acknowledgment, onRateUpdate func(int, cc.Acknowledgment)) {
 	history := rateHistory{}
 	init := false
 	for acks := range in {
-		for _, next := range acks {
-			if next.Arrival.IsZero() {
-				// Ignore packet if it didn't arrive
-				continue
-			}
-			if !history.add(next, c.window) {
-				continue
-			}
-
-			if !init {
-				init = true
-				// Don't know any timeframe here, only arrival of last packet,
-				// which is by definition in the window that ends with the last
-				// arrival time
-				onRateUpdate(next.Size * 8)
-
-				continue
-			}
-
-			dt := history.latestArrival().Sub(history.samples[history.start].arrival)
-			if dt <= 0 {
-				continue
-			}
-			bits := 8 * history.sum
-			rate := int(float64(bits) / dt.Seconds())
-			onRateUpdate(rate)
-		}
+		init, history = c.processBatch(acks, history, init, onRateUpdate)
 	}
+}
+
+// processBatch folds one feedback batch into the throughput window. Splitting
+// it out of run lets the delay controller wait until a whole batch has been
+// consumed, which gives tests an explicit barrier instead of timing the
+// pipeline goroutines with sleeps.
+func (c *rateCalculator) processBatch(
+	acks []cc.Acknowledgment,
+	history rateHistory,
+	init bool,
+	onRateUpdate func(int, cc.Acknowledgment),
+) (bool, rateHistory) {
+	for _, next := range acks {
+		if next.Arrival.IsZero() {
+			// Ignore packet if it didn't arrive
+			continue
+		}
+		if !history.add(next, c.window) {
+			continue
+		}
+
+		if !init {
+			init = true
+			// Don't know any timeframe here, only arrival of last packet,
+			// which is by definition in the window that ends with the last
+			// arrival time
+			onRateUpdate(next.Size*8, next)
+
+			continue
+		}
+
+		dt := history.latestArrival().Sub(history.samples[history.start].arrival)
+		if dt <= 0 {
+			continue
+		}
+		bits := 8 * history.sum
+		rate := int(float64(bits) / dt.Seconds())
+		onRateUpdate(rate, next)
+	}
+
+	return init, history
 }

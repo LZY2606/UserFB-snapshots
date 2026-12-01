@@ -217,7 +217,7 @@ func TestArrivalGroupAccumulatorTWCCRollover(t *testing.T) {
 		assert.NoError(t, header.SetExtension(1, []byte{0, byte(seq)}))
 		departure := time.Time{}.Add(time.Duration(seq) * 64 * time.Millisecond)
 		assert.NoError(t, adapter.OnSent(departure, header, 1200,
-			interceptor.Attributes{cc.TwccExtensionAttributesKey: uint8(1)}))
+			interceptor.Attributes{cc.TwccExtensionAttributesKey: uint8(1)}, 0, false))
 		acks, err := adapter.OnTransportCCFeedback(departure, &rtcp.TransportLayerCC{
 			BaseSequenceNumber: seq, PacketStatusCount: 1,
 			ReferenceTime: (uint32(seq) + 0xffffff) & 0xffffff,

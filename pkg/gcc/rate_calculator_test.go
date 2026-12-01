@@ -85,7 +85,7 @@ func TestRateCalculator(t *testing.T) {
 			rc := newRateCalculator(500 * time.Millisecond)
 			in := make(chan []cc.Acknowledgment)
 			out := make(chan int)
-			onRateUpdate := func(rate int) {
+			onRateUpdate := func(rate int, _ cc.Acknowledgment) {
 				out <- rate
 			}
 			go func() {
@@ -133,7 +133,7 @@ func TestRateCalculator_ConstantArrival(t *testing.T) {
 		in <- acks
 		in <- last
 		close(in)
-		newRateCalculator(time.Second).run(in, func(next int) {
+		newRateCalculator(time.Second).run(in, func(next int, _ cc.Acknowledgment) {
 			rate = next
 		})
 	})
@@ -200,7 +200,7 @@ func TestRateCalculator_TWCCArrivalOrder(t *testing.T) {
 			}
 			close(in)
 			var rates []int
-			newRateCalculator(500*time.Millisecond).run(in, func(rate int) {
+			newRateCalculator(500*time.Millisecond).run(in, func(rate int, _ cc.Acknowledgment) {
 				rates = append(rates, rate)
 			})
 			assert.Equal(t, test.expected, rates)
@@ -221,7 +221,7 @@ func rateTestTWCCAcks(t *testing.T, reference uint32, deltas []int64) []cc.Ackno
 		data, err := extension.Marshal()
 		require.NoError(t, err)
 		require.NoError(t, header.SetExtension(1, data))
-		require.NoError(t, adapter.OnSent(time.Unix(1, 0), header, 100-header.MarshalSize(), attributes))
+		require.NoError(t, adapter.OnSent(time.Unix(1, 0), header, 100-header.MarshalSize(), attributes, 0, false))
 		feedback.RecvDeltas = append(feedback.RecvDeltas, &rtcp.RecvDelta{
 			Type: rtcp.TypeTCCPacketReceivedLargeDelta, Delta: delta,
 		})

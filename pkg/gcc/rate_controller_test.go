@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/interceptor/internal/cc"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -39,7 +40,10 @@ func TestRateControllerRun(t *testing.T) {
 
 	t0 := time.Time{}
 	mockNoFn := func() time.Time {
-		t0 = t0.Add(100 * time.Millisecond)
+		// Advance by a full second per tick so the elapsed window clamps to one
+		// second, matching the multiplicative 1.08 factor the case asserts now
+		// that onDelayStats reads the injected clock instead of wall time.
+		t0 = t0.Add(time.Second)
 
 		return t0
 	}
@@ -50,7 +54,7 @@ func TestRateControllerRun(t *testing.T) {
 				out <- ds
 			})
 			in := make(chan DelayStats)
-			dc.onReceivedRate(100_000)
+			dc.onReceivedRate(100_000, cc.Acknowledgment{})
 			dc.updateRTT(300 * time.Millisecond)
 			go func() {
 				defer close(out)
