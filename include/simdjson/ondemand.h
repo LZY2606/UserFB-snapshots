@@ -2,6 +2,9 @@
 #define SIMDJSON_ONDEMAND_H
 
 #include "simdjson/builtin/ondemand.h"
+// Standalone duplicate-key precheck companion to the On-Demand front end.
+// Its entry point is declared in namespace simdjson (see duplicate_key_precheck.h).
+#include "simdjson/duplicate_key_precheck.h"
 
 namespace simdjson {
   /**
