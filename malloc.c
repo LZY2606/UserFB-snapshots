@@ -408,14 +408,22 @@ GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc_atomic(size_t lb)
 {
   /* Allocate `lb` bytes of atomic (pointer-free) data. */
-  return GC_malloc_kind(lb, PTRFREE);
+  void *result = GC_malloc_kind(lb, PTRFREE);
+
+  if (LIKELY(NULL != result))
+    GC_lifetime_note_new(result);
+  return result;
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_malloc(size_t lb)
 {
   /* Allocate `lb` bytes of composite (pointer-containing) data. */
-  return GC_malloc_kind(lb, NORMAL);
+  void *result = GC_malloc_kind(lb, NORMAL);
+
+  if (LIKELY(NULL != result))
+    GC_lifetime_note_new(result);
+  return result;
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL
@@ -500,7 +508,11 @@ GC_malloc_uncollectable(size_t lb)
    * Allocate `lb` bytes of pointer-containing, traced, but not collectible
    * data.
    */
-  return GC_generic_malloc_uncollectable(lb, UNCOLLECTABLE);
+  void *result = GC_generic_malloc_uncollectable(lb, UNCOLLECTABLE);
+
+  if (LIKELY(NULL != result))
+    GC_lifetime_note_new(result);
+  return result;
 }
 
 #ifdef GC_ATOMIC_UNCOLLECTABLE
@@ -854,6 +866,7 @@ GC_free_internal(void *base, const hdr *hhdr, size_t clear_ofs,
     GC_freehblk(hhdr->hb_block);
   }
   FREE_PROFILER_HOOK(base);
+  GC_lifetime_note_free(base);
 }
 
 GC_API void GC_CALL

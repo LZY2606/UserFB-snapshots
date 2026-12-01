@@ -168,6 +168,8 @@ GC_realloc(void *p, size_t lb)
         /* Clear unneeded part of object to avoid bogus pointer tracing. */
         BZERO((ptr_t)cleared_p + lb, orig_sz - lb);
       }
+      /* In-place success: the identity is retained; refresh its size. */
+      GC_lifetime_note_realloc_inplace(p);
       return p;
     }
     /*
@@ -183,6 +185,9 @@ GC_realloc(void *p, size_t lb)
      * But this gives the client warning of imminent disaster.
      */
     BCOPY(p, result, sz);
+    /* Transfer the same identity to the new address before the old block
+     * is released; the move is published atomically by the hook. */
+    GC_lifetime_note_realloc_move(p, result);
 #ifndef IGNORE_FREE
     GC_free((ptr_t)cleared_p);
 #endif

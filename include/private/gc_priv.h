@@ -4902,6 +4902,35 @@ extern __thread unsigned char GC_cancel_disable_count;
     } while (0)
 #endif /* !I386 && !NO_LONGLONG64 */
 
+/*
+ * Allocation lifetime forensics hooks (implemented in `lifetime.c`).
+ * The hooks are no-ops unless the library is built with
+ * `GC_LIFETIME_TRACKING` defined (CMake `enable_lifetime_tracking=ON`).
+ * Lock ordering is always allocator lock -> lifetime lock; the lifetime
+ * lock is never acquired before the allocator lock in the reverse order.
+ */
+
+/* A tracked allocation was successfully delivered by one of the public
+ * `GC_malloc`, `GC_malloc_atomic` or `GC_malloc_uncollectable` entry
+ * points.  Assigns a fresh process-unique identity to `p`. */
+GC_INNER void GC_lifetime_note_new(void *p);
+
+/* The tracked allocation at `base` is being terminated by `GC_free` or
+ * `GC_freezero` (called with the allocator lock held). */
+GC_INNER void GC_lifetime_note_free(void *base);
+
+/* A `GC_realloc` completed in place at `p`; the identity is retained and
+ * the recorded size/kind are refreshed. */
+GC_INNER void GC_lifetime_note_realloc_inplace(void *p);
+
+/* A `GC_realloc` relocated the tracked allocation from `old_base` to
+ * `new_base`; the same identity moves to the new address atomically. */
+GC_INNER void GC_lifetime_note_realloc_move(void *old_base, void *new_base);
+
+/* Reconcile the tracking table with the mark state after a collection has
+ * completed successfully; records for objects proven dead are removed. */
+GC_INNER void GC_lifetime_reconcile_after_collection(void);
+
 EXTERN_C_END
 
 #endif /* GC_PRIVATE_H */

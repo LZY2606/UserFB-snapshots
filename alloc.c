@@ -1368,6 +1368,16 @@ GC_finish_collection(void)
   /* Reconstruct free lists to contain everything not marked. */
   GC_start_reclaim(FALSE);
 
+  /*
+   * A collection has completed successfully and the mark state (including
+   * finalizer re-marking) is authoritative.  Reconcile the optional
+   * allocation-lifetime table now so records for confirmed-dead tracked
+   * objects disappear without waiting for lazy sweeping.  This is not
+   * reached for aborted `GC_try_to_collect()` or incremental marking
+   * intermediate steps, which never call `GC_finish_collection()`.
+   */
+  GC_lifetime_reconcile_after_collection();
+
 #ifdef USE_MUNMAP
   if (GC_unmap_threshold > 0    /*< memory unmapping enabled? */
       && LIKELY(GC_gc_no != 1)) /*< do not unmap during `GC_init` */

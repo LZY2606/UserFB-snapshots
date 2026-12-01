@@ -46,6 +46,9 @@
 
 #include "gc_config_macros.h"
 
+/* Required by the allocation-lifetime forensics types (`uint64_t`). */
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -2913,6 +2916,96 @@ GC_API void GC_CALL GC_win32_free_heap(void);
 #if defined(__SYMBIAN32__)
 GC_API void GC_CALL GC_init_global_static_roots(void);
 #endif
+
+/**
+ * @name Allocation lifetime forensics
+ *
+ * Optional stable object identity tracking, enabled at build time with the
+ * CMake `enable_lifetime_tracking` option (which defines
+ * `GC_LIFETIME_TRACKING` while building the library).  When the feature is
+ * disabled, `GC_lifetime_lookup()` always returns 0 and
+ * `GC_take_lifetime_snapshot()` returns `GC_UNIMPLEMENTED`; the types below
+ * are still available so that client code including `gc/gc.h` compiles
+ * unchanged in either configuration.
+ *
+ * Every allocation successfully delivered by `GC_malloc()`,
+ * `GC_malloc_atomic()` or `GC_malloc_uncollectable()` receives a nonzero
+ * `uint64_t` identity that is unique within the process and assigned at
+ * delivery time (it is neither derived from the address nor from the
+ * collection count, and it is never reconstructed lazily).  The identity
+ * survives an in-place `GC_realloc()` (with the size updated) and moves
+ * together with the object on a relocating `GC_realloc()`; `GC_free()`,
+ * `GC_freezero()` and a completed collection that proves the object dead
+ * terminate the identity, so a later reuse of the same address is a fresh
+ * identity.
+ *
+ * The tracking metadata is owned by the collector and is kept in ordinary
+ * system memory (never in the tracked heap); it stores only integer
+ * addresses and therefore never keeps a recorded object alive.
+ */
+/*@{*/
+
+/**
+ * One record in a lifetime snapshot.  `id` is the stable process-unique
+ * identity; `base` is the base address of the allocation; `size` is the
+ * current allocation size in the sense of `GC_size()`; `kind` is the value
+ * returned by `GC_get_kind_and_size()`.
+ */
+typedef struct GC_lifetime_record {
+  uint64_t id;
+  uintptr_t base;
+  size_t size;
+  int kind;
+} GC_lifetime_record;
+
+/**
+ * An immutable-at-creation snapshot of all tracked allocations live at a
+ * consistent point in time.  `records` points to an array of `count`
+ * records sorted by ascending `id` with no duplicate ids.  The array and
+ * the structure itself are independently owned plain system memory; they
+ * are unaffected by later allocations, frees, collections or snapshots and
+ * must be released with `GC_free_lifetime_snapshot()`.
+ */
+typedef struct GC_lifetime_snapshot {
+  const GC_lifetime_record *records;
+  size_t count;
+} GC_lifetime_snapshot;
+
+/**
+ * Find the stable identity of the still-existing tracked allocation that
+ * contains `p`.  Both the base address and any valid interior address of a
+ * tracked object resolve to the same identity.  Returns 1 and writes `*id`
+ * when found; otherwise returns 0 and leaves `*id` untouched.  `NULL` is
+ * treated as "not found".
+ *
+ * Thread-safe; may be called concurrently with allocation, free, realloc
+ * and snapshot operations.
+ */
+GC_API int GC_CALL GC_lifetime_lookup(const void * /* `p` */,
+                                     uint64_t * /* `id` */);
+
+/**
+ * Take a consistent snapshot of all currently live tracked allocations.
+ * On success returns `GC_SUCCESS` and writes a newly allocated snapshot to
+ * `*out` (the caller owns it and must release it with
+ * `GC_free_lifetime_snapshot()`).  On failure returns a non-zero status
+ * (`GC_UNIMPLEMENTED` when the feature is disabled, `GC_NO_MEMORY` if the
+ * forensic state cannot be allocated or the identity space is exhausted
+ * and tracking has been latched unavailable) and does not modify `*out`.
+ * This call never triggers a garbage collection.
+ */
+GC_API int GC_CALL
+GC_take_lifetime_snapshot(GC_lifetime_snapshot ** /* `out` */);
+
+/**
+ * Release a snapshot previously returned by `GC_take_lifetime_snapshot()`.
+ * Accepts `NULL` (no-op).  Releasing a snapshot does not affect the GC
+ * heap or any other snapshot.
+ */
+GC_API void GC_CALL
+GC_free_lifetime_snapshot(GC_lifetime_snapshot * /* `snapshot` */);
+
+/*@}*/
 
 #ifdef __cplusplus
 } /* extern "C" */

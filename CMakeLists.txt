@@ -89,6 +89,11 @@ option(
     "Support tracking GC_malloc and friends for heap profiling tools"
     OFF
 )
+option(
+    enable_lifetime_tracking
+    "Track stable process-unique identities of delivered allocations and provide lifetime heap snapshots"
+    OFF
+)
 option(enable_gc_debug "Support for pointer back-tracing" OFF)
 option(enable_gc_dump "Enable GC_dump and similar debugging facility" ON)
 option(enable_java_finalization "Support for java finalization" ON)
@@ -227,6 +232,7 @@ set(SRC
     dyn_load.c
     finalize.c
     headers.c
+    lifetime.c
     mach_dep.c
     malloc.c
     mallocx.c
@@ -411,6 +417,10 @@ endif()
 
 if(enable_valgrind_tracking)
     add_definitions("-DVALGRIND_TRACKING")
+endif()
+
+if(enable_lifetime_tracking)
+    add_definitions("-DGC_LIFETIME_TRACKING")
 endif()
 
 if(enable_gc_debug)
