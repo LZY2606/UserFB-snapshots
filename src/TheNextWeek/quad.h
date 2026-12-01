@@ -60,6 +60,7 @@ class quad : public hittable {
         rec.t = t;
         rec.p = intersection;
         rec.mat = mat;
+        rec.object = this;
         rec.set_face_normal(r, normal);
 
         return true;

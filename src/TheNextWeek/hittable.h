@@ -15,6 +15,18 @@
 
 
 class material;
+class hittable;
+
+
+// Description of the linear center motion of a translating sphere.
+// Center(t) = center_at_zero + t * velocity for t in [0,1], matching the
+// two-center sphere constructor. Used by the rolling-shutter motion-vector
+// query to track a fixed sphere-local surface point.
+struct linear_sphere_motion {
+    point3 center_at_zero;
+    vec3   velocity;
+    double radius = 0.0;
+};
 
 
 class hit_record {
@@ -26,6 +38,11 @@ class hit_record {
     double u;
     double v;
     bool front_face;
+
+    // The leaf primitive that produced this hit. Set by the concrete
+    // primitives (sphere/quad); list/BVH traversal copies it through.
+    // Used to tell whether a target ray still hits the exact same instance.
+    const hittable* object = nullptr;
 
     void set_face_normal(const ray& r, const vec3& outward_normal) {
         // Sets the hit record normal vector.
@@ -44,6 +61,13 @@ class hittable {
     virtual bool hit(const ray& r, interval ray_t, hit_record& rec) const = 0;
 
     virtual aabb bounding_box() const = 0;
+
+    // Optional linear moving-sphere motion model for rolling-shutter
+    // motion vectors. Primitives that cannot supply one return false.
+    virtual bool linear_sphere_motion_model(linear_sphere_motion& out) const {
+        (void)out;
+        return false;
+    }
 };
 
 

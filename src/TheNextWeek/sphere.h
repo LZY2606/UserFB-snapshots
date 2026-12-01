@@ -62,11 +62,19 @@ class sphere : public hittable {
         rec.set_face_normal(r, outward_normal);
         get_sphere_uv(outward_normal, rec.u, rec.v);
         rec.mat = mat;
+        rec.object = this;
 
         return true;
     }
 
     aabb bounding_box() const override { return bbox; }
+
+    bool linear_sphere_motion_model(linear_sphere_motion& out) const override {
+        out.center_at_zero = center.origin();
+        out.velocity = center.direction();
+        out.radius = radius;
+        return true;
+    }
 
   private:
     ray center;
