@@ -3,7 +3,7 @@ override CXXFLAGS+=-std=c++0x -Wall
 
 CLEAN :=
 
-all: dump-sections dump-segments dump-syms dump-tree dump-lines find-pc
+all: dump-sections dump-segments dump-syms dump-tree dump-lines find-pc frame-relocate
 
 # Find libs
 export PKG_CONFIG_PATH=../elf:../dwarf
@@ -39,6 +39,10 @@ CLEAN += dump-lines dump-lines.o
 find-pc: find-pc.o $(LIBS)
 	$(LINK.cc) $^ $(LOADLIBES) $(LDLIBS) -o $@
 CLEAN += find-pc find-pc.o
+
+frame-relocate: frame-relocate.o $(LIBS)
+	$(LINK.cc) $^ $(LOADLIBES) $(LDLIBS) -o $@
+CLEAN += frame-relocate frame-relocate.o
 
 clean:
 	rm -f $(CLEAN) .*.d
