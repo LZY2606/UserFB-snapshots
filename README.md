@@ -242,6 +242,97 @@ particular, you may want to look at
 for many such triangle rendering functions. Feel free to copy any of
 them you want. Building and running the code will show you the output
 
+## Movable surface previews (h3d_reyes)
+
+[h3d_reyes.h](h3d_reyes.h) / [h3d_reyes.c](h3d_reyes.c) add a small,
+self-contained "preview" renderer for a bicubic Bezier patch that moves
+across a shutter while the camera has a thin lens. It is deliberately split
+into an owned, reusable *plan* and an offscreen *exposure* render:
+
+1. `h3d_reyes_plan_create()` copies the geometry/camera and prepares one
+   uniform parameter grid per patch. It computes, for every micro-triangle
+   edge, a conservative upper bound on the projected edge length over the
+   whole shutter and the whole lens disk. The tessellation is therefore
+   fixed once, and later exposures just provide different samples.
+2. `h3d_reyes_render()` takes a plan and any number of `(time, lens_x,
+   lens_y)` samples and accumulates a double-precision RGB exposure before
+   a single final quantisation into an A1R5G5B5 framebuffer.
+
+### Inputs
+
+`h3d_reyes_patch` holds two control nets `open[4][4][3]` and `close[4][4][3]`
+(laid out as `[v][u][xyz]`, evaluated as a tensor product of cubic Bernstein
+polynomials), four texture corners in the order `(0,0)`, `(1,0)`, `(1,1)`,
+`(0,1)` (bilinearly interpolated in `u`/`v`), and a borrowed `h3d_fb`
+texture. The texture must have power-of-two extents and must stay alive until
+the plan is freed. Control points are already in camera space: x right, y up,
+looking down `-z`, with `d = -z > 0`. Both control nets must keep every point
+within `[near_distance, far_distance]` at both shutter ends, which also keeps
+the continuous motion inside that range.
+
+`h3d_reyes_camera` supplies `width`/`height` (1..2048), `focal_pixels`,
+`focus_distance`, `lens_radius`, and `near_distance < far_distance`.
+`h3d_reyes_limits` supplies `max_edge_pixels`, `max_vertices` (summed over
+all patches) and `max_level` (0..12).
+
+The thin-lens projection used throughout is
+
+```
+sx = width/2  + F * ((x - lx)/d + lx/focus_distance)
+sy = height/2 - F * ((y - ly)/d + ly/focus_distance)
+```
+
+with `lx^2 + ly^2 <= lens_radius^2`.
+
+### The plan
+
+Each patch gets an `nu x nv` grid (both powers of two, at most
+`2^max_level`). The plan exposes the actual `nu`/`nv` in
+`plan->blocks[b]`, one `h3d_reyes_vertex` per parameter vertex (with its
+`block`, `u` and `v`), and one `h3d_reyes_edge` per distinct micro edge
+(horizontal, vertical, and the cell diagonal). Each cell is split along the
+`(0,0)`-`(1,1)` diagonal; the diagonal is stored once and shared by its two
+triangles. Each edge's `upper_bound` is an upper bound for the maximum over
+`t in [0,1]` and the lens disk of the projected endpoint distance, where both
+endpoints share the same `t`, `lx` and `ly`. The bound works on the actual
+rational projected difference in closed form (quadratic numerator over a
+positive denominator, plus a linear lens-parallax numerator), so it covers the
+continuum rather than a sampled time/lens grid, and it does not simply add
+the sweeps of the two endpoints. Planning fails (returns `NULL`) rather than
+producing a plan that violates `max_edge_pixels * (1 + 1e-6)`.
+
+A patch that moves far during the shutter is not tessellated more coarsely
+than the equivalent static patch when the motion itself does not stretch its
+projected edges.
+
+### Rendering
+
+`h3d_reyes_render(plan, samples, count, background, framebuffer, out_rgb)`
+accepts any non-empty array of samples. Every sample is validated first
+(`time` in `[0,1]`, lens point inside the disk); an invalid sample or an
+invalid output leaves the result untouched. Each sample is rendered with its
+own depth buffer (strict `>` depth test, so equal depths keep the first
+submitter: earlier block, then earlier cell, then the first of the two cell
+triangles). Geometry goes through the same production path used by
+`tests/t4_modelview.c`: `h3d_3dface_clip`, `h3d_3dface_normalize`,
+`h3d_viewport`, and `h3d_textured_triangle` (the shared submission helper is
+`h3d_3dface_submit_textured`). Textures use nearest-neighbour A1R5G5B5
+sampling without transparency.
+
+The result is `width * height * 3` doubles: per pixel and channel, the mean
+over the samples of the visible 5-bit value divided by 31, or the caller's
+background RGB (each in `[0,1]`) where nothing was covered. Only after the
+full average is computed is the framebuffer quantised (nearest). Plans hold
+copies of their geometry and camera, so the caller may free the input arrays
+after planning; two plans can be rendered interleaved without state leaking.
+The input `samples` are not modified.
+
+See [examples/reyes.c](examples/reyes.c) for a complete program writing
+`pinhole.ppm` and `exposure.ppm` plus a text report of the chosen grids and
+bounds. [tests/reyes.c](tests/reyes.c) checks the bounds against an
+independent dense reference, the planning edge cases, and the exposure
+semantics.
+
 ## What is the "v1" folder?
 
 It's the first version of the library that is now replaced. 

@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#define H3D_TEX_INTERPOLANTS 3
+
 // // ----------------------
 // //   Camera
 // // ----------------------
@@ -231,4 +233,59 @@ void h3d_model_matrix(vec3 pos, vec3 lookvec, vec3 up, vec3 scale, mat4 out) {
   // Apply scale such that it looks like it was applied first (this prevents
   // scaling applying skew to a rotated object)
   h3d_mat4_prescale_self(out, scale);
+}
+
+// ========================================
+// |        TEXTURED SUBMISSION           |
+// ========================================
+
+void h3d_textured_triangle(h3d_rasterface rv, h3d_fb *fb, h3d_fb *tex) {
+  H3DTRI_EASY_BEGIN(rv, fb->width, fb->height, linpol, H3D_TEX_INTERPOLANTS,
+                    bufi) {
+    // Strict greater-than: on equal depth the earlier submission wins.
+    if (linpol[2] > fb->dbuffer[bufi]) {
+      fb->dbuffer[bufi] = linpol[2];
+      // 1/z is linear across the triangle, need z for the texture coords
+      hfloat_t z = 1 / linpol[2];
+      fb->buffer[bufi] = H3D_FB_GETUV(tex, linpol[0] * z, linpol[1] * z);
+    }
+    H3DTRI_LINPOL3(linpol);
+  }
+  H3DTRI_SCAN_END(fb->width);
+}
+
+int h3d_3dface_submit_textured(h3d_3dface face, const vec2 uv[3], h3d_fb *fb,
+                               h3d_fb *tex) {
+  h3d_3dface staged;
+  int submitted = 0;
+  h3d_3dface clipfaces[H3D_MAXCLIP];
+  h3d_rasterface rface;
+
+  for (int v = 0; v < 3; v++) {
+    memcpy(staged[v].pos, face[v].pos, sizeof(vec4));
+    // For our perspective-correct textures, our interpolants are u/z, v/z,
+    // and 1/z
+    hfloat_t invz = 1 / staged[v].pos[H3DW];
+    staged[v].interpolants[0] = uv[v][H3DX] * invz;
+    staged[v].interpolants[1] = uv[v][H3DY] * invz;
+    staged[v].interpolants[2] = invz;
+  }
+
+  int tris = h3d_3dface_clip(staged, clipfaces, H3D_TEX_INTERPOLANTS);
+  for (int ti = 0; ti < tris; ti++) {
+    // You (perhaps unfortunately) still need to finalize the face. This
+    // lets you ignore backface culling if you want (we turn it on here)
+    if (!h3d_3dface_normalize(clipfaces[ti])) {
+      continue;
+    }
+    for (int v = 0; v < 3; v++) {
+      memcpy(rface[v].interpolants, clipfaces[ti][v].interpolants,
+             sizeof(hfloat_t) * H3D_TEX_INTERPOLANTS);
+      h3d_viewport(clipfaces[ti][v].pos, fb->width, fb->height,
+                   rface[v].pos);
+    }
+    h3d_textured_triangle(rface, fb, tex);
+    submitted++;
+  }
+  return submitted;
 }

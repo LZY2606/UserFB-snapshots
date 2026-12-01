@@ -463,4 +463,25 @@ static inline void h3d_3dface_normal(h3d_3dface face, vec3 normal) {
 // the out array has enough space (H3D_MAXCLIP)
 int h3d_3dface_clip(h3d_3dface face, h3d_3dface *out, int numinterpolants);
 
+// ========================================
+// |        TEXTURED SUBMISSION           |
+// ========================================
+
+// The standard perspective-correct, nearest-neighbour A1R5G5B5 texture
+// shader over one already-projected raster triangle.  Interpolants are
+// u/z, v/z and 1/z; depth uses a strict greater-than comparison, so equal
+// depths keep the first submitted pixel.  This is the production version of
+// the shader originally in tests/t4_modelview.c.
+void h3d_textured_triangle(h3d_rasterface rv, h3d_fb *fb, h3d_fb *tex);
+
+// Submit a single 3d face through the standard pipeline: build the
+// perspective-correct interpolants (u/w, v/w, 1/w) from the given per-vertex
+// texture coordinates, clip with h3d_3dface_clip, discard backfaces with
+// h3d_3dface_normalize, convert with h3d_viewport, and run
+// h3d_textured_triangle.  face positions are homogeneous clip-space
+// coordinates (as produced by the perspective matrix).  fb and tex are the
+// target framebuffer and texture.  Returns the number of triangles submitted.
+int h3d_3dface_submit_textured(h3d_3dface face, const vec2 uv[3], h3d_fb *fb,
+                               h3d_fb *tex);
+
 #endif
