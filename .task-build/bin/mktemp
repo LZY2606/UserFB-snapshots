@@ -1,0 +1,5 @@
+#!/bin/bash
+# In-sandbox shim: macOS /usr/bin/mktemp hard-codes a denied $TMPDIR.
+# run.sh always cds to the repo root, so create the temp file in the
+# writable in-repo build directory instead.
+exec /usr/bin/mktemp .task-build/output.XXXXXXXXXX
