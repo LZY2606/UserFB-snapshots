@@ -24,6 +24,9 @@
 #ifndef A52_H
 #define A52_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifndef LIBA52_DOUBLE
 typedef float sample_t;
 #else
@@ -57,6 +60,32 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
 void a52_dynrng (a52_state_t * state,
 		 sample_t (* call) (sample_t, void *), void * data);
 int a52_block (a52_state_t * state);
+
+/*
+ * Gap bridging (see doc/bridge.txt for the full contract).
+ *
+ * a52_bridge_frame() stages one fully-valid future frame ("next") that
+ * follows a gap of "missing" (1 or 2) AC-3 frames, using the last fully
+ * decoded frame on this instance as the left endpoint.  The compressed
+ * buffer is parsed and copied internally, so the caller may free or
+ * overwrite "next" once this returns 0.  It performs the same flags/level
+ * negotiation as a52_frame() and writes the effective output layout into
+ * *flags and level into *level.  All validation happens before the
+ * instance is touched; on failure *flags and *level are left unchanged.
+ *
+ * After a successful a52_bridge_frame(), a52_bridge_block() produces, in
+ * playout order, the missing*6 interpolated blocks followed by the 6 real
+ * blocks of the future frame.  Each call leaves 256 planar PCM samples per
+ * output channel in a52_samples() and returns 0; once fully drained it
+ * returns 1 without changing the audio state.  While a bridge is pending
+ * or draining, the ordinary a52_frame/a52_block entry points and a second
+ * a52_bridge_frame() call reject without disturbing the queued content.
+ */
+int a52_bridge_frame (a52_state_t * state, const uint8_t * next,
+		      size_t length, unsigned missing, int * flags,
+		      sample_t * level, sample_t bias);
+int a52_bridge_block (a52_state_t * state);
+
 void a52_free (a52_state_t * state);
 
 #endif /* A52_H */

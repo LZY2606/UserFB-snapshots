@@ -73,6 +73,13 @@ a52_state_t * a52_init (uint32_t mm_accel)
 
     state->lfsr_state = 1;
 
+    state->bridge_mode = 0;
+    state->bridge_have_left = 0;
+    state->bridge_index = 0;
+    state->bridge_total = 0;
+    state->bridge = NULL;
+    state->frame_block_count = 0;
+
     a52_imdct_init (mm_accel);
 
     return state;
@@ -136,6 +143,10 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
     int chaninfo;
     int acmod;
 
+    /* a queued/draining bridge owns the instance until it is drained */
+    if (state->bridge_mode)
+	return 1;
+
     state->fscod = buf[4] >> 6;
     state->halfrate = halfrate[buf[5] >> 3];
     state->acmod = acmod = buf[6] >> 5;
@@ -197,6 +208,30 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
 	} while (addbsil--);
     }
 
+    state->frame_block_count = 0;
+
+    return 0;
+}
+
+int a52_block (a52_state_t * state)
+{
+    int err;
+
+    if (state->bridge_mode)
+	return 1;
+    if (state->frame_block_count >= 6)
+	return 1;
+
+    err = a52_block_parse (state);
+    if (err)
+	return err;
+
+    a52_bridge_capture_left (state);
+    a52_block_synth (state);
+
+    state->frame_block_count++;
+    if (state->frame_block_count == 6)
+	state->bridge_have_left = 1;
     return 0;
 }
 
@@ -519,7 +554,7 @@ static void coeff_get_coupling (a52_state_t * state, int nfchans,
     }
 }
 
-int a52_block (a52_state_t * state)
+int a52_block_parse (a52_state_t * state)
 {
     static const uint8_t nfchans_tbl[] = {2, 1, 2, 3, 3, 4, 4, 5, 1, 1, 2};
     static int rematrix_band[4] = {25, 37, 61, 253};
@@ -535,6 +570,8 @@ int a52_block (a52_state_t * state)
 
     for (i = 0; i < nfchans; i++)
 	blksw[i] = bitstream_get (state, 1);
+    for (i = 0; i < 5; i++)
+	state->cur_blksw[i] = (i < nfchans) ? blksw[i] : 0;
 
     for (i = 0; i < nfchans; i++)
 	dithflag[i] = bitstream_get (state, 1);
@@ -821,17 +858,54 @@ int a52_block (a52_state_t * state)
 
     if (state->lfeon) {
 	if (state->output & A52_LFE) {
+	    /* dequantize the LFE spectrum now; the long-block IMDCT is
+	     * deferred to a52_block_synth() so the raw spectrum can be
+	     * captured as a bridge endpoint. */
 	    coeff_get (state, samples - 256, &state->lfe_expbap, &quantizer,
 		       state->dynrng, 0, 7);
 	    for (i = 7; i < 256; i++)
 		(samples-256)[i] = 0;
-	    a52_imdct_512 (samples - 256, samples + 1536 - 256, state->bias);
 	} else {
 	    /* just skip the LFE coefficients */
 	    coeff_get (state, samples + 1280, &state->lfe_expbap, &quantizer,
 		       0, 0, 7);
 	}
     }
+
+    /* remember the synthesis parameters; everything from here on used to
+     * run inline but now lives in a52_block_synth(). */
+    for (i = 0; i < 5; i++)
+	state->cur_coeff[i] = coeff[i];
+    state->cur_chanbias = chanbias;
+
+#ifdef A52_BRIDGE_TEST
+    a52_test_stash_block (state);
+#endif
+
+    return 0;
+}
+
+/*
+ * Downmix + IMDCT half of a block.  Runs on the source spectra left in
+ * state->samples by a52_block_parse(), updating the per-channel overlap
+ * history and producing the 256 planar PCM samples returned to the caller.
+ */
+void a52_block_synth (a52_state_t * state)
+{
+    static const uint8_t nfchans_tbl[] = {2, 1, 2, 3, 3, 4, 4, 5, 1, 1, 2};
+    int i, nfchans;
+    uint8_t * blksw = state->cur_blksw;
+    sample_t * coeff = state->cur_coeff;
+    int chanbias = state->cur_chanbias;
+    sample_t * samples = state->samples;
+
+    if (state->output & A52_LFE)
+	samples += 256;	/* shift for LFE channel */
+
+    if (state->lfeon && (state->output & A52_LFE))
+	a52_imdct_512 (samples - 256, samples + 1536 - 256, state->bias);
+
+    nfchans = nfchans_tbl[state->acmod];
 
     i = 0;
     if (nfchans_tbl[state->output & A52_CHANNEL_MASK] < nfchans)
@@ -856,7 +930,7 @@ int a52_block (a52_state_t * state)
 		if (blksw[i])
 		    a52_imdct_256 (samples + 256 * i, samples + 1536 + 256 * i,
 				   bias);
-		else 
+		else
 		    a52_imdct_512 (samples + 256 * i, samples + 1536 + 256 * i,
 				   bias);
 	    } else {
@@ -885,17 +959,16 @@ int a52_block (a52_state_t * state)
 	    for (i = 0; i < nfchans; i++)
 		a52_imdct_256 (samples + 256 * i, samples + 1536 + 256 * i,
 			       state->bias);
-	else 
+	else
 	    for (i = 0; i < nfchans; i++)
 		a52_imdct_512 (samples + 256 * i, samples + 1536 + 256 * i,
 			       state->bias);
     }
-
-    return 0;
 }
 
 void a52_free (a52_state_t * state)
 {
+    a52_bridge_reset (state);
     free (state->samples);
     free (state);
 }

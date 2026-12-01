@@ -1,0 +1,131 @@
+AC-3 GAP BRIDGING IN LIBA52
+===========================
+
+This note describes the spectral gap-bridging path added on top of the
+ordinary a52_frame()/a52_block() decoder.  It fills one or two missing
+48 kHz AC-3 frames by interpolating between the source spectra of the last
+good block before the gap and the first good block after it, instead of
+repeating the last PCM block or emitting silence.
+
+Scope
+-----
+The bridge path accepts 48 kHz 3F2R input, optionally with an LFE channel.
+"missing" must be 1 or 2.  The supported output layouts are the full source
+layout (A52_3F2R, optionally with A52_LFE), A52_MONO, A52_STEREO and
+A52_DOLBY.  The instance must have fully decoded at least one frame before
+the gap, the frame before and the frame after the gap must share the same
+channel layout and sample rate, and the output layout requested for the
+bridge must equal the one used up to that point - mid-stream output layout
+switches are rejected.
+
+
+The two entry points and how they connect
+-----------------------------------------
+The ordinary streaming entry points are unchanged and stay compatible with
+existing callers:
+
+    a52_frame()  - parse one compressed frame's header and set up the
+                   downmix/level/DRC configuration.
+    a52_block()  - parse and immediately synthesize one of the frame's six
+                   blocks, leaving 256 planar PCM samples per output channel
+                   in a52_samples().
+
+a52_block() is now split internally into two stages that used to be one
+monolithic routine:
+
+    a52_block_parse()  - bitstream read, dequantization, coupling,
+                         rematrixing and level/DRC scaling.  It leaves the
+                         post-gain source spectra in state->samples and
+                         records the per-channel block-switch flags and the
+                         synthesis gain/bias metadata.  No IMDCT runs and the
+                         overlap/add delay history is not touched.
+    a52_block_synth()  - downmix/upmix and the long (512) or short (256)
+                         IMDCT, producing the 256 PCM samples and advancing
+                         the per-channel delay history.
+
+The bridge entry points sit on top of that split:
+
+    a52_bridge_frame(state, next, length, missing, flags, level, bias)
+        Stage the first complete frame that follows the gap.  The whole
+        frame is validated and parsed up front - including all six calls to
+        a52_block_parse() - but never synthesized, so the live delay history
+        and the previous frame's tail are untouched.  Everything needed to
+        play it later is copied into a bounded, single-allocation workspace,
+        after which the caller may free or overwrite "next".  On success it
+        returns 0 and, like a52_frame(), writes the effective output layout
+        to *flags and the effective level to *level.
+
+    a52_bridge_block(state)
+        Produce one block per call in playout order: first the
+        missing * 6 interpolated blocks, then the six real blocks of the
+        future frame.  Each call leaves 256 planar PCM samples per output
+        channel in a52_samples() and returns 0; once everything has been
+        drained it returns 1 without changing the audio state.  After
+        draining, ordinary a52_frame()/a52_block() decoding may resume, or
+        another gap may be bridged.
+
+While a bridge is queued or draining, the ordinary a52_frame()/a52_block()
+entry points and a second a52_bridge_frame() call return nonzero without
+advancing or replacing the content being drained.
+
+
+Look-ahead / waiting rule
+-------------------------
+Bridging is a look-ahead operation: the caller keeps decoding normally up
+to the last complete frame before the dropout, then waits until it has the
+first complete good frame after the dropout.  That future frame is handed to
+a52_bridge_frame(); the decoder synthesizes the missing material only when
+the caller subsequently pulls blocks with a52_bridge_block().  Because the
+future frame is fully copied during a52_bridge_frame(), the compressed input
+buffer is not needed again during playout - nothing is re-read from the
+caller's buffer at synthesis time, and no whole-track history is retained.
+Only the current future frame, the two endpoint blocks and the decoder
+state are stored.
+
+
+Endpoint and spectrum rules
+---------------------------
+The endpoints are the last block of the previous good frame (left) and the
+first block of the future frame (right), captured after dequantization,
+coupling, rematrixing and the frame's level/DRC processing, but before any
+downmix or IMDCT.  Each full-bandwidth channel keeps its own block-switch
+type; the LFE channel is always treated as a long block and its unused bins
+above bin 6 are zero.
+
+Bridging interpolates only on a long-block basis.  If an endpoint channel is
+a short (block-switched) block, that channel's whole endpoint spectrum is
+taken as zero - the two interleaved short transforms are never read as one
+long spectrum.  The staged future blocks keep their own original long/short
+types and gains and are only synthesized after the gap has been filled, so
+they play through the same overlap history as everything else.
+
+With K = missing * 6, fill block j (j = 1..K) uses, per source channel and
+frequency bin,
+
+    spec_j = (1 - j/(K+1)) * left + (j/(K+1)) * right
+
+and every fill block is synthesized with a long transform.  This is the
+content contract: there is no extra energy normalization, no absolute-value
+step and no per-block phase reset.  Fill blocks do not get a second DRC or
+level application (the endpoint spectra already carry the gain they were
+formed with); the output bias is applied exactly once, at final PCM
+synthesis.  The previous and future frames may use different levels: the
+future frame is processed with this call's level while the old endpoint
+keeps the gain it was captured with.
+
+
+Validation and failure atomicity
+--------------------------------
+All checks happen before the instance is modified: null pointers, "missing"
+out of range, a length that does not match the sync-header frame size, a
+failed end-of-frame CRC, an unsupported layout/sample rate, an output layout
+switch, and the absence of a fully decoded preceding frame are all rejected,
+with *flags and *level left unchanged.  A syntactically valid but
+unsupported or otherwise failing frame is rolled back via a full state
+snapshot, so subsequent ordinary playback is never corrupted.  The dynamic
+range policy is the library default throughout; the DRC callback is not
+changed during a bridge.
+
+Test-only observation points (the post-gain source spectra, block-switch
+types and the staged fill/future spectra) are compiled in only when
+A52_BRIDGE_TEST is defined and are not exposed by a normal build.

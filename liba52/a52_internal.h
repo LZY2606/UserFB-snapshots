@@ -32,6 +32,36 @@ typedef struct {
     int8_t bap[256];		/* derived channel bit allocation */
 } expbap_t;
 
+/*
+ * One captured source-channel spectrum, taken after dequantization,
+ * coupling, rematrixing and the frame's level/DRC gain, but before any
+ * downmix or IMDCT.  blksw records the transform that produced it; short
+ * (block-switched) endpoints are stored with blksw=1 and zeroed spectra,
+ * since the two interleaved short transforms must not be read as one long
+ * spectrum.  LFE channels always use blksw=0 (long transform).
+ */
+typedef struct {
+    sample_t coeff[256];
+    uint8_t blksw;
+} a52_bridge_ch_t;
+
+#define A52_BRIDGE_NCH 6	/* 5 full-bandwidth channels + LFE */
+
+/* A bridge endpoint: one block's worth of source channels. */
+typedef struct {
+    a52_bridge_ch_t ch[A52_BRIDGE_NCH]; /* 0..4 full-bandwidth, 5 = LFE */
+} a52_bridge_endpoint_t;
+
+/* One fully parsed but not yet synthesized future block. */
+typedef struct {
+    sample_t spec[A52_BRIDGE_NCH][256]; /* gain/DRC-scaled source spectra */
+    sample_t coeff[5];			/* synth per-channel gain */
+    uint8_t blksw[5];			/* full-bandwidth block switches */
+    uint8_t chanbias;			/* synth bias mask */
+} a52_bridge_block_t;
+
+struct a52_bridge;
+
 struct a52_state_s {
     uint8_t fscod;		/* sample rate */
     uint8_t halfrate;		/* halfrate factor */
@@ -85,7 +115,82 @@ struct a52_state_s {
 
     sample_t * samples;
     int downmixed;
+
+    /* --- block parse / synthesis split (see parse.c, bridge.c) --- */
+    /* a52_block_parse() leaves the dequantized, coupled, rematrixed and
+     * gain/DRC-scaled source spectra in samples[] and records the metadata
+     * a52_block_synth() needs for the downmix + IMDCT half. */
+    uint8_t cur_blksw[5];	/* per full-bandwidth channel block switch */
+    sample_t cur_coeff[5];	/* per-channel gain used by the synth half */
+    int cur_chanbias;		/* channels that must not receive bias */
+    int frame_block_count;	/* blocks decoded since the last a52_frame */
+
+    /* --- gap bridging state --- */
+    int bridge_mode;		/* 0 = idle, 1 = bridge queued/draining */
+    int bridge_have_left;	/* a full prior frame supplied a left end */
+    int bridge_index;		/* next block to drain (0 .. total + 5) */
+    int bridge_total;		/* K = missing * 6 interpolated blocks */
+    a52_bridge_endpoint_t left_endpoint; /* last block of last good frame */
+    struct a52_bridge * bridge;	/* bounded staging workspace (malloc'd) */
+
+#ifdef A52_BRIDGE_TEST
+    /* raw spectrum of the most recently parsed block (test builds only) */
+    sample_t test_spec[A52_BRIDGE_NCH][256];
+    uint8_t test_blksw[5];
+    int test_chanbias;
+    /* most recently synthesized interpolated (fill) block spectra */
+    sample_t test_fill_spec[A52_BRIDGE_NCH][256];
+    int test_fill_valid;
+#endif
 };
+
+struct a52_bridge {
+    unsigned missing;		/* 1 or 2 missing frames */
+    int lfeon;			/* source LFE present */
+    int acmod;			/* source acoustic mode */
+    int output;			/* effective output layout (incl. LFE) */
+    sample_t clev, slev;
+    sample_t bias;
+    a52_bridge_endpoint_t right;/* first block of the future frame */
+    a52_bridge_block_t future[6];
+};
+
+/* split of the old monolithic a52_block() */
+int a52_block_parse (a52_state_t * state);
+void a52_block_synth (a52_state_t * state);
+
+/* capture the current block's source spectra as a bridge left endpoint */
+void a52_bridge_capture_left (a52_state_t * state);
+
+/* ATSC A/52 end-of-frame CRC; returns 1 when the frame passes. */
+int a52_crc_check (const uint8_t * buf, int length);
+
+/* bounded bridge workspace lifecycle */
+struct a52_bridge * a52_bridge_alloc (void);
+void a52_bridge_reset (a52_state_t * state);
+
+#ifdef A52_BRIDGE_TEST
+/* read-only observers for tests/bridge_contract.c; not built normally. */
+const sample_t * a52_test_endpoint_spec (a52_state_t * state, int which,
+					 int ch);
+int a52_test_endpoint_blksw (a52_state_t * state, int which, int ch);
+const sample_t * a52_test_future_spec (a52_state_t * state, int blk,
+				       int ch);
+int a52_test_future_blksw (a52_state_t * state, int blk, int ch);
+int a52_test_future_chanbias (a52_state_t * state, int blk);
+sample_t a52_test_future_coeff (a52_state_t * state, int blk, int ch);
+int a52_test_bridge_mode (a52_state_t * state);
+int a52_test_bridge_index (a52_state_t * state);
+int a52_test_bridge_total (a52_state_t * state);
+/* raw, post-gain spectrum/type of the most recently parsed block */
+const sample_t * a52_test_last_spec (a52_state_t * state, int ch);
+int a52_test_last_blksw (a52_state_t * state, int ch);
+int a52_test_last_chanbias (a52_state_t * state);
+sample_t a52_test_last_coeff (a52_state_t * state, int ch);
+sample_t a52_test_slev (a52_state_t * state);
+const sample_t * a52_test_fill_spec (a52_state_t * state, int ch);
+void a52_test_stash_block (a52_state_t * state);
+#endif
 
 #define LEVEL_PLUS6DB 2.0
 #define LEVEL_PLUS3DB 1.4142135623730951

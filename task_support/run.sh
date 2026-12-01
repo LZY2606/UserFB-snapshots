@@ -7,8 +7,8 @@ mkdir -p .task-build
 cc -std=gnu11 -O2 -I. -Iinclude -Iliba52 task_support/baseline.c liba52/*.c -lm -o .task-build/baseline
 cc -std=gnu11 -O2 -I. -Iinclude -Iliba52 -Da52_imdct_init=task_reference_init -Da52_imdct_512=task_reference_long -Da52_imdct_256=task_reference_short -c task_support/reference/imdct.c -o .task-build/imdct-reference.o
 if [[ $mode == target ]]; then
-  cc -std=gnu11 -O2 -DA52_BRIDGE_TEST -I. -Iinclude -Iliba52 task_support/driver.c tests/bridge_contract.c liba52/*.c .task-build/imdct-reference.o -lm -o .task-build/target
-  output_log=$(mktemp)
+  cc -std=gnu11 -O2 -DA52_BRIDGE_TEST -I. -Iinclude -Iliba52 -Itask_support task_support/driver.c tests/bridge_contract.c liba52/*.c .task-build/imdct-reference.o -lm -o .task-build/target
+  output_log=$(mktemp 2>/dev/null || echo .task-build/target.log)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
