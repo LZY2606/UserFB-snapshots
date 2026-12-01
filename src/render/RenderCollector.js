@@ -3,6 +3,10 @@ import { LightingData } from './LightingData.js';
 import { RenderStates } from './RenderStates.js';
 import { RenderQueue } from './RenderQueue.js';
 import { Sphere } from '../math/Sphere.js';
+import { Box3 } from '../math/Box3.js';
+
+/** Maximum number of ReflectionVolume candidates stored for one renderable. */
+const MAX_REFLECTION_CANDIDATES = 4;
 
 /**
  * RenderCollector traverses the scene graph and collects all necessary rendering information.
@@ -30,6 +34,25 @@ class RenderCollector {
 
 		this._lightingNeedsUpdate = true;
 		this._skeletonVersion = 1;
+
+		/**
+		 * Whether local reflection volumes take part in collection.
+		 * ReflectionProbe temporarily disables this while capturing its cubemap,
+		 * and restores it afterwards (even when rendering throws).
+		 * @type {boolean}
+		 * @default true
+		 */
+		this.localReflectionEnabled = true;
+
+		// ReflectionVolume nodes found during the current traversal.
+
+		this._reflectionVolumes = [];
+
+		// Reusable scratch objects.
+
+		this._meshWorldBox = new Box3();
+		this._volumeWorldBox = new Box3();
+		this._candidateList = [];
 
 		const _boundingSphere = new Sphere();
 
@@ -139,6 +162,12 @@ class RenderCollector {
 			lightingData.begin();
 		}
 
+		// Refresh the volume list for this traversal in a dedicated pre-pass,
+		// so volumes are known even when they are declared after meshes in the graph.
+
+		this._reflectionVolumes.length = 0;
+		this._collectReflectionVolumes(scene);
+
 		renderQueue.begin();
 
 		this._traverseAndCollect(scene, camera, renderQueue);
@@ -167,6 +196,79 @@ class RenderCollector {
 		return renderQueue;
 	}
 
+	/**
+	 * Build the conservative ReflectionVolume candidate snapshot for a mesh.
+	 * A volume is kept whenever the mesh world bounding box overlaps the volume
+	 * world box, including meshes that merely pierce the box with their center outside.
+	 * @param {Object3D} object - The mesh being collected.
+	 * @returns {ReflectionVolume[]} The sorted candidate snapshot (may be empty).
+	 */
+	_collectReflectionCandidates(object) {
+		const candidates = this._candidateList;
+		candidates.length = 0;
+
+		if (!this.localReflectionEnabled) {
+			return candidates;
+		}
+
+		const volumes = this._reflectionVolumes;
+		if (volumes.length === 0) {
+			return candidates;
+		}
+
+		// World-space axis aligned box of the mesh.
+
+		const meshBox = this._meshWorldBox;
+		meshBox.copy(object.geometry.boundingBox).applyMatrix4(object.worldMatrix);
+
+		for (let i = 0, l = volumes.length; i < l; i++) {
+			const volume = volumes[i];
+
+			const volumeBox = this._volumeWorldBox;
+			volume.getWorldBox(volumeBox);
+
+			// Conservative AABB overlap test. Boxes touching at a face count as overlap.
+			if (intersectsBox(meshBox, volumeBox)) {
+				candidates.push(volume);
+			}
+		}
+
+		if (candidates.length > MAX_REFLECTION_CANDIDATES) {
+			// Explicit failure instead of silently dropping probes by center distance.
+			throw new RangeError(
+				'RenderCollector: mesh "' + (object.name || object.id) + '" overlaps ' +
+				candidates.length + ' ReflectionVolumes, but at most ' +
+				MAX_REFLECTION_CANDIDATES + ' are supported.'
+			);
+		}
+
+		// Deterministic order, shared by the CPU collection and the shader uniforms.
+		candidates.sort(function(a, b) {
+			return a.id - b.id;
+		});
+
+		return candidates;
+	}
+
+	/**
+	 * Pre-pass that gathers all visible, still attached ReflectionVolume nodes.
+	 * @param {Object3D} object
+	 */
+	_collectReflectionVolumes(object) {
+		if (!object.visible) {
+			return;
+		}
+
+		if (object.isReflectionVolume && object.parent !== null) {
+			this._reflectionVolumes.push(object);
+		}
+
+		const children = object.children;
+		for (let i = 0, l = children.length; i < l; i++) {
+			this._collectReflectionVolumes(children[i]);
+		}
+	}
+
 	_traverseAndCollect(object, camera, renderQueue) {
 		if (!object.visible) {
 			return;
@@ -174,7 +276,8 @@ class RenderCollector {
 
 		if (object.isMesh) {
 			if (this.checkVisibility(object, camera)) {
-				renderQueue.push(object, camera);
+				const reflectionCandidates = this._collectReflectionCandidates(object);
+				renderQueue.push(object, camera, reflectionCandidates);
 				if (object.skeleton) {
 					_skeletons.add(object.skeleton);
 				}
@@ -193,4 +296,17 @@ class RenderCollector {
 
 const _skeletons = new Set();
 
-export { RenderCollector };
+// Axis aligned box overlap test, inclusive of touching faces.
+function intersectsBox(a, b) {
+	if (a.isEmpty() || b.isEmpty()) {
+		return false;
+	}
+
+	if (a.max.x < b.min.x || a.min.x > b.max.x) return false;
+	if (a.max.y < b.min.y || a.min.y > b.max.y) return false;
+	if (a.max.z < b.min.z || a.min.z > b.max.z) return false;
+
+	return true;
+}
+
+export { RenderCollector, MAX_REFLECTION_CANDIDATES };

@@ -61,7 +61,7 @@ class WebGLPrograms {
 		}
 	}
 
-	generateProps(material, object, lightingState, renderStates) {
+	generateProps(material, object, lightingState, renderStates, reflectionCandidates) {
 		const state = this._state;
 		const capabilities = this._capabilities;
 
@@ -70,6 +70,13 @@ class WebGLPrograms {
 		const logarithmicDepthBuffer = renderStates.scene.logarithmicDepthBuffer;
 		const disableShadowSampler = renderStates.scene.disableShadowSampler;
 		const numClippingPlanes = (material.clippingPlanes && material.clippingPlanes.length > 0) ? material.clippingPlanes.length : renderStates.scene.numClippingPlanes;
+
+		// Local reflection only supports the PBR workflows on WebGL2, and only when
+		// the material does not explicitly force its own envMap.
+		const useLocalReflection = capabilities.version >= 2
+			&& isPBRMaterial(material)
+			&& !material.envMap
+			&& !!reflectionCandidates && reflectionCandidates.length > 0;
 
 		const HAS_CLEARCOAT = material.clearcoat > 0;
 
@@ -118,6 +125,8 @@ class WebGLPrograms {
 
 		props.useEnvMap = HAS_ENVMAP;
 		props.envMapCombine = HAS_ENVMAP && material.envMapCombine;
+
+		props.useLocalReflection = useLocalReflection;
 
 		props.useClearcoat = HAS_CLEARCOAT;
 		props.useClearcoatMap = HAS_CLEARCOATMAP;
@@ -270,6 +279,10 @@ function getTextureEncodingFromMap(map) {
 	}
 
 	return encoding;
+}
+
+function isPBRMaterial(material) {
+	return material.type === MATERIAL_TYPE.PBR || material.type === MATERIAL_TYPE.PBR2;
 }
 
 function getEncodingComponents(encoding) {
@@ -462,6 +475,8 @@ function createProgram(gl, defines, props, vertex, fragment) {
 		props.useEnvMap ? '#define USE_ENV_MAP' : '',
 		props.envMapCombine ? '#define ' + props.envMapCombine : '',
 
+		props.useLocalReflection ? '#define USE_LOCAL_REFLECTION' : '',
+
 		props.useClearcoat ? '#define USE_CLEARCOAT' : '',
 		props.useClearcoatMap ? '#define USE_CLEARCOATMAP' : '',
 		props.useClearcoatRoughnessMap ? '#define USE_CLEARCOAT_ROUGHNESSMAP' : '',
@@ -631,4 +646,4 @@ function unrollLoops(string) {
 
 const extensionPattern = /#extension .*/g;
 
-export { WebGLPrograms };
+export { WebGLPrograms, isPBRMaterial };

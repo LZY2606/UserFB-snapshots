@@ -1,4 +1,4 @@
-import { WebGLPrograms } from './WebGLPrograms.js';
+import { WebGLPrograms, isPBRMaterial } from './WebGLPrograms.js';
 import { WebGLCapabilities } from './WebGLCapabilities.js';
 import { WebGLConstants } from './WebGLConstants.js';
 import { WebGLState } from './WebGLState.js';
@@ -22,6 +22,23 @@ import { TEXTURE_FILTER } from '../const.js';
 const helpVector4 = new Vector4();
 const helpMatrix3 = new Matrix3();
 const helpMatrix4 = new Matrix4();
+const helpInverseMatrix4 = new Matrix4();
+
+const LOCAL_REFLECTION_VOLUME_COUNT = 4;
+
+// Reusable per-draw local reflection uniform block. Flat typed arrays match the
+// PureArrayUniform setters (mat4/vec4/int arrays) and the samplerCube array setter.
+const _localReflectionData = {
+	matrix: new Float32Array(16 * LOCAL_REFLECTION_VOLUME_COUNT),
+	invMatrix: new Float32Array(16 * LOCAL_REFLECTION_VOLUME_COUNT),
+	params: new Float32Array(4 * LOCAL_REFLECTION_VOLUME_COUNT),
+	capture: new Float32Array(4 * LOCAL_REFLECTION_VOLUME_COUNT),
+	maxMip: new Int32Array(LOCAL_REFLECTION_VOLUME_COUNT),
+	flip: new Int32Array(LOCAL_REFLECTION_VOLUME_COUNT),
+	maps: new Array(LOCAL_REFLECTION_VOLUME_COUNT).fill(null),
+	count: 0,
+	specular: 1
+};
 
 const influencesList = new WeakMap();
 const morphInfluences = new Float32Array(8);
@@ -304,6 +321,15 @@ class WebGLRenderer extends ThinRenderer {
 		const group = renderable.group;
 		const fog = material.fog ? sceneData.fog : null;
 
+		// Per-renderable ReflectionVolume candidate snapshot collected by RenderCollector.
+		const reflectionCandidates = renderable.reflectionCandidates || [];
+
+		// Local reflection only runs on WebGL2 PBR materials without an explicit envMap.
+		const useLocalReflection = capabilities.version >= 2
+			&& isPBRMaterial(material)
+			&& !material.envMap
+			&& reflectionCandidates.length > 0;
+
 		const lightingGroup = getLightingGroup(renderStates.lighting, material);
 		const lightingState = this._lights.setLightingGroup(lightingGroup, passInfo, this.lightingOptions, cameraData).state;
 		const hasLighting = lightingState.hasLight();
@@ -337,6 +363,8 @@ class WebGLRenderer extends ThinRenderer {
 				material.needsUpdate = true;
 			} else if (materialProperties.envMap !== _envData.map) {
 				material.needsUpdate = true;
+			} else if (materialProperties.useLocalReflection !== useLocalReflection) {
+				material.needsUpdate = true;
 			} else if (materialProperties.numClippingPlanes !== numClippingPlanes) {
 				material.needsUpdate = true;
 			} else if (materialProperties.logarithmicDepthBuffer !== sceneData.logarithmicDepthBuffer) {
@@ -364,11 +392,12 @@ class WebGLRenderer extends ThinRenderer {
 		// Update program if needed.
 
 		if (material.needsUpdate) {
-			this._materials.updateProgram(material, object, lightingState, renderStates, this.shaderCompileOptions);
+			this._materials.updateProgram(material, object, lightingState, renderStates, this.shaderCompileOptions, reflectionCandidates);
 
 			materialProperties.fog = fog;
 			materialProperties.envMap = _envData.map;
 			materialProperties.logarithmicDepthBuffer = sceneData.logarithmicDepthBuffer;
+			materialProperties.useLocalReflection = useLocalReflection;
 
 			materialProperties.hasLighting = hasLighting;
 			materialProperties.lightingFactors = lightingState.copyTo(materialProperties.lightingFactors);
@@ -434,6 +463,11 @@ class WebGLRenderer extends ThinRenderer {
 			this._uploadSkeleton(uniforms, object, sceneData);
 		}
 
+		// build the per-draw local ReflectionVolume uniform snapshot
+		if (useLocalReflection) {
+			this._fillLocalReflectionData(reflectionCandidates, sceneData);
+		}
+
 		// upload other uniforms
 		for (let n = 0, ll = uniforms.seq.length; n < ll; n++) {
 			const uniform = uniforms.seq[n];
@@ -477,6 +511,12 @@ class WebGLRenderer extends ThinRenderer {
 			// uniforms about environment map
 			if (internalGroup === 5) {
 				uniform.internalFun(_envData, textures);
+				continue;
+			}
+
+			// per-draw local ReflectionVolume uniforms
+			if (internalGroup === 6) {
+				uniform.internalFun(_localReflectionData, textures);
 				continue;
 			}
 
@@ -665,6 +705,65 @@ class WebGLRenderer extends ThinRenderer {
 	 */
 	setFramebufferExternal(renderTarget, webglFramebuffer) {
 		this._renderTargets.setFramebufferExternal(renderTarget, webglFramebuffer);
+	}
+
+	/**
+	 * Fill the reusable local reflection uniform block from the candidate volumes.
+	 * Borrowed cubemaps are only bound here, never disposed or recreated.
+	 * @param {ReflectionVolume[]} candidates
+	 * @param {SceneData} sceneData
+	 */
+	_fillLocalReflectionData(candidates, sceneData) {
+		const textures = this._textures;
+		const data = _localReflectionData;
+
+		const count = Math.min(candidates.length, LOCAL_REFLECTION_VOLUME_COUNT);
+		data.count = count;
+		data.specular = _envData.specular;
+
+		for (let i = 0; i < LOCAL_REFLECTION_VOLUME_COUNT; i++) {
+			data.maps[i] = null;
+		}
+
+		for (let i = 0; i < count; i++) {
+			const volume = candidates[i];
+			const texture = volume.texture;
+
+			// v_modelPos is expressed in anchor space when scene.anchorMatrix is set,
+			// so the volume matrices must use the same anchor frame for the ray math.
+			if (sceneData.useAnchorMatrix) {
+				helpMatrix4.copy(volume.worldMatrix).premultiply(sceneData.anchorMatrixInverse);
+			} else {
+				helpMatrix4.copy(volume.worldMatrix);
+			}
+
+			// Fresh inverse (supports rotation, non-uniform scale, shear, reflection).
+			helpInverseMatrix4.copy(helpMatrix4).invert();
+
+			data.matrix.set(helpMatrix4.elements, i * 16);
+			data.invMatrix.set(helpInverseMatrix4.elements, i * 16);
+
+			const p = i * 4;
+			data.params[p + 0] = volume.halfSize.x;
+			data.params[p + 1] = volume.halfSize.y;
+			data.params[p + 2] = volume.halfSize.z;
+			data.params[p + 3] = volume.blendStart;
+
+			data.capture[p + 0] = volume.capturePosition.x;
+			data.capture[p + 1] = volume.capturePosition.y;
+			data.capture[p + 2] = volume.capturePosition.z;
+			data.capture[p + 3] = 0;
+
+			// Each probe's max mip level comes from its own texture size.
+			// Ensure the GL texture exists so its mip info is available.
+			textures.setTexture(texture);
+			data.maxMip[i] = textures.get(texture).__maxMipLevel || 8;
+
+			// Match the engine's render-to-texture cubemap direction convention.
+			data.flip[i] = (texture.images[0] && texture.images[0].rtt) ? 1 : -1;
+
+			data.maps[i] = texture;
+		}
 	}
 
 	_uploadSkeleton(uniforms, object, sceneData) {

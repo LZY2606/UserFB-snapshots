@@ -26,6 +26,7 @@ uniform vec3 emissive;
 #include <envMap_pars_frag>
 #include <aoMap_pars_frag>
 #include <light_pars_frag>
+#include <reflectionVolume_pars_frag>
 #include <normal_pars_frag>
 #include <clearcoat_pars_frag>
 #include <modelPos_pars_frag>

@@ -313,7 +313,7 @@ reflectedLight.indirectDiffuse += indirectIrradiance * BRDF_Diffuse_Lambert(diff
 
 // TODO light map
 
-#if defined(USE_ENV_MAP) && defined(USE_PBR)
+#if (defined(USE_ENV_MAP) || defined(USE_LOCAL_REFLECTION)) && defined(USE_PBR)
     vec3 iblIrradiance = vec3(0., 0., 0.);
     vec3 indirectRadiance = vec3(0., 0., 0.);
     vec3 clearcoatRadiance = vec3(0., 0., 0.);
@@ -324,10 +324,25 @@ reflectedLight.indirectDiffuse += indirectIrradiance * BRDF_Diffuse_Lambert(diff
     #else
         envDir = reflect(normalize(v_modelPos - u_CameraPosition), N);
     #endif
-    iblIrradiance += getLightProbeIndirectIrradiance(maxMipLevel, N);
-    indirectRadiance += getLightProbeIndirectRadiance(roughness, maxMipLevel, N, envDir);
 
-    #ifdef USE_CLEARCOAT
+    // Diffuse ambient environment keeps the original global-only path.
+    #ifdef USE_ENV_MAP
+        iblIrradiance += getLightProbeIndirectIrradiance(maxMipLevel, N);
+    #endif
+
+    // Indirect specular radiance: local ReflectionVolume probes replace part of it,
+    // blended with the global environment according to the per-fragment weights.
+    #ifdef USE_LOCAL_REFLECTION
+        int globalMaxMip = 0;
+        #ifdef USE_ENV_MAP
+            globalMaxMip = maxMipLevel;
+        #endif
+        indirectRadiance += getBlendedIndirectRadiance(roughness, globalMaxMip, N, envDir, v_modelPos);
+    #else
+        indirectRadiance += getLightProbeIndirectRadiance(roughness, maxMipLevel, N, envDir);
+    #endif
+
+    #if defined(USE_CLEARCOAT) && defined(USE_ENV_MAP)
         vec3 clearcoatDir = reflect(normalize(v_modelPos - u_CameraPosition), clearcoatNormal);
         clearcoatRadiance += getLightProbeIndirectRadiance(clearcoatRoughness, maxMipLevel, clearcoatNormal, clearcoatDir);
     #endif

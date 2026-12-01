@@ -40,34 +40,45 @@ class ReflectionProbe {
 	/**
 	 * Render the reflection.
 	 * Need update scene data and collect light data before calling this method.
+	 * Local ReflectionVolume sampling is temporarily disabled while the six faces
+	 * are captured, and always restored afterwards so the probe never reads or
+	 * writes its own capture cubemap through the local reflection path.
 	 * @param {ThinRenderer} renderer
 	 * @param {Scene} scene
 	 */
 	render(renderer, scene) {
 		this.camera.position.copy(this.position);
 
-		for (let i = 0; i < 6; i++) {
-			this.lookTarget.set(this.targets[i].x + this.camera.position.x, this.targets[i].y + this.camera.position.y, this.targets[i].z + this.camera.position.z);
-			this.camera.lookAt(this.lookTarget, this.ups[i]);
-			this.camera.updateMatrix();
+		const collector = scene.collector;
+		const previousLocalReflectionEnabled = collector.localReflectionEnabled;
+		collector.localReflectionEnabled = false;
 
-			const renderStates = scene.updateRenderStates(this.camera, false);
-			const renderQueue = scene.updateRenderQueue(this.camera, false, false);
+		try {
+			for (let i = 0; i < 6; i++) {
+				this.lookTarget.set(this.targets[i].x + this.camera.position.x, this.targets[i].y + this.camera.position.y, this.targets[i].z + this.camera.position.z);
+				this.camera.lookAt(this.lookTarget, this.ups[i]);
+				this.camera.updateMatrix();
 
-			this.renderTarget.activeLayer = i;
+				const renderStates = scene.updateRenderStates(this.camera, false);
+				const renderQueue = scene.updateRenderQueue(this.camera, false, false);
 
-			renderer.beginRender(this.renderTarget);
+				this.renderTarget.activeLayer = i;
 
-			let renderQueueLayer;
-			for (let i = 0, l = renderQueue.layerList.length; i < l; i++) {
-				renderQueueLayer = renderQueue.layerList[i];
-				renderer.renderRenderableList(renderQueueLayer.opaque, renderStates, this.renderOption);
-				renderer.renderRenderableList(renderQueueLayer.transparent, renderStates, this.renderOption);
+				renderer.beginRender(this.renderTarget);
+
+				let renderQueueLayer;
+				for (let i = 0, l = renderQueue.layerList.length; i < l; i++) {
+					renderQueueLayer = renderQueue.layerList[i];
+					renderer.renderRenderableList(renderQueueLayer.opaque, renderStates, this.renderOption);
+					renderer.renderRenderableList(renderQueueLayer.transparent, renderStates, this.renderOption);
+				}
+
+				renderer.endRender();
+
+				renderer.generateMipmaps(this.renderTarget.texture);
 			}
-
-			renderer.endRender();
-
-			renderer.generateMipmaps(this.renderTarget.texture);
+		} finally {
+			collector.localReflectionEnabled = previousLocalReflectionEnabled;
 		}
 	}
 

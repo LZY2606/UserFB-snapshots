@@ -46,12 +46,13 @@ class RenderQueueLayer {
 				renderable.geometry = null;
 				renderable.material = null;
 				renderable.group = null;
+				renderable.reflectionCandidates.length = 0;
 			}
 		}
 		this._lastCacheIndex = cacheIndex;
 	}
 
-	addRenderable(object, geometry, material, z, group) {
+	addRenderable(object, geometry, material, z, group, reflectionCandidates) {
 		const cache = this._cache;
 
 		let renderable = cache[this._cacheIndex];
@@ -63,7 +64,9 @@ class RenderQueueLayer {
 				material: material,
 				z: z,
 				renderOrder: object.renderOrder,
-				group: group
+				group: group,
+				// Per-renderable snapshot of the ReflectionVolume candidates.
+				reflectionCandidates: []
 			};
 			cache[this._cacheIndex] = renderable;
 		} else {
@@ -73,6 +76,16 @@ class RenderQueueLayer {
 			renderable.z = z;
 			renderable.renderOrder = object.renderOrder;
 			renderable.group = group;
+
+			// Drop the stale candidate snapshot before refilling this entry,
+			// so reused queue entries never leak previous draw data.
+			renderable.reflectionCandidates.length = 0;
+		}
+
+		if (reflectionCandidates && reflectionCandidates.length > 0) {
+			for (let i = 0, l = reflectionCandidates.length; i < l; i++) {
+				renderable.reflectionCandidates.push(reflectionCandidates[i]);
+			}
 		}
 
 		if (material.transparent) {

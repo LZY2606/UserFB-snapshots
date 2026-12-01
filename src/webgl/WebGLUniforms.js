@@ -55,7 +55,18 @@ const internalUniforms = {
 	'u_PointSize': [4, function(material, textures) { this.set(material.size) }],
 	'envMap': [5, function(envData, textures) { this.set(envData.map, textures) }],
 	'envMapParams': [5, function(envData, textures) { this.setValue(envData.diffuse, envData.specular, (envData.map.images[0] && envData.map.images[0].rtt) ? 1 : -1) }],
-	'maxMipLevel': [5, function(envData, textures) { this.set(textures.get(envData.map).__maxMipLevel || 8) }]
+	'maxMipLevel': [5, function(envData, textures) { this.set(textures.get(envData.map).__maxMipLevel || 8) }],
+
+	// Per-draw local ReflectionVolume uniforms (group 6 is refreshed every draw).
+	'u_LocalVolumeMatrix': [6, function(localData) { this.set(localData.matrix) }],
+	'u_LocalVolumeInvMatrix': [6, function(localData) { this.set(localData.invMatrix) }],
+	'u_LocalVolumeParams': [6, function(localData) { this.set(localData.params) }],
+	'u_LocalVolumeCapture': [6, function(localData) { this.set(localData.capture) }],
+	'u_LocalMaxMipLevel': [6, function(localData) { this.set(localData.maxMip) }],
+	'u_LocalEnvFlip': [6, function(localData) { this.set(localData.flip) }],
+	'u_LocalEnvMap': [6, function(localData, textures) { this.set(localData.maps, textures) }],
+	'u_LocalVolumeCount': [6, function(localData) { this.set(localData.count) }],
+	'u_LocalEnvSpecular': [6, function(localData) { this.set(localData.specular) }]
 };
 
 // Empty textures
@@ -487,6 +498,17 @@ class PureArrayUniform {
 		this.cache = [];
 
 		generateSetter(this, true);
+
+		// internal
+
+		this.internalGroup = 0;
+		this.internalFun = null;
+
+		const internal = internalUniforms[id];
+		if (internal) {
+			this.internalGroup = internal[0];
+			this.internalFun = internal[1];
+		}
 	}
 
 }

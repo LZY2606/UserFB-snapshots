@@ -32,7 +32,7 @@ class RenderQueue {
 		}
 	}
 
-	push(object, camera) {
+	push(object, camera, reflectionCandidates) {
 		// collect skeleton if exists
 		if (object.skeleton) {
 			this.skeletons.add(object.skeleton);
@@ -61,11 +61,11 @@ class RenderQueue {
 				const group = groups[i];
 				const groupMaterial = object.material[group.materialIndex];
 				if (groupMaterial) {
-					layer.addRenderable(object, object.geometry, groupMaterial, clipZ, group);
+					layer.addRenderable(object, object.geometry, groupMaterial, clipZ, group, reflectionCandidates);
 				}
 			}
 		} else {
-			layer.addRenderable(object, object.geometry, object.material, clipZ);
+			layer.addRenderable(object, object.geometry, object.material, clipZ, undefined, reflectionCandidates);
 		}
 	}
 

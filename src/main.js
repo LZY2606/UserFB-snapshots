@@ -109,6 +109,7 @@ export { Camera } from './scenes/Camera.js';
 export { Light } from './scenes/Light.js';
 export { Mesh } from './scenes/Mesh.js';
 export { Object3D } from './scenes/Object3D.js';
+export { ReflectionVolume } from './scenes/ReflectionVolume.js';
 export { Scene } from './scenes/Scene.js';
 export { SkinnedMesh } from './scenes/SkinnedMesh.js';
 

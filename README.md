@@ -129,6 +129,66 @@ function loop(count) {
 requestAnimationFrame(loop);
 ````
 
+## Local Reflection Volumes
+
+A `ReflectionVolume` is an oriented box in world space whose **indirect specular**
+reflections come from a nearby probe cubemap instead of the single scene-wide
+`Scene.environment`. Diffuse ambient lighting, the clearcoat specular path, an
+explicit `Material.envMap` and all non-PBR materials keep their original behavior.
+
+### Space and blending
+
+Each volume is an `Object3D`, so its node transform supports rotation,
+non-uniform scale, shear and reflection. The local box is `[-halfSize, +halfSize]`,
+and for a fragment the normalized radius is
+
+`r = max(|p.x|/halfSize.x, |p.y|/halfSize.y, |p.z|/halfSize.z)`
+
+with `weight = clamp((1 - r) / (1 - blendStart), 0, 1)`. The fragment blends at
+most four overlapping volumes per draw; the cubemap direction is corrected by
+casting the world reflection ray through the box transform and aiming it at the
+volume's local `capturePosition`. The final radiance is
+
+`(max(0, 1 - Σwi) · global + Σ wi · local_i) / max(1, Σwi)`
+
+so the global environment term simply becomes black when no scene environment exists.
+
+### Texture ownership
+
+The `TextureCube` passed to a `ReflectionVolume` is only **borrowed**. The engine
+binds it while drawing but never uploads, disposes or recreates it, so the same
+texture can be shared across volumes, cameras and materials. Reusing, swapping
+cameras or releasing a material never destroys the probe texture. Only linear
+encoded cubemaps are supported, and each probe computes its roughness mip level
+from its own texture size.
+
+### Usage
+
+````javascript
+import { Scene, Mesh, PBRMaterial, ReflectionVolume, TextureCube } from 't3d';
+
+const scene = new Scene();
+scene.environment = globalCubemap; // optional; diffuse ambient still uses this
+
+const metal = new Mesh(geometry, new PBRMaterial());
+scene.add(metal);
+
+const probeTexture = new TextureCube(); // owned by your code, linear encoded
+const volume = new ReflectionVolume(probeTexture, new Vector3(2, 2, 2), 0.8);
+volume.capturePosition.set(0, 0, 0); // must stay strictly inside the box
+scene.add(volume);
+
+// As with every node, update matrices before rendering / sampling.
+scene.updateMatrix();
+
+// Optional CPU sampling (inputs are never mutated; returns an owned object):
+const { weight, direction } = volume.sample(worldPoint, worldDirection);
+````
+
+`ReflectionProbe.render` temporarily disables local reflection while capturing
+its six faces (and always restores it, even if a face render throws), so a probe
+can never sample its own capture texture through the local path.
+
 ## Extensions
 
 * [t3d-effect-composer](https://github.com/uinosoft/t3d-effect-composer) - Post Effects extension for t3d.js.
