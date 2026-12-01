@@ -45,6 +45,7 @@ namespace spaudio {
         std::string HRTFPath,
         bool lowCpuMode)
     {
+        m_bInputTimeMode = false;
         bool success = AmbisonicBase::Configure(nOrder, b3D, 0);
         if (!success)
             return false;
@@ -203,8 +204,53 @@ namespace spaudio {
         return true;
     }
 
+    bool AmbisonicBinauralizer::ConfigureInputTime(unsigned order,
+        unsigned partition,
+        unsigned maxTaps,
+        const FilterBank& initial)
+    {
+        if (!m_inputTime.ConfigureInputTime(order, partition, maxTaps, initial))
+        {
+            m_bInputTimeMode = false;
+            return false;
+        }
+        if (!AmbisonicBase::Configure(order, true, 0))
+            return false;
+        m_bInputTimeMode = true;
+        return true;
+    }
+
+    bool AmbisonicBinauralizer::QueueInputTime(std::uint64_t at,
+        unsigned fade,
+        const FilterBank& filters)
+    {
+        if (!m_bInputTimeMode)
+            return false;
+        return m_inputTime.QueueInputTime(at, fade, filters);
+    }
+
+    unsigned AmbisonicBinauralizer::InputTimeLatency() const
+    {
+        if (!m_bInputTimeMode)
+            return 0;
+        return m_inputTime.InputTimeLatency();
+    }
+
+    std::size_t AmbisonicBinauralizer::DrainInputTime(float** output,
+        std::size_t capacity)
+    {
+        if (!m_bInputTimeMode)
+            return 0;
+        return m_inputTime.DrainInputTime(output, capacity);
+    }
+
     void AmbisonicBinauralizer::Reset()
     {
+        if (m_bInputTimeMode)
+        {
+            m_inputTime.Reset();
+            return;
+        }
         memset(m_pfOverlap[0].data(), 0, m_nOverlapLength * sizeof(float));
         memset(m_pfOverlap[1].data(), 0, m_nOverlapLength * sizeof(float));
     }
@@ -222,6 +268,17 @@ namespace spaudio {
     void AmbisonicBinauralizer::Process(const BFormat* pBFSrc,
         float** ppfDst, unsigned int nSamples)
     {
+        if (m_bInputTimeMode)
+        {
+            // The bank coefficients are already the final binaural responses,
+            // so the B-format channels feed the convolver directly. A zero
+            // length call is a no-op and may come with null pointers.
+            if (nSamples == 0 || pBFSrc == nullptr)
+                return;
+            m_inputTime.Process(pBFSrc->m_ppfChannels.get(), ppfDst, nSamples);
+            return;
+        }
+
         unsigned niEar = 0;
         unsigned niChannel = 0;
         unsigned ni = 0;

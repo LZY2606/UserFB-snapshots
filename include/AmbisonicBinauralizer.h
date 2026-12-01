@@ -19,11 +19,13 @@
 
 #include <string>
 #include <vector>
+#include <memory>
 
 #include "SpatialaudioAPI.h"
 #include "AmbisonicShelfFilters.h"
 #include "AmbisonicDecoder.h"
 #include "AmbisonicEncoder.h"
+#include "InputTimeConvolver.h"
 #include "kiss_fft/kiss_fftr.h"
 
 #include "hrtf/hrtf.h"
@@ -68,6 +70,27 @@ namespace spaudio {
             std::string HRTFPath = "",
             bool lowCpuMode = true);
 
+        /** Configure the input-time filter bank mode.
+         *
+         *  In this mode Process() drives an InputTimeConvolver with the
+         *  supplied final FIR coefficients (no shelf filtering, normalization
+         *  or symmetric-head assumption is applied). See InputTimeConvolver
+         *  for the full contract. Reconfiguring here leaves the legacy
+         *  Configure() path untouched and vice versa. */
+        bool ConfigureInputTime(unsigned order,
+            unsigned partition,
+            unsigned maxTaps,
+            const FilterBank& initial);
+
+        /** Queue an input-time filter bank switch (see InputTimeConvolver). */
+        bool QueueInputTime(std::uint64_t at, unsigned fade, const FilterBank& filters);
+
+        /** Fixed latency of the input-time mode, in frames. */
+        unsigned InputTimeLatency() const;
+
+        /** Flush the input-time stream once the final Process() call ran. */
+        std::size_t DrainInputTime(float** output, std::size_t capacity);
+
         /** Resets the state of the binauralizer. */
         virtual void Reset() override;
 
@@ -93,6 +116,9 @@ namespace spaudio {
 
         AmbisonicOptimFilters m_shelfFilters;
         BFormat m_BFSrcTmp;
+
+        InputTimeConvolver m_inputTime;
+        bool m_bInputTimeMode = false;
 
         bool m_useSymHead = true;
 

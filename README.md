@@ -95,6 +95,106 @@ To build **libspatialaudio**, either Meson or CMake can be used:
    cmake --build build
    ```
 
+## Offline input-time HRTF switching
+
+`AmbisonicBinauralizer` offers a second operating mode for offline headphone
+mixing in which a B-format track swaps between several already projected
+HRTF filter banks while playing. Each input sample keeps the response that was
+bound to it when it entered the renderer: a sound emitted before a switch
+keeps ringing out with the old bank (including its full echo tail), while only
+samples emitted after the switch enter the new response. An optional linear
+fade blends the two banks on the input samples of the transition region.
+
+This mode is a uniformly partitioned (fixed `2B`-point FFT) overlap-add
+convolution and introduces a constant latency of `B` frames: output frame
+`n + B` equals the rendered frame `n`, so the first `B` output frames are
+silence. The coefficients you supply are the final convolution coefficients,
+so no normalization, symmetric-head assumption or shelf filtering is applied
+and the two ears may use completely different kernels.
+
+```cpp
+#include "AmbisonicBinauralizer.h"
+#include "BFormat.h"
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+using namespace spaudio;
+
+int main()
+{
+    const unsigned order = 1;                 // first order, 3D ACN/SN3D
+    const unsigned C = (order + 1) * (order + 1); // 4 channels
+    const unsigned B = 64;                    // partition size, latency = B
+    const unsigned K = 128;                   // max kernel length
+    const unsigned N = 8 * B;                 // synthetic track length
+
+    // Two banks of final binaural coefficients: 2*C vectors, the left ear's
+    // C channels followed by the right ear's C channels. Empty vectors are
+    // silent kernels; shorter vectors are zero padded to K.
+    FilterBank bank0(2 * C), bank1(2 * C);
+    for (std::size_t i = 0; i < bank0.size(); ++i)
+    {
+        bank0[i].assign(K, 0.f);
+        bank1[i].assign(K, 0.f);
+        bank0[i][0] = (i == 0) ? 1.f : 0.1f;  // bank 0: mostly direct sound
+        bank1[i][0] = (i == 0) ? 1.f : 0.1f;  // bank 1: a different response
+        bank1[i][K - 1] = 0.25f;              // with a long late echo
+    }
+
+    AmbisonicBinauralizer renderer;
+    if (!renderer.ConfigureInputTime(order, B, K, bank0))
+        return 1;                             // bank0 is the initial bank H0
+
+    // Switch to bank1 at absolute input frame 3*B, fading over B samples.
+    // Events are queued between Process() calls and must be spaced by >= 2B.
+    if (!renderer.QueueInputTime(3ull * B, B, bank1))
+        return 1;
+
+    BFormat input;
+    input.Configure(order, true, B);
+    std::vector<float> left(B), right(B);
+    float* out[2] = { left.data(), right.data() };
+    std::vector<float> renderedL, renderedR;
+
+    for (unsigned block = 0; block < N / B; ++block)
+    {
+        input.Reset();
+        for (unsigned c = 0; c < C; ++c)
+            for (unsigned n = 0; n < B; ++n)
+                // Synthetic signal: a per-channel sine plus an impulse.
+                input.GetChannelPointer(c)[n] =
+                    0.1f * std::sin(0.05f * (block * B + n))
+                    + (n == 0 && c == 0 ? 0.5f : 0.f);
+
+        renderer.Process(&input, out, B);     // n in [0, B], in == out frames
+        renderedL.insert(renderedL.end(), left.begin(), left.end());
+        renderedR.insert(renderedR.end(), right.begin(), right.end());
+    }
+
+    // End the stream and flush the B-frame delay plus every filter tail.
+    // Process + Drain together deliver exactly N + B + K - 1 frames.
+    std::vector<float> tailL(1024), tailR(1024);
+    float* tail[2] = { tailL.data(), tailR.data() };
+    for (;;)
+    {
+        const std::size_t got = renderer.DrainInputTime(tail, tailL.size());
+        if (got == 0)
+            break;
+        renderedL.insert(renderedL.end(), tailL.begin(), tailL.begin() + got);
+        renderedR.insert(renderedR.end(), tailR.begin(), tailR.begin() + got);
+    }
+    return 0;
+}
+```
+
+Because every input block is tagged with the bank it was actually bound to,
+a single impulse emitted just before an `F = 0` switch still produces the old
+bank's late echo after the switch point; the switch never re-filters history.
+`Reset()` returns the renderer to the initial bank, input index zero and the
+full `B`-frame delay, and the fixed-HRTF `Configure()` path described above is
+left entirely unchanged.
+
 ## License
 
 libspatialaudio is released under LGPLv2.1 (or later) and is also available

@@ -24,6 +24,7 @@ spatialaudio_headers = [files(
     'AmbisonicAllRAD.h',
     'AmbisonicBase.h',
     'AmbisonicBinauralizer.h',
+    'InputTimeConvolver.h',
     'AmbisonicCommons.h',
     'AmbisonicDecoder.h',
     'AmbisonicEncoderDist.h',

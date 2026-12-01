@@ -1,0 +1,9 @@
+prefix=/usr/local
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: spatialaudio
+Description: Spatial audio rendering library
+Version: 0.4.1
+Libs: -L${libdir} -lspatialaudio  -lm -lz
+Cflags: -I${includedir}  -D_USE_MATH_DEFINES

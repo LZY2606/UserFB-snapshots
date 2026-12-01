@@ -8,6 +8,7 @@ spatialaudio_sources = files(
     'AmbisonicRotator.cpp',
     'AmbisonicDecoder.cpp',
     'AmbisonicBinauralizer.cpp',
+    'InputTimeConvolver.cpp',
     'AmbisonicSource.cpp',
     'AmbisonicShelfFilters.cpp',
     'AmbisonicOptimFilters.cpp',

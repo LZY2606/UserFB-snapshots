@@ -1,0 +1,9 @@
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/spatialaudio.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/V3002/attempts/20261130T222249817620Z/repo/.task-build/CMakeFiles/install/strip.dir

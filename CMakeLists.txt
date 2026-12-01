@@ -60,6 +60,7 @@ target_sources(spatialaudio
         source/AmbisonicRotator.cpp
         source/AmbisonicDecoder.cpp
         source/AmbisonicBinauralizer.cpp
+        source/InputTimeConvolver.cpp
         source/AmbisonicSource.cpp
         source/AmbisonicShelfFilters.cpp
         source/AmbisonicOptimFilters.cpp
@@ -108,6 +109,7 @@ target_sources(spatialaudio
             include/AmbisonicAllRAD.h
             include/AmbisonicBase.h
             include/AmbisonicBinauralizer.h
+            include/InputTimeConvolver.h
             include/AmbisonicCommons.h
             include/AmbisonicDecoder.h
             include/AmbisonicEncoderDist.h
