@@ -54,3 +54,9 @@ old
 #Deps
 *.d
 
+# Task build outputs and generated codec sources
+.task-build/
+common/common_kernels_gen.c
+enc/enc_kernels_gen.c
+
+

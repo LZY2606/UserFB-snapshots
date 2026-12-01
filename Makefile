@@ -31,6 +31,7 @@ ifeq ($(ARCH),native)
 endif
 
 COMMON_SOURCES = \
+	common/protect.c \
 	common/common_block.c \
 	common/common_frame.c \
 	common/common_tables.c \

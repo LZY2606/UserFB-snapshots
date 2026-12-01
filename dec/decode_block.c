@@ -42,8 +42,157 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "intra_prediction.h"
 #include "simd.h"
 #include "wt_matrix.h"
+#include "protect.h"
 
 extern int chroma_qp[52];
+
+unsigned protect_dec_get(void *ctx, int n, int *ok);
+void protect_dec_fail(decoder_info_t *di, const char *what);
+
+/* Decode one protected 8x8 leaf using the exact-residual syntax. */
+static void decode_protected_leaf(decoder_info_t *di, int ypos, int xpos, int sub)
+{
+  stream_t *stream = di->stream;
+  yuv_frame_t *rec = di->rec;
+  int width = di->width, height = di->height;
+  int yc = ypos >> sub, xc = xpos >> sub;
+  int bitdepth = di->bitdepth;
+  int ok = 1;
+
+  SAMPLE *py = (SAMPLE *)thor_alloc(64 * sizeof(SAMPLE), 32);
+  SAMPLE *pu = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  SAMPLE *pv = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  int16_t ry[64], ru[16], rv[16];
+
+  unsigned type = protect_dec_get(di, 1, &ok);
+  if (!ok) protect_dec_fail(di, "truncated prediction type");
+  block_mode_t deb_mode;
+  mv_t win_mv = { 0, 0 };
+  int win_ref = 0;
+
+  if (type == 0) {
+    deb_mode = MODE_INTRA;
+    unsigned mode = protect_dec_get(di, 4, &ok);
+    if (!ok) protect_dec_fail(di, "truncated intra mode");
+    if (mode >= (unsigned)di->frame_info.num_intra_modes ||
+        mode >= (unsigned)MAX_NUM_INTRA_MODES)
+      protect_dec_fail(di, "illegal intra mode");
+    int sb = 1 << di->log2_sb_size;
+    int up = get_upright_available(ypos, xpos, 8, 8, width, height, sb);
+    int down = get_downleft_available(ypos, xpos, 8, 8, width, height, sb);
+    SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE top_left;
+    TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->y[ypos * rec->stride_y + xpos],
+                                rec->stride_y, NULL, 0, 0, 0, ypos, xpos, 8, up, down, 0, bitdepth);
+    TEMPLATE(get_intra_prediction)(left, top, top_left, ypos, xpos, 8, py, 8, (intra_mode_t)mode, bitdepth);
+    TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->u[yc * rec->stride_c + xc],
+                                rec->stride_c, NULL, 0, 0, 0, yc, xc, 4, up, down, 0, bitdepth);
+    TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4, pu, 4, (intra_mode_t)mode, bitdepth);
+    TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->v[yc * rec->stride_c + xc],
+                                rec->stride_c, NULL, 0, 0, 0, yc, xc, 4, up, down, 0, bitdepth);
+    TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4, pv, 4, (intra_mode_t)mode, bitdepth);
+    thor_free(left - 1);
+    thor_free(top - 1);
+  }
+  else if (type == 1) {
+    if (di->frame_info.frame_type == I_FRAME)
+      protect_dec_fail(di, "inter prediction in I frame");
+    deb_mode = MODE_INTER;
+    win_ref = (int)protect_dec_get(di, 2, &ok);
+    if (!ok) protect_dec_fail(di, "truncated reference index");
+    if (win_ref >= di->frame_info.num_ref)
+      protect_dec_fail(di, "illegal reference index");
+    int mxx = protect_se_get(protect_dec_get, di, &ok);
+    int myy = protect_se_get(protect_dec_get, di, &ok);
+    if (!ok) protect_dec_fail(di, "truncated motion vector");
+    if (mxx < PROTECT_MV_MIN || mxx > PROTECT_MV_MAX ||
+        myy < PROTECT_MV_MIN || myy > PROTECT_MV_MAX)
+      protect_dec_fail(di, "motion vector out of range");
+    win_mv.x = (int16_t)mxx;
+    win_mv.y = (int16_t)myy;
+    int r = di->frame_info.ref_array[win_ref];
+    yuv_frame_t *ref = r >= 0 ? di->ref[r] : di->interp_frames[0];
+    int sign = ref->frame_num > rec->frame_num;
+    block_pos_t bp;
+    mv_t mvs[4];
+    bp.ypos = (uint16_t)ypos;
+    bp.xpos = (uint16_t)xpos;
+    bp.size = 8;
+    bp.bwidth = 8;
+    bp.bheight = 8;
+    bp.sb_size = 1 << di->log2_sb_size;
+    for (int i = 0; i < 4; i++)
+      mvs[i] = win_mv;
+    TEMPLATE(get_inter_prediction_yuv)(ref, py, pu, pv, &bp, mvs, sign,
+                                       width, height, 0, 0, bitdepth);
+  }
+  else {
+    protect_dec_fail(di, "illegal prediction type");
+  }
+
+  /* Read residuals: Y (64), U (16), V (16), each in raster order. */
+  int16_t *planes[3] = { ry, ru, rv };
+  for (int p = 0; p < 3; p++) {
+    int n = p == 0 ? 64 : 16;
+    for (int i = 0; i < n; i++) {
+      int r = protect_se_get(protect_dec_get, di, &ok);
+      if (!ok) protect_dec_fail(di, "truncated residual");
+      if (!protect_residual_valid(r))
+        protect_dec_fail(di, "residual out of range");
+      planes[p][i] = (int16_t)r;
+    }
+  }
+
+  /* Reconstruct with strict range checks; never clip to hide errors. */
+  SAMPLE *dst[3] = { &rec->y[ypos * rec->stride_y + xpos],
+                     &rec->u[yc * rec->stride_c + xc],
+                     &rec->v[yc * rec->stride_c + xc] };
+  int dstride[3] = { rec->stride_y, rec->stride_c, rec->stride_c };
+  const SAMPLE *pred[3] = { py, pu, pv };
+  int dim[3] = { 8, 4, 4 };
+  int nz_y = 0, nz_u = 0, nz_v = 0;
+  int *nz[3] = { &nz_y, &nz_u, &nz_v };
+  for (int p = 0; p < 3; p++) {
+    int n = dim[p];
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        int r = planes[p][i * n + j];
+        int v = (int)pred[p][i * n + j] + r;
+        if (v < 0 || v > 255)
+          protect_dec_fail(di, "reconstruction out of range");
+        dst[p][i * dstride[p] + j] = (SAMPLE)v;
+        if (r) *nz[p] = 1;
+      }
+    }
+  }
+
+  /* Deblocking records mirror the encoder. */
+  int stride4 = width / MIN_PB_SIZE;
+  int base = (ypos / MIN_PB_SIZE) * stride4 + (xpos / MIN_PB_SIZE);
+  for (int m = 0; m < 2; m++) {
+    for (int n = 0; n < 2; n++) {
+      deblock_data_t *dd = &di->deblock_data[base + m * stride4 + n];
+      dd->mode = deb_mode;
+      dd->size = 8;
+      dd->tb_split = 0;
+      dd->pb_part = PART_NONE;
+      dd->cbp.y = nz_y;
+      dd->cbp.u = nz_u;
+      dd->cbp.v = nz_v;
+      dd->inter_pred.mv0 = win_mv;
+      dd->inter_pred.mv1 = win_mv;
+      dd->inter_pred.ref_idx0 = win_ref;
+      dd->inter_pred.ref_idx1 = win_ref;
+      dd->inter_pred.bipred_flag = 0;
+    }
+  }
+
+  thor_free(py);
+  thor_free(pu);
+  thor_free(pv);
+}
+
 
 static void decode_and_reconstruct_block_intra (SAMPLE *rec, int stride, int size, int qp, SAMPLE *pblock, int16_t *coeffq,
                                                 int tb_split, int upright_available,int downleft_available, intra_mode_t intra_mode,int ypos,int xpos,int width,int comp, int bitdepth,
@@ -632,6 +781,27 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
   block_context_t block_context;
   TEMPLATE(find_block_contexts)(yposY, xposY, height, width, size, decoder_info->deblock_data, &block_context, decoder_info->use_block_contexts);
   decoder_info->block_context = &block_context;
+
+  /* Protected nodes must split to 8x8; protected 8x8 cells use the dedicated
+     exact-residual leaf syntax instead of the legacy super-mode/coefficients. */
+  if (decoder_info->protect_enabled && protect_region_any(xposY, yposY, size)) {
+    if (size > MIN_BLOCK_SIZE) {
+      split_flag = decode_super_mode(decoder_info, size, decode_this_size);
+      if (!split_flag)
+        protect_dec_fail(decoder_info, "illegal split at protected node");
+      int new_size = size / 2;
+      TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 0 * new_size, xposY + 0 * new_size, sub);
+      TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 1 * new_size, xposY + 0 * new_size, sub);
+      TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 0 * new_size, xposY + 1 * new_size, sub);
+      TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 1 * new_size, xposY + 1 * new_size, sub);
+      return;
+    }
+    if (size == MIN_BLOCK_SIZE &&
+        protect_cell_protected(xposY / MIN_BLOCK_SIZE, yposY / MIN_BLOCK_SIZE)) {
+      decode_protected_leaf(decoder_info, yposY, xposY, sub);
+      return;
+    }
+  }
 
   split_flag = decode_super_mode(decoder_info,size,decode_this_size);
   mode = decoder_info->mode;

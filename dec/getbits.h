@@ -38,6 +38,11 @@ typedef struct
   int incnt;
   int bitcnt;
   uint32_t length;
+  /* Optional hard packet boundary.  When overrun_cb is non-NULL, any read
+     that would pass bit_limit aborts instead of synthesizing zero bits.
+     bit_limit is the fixed total payload size of the current packet. */
+  long bit_limit;
+  void (*overrun_cb)(void);
 } stream_t;
 
 int initbits_dec(FILE *infile, stream_t *str);

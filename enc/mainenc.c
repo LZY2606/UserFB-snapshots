@@ -46,6 +46,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "rc.h"
 #include "wt_matrix.h"
 #include "write_bits.h"
+#include "protect.h"
 
 // Coding order to display order
 static const int cd1[1] = {0};
@@ -121,6 +122,32 @@ int main(int argc, char **argv)
   }
   check_parameters(params);
 
+  /* Load and validate the protection map before any output file is created. */
+  protect_map_t *protect_map = NULL;
+  if (params->protectfilestr) {
+    char reason[256];
+    if (protect_config_supported(params->bitdepth, params->input_bitdepth,
+                                 params->subsample, params->width,
+                                 params->height, params->qp,
+                                 params->num_reorder_pics, params->interp_ref,
+                                 params->cfl_intra, params->cfl_inter,
+                                 params->enable_pb_split,
+                                 params->enable_tb_split, params->cdef,
+                                 params->bitrate > 0 || params->max_delta_qp > 0,
+                                 reason, sizeof(reason))) {
+      fprintf(stderr, "Protection unsupported: %s\n", reason);
+      fatalerror("Unsupported configuration for -protect");
+    }
+    FILE *pf = fopen(params->protectfilestr, "rb");
+    if (!pf)
+      fatalerror("Could not open protection map file.");
+    protect_map = protect_map_load(pf, params->width, params->height,
+                                   params->num_frames);
+    fclose(pf);
+    if (!protect_map)
+      fatalerror("Invalid protection map.");
+  }
+
   /* Open files */
   if (!(infile = fopen(params->infilestr,"rb")))
   {
@@ -172,6 +199,13 @@ int main(int argc, char **argv)
   frame_size = (ysize + 2*csize) * (1 + (params->input_bitdepth > 8));
   encoder_info.params = params;
 
+  if (protect_map && input_file_size / frame_size < params->num_frames) {
+    protect_map_free(protect_map);
+    fatalerror("Protection map frame count does not match the input material.");
+  }
+  encoder_info.protect_map = protect_map;
+  encoder_info.protect_enabled = protect_map != NULL;
+
   /* Create frames*/
   TEMPLATE(create_yuv_frame)(&orig,width,height,params->subsample,0,0,params->bitdepth,params->input_bitdepth);
   for (r=0;r<MAX_REORDER_BUFFER+1;r++){
@@ -218,6 +252,11 @@ int main(int argc, char **argv)
 
   /* Write sequence header */ //TODO: Separate function for sequence header
   start_bits = get_bit_pos(&stream);
+  if (protect_map) {
+    /* Extension marker: new decoders recognize it, old decoders must fail. */
+    for (int mi = 0; mi < (int)sizeof(protect_magic); mi++)
+      put_flc(8, protect_magic[mi], &stream);
+  }
   write_sequence_header(&stream, params);
 
   end_bits = get_bit_pos(&stream);
@@ -545,6 +584,18 @@ int main(int argc, char **argv)
 
       /* Encode frame */
       start_bits = get_bit_pos(&stream);
+      if (protect_map) {
+        protect_ctx_t pctx;
+        pctx.map = protect_map;
+        pctx.frame = encoder_info.frame_info.frame_num;
+        pctx.width = width;
+        pctx.height = height;
+        pctx.chroma_shift = params->subsample == 420 ? 1 : 0;
+        protect_set_ctx(&pctx);
+      }
+      else {
+        protect_set_ctx(NULL);
+      }
       TEMPLATE(encode_frame)(&encoder_info);
 
       rec_available[rec_buffer_idx]=1;
@@ -689,6 +740,8 @@ int main(int argc, char **argv)
   {
     fclose(reconfile);
   }
+  protect_set_ctx(NULL);
+  protect_map_free(protect_map);
   free(stream.bitstream);
   free(encoder_info.deblock_data);
 #if CDEF

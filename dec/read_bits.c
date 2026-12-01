@@ -36,12 +36,43 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "getvlc.h"
 #include "common_block.h"
 #include "inter_prediction.h"
+#include "protect.h"
+#include "maindec.h"
 
 extern int zigzag16[16];
 extern int zigzag64[64];
 extern int zigzag256[256];
 
 int YPOS, XPOS;
+
+void rferror(char error_text[]);
+
+/*
+ * Bit adapter for protected syntax.  Unlike the legacy getbits() path, this
+ * never fabricates zero bits past the packet end: an overrun latches
+ * protect_fail in the decoder and reports failure to the caller.
+ */
+unsigned protect_dec_get(void *ctx, int n, int *ok)
+{
+  decoder_info_t *di = (decoder_info_t *)ctx;
+  stream_t *str = di->stream;
+  if (n <= 0 || (long)str->bitcnt + n > di->protect_packet_bits) {
+    di->protect_fail = 1;
+    if (ok) *ok = 0;
+    return 0;  /* Never synthesize bits past the packet end. */
+  }
+  if (ok) *ok = 1;
+  return getbits(str, n);
+}
+
+void protect_dec_fail(decoder_info_t *di, const char *what)
+{
+  fprintf(stderr, "protect decode error: %s at frame %d\n", what,
+          di->frame_info.display_frame_num);
+  di->protect_fail = 1;
+  rferror("Malformed protected syntax.");
+}
+
 
 #undef TEMPLATE
 #define TEMPLATE(func) (decoder_info->bitdepth == 8 ? func ## _lbd : func ## _hbd)

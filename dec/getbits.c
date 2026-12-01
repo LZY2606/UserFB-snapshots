@@ -98,6 +98,9 @@ int fillbfr(stream_t *str)
     }
     else
     {
+      /* No more payload bytes.  Protected leaf syntax has its own strict
+         boundary check (protect_dec_get); legacy probing at a packet's flush
+         padding is allowed here. */
       str->inbfr <<= (32 - str->incnt);
       str->incnt = 32;
     }
@@ -108,6 +111,10 @@ int fillbfr(stream_t *str)
 
 unsigned int getbits(stream_t *str, int n)
 {
+
+  if (str->overrun_cb && str->bit_limit > 0 &&
+      (long)(str->bitcnt + n) > str->bit_limit)
+    str->overrun_cb();
 
   if (str->incnt < n)
   {

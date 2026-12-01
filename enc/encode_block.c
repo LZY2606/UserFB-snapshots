@@ -46,6 +46,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "intra_prediction.h"
 #include "enc_kernels.h"
 #include "wt_matrix.h"
+#include "protect.h"
 
 int YPOS,XPOS;
 
@@ -2397,6 +2398,325 @@ static const uint16_t iq_8x8[52] =
 192, 216, 242, 272, 305, 342, 384, 431, 484, 543, 610, 684,
 768, 862, 968, 1086, 1219, 1368, 1536, 1724, 1935, 2172 };
 
+/* ================================================================== */
+/* THOR_PROTECT_V1 protected 8x8 leaf coding                          */
+/* ================================================================== */
+
+static void protect_enc_put(void *ctx, int num_bits, unsigned value)
+{
+  put_flc(num_bits, value, (stream_t *)ctx);
+}
+
+/* Intra prediction of one 8x8 luma / 4x4 chroma block from current rec. */
+static void protect_predict_intra(encoder_info_t *e, int ypos, int xpos,
+                                  intra_mode_t mode, SAMPLE *py, SAMPLE *pu,
+                                  SAMPLE *pv)
+{
+  yuv_frame_t *rec = e->rec;
+  int width = e->width, height = e->height;
+  int sub = e->params->subsample == 400 ? 31 : 1;
+  int sb_size = 1 << e->params->log2_sb_size;
+  int bitdepth = e->params->bitdepth;
+  SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE top_left;
+  int up = get_upright_available(ypos, xpos, 8, 8, width, height, sb_size);
+  int down = get_downleft_available(ypos, xpos, 8, 8, width, height, sb_size);
+
+  TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->y[ypos * rec->stride_y + xpos],
+                              rec->stride_y, NULL, 0, 0, 0, ypos, xpos, 8, up, down, 0, bitdepth);
+  TEMPLATE(get_intra_prediction)(left, top, top_left, ypos, xpos, 8, py, 8, mode, bitdepth);
+
+  if (e->params->subsample != 400) {
+    int yc = ypos >> sub, xc = xpos >> sub;
+    TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->u[yc * rec->stride_c + xc],
+                                rec->stride_c, NULL, 0, 0, 0, yc, xc, 4, up, down, 0, bitdepth);
+    TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4, pu, 4, mode, bitdepth);
+    TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->v[yc * rec->stride_c + xc],
+                                rec->stride_c, NULL, 0, 0, 0, yc, xc, 4, up, down, 0, bitdepth);
+    TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4, pv, 4, mode, bitdepth);
+  }
+  thor_free(left - 1);
+  thor_free(top - 1);
+}
+
+/* Uni-directional inter prediction for one 8x8 block (all three planes). */
+static void protect_predict_inter(encoder_info_t *e, int ref_idx, mv_t mv,
+                                  SAMPLE *py, SAMPLE *pu, SAMPLE *pv,
+                                  int ypos, int xpos)
+{
+  frame_info_t *fi = &e->frame_info;
+  int r = fi->ref_array[ref_idx];
+  yuv_frame_t *ref = r >= 0 ? e->ref[r] : e->interp_frames[0];
+  yuv_frame_t *rec = e->rec;
+  int sign = ref->frame_num > rec->frame_num;
+  block_pos_t bp;
+  mv_t mvs[4];
+  bp.ypos = (uint16_t)ypos;
+  bp.xpos = (uint16_t)xpos;
+  bp.size = 8;
+  bp.bwidth = 8;
+  bp.bheight = 8;
+  bp.sb_size = 1 << e->params->log2_sb_size;
+  for (int i = 0; i < 4; i++)
+    mvs[i] = mv;
+  TEMPLATE(get_inter_prediction_yuv)(ref, py, pu, pv, &bp, mvs, sign,
+                                     e->width, e->height, 0, 0,
+                                     e->params->bitdepth);
+}
+
+/* Exact signed residual + reconstruction for one plane.  No clipping. */
+static int protect_reconstruct_plane(const SAMPLE *orig, int ostride,
+                                     const SAMPLE *pred, int pstride,
+                                     SAMPLE *recf, int rstride,
+                                     int n, int *nonzero, int16_t *res)
+{
+  *nonzero = 0;
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < n; j++) {
+      int r = (int)orig[i * ostride + j] - (int)pred[i * pstride + j];
+      if (!protect_residual_valid(r))
+        return -1;
+      int v = (int)pred[i * pstride + j] + r;
+      if (v < 0 || v > 255)
+        return -1;
+      res[i * n + j] = (int16_t)r;
+      if (r)
+        *nonzero = 1;
+      if (recf)
+        recf[i * rstride + j] = (SAMPLE)v;
+    }
+  }
+  return 0;
+}
+
+static unsigned protect_residual_bits(const int16_t *ry, const int16_t *ru,
+                                      const int16_t *rv)
+{
+  unsigned bits = 0;
+  for (int i = 0; i < 64; i++)
+    bits += protect_se_bits(ry[i]);
+  for (int i = 0; i < 16; i++) {
+    bits += protect_se_bits(ru[i]);
+    bits += protect_se_bits(rv[i]);
+  }
+  return bits;
+}
+
+static void protect_write_residuals(stream_t *stream, const int16_t *ry,
+                                    const int16_t *ru, const int16_t *rv)
+{
+  for (int i = 0; i < 64; i++)
+    protect_se_put(protect_enc_put, stream, ry[i]);
+  for (int i = 0; i < 16; i++)
+    protect_se_put(protect_enc_put, stream, ru[i]);
+  for (int i = 0; i < 16; i++)
+    protect_se_put(protect_enc_put, stream, rv[i]);
+}
+
+typedef struct
+{
+  int is_inter;
+  int mode;       /* intra mode for intra candidates            */
+  int ref_idx;    /* L0 reference index for inter candidates    */
+  mv_t mv;
+  unsigned bits;
+} protect_cand_t;
+
+static int protect_cand_better(const protect_cand_t *a, const protect_cand_t *b)
+{
+  if (a->bits != b->bits) return a->bits < b->bits;
+  if (a->is_inter != b->is_inter) return a->is_inter < b->is_inter;
+  if (a->mode != b->mode) return a->mode < b->mode;
+  if (a->ref_idx != b->ref_idx) return a->ref_idx < b->ref_idx;
+  if (a->mv.y != b->mv.y) return a->mv.y < b->mv.y;
+  if (a->mv.x != b->mv.x) return a->mv.x < b->mv.x;
+  return 0;
+}
+
+/* Run the original motion search for one 8x8 block and one real reference. */
+static mv_t protect_run_motion_search(encoder_info_t *e, int ref_idx,
+                                      SAMPLE *org_y, int ypos, int xpos)
+{
+  frame_info_t *fi = &e->frame_info;
+  int r = fi->ref_array[ref_idx];
+  yuv_frame_t *ref = r >= 0 ? e->ref[r] : e->interp_frames[0];
+  int sign = ref->frame_num > e->rec->frame_num;
+  mv_t mvc = { 0, 0 }, mvp = { 0, 0 }, mv;
+  motion_estimate(org_y, ref->y + ypos * ref->stride_y + xpos, 8,
+                  ref->stride_y, 8, 8, &mv, &mvc, &mvp,
+                  sqrt(e->frame_info.lambda), e->params, sign,
+                  e->width, e->height, xpos, ypos,
+                  fi->mvcand[ref_idx], &fi->mvcand_num[ref_idx], 0);
+  return mv;
+}
+
+/* Encode a protected 8x8 leaf: lossless residual coding, no transform. */
+int TEMPLATE(encode_protected_leaf)(encoder_info_t *e, int ypos, int xpos,
+                                    int qp, int sub)
+{
+  frame_info_t *fi = &e->frame_info;
+  stream_t *stream = e->stream;
+  yuv_frame_t *org = e->orig;
+  yuv_frame_t *rec = e->rec;
+  int width = e->width, height = e->height;
+  int yc = ypos >> sub, xc = xpos >> sub;
+  protect_cand_t best;
+  int have_best = 0;
+
+  SAMPLE *py = (SAMPLE *)thor_alloc(64 * sizeof(SAMPLE), 32);
+  SAMPLE *pu = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  SAMPLE *pv = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  int16_t *ry = (int16_t *)thor_alloc(64 * sizeof(int16_t), 32);
+  int16_t *ru = (int16_t *)thor_alloc(16 * sizeof(int16_t), 32);
+  int16_t *rv = (int16_t *)thor_alloc(16 * sizeof(int16_t), 32);
+
+  SAMPLE *org_y = &org->y[ypos * org->stride_y + xpos];
+  SAMPLE *org_u = &org->u[yc * org->stride_c + xc];
+  SAMPLE *org_v = &org->v[yc * org->stride_c + xc];
+
+  /* Intra candidates: every mode advertised in the frame header. */
+  for (int mode = 0; mode < fi->num_intra_modes; mode++) {
+    protect_cand_t c;
+    int nz_y, nz_u, nz_v;
+    memset(&c, 0, sizeof(c));
+    c.is_inter = 0;
+    c.mode = mode;
+    protect_predict_intra(e, ypos, xpos, (intra_mode_t)mode, py, pu, pv);
+    if (protect_reconstruct_plane(org_y, org->stride_y, py, 8, NULL,
+                                  rec->stride_y, 8, &nz_y, ry) ||
+        protect_reconstruct_plane(org_u, org->stride_c, pu, 4, NULL,
+                                  rec->stride_c, 4, &nz_u, ru) ||
+        protect_reconstruct_plane(org_v, org->stride_c, pv, 4, NULL,
+                                  rec->stride_c, 4, &nz_v, rv))
+      continue;
+    c.bits = protect_intra_overhead_bits() +
+             protect_residual_bits(ry, ru, rv);
+    if (!have_best || protect_cand_better(&c, &best)) {
+      best = c;
+      have_best = 1;
+    }
+  }
+
+  /* Inter candidates: P frames only, one full 8x8 search per real reference,
+     plus the zero MV and the reference's accumulated ME candidate list. */
+  if (fi->frame_type == P_FRAME) {
+    for (int ref_idx = 0; ref_idx < fi->num_ref; ref_idx++) {
+      mv_t list[66];
+      int nlist = 0;
+      list[nlist++] = protect_run_motion_search(e, ref_idx, org_y, ypos, xpos);
+      mv_t zero = { 0, 0 };
+      list[nlist++] = zero;
+      for (int k = 0; k < fi->mvcand_num[ref_idx] && nlist < 65; k++) {
+        list[nlist].x = fi->mvcand[ref_idx][k].x << 2;
+        list[nlist].y = fi->mvcand[ref_idx][k].y << 2;
+        nlist++;
+      }
+      for (int k = 0; k < nlist; k++) {
+        protect_cand_t c;
+        int nz_y, nz_u, nz_v;
+        /* Deduplicate identical motion vectors. */
+        int dup = 0;
+        for (int j = 0; j < k; j++)
+          if (list[j].x == list[k].x && list[j].y == list[k].y) { dup = 1; break; }
+        if (dup)
+          continue;
+        if (list[k].x < PROTECT_MV_MIN || list[k].x > PROTECT_MV_MAX ||
+            list[k].y < PROTECT_MV_MIN || list[k].y > PROTECT_MV_MAX)
+          continue;
+        memset(&c, 0, sizeof(c));
+        c.is_inter = 1;
+        c.ref_idx = ref_idx;
+        c.mv = list[k];
+        protect_predict_inter(e, ref_idx, c.mv, py, pu, pv, ypos, xpos);
+        if (protect_reconstruct_plane(org_y, org->stride_y, py, 8, NULL,
+                                      rec->stride_y, 8, &nz_y, ry) ||
+            protect_reconstruct_plane(org_u, org->stride_c, pu, 4, NULL,
+                                      rec->stride_c, 4, &nz_u, ru) ||
+            protect_reconstruct_plane(org_v, org->stride_c, pv, 4, NULL,
+                                      rec->stride_c, 4, &nz_v, rv))
+          continue;
+        c.bits = 1 + 2 + protect_se_bits(c.mv.x) + protect_se_bits(c.mv.y) +
+                 protect_residual_bits(ry, ru, rv);
+        if (!have_best || protect_cand_better(&c, &best)) {
+          best = c;
+          have_best = 1;
+        }
+      }
+    }
+  }
+
+  if (!have_best)
+    fatalerror("No valid protected prediction candidate.");
+
+  /* Materialize the winning candidate: syntax, exact reconstruction and
+     deblocking records. */
+  int nz_y = 0, nz_u = 0, nz_v = 0;
+  block_mode_t deb_mode;
+  mv_t win_mv = { 0, 0 };
+  int win_ref = 0;
+
+  if (!best.is_inter) {
+    deb_mode = MODE_INTRA;
+    protect_predict_intra(e, ypos, xpos, (intra_mode_t)best.mode, py, pu, pv);
+    put_flc(1, 0, stream);
+    put_flc(4, (unsigned)best.mode, stream);
+  }
+  else {
+    deb_mode = MODE_INTER;
+    win_mv = best.mv;
+    win_ref = best.ref_idx;
+    protect_predict_inter(e, win_ref, win_mv, py, pu, pv, ypos, xpos);
+    put_flc(1, 1, stream);
+    put_flc(2, (unsigned)win_ref, stream);
+    protect_se_put(protect_enc_put, stream, win_mv.x);
+    protect_se_put(protect_enc_put, stream, win_mv.y);
+  }
+
+  if (protect_reconstruct_plane(org_y, org->stride_y, py, 8,
+                                &rec->y[ypos * rec->stride_y + xpos],
+                                rec->stride_y, 8, &nz_y, ry) ||
+      protect_reconstruct_plane(org_u, org->stride_c, pu, 4,
+                                &rec->u[yc * rec->stride_c + xc],
+                                rec->stride_c, 4, &nz_u, ru) ||
+      protect_reconstruct_plane(org_v, org->stride_c, pv, 4,
+                                &rec->v[yc * rec->stride_c + xc],
+                                rec->stride_c, 4, &nz_v, rv))
+    fatalerror("Protected residual out of range.");
+  protect_write_residuals(stream, ry, ru, rv);
+
+  /* Deblocking records keep the real prediction type and residual flags. */
+  int stride4 = width / MIN_PB_SIZE;
+  int base = (ypos / MIN_PB_SIZE) * stride4 + (xpos / MIN_PB_SIZE);
+  for (int m = 0; m < 2; m++) {
+    for (int n = 0; n < 2; n++) {
+      deblock_data_t *dd = &e->deblock_data[base + m * stride4 + n];
+      dd->mode = deb_mode;
+      dd->size = 8;
+      dd->tb_split = 0;
+      dd->pb_part = PART_NONE;
+      dd->cbp.y = nz_y;
+      dd->cbp.u = nz_u;
+      dd->cbp.v = nz_v;
+      dd->inter_pred.mv0 = win_mv;
+      dd->inter_pred.mv1 = win_mv;
+      dd->inter_pred.ref_idx0 = win_ref;
+      dd->inter_pred.ref_idx1 = win_ref;
+      dd->inter_pred.bipred_flag = 0;
+    }
+  }
+
+  thor_free(py);
+  thor_free(pu);
+  thor_free(pv);
+  thor_free(ry);
+  thor_free(ru);
+  thor_free(rv);
+  (void)qp;
+  return (int)best.bits;
+}
+
+
 
 int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int xpos,int qp,int sub){
 
@@ -2468,7 +2788,8 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
     block_info->num_merge_vec = TEMPLATE(get_mv_merge)(ypos, xpos, width, height, size, size, 1 << encoder_info->params->log2_sb_size, encoder_info->deblock_data, block_info->merge_candidates);
   }
 
-  if (encode_this_size && frame_type != I_FRAME && encoder_info->params->early_skip_thr > 0.0){
+  if (encode_this_size && frame_type != I_FRAME && encoder_info->params->early_skip_thr > 0.0 &&
+      !(protect_active() && protect_region_any(xpos, ypos, size))){
 
     YPOS = ypos;
     XPOS = xpos;
@@ -2499,6 +2820,39 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
       thor_free(rec_block);
       thor_free(rec_block_best);
       return cost;
+    }
+  }
+
+  /* Protection: any node overlapping a protected cell must split down to
+     8x8.  At 8x8 the protected leaf uses the exact-residual syntax; other
+     subtrees keep the ordinary size/mode/RDO decisions. */
+  if (protect_active() && protect_region_any(xpos, ypos, size)) {
+    if (size > MIN_BLOCK_SIZE) {
+      int new_size = size / 2;
+      write_super_mode(stream, encoder_info, block_info, block_param, 1, encode_this_size);
+      if (size == sb_size && (encoder_info->params->max_delta_qp || encoder_info->params->bitrate))
+        write_delta_qp(stream, block_info->delta_qp);
+      cost_small = 0;
+      cost_small += TEMPLATE(process_block)(encoder_info, new_size, ypos + 0 * new_size, xpos + 0 * new_size, qp, sub);
+      cost_small += TEMPLATE(process_block)(encoder_info, new_size, ypos + 1 * new_size, xpos + 0 * new_size, qp, sub);
+      cost_small += TEMPLATE(process_block)(encoder_info, new_size, ypos + 0 * new_size, xpos + 1 * new_size, qp, sub);
+      cost_small += TEMPLATE(process_block)(encoder_info, new_size, ypos + 1 * new_size, xpos + 1 * new_size, qp, sub);
+      thor_free(block_info);
+      thor_free(block_param);
+      thor_free(org_block);
+      thor_free(rec_block);
+      thor_free(rec_block_best);
+      return cost_small;
+    }
+    if (size == MIN_BLOCK_SIZE &&
+        protect_cell_protected(xpos / MIN_BLOCK_SIZE, ypos / MIN_BLOCK_SIZE)) {
+      TEMPLATE(encode_protected_leaf)(encoder_info, ypos, xpos, qp, sub);
+      thor_free(block_info);
+      thor_free(block_param);
+      thor_free(org_block);
+      thor_free(rec_block);
+      thor_free(rec_block_best);
+      return 0;
     }
   }
 

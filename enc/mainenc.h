@@ -31,6 +31,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "putbits.h"
 #include "types.h"
 #include "rc.h"
+#include "protect.h"
 
 typedef struct
 {
@@ -105,6 +106,7 @@ typedef struct
   int bitdepth;
   int frame_bitdepth;
   int input_bitdepth;
+  char *protectfilestr;
 } enc_params;
 
 struct yuv_block;
@@ -170,6 +172,8 @@ typedef struct
   stream_t *stream;
   deblock_data_t *deblock_data;
   rate_control_t *rc;
+  protect_map_t *protect_map;
+  int protect_enabled;
   int width;
   int height;
   int depth;

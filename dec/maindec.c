@@ -49,6 +49,11 @@ void rferror(char error_text[])
     exit(1);
 }
 
+static void protect_packet_overrun(void)
+{
+    rferror("Read past the end of a protected packet.");
+}
+
 void parse_arg(int argc, char** argv, FILE **infile, FILE **outfile)
 {
     if (argc < 2)
@@ -121,10 +126,41 @@ int main(int argc, char** argv)
     fseek(infile, 0, SEEK_SET);
     
     initbits_dec(infile, &stream);
+    const long first_packet_bits = (long)stream.length * 8;
+    decoder_info.protect_packet_bits = first_packet_bits;
 
     decoder_info.stream = &stream;
 
     memset(&decoder_info.bit_count,0,sizeof(bit_count_t));
+    decoder_info.protect_enabled = 0;
+    decoder_info.protect_fail = 0;
+
+    /* Detect the THOR_PROTECT_V1 extension marker.  Streams without it are
+       decoded exactly as before. */
+    {
+      unsigned char probe[5];
+      for (int i = 0; i < 5; i++)
+        probe[i] = (unsigned char)get_flc(8, &stream);
+      int prefix = probe[0] == protect_magic[0] && probe[1] == protect_magic[1] &&
+                   probe[2] == protect_magic[2] && probe[3] == protect_magic[3];
+      if (prefix) {
+        if (probe[4] != PROTECT_VERSION)
+          rferror("Unknown THOR_PROTECT version.");
+        decoder_info.protect_enabled = 1;
+      } else {
+        /* Rewind to this packet's 4-byte length prefix and parse it as a
+           legacy sequence header. */
+        if (fseek(infile, 0, SEEK_SET) || initbits_dec(infile, &stream))
+          rferror("Could not re-read first packet.");
+        decoder_info.protect_packet_bits = (long)stream.length * 8;
+        decoder_info.stream = &stream;
+      }
+    }
+    /* The boundary is the fixed declared packet size, captured before any
+       fillbfr() consumption, not the dwindling per-read length field. */
+    stream.bit_limit = decoder_info.protect_enabled ? first_packet_bits : 0;
+    stream.overrun_cb = decoder_info.protect_enabled ?
+                        protect_packet_overrun : NULL;
 
     int bit_start = stream.bitcnt;
     /* Read sequence header */
@@ -132,6 +168,30 @@ int main(int argc, char** argv)
     read_sequence_header(&decoder_info, &stream);
     width = decoder_info.width;
     height = decoder_info.height;
+
+    if (decoder_info.protect_enabled) {
+      if (decoder_info.bitdepth != 8 || decoder_info.subsample != 420 ||
+          width % 8 || height % 8 ||
+          decoder_info.pb_split || decoder_info.tb_split_enable ||
+          decoder_info.interp_ref || decoder_info.num_reorder_pics ||
+          decoder_info.cfl_intra || decoder_info.cfl_inter)
+        rferror("Stream uses features unsupported by THOR_PROTECT_V1.");
+      protect_map_t *view = &decoder_info.protect_view;
+      view->width = width;
+      view->height = height;
+      view->frames = 1;
+      view->cells_x = width / 8;
+      view->cells_y = height / 8;
+      view->cells = (uint8_t *)calloc((size_t)view->cells_x * view->cells_y,
+                                      sizeof(uint8_t));
+      if (!view->cells)
+        rferror("Out of memory for protection map.");
+      decoder_info.protect_ctx.map = view;
+      decoder_info.protect_ctx.width = width;
+      decoder_info.protect_ctx.height = height;
+      decoder_info.protect_ctx.chroma_shift = 1;
+      decoder_info.protect_ctx.frame = 0;
+    }
     if (decoder_info.qmtx) {
       alloc_wmatrices(decoder_info.iwmatrix, 1);
     }
@@ -177,10 +237,23 @@ int main(int argc, char** argv)
     {
       decoder_info.frame_info.decode_order_frame_num = decode_frame_num;
       decode_frame(&decoder_info,rec);
+      if (decoder_info.protect_fail)
+        rferror("Malformed protected syntax.");
       rec_buffer_idx = decoder_info.frame_info.display_frame_num%MAX_REORDER_BUFFER;
       rec_available[rec_buffer_idx]=1;
 
       done = initbits_dec(infile, &stream);
+      decoder_info.protect_packet_bits = (long)stream.length * 8;
+      if (done) {
+        /* EOF probe: no further packet, disable the hard boundary. */
+        stream.bit_limit = 0;
+        stream.overrun_cb = NULL;
+      } else {
+        stream.bit_limit = decoder_info.protect_enabled ?
+                           (long)stream.length * 8 : 0;
+        stream.overrun_cb = decoder_info.protect_enabled ?
+                            protect_packet_overrun : NULL;
+      }
 
       op_rec_buffer_idx = (last_frame_output+1)%MAX_REORDER_BUFFER;
       if (rec_available[op_rec_buffer_idx]) {
@@ -361,6 +434,9 @@ int main(int argc, char** argv)
 #if CDEF
     free(decoder_info.cdef);
 #endif
+    if (decoder_info.protect_enabled)
+      free(decoder_info.protect_view.cells);
+    protect_set_ctx(NULL);
     if (infile)
       fclose(infile);
     if (outfile)

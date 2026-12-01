@@ -35,11 +35,15 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "getvlc.h"
 #include "inter_prediction.h"
 #include "read_bits.h"
+#include "protect.h"
 
 extern int chroma_qp[52];
 
 #undef TEMPLATE
 #define TEMPLATE(func) (decoder_info->bitdepth == 8 ? func ## _lbd : func ## _hbd)
+
+unsigned protect_dec_get(void *ctx, int n, int *ok);
+void protect_dec_fail(decoder_info_t *di, const char *what);
 
 static int clpf_true(int k, int l, const yuv_frame_t *r, const yuv_frame_t *o, const deblock_data_t *d, int s, int w, int h, void *stream, unsigned int strength, unsigned int fb_size_log2, unsigned int shift, unsigned int size, int qp) {
   return 1;
@@ -64,6 +68,21 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   decoder_info->frame_info.interp_ref = 0;
   read_frame_header(decoder_info, stream);
+
+  /* Per-frame protection bitmap immediately follows the frame header. */
+  if (decoder_info->protect_enabled) {
+    protect_map_t *view = &decoder_info->protect_view;
+    if (protect_map_read_bits(view, 0, protect_dec_get, decoder_info) < 0)
+      protect_dec_fail(decoder_info, "truncated protection bitmap");
+    /* The single-frame view is reloaded every packet, so its frame index
+       stays zero regardless of the display order number. */
+    decoder_info->protect_ctx.frame = 0;
+    protect_set_ctx(&decoder_info->protect_ctx);
+  }
+  else {
+    protect_set_ctx(NULL);
+  }
+
   decoder_info->bit_count.stat_frame_type = decoder_info->frame_info.frame_type;
   int qp = decoder_info->frame_info.qp;
   if (decoder_info->frame_info.frame_type != I_FRAME) {

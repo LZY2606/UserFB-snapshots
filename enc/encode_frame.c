@@ -37,6 +37,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "enc_kernels.h"
 #include "inter_prediction.h"
 #include "write_bits.h"
+#include "protect.h"
+
+static void enc_put_bits(void *ctx, int num_bits, unsigned value)
+{
+  put_flc(num_bits, value, (stream_t *)ctx);
+}
 
 extern int chroma_qp[52];
 extern double squared_lambda_QP[52];
@@ -690,6 +696,13 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
 #endif
 
   write_frame_header(stream, encoder_info);
+
+  /* Extended stream: per-frame protection bitmap immediately follows the
+     regular frame header, one bit per 8x8 cell, no byte alignment. */
+  if (encoder_info->protect_enabled) {
+    protect_map_write_bits(encoder_info->protect_map,
+                           frame_info->frame_num, enc_put_bits, stream);
+  }
 
   // Initialize prev_qp to qp used in frame header
   encoder_info->frame_info.prev_qp = encoder_info->frame_info.qp;

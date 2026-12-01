@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include "getbits.h"
 #include "types.h"
+#include "protect.h"
 
 typedef struct 
 {
@@ -103,6 +104,12 @@ typedef struct
   int cdef_damping[2];
   int cdef_bits;
 #endif
+  /* THOR_PROTECT_V1 extension state */
+  int protect_enabled;
+  int protect_fail;
+  long protect_packet_bits;
+  protect_map_t protect_view;
+  protect_ctx_t protect_ctx;
 } decoder_info_t;
 
 #endif
