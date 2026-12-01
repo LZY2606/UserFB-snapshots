@@ -421,6 +421,163 @@ must be defined. On other platforms it's not strictly required.
 The needed linker and compiler flags can be obtained with pkg-config.
 
 
+### Continuous per-frame bitrate (`frame-bitrate`)
+
+The library can vary the target bitrate while a single encoder instance keeps
+its reference pictures and the lambda/alpha-beta rate-control learning; no
+encoder reopen, IDR insertion or history reset is needed. The feature is
+**off by default**; enable it with
+`config_parse(cfg, "frame-bitrate", "1")` (or set `cfg->frame_bitrate = 1`).
+
+When enabled, every input `kvz_picture` carries an `rc_bitrate` command
+(the field is initialized to 0 by `picture_alloc`):
+
+* `rc_bitrate > 0`: set the effective rate `r_n` (bits/s) from this frame on;
+* `rc_bitrate == 0`: inherit the previous accepted input's effective rate
+  (the first frame inherits `cfg->target_bitrate`);
+* `rc_bitrate < 0`: `encoder_encode` returns 0 with all output pointers and
+  lengths cleared; the picture is **not consumed**, the inherited rate and the
+  accepted-input sequence do not advance, and the same picture can be corrected
+  and retried.
+
+The mode is restricted to 8-bit progressive I420, `gop=0`, the lambda rate
+control (`rc-algorithm=lambda`), positive `target_bitrate` and positive
+`framerate_num`/`framerate_denom`, with `intra_bit_allocation`, ROI and VAQ
+disabled. Any other configuration fails at `encoder_open`. With the switch off
+the `rc_bitrate` field is ignored entirely and the bitstream is unchanged.
+
+For input frame `n` (0-based) with effective rate `r_n` and frame rate
+`framerate_num/framerate_denom`, the nominal per-frame target is
+
+```
+q_n = r_n * framerate_denom / framerate_num
+```
+
+The feedback frontier is fixed at `m = max(0, n - owf)`: the target for frame
+`n` only uses the complete Annex-B output cost `A_m` (in bits, including
+headers and SEI) of the first `m` **completed and actually returned**
+pictures of the same encoder instance and input prefix. Frames that finish
+early as worker jobs are never settled ahead of the ordered output frontier;
+the existing task dependencies are used to wait for the required AU. The
+rational prefix target is accumulated without per-frame rounding:
+
+```
+E_m = floor( sum_{i=0..m-1} r_i * framerate_denom / framerate_num )
+```
+
+The frame target handed to the existing frame/CTU lambda, QP, RDO and
+reconstruction chain is
+
+```
+T_n = max(200, q_n + (E_m - A_m) / 40.0)
+```
+
+Because `E_m` is built from the rates that were actually bound to each
+historical frame, a rate switch neither recomputes history with the new rate
+nor wipes the real accumulated over/underspend. The correction is a feedback
+hint, not a guarantee that each frame stays below `T_n`.
+
+The delay is exactly the OWF frontier: with `owf=0`, frame `n` sees the first
+`n` completed frames (the previous frame included); with `owf=2` it sees only
+the first `n-2` frames (through frame `n-3`). Each returned
+`kvz_frame_info` reports the values used for that output picture, including
+during flush: `rc_bitrate` (`r_n`), `rc_feedback_frames` (`m`),
+`rc_earned_bits` (`E_m`), `rc_actual_bits` (`A_m`) and `rc_target_bits`
+(`T_n`).
+
+A minimal C example (no files or external tools needed):
+
+```c
+#include "kvazaar.h"
+#include <stdio.h>
+
+int main(void)
+{
+    const kvz_api *api = kvz_api_get(8);
+    kvz_config *cfg = api->config_alloc();
+    if (!cfg || !api->config_init(cfg)) return 1;
+
+    api->config_parse(cfg, "preset", "ultrafast");
+    api->config_parse(cfg, "gop", "0");                 /* required by frame-bitrate */
+    api->config_parse(cfg, "frame-bitrate", "1");       /* default is off */
+
+    cfg->width = 128; cfg->height = 128;
+    cfg->framerate_num = 30000; cfg->framerate_denom = 1001; /* 29.97 fps */
+    cfg->target_bitrate = 120000;                       /* initial inherited rate */
+    cfg->rc_algorithm = KVZ_LAMBDA;
+    cfg->owf = 0; cfg->wpp = 1; cfg->threads = 2;
+    cfg->intra_period = 0;
+    cfg->intra_bit_allocation = 0; cfg->vaq = 0;
+    cfg->add_encoder_info = 0; cfg->enable_logging_output = 0;
+
+    const int width = cfg->width, height = cfg->height;
+    kvz_encoder *enc = api->encoder_open(cfg);           /* NULL on unsupported config */
+    if (!enc) { api->config_destroy(cfg); return 1; }
+    api->config_destroy(cfg);
+
+    /* Rate schedule in bits/s: positive sets the rate from this frame,
+     * 0 inherits the previous accepted rate. */
+    const int32_t schedule[24] = {
+        160000, 0, 0, 0, 0, 0, 0, 0,
+         50000, 0, 0, 0, 0, 0, 0, 0,
+        120000, 0, 0, 0, 0, 0, 0, 0
+    };
+
+    for (int n = 0; n < 24; ++n) {
+        kvz_picture *pic = api->picture_alloc(width, height);
+        pic->pts = n;
+        pic->rc_bitrate = schedule[n];   /* the new per-frame command */
+        /* ... fill pic->y / pic->u / pic->v with 8-bit I420 samples ... */
+
+        kvz_data_chunk *chunks = NULL; uint32_t bytes = 0;
+        kvz_picture *rec = NULL, *src = NULL; kvz_frame_info info;
+        if (!api->encoder_encode(enc, pic, &chunks, &bytes,
+                                 &rec, &src, &info)) {
+            /* A negative rc_bitrate is the only per-picture error: the call
+             * returns 0 with outputs cleared and the picture unconsumed.
+             * Set pic->rc_bitrate to a valid value and call again with the
+             * same picture; do not advance the sequence yourself. */
+            api->picture_free(pic);
+            break;
+        }
+        api->picture_free(pic);          /* safe to release after the call */
+
+        if (bytes) {
+            printf("frame %d: %u bytes qp=%d r=%d m=%llu E=%llu A=%llu T=%.1f\n",
+                   info.poc, bytes, info.qp, info.rc_bitrate,
+                   (unsigned long long)info.rc_feedback_frames,
+                   (unsigned long long)info.rc_earned_bits,
+                   (unsigned long long)info.rc_actual_bits,
+                   info.rc_target_bits);
+        }
+        if (chunks) api->chunk_free(chunks);
+        if (rec) api->picture_free(rec);
+        if (src) api->picture_free(src);
+    }
+
+    /* Drain delayed frames (e.g. owf > 0); diagnostics are returned as usual. */
+    for (;;) {
+        kvz_data_chunk *chunks = NULL; uint32_t bytes = 0;
+        kvz_picture *rec = NULL, *src = NULL; kvz_frame_info info;
+        api->encoder_encode(enc, NULL, &chunks, &bytes, &rec, &src, &info);
+        if (!bytes) break;
+        /* ... consume chunks / rec / info ... */
+        if (chunks) api->chunk_free(chunks);
+        if (rec) api->picture_free(rec);
+        if (src) api->picture_free(src);
+    }
+
+    api->encoder_close(enc);
+    return 0;
+}
+```
+
+See `tests/frame_bitrate.c` for a registerable task-style test suite covering the
+rational arithmetic, real encodes with moving/static content, OWF state-ring
+reuse, WPP, identical PTS, interleaved encoder instances, negative-command
+retry, flush and mode-off byte compatibility.
+
+
 ## Compiling Kvazaar
 If you have trouble regarding compiling the source code, please make an
 [issue](https://github.com/ultravideo/kvazaar/issues) about in Github.

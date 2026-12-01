@@ -35,6 +35,7 @@
  #define strtok_r strtok_s
 #endif
 #include "cfg.h"
+#include "frame_bitrate.h"
 #include "gop.h"
 
 #include <limits.h>
@@ -201,6 +202,9 @@ int kvz_config_init(kvz_config *cfg)
   cfg->chroma_shift_h = 1;
 
   cfg->enable_cross_component_prediction = 0;
+
+  // Continuous per-frame bitrate switching is off by default.
+  cfg->frame_bitrate = 0;
 
   return 1;
 }
@@ -1110,6 +1114,11 @@ int kvz_config_parse(kvz_config *cfg, const char *name, const char *value)
       cfg->rc_algorithm = KVZ_LAMBDA;
     }
   }
+  else if OPT("frame-bitrate") {
+    // Master switch for per-picture rc_bitrate commands. The supported
+    // configuration subset is checked in kvz_config_validate / encoder_open.
+    cfg->frame_bitrate = atobool(value);
+  }
   else if OPT("preset") {
     int preset_line = 0;
 
@@ -1810,6 +1819,11 @@ int kvz_config_validate(const kvz_config *const cfg)
     error = 1;
   }
 #endif
+
+  if (cfg->frame_bitrate && !kvz_fbr_config_supported(cfg)) {
+    fprintf(stderr, "Input error: --frame-bitrate is only supported for 8-bit progressive I420, gop=0, lambda rate control with positive bitrate and framerate, and with intra-bit-allocation, ROI and VAQ disabled.\n");
+    error = 1;
+  }
 
   return !error;
 }

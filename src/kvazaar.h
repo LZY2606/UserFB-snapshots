@@ -506,6 +506,19 @@ typedef struct kvz_config
 
   uint8_t enable_cross_component_prediction; //!< \brief Enable cross-component prediction (4:4:4).
 
+  /**
+   * \brief Enable continuous per-frame target bitrate switching.
+   *
+   * Default 0 (off): kvz_picture.rc_bitrate is ignored and the encoder
+   * behaves exactly as before. When set to 1, input pictures may carry a
+   * per-frame rate command in kvz_picture.rc_bitrate; the configuration is
+   * restricted to 8-bit progressive I420, gop=0, lambda rate control,
+   * positive target_bitrate and framerate numerator/denominator, with
+   * intra_bit_allocation, ROI and VAQ disabled. Unsupported configurations
+   * fail at encoder_open.
+   */
+  int32_t frame_bitrate;
+
 } kvz_config;
 
 /**
@@ -555,6 +568,20 @@ typedef struct kvz_picture {
     int height;
     int8_t *roi_array;
   } roi;
+
+  /**
+   * \brief Per-input frame bitrate command (bits/s) for frame-bitrate mode.
+   *
+   * Only read when kvz_config.frame_bitrate is enabled; otherwise ignored.
+   * A positive value sets the effective rate from this picture on, 0
+   * inherits the previous accepted input's rate (the first picture inherits
+   * kvz_config.target_bitrate), and a negative value makes encoder_encode
+   * return 0 without consuming the picture so the same picture can be
+   * corrected and retried. picture_alloc initializes this field to 0.
+   * On successful acceptance the engine binds the resolved effective rate
+   * back to this field.
+   */
+  int32_t rc_bitrate;
 
 } kvz_picture;
 
@@ -665,6 +692,35 @@ typedef struct kvz_frame_info {
    * \brief Lengths of the reference picture lists
    */
   int ref_list_len[2];
+
+  /**
+   * \brief Effective bitrate (bits/s) bound to this output picture's input
+   * frame in frame-bitrate mode. 0 when the mode is disabled.
+   */
+  int32_t rc_bitrate;
+
+  /**
+   * \brief Feedback frontier m = max(0, frame_index - owf) used for this
+   * picture's target.
+   */
+  uint64_t rc_feedback_frames;
+
+  /**
+   * \brief Rational-prefix earned target E_m (bits) used for this picture.
+   */
+  uint64_t rc_earned_bits;
+
+  /**
+   * \brief Actual complete Annex-B output cost A_m (bits, headers and SEI
+   * included) of the first rc_feedback_frames completed pictures.
+   */
+  uint64_t rc_actual_bits;
+
+  /**
+   * \brief Frame target T_n (bits) handed to the lambda allocation chain
+   * for this picture.
+   */
+  double rc_target_bits;
 
 } kvz_frame_info;
 

@@ -35,6 +35,7 @@
 #include <math.h>
 
 #include "encoder.h"
+#include "frame_bitrate.h"
 #include "kvazaar.h"
 #include "pthread.h"
 
@@ -1025,7 +1026,18 @@ void kvz_set_picture_lambda_and_qp(encoder_state_t * const state)
                         &state->frame->rc_beta);
     }
 
-    const double pic_target_bits = pic_allocate_bits(state);
+    double pic_target_bits;
+    kvz_fbr_diag fbr_diag;
+    if (ctrl->frame_bitrate != NULL &&
+        kvz_fbr_frame_target(ctrl->frame_bitrate, state->frame->num, &fbr_diag)) {
+      // Continuous frame-bitrate mode: the rational-prefix feedback target
+      // T_n is the frame target handed to the existing lambda allocation
+      // chain (frame lambda/QP and the per-CTU allocation below). The
+      // alpha/beta learning and reference history are untouched.
+      pic_target_bits = fbr_diag.target_bits;
+    } else {
+      pic_target_bits = pic_allocate_bits(state);
+    }
     const double target_bpp = pic_target_bits / ctrl->in.pixels_per_pic;
     double lambda = state->frame->rc_alpha * pow(target_bpp, state->frame->rc_beta);
     lambda = clip_lambda(lambda);

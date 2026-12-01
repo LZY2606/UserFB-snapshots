@@ -8,7 +8,7 @@ cmake --build .task-build --target kvazaar -j2
 cc -std=c11 -Isrc task_support/baseline.c .task-build/libkvazaar.a -pthread -lm -o .task-build/baseline
 if [[ $mode == target ]]; then
   cc -std=c11 -Isrc -I. tests/frame_bitrate.c task_support/driver.c .task-build/libkvazaar.a -pthread -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/kvz-frame-bitrate.XXXXXX" 2>/dev/null || mktemp)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

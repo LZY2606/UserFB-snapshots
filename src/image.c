@@ -112,6 +112,9 @@ kvz_picture * kvz_image_alloc(enum kvz_chroma_format chroma_format, const int32_
   im->roi.width = 0;
   im->roi.height = 0;
 
+  // Per-frame bitrate command defaults to "inherit" (0).
+  im->rc_bitrate = 0;
+
   return im;
 }
 
@@ -214,6 +217,9 @@ kvz_picture *kvz_image_make_subimage(kvz_picture *const orig_image,
   im->dts = 0;
 
   im->roi = orig_image->roi;
+
+  // Preserve the bound per-frame bitrate identity on sub-images.
+  im->rc_bitrate = orig_image->rc_bitrate;
 
   return im;
 }

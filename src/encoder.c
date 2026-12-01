@@ -36,6 +36,7 @@
 #include <stdlib.h>
 
 #include "cfg.h"
+#include "frame_bitrate.h"
 #include "gop.h"
 #include "rdo.h"
 #include "strategyselector.h"
@@ -610,6 +611,16 @@ encoder_control_t* kvz_encoder_control_init(const kvz_config *const cfg)
     }
   }
 
+  if (encoder->cfg.frame_bitrate) {
+    // The config subset was validated by kvz_config_validate; create the
+    // per-instance accounting controller using the resolved owf.
+    encoder->frame_bitrate = kvz_fbr_create(&encoder->cfg, encoder->cfg.owf);
+    if (!encoder->frame_bitrate) {
+      fprintf(stderr, "Failed to initialize frame bitrate controller.\n");
+      goto init_failed;
+    }
+  }
+
   return encoder;
 
 init_failed:
@@ -657,6 +668,9 @@ void kvz_encoder_control_free(encoder_control_t *const encoder)
   }
 
   kvz_free_rc_data(encoder->rc_data);
+
+  kvz_fbr_destroy(encoder->frame_bitrate);
+  encoder->frame_bitrate = NULL;
 
   free(encoder);
 }

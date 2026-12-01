@@ -152,6 +152,9 @@ typedef struct encoder_control_t
 
   struct kvz_rc_data *rc_data;
 
+  /*! Per-frame bitrate switching controller, NULL when frame_bitrate is off. */
+  struct kvz_frame_bitrate *frame_bitrate;
+
 } encoder_control_t;
 
 encoder_control_t* kvz_encoder_control_init(const kvz_config *cfg);

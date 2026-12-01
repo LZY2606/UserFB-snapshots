@@ -3,6 +3,10 @@ file( GLOB TEST_SOURCES "*.c" )
 # ToDo: fix the tests
 list(REMOVE_ITEM TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/inter_recon_bipred_tests.c")
 
+# task_support/driver.c provides its own main() and task_cases registration;
+# tests/frame_bitrate.c is built and run by task_support/run.sh target.
+list(REMOVE_ITEM TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/frame_bitrate.c")
+
 add_executable(kvazaar_tests ${TEST_SOURCES} )
 
 target_include_directories(kvazaar_tests PUBLIC ${PROJECT_SOURCE_DIR})

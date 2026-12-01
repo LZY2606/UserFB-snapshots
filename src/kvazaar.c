@@ -43,6 +43,7 @@
 #include "encoder_state-bitstream.h"
 #include "encoder_state-ctors_dtors.h"
 #include "encoderstate.h"
+#include "frame_bitrate.h"
 #include "global.h"
 #include "image.h"
 #include "input_frame_buffer.h"
@@ -168,6 +169,25 @@ static void set_frame_info(kvz_frame_info *const info, const encoder_state_t *co
 
   info->ref_list_len[0] = state->frame->ref_LX_size[0];
   info->ref_list_len[1] = state->frame->ref_LX_size[1];
+
+  // Frame-bitrate feedback diagnostics for the picture that just came out.
+  // The snapshot was computed when this frame's lambda/QP target was set up.
+  kvz_fbr_diag fbr_diag;
+  if (state->encoder_control->frame_bitrate &&
+      kvz_fbr_get_diag(state->encoder_control->frame_bitrate,
+                       state->frame->num, &fbr_diag)) {
+    info->rc_bitrate = fbr_diag.rc_bitrate;
+    info->rc_feedback_frames = fbr_diag.feedback_frames;
+    info->rc_earned_bits = fbr_diag.earned_bits;
+    info->rc_actual_bits = fbr_diag.actual_bits;
+    info->rc_target_bits = fbr_diag.target_bits;
+  } else {
+    info->rc_bitrate = 0;
+    info->rc_feedback_frames = 0;
+    info->rc_earned_bits = 0;
+    info->rc_actual_bits = 0;
+    info->rc_target_bits = 0.0;
+  }
 }
 
 
@@ -251,6 +271,23 @@ static int kvazaar_encode(kvz_encoder *enc,
   if (pic_out) *pic_out = NULL;
   if (src_out) *src_out = NULL;
 
+  // Frame-bitrate mode binds the effective rate to the picture at the moment
+  // the input is accepted. A negative command is a retryable input error:
+  // return 0 with the outputs already cleared, do not feed/consume the
+  // picture and do not advance the inherited rate or accepted-input index.
+  // NULL inputs are drain-only and never reach this path.
+  if (pic_in != NULL && enc->control->cfg.frame_bitrate) {
+    kvz_frame_bitrate *fbr = enc->control->frame_bitrate;
+    if (pic_in->rc_bitrate < 0 || !kvz_fbr_accept(fbr, pic_in->rc_bitrate,
+                                                 &pic_in->rc_bitrate)) {
+      fprintf(stderr,
+              "frame-bitrate: invalid rc_bitrate %d; picture not consumed, "
+              "correct the field and retry the same picture.\n",
+              pic_in->rc_bitrate);
+      return 0;
+    }
+  }
+
   encoder_state_t *state = &enc->states[enc->cur_state_num];
 
   if (!state->frame->prepared) {
@@ -295,7 +332,18 @@ static int kvazaar_encode(kvz_encoder *enc,
     kvz_threadqueue_free_job(&output_state->tqj_bitstream_written);
 
     // Get stream length before taking chunks since that clears the stream.
-    if (len_out) *len_out = kvz_bitstream_tell(&output_state->stream) / 8;
+    uint32_t au_bytes = (uint32_t)(kvz_bitstream_tell(&output_state->stream) / 8);
+    if (len_out) *len_out = au_bytes;
+
+    // Settle the actual complete Annex-B AU cost (headers and SEI included)
+    // at the ordered output frontier. The wait above guarantees this AU is
+    // fully written; frames that finished earlier are not settled out of
+    // order because output states are consumed through out_state_num.
+    if (enc->control->cfg.frame_bitrate) {
+      kvz_fbr_set_actual_bytes(enc->control->frame_bitrate,
+                               output_state->frame->num, au_bytes);
+    }
+
     if (data_out) *data_out = kvz_bitstream_take_chunks(&output_state->stream);
     if (pic_out) *pic_out = kvz_image_copy_ref(output_state->tile->frame->rec);
     if (src_out) *src_out = kvz_image_copy_ref(output_state->tile->frame->source);
