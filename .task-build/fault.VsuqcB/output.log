@@ -1,0 +1,2 @@
+RC_MISMATCH Feedback frame=2 field=dup_commit_fullness expected=4300 actual=3100
+FAIL tests/rc_cases.c:567 rc_result(("Feedback"),(2),("dup_commit_fullness"), (long long)(expect_full),(long long)((ogg_int64_t)enc->rc.fullness))

@@ -1,0 +1,6 @@
+RC_MISMATCH Window frame=1 field=scale_sum0 expected=941784930 actual=1180821130
+RC_MISMATCH Window frame=24 field=frames_left0 expected=0 actual=7
+FAIL tests/rc_cases.c:1009 rc_result("Window",clip.nframes,"frames_left0",0, (long long)enc->rc.frames_left[0])==1
+CASE Feedback feedback_trial_vs_commit checks=61
+CASE Feedback feedback_drop_and_model checks=28
+GROUP Feedback cases=2 checks=89 COMPLETE

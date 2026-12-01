@@ -1,0 +1,11 @@
+RC_MISMATCH Window frame=1 field=scale_sum0 expected=941784930 actual=1180821130
+CASE Feedback feedback_trial_vs_commit checks=61
+CASE Feedback feedback_drop_and_model checks=28
+GROUP Feedback cases=2 checks=89 COMPLETE
+CASE Window window_boundaries checks=14
+CASE Window window_fragment_feed checks=23
+GROUP Window cases=2 checks=37 COMPLETE
+CASE Stream stream_no_drop checks=13
+CASE Stream stream_drop_and_reference checks=45
+GROUP Stream cases=2 checks=58 COMPLETE
+TARGET_COMPLETE cases=6

@@ -1,0 +1,2 @@
+RC_MISMATCH Feedback frame=0 field=trial_fullness_untouched expected=3200 actual=-8745
+FAIL tests/rc_cases.c:518 rc_result(("Feedback"),(0),("trial_fullness_untouched"), (long long)(full_before),(long long)((ogg_int64_t)enc->rc.fullness))

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Sandbox shim: BSD mktemp ignores TMPDIR and uses /var/folders, which the
+# Bash sandbox denies.  Default the template directory to a writable one when
+# the caller used no template.
+if [[ $# -eq 0 ]]; then
+  exec /usr/bin/mktemp -p "${TMPDIR:-$PWD/.task-build/tmp}"
+fi
+exec /usr/bin/mktemp "$@"
