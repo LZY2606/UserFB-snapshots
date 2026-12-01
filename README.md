@@ -52,3 +52,86 @@ understand and work with.
 > Although this code was written specifically for our use, we hope that it may be
 useful as an educational tool or a base for someone who wants to do something
 similar.
+
+
+Output-component slicing (`src/HLSLComponentSlice.h/.cpp`)
+==========================================================
+
+The fragment translator can be asked to keep only selected return components
+instead of translating a whole material. `GenerateOutputSlice` performs a
+demand-driven value-flow slice on the typed AST (identity-based bindings,
+component masks through constructors/swizzles/arithmetic, loop back-edge fixed
+point with break/continue/early-return, per-context helper specialization
+for return and `out`/`inout` components, and preservation of every observable
+side effect in its original branch/loop position). It builds an independent
+sliced tree with its own string pool, so the source tree is never modified,
+then emits re-parseable legacy HLSL and fragment GLSL (GLSLGenerator,
+`Version_140`) through the existing production generators.
+
+```cpp
+#include "HLSLComponentSlice.h"
+
+M4::Allocator allocator;
+M4::HLSLTree tree(&allocator);
+M4::HLSLParser parser(&allocator, "material.hlsl", source.data(), source.size());
+parser.Parse(&tree);
+
+M4::SliceRequest request;
+request.entry = "main";
+request.returnMask = 1;          // bit 0 = x, 1 = y, 2 = z, 3 = w; scalar uses bit 0
+
+M4::SliceResult result;          // result.hlsl / result.glsl / result.error
+bool ok = M4::GenerateOutputSlice(&tree, request, result);
+// result.removedStatements     - source local declaration / expression-statement
+//                                identities with no emitted counterpart
+// result.specializedFunctions  - emitted non-entry helper versions
+```
+
+`returnMask` must be non-zero and must not name a component beyond the entry
+return width (`float`/`float2`/`float3`/`float4`). On failure the result
+strings and counters are cleared and `error` contains the source location
+and reason (null tree, missing entry, illegal mask, or a reachable
+unsupported construct). Unreachable unsupported top-level declarations do not
+fail the request.
+
+Supported subset: `float`/`float2`/`float3`/`float4` (and `half*`),
+`bool`/`int` scalar control values; ordinary local/global variables;
+constructors, scalar broadcast and xyzw/rgba swizzle reads plus non-overlapping
+local swizzle writes; `+ - * /`, comparisons, short-circuit `&&`/`||`,
+conditional expressions, plain and compound assignment; `if/else`, `for`,
+`break`/`continue`, early `return`, `discard`; non-recursive user helpers
+including real overloads and `in`/`out`/`inout` scalar/vector parameters.
+Arrays, structs, matrices, resource objects, built-in calls, recursion and
+global initializer side effects are rejected when reachable. No algebraic
+simplification or constant folding is required.
+
+Verification
+------------
+
+* `bash task_support/run.sh target` — compiles the new production sources,
+  runs the fixed `task_support/api_consumer.cpp` slice API check, builds and
+  executes the generated GLSL through `task_support/glsl_bridge.cpp`, builds
+  and runs `checks/slice_target.cpp` (registered `valueflow`, `calls` and
+  `compat` groups via `task_support/check.h`; the checks compile a limited C++
+  adapter for the production GLSL and compare selected components,
+  write/discard ordering, out/inout results, overloads and the HLSL
+  round-trip), builds and runs `examples/output_slice.cpp`, and finally runs
+  the ordinary translation baseline. No GPU or shader SDK is needed.
+* `bash task_support/run.sh baseline` — the original parse/PruneTree/GLSL
+  baseline flow.
+
+The example `examples/output_slice.cpp` takes an output directory and writes
+`before.glsl` (full translation), `after.glsl` and `after.hlsl` (sliced
+output) and `stats.txt` (real removed/specialized counts). It is built and
+run by `run.sh target`, or directly with the same C++17 command line used by
+the script:
+
+```sh
+mkdir -p .task-build/example-output
+c++ -std=c++17 -O1 -Isrc -I. -include src/HLSLComponentSlice.h \
+    src/HLSLComponentSlice.cpp src/CodeWriter.cpp src/Engine.cpp \
+    src/HLSLTokenizer.cpp src/HLSLParser.cpp src/HLSLTree.cpp \
+    src/HLSLGenerator.cpp src/GLSLGenerator.cpp src/MSLGenerator.cpp \
+    examples/output_slice.cpp -o .task-build/example
+.task-build/example .task-build/example-output
+```

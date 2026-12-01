@@ -1122,6 +1122,16 @@ void GLSLGenerator::OutputStatements(int indent, HLSLStatement* statement, const
             OutputStatements(indent + 1, forStatement->statement, returnType);
             m_writer.WriteLine(indent, "}");
         }
+        else if (statement->nodeType == HLSLNodeType_BlockStatement)
+        {
+            // A standalone braced block (e.g. a nested scope used for local
+            // shadowing). The parser keeps it as a BlockStatement rather than
+            // folding it into the surrounding chain.
+            HLSLBlockStatement* blockStatement = static_cast<HLSLBlockStatement*>(statement);
+            m_writer.WriteLine(indent, "{");
+            OutputStatements(indent + 1, blockStatement->statement, returnType);
+            m_writer.WriteLine(indent, "}");
+        }
         else
         {
             // Unhanded statement type.
