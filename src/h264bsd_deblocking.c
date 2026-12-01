@@ -53,6 +53,7 @@
 #include "h264bsd_macroblock_layer.h"
 #include "h264bsd_deblocking.h"
 #include "h264bsd_dpb.h"
+#include "h264bsd_reliability.h"
 
 #ifdef H264DEC_OMXDL
 #include "omxtypes.h"
@@ -625,6 +626,12 @@ void h264bsdFilterPicture(
 
                 FilterChroma((u8*)data, data + 64*picSizeInMbs, bS,
                         thresholds, picWidthInMbs*8);
+
+                /* Reliability upper-bound propagation for this MB using
+                 * the same flags/bS and the FilterLuma/FilterChroma edge
+                 * order; inert when reliability tracking is disabled. */
+                h264bsdRelDeblockMb(image, bS, mbRow, mbCol,
+                    picWidthInMbs);
 
             }
         }

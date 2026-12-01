@@ -149,6 +149,11 @@ typedef struct storage
                                  1 previous frame used if available */
     u32* conversionBuffer; // used to perform yuv conversion
     size_t conversionBufferSize;
+
+    /* optional reliability tracking state (h264bsdRelState *), allocated
+     * by h264bsdInit and owned by the reliability module; NULL only if
+     * allocation failed */
+    void *reliability;
 } storage_t;
 
 /*------------------------------------------------------------------------------

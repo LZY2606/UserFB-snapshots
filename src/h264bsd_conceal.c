@@ -38,6 +38,7 @@
 #include "h264bsd_util.h"
 #include "h264bsd_reconstruct.h"
 #include "h264bsd_dpb.h"
+#include "h264bsd_reliability.h"
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -192,6 +193,10 @@ u32 h264bsdConceal(storage_t *pStorage, image_t *currImage, u32 sliceType)
 
         pStorage->numConcealedMbs = pStorage->picSizeInMbs;
 
+        /* whole picture was masked: every sample of all planes is
+         * structurally untrusted */
+        h264bsdRelMarkWholePicture(currImage);
+
         /* no filtering if whole picture concealed */
         for (i = 0; i < pStorage->picSizeInMbs; i++)
             pStorage->mb[i].disableDeblockingFilterIdc = 1;
@@ -300,6 +305,10 @@ u32 ConcealMb(mbStorage_t *pMb, image_t *currImage, u32 row, u32 col,
     width = currImage->width;
     height = currImage->height;
     mbNum = row * width + col;
+
+    /* Every actually masked macroblock is untrusted on all three planes,
+     * independent of the pixel concealment strategy used below. */
+    h264bsdRelMarkMb(currImage, mbNum, 1);
 
     h264bsdSetCurrImageMbPointers(currImage, mbNum);
 

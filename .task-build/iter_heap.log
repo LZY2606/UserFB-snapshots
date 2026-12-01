@@ -1,0 +1,4 @@
+iter 0 mv=(0,0): feed=0 nframes=3 err=0 nstatus=8
+iter 0 mism=0 mvread=0,0
+iter 1 mv=(0,0): feed=1 nframes=0 err=1 nstatus=4
+FAILED at iter 1

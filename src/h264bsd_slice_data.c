@@ -37,6 +37,7 @@
 #include "h264bsd_slice_data.h"
 #include "h264bsd_util.h"
 #include "h264bsd_vlc.h"
+#include "h264bsd_reliability.h"
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -179,6 +180,17 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
             {
                 EPRINT("macroblock_layer");
                 return(tmp);
+            }
+
+            /* Reliability-enabled scope: only I_PCM and P inter types are
+             * tracked; other coded intra types are rejected.  When the
+             * feature is disabled this check is inert and all old
+             * capabilities remain available. */
+            if (h264bsdRelMbTypeAllowed(pStorage,
+                    (u32)mbLayer->mbType))
+            {
+                EPRINT("reliability: unsupported coded intra mb type");
+                return(HANTRO_NOK);
             }
         }
 

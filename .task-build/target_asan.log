@@ -1,0 +1,19 @@
+partitions Y x=26 y=32 got=1 want=0
+partitions Y x=27 y=32 got=1 want=0
+partitions Y x=28 y=32 got=1 want=0
+partitions Y x=29 y=32 got=1 want=0
+partitions Y x=30 y=32 got=1 want=0
+partitions Y x=31 y=32 got=1 want=0
+partitions Y x=26 y=33 got=1 want=0
+partitions Y x=27 y=33 got=1 want=0
+partitions total mismatches=272
+FAIL tests/reliability_cases.c:1646 mism == 0
+CASE support enable_api checks=18
+CASE support fixture_parity checks=77
+CASE support intra_reject checks=7
+CASE support two_instances checks=18
+GROUP support cases=4 checks=120 COMPLETE
+CASE filter fixture_band checks=10
+CASE filter single_loss_64 checks=7
+CASE filter slice_idc2 checks=4
+CASE filter tap_vectors checks=66

@@ -54,6 +54,7 @@
 #include "h264bsd_transform.h"
 #include "h264bsd_intra_prediction.h"
 #include "h264bsd_inter_prediction.h"
+#include "h264bsd_reliability.h"
 
 #ifdef H264DEC_OMXDL
 #include "omxtypes.h"
@@ -1017,6 +1018,9 @@ u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
                 *pData++ = (u8)(*lev++);
         }
         h264bsdWriteMacroblock(currImage, (u8*)data);
+
+        /* successfully decoded I_PCM is structurally clean */
+        h264bsdRelMarkMb(currImage, mbNum, 0);
 
         return(HANTRO_OK);
     }

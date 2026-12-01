@@ -55,6 +55,7 @@
 #include "h264bsd_deblocking.h"
 #include "h264bsd_conceal.h"
 #include "h264bsd_storage.h"
+#include "h264bsd_reliability.h"
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -97,6 +98,9 @@ u32 h264bsdInit(storage_t *pStorage, u32 noOutputReordering)
     ASSERT(pStorage);
 
     h264bsdInitStorage(pStorage);
+
+    /* reliability tracking state (disabled until explicitly enabled) */
+    h264bsdRelStorageInit(pStorage);
 
     /* allocate mbLayer to be next multiple of 64 to enable use of
      * specific NEON optimized "memset" for clearing the structure */
@@ -171,6 +175,9 @@ u32 h264bsdDecode(storage_t *pStorage, u8 *byteStrm, u32 len, u32 picId,
     ASSERT(len);
     ASSERT(readBytes);
 
+    /* first Decode call closes the reliability enable window */
+    h264bsdRelDecodeStart(pStorage);
+
     /* if previous buffer was not finished and same pointer given -> skip NAL
      * unit extraction */
     if (pStorage->prevBufNotFinished && byteStrm == pStorage->prevBufPointer)
@@ -243,6 +250,7 @@ u32 h264bsdDecode(storage_t *pStorage, u8 *byteStrm, u32 len, u32 picId,
             {
                 pStorage->currImage->data =
                     h264bsdAllocateDpbImage(pStorage->dpb);
+                h264bsdRelBindImage(pStorage, pStorage->currImage);
                 h264bsdInitRefPicList(pStorage->dpb);
                 tmp = h264bsdConceal(pStorage, pStorage->currImage, P_SLICE);
             }
@@ -421,6 +429,7 @@ u32 h264bsdDecode(storage_t *pStorage, u8 *byteStrm, u32 len, u32 picId,
                     }
                     pStorage->currImage->data =
                         h264bsdAllocateDpbImage(pStorage->dpb);
+                    h264bsdRelBindImage(pStorage, pStorage->currImage);
                 }
 
                 /* store slice header to storage if successfully decoded */
@@ -472,6 +481,8 @@ u32 h264bsdDecode(storage_t *pStorage, u8 *byteStrm, u32 len, u32 picId,
 
     if (picReady)
     {
+        /* h264bsdFilterPicture() invokes the reliability deblock
+         * propagation per macroblock with the production bS/order */
         h264bsdFilterPicture(pStorage->currImage, pStorage->mb);
 
         h264bsdResetStorage(pStorage);
@@ -542,6 +553,9 @@ void h264bsdShutdown(storage_t *pStorage)
 
     ASSERT(pStorage);
 
+    /* release reliability shadow maps and state */
+    h264bsdRelStorageShutdown(pStorage);
+
     for (i = 0; i < MAX_NUM_SEQ_PARAM_SETS; i++)
     {
         if (pStorage->sps[i])
@@ -609,16 +623,21 @@ u8* h264bsdNextOutputPicture(storage_t *pStorage, u32 *picId, u32 *isIdrPic,
     ASSERT(pStorage);
 
     pOut = h264bsdDpbOutputPicture(pStorage->dpb);
-    
+
     if (pOut != NULL)
     {
         *picId = pOut->picId;
         *isIdrPic = pOut->isIdr;
         *numErrMbs = pOut->numErrMbs;
+        /* bind the reliability getter to exactly this delayed output */
+        h264bsdRelNoteOutput(pStorage, pOut->data);
         return (pOut->data);
     }
     else
+    {
+        h264bsdRelNoteOutput(pStorage, NULL);
         return(NULL);
+    }
 
 }
 

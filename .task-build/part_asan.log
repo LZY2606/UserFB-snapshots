@@ -1,0 +1,11 @@
+partitions Y x=26 y=32 got=1 want=0
+partitions Y x=27 y=32 got=1 want=0
+partitions Y x=28 y=32 got=1 want=0
+partitions Y x=29 y=32 got=1 want=0
+partitions Y x=30 y=32 got=1 want=0
+partitions Y x=31 y=32 got=1 want=0
+partitions Y x=26 y=33 got=1 want=0
+partitions Y x=27 y=33 got=1 want=0
+partitions total mismatches=272
+CHECK FAIL ./tests/reliability_cases.c:1654 mism == 0
+c_filter_partitions returned 1

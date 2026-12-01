@@ -1,0 +1,16 @@
+CASE support enable_api checks=18
+CASE support fixture_parity checks=77
+CASE support intra_reject checks=7
+CASE support two_instances checks=18
+GROUP support cases=4 checks=120 COMPLETE
+CASE filter fixture_band checks=10
+CASE filter single_loss_64 checks=7
+CASE filter slice_idc2 checks=4
+CASE filter tap_vectors checks=66
+CASE filter partitions checks=7
+GROUP filter cases=5 checks=94 COMPLETE
+CASE lifetime delayed_reorder checks=37
+CASE lifetime nonref_slot_reuse checks=34
+CASE lifetime idr_recovery checks=14
+GROUP lifetime cases=3 checks=85 COMPLETE
+TARGET_COMPLETE cases=12

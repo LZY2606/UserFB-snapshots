@@ -1,0 +1,3 @@
+tap vector pos-q-h: decode failed nframes=0 err=1 nstatus=4 statuses=0 0 2 3 
+CHECK FAIL ./tests/reliability_cases.c:1511 0
+SEQ mode=0 result=1

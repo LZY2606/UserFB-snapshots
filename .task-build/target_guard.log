@@ -1,0 +1,7 @@
+FAIL tests/reliability_cases.c:1352 rt_feed(&run, nals, lens, n) == 0
+CASE support enable_api checks=18
+CASE support fixture_parity checks=77
+CASE support intra_reject checks=7
+CASE support two_instances checks=18
+GROUP support cases=4 checks=120 COMPLETE
+CASE filter fixture_band checks=10

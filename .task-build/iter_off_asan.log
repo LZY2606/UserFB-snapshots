@@ -1,0 +1,23 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==42477==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x0001001c3044 bp 0x00016fc3df70 sp 0x00016fc3d880 T0)
+==42477==The signal is caused by a READ memory access.
+==42477==Hint: address points to the zero page.
+    #0 0x0001001c3044 in rt_compare_grid reliability_cases.c:889
+    #1 0x0001001c3044 in one_iter iter_dbg_off.c:28
+    #2 0x0001001c3044 in main iter_dbg_off.c:44
+    #3 0x00018fb10d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+==42477==Register values:
+ x[0] = 0x0000616000000718   x[1] = 0x0000000000000001   x[2] = 0x0000619000000a80   x[3] = 0x0000619000000f80  
+ x[4] = 0x0000619000001980   x[5] = 0x0000000000000000   x[6] = 0x000000016f444000   x[7] = 0x0000000000000001  
+ x[8] = 0x0000000000000000   x[9] = 0x0000000000000000  x[10] = 0x0000000000000000  x[11] = 0x0000619000000d60  
+x[12] = 0x00000001fa6c4740  x[13] = 0x0000000000000000  x[14] = 0x0000619000001c60  x[15] = 0x000062100000c900  
+x[16] = 0x0000000000000000  x[17] = 0x000000016fc3d880  x[18] = 0x0000000000000000  x[19] = 0x000000016fc3dc20  
+x[20] = 0x000062100000b500  x[21] = 0x000062100000c900  x[22] = 0x0000000000000000  x[23] = 0x0000000000000000  
+x[24] = 0x0000000000000000  x[25] = 0x0000616000000730  x[26] = 0x000062100000c900  x[27] = 0x0000008000020000  
+x[28] = 0x000000000000003f     fp = 0x000000016fc3df70     lr = 0x00000001001c2e04     sp = 0x000000016fc3d880  
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV reliability_cases.c:889 in rt_compare_grid
+==42477==ABORTING
+iter 0 mv=(0,0): feed=0 nframes=3 err=0 nstatus=8

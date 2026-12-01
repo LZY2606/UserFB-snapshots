@@ -1,0 +1,21 @@
+tests/reliability_cases.c:835:13: warning: add explicit braces to avoid dangling else [-Wdangling-else]
+  835 |             else
+      |             ^
+tests/reliability_cases.c:831:13: warning: add explicit braces to avoid dangling else [-Wdangling-else]
+  831 |             else if (fX == 0 && fY != 0)
+      |             ^
+2 warnings generated.
+AVC_PICTURE damaged=0 frame=0 concealed_mbs=0
+AVC_PICTURE damaged=0 frame=1 concealed_mbs=0
+AVC_PICTURE damaged=0 frame=2 concealed_mbs=0
+AVC_BASELINE damaged=0 frames=3 pixels_equal
+AVC_PICTURE damaged=1 frame=0 concealed_mbs=0
+AVC_PICTURE damaged=1 frame=1 concealed_mbs=2
+AVC_PICTURE damaged=1 frame=2 concealed_mbs=0
+AVC_BASELINE damaged=1 frames=3 pixels_equal
+reliability_dump: frame=0 idr=1 errMbs=0 untrusted=0,0,0
+reliability_dump: frame=1 idr=0 errMbs=2 untrusted=608,144,144
+reliability_dump: frame=2 idr=0 errMbs=0 untrusted=608,144,144
+RELIABILITY_DUMP frames=3 yuv=.task-build/example.yuv mask=.task-build/example.mask
+RELIABILITY_CONSUMER frames=3 luma=0,608,608 chroma=0,144,144 pixels_equal
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.0Cmkiwx9cb: Operation not permitted

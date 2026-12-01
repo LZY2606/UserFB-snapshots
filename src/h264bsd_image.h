@@ -52,6 +52,10 @@ typedef struct
     u8 *luma;
     u8 *cb;
     u8 *cr;
+    /* optional per-sample reliability shadow map (h264bsdRelMap *),
+     * valid only while reliability tracking is enabled and this image is
+     * the current decoded picture; NULL otherwise */
+    void *reliabilityMap;
 } image_t;
 
 /*------------------------------------------------------------------------------

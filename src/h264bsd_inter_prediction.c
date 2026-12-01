@@ -45,6 +45,7 @@
 #include "h264bsd_util.h"
 #include "h264bsd_reconstruct.h"
 #include "h264bsd_dpb.h"
+#include "h264bsd_reliability.h"
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -393,6 +394,8 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             refImage.data = pMb->refAddr[0];
             h264bsdPredictSamples(data, pMb->mv, &refImage, col, row, 0, 0,
                 16, 16);
+            h264bsdRelPropagatePartition(currImage, refImage.data,
+                pMb->mv, col, row, 0, 0, 16, 16);
             break;
 
         case P_L0_L0_16x8:
@@ -401,9 +404,13 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             refImage.data = pMb->refAddr[0];
             h264bsdPredictSamples(data, pMb->mv, &refImage, col, row, 0, 0,
                 16, 8);
+            h264bsdRelPropagatePartition(currImage, refImage.data,
+                pMb->mv, col, row, 0, 0, 16, 8);
             refImage.data = pMb->refAddr[2];
             h264bsdPredictSamples(data, pMb->mv+8, &refImage, col, row, 0, 8,
                 16, 8);
+            h264bsdRelPropagatePartition(currImage, refImage.data,
+                pMb->mv+8, col, row, 0, 8, 16, 8);
             break;
 
         case P_L0_L0_8x16:
@@ -412,9 +419,13 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             refImage.data = pMb->refAddr[0];
             h264bsdPredictSamples(data, pMb->mv, &refImage, col, row, 0, 0,
                 8, 16);
+            h264bsdRelPropagatePartition(currImage, refImage.data,
+                pMb->mv, col, row, 0, 0, 8, 16);
             refImage.data = pMb->refAddr[1];
             h264bsdPredictSamples(data, pMb->mv+4, &refImage, col, row, 8, 0,
                 8, 16);
+            h264bsdRelPropagatePartition(currImage, refImage.data,
+                pMb->mv+4, col, row, 8, 0, 8, 16);
             break;
 
         default: /* P_8x8 and P_8x8ref0 */
@@ -432,31 +443,49 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
                     case MB_SP_8x8:
                         h264bsdPredictSamples(data, pMb->mv+4*i, &refImage,
                             col, row, x, y, 8, 8);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i, col, row, x, y, 8, 8);
                         break;
 
                     case MB_SP_8x4:
                         h264bsdPredictSamples(data, pMb->mv+4*i, &refImage,
                             col, row, x, y, 8, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i, col, row, x, y, 8, 4);
                         h264bsdPredictSamples(data, pMb->mv+4*i+2, &refImage,
                             col, row, x, y+4, 8, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i+2, col, row, x, y+4, 8, 4);
                         break;
 
                     case MB_SP_4x8:
                         h264bsdPredictSamples(data, pMb->mv+4*i, &refImage,
                             col, row, x, y, 4, 8);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i, col, row, x, y, 4, 8);
                         h264bsdPredictSamples(data, pMb->mv+4*i+1, &refImage,
                             col, row, x+4, y, 4, 8);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i+1, col, row, x+4, y, 4, 8);
                         break;
 
                     default:
                         h264bsdPredictSamples(data, pMb->mv+4*i, &refImage,
                             col, row, x, y, 4, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i, col, row, x, y, 4, 4);
                         h264bsdPredictSamples(data, pMb->mv+4*i+1, &refImage,
                             col, row, x+4, y, 4, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i+1, col, row, x+4, y, 4, 4);
                         h264bsdPredictSamples(data, pMb->mv+4*i+2, &refImage,
                             col, row, x, y+4, 4, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i+2, col, row, x, y+4, 4, 4);
                         h264bsdPredictSamples(data, pMb->mv+4*i+3, &refImage,
                             col, row, x+4, y+4, 4, 4);
+                        h264bsdRelPropagatePartition(currImage, refImage.data,
+                            pMb->mv+4*i+3, col, row, x+4, y+4, 4, 4);
                         break;
                 }
             }

@@ -1,0 +1,10 @@
+tap vector integer: decode failed nframes=2 err=1 nstatus=8 statuses=0 0 2 1 0 0 1 3 
+FAIL tests/reliability_cases.c:1511 0
+CASE support enable_api checks=18
+CASE support fixture_parity checks=77
+CASE support intra_reject checks=7
+CASE support two_instances checks=18
+GROUP support cases=4 checks=120 COMPLETE
+CASE filter fixture_band checks=10
+CASE filter single_loss_64 checks=7
+CASE filter slice_idc2 checks=4

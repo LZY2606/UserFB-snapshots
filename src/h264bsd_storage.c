@@ -50,6 +50,7 @@
 #include "h264bsd_nal_unit.h"
 #include "h264bsd_slice_header.h"
 #include "h264bsd_seq_param_set.h"
+#include "h264bsd_reliability.h"
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -378,6 +379,9 @@ u32 h264bsdActivateParamSets(storage_t *pStorage, u32 ppsId, u32 isIdr)
             flag);
         if (tmp != HANTRO_OK)
             return(tmp);
+
+        /* allocate reliability shadow maps for the live DPB slots */
+        h264bsdRelOnDpbReset(pStorage);
     }
     else if (ppsId != pStorage->activePpsId)
     {

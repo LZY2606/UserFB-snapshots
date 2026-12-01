@@ -1,0 +1,7 @@
+=== bare iter 0 (n=6) ===
+  OUT tag=2 id=2 idr=1 err=0
+  OUT tag=5 id=3 idr=0 err=1
+  OUT tag=5 id=5 idr=0 err=0
+=== bare iter 1 (n=6) ===
+  NAL tag=2 off=0 status=3 used=6180
+BARE FAILED iter 1 rc=1
