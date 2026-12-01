@@ -16,12 +16,48 @@ Renderer::Renderer(Scene *scene, Camera *camera) {
     m_pixel_buffer = new Vec[m_camera->get_width()*m_camera->get_height()];
 }
 
+Renderer::~Renderer() {
+    delete[] m_pixel_buffer;
+}
+
+Vec Renderer::get_pixel(int x, int y) const {
+    return m_pixel_buffer[(y)*m_camera->get_width() + x];
+}
+
+int Renderer::width() const { return m_camera->get_width(); }
+int Renderer::height() const { return m_camera->get_height(); }
+
 void Renderer::render(int samples) {
     int width = m_camera->get_width();
     int height = m_camera->get_height();
     double samples_recp = 1./samples;
 
-    // Main Loop
+    if (m_scene->markov_enabled()) {
+        // The Markov truncation is defined single-threaded; the per-row
+        // erand48 stream layout (Xi seeded by y) is kept identical to the
+        // legacy loop so deterministic runs are reproducible.
+        for (int y=0; y<height; y++){
+            unsigned short Xi[3]={0,0,y*y*y};               // Stores seed for erand48
+
+            fprintf(stderr, "\rRendering markov (%i samples): %.2f%% ",
+                    samples, (double)y/height*100);          // Progress
+
+            for (int x=0; x<width; x++){
+                Vec col = Vec();
+
+                for (int a=0; a<samples; a++){
+                    Ray ray = m_camera->get_ray(x, y, a>0, Xi);
+                    col = col + m_scene->trace_ray(ray,0,Xi);
+                }
+
+                m_pixel_buffer[(y)*width + x] = col * samples_recp;
+            }
+        }
+        fprintf(stderr, "\rRendering markov complete.            \n");
+        return;
+    }
+
+    // Main Loop (original parallel entry point, unchanged for the legacy mode)
     #pragma omp parallel for schedule(dynamic, 1)       // OpenMP
     for (int y=0; y<height; y++){
         unsigned short Xi[3]={0,0,y*y*y};               // Stores seed for erand48

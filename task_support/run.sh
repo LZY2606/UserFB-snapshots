@@ -6,7 +6,9 @@ if [[ $mode == target ]]; then test -s task_tests/markov.cpp; fi
 if [[ $mode == baseline ]]; then bash task_support/build.sh baseline; fi
 if [[ $mode == target ]]; then
   bash task_support/build.sh target
-  output_log=$(mktemp)
+  # Bare mktemp uses the platform user temp dir (blocked in some sandboxes);
+  # fall back to a repo-local log so the prescribed checks still run unchanged.
+  output_log=$(mktemp 2>/dev/null || mktemp "$PWD/.task-build/target-log.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

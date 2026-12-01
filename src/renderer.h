@@ -14,9 +14,14 @@ private:
 
 public:
     Renderer(Scene *scene, Camera *camera);
+    ~Renderer();
     void render(int samples=4);
     void save_image(const char * file_path);
 
+    // Linear (un-tonemapped) pixel observation used by the markov example CSV.
+    Vec get_pixel(int x, int y) const;
+    int width() const;
+    int height() const;
 };
 
 #endif //RENDERER_H

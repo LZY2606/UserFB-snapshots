@@ -1,0 +1,244 @@
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QoOqD5Z1' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ml8eV8YB' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XudrvYBY' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0zMwMUin' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lHZPJDfW' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LgqWf2RG' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Sy6CU5cU' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DcdPB0qO' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ncaR6aNZ' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wLa4h2pI' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SLaxzfHy' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ThmQkNfV' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+src/material.cpp:47:1: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   47 | }
+      | ^
+2 warnings generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VOCNUpaS' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VB9xnYml' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5eLbonMb' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XgQdR2mQ' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RVVm3Zdh' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-y8PhcxWS' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eMNtUTWd' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JX4SU9kz' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BK7gT5lF' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ObSEspV7' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PetOCPaS' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MfMsNc3t' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Gu5MEjcg' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GZDsPTX1' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5D97fmAw' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-83Fb7jvW' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+API_CONSUMER_COMPLETE
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fyM0cOEO' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JQ6WerMz' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-56itpcZN' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-T3LlqCJW' (errno=Operation not permitted)
+In file included from <built-in>:1:
+In file included from ./src/markov_medium.h:21:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+Rendering markov (16 samples): 0.00% Rendering markov (16 samples): 1.39% Rendering markov (16 samples): 2.78% Rendering markov (16 samples): 4.17% Rendering markov (16 samples): 5.56% Rendering markov (16 samples): 6.94% Rendering markov (16 samples): 8.33% Rendering markov (16 samples): 9.72% Rendering markov (16 samples): 11.11% Rendering markov (16 samples): 12.50% Rendering markov (16 samples): 13.89% Rendering markov (16 samples): 15.28% Rendering markov (16 samples): 16.67% Rendering markov (16 samples): 18.06% Rendering markov (16 samples): 19.44% Rendering markov (16 samples): 20.83% Rendering markov (16 samples): 22.22% Rendering markov (16 samples): 23.61% Rendering markov (16 samples): 25.00% Rendering markov (16 samples): 26.39% Rendering markov (16 samples): 27.78% Rendering markov (16 samples): 29.17% Rendering markov (16 samples): 30.56% Rendering markov (16 samples): 31.94% Rendering markov (16 samples): 33.33% Rendering markov (16 samples): 34.72% Rendering markov (16 samples): 36.11% Rendering markov (16 samples): 37.50% Rendering markov (16 samples): 38.89% Rendering markov (16 samples): 40.28% Rendering markov (16 samples): 41.67% Rendering markov (16 samples): 43.06% Rendering markov (16 samples): 44.44% Rendering markov (16 samples): 45.83% Rendering markov (16 samples): 47.22% Rendering markov (16 samples): 48.61% Rendering markov (16 samples): 50.00% Rendering markov (16 samples): 51.39% Rendering markov (16 samples): 52.78% Rendering markov (16 samples): 54.17% Rendering markov (16 samples): 55.56% Rendering markov (16 samples): 56.94% Rendering markov (16 samples): 58.33% Rendering markov (16 samples): 59.72% Rendering markov (16 samples): 61.11% Rendering markov (16 samples): 62.50% Rendering markov (16 samples): 63.89% Rendering markov (16 samples): 65.28% Rendering markov (16 samples): 66.67% Rendering markov (16 samples): 68.06% Rendering markov (16 samples): 69.44% Rendering markov (16 samples): 70.83% Rendering markov (16 samples): 72.22% Rendering markov (16 samples): 73.61% Rendering markov (16 samples): 75.00% Rendering markov (16 samples): 76.39% Rendering markov (16 samples): 77.78% Rendering markov (16 samples): 79.17% Rendering markov (16 samples): 80.56% Rendering markov (16 samples): 81.94% Rendering markov (16 samples): 83.33% Rendering markov (16 samples): 84.72% Rendering markov (16 samples): 86.11% Rendering markov (16 samples): 87.50% Rendering markov (16 samples): 88.89% Rendering markov (16 samples): 90.28% Rendering markov (16 samples): 91.67% Rendering markov (16 samples): 93.06% Rendering markov (16 samples): 94.44% Rendering markov (16 samples): 95.83% Rendering markov (16 samples): 97.22% Rendering markov (16 samples): 98.61% Rendering markov complete.            
+MARKOV_EXAMPLE png=.task-build/output/markov.png bytes=16385 csv=.task-build/output/markov.csv bytes=21020539 events=197373
+MARKOV_EXAMPLE stats collisions=[102941,13430] surface=81002 shadow=323332 posterior=177364
+EXAMPLE_COMPLETE
+Rendering markov (1 samples): 0.00% Rendering markov (1 samples): 5.56% Rendering markov (1 samples): 11.11% Rendering markov (1 samples): 16.67% Rendering markov (1 samples): 22.22% Rendering markov (1 samples): 27.78% Rendering markov (1 samples): 33.33% Rendering markov (1 samples): 38.89% Rendering markov (1 samples): 44.44% Rendering markov (1 samples): 50.00% Rendering markov (1 samples): 55.56% Rendering markov (1 samples): 61.11% Rendering markov (1 samples): 66.67% Rendering markov (1 samples): 72.22% Rendering markov (1 samples): 77.78% Rendering markov (1 samples): 83.33% Rendering markov (1 samples): 88.89% Rendering markov (1 samples): 94.44% Rendering markov complete.            
+CASE kernel stationary_and_validation checks=13
+CASE kernel propagate_linearity checks=6
+NOTE kernel/reference worst propagation error vs long-double reference = 1.754e-14 (budget 1e-10)
+CASE kernel reference_matrix_exponential checks=1202
+NOTE kernel/semigroup worst composition error = 3.642e-14 (budget 1e-10)
+CASE kernel semigroup_law checks=1121
+NOTE kernel/stability sweep covered 2400 parameter/distance combos
+CASE kernel stability_sweep checks=18073
+NOTE kernel/HG g=0.9 N=12000 sampled mean cos(theta)=0.8963 (expected 0.90, bound 0.06; binomial-style SE <= ~0.005)
+NOTE kernel/HG g=-0.9 N=12000 sampled mean cos(theta)=-0.9002 (expected -0.90, bound 0.06; binomial-style SE <= ~0.005)
+NOTE kernel/HG g=0.0 N=12000 sampled mean cos(theta)=0.0031 (expected 0.00, bound 0.03; binomial-style SE <= ~0.005)
+CASE kernel hg_distribution checks=56005
+CASE kernel box_slab checks=5
+GROUP kernel cases=7 checks=76425 COMPLETE
+CASE flights invalid_arguments checks=11
+CASE flights inert_escape checks=49
+CASE flights endpoint_rule checks=11
+NOTE flights/cdf-roundtrip collisions=1200 worst |F(t)-u|=2.498e-16 (budget 1e-9)
+CASE flights cdf_roundtrip checks=3602
+NOTE flights/phase-frequency N=20000 (collisions=20000 escapes=0) obs P0=0.7984 ref P0=0.7941 binomial SE=0.00286 used bound=0.0230 (8*SE+1e-4)
+CASE flights phase_frequency checks=4
+NOTE flights/contrast avg-sigma bias: max |F_markov - F_avgBeer|=0.4391 at s=0.49 (sigmaBar=9.075)
+NOTE flights/contrast posterior after surviving s=1.0: q=[0.0045,0.9955] vs pi=[0.5,0.5]
+NOTE flights/contrast reset-pi bias: max next-leg CDF gap=0.4625
+NOTE flights/contrast frequency N=12000 obs P0=0.6686 markov-ref P0=0.6737 (naive pi0=0.5) SE=0.00429
+CASE flights strong_contrast_bias checks=7
+NOTE flights/regime-sweep executed 1600 flights across 10 regimes x 4 windows
+CASE flights regime_sweep checks=10201
+GROUP flights cases=7 checks=13885 COMPLETE
+CASE transport stats_defaults checks=11
+CASE transport config_recovery checks=18
+NOTE transport/direct-light on-axis c=(0.5,0.5,0.5)
+CASE transport direct_light checks=5
+NOTE transport/shadow open c=0.281348848799 expected=0.281348848799
+NOTE transport/shadow blocked c=(0,0,0)
+CASE transport shadow_occlusion checks=6
+CASE transport emit_attribution checks=5
+NOTE transport/cap E=1 collisions=1 (p0=0 p1=1) surf=0 post=1 c=(0,0,0)
+NOTE transport/cap E=2 collisions=2 (p0=0 p1=2) surf=0 post=2 c=(0,0,0)
+NOTE transport/cap E=3 collisions=3 (p0=3 p1=0) surf=0 post=3 c=(0,0,0)
+NOTE transport/cap E=4 collisions=4 (p0=4 p1=0) surf=0 post=4 c=(0,0,0)
+NOTE transport/cap E=5 collisions=5 (p0=0 p1=5) surf=0 post=5 c=(0,0,0)
+CASE transport event_cap checks=30
+NOTE transport/posterior-chain seed=8 records=4 r0d=1.700 qSurface=[0.2664,0.7336] ref=[0.2664,0.7336] pi=[0.6250,0.3750] seq: S0 V0 V0 V0
+CASE transport posterior_chain checks=3
+NOTE transport/inert-legacy marked=(0,0,0) plain=(0,0,0)
+CASE transport inert_legacy_equivalence checks=4
+NOTE transport/renderer-png /tmp/claude-501/markov_suite_render.png bytes=775 stats surf=14 coll=816 shadow=1643
+CASE transport renderer_png checks=865
+GROUP transport cases=9 checks=947 COMPLETE
+TARGET_COMPLETE cases=23
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UC9osati' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Dm5u0wG1' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NaviQqFv' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EqTMMCkf' (errno=Operation not permitted)
+In file included from src/camera.cpp:1:
+In file included from src/ray.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/kdtree.cpp:3:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/markov_medium.cpp:1:
+In file included from src/markov_medium.h:21:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/markov_transport.cpp:1:
+In file included from src/markov_transport.h:14:
+In file included from src/markov_medium.h:21:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/material.cpp:3:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+src/material.cpp:47:1: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   47 | }
+      | ^
+2 warnings generated.
+In file included from src/objects.cpp:5:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/renderer.cpp:5:
+In file included from src/renderer.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/scene.cpp:1:
+In file included from src/scene.h:4:
+In file included from src/ray.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from src/texture.cpp:6:
+In file included from src/texture.h:4:
+src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+In file included from task_support/baseline.cpp:1:
+In file included from ./src/scene.h:4:
+In file included from ./src/ray.h:4:
+./src/vector.h:18:5: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+   18 |     }
+      |     ^
+1 warning generated.
+BASELINE trace=(1,2,3) hit_t=2 rng=1,2,3

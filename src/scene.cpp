@@ -1,6 +1,16 @@
 #include "scene.h"
 #include "objects.h"
 
+#include <stdexcept>
+
+Scene::Scene()
+    : m_markovEnabled(false),
+      m_markov(),
+      m_markovStats(),
+      m_markovRecorder(0),
+      m_markovRaySeq(0) {
+}
+
 void Scene::add(Object *object) {
     m_objects.push_back( object );
 }
@@ -21,23 +31,31 @@ ObjectIntersection Scene::intersect(const Ray &ray) {
 }
 
 Vec Scene::trace_ray(const Ray &ray, int depth, unsigned short*Xi) {
+    if (m_markovEnabled) {
+        // No volume interaction and no explicit lights: the Markov machinery
+        // is observationally the original tracer, so delegate to preserve the
+        // exact colours and erand48 successor stream.
+        if (m_markov.medium && m_markov.medium->bothSigmaZero() &&
+            m_markov.lights.empty()) {
+            return trace_legacy(ray, depth, Xi);
+        }
+        ++m_markovRaySeq;
+        return markov_trace_ray(*this, m_markov, m_markovStats, ray, Xi,
+                                 m_markovRecorder, m_markovRaySeq);
+    }
+    return trace_legacy(ray, depth, Xi);
+}
+
+Vec Scene::trace_legacy(const Ray &ray, int depth, unsigned short*Xi) {
 
     ObjectIntersection isct = intersect(ray);
 
     // If no hit, return world colour
     if (!isct.hit) return Vec();
-    /*if (!isct.hit){
-        double u, v;
-        v = (acos(Vec(0,0,1).dot(ray.direction))/M_PI);
-        u = (acos(ray.direction.y)/ M_PI);
-        return bg.get_pixel(fabs(u), fabs(v))*1.2;
-    }*/
 
     if (isct.m.get_type() == EMIT) return isct.m.get_emission();
-    //Vec x = ray.origin + ray.direction * isct.u;
 
     Vec colour = isct.m.get_colour();
-    //return colour * isct.n.dot((Vec(1,-3,8)-x).norm());
 
     // Calculate max reflection
     double p = colour.x>colour.y && colour.x>colour.z ? colour.x : colour.y>colour.z ? colour.y : colour.z;
@@ -57,5 +75,47 @@ Vec Scene::trace_ray(const Ray &ray, int depth, unsigned short*Xi) {
     Vec x = ray.origin + ray.direction * isct.u;
     Ray reflected = isct.m.get_reflected_ray(ray, x, isct.n, Xi);
 
-    return colour.mult( trace_ray(reflected, depth, Xi) );
+    return colour.mult( trace_legacy(reflected, depth, Xi) );
+}
+
+void Scene::set_markov_medium(const MarkovBox& box,
+                              std::shared_ptr<const MarkovMedium> medium,
+                              const std::vector<MarkovPointLight>& lights,
+                              unsigned maxEvents) {
+    // Validate the complete candidate configuration first; only touch the
+    // active state once every field is accepted so a failure keeps the old
+    // configuration (and its statistics) intact.
+    markov_validate_config(box, medium, lights, maxEvents);
+
+    MarkovConfig next;
+    next.box = box;
+    next.medium = medium;
+    next.lights = lights;
+    next.maxEvents = maxEvents;
+
+    m_markov = next;
+    m_markovEnabled = true;
+    m_markovStats = MarkovStats();
+}
+
+void Scene::clear_markov_medium() {
+    m_markovEnabled = false;
+    m_markov = MarkovConfig();
+    m_markovStats = MarkovStats();
+}
+
+void Scene::reset_markov_stats() {
+    m_markovStats = MarkovStats();
+}
+
+const MarkovStats& Scene::markov_stats() const {
+    return m_markovStats;
+}
+
+bool Scene::markov_enabled() const {
+    return m_markovEnabled;
+}
+
+void Scene::set_markov_recorder(MarkovRecorder *recorder) {
+    m_markovRecorder = recorder;
 }
