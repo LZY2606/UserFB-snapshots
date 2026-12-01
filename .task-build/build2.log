@@ -1,0 +1,360 @@
+[  0%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Codecs/Ap4Ac3Parser.cpp.o
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Codecs/Ap4Eac3Parser.cpp.o
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Codecs/Ap4Mp4AudioInfo.cpp.o
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Codecs/Ap4Eac3AccessUnitParser.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Eac3AccessUnitParser.cpp:32:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/string.h:57:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Mp4AudioInfo.cpp:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleDescription.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The In file included from selected platform i/Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Eac3Parser.cpps no:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Eac3Parser.h:37In file included from :
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Dec3Atom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from  /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41/Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Ac3Parser.cpp:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Ac3Parser.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Dac3Atom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+longer suppoIn file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:rted by libc++."
+      | In file included from    ^
+92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no l/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204onger supported by libc++."
+      |    ^
+ | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4.cpp.o
+1 warning generated.
+[  2%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4AtomFactory.cpp.o
+[  2%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4CommonEncryption.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4.h:232:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Utils.h:178:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4AtomFactory.cpp:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Utils.h:178:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4CommonEncryption.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4CommonEncryption.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[  4%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Dec3Atom.cpp.o
+1 warning generated.
+[  5%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4DvccAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Dec3Atom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Dec3Atom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4DvccAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4DvccAtom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[  6%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4IproAtom.cpp.o
+1 warning generated.
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4IproAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4IproAtom.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+[  6%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4IsmaCryp.cpp.o
+1 warning generated.
+[  8%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4LinearReader.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4IsmaCryp.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4IsmaCryp.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4LinearReader.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4LinearReader.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[  8%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Marlin.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Marlin.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SchmAtom.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[  8%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Mpeg2Ts.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Mpeg2Ts.cpp:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleDescription.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[  9%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4OdheAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4OdheAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Utils.h:178:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+[  9%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4OhdrAtom.cpp.o
+[ 10%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4OmaDcf.cpp.o
+1 warning generated.
+[ 12%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Piff.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4OhdrAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Utils.h:178:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4OmaDcf.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SchmAtom.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Piff.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Piff.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[ 13%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Protection.cpp.o
+1 warning generated.
+1 warning generated.
+[ 13%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4PsshAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Protection.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Protection.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+[ 15%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SampleDescription.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4PsshAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4PsshAtom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleDescription.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleDescription.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[ 15%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SampleEntry.cpp.o
+1 warning generated.
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+[ 16%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SampleSource.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleSource.cpp:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Track.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+[ 16%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SegmentBuilder.cpp.o
+[ 17%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SencAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SegmentBuilder.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SegmentBuilder.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4AvcParser.h:39:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SencAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SencAtom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[ 19%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4StsdAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4StsdAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4StsdAtom.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+[ 20%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4SyntheticSampleTable.cpp.o
+[ 20%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4TencAtom.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SyntheticSampleTable.cpp:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4TencAtom.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4TencAtom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[ 20%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4Track.cpp.o
+1 warning generated.
+1 warning generated.
+[ 21%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Crypto/Ap4AesBlockCipher.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Track.cpp:33:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4HdlrAtom.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+[ 23%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Crypto/Ap4KeyWrap.cpp.o
+1 warning generated.
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4AesBlockCipher.cpp:39:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4AesBlockCipher.h:14:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Protection.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+[ 23%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Crypto/Ap4StreamCipher.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4KeyWrap.cpp:38:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4AesBlockCipher.h:14:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Protection.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4StreamCipher.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Crypto/Ap4StreamCipher.h:35:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Protection.h:36:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4SampleEntry.h:37:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Atom.h:45:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Array.h:41:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/new:92:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+1 warning generated.
+1 warning generated.
+[ 23%] Linking CXX static library libap4.a
+[ 98%] Built target ap4
+[100%] Building CXX object CMakeFiles/mp4mux.dir/Source/C++/Apps/Mp4Mux/Mp4Mux.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Apps/Mp4Mux/Mp4Mux.cpp:32:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+[100%] Linking CXX executable mp4mux
+[100%] Built target mp4mux

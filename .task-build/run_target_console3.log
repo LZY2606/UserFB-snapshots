@@ -1,0 +1,15 @@
+CASE Assembly Blocks1236 checks=78
+CASE Assembly MultiPrograms checks=16
+CASE Assembly LittleEndian checks=6
+GROUP Assembly cases=3 checks=100 COMPLETE
+CASE Descriptions AggregatedDec3 checks=24
+CASE Descriptions NormalEc3 checks=47
+GROUP Descriptions cases=2 checks=71 COMPLETE
+CASE Boundaries LongBsi checks=86
+CASE Boundaries LargeUnit32k checks=73769
+CASE Boundaries ByteFeedEos checks=1544
+CASE Boundaries Corruptions checks=23
+CASE Boundaries ResetReuse checks=22
+GROUP Boundaries cases=5 checks=75444 COMPLETE
+TARGET_COMPLETE cases=10
+BASELINE_EAC3_PASS syncframes=3 mp4_samples=3 duration=4608 rate=48000 bytes=2304

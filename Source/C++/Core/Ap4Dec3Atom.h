@@ -67,6 +67,17 @@ public:
     AP4_Dec3Atom(const AP4_Dec3Atom& other);
     AP4_Dec3Atom(AP4_UI32 au_size, const SubStream* substream, const unsigned int complexity_index_type_a);  // DSI vaiable initialize m_RawBytes (substream -> m_RawBytes)
 
+    // Aggregated production constructor: one entry per independent
+    // substream (num_ind_sub = substreams.ItemCount()-1). Each entry
+    // carries its own audio attributes, the actual number of related
+    // substreams and the union chan_loc of their extra channel positions.
+    // data_rate is the stream-maximum access-unit rate in kbps and must
+    // already fit the 13-bit data_rate field (callers use
+    // AP4_Eac3AccessUnitParser::ComputeDataRate).
+    AP4_Dec3Atom(AP4_UI32 data_rate,
+                 const AP4_Array<SubStream>& substreams,
+                 unsigned int complexity_index_type_a = 0);
+
     // methods
     virtual AP4_Result InspectFields(AP4_AtomInspector& inspector);
     virtual AP4_Result WriteFields(AP4_ByteStream& stream);

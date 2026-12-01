@@ -40,6 +40,60 @@
 AP4_DEFINE_DYNAMIC_CAST_ANCHOR(AP4_Dec3Atom)
 
 /*----------------------------------------------------------------------
+|   BuildDec3RawBytes
+|
+|   Encode the EC3SpecificBox payload: 13-bit data_rate, 3-bit
+|   num_ind_sub (independent entry count minus one) followed by one
+|   entry per independent substream.
++---------------------------------------------------------------------*/
+static AP4_Result
+BuildDec3RawBytes(AP4_UI32                        data_rate,
+                  const AP4_Array<AP4_Dec3Atom::SubStream>& substreams,
+                  unsigned int                    complexity_index_type_a,
+                  AP4_DataBuffer&                 raw_bytes)
+{
+    unsigned int count = substreams.ItemCount();
+    if (count == 0 || count > 8) {
+        return AP4_ERROR_INVALID_PARAMETERS;
+    }
+    if (data_rate > 0x1FFF) {
+        return AP4_ERROR_OUT_OF_RANGE;
+    }
+
+    AP4_BitWriter bits(128);
+    bits.Write(data_rate, 13);
+    bits.Write(count - 1, 3);              /* num_ind_sub = count - 1 */
+    for (unsigned int idx = 0; idx < count; idx++) {
+        const AP4_Dec3Atom::SubStream& substream = substreams[idx];
+        bits.Write(substream.fscod, 2);
+        bits.Write(substream.bsid, 5);
+        bits.Write(0, 1);                   // reserved
+        bits.Write(0, 1);                   // asvc is always 0
+        bits.Write(substream.bsmod, 3);
+        bits.Write(substream.acmod, 3);
+        bits.Write(substream.lfeon, 1);
+        bits.Write(0, 3);                   // reserved
+        bits.Write(substream.num_dep_sub, 4);
+        if (substream.num_dep_sub > 0) {
+            bits.Write(substream.chan_loc, 9);
+        } else {
+            bits.Write(0, 1);               // reserved
+        }
+    }
+    if (complexity_index_type_a) {
+        bits.Write(1, 8);
+        bits.Write(complexity_index_type_a, 8);
+    }
+
+    unsigned int bit_count  = bits.GetBitCount();
+    unsigned int byte_count = (bit_count + 7) / 8;
+    AP4_Result result = raw_bytes.SetData(bits.GetData(), byte_count);
+    if (AP4_FAILED(result)) return result;
+    return AP4_SUCCESS;
+}
+
+
+/*----------------------------------------------------------------------
 |   AP4_Dec3Atom::Create
 +---------------------------------------------------------------------*/
 AP4_Dec3Atom* 
@@ -82,39 +136,37 @@ AP4_Dec3Atom::AP4_Dec3Atom():
 }
 
 /*----------------------------------------------------------------------
-|   AP4_Dec3Atom::AP4_Dec3Atom
+|   AP4_Dec3Atom::AP4_Dec3Atom (legacy single-entry constructor)
 +---------------------------------------------------------------------*/
 AP4_Dec3Atom::AP4_Dec3Atom(AP4_UI32 au_size, const SubStream* substream, const unsigned int complexity_index_type_a):
-    AP4_Atom(AP4_ATOM_TYPE_DEC3, AP4_ATOM_HEADER_SIZE)
+    AP4_Atom(AP4_ATOM_TYPE_DEC3, AP4_ATOM_HEADER_SIZE),
+    m_DataRate(au_size / 4),
+    m_FlagEC3ExtensionTypeA(complexity_index_type_a ? 1 : 0),
+    m_ComplexityIndexTypeA(complexity_index_type_a)
 {
-    AP4_BitWriter bits(7);                  // I0 + D0 or 5.1 DD+ JOC is the most complicated stream
+    /* The legacy path describes one independent substream with
+       num_ind_sub = 0; keep its historical data_rate heuristic. */
+    AP4_Array<SubStream> entries;
+    entries.Append(substream ? *substream : SubStream());
+    m_SubStreams = entries;
 
-    unsigned int date_rate   = au_size / 4;
-    unsigned int num_ind_sub = 0;           // num_ind_sub is set to 0 which is ensured by E-AC-3 parser.
+    BuildDec3RawBytes(m_DataRate, entries, complexity_index_type_a, m_RawBytes);
+    m_Size32 += m_RawBytes.GetDataSize();
+}
 
-    bits.Write(date_rate, 13);
-    bits.Write(num_ind_sub, 3);  
-    for (unsigned int idx = 0; idx < num_ind_sub + 1; idx ++) {
-        bits.Write(substream->fscod, 2); 
-        bits.Write(substream->bsid , 5); 
-        bits.Write(0, 1);                   // reserved
-        bits.Write(0, 1);                   // asvc is always 0
-        bits.Write(substream->bsmod, 3); 
-        bits.Write(substream->acmod, 3); 
-        bits.Write(substream->lfeon, 1); 
-        bits.Write(0, 3);                   // reserved
-        bits.Write(substream->num_dep_sub, 4);
-        if (substream->num_dep_sub > 0) {
-            bits.Write(substream->chan_loc, 9);
-        }else{
-            bits.Write(0, 1);               // reserved
-        }
-    }
-    if (complexity_index_type_a) {
-        bits.Write(1, 8);
-        bits.Write(complexity_index_type_a, 8);
-    }
-    m_RawBytes.SetData(bits.GetData(), bits.GetBitCount() / 8);
+/*----------------------------------------------------------------------
+|   AP4_Dec3Atom::AP4_Dec3Atom (aggregated multi-entry constructor)
++---------------------------------------------------------------------*/
+AP4_Dec3Atom::AP4_Dec3Atom(AP4_UI32                        data_rate,
+                           const AP4_Array<SubStream>&     substreams,
+                           unsigned int                    complexity_index_type_a):
+    AP4_Atom(AP4_ATOM_TYPE_DEC3, AP4_ATOM_HEADER_SIZE),
+    m_DataRate(data_rate),
+    m_FlagEC3ExtensionTypeA(complexity_index_type_a ? 1 : 0),
+    m_ComplexityIndexTypeA(complexity_index_type_a)
+{
+    m_SubStreams = substreams;
+    BuildDec3RawBytes(data_rate, substreams, complexity_index_type_a, m_RawBytes);
     m_Size32 += m_RawBytes.GetDataSize();
 }
 
@@ -141,24 +193,23 @@ AP4_Dec3Atom::AP4_Dec3Atom(AP4_UI32 size, const AP4_UI08* payload) :
     payload_size -= 2;
     m_SubStreams.SetItemCount(substream_count);
     for (unsigned int i=0; i<substream_count; i++) {
-        if (payload_size < 4) {
-            m_SubStreams[i].fscod       = 0;
-            m_SubStreams[i].bsid        = 0;
-            m_SubStreams[i].bsmod       = 0;
-            m_SubStreams[i].acmod       = 0;
-            m_SubStreams[i].lfeon       = 0;
-            m_SubStreams[i].num_dep_sub = 0;
-            m_SubStreams[i].chan_loc    = 0;
+        /* every entry has at least the 24-bit fixed prefix */
+        if (payload_size < 3) {
             continue;
         }
         m_SubStreams[i].fscod       = (payload[0]>>6) & 0x3;
         m_SubStreams[i].bsid        = (payload[0]>>1) & 0x1F;
-        m_SubStreams[i].bsmod       = (payload[0]<<4 | payload[1]>>4) & 0x1F;
+        m_SubStreams[i].bsmod       = (payload[1]>>4) & 0x7;
         m_SubStreams[i].acmod       = (payload[1]>>1) & 0x7;
         m_SubStreams[i].lfeon       = (payload[1]   ) & 0x1;
         m_SubStreams[i].num_dep_sub = (payload[2]>>1) & 0xF;
         if (m_SubStreams[i].num_dep_sub) {
-            m_SubStreams[i].chan_loc = (payload[2]<<7 | payload[3]) & 0x1F;
+            if (payload_size < 4) {
+                m_SubStreams[i].chan_loc = 0;
+                break;
+            }
+            /* chan_loc is the 9-bit field at the end of the 32-bit entry */
+            m_SubStreams[i].chan_loc = ((payload[2] & 0x01) << 8) | payload[3];
             payload      += 4;
             payload_size -= 4;
         } else {
@@ -167,7 +218,7 @@ AP4_Dec3Atom::AP4_Dec3Atom(AP4_UI32 size, const AP4_UI08* payload) :
             payload_size -= 3;
         }
     }
-    // DD+/Atmos 
+    // DD+/Atmos type A extension (optional trailing 2 bytes)
     if (payload_size >= 2) {
         m_FlagEC3ExtensionTypeA = payload[0] & 0x1;
         m_ComplexityIndexTypeA  = payload[1];

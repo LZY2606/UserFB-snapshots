@@ -36,6 +36,7 @@
 #include <time.h>
 
 #include "Ap4.h"
+#include "Ap4Eac3AccessUnitParser.h"
 
 /*----------------------------------------------------------------------
 |   constants
@@ -684,7 +685,7 @@ AddAc3Track(AP4_Movie&             movie,
 /*----------------------------------------------------------------------
 |   AddEac3Track
 +---------------------------------------------------------------------*/
-static void
+static AP4_Result
 AddEac3Track(AP4_Movie&             movie,
             const char*             input_name,
             AP4_Array<Parameter>&   parameters,
@@ -694,105 +695,151 @@ AddEac3Track(AP4_Movie&             movie,
     AP4_Result result = AP4_FileByteStream::Create(input_name, AP4_FileByteStream::STREAM_MODE_READ, input);
     if (AP4_FAILED(result)) {
         fprintf(stderr, "ERROR: cannot open input file '%s' (%d))\n", input_name, result);
-        return;
+        return result;
     }
 
     // check if we have a language parameter
     const char* language = GetLanguageFromParameters(parameters, "und");
-    if (!language) return;
+    if (!language) {
+        input->Release();
+        return AP4_ERROR_INVALID_PARAMETERS;
+    }
 
     // create a sample table
     AP4_SyntheticSampleTable* sample_table = new AP4_SyntheticSampleTable(); // The parameter chunk_size is used to control chunk size in 'stsc' box
 
-    // create an E-AC-3 Sync Frame parser
-    AP4_Eac3Parser parser;
-    bool           initialized = false;
-    unsigned int   sample_description_index = 0;
+    // New production path: the access-unit parser groups sync frames into
+    // complete broadcast access units (six blocks for every substream of
+    // every simultaneous program).
+    AP4_Eac3AccessUnitParser parser;
+    AP4_Eac3AccessUnit unit;
 
-    // read from the input, feed, and get E-AC-3 frames
     AP4_UI32     sample_rate = 0;
     AP4_Cardinal sample_count = 0;
+    AP4_UI32     max_data_rate = 0;
+    AP4_Array<AP4_Dec3Atom::SubStream> topology;
+    unsigned int channel_count = 2;
+    bool         topology_captured = false;
 
-    bool eos = false;
+    // read from the input, feed the parser and get complete access units
+    AP4_UI08 input_buffer[AP4_MUX_READ_BUFFER_SIZE];
+
     for(;;) {
-        // try to get a frame
-        AP4_Eac3Frame frame;
-        result = parser.FindFrame(frame);
+        // try to get a complete access unit
+        result = parser.FindAccessUnit(unit);
         if (AP4_SUCCEEDED(result)) {
+            AP4_Size unit_size = unit.m_Data.GetDataSize();
+
             if (Options.verbose) {
-                printf("E-AC-3 frame [%06d]: size = %d, %d kHz, %d ch\n",
+                printf("E-AC-3 access unit [%06d]: size = %u bytes, %u kHz, %u independent substream(s)\n",
                        sample_count,
-                       frame.m_Info.m_FrameSize,
-                       frame.m_Info.m_SampleRate,
-                       frame.m_Info.m_ChannelCount);
-            }
-            if (!initialized) {
-                initialized = true;
-
-                // create a sample description for our samples
-                AP4_Dec3Atom::SubStream *eac3_substream = &frame.m_Info.m_Eac3SubStream;
-                const unsigned int obj_num = frame.m_Info.complexity_index_type_a;
-
-                AP4_Eac3SampleDescription* sample_description =
-                    new AP4_Eac3SampleDescription(
-                    frame.m_Info.m_SampleRate,      // sample rate
-                    16,                             // sample size
-                    2,                              // channel count
-                    frame.m_Info.m_FrameSize,       // Access Unit size
-                    eac3_substream,                 // E-AC-3 SubStream
-                    obj_num);                       // DD+JOC object numbers
-                sample_description_index = sample_table->GetSampleDescriptionCount();
-                sample_table->AddSampleDescription(sample_description);
-                sample_rate      = frame.m_Info.m_SampleRate;
+                       unit_size,
+                       unit.m_SampleRate / 1000,
+                       unit.m_SubStreams.ItemCount());
             }
 
-            // read and store the sample data
+            if (!topology_captured) {
+                topology_captured = true;
+                sample_rate = unit.m_SampleRate;
+                topology = unit.m_SubStreams;
+                if (topology.ItemCount() > 0) {
+                    const AP4_Dec3Atom::SubStream& independent0 = topology[0];
+                    channel_count = GLOBAL_CHANNEL_ARY[independent0.acmod & 0x7] + independent0.lfeon;
+                }
+            }
+
+            // data_rate uses the largest per-unit rate over the whole stream
+            AP4_UI32 unit_data_rate = 0;
+            result = AP4_Eac3AccessUnitParser::ComputeDataRate(unit_size,
+                                                               unit.m_SampleRate,
+                                                               unit_data_rate);
+            if (AP4_FAILED(result)) {
+                fprintf(stderr, "ERROR: E-AC-3 data_rate for access unit %u does not fit the 13-bit field\n", sample_count);
+                input->Release();
+                return result;
+            }
+            if (unit_data_rate > max_data_rate) max_data_rate = unit_data_rate;
+
+            // store the grouped unit payload (sync frames in stream order,
+            // big-endian normalized) in the sample data storage
             AP4_Position position = 0;
             sample_storage.GetStream()->Tell(position);
-            AP4_DataBuffer sample_data(frame.m_Info.m_FrameSize);
-            sample_data.SetDataSize(frame.m_Info.m_FrameSize);
-            frame.m_Source->ReadBytes(sample_data.UseData(), frame.m_Info.m_FrameSize);
-            if (frame.m_LittleEndian) {
-                AP4_ByteSwap16(sample_data.UseData(), (unsigned int)frame.m_Info.m_FrameSize);
+            result = sample_storage.GetStream()->Write(unit.m_Data.GetData(), unit_size);
+            if (AP4_FAILED(result)) {
+                fprintf(stderr, "ERROR: cannot write E-AC-3 sample data (%d)\n", result);
+                input->Release();
+                return result;
             }
-            sample_storage.GetStream()->Write(sample_data.GetData(), frame.m_Info.m_FrameSize);
 
-            // add the sample to the table
-            sample_table->AddSample(*sample_storage.GetStream(), position, frame.m_Info.m_FrameSize, 1536, sample_description_index, 0, 0, true);
-            sample_count++;
-        } else {
-            if (result == AP4_ERROR_CORRUPTED_BITSTREAM) {
-                fprintf(stderr, "WARN: The stream in corrupted, so stop muxing. The muxed MP4 only contains the first %d samples.\n", sample_count);
-                break;
-            } else if ((result == AP4_ERROR_NOT_ENOUGH_DATA) && (parser.GetBytesAvailable() == (AP4_BITSTREAM_BUFFER_SIZE -1))){
-                fprintf(stderr, "WARN: The frame %d size is larger than pre-defined buffer size (8191 bytes), so stop muxing. The muxed MP4 only contains the first %d samples.\n", sample_count + 1, sample_count);
-                break;
+            // one MP4 sample per complete access unit; every sample is
+            // exactly 1536 samples long regardless of the frame block count
+            result = sample_table->AddSample(*sample_storage.GetStream(),
+                                             position,
+                                             unit_size,
+                                             unit.m_Duration,
+                                             0,
+                                             0, 0, true);
+            if (AP4_FAILED(result)) {
+                fprintf(stderr, "ERROR: cannot add E-AC-3 sample (%d)\n", result);
+                input->Release();
+                return result;
             }
-            if (eos) break;
+            sample_count++;
+        } else if (result == AP4_ERROR_EOS) {
+            break;
+        } else if (result == AP4_ERROR_CORRUPTED_BITSTREAM) {
+            fprintf(stderr, "ERROR: corrupted E-AC-3 stream in '%s'; aborting without a truncated track\n", input_name);
+            input->Release();
+            return result;
+        } else if (result != AP4_ERROR_NOT_ENOUGH_DATA) {
+            fprintf(stderr, "ERROR: E-AC-3 access unit parser failed (%d)\n", result);
+            input->Release();
+            return result;
         }
 
         // read some data and feed the parser
-        AP4_UI08 input_buffer[AP4_MUX_READ_BUFFER_SIZE];
         AP4_Size to_read = parser.GetBytesFree();
-        if (to_read) {
-            AP4_Size bytes_read = 0;
-            if (to_read > sizeof(input_buffer)) to_read = sizeof(input_buffer);
-            result = input->ReadPartial(input_buffer, to_read, bytes_read);
-            if (AP4_SUCCEEDED(result)) {
-                AP4_Size to_feed = bytes_read;
-                result = parser.Feed(input_buffer, &to_feed);
-                if (AP4_FAILED(result)) {
-                    AP4_Debug("ERROR: parser.Feed() failed (%d)\n", result);
-                    return;
-                }
-            } else {
-                if (result == AP4_ERROR_EOS) {
-                    eos = true;
-                    parser.Feed(NULL, NULL, AP4_BITSTREAM_FLAG_EOS);
-                }
+        if (to_read > sizeof(input_buffer)) to_read = sizeof(input_buffer);
+        if (to_read == 0) to_read = sizeof(input_buffer);
+        AP4_Size bytes_read = 0;
+        result = input->ReadPartial(input_buffer, to_read, bytes_read);
+        if (AP4_SUCCEEDED(result)) {
+            AP4_Size to_feed = bytes_read;
+            result = parser.Feed(input_buffer, &to_feed, 0);
+            if (AP4_FAILED(result)) {
+                AP4_Debug("ERROR: parser.Feed() failed (%d)\n", result);
+                input->Release();
+                return result;
             }
+        } else if (result == AP4_ERROR_EOS) {
+            parser.Feed(NULL, NULL, AP4_BITSTREAM_FLAG_EOS);
+        } else {
+            fprintf(stderr, "ERROR: cannot read E-AC-3 input '%s' (%d)\n", input_name, result);
+            input->Release();
+            return result;
         }
     }
+
+    // cleanup the input
+    input->Release();
+
+    if (sample_count == 0 || !topology_captured) {
+        fprintf(stderr, "ERROR: no complete E-AC-3 access unit found in '%s'\n", input_name);
+        delete sample_table;
+        return AP4_ERROR_CORRUPTED_BITSTREAM;
+    }
+
+    // create the aggregated dec3 sample description (all independent
+    // substream entries, stream-max data rate)
+    AP4_Dec3Atom* dec3_atom = new AP4_Dec3Atom(max_data_rate, topology, 0);
+    AP4_Eac3SampleDescription* sample_description =
+        new AP4_Eac3SampleDescription(sample_rate,      // sample rate
+                                      16,               // sample size
+                                      (AP4_UI16)channel_count,
+                                      dec3_atom);       // E-AC-3 aggregated SubStreams
+    delete dec3_atom; // the sample description keeps a copy
+
+    sample_table->AddSampleDescription(sample_description);
 
     // create an audio track
     AP4_Track* track = new AP4_Track(AP4_Track::TYPE_AUDIO,
@@ -822,10 +869,8 @@ AddEac3Track(AP4_Movie&             movie,
         track->UseTrakAtom()->AddChild(new_edts, 1);
     }
 
-    // cleanup
-    input->Release();
-
     movie.AddTrack(track);
+    return AP4_SUCCESS;
 }
 
 /*----------------------------------------------------------------------
@@ -2363,7 +2408,12 @@ main(int argc, char** argv)
         } else if (!strcmp(input_type, "ac3")) {
             AddAc3Track(*movie, input_name, parameters, *sample_storage);
         } else if (!strcmp(input_type, "ec3")) {
-            AddEac3Track(*movie, input_name, parameters, *sample_storage);
+            result = AddEac3Track(*movie, input_name, parameters, *sample_storage);
+            if (AP4_FAILED(result)) {
+                fprintf(stderr, "ERROR: E-AC-3 track muxing failed for '%s' (%d)\n", input_name, result);
+                delete sample_storage;
+                return 1;
+            }
         } else if (!strcmp(input_type, "ac4")) {
             AddAc4Track(*movie, input_name, parameters, *sample_storage);
         } else if (!strcmp(input_type, "mp4")) {

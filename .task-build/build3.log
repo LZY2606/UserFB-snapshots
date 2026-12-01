@@ -1,0 +1,20 @@
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Core/Ap4.cpp.o
+[  1%] Building CXX object CMakeFiles/ap4.dir/Source/C++/Codecs/Ap4Eac3AccessUnitParser.cpp.o
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Codecs/Ap4Eac3AccessUnitParser.cpp:32:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/string.h:57:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4.cpp:32:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4.h:232:
+In file included from /Users/lzy/pro/UserFB/workspace/V3010/attempts/20261201T212826332162Z/repo/Source/C++/Core/Ap4Utils.h:178:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/stdio.h:93:
+In file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__config:15:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__configuration/availability.h:204:4: warning: "The selected platform is no longer supported by libc++." [-W#warnings]
+  204 | #  warning "The selected platform is no longer supported by libc++."
+      |    ^
+1 warning generated.
+1 warning generated.
+[  1%] Linking CXX static library libap4.a
+[100%] Built target ap4
