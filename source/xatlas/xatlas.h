@@ -80,6 +80,20 @@ static const uint32_t kImageHasChartIndexBit = 0x80000000;
 static const uint32_t kImageIsBilinearBit = 0x40000000;
 static const uint32_t kImageIsPaddingBit = 0x20000000;
 
+// Cell ownership for one mip level of one atlas page. Cells are measured from the page origin, so
+// page coordinates map directly: cell = texel >> level. A cell covers cellSize x cellSize texels;
+// cells along the right/bottom edge are truncated by the page. chartArray has width * height
+// entries, row-major, where UINT32_MAX means the cell is empty and any other value is the index of
+// the chart that owns it (the same global chart index used by Mesh::chartArray and Atlas::image).
+struct MipCellGrid
+{
+	uint32_t level; // Mip level. 0 is full resolution, cellSize is 2^level.
+	uint32_t cellSize;
+	uint32_t width;
+	uint32_t height;
+	uint32_t *chartArray;
+};
+
 // Empty on creation. Populated after charts are packed.
 struct Atlas
 {
@@ -92,6 +106,10 @@ struct Atlas
 	uint32_t chartCount; // Total number of charts in all meshes.
 	uint32_t meshCount; // Number of output meshes. Equal to the number of times AddMesh was called.
 	float texelsPerUnit; // Equal to PackOptions texelsPerUnit if texelsPerUnit > 0, otherwise an estimated value to match PackOptions resolution.
+	// Mip isolation results. Zero when packing did not use maxProtectedMipLevel.
+	// mipGridArray has atlasCount * mipLevelCount entries, indexed page * mipLevelCount + level.
+	uint32_t mipLevelCount;
+	MipCellGrid *mipGridArray;
 };
 
 // Create an empty atlas.
@@ -229,7 +247,35 @@ struct PackOptions
 
 	// Rotate charts to improve packing.
 	bool rotateCharts = true;
+
+	// Highest mip level to protect from chart-to-chart aliasing. 0 disables protection.
+	// When non-zero, mip 0 up to and including this level are checked when a chart is placed:
+	// for each level the atlas page is divided into cells of 2^level texels, measured from the
+	// page origin, and a cell may contain the protected footprint of at most one chart.
+	// The protected footprint is the same image used for collision detection (padding/bilinear
+	// expanded if those options are set), transformed by the chart's final rotation and offset.
+	// Requires PackOptions::resolution to be non-zero (fixed-size pages) and a level of 0..30.
+	// Chart scaling is still determined only by resolution, maxChartSize and texelsPerUnit; charts
+	// are never rescaled to satisfy mip isolation. When a chart cannot be placed on the current
+	// page a new page is started, and if it cannot be placed on an empty page packing fails with
+	// PackChartsError::NoSpace. The resulting cell ownership is published in Atlas::mipGridArray.
+	uint32_t maxProtectedMipLevel = 0;
 };
+
+// Result of the status-returning packing entry points.
+enum class PackChartsError
+{
+	Success,
+	InvalidOptions, // PackOptions are not valid for the requested mode.
+	InvalidState, // No meshes, or ComputeCharts has not been called.
+	NoSpace, // A chart could not be placed on an empty page.
+	Cancelled // The progress callback returned false.
+};
+
+// Same as PackCharts, but returns a status. On any failure the previously packed layout (if any)
+// is left intact and can still be queried through the atlas. The new mip isolation mode is only
+// active when PackOptions::maxProtectedMipLevel is non-zero.
+PackChartsError PackChartsEx(Atlas *atlas, PackOptions packOptions = PackOptions());
 
 // Call after ComputeCharts. Can be called multiple times to re-pack charts with different options.
 void PackCharts(Atlas *atlas, PackOptions packOptions = PackOptions());
@@ -263,6 +309,7 @@ void SetPrint(PrintFunc print, bool verbose);
 // Helper functions for error messages.
 const char *StringForEnum(AddMeshError error);
 const char *StringForEnum(ProgressCategory category);
+const char *StringForEnum(PackChartsError error);
 
 } // namespace xatlas
 

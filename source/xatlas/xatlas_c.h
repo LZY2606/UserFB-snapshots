@@ -110,6 +110,20 @@ static const uint32_t xatlasImageHasChartIndexBit = 0x80000000;
 static const uint32_t xatlasImageIsBilinearBit = 0x40000000;
 static const uint32_t xatlasImageIsPaddingBit = 0x20000000;
 
+/* Cell ownership for one mip level of one atlas page. Cells are measured from the page origin;
+   a cell covers cellSize x cellSize texels and edge cells are truncated by the page. chartArray
+   has width * height entries, row-major, with UINT32_MAX for empty cells and the chart index
+   otherwise. Zeroed when packing did not use maxProtectedMipLevel. */
+typedef struct
+{
+	uint32_t level;
+	uint32_t cellSize;
+	uint32_t width;
+	uint32_t height;
+	uint32_t *chartArray;
+}
+xatlasMipCellGrid;
+
 typedef struct
 {
 	uint32_t *image;
@@ -121,6 +135,9 @@ typedef struct
 	uint32_t chartCount;
 	uint32_t meshCount;
 	float texelsPerUnit;
+	/* mipGridArray has atlasCount * mipLevelCount entries, page-major. */
+	uint32_t mipLevelCount;
+	xatlasMipCellGrid *mipGridArray;
 }
 xatlasAtlas;
 
@@ -206,8 +223,19 @@ typedef struct
 	bool createImage;
 	bool rotateChartsToAxis;
 	bool rotateCharts;
+	uint32_t maxProtectedMipLevel;
 }
 xatlasPackOptions;
+
+typedef enum
+{
+	XATLAS_PACK_CHARTS_ERROR_SUCCESS,
+	XATLAS_PACK_CHARTS_ERROR_INVALID_OPTIONS,
+	XATLAS_PACK_CHARTS_ERROR_INVALID_STATE,
+	XATLAS_PACK_CHARTS_ERROR_NO_SPACE,
+	XATLAS_PACK_CHARTS_ERROR_CANCELLED
+}
+xatlasPackChartsError;
 
 typedef enum
 {
@@ -230,6 +258,9 @@ XATLAS_API void xatlasAddMeshJoin(xatlasAtlas *atlas);
 XATLAS_API xatlasAddMeshError xatlasAddUvMesh(xatlasAtlas *atlas, const xatlasUvMeshDecl *decl);
 XATLAS_API void xatlasComputeCharts(xatlasAtlas *atlas, const xatlasChartOptions *chartOptions);
 XATLAS_API void xatlasPackCharts(xatlasAtlas *atlas, const xatlasPackOptions *packOptions);
+/* Status-returning packing entry point with the same conventions as xatlasPackCharts. On failure
+   the previous successful layout is left intact. */
+XATLAS_API xatlasPackChartsError xatlasPackChartsEx(xatlasAtlas *atlas, const xatlasPackOptions *packOptions);
 XATLAS_API void xatlasGenerate(xatlasAtlas *atlas, const xatlasChartOptions *chartOptions, const xatlasPackOptions *packOptions);
 XATLAS_API void xatlasSetProgressCallback(xatlasAtlas *atlas, xatlasProgressFunc progressFunc, void *progressUserData);
 XATLAS_API void xatlasSetAlloc(xatlasReallocFunc reallocFunc, xatlasFreeFunc freeFunc);
@@ -240,6 +271,7 @@ XATLAS_API void xatlasMeshDeclInit(xatlasMeshDecl *meshDecl);
 XATLAS_API void xatlasUvMeshDeclInit(xatlasUvMeshDecl *uvMeshDecl);
 XATLAS_API void xatlasChartOptionsInit(xatlasChartOptions *chartOptions);
 XATLAS_API void xatlasPackOptionsInit(xatlasPackOptions *packOptions);
+XATLAS_API const char *xatlasPackChartsErrorString(xatlasPackChartsError error);
 
 #ifdef __cplusplus
 } // extern "C"
