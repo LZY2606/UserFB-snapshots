@@ -50,6 +50,7 @@ documented) [here](command.md).**
 | [sf_version_string](#version_string)                                                                        | Retrieve library version string.                |
 | [sf_current_byterate](#current_byterate)                                                                    | Retrieve current byterate.                     |
 | [sf_set_chunk, sf_get_chunk_iterator, sf_next_chunk_iterator, sf_get_chunk_size, sf_get_chunk_data](#chunk) | RIFF chunks API.                               |
+| [sf_caf_alac_cut](#caf_alac_cut)                                                                             | Lossless packet-level cut of CAF/ALAC files.   |
 
 SNDFILE* is an anonymous pointer to data which is private to the library.
 
@@ -710,6 +711,71 @@ the chunk doesn't exist `chunk_info->datalen` will be zero, and the `id` and
 `id_size` fields will be undefined.
 
 The function will return `SF_ERR_NO_ERROR` on success or non-zero on failure.
+
+## CAF/ALAC Packet Cut Function {#caf_alac_cut}
+
+```c
+int
+sf_caf_alac_cut (const char *input, const char *output,
+                 sf_count_t start, sf_count_t frames) ;
+```
+
+Cut the half-open frame interval `[start, start + frames)` from a seekable
+CAF file containing ALAC 16- or 24-bit audio with one or two channels,
+`desc.mBytesPerPacket == 0` and a fixed `frames_per_packet` value of at most
+4096.
+
+`start` is a zero-based offset on the input's **audible (valid) timeline**,
+i.e. after the priming frames declared by the input `pakt` chunk; an input
+that already carries priming/remainder is cut against its valid interval.
+`start` must be non-negative, `frames` must be positive and the whole
+interval must lie within the input's valid frame count.
+
+The cut works on the compressed ALAC packets: every complete packet that
+intersects the requested interval is copied into the output with its bytes
+unchanged. No PCM is decoded, re-encoded, padded with silence or expanded
+into memory. The output `pakt` chunk is rewritten so that the frames trimmed
+from the head and tail of the first and last retained packets are described
+by the new priming and remainder fields; the packet count, valid frame count
+and the non-negative priming/remainder values close against the real decoded
+production of the retained packets (the short final packet is measured from
+its actual decoder output, never padded to `frames_per_packet`). The `desc`,
+`kuki` and optional `chan`/`info` chunks are preserved; the `free` chunk is
+dropped. The output is a normal CAF/ALAC file that can be opened with
+[sf_open](#open), [sf_open_virtual](#open_virtual) and played with the
+regular read and seek functions; `SF_INFO.frames` equals the new valid
+frame count and seeking runs along the valid axis.
+
+All source format, directory and range checks are completed before the
+output file is created. The output path must not already exist and must not
+be the same file as the input; an existing target or an input/output alias
+is rejected. Read or write errors, malformed tables, zero-length packets,
+bad integer counts, out-of-range intervals, duplicate required chunks,
+unknown chunks and unsupported formats all return a non-zero value. If an
+output file was created and writing fails, the incomplete output is removed.
+On success the function returns `0`.
+
+A command line example is provided in `examples/caf_alac_cut.c` and built as
+the `caf_alac_cut` example target:
+
+```sh
+# Cut the 8192 audible frames starting at frame 4096 without re-encoding.
+caf_alac_cut input.caf cut.caf 4096 8192
+```
+
+The same call from C is:
+
+```c
+#include <sndfile.h>
+
+if (sf_caf_alac_cut ("input.caf", "cut.caf", 4096, 8192) != 0) {
+    /* See stderr / the returned non-zero code. */
+    return 1;
+}
+
+/* cut.caf now contains exactly the requested audible interval and can be
+** opened and played with the standard libsndfile API. */
+```
 
 ## Note 1
 

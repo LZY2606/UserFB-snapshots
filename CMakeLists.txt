@@ -301,6 +301,7 @@ add_library (sndfile
 	src/au.c
 	src/avr.c
 	src/caf.c
+	src/caf_alac_cut.c
 	src/dwd.c
 	src/flac.c
 	src/g72x.c
@@ -741,6 +742,15 @@ if (BUILD_EXAMPLES)
 	add_executable (generate examples/generate.c)
 	target_link_libraries (generate PRIVATE sndfile)
 
+# caf_alac_cut
+
+	add_executable (caf_alac_cut examples/caf_alac_cut.c)
+	target_link_libraries (caf_alac_cut
+		PRIVATE
+			sndfile
+			$<$<BOOL:${LIBM_REQUIRED}>:m>
+		)
+
 # sndfilehandle
 
 	add_executable (sndfilehandle examples/sndfilehandle.cc)
@@ -753,6 +763,7 @@ if (BUILD_EXAMPLES)
 		sfprocess
 		list_formats
 		generate
+		caf_alac_cut
 		sndfilehandle
 		)
 

@@ -49,6 +49,18 @@ typedef struct
 	uint32_t	frames_this_block, partial_block_frames, frames_per_block ;
 	uint32_t	bits_per_sample, kuki_size ;
 
+	/* Standard CAF 'pakt' valid-axis model used when the packet table
+	** stores one big-endian UInt64 size per packet together with
+	** NumberValidFrames/PrimingFrames/RemainderFrames closure (this is
+	** what sf_caf_alac_cut() writes). When valid_axis is zero the
+	** original variable-length packet table and raw packet timeline are
+	** used unchanged for legacy files. */
+	int			valid_axis ;
+	sf_count_t	valid_frames ;
+	uint32_t	priming_frames ;
+	uint32_t	remainder_frames ;
+	uint32_t	last_packet_frames ;
+	uint64_t	*frame_cum ;		/* [count + 1] cumulative decoded frames */
 
 	/* Can't have a decoder and an encoder at the same time so stick
 	** them in a union.
@@ -97,9 +109,13 @@ static uint32_t alac_kuki_read (SF_PRIVATE * psf, uint32_t kuki_offset, uint8_t 
 
 static PAKT_INFO * alac_pakt_alloc (uint32_t initial_count) ;
 static PAKT_INFO * alac_pakt_read_decode (SF_PRIVATE * psf, uint32_t pakt_offset) ;
+static PAKT_INFO * alac_pakt_read_standard (SF_PRIVATE * psf, ALAC_PRIVATE * plac) ;
 static PAKT_INFO * alac_pakt_append (PAKT_INFO * info, uint32_t value) ;
 static uint8_t * alac_pakt_encode (const SF_PRIVATE *psf, uint32_t * pakt_size) ;
 static sf_count_t alac_pakt_block_offset (const PAKT_INFO *info, uint32_t block) ;
+
+static int alac_valid_axis_init (SF_PRIVATE * psf, ALAC_PRIVATE * plac) ;
+static sf_count_t alac_seek_valid (SF_PRIVATE * psf, ALAC_PRIVATE * plac, sf_count_t offset) ;
 
 static const char * alac_error_string (int error) ;
 
@@ -217,6 +233,9 @@ alac_close	(SF_PRIVATE *psf)
 		free (plac->pakt_info) ;
 	plac->pakt_info = NULL ;
 
+	free (plac->frame_cum) ;
+	plac->frame_cum = NULL ;
+
 	return 0 ;
 } /* alac_close */
 
@@ -258,7 +277,12 @@ alac_reader_init (SF_PRIVATE *psf, const ALAC_DECODER_INFO * info)
 
 	if (plac->pakt_info != NULL)
 		free (plac->pakt_info) ;
-	plac->pakt_info = alac_pakt_read_decode (psf, info->pakt_offset) ;
+	/* A standard CAF pakt (UInt64 packet array plus valid/priming/
+	** remainder closure) uses the valid-axis model below. Everything
+	** else falls back to the original variable-length table reader. */
+	plac->pakt_info = alac_pakt_read_standard (psf, plac) ;
+	if (plac->pakt_info == NULL)
+		plac->pakt_info = alac_pakt_read_decode (psf, info->pakt_offset) ;
 
 	if (plac->pakt_info == NULL)
 	{	psf_log_printf (psf, "%s : alac_pkt_read() returns NULL.\n", __func__) ;
@@ -298,7 +322,15 @@ alac_reader_init (SF_PRIVATE *psf, const ALAC_DECODER_INFO * info)
 	psf->codec_close	= alac_close ;
 	psf->seek			= alac_seek ;
 
-	psf->sf.frames		= alac_reader_calc_frames (psf, plac) ;
+	if (plac->valid_axis)
+	{	if ((error = alac_valid_axis_init (psf, plac)) != 0)
+			return error ;
+		psf->sf.frames = plac->valid_frames ;
+	}
+	else
+	{	psf->sf.frames	= alac_reader_calc_frames (psf, plac) ;
+	} ;
+
 	alac_seek (psf, SFM_READ, 0) ;
 
 	return 0 ;
@@ -606,6 +638,16 @@ alac_seek (SF_PRIVATE *psf, int mode, sf_count_t offset)
 		return PSF_SEEK_ERROR ;
 		} ;
 
+	if (plac->valid_axis)
+	{	/* Offsets are on the pakt valid (audible) frame axis. Map them
+		** through priming into the retained packet timeline. */
+		if (mode != SFM_READ)
+		{	psf->error = SFE_BAD_SEEK ;
+			return PSF_SEEK_ERROR ;
+			} ;
+		return alac_seek_valid (psf, plac, offset) ;
+		} ;
+
 	if (offset == 0)
 	{	psf_fseek (psf, psf->dataoffset, SEEK_SET) ;
 
@@ -884,6 +926,180 @@ FreeExit :
 	free (info) ;
 	return NULL ;
 } /* alac_pakt_read_decode */
+
+/*------------------------------------------------------------------------------
+** Standard CAF pakt support (UInt64 packet sizes plus valid/priming/
+** remainder frame metadata). Used by files produced by sf_caf_alac_cut().
+*/
+
+static PAKT_INFO *
+alac_pakt_read_standard (SF_PRIVATE * psf, ALAC_PRIVATE * plac)
+{	SF_CHUNK_INFO chunk_info ;
+	PAKT_INFO * info = NULL, * temp ;
+	uint8_t *pakt_data = NULL ;
+	uint32_t pakt_size ;
+	uint64_t npk, k ;
+	SF_CHUNK_ITERATOR * chunk_iterator ;
+
+	memset (&chunk_info, 0, sizeof (chunk_info)) ;
+	snprintf (chunk_info.id, sizeof (chunk_info.id), "pakt") ;
+	chunk_info.id_size = 4 ;
+
+	if ((chunk_iterator = psf_get_chunk_iterator (psf, chunk_info.id)) == NULL)
+		return NULL ;
+
+	psf->get_chunk_size (psf, chunk_iterator, &chunk_info) ;
+
+	if (chunk_info.datalen < 24 || chunk_info.datalen > UINT32_MAX)
+	{	while (chunk_iterator)
+			chunk_iterator = psf->next_chunk_iterator (psf, chunk_iterator) ;
+		return NULL ;
+	} ;
+	pakt_size = (uint32_t) chunk_info.datalen ;
+
+	chunk_info.data = pakt_data = malloc (pakt_size + 5) ;
+	if (pakt_data == NULL)
+	{	while (chunk_iterator)
+			chunk_iterator = psf->next_chunk_iterator (psf, chunk_iterator) ;
+		return NULL ;
+	} ;
+
+	if (psf->get_chunk_data (psf, chunk_iterator, &chunk_info) != SF_ERR_NO_ERROR)
+	{	free (pakt_data) ;
+		while (chunk_iterator)
+			chunk_iterator = psf->next_chunk_iterator (psf, chunk_iterator) ;
+		return NULL ;
+	} ;
+
+	while (chunk_iterator)
+		chunk_iterator = psf->next_chunk_iterator (psf, chunk_iterator) ;
+
+	npk = (uint64_t) psf_get_be64 (pakt_data, 0) ;
+
+	/* The standard layout is exactly a 24 byte header followed by npk
+	** big-endian UInt64 packet sizes with no padding. */
+	if (npk == 0 || npk > UINT32_MAX
+			|| npk > (UINT64_MAX - 24) / 8
+			|| (uint64_t) pakt_size != 24 + 8 * npk)
+		goto out ;
+
+	plac->valid_frames		= (sf_count_t) psf_get_be64 (pakt_data, 8) ;
+	plac->priming_frames	= psf_get_be32 (pakt_data, 16) ;
+	plac->remainder_frames	= psf_get_be32 (pakt_data, 20) ;
+
+	if (plac->valid_frames < 0)
+		goto out ;
+
+	info = alac_pakt_alloc ((uint32_t) npk) ;
+	if (info == NULL)
+		goto out ;
+
+	for (k = 0 ; k < npk ; k++)
+	{	uint64_t size = (uint64_t) psf_get_be64 (pakt_data, 24 + (int) (8 * k)) ;
+
+		if (size == 0 || size > sizeof (plac->byte_buffer) || size > UINT32_MAX)
+			goto free_info ;
+
+		temp = alac_pakt_append (info, (uint32_t) size) ;
+		if (temp == NULL)
+			goto free_info ;
+		info = temp ;
+	} ;
+
+	plac->valid_axis = 1 ;
+	free (pakt_data) ;
+	return info ;
+
+free_info :
+	free (info) ;
+out :
+	free (pakt_data) ;
+	return NULL ;
+} /* alac_pakt_read_standard */
+
+/* Build the cumulative decoded-frame map and close the pakt frame counts. */
+
+static int
+alac_valid_axis_init (SF_PRIVATE * psf, ALAC_PRIVATE * plac)
+{	PAKT_INFO *info = plac->pakt_info ;
+	uint32_t p = info->count ;
+	uint32_t i ;
+
+	plac->frame_cum = calloc (p + 1, sizeof (plac->frame_cum [0])) ;
+	if (plac->frame_cum == NULL)
+		return SFE_MALLOC_FAILED ;
+
+	/* Decode the last packet once to learn its real frame yield; all
+	** earlier packets produce exactly frames_per_block frames. */
+	info->current = p - 1 ;
+	plac->input_data_pos = psf->dataoffset + alac_pakt_block_offset (info, p - 1) ;
+
+	if (! alac_decode_block (psf, plac))
+		return SFE_MALFORMED_FILE ;
+
+	plac->last_packet_frames = plac->frames_this_block ;
+	if (plac->last_packet_frames == 0 || plac->last_packet_frames > plac->frames_per_block)
+		return SFE_MALFORMED_FILE ;
+
+	for (i = 0 ; i < p ; i++)
+	{	uint32_t yield = (i == p - 1) ? plac->last_packet_frames : plac->frames_per_block ;
+		plac->frame_cum [i + 1] = plac->frame_cum [i] + yield ;
+	} ;
+
+	if ((uint64_t) plac->valid_frames + plac->priming_frames + plac->remainder_frames
+			!= plac->frame_cum [p])
+	{	psf_log_printf (psf,
+				"%s : pakt frame counts do not close (valid=%lld priming=%u remainder=%u total=%llu).\n",
+				__func__, (long long) plac->valid_frames, plac->priming_frames,
+				plac->remainder_frames, (unsigned long long) plac->frame_cum [p]) ;
+		return SFE_MALFORMED_FILE ;
+	} ;
+
+	info->current = 0 ;
+	return 0 ;
+} /* alac_valid_axis_init */
+
+/* Seek on the valid (audible) frame axis: valid frame v maps to raw
+** packet-timeline frame priming + v, then to a packet and an in-packet
+** sample offset. Returns the valid-axis position. */
+
+static sf_count_t
+alac_seek_valid (SF_PRIVATE * psf, ALAC_PRIVATE * plac, sf_count_t offset)
+{	uint64_t v = (uint64_t) offset ;
+	uint64_t raw ;
+	uint32_t p = plac->pakt_info->count ;
+	uint32_t j = 0 ;
+	uint32_t sample ;
+
+	if (offset < 0 || offset > plac->valid_frames)
+	{	psf->error = SFE_BAD_SEEK ;
+		return PSF_SEEK_ERROR ;
+	} ;
+
+	raw = (uint64_t) plac->priming_frames + v ;
+
+	if (raw >= plac->frame_cum [p])
+	{	/* Exactly the valid end (only reachable when remainder is zero). */
+		j = p - 1 ;
+		sample = plac->last_packet_frames ;
+	}
+	else
+	{	while (j < p - 1 && plac->frame_cum [j + 1] <= raw)
+			j++ ;
+		sample = (uint32_t) (raw - plac->frame_cum [j]) ;
+	} ;
+
+	plac->input_data_pos = psf->dataoffset + alac_pakt_block_offset (plac->pakt_info, j) ;
+	plac->pakt_info->current = j ;
+
+	if (! alac_decode_block (psf, plac))
+	{	psf->error = SFE_MALFORMED_FILE ;
+		return PSF_SEEK_ERROR ;
+	} ;
+
+	plac->partial_block_frames = sample ;
+	return offset ;
+} /* alac_seek_valid */
 
 static uint8_t *
 alac_pakt_encode (const SF_PRIVATE *psf, uint32_t * pakt_size_out)
