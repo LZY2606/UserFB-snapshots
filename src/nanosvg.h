@@ -455,6 +455,27 @@ typedef struct NSVGstyleDeclaration
 	struct NSVGstyleDeclaration* next;
 } NSVGstyleDeclaration;
 
+// Element captured from an <symbol> declaration. The capture owns its name
+// and attribute strings because the XML attribute array is stack allocated.
+typedef struct NSVGdefElem
+{
+	char* name;
+	const char** attrs;
+	struct NSVGdefElem* first;
+	struct NSVGdefElem* last;
+	struct NSVGdefElem* next;
+} NSVGdefElem;
+
+typedef struct NSVGdefSymbol
+{
+	char id[64];
+	NSVGdefElem* node;
+	struct NSVGdefSymbol* next;
+} NSVGdefSymbol;
+
+#define NSVG_MAX_DEF_DEPTH 128
+#define NSVG_MAX_SYMBOL_DEPTH 32
+
 typedef struct NSVGparser
 {
 	NSVGattrib attr[NSVG_MAX_ATTR];
@@ -473,6 +494,14 @@ typedef struct NSVGparser
 	char pathFlag;
 	char defsFlag;
 	char styleFlag;
+	// <symbol> declarations.
+	NSVGdefSymbol* symbols;
+	NSVGdefElem* captureStack[NSVG_MAX_DEF_DEPTH];
+	int captureDepth;
+	char prescanDone;
+	// Active expansion stack (cycle guard).
+	char useActive[NSVG_MAX_SYMBOL_DEPTH][64];
+	int useDepth;
 } NSVGparser;
 
 static void nsvg__xformIdentity(float* t)
@@ -712,12 +741,37 @@ static void nsvg__deleteGradientData(NSVGgradientData* grad)
 	}
 }
 
+static void nsvg__freeElemAttrs(const char** attrs);
+
+static void nsvg__deleteDefElems(NSVGdefElem* el)
+{
+	while (el != NULL) {
+		NSVGdefElem* next = el->next;
+		nsvg__deleteDefElems(el->first);
+		free(el->name);
+		nsvg__freeElemAttrs(el->attrs);
+		free(el);
+		el = next;
+	}
+}
+
+static void nsvg__deleteSymbols(NSVGdefSymbol* sym)
+{
+	while (sym != NULL) {
+		NSVGdefSymbol* next = sym->next;
+		nsvg__deleteDefElems(sym->node);
+		free(sym);
+		sym = next;
+	}
+}
+
 static void nsvg__deleteParser(NSVGparser* p)
 {
 	if (p != NULL) {
 		nsvg__deleteStyles(p->styles);
 		nsvg__deletePaths(p->plist);
 		nsvg__deleteGradientData(p->gradients);
+		nsvg__deleteSymbols(p->symbols);
 		nsvgDelete(p->image);
 		free(p->pts);
 		free(p);
@@ -2833,9 +2887,400 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	stop->offset = curAttr->stopOffset;
 }
 
+//-----------------------------------------------------------------------------
+// <symbol> declarations and <use> instances
+//-----------------------------------------------------------------------------
+
+static const char* nsvg__getAttrValue(const char** attr, const char* name)
+{
+	int i;
+	for (i = 0; attr[i]; i += 2) {
+		if (strcmp(attr[i], name) == 0)
+			return attr[i+1];
+	}
+	return NULL;
+}
+
+static NSVGdefSymbol* nsvg__findSymbol(NSVGparser* p, const char* id)
+{
+	NSVGdefSymbol* sym = p->symbols;
+	if (id == NULL || *id == '\0')
+		return NULL;
+	while (sym != NULL) {
+		if (strcmp(sym->id, id) == 0)
+			return sym;
+		sym = sym->next;
+	}
+	return NULL;
+}
+
+// References are local to this document: only "#id" forms are accepted.
+static void nsvg__parseRef(char* out, const char* str)
+{
+	int i = 0;
+	out[0] = '\0';
+	if (str == NULL) return;
+	while (*str && nsvg__isspace(*str)) str++;
+	if (*str != '#') return;
+	str++;
+	while (i < 63 && *str && *str != ')' && !nsvg__isspace(*str)) {
+		out[i++] = *str++;
+	}
+	out[i] = '\0';
+}
+
+static void nsvg__freeElemAttrs(const char** attrs)
+{
+	int i = 0;
+	if (attrs == NULL) return;
+	while (attrs[i] != NULL) {
+		free((void*)attrs[i]);
+		i++;
+	}
+	free((void*)attrs);
+}
+
+static char* nsvg__dupStr(const char* s)
+{
+	size_t n;
+	char* d;
+	if (s == NULL) return NULL;
+	n = strlen(s);
+	d = (char*)malloc(n + 1);
+	if (d == NULL) return NULL;
+	memcpy(d, s, n + 1);
+	return d;
+}
+
+// The XML parser hands out attribute arrays that live on the stack, so the
+// captured declaration owns a deep copy of the names and values.
+static NSVGdefElem* nsvg__captureElem(const char* el, const char** attr)
+{
+	NSVGdefElem* node;
+	int nattr = 0, i;
+	const char** copy;
+	while (attr[nattr] != NULL && attr[nattr+1] != NULL) nattr += 2;
+	node = (NSVGdefElem*)malloc(sizeof(NSVGdefElem));
+	if (node == NULL) return NULL;
+	memset(node, 0, sizeof(NSVGdefElem));
+	node->name = nsvg__dupStr(el);
+	copy = (const char**)malloc(sizeof(const char*) * (size_t)(nattr + 1));
+	if (copy == NULL) {
+		free(node->name);
+		free(node);
+		return NULL;
+	}
+	for (i = 0; i < nattr; i += 2) {
+		copy[i] = nsvg__dupStr(attr[i]);
+		copy[i+1] = nsvg__dupStr(attr[i+1]);
+		if (copy[i] == NULL || copy[i+1] == NULL) {
+			copy[i+2] = NULL;
+			nsvg__freeElemAttrs(copy);
+			free(node->name);
+			free(node);
+			return NULL;
+		}
+	}
+	copy[nattr] = NULL;
+	node->attrs = copy;
+	node->first = node->last = node->next = NULL;
+	return node;
+}
+
+// Releases a captured subtree (the tree owns deep copies).
+static void nsvg__deleteDefElems(NSVGdefElem* el);
+
+static void nsvg__registerSymbol(NSVGparser* p, NSVGdefElem* node)
+{
+	NSVGdefSymbol* sym = (NSVGdefSymbol*)malloc(sizeof(NSVGdefSymbol));
+	const char* id;
+	if (sym == NULL) {
+		nsvg__deleteDefElems(node);
+		return;
+	}
+	memset(sym, 0, sizeof(NSVGdefSymbol));
+	id = nsvg__getAttrValue(node->attrs, "id");
+	if (id != NULL) {
+		strncpy(sym->id, id, 63);
+		sym->id[63] = '\0';
+	}
+	// The pre-scan already registered every declaration; the main parse only
+	// sees them again to skip their bodies.
+	if (sym->id[0] != '\0' && nsvg__findSymbol(p, sym->id) != NULL) {
+		free(sym);
+		nsvg__deleteDefElems(node);
+		return;
+	}
+	sym->node = node;
+	sym->next = p->symbols;
+	p->symbols = sym;
+}
+
+static void nsvg__captureStart(NSVGparser* p, const char* el, const char** attr)
+{
+	NSVGdefElem* node;
+	NSVGdefElem* parent;
+	if (p->captureDepth >= NSVG_MAX_DEF_DEPTH - 1)
+		return;
+	parent = p->captureDepth > 0 ? p->captureStack[p->captureDepth-1] : NULL;
+	node = nsvg__captureElem(el, attr);
+	if (node == NULL) return;
+	if (parent != NULL) {
+		if (parent->last == NULL)
+			parent->first = node;
+		else
+			parent->last->next = node;
+		parent->last = node;
+	}
+	p->captureStack[p->captureDepth++] = node;
+}
+
+static void nsvg__captureEnd(NSVGparser* p, const char* el)
+{
+	NSVGdefElem* node;
+	if (p->captureDepth <= 0)
+		return;
+	node = p->captureStack[--p->captureDepth];
+	if (strcmp(node->name, el) != 0)
+		return;
+	if (p->captureDepth == 0)
+		nsvg__registerSymbol(p, node);
+}
+
+// Pre-scan every <symbol> declaration so that <use> can refer to one that is
+// defined later in the document. The scan is independent of parse order and
+// only collects element trees.
+static void nsvg__prescanStart(void* ud, const char* el, const char** attr)
+{
+	NSVGparser* p = (NSVGparser*)ud;
+	if (p->captureDepth > 0)
+		nsvg__captureStart(p, el, attr);
+	else if (strcmp(el, "symbol") == 0)
+		nsvg__captureStart(p, el, attr);
+}
+
+static void nsvg__prescanEnd(void* ud, const char* el)
+{
+	NSVGparser* p = (NSVGparser*)ud;
+	if (p->captureDepth > 0)
+		nsvg__captureEnd(p, el);
+}
+
+static void nsvg__prescanSymbols(NSVGparser* p, char* input)
+{
+	char* copy;
+	if (p->prescanDone) return;
+	p->prescanDone = 1;
+	copy = (char*)malloc(strlen(input) + 1);
+	if (copy == NULL) return;
+	strcpy(copy, input);
+	p->captureDepth = 0;
+	nsvg__parseXML(copy, nsvg__prescanStart, nsvg__prescanEnd, NULL, p);
+	p->captureDepth = 0;
+	free(copy);
+}
+
+static int nsvg__parseViewBoxString(const char* s, float* vb)
+{
+	char buf[64];
+	int i;
+	if (s == NULL) return 0;
+	for (i = 0; i < 4; i++) {
+		while (*s && (nsvg__isspace(*s) || *s == ',' || *s == '%')) s++;
+		if (!*s || !nsvg__isCoordinate(s)) return 0;
+		s = nsvg__parseNumber(s, buf, 64);
+		vb[i] = (float)nsvg__atof(buf);
+	}
+	return 1;
+}
+
+static void nsvg__parsePreserveAspectRatio(const char* s, int* alignX, int* alignY, int* alignType)
+{
+	*alignX = NSVG_ALIGN_MID;
+	*alignY = NSVG_ALIGN_MID;
+	*alignType = NSVG_ALIGN_MEET;
+	if (s == NULL) return;
+	if (strstr(s, "none") != NULL) {
+		*alignType = NSVG_ALIGN_NONE;
+		return;
+	}
+	if (strstr(s, "xMin") != NULL) *alignX = NSVG_ALIGN_MIN;
+	else if (strstr(s, "xMax") != NULL) *alignX = NSVG_ALIGN_MAX;
+	if (strstr(s, "yMin") != NULL) *alignY = NSVG_ALIGN_MIN;
+	else if (strstr(s, "yMax") != NULL) *alignY = NSVG_ALIGN_MAX;
+	if (strstr(s, "slice") != NULL) *alignType = NSVG_ALIGN_SLICE;
+}
+
+// Matrix mapping a viewBox into a viewport of w x h.
+static void nsvg__viewBoxXform(float* t, const float* vb, float w, float h, int alignX, int alignY, int alignType)
+{
+	float sx, sy;
+	nsvg__xformIdentity(t);
+	if (vb[2] <= 0.0f || vb[3] <= 0.0f || w <= 0.0f || h <= 0.0f)
+		return;
+	sx = w / vb[2];
+	sy = h / vb[3];
+	if (alignType == NSVG_ALIGN_MEET) {
+		sx = sy = nsvg__minf(sx, sy);
+	} else if (alignType == NSVG_ALIGN_SLICE) {
+		sx = sy = nsvg__maxf(sx, sy);
+	}
+	t[0] = sx; t[1] = 0.0f;
+	t[2] = 0.0f; t[3] = sy;
+	if (alignType == NSVG_ALIGN_NONE) {
+		t[4] = -vb[0] * sx;
+		t[5] = -vb[1] * sy;
+	} else {
+		float cx = vb[2] * sx, cy = vb[3] * sy;
+		float offx = (alignX == NSVG_ALIGN_MIN) ? 0.0f :
+			(alignX == NSVG_ALIGN_MAX ? w - cx : (w - cx) * 0.5f);
+		float offy = (alignY == NSVG_ALIGN_MIN) ? 0.0f :
+			(alignY == NSVG_ALIGN_MAX ? h - cy : (h - cy) * 0.5f);
+		t[4] = offx - vb[0] * sx;
+		t[5] = offy - vb[1] * sy;
+	}
+}
+
+static void nsvg__playNode(NSVGparser* p, NSVGdefElem* elem);
+
+static void nsvg__expandSymbol(NSVGparser* p, NSVGdefSymbol* sym, float w, float h, char hasW, char hasH)
+{
+	NSVGattrib* attr;
+	NSVGdefElem* child;
+	float vb[4], vbx[6];
+	int i, hasViewBox, alignX, alignY, alignType;
+	NSVGdefElem* root = sym->node;
+
+	// Only skip the branch that would form a cycle; siblings are kept.
+	if (sym->id[0] == '\0' || p->useDepth >= NSVG_MAX_SYMBOL_DEPTH)
+		return;
+	for (i = 0; i < p->useDepth; i++) {
+		if (strcmp(p->useActive[i], sym->id) == 0)
+			return;
+	}
+	strncpy(p->useActive[p->useDepth], sym->id, 63);
+	p->useActive[p->useDepth][63] = '\0';
+	p->useDepth++;
+
+	nsvg__pushAttr(p);
+	nsvg__parseAttribs(p, root->attrs);
+
+	hasViewBox = nsvg__parseViewBoxString(nsvg__getAttrValue(root->attrs, "viewBox"), vb);
+	if (hasViewBox && !hasW) {
+		const char* sa = nsvg__getAttrValue(root->attrs, "width");
+		if (sa != NULL)
+			w = nsvg__parseCoordinate(p, sa, 0.0f, nsvg__actualWidth(p));
+		else if (hasH)
+			w = h * vb[2] / vb[3];
+		else
+			w = vb[2];
+	}
+	if (hasViewBox && !hasH) {
+		const char* sa = nsvg__getAttrValue(root->attrs, "height");
+		if (sa != NULL)
+			h = nsvg__parseCoordinate(p, sa, 0.0f, nsvg__actualHeight(p));
+		else if (hasW)
+			h = w * vb[3] / vb[2];
+		else
+			h = vb[3];
+	}
+	if (hasViewBox) {
+		nsvg__parsePreserveAspectRatio(nsvg__getAttrValue(root->attrs, "preserveAspectRatio"), &alignX, &alignY, &alignType);
+		nsvg__viewBoxXform(vbx, vb, w, h, alignX, alignY, alignType);
+		attr = nsvg__getAttr(p);
+		// Placement x/y already sits in attr->xform; map the symbol viewport
+		// into that local space.
+		nsvg__xformPremultiply(attr->xform, vbx);
+	}
+
+	for (child = root->first; child != NULL; child = child->next)
+		nsvg__playNode(p, child);
+
+	nsvg__popAttr(p);
+	p->useDepth--;
+}
+
+static void nsvg__playNode(NSVGparser* p, NSVGdefElem* elem);
+static void nsvg__startElement(void* ud, const char* el, const char** attr);
+static void nsvg__endElement(void* ud, const char* el);
+
+static void nsvg__parseUse(NSVGparser* p, const char** attr)
+{
+	const char* href = nsvg__getAttrValue(attr, "href");
+	const char* xlink = nsvg__getAttrValue(attr, "xlink:href");
+	char ref[64];
+	float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+	char hasW = 0, hasH = 0;
+	int i;
+	NSVGdefSymbol* sym;
+	NSVGattrib* uattr;
+
+	if (href == NULL) href = xlink;
+	nsvg__parseRef(ref, href);
+
+	for (i = 0; attr[i]; i += 2) {
+		if (strcmp(attr[i], "href") == 0 || strcmp(attr[i], "xlink:href") == 0)
+			continue;
+		if (strcmp(attr[i], "x") == 0)
+			x = nsvg__parseCoordinate(p, attr[i+1], nsvg__actualOrigX(p), nsvg__actualWidth(p));
+		else if (strcmp(attr[i], "y") == 0)
+			y = nsvg__parseCoordinate(p, attr[i+1], nsvg__actualOrigY(p), nsvg__actualHeight(p));
+		else if (strcmp(attr[i], "width") == 0) {
+			w = nsvg__parseCoordinate(p, attr[i+1], 0.0f, nsvg__actualWidth(p));
+			hasW = 1;
+		} else if (strcmp(attr[i], "height") == 0) {
+			h = nsvg__parseCoordinate(p, attr[i+1], 0.0f, nsvg__actualHeight(p));
+			hasH = 1;
+		}
+	}
+
+	if (ref[0] == '\0')
+		return;
+
+	nsvg__pushAttr(p);
+	uattr = nsvg__getAttr(p);
+	for (i = 0; attr[i]; i += 2) {
+		if (strcmp(attr[i], "href") == 0 || strcmp(attr[i], "xlink:href") == 0)
+			continue;
+		if (strcmp(attr[i], "x") == 0 || strcmp(attr[i], "y") == 0 ||
+			strcmp(attr[i], "width") == 0 || strcmp(attr[i], "height") == 0)
+			continue;
+		nsvg__parseAttr(p, attr[i], attr[i+1]);
+	}
+	{
+		// Instance placement: x/y after the use's own transform.
+		float t[6];
+		nsvg__xformSetTranslation(t, x, y);
+		nsvg__xformPremultiply(uattr->xform, t);
+	}
+
+	sym = nsvg__findSymbol(p, ref);
+	if (sym != NULL)
+		nsvg__expandSymbol(p, sym, w, h, hasW, hasH);
+	nsvg__popAttr(p);
+}
+
+static void nsvg__playNode(NSVGparser* p, NSVGdefElem* elem)
+{
+	NSVGdefElem* child;
+	// Declaration-only elements are not part of the drawn result.
+	if (strcmp(elem->name, "symbol") == 0)
+		return;
+	nsvg__startElement(p, elem->name, (const char**)elem->attrs);
+	for (child = elem->first; child != NULL; child = child->next)
+		nsvg__playNode(p, child);
+	nsvg__endElement(p, elem->name);
+}
+
 static void nsvg__startElement(void* ud, const char* el, const char** attr)
 {
 	NSVGparser* p = (NSVGparser*)ud;
+
+	// Inside a symbol declaration: capture the body, draw nothing.
+	if (p->captureDepth > 0) {
+		nsvg__captureStart(p, el, attr);
+		return;
+	}
 
 	if (p->defsFlag) {
 		// Skip everything but gradients and styles in defs
@@ -2890,6 +3335,10 @@ static void nsvg__startElement(void* ud, const char* el, const char** attr)
 		nsvg__parseGradient(p, attr, NSVG_PAINT_RADIAL_GRADIENT);
 	} else if (strcmp(el, "stop") == 0) {
 		nsvg__parseGradientStop(p, attr);
+	} else if (strcmp(el, "symbol") == 0) {
+		nsvg__captureStart(p, el, attr);
+	} else if (strcmp(el, "use") == 0) {
+		nsvg__parseUse(p, attr);
 	} else if (strcmp(el, "defs") == 0) {
 		p->defsFlag = 1;
 	} else if (strcmp(el, "svg") == 0) {
@@ -2902,6 +3351,19 @@ static void nsvg__startElement(void* ud, const char* el, const char** attr)
 static void nsvg__endElement(void* ud, const char* el)
 {
 	NSVGparser* p = (NSVGparser*)ud;
+
+	if (p->captureDepth > 0) {
+		nsvg__captureEnd(p, el);
+		return;
+	}
+
+	if (p->defsFlag) {
+		if (strcmp(el, "defs") == 0)
+			p->defsFlag = 0;
+		else if (strcmp(el, "style") == 0)
+			p->styleFlag = 0;
+		return;
+	}
 
 	if (strcmp(el, "g") == 0) {
 		nsvg__popAttr(p);
@@ -3180,6 +3642,9 @@ NSVGimage* nsvgParse(char* input, const char* units, float dpi)
 		return NULL;
 	}
 	p->dpi = dpi;
+
+	// Collect symbol declarations first so <use> can resolve forward references.
+	nsvg__prescanSymbols(p, input);
 
 	nsvg__parseXML(input, nsvg__startElement, nsvg__endElement, nsvg__content, p);
 
