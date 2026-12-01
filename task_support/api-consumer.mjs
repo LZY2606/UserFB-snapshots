@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {ReflectionVolume} from '../src/scenes/ReflectionVolume.js';
+import {ReflectionVolume as PublicVolume,TextureCube,Vector3} from '../src/main.js';
+assert.equal(PublicVolume,ReflectionVolume);
+const v=new ReflectionVolume(new TextureCube(),new Vector3(1,1,1));v.updateMatrix();
+const a=v.sample(new Vector3(0,0,0),new Vector3(1,0,0));
+assert.ok(Number.isFinite(a.weight),'API_FINITE');assert.equal(a.weight,1);
+assert.ok(Array.isArray(a.direction));assert.equal(a.direction.length,3);
+for(const n of a.direction)assert.ok(Number.isFinite(n),'API_FINITE');
+assert.deepEqual(a.direction,[1,0,0]);
+console.log('API_CONSUMER_OK');

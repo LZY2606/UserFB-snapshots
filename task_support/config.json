@@ -1,0 +1,14 @@
+{
+  "target": "tests/reflection-volumes.target.mjs",
+  "production": [
+    "src/scenes/ReflectionVolume.js"
+  ],
+  "groups": [
+    "geometry",
+    "collection",
+    "submission"
+  ],
+  "example": "examples/reflection-volumes.mjs",
+  "artifact": "reflections.json",
+  "kind": "reflection"
+}
