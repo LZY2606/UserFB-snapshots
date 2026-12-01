@@ -19,7 +19,7 @@ rm -f .task-build/required-api-output.mp4
 rm -f .task-build/example-output.mp4
 .task-build/example .task-build/paired-source.mp4 .task-build/example-output.mp4
 test -s .task-build/example-output.mp4
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null || echo ".task-build/target-output.log")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

@@ -199,6 +199,7 @@ set(SOURCE_FILES
         src/mp4property.cpp
         src/mp4track.cpp
         src/mp4util.cpp
+        src/hinted_edits.cpp
         src/ocidescriptors.cpp
         src/odcommands.cpp
         src/qosqualifiers.cpp

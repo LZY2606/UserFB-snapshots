@@ -388,6 +388,55 @@ MP4TrackId MP4CopyTrack(
     bool          applyEdits DEFAULT(false),
     MP4TrackId    dstHintTrackReferenceTrack DEFAULT(MP4_INVALID_TRACK_ID) );
 
+/** Copy a hinted video track pair, re-binding edit-list occurrences.
+ *
+ *  MP4CopyHintedTrack locates the unique media track referenced by the
+ *  source RTP hint track and copies both tracks into @p dstFile as a pair
+ *  that can be played independently.
+ *
+ *  The source media edit list drives the copy: every non-empty rate=1
+ *  edit segment is copied once per occurrence (samples and configuration),
+ *  with each occurrence landing in its own contiguous run of new media
+ *  samples.  Empty edits are preserved on the new media track and produce
+ *  one zero-packet hint sample of the same presentation duration on the
+ *  new hint track so that later packet timestamps include the gap.
+ *
+ *  Hint sample bytes are preserved instruction by instruction (packet
+ *  order, marker, payload type, transmit offset, and null/immediate/sample
+ *  instructions).  Media sample references are remapped to the new sample
+ *  id of the same edit occurrence; trackRefIndex 255 self references are
+ *  retargeted to the new hint sample id while their embedded bytes stay
+ *  addressable at the same sample-relative offset.  Output RTP packet
+ *  sequence fields are renumbered consecutively from zero (16-bit wrap).
+ *
+ *  All validation and parsing happens before any track is created in
+ *  @p dstFile.  On failure @p *mediaOut and @p *hintOut are set to
+ *  #MP4_INVALID_TRACK_ID and no new pair is left behind.
+ *
+ *  The supported input range is self-contained avc1/mp4v video with one
+ *  sample description per track, media and hint tracks sharing a time
+ *  base and per-sample DTS/duration/count, no composition offsets, no
+ *  edit list on the hint track and no RTP packet extra information.
+ *
+ *  @param src       read-only source file handle (distinct from @p dst).
+ *  @param srcHint   source RTP hint track id.
+ *  @param dst       destination file handle (may already contain tracks).
+ *  @param mediaOut  receives the new media track id on success.
+ *  @param hintOut   receives the new hint track id on success.
+ *
+ *  @return true on success, false if the input is unsupported, a reference
+ *          or timeline is invalid, integer conversion overflows or does
+ *          not divide exactly, the input is entirely blank, or an I/O
+ *          error occurs.
+ */
+MP4V2_EXPORT
+bool MP4CopyHintedTrack(
+    MP4FileHandle src,
+    MP4TrackId    srcHint,
+    MP4FileHandle dst,
+    MP4TrackId*   mediaOut,
+    MP4TrackId*   hintOut );
+
 MP4V2_EXPORT
 bool MP4DeleteTrack(
     MP4FileHandle hFile,

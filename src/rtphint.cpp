@@ -166,7 +166,7 @@ bool MP4RtpHintTrack::GetPacketBFrame(uint16_t packetIndex)
     return pPacket->IsBFrame();
 }
 
-uint16_t MP4RtpHintTrack::GetPacketTransmitOffset(uint16_t packetIndex)
+int32_t MP4RtpHintTrack::GetPacketTransmitOffset(uint16_t packetIndex)
 {
     if (m_pReadHint == NULL) {
         throw new Exception("no hint has been read",

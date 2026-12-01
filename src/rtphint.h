@@ -280,7 +280,7 @@ public:
 
     bool GetPacketBFrame(uint16_t packetIndex);
 
-    uint16_t GetPacketTransmitOffset(uint16_t packetIndex);
+    int32_t GetPacketTransmitOffset(uint16_t packetIndex);
 
     void ReadPacket(
         uint16_t packetIndex,
