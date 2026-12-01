@@ -9,3 +9,4 @@
 *.pc
 /test/decoded/
 /test/stddev
+/.task-build/
