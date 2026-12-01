@@ -1,0 +1,5 @@
+MUTATION_DETECTED no_cross status=4 log=.task-build/mutations.x597vr/no_cross/result.log
+MUTATION_DETECTED no_zero_cbf status=4 log=.task-build/mutations.x597vr/no_zero_cbf/result.log
+MUTATION_DETECTED swap_direction status=4 log=.task-build/mutations.x597vr/swap_direction/result.log
+MUTATIONS_COMPLETE count=3
+MUTATIONS_EXIT=0

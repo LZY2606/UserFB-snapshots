@@ -1,0 +1,181 @@
+-- SIMD acceleration disabled (ENABLE_SIMD=OFF) — using scalar fallback only
+-- Symbol visibility: hidden (only LIBDE265_API symbols exported)
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/cmake
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-K4IwBrp7' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MltiwvF6' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o9ORAtDN' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hs2WYh6O' (errno=Operation not permitted)
+[ 11%] Building CXX object libde265/CMakeFiles/de265.dir/cabac.cc.o
+[ 11%] Building CXX object libde265/CMakeFiles/de265.dir/bitstream.cc.o
+[ 11%] Building CXX object libde265/CMakeFiles/de265.dir/alloc_pool.cc.o
+[ 11%] Building CXX object libde265/CMakeFiles/de265.dir/contextmodel.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6UpClsjK' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MzQhe9II' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PpSocKvG' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PcorscQT' (errno=Operation not permitted)
+c++: error: c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dDAHMeiB' (errno=Operation not permitted)
+couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-N36NjU7z' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IgnZ0DnF' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qMu5aGym' (errno=Operation not permitted)
+[ 14%] Building CXX object libde265/CMakeFiles/de265.dir/de265.cc.o
+[ 17%] Building CXX object libde265/CMakeFiles/de265.dir/deblock.cc.o
+[ 20%] Building CXX object libde265/CMakeFiles/de265.dir/decctx.cc.o
+[ 22%] Building CXX object libde265/CMakeFiles/de265.dir/dpb.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YW6dsDmN' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sb3uZxJX' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o5pkCiXp' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-prGVn1Ae' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-V2Czujot' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9XQA1Gi2' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0YrjQcXm' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OdTSCaUm' (errno=Operation not permitted)
+[ 25%] Building CXX object libde265/CMakeFiles/de265.dir/fallback-dct.cc.o
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/libde265/deblock.cc:798:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  798 |     sprintf(buf,"deblock-%d",ctb_y);
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+1 warning generated.
+[ 28%] Building CXX object libde265/CMakeFiles/de265.dir/fallback-deblk.cc.o
+[ 31%] Building CXX object libde265/CMakeFiles/de265.dir/fallback-intrapred.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BXkzqIzD' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WzUbuNIt' (errno=Operation not permitted)
+[ 34%] Building CXX object libde265/CMakeFiles/de265.dir/fallback-motion.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZZJqWf8d' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1QADbrya' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5QW4Mi25' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bXGBNZ69' (errno=Operation not permitted)
+[ 37%] Building CXX object libde265/CMakeFiles/de265.dir/fallback.cc.o
+[ 40%] Building CXX object libde265/CMakeFiles/de265.dir/image-io.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Bt1dIqgf' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kF2cetr6' (errno=Operation not permitted)
+[ 42%] Building CXX object libde265/CMakeFiles/de265.dir/image.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sZ3K9shw' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-k5QY0hFk' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aEOxlwLf' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Bdr7rm4s' (errno=Operation not permitted)
+[ 45%] Building CXX object libde265/CMakeFiles/de265.dir/intrapred.cc.o
+[ 48%] Building CXX object libde265/CMakeFiles/de265.dir/md5.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MBhhSEsu' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dWXbDjhI' (errno=Operation not permitted)
+[ 51%] Building CXX object libde265/CMakeFiles/de265.dir/motion.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jg18TsKi' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x0fUzlwp' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gy7Eaom2' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uobiKgrg' (errno=Operation not permitted)
+[ 54%] Building CXX object libde265/CMakeFiles/de265.dir/nal-parser.cc.o
+[ 57%] Building CXX object libde265/CMakeFiles/de265.dir/nal.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YDp6hYch' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lObc9KIO' (errno=Operation not permitted)
+[ 60%] Building CXX object libde265/CMakeFiles/de265.dir/pps.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qSPSa6xe' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-17vSyNvT' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xbKG4ruy' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gDAtTg4w' (errno=Operation not permitted)
+[ 62%] Building CXX object libde265/CMakeFiles/de265.dir/quality.cc.o
+[ 65%] Building CXX object libde265/CMakeFiles/de265.dir/refpic.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SwW3yxtc' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RRoK9miX' (errno=Operation not permitted)
+[ 68%] Building CXX object libde265/CMakeFiles/de265.dir/sao.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-W2jsBJ8j' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qbYdLIiH' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lZLrXzD6' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UV0PGKeh' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-daHiOIfo' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-33PIUhjy' (errno=Operation not permitted)
+[ 71%] Building CXX object libde265/CMakeFiles/de265.dir/scan.cc.o
+[ 74%] Building CXX object libde265/CMakeFiles/de265.dir/sei.cc.o
+[ 77%] Building CXX object libde265/CMakeFiles/de265.dir/slice.cc.o
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/libde265/sao.cc:402:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  402 |     sprintf(buf,"sao-%d",ctb_y);
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+1 warning generated.
+[ 80%] Building CXX object libde265/CMakeFiles/de265.dir/sps.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-S8IWDbz0' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wzl3VqwE' (errno=Operation not permitted)
+[ 82%] Building CXX object libde265/CMakeFiles/de265.dir/threads.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Wpa5chky' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lzj5M6QL' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oItBolHt' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-T0RNhRvw' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oz6j5Qzb' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IcbhUWBJ' (errno=Operation not permitted)
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/libde265/slice.cc:5016:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 5016 |   sprintf(buf, "ctb-row-%d", debug_startCtbRow);
+      |   ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/libde265/slice.cc:5024:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 5024 |   sprintf(buf, "slice-segment-%d;%d", debug_startCtbX, debug_startCtbY);
+      |   ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+[ 85%] Building CXX object libde265/CMakeFiles/de265.dir/transform.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fjXEjrHp' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-biyF0xem' (errno=Operation not permitted)
+[ 88%] Building CXX object libde265/CMakeFiles/de265.dir/util.cc.o
+2 warnings generated.
+[ 91%] Building CXX object libde265/CMakeFiles/de265.dir/visualize.cc.o
+[ 94%] Building CXX object libde265/CMakeFiles/de265.dir/vps.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8OTcnHRm' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kCwehOEV' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dTMzM5Qr' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3xNw5Fxs' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PlfRTct5' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3Vkk0cHo' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-X2orlfgx' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-utjTY7pN' (errno=Operation not permitted)
+[ 97%] Building CXX object libde265/CMakeFiles/de265.dir/vui.cc.o
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qASnAW6x' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rZec3vrU' (errno=Operation not permitted)
+[100%] Linking CXX static library libde265.a
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gQ4HtEnV' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nlWEATVY' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4f6EovQY' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JQ0Lloxb' (errno=Operation not permitted)
+[100%] Built target de265
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wbTCMJoN' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EJcqfDtt' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IbHSnDoM' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HA3F8jgG' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-v6CAe5dz' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mVysLPJ9' (errno=Operation not permitted)
+CASE syntax syntax_4x4_adjacent_scales checks=11
+CASE syntax syntax_8x8_state_switch checks=7
+GROUP syntax cases=2 checks=18 COMPLETE
+CASE residual residual_cross_scales_8bit checks=4
+CASE residual residual_zero_cbf_10bit_sequence checks=10
+CASE residual residual_explicit_rdpcm_hv_4x4 checks=8
+CASE residual residual_intra_implicit_rdpcm_h_8x8 checks=3
+CASE residual residual_intra_implicit_rdpcm_v_8x8 checks=3
+GROUP residual cases=5 checks=28 COMPLETE
+CASE reference reference_mc_fullpel_8bit_sentinels checks=17
+CASE reference reference_mc_fullpel_10bit_sentinels checks=17
+GROUP reference cases=2 checks=34 COMPLETE
+TARGET_COMPLETE cases=9
+MUTATION_DETECTED no_cross status=4 log=.task-build/mutations.D1KIIG/no_cross/result.log
+MUTATION_DETECTED no_zero_cbf status=4 log=.task-build/mutations.D1KIIG/no_zero_cbf/result.log
+MUTATION_DETECTED swap_direction status=4 log=.task-build/mutations.D1KIIG/swap_direction/result.log
+MUTATIONS_COMPLETE count=3
+DE265_BASELINE frames=75 size=316x240 bytes=8532000 fnv64=1b919cddc637ccac reset_fragment=equal
+OFFICIAL_RUN3_EXIT=0

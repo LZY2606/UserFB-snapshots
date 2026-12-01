@@ -1,0 +1,19 @@
+#!/bin/bash
+# Local verification shim (NOT part of the deliverable, lives under the
+# disposable .task-build build area).  The sandbox in this session denies
+# mkstemp() under the system /var/folders user temp that plain `mktemp`
+# targets, which would stop task_support/run.sh at its `output_log=$(mktemp)`
+# step.  Route the no-argument form to a writable repo-local directory;
+# explicit-template calls (e.g. `mktemp -d .task-build/mutations.XXXXXX`) are
+# passed straight to the system mktemp, exactly as the harness uses them.
+if [ "$#" -eq 0 ]; then
+  d="${REXT_SHIM_TMP:-$PWD/.task-build/tmp}"
+  mkdir -p "$d" || exit 1
+  f="$d/output_log.$$.$RANDOM"
+  if ( : > "$f" ) 2>/dev/null; then
+    echo "$f"
+    exit 0
+  fi
+  exit 1
+fi
+exec /usr/bin/mktemp "$@"

@@ -1,0 +1,14 @@
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/dist.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/CMakeFiles/install/strip.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/de265.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20058/attempts/20261201T160316068946Z/repo/.task-build/mutations.x597vr/swap_direction/build/libde265/CMakeFiles/install/strip.dir

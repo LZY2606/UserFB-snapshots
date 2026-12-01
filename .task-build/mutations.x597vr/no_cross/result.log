@@ -1,0 +1,2 @@
+MISMATCH case=syntax_4x4_adjacent_scales c=1 x=0 y=0 got=133 expected=134
+FAIL .task-build/mutations.x597vr/no_cross/tests/rext_residual_cases.cc:575 model_check_spec("syntax_4x4_adjacent_scales", h, a, pred_a)

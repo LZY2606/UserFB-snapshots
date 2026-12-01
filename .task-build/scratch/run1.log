@@ -1,0 +1,1 @@
+FAIL ./tests/rext_residual_cases.cc:553 h.tctx.nCoeff[0] == 1 && h.tctx.coeffList[0][0] == +1

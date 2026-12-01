@@ -1,0 +1,11 @@
+CASE syntax syntax_4x4_adjacent_scales checks=11
+CASE syntax syntax_8x8_state_switch checks=7
+GROUP syntax cases=2 checks=18 COMPLETE
+CASE residual residual_cross_scales_8bit checks=4
+CASE residual residual_zero_cbf_10bit_sequence checks=10
+CASE residual residual_explicit_rdpcm_hv_4x4 checks=8
+CASE residual residual_intra_implicit_rdpcm_h_8x8 checks=3
+CASE residual residual_intra_implicit_rdpcm_v_8x8 checks=3
+GROUP residual cases=5 checks=28 COMPLETE
+MISMATCH case=reference_mc_fullpel_8bit_sentinels c=0 x=4 y=4 got=128 expected=242
+FAIL ./tests/rext_residual_cases.cc:884 rext::compare_plane_rect( "reference_mc_fullpel_8bit_sentinels", c, bd, target.get_image_plane(c), target.get_image_stride(c), bx, by, bw, bh, expected)
