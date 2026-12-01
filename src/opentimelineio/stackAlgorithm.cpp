@@ -3,6 +3,7 @@
 
 #include "opentimelineio/stackAlgorithm.h"
 #include "opentimelineio/gap.h"
+#include "opentimelineio/switchStack.h"
 #include "opentimelineio/track.h"
 #include "opentimelineio/trackAlgorithm.h"
 #include "opentimelineio/transition.h"
@@ -174,6 +175,13 @@ _normalize_tracks_lengths(
 Track*
 flatten_stack(Stack* in_stack, ErrorStatus* error_status)
 {
+    // A SwitchStack selects its active camera via its switch table
+    // rather than by occlusion priority; it flattens itself.
+    if (auto switch_stack = dynamic_cast<SwitchStack*>(in_stack))
+    {
+        return switch_stack->_flatten(error_status);
+    }
+
     std::vector<Track*> tracks;
     // tracks are cloned if they need to be normalized
     // they get added to this retainer so they can be

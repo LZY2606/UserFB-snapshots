@@ -31,6 +31,7 @@ set(OPENTIMELINEIO_HEADER_FILES
     serialization.h
     stack.h
     stackAlgorithm.h
+    switchStack.h
     timeEffect.h
     timeline.h
     track.h
@@ -70,6 +71,7 @@ add_library(opentimelineio ${OTIO_SHARED_OR_STATIC_LIB}
     stackAlgorithm.cpp
     stringUtils.cpp
     stringUtils.h # stringUtils.h is a private header
+    switchStack.cpp
     timeEffect.cpp
     timeline.cpp
     track.cpp

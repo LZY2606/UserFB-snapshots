@@ -53,29 +53,31 @@ public:
     }
 
     /// @brief Clear the children.
-    OTIO_API void clear_children();
+    OTIO_API virtual void clear_children();
 
     /// @brief Set the list of children. Note that the composition keeps a
     /// retainer to each child.
-    OTIO_API bool set_children(
+    OTIO_API virtual bool set_children(
         std::vector<Composable*> const& children,
         ErrorStatus*                    error_status = nullptr);
 
     /// @brief Insert a child. Note that the composition keeps a retainer to the child.
-    OTIO_API bool insert_child(
+    OTIO_API virtual bool insert_child(
         int          index,
         Composable*  child,
         ErrorStatus* error_status = nullptr);
 
     /// @brief Set the child at the given index. Note that the composition keeps a
     /// retainer to the child.
-    OTIO_API bool set_child(
+    OTIO_API virtual bool set_child(
         int          index,
         Composable*  child,
         ErrorStatus* error_status = nullptr);
 
     /// @brief Remove the child at the given index.
-    OTIO_API bool remove_child(int index, ErrorStatus* error_status = nullptr);
+    OTIO_API virtual bool remove_child(
+        int          index,
+        ErrorStatus* error_status = nullptr);
 
     /// @brief Append the child. Note that the composition keeps a retainer to
     /// the child.
@@ -182,6 +184,24 @@ protected:
     std::vector<Composition*> _path_from_child(
         Composable const* child,
         ErrorStatus*      error_status = nullptr) const;
+
+    // Helpers for subclasses (e.g. SwitchStack) that implement their own
+    // child-list policy on top of the Composition storage.  They perform
+    // no validation; callers must validate fully before committing.
+    std::vector<Retainer<Composable>>& _mutable_children() noexcept
+    {
+        return _children;
+    }
+
+    void _reset_child_set()
+    {
+        _child_set = std::set<Composable*>(_children.begin(), _children.end());
+    }
+
+    static bool _assign_parent(Composable* child, Composition* parent)
+    {
+        return child->_set_parent(parent);
+    }
 
 private:
     // XXX: python implementation is O(n^2) in number of children
