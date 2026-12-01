@@ -1,0 +1,20 @@
+const assert=require('node:assert/strict');
+const LA=require('../node/linear-algebra/linear-algebra.js');
+const [Mesh,indexElements]=require('../node/core/mesh.js');
+const [Geometry]=require('../node/core/geometry.js');
+const HeatMethod=require('../node/projects/geodesic-distance/heat-method.js');
+const MeshIO=require('../node/utils/meshio.js');
+const soup=require('./grid.js')(9,false), mesh=new Mesh();
+assert.equal(mesh.build(soup),true);
+const g=new Geometry(mesh,soup.v,false), hm=new HeatMethod(g);
+const delta=LA.DenseMatrix.zeros(81,1);delta.set(1,40,0);
+const phi=hm.compute(delta), numbers=[];
+for(let i=0;i<81;i++){numbers.push(phi.get(i,0));assert.ok(Number.isFinite(numbers[i]));}
+assert.ok(Math.abs(numbers[40])<1e-6);
+assert.ok(numbers[44]>.3 && numbers[44]<.7);
+assert.ok(Math.abs(numbers[44]-numbers[36])<1e-5);
+assert.ok(Math.abs(numbers[4]-numbers[76])<1e-5);
+const out=MeshIO.writeOBJ({v:soup.v.flatMap(p=>[p.x,p.y,p.z]),f:soup.f});
+assert.equal(MeshIO.readOBJ(out).f.length,soup.f.length);
+console.log(`HEAT_BASELINE_OK vertices=${mesh.vertices.length} faces=${mesh.faces.length} center=${numbers[40]} edge=${numbers[44]}`);
+LA.memoryManager.deleteExcept([]);
