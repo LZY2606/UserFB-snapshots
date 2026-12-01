@@ -34,6 +34,7 @@ add_library(samplerate
   high_qual_coeffs.h
   mid_qual_coeffs.h
   samplerate.c
+  compact.c
   ${PROJECT_SOURCE_DIR}/include/samplerate.h
   src_linear.c
   src_sinc.c

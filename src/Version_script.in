@@ -21,6 +21,12 @@
 		src_is_valid_ratio ;
 		src_set_ratio ;
 
+		src_compact_new ;
+		src_compact_delete ;
+		src_compact_reset ;
+		src_compact_process ;
+		src_compact_strerror ;
+
 	local:
 		*;
 };
