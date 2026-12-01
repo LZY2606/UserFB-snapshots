@@ -83,3 +83,7 @@ m4/*.m4
 /harnesses/timeout-*
 /harnesses/crash-*
 /harnesses/oom-*
+
+# ReDoS budget regression run artefacts
+/.budget-logs/
+/.budget-mutations/
