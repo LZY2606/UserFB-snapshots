@@ -7,7 +7,7 @@ export GOCACHE="$PWD/.task-build/go-cache" GOPATH="$PWD/.task-build/go-path" GOP
 go build -mod=vendor -o .task-build/mp4ff-mvhevc ./cmd/mp4ff-mvhevc
 if [[ $mode == target ]]; then
   test -s cmd/mp4ff-mvhevc/operating_point_test.go
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null || echo "$PWD/.task-build/target-run.log")
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test -mod=vendor -count=1 -v ./cmd/mp4ff-mvhevc -run '^(TestOperatingPointMapping|TestOperatingPointPayload|TestOperatingPointRoundTrip)$' >"$output_log" 2>&1

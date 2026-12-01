@@ -73,10 +73,19 @@ type VPSExtension struct {
 	NumProfileTierLevel  int
 	ExtProfileTierLevels []ProfileTierLevel // ext_ptl[0], ext_ptl[1], ...
 	NumOutputLayerSets   int
-	OutputLayerFlag      [maxLayers][maxLayers]bool
-	ProfileTierLevelIdx  [maxLayers][maxLayers]byte
-	NumNecessaryLayers   [maxLayers]int
-	NecessaryLayersFlag  [maxLayers][maxLayers]bool
+	// DefaultOutputLayerIDC is vps_default_output_layer_idc, controlling how the
+	// output-layer flags of the non-additional output layer sets are derived.
+	DefaultOutputLayerIDC int
+	// OlsLayerSetIdx retains, for each output layer set (OLS index), the index of
+	// the layer set (vps_num_layer_sets list) it refers to. Additional OLSs may
+	// refer to the same layer set as an earlier one. Entries beyond
+	// NumOutputLayerSets are -1. OLS index and layer-set index are distinct
+	// concepts and must not be interchanged.
+	OlsLayerSetIdx      [maxLayers]int
+	OutputLayerFlag     [maxLayers][maxLayers]bool
+	ProfileTierLevelIdx [maxLayers][maxLayers]byte
+	NumNecessaryLayers  [maxLayers]int
+	NecessaryLayersFlag [maxLayers][maxLayers]bool
 
 	NumLayersInIdList   [maxLayers]int
 	LayerSetLayerIdList [maxLayers][maxLayers]byte
@@ -148,6 +157,30 @@ func (v *VPS) ScalabilityMaskBits() uint16 {
 		}
 	}
 	return mask
+}
+
+// ViewOrderIndexForLayerID returns the view_order_index (scalability dimension
+// type 1) signalled for the layer with the given nuh_layer_id. The second return
+// value is false when the VPS has no multilayer extension or does not signal a
+// view-order-index scalability dimension; in that case every layer is implicitly
+// view order index 0.
+func (v *VPS) ViewOrderIndexForLayerID(nuhLayerID byte) (byte, bool) {
+	if v.Extension == nil {
+		return 0, false
+	}
+	ext := v.Extension
+	dimIdx := 0
+	for j := 0; j < 16; j++ {
+		if !ext.ScalabilityMask[j] {
+			continue
+		}
+		if j == 1 { // view_order_index is scalability type 1
+			vpsIdx := ext.LayerIdInVps[nuhLayerID]
+			return ext.DimensionId[vpsIdx][dimIdx], true
+		}
+		dimIdx++
+	}
+	return 0, false
 }
 
 // getViewIndex returns the view order index for a layer (VPS index).
@@ -284,6 +317,9 @@ func ParseVPSNALUnit(data []byte) (*VPS, error) {
 	ext := &VPSExtension{
 		NumLayersInIdList:   numLayersInIdList,
 		LayerSetLayerIdList: layerSetLayerIdList,
+	}
+	for i := range ext.OlsLayerSetIdx {
+		ext.OlsLayerSetIdx[i] = -1
 	}
 	vps.Extension = ext
 	if err := parseVPSExtension(vps, ext, r); err != nil {
@@ -468,7 +504,15 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 			defaultOutputLayerIDC = 2
 		}
 	}
+	ext.DefaultOutputLayerIDC = defaultOutputLayerIDC
 	ext.NumOutputLayerSets = numAddOlss + numLayerSets
+	if numLayerSets > maxLayers {
+		return fmt.Errorf("VPS with %d layer sets exceeds supported maximum %d", numLayerSets, maxLayers)
+	}
+	if ext.NumOutputLayerSets > maxLayers {
+		return fmt.Errorf("VPS with %d output layer sets exceeds supported maximum %d",
+			ext.NumOutputLayerSets, maxLayers)
+	}
 
 	// Transitive dependency closure
 	var dependencyFlag [maxLayers][maxLayers]bool
@@ -485,9 +529,8 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 
 	// The OLS loop only reads syntax elements for i >= 1; the i == 0 case (the
 	// base layer set) reads nothing. See the for(i=1;...) loop in F.7.3.2.1.1.
-	// NumOutputLayerSets may be far larger than maxLayers (num_add_olss can be up
-	// to 1023), so per-OLS state is computed in locals indexed by the in-set layer
-	// index j and only persisted into ext for the first maxLayers OLSs.
+	// Streams with more than maxLayers OLSs are rejected up front, so per-OLS
+	// state indexed by i fits in the fixed arrays.
 	for i := 0; i < ext.NumOutputLayerSets && r.AccError() == nil; i++ {
 		olsIdxToLsIdx := i
 		if i >= numLayerSets {
@@ -504,6 +547,7 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 			return fmt.Errorf("VPS extension layer set index %d exceeds supported maximum %d",
 				olsIdxToLsIdx, maxLayers)
 		}
+		ext.OlsLayerSetIdx[i] = olsIdxToLsIdx
 		numLayersInOls := ext.NumLayersInIdList[olsIdxToLsIdx]
 
 		var outputLayerFlag [maxLayers]bool
