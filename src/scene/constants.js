@@ -817,6 +817,9 @@ export const SHADERDEF_UV7 = 16777216;
 // the mesh instance has clipping planes, see MeshInstance#clippingPlanes
 export const SHADERDEF_CLIP = 33554432;
 
+// the mesh instance is driven by a SharedSkinPose whose palette matrices are already world space
+export const SHADERDEF_SHARED_SKIN = 67108864;
+
 /**
  * The shadow map is not to be updated.
  *

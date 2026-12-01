@@ -172,6 +172,7 @@ export { Scene } from './scene/scene.js';
 export { ShaderPass } from './scene/shader-pass.js';
 export { Skin } from './scene/skin.js';
 export { SkinInstance } from './scene/skin-instance.js';
+export { SharedSkinPose } from './scene/shared-skin-pose.js';
 export { Sprite } from './scene/sprite.js';
 export { StencilParameters } from './platform/graphics/stencil-parameters.js';
 export { TextureAtlas } from './scene/texture-atlas.js';

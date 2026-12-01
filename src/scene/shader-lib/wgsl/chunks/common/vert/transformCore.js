@@ -44,6 +44,16 @@ export default /* wgsl */`
             return getBoneMatrix(vertex_boneIndices);
         }
 
+    #elif defined(SHARED_SKIN)
+        // SharedSkinPose publishes bone.world * inverseBind matrices, so the weighted palette matrix
+        // is already the world transform: do not multiply by uniform.matrix_model or the mesh
+        // instance storage model.
+        #include "skinVS"
+
+        fn getModelMatrix() -> mat4x4f {
+            return getSkinMatrix(vertex_boneIndices, vertex_boneWeights);
+        }
+
     #elif defined(SKIN)
         #include "skinVS"
 

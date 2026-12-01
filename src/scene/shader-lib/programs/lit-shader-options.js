@@ -51,6 +51,14 @@ class LitShaderOptions {
 
     skin = false;
 
+    /**
+     * The mesh is driven by a {@link SharedSkinPose}: the skin palette matrices are already world
+     * space, so the shared variant uses the weighted bone matrix directly as the model matrix and
+     * never multiplies by `matrix_model` or the mesh instance storage model. This option is part
+     * of the shader cache key, keeping shared variants separate from ordinary `skin` variants.
+     */
+    sharedSkin = false;
+
     batch = false;
 
     /**

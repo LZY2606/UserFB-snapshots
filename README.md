@@ -81,6 +81,30 @@ Want to play with the code yourself? Edit it on [CodePen](https://codepen.io/pla
 
 The package includes TypeScript declarations, and it also runs without a build step using an import map and a CDN build. [Using the Engine Standalone](https://developer.playcanvas.com/user-manual/engine/standalone/) walks through both setups, and [Bundle Size and Tree Shaking](https://developer.playcanvas.com/user-manual/engine/bundle-size/) lists the component systems and resource handlers an app can register.
 
+## Shared Skin Pose
+
+Several `MeshInstance`s can be driven by one skeleton without giving each draw its own `SkinInstance` and bone texture. `SharedSkinPose` borrows the `skin`, resolved `bones` and inverse bind matrices of a source `SkinInstance`, while owning its own matrix array, 12-float-per-bone palette snapshot and palette texture. Every consumer shares that one world-space palette, so a frame evaluates and uploads each bone once however many draws use the pose.
+
+```js
+import { SharedSkinPose } from 'playcanvas';
+
+const source = new SkinInstance(skin);
+source.bones = bones;                 // the resolved skeleton
+const pose = new SharedSkinPose(source);
+
+meshInstanceA.setSharedSkinPose(pose); // returns the MeshInstance
+meshInstanceB.setSharedSkinPose(pose); // any number of consumers
+// mesh.skin must be the exact same Skin object as pose.source.skin
+```
+
+**Publish timing.** A CPU round starts in `Renderer.beginFrame`, which collects the shared consumers found in the scene's `Layer`s and calls `Renderer.updateCpuSkinMatrices`; calling that method directly with shared mesh instances works too. For each round every pose computes `matrices[i] = bones[i].getWorldTransform() * skin.inverseBindPose[i]` once and publishes the transposed 4x3 snapshot into its owned `matrixPalette`. The GPU stage (`Renderer.updateGpuSkinMatrices`, or `Renderer.setSkinning` if batch preparation was skipped) uploads that snapshot to the pose's `boneTexture` at most once per CPU round. Repeated passes, reordered draws, or bone edits between passes never re-sample the bones and never re-upload; the new pose is published by the next CPU round. A pose that has not been CPU-prepared throws when GPU preparation or binding is attempted instead of binding an empty palette.
+
+**Coordinate space.** Unlike the ordinary skin path, whose palette is relative to the draw node (`inverse(drawRootWorld) * boneWorld * inverseBind`) and is multiplied by `matrix_model` in the shader, the shared palette matrices are already in world space. The shared GLSL and WGSL shader variants (`SHADERDEF_SHARED_SKIN` / `SHARED_SKIN`) use the weighted bone matrix directly as `getModelMatrix()` and do not multiply by `matrix_model` or the mesh-instance storage model; position, normals and tangents follow the same upper-3x3 convention as ordinary skinning, and the color, depth and shadow passes all select the same branch. Dynamic `MeshInstance.aabb` bounds are built from the pose snapshot and the mesh's existing `boneAabb` as a world box and are not multiplied by the draw root. `customAabb` keeps its original node-local convention and is transformed by the draw node as usual; it never changes the pose's evaluation strategy. Different positive-determinant draw roots, skeletons and draw roots in different scene branches, and non-identity inverse bind matrices are all supported. The shared variant has a shader cache key separate from ordinary skinning; detaching with `setSharedSkinPose(null)` returns the instance to the ordinary/static branch (and the old `skinInstance` setter rejects a conflicting shared binding with `RangeError`).
+
+**Ownership.** The pose only borrows the source: it never modifies or destroys the source's matrices, palette, frame index, dirty flags, `_updateBeforeCull` or resources, and the source can still drive an ordinary `MeshInstance` the old way. `MeshInstance.setSharedSkinPose(null)` releases that instance's borrow; `MeshInstance.destroy()` releases only its own borrow and never destroys the pose. `SharedSkinPose.destroy()` throws while consumers remain (and the pose stays usable); after every consumer has detached it releases its own palette texture exactly once and is safe to call repeatedly. Destroying a pose does not destroy the source, other poses, meshes or materials, and a destroyed pose cannot be bound.
+
+The Node-runnable example `examples/shared-skin.mjs <output-dir>` runs two animation rounds with two poses and four draws and writes `poses.json` with the skinned world positions of every draw.
+
 ## Features
 
 * 🧊 **Graphics** - Advanced 2D + 3D graphics engine built on WebGL2 & WebGPU, with physically based materials, clustered lighting, soft shadows and WebGPU compute shaders

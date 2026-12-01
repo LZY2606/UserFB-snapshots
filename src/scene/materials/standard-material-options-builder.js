@@ -7,7 +7,7 @@ import {
     MASK_AFFECT_DYNAMIC,
     SHADER_PREPASS,
     SHADERDEF_DIRLM, SHADERDEF_INSTANCING, SHADERDEF_LM, SHADERDEF_MORPH_POSITION, SHADERDEF_MORPH_NORMAL, SHADERDEF_NOSHADOW,
-    SHADERDEF_SCREENSPACE, SHADERDEF_SKIN, SHADERDEF_TANGENTS, SHADERDEF_VCOLOR, SHADERDEF_LMAMBIENT,
+    SHADERDEF_SCREENSPACE, SHADERDEF_SKIN, SHADERDEF_SHARED_SKIN, SHADERDEF_TANGENTS, SHADERDEF_VCOLOR, SHADERDEF_LMAMBIENT,
     TONEMAP_NONE,
     DITHER_NONE,
     PARALLAX_OCCLUSION,
@@ -64,7 +64,11 @@ class StandardMaterialOptionsBuilder {
         options.litOptions.blendType = stdMat.blendType;
 
         options.litOptions.screenSpace = objDefs && (objDefs & SHADERDEF_SCREENSPACE) !== 0;
-        options.litOptions.skin = objDefs && (objDefs & SHADERDEF_SKIN) !== 0;
+        const sharedSkin = !!(objDefs && (objDefs & SHADERDEF_SHARED_SKIN) !== 0);
+        // the shared variant reuses the skin attribute/palette chunk machinery, but selects its own
+        // world-space getModelMatrix branch and its own cache key via litOptions.sharedSkin
+        options.litOptions.sharedSkin = sharedSkin;
+        options.litOptions.skin = sharedSkin || (objDefs && (objDefs & SHADERDEF_SKIN) !== 0);
         options.litOptions.batch = objDefs && (objDefs & SHADERDEF_BATCH) !== 0;
         options.litOptions.useInstancing = objDefs && (objDefs & SHADERDEF_INSTANCING) !== 0;
         options.litOptions.useMorphPosition = objDefs && (objDefs & SHADERDEF_MORPH_POSITION) !== 0;

@@ -726,12 +726,28 @@ class Renderer {
 
         const skinTime = now();
 
+        // Shared poses are evaluated once per CPU round regardless of how many consumers reference
+        // them in this call; the Set deduplicates the draw list (layers can list a layer twice).
+        const sharedPoses = new Set();
+
         for (let i = 0; i < drawCallsCount; i++) {
-            const si = drawCalls[i].skinInstance;
+            const drawCall = drawCalls[i];
+            const si = drawCall.skinInstance;
             if (si) {
-                si.updateMatrices(drawCalls[i].node, _skinUpdateIndex);
+                si.updateMatrices(drawCall.node, _skinUpdateIndex);
                 si._dirty = true;
             }
+
+            const sharedPose = drawCall.sharedSkinPose;
+            if (sharedPose) {
+                sharedPoses.add(sharedPose);
+            }
+        }
+
+        for (const sharedPose of sharedPoses) {
+            // each bone is evaluated exactly once here: bone.world × inverseBind, publishing the
+            // pose's owned snapshot for the GPU stage
+            sharedPose.prepareCpu(_skinUpdateIndex);
         }
 
         this._skinTime += now() - skinTime;
@@ -759,6 +775,17 @@ class Renderer {
                     skin.updateMatrixPalette(drawCall.node, _skinUpdateIndex);
                     skin._dirty = false;
                 }
+            }
+
+            const sharedPose = drawCall.sharedSkinPose;
+            if (sharedPose) {
+                // mark the draw hierarchy and the borrowed skeleton hierarchy as deformed this frame
+                drawCall.node.markDeformedRendered(renderVersion);
+                sharedPose.source.rootBone?.markDeformedRendered(renderVersion);
+
+                // upload the published snapshot at most once per CPU round; throws if the pose was
+                // never CPU-prepared or has been destroyed
+                sharedPose.ensureGpuUploaded();
             }
         }
 
@@ -846,6 +873,19 @@ class Renderer {
 
             const boneTexture = skinInstance.boneTexture;
             this.boneTextureId.setValue(boneTexture);
+            return;
+        }
+
+        const sharedPose = meshInstance.sharedSkinPose;
+        if (sharedPose) {
+            // If the batched GPU preparation was skipped, upload the same published snapshot here
+            // before binding. The version check makes a later updateGpuSkinMatrices call a no-op
+            // for the upload, and repeated draws/passes bind the same texture.
+            sharedPose.ensureGpuUploaded();
+
+            this._skinDrawCalls++;
+            this.boneTextureId.setValue(sharedPose.boneTexture);
+            sharedPose.noteBind();
         }
     }
 
@@ -1425,8 +1465,9 @@ class Renderer {
                     _tempMeshInstances.push(meshInst);
                 }
 
-                // collect skinned mesh instances
-                if (meshInst.skinInstance) {
+                // collect skinned mesh instances, both the ordinary per-instance SkinInstance path
+                // and consumers of a SharedSkinPose whose single palette serves many draws
+                if (meshInst.skinInstance || meshInst.sharedSkinPose) {
                     _tempMeshInstancesSkinned.push(meshInst);
                 }
             }

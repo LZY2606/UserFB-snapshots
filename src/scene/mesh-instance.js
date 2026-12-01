@@ -4,7 +4,7 @@ import { BindGroup } from '../platform/graphics/bind-group.js';
 import { UniformBuffer } from '../platform/graphics/uniform-buffer.js';
 import { VertexBuffer } from '../platform/graphics/vertex-buffer.js';
 import { DrawCommands } from '../platform/graphics/draw-commands.js';
-import { indexFormatByteSize } from '../platform/graphics/constants.js';
+import { indexFormatByteSize, SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT } from '../platform/graphics/constants.js';
 import {
     LAYER_WORLD,
     MASK_AFFECT_DYNAMIC, MASK_BAKE, MASK_AFFECT_LIGHTMAPPED,
@@ -14,12 +14,13 @@ import {
     SHADERDEF_LM, SHADERDEF_DIRLM, SHADERDEF_LMAMBIENT, SHADERDEF_INSTANCING, SHADERDEF_MORPH_TEXTURE_BASED_INT,
     SHADERDEF_INSTANCEINDEX, SHADERDEF_AFFECT_DYNAMIC, SHADERDEF_AFFECT_LIGHTMAPPED, SHADERDEF_BAKE,
     SHADERDEF_UV2, SHADERDEF_UV3, SHADERDEF_UV4, SHADERDEF_UV5, SHADERDEF_UV6, SHADERDEF_UV7,
-    SHADERDEF_CLIP,
+    SHADERDEF_CLIP, SHADERDEF_SHARED_SKIN,
     SHADOW_CASCADE_ALL,
     instanceLightmapUniformNames
 } from './constants.js';
 import { GraphNode } from './graph-node.js';
 import { ClipPlanes, MAX_CLIP_PLANES } from './clip-planes.js';
+import { SharedSkinPose } from './shared-skin-pose.js';
 import { lightMaskToShaderDefs, shaderDefsToLightMask } from './light-mask.js';
 import { getDefaultMaterial } from './materials/default-material.js';
 import { getMutatedOverrides, initMeshInstanceDebug, recordAppliedOverrides, warnMutatedOverrides } from './materials/material-debug.js';
@@ -650,6 +651,15 @@ class MeshInstance {
     _skinInstance = null;
 
     /**
+     * The shared world-space skin pose borrowed by this mesh instance, or null when the instance
+     * uses the ordinary per-instance {@link SkinInstance} path (or no skinning at all).
+     *
+     * @type {SharedSkinPose|null}
+     * @private
+     */
+    _sharedSkinPose = null;
+
+    /**
      * @type {MorphInstance|null}
      * @private
      */
@@ -887,12 +897,49 @@ class MeshInstance {
         let localAabb = this._customAabb;
         let toWorldSpace = !!localAabb;
 
+        // a shared pose palette is already in world space, so the bone bounds union is a world box
+        // and must not be transformed by the draw node a second time
+        let worldSpaceDirect = false;
+
         // otherwise evaluate local aabb
         if (!localAabb) {
 
             localAabb = _tmpAabb;
 
-            if (this.skinInstance) {
+            if (this._sharedSkinPose) {
+
+                const sharedPose = this._sharedSkinPose;
+
+                // Initialize local bone AABBs if needed
+                if (!this.mesh.boneAabb) {
+                    const morphTargets = this._morphInstance ? this._morphInstance.morph._targets : null;
+                    this.mesh._initBoneAabbs(morphTargets);
+                }
+
+                // The shared matrices are bone.world * inverseBind, so transforming the mesh's
+                // bind-local bone AABBs by them yields the dynamic world bounds directly.
+                const boneUsed = this.mesh.boneUsed;
+                let first = true;
+
+                for (let i = 0; i < this.mesh.boneAabb.length; i++) {
+                    if (boneUsed[i]) {
+
+                        _tempBoneAabb.setFromTransformedAabb(this.mesh.boneAabb[i], sharedPose.matrices[i]);
+
+                        // add them up
+                        if (first) {
+                            first = false;
+                            localAabb.center.copy(_tempBoneAabb.center);
+                            localAabb.halfExtents.copy(_tempBoneAabb.halfExtents);
+                        } else {
+                            localAabb.add(_tempBoneAabb);
+                        }
+                    }
+                }
+
+                worldSpaceDirect = true;
+
+            } else if (this.skinInstance) {
 
                 // Initialize local bone AABBs if needed
                 if (!this.mesh.boneAabb) {
@@ -947,7 +994,10 @@ class MeshInstance {
         }
 
         // store world space bounding box
-        if (toWorldSpace) {
+        if (worldSpaceDirect) {
+            // the shared bone bounds were evaluated in world space already
+            this._aabb.copy(localAabb);
+        } else if (toWorldSpace) {
             this._aabb.setFromTransformedAabb(localAabb, this.node.getWorldTransform());
         }
 
@@ -1178,9 +1228,16 @@ class MeshInstance {
      * Sets the skin instance managing skinning of this mesh instance. Set to null if skinning is
      * not used.
      *
+     * Setting a skin instance while the mesh instance is borrowing a {@link SharedSkinPose} is a
+     * conflict and throws a `RangeError`; detach the shared pose first with
+     * {@link MeshInstance#setSharedSkinPose}(null).
+     *
      * @type {SkinInstance|null}
      */
     set skinInstance(val) {
+        if (val && this._sharedSkinPose) {
+            throw new RangeError('MeshInstance already uses a SharedSkinPose; call setSharedSkinPose(null) before assigning a SkinInstance.');
+        }
         this._skinInstance = val;
         this._updateShaderDefs(val ? (this._shaderDefs | SHADERDEF_SKIN) : (this._shaderDefs & ~SHADERDEF_SKIN));
         this._setupSkinUpdate();
@@ -1193,6 +1250,107 @@ class MeshInstance {
      */
     get skinInstance() {
         return this._skinInstance;
+    }
+
+    /**
+     * The shared world-space skin pose borrowed by this mesh instance, or null when shared skinning
+     * is not in use.
+     *
+     * @type {SharedSkinPose|null}
+     * @readonly
+     */
+    get sharedSkinPose() {
+        return this._sharedSkinPose;
+    }
+
+    /**
+     * Borrow a {@link SharedSkinPose} for this mesh instance. The pose owns the single world-space
+     * palette shared by every consumer; this method only records the borrow and selects the shared
+     * skin shader variant. Pass `null` to release this instance's borrow and return to the ordinary
+     * / static shader branch.
+     *
+     * Compatibility is checked before any binding changes: the mesh's `skin` must be the exact same
+     * `Skin` object the pose borrows, and the instance must not already own a ordinary
+     * {@link SkinInstance}. A mismatch or conflict throws `RangeError` and leaves the previous
+     * binding untouched. Assigning a different pose replaces this instance's borrow (releasing the
+     * old pose's consumer slot); assigning the same pose is a no-op.
+     *
+     * @param {SharedSkinPose|null} pose - The shared pose to borrow, or null to detach.
+     * @returns {MeshInstance} This mesh instance, for chaining.
+     */
+    setSharedSkinPose(poseOrNull) {
+
+        if (poseOrNull === null || poseOrNull === undefined) {
+            this._detachSharedSkinPose();
+            return this;
+        }
+
+        if (!(poseOrNull instanceof SharedSkinPose)) {
+            throw new RangeError('setSharedSkinPose expects a SharedSkinPose or null.');
+        }
+        if (poseOrNull.destroyed) {
+            throw new RangeError('Cannot attach a destroyed SharedSkinPose.');
+        }
+        if (this._skinInstance) {
+            throw new RangeError('MeshInstance already has a SkinInstance; detach it before using a SharedSkinPose.');
+        }
+        // The shared variant is specified for StandardMaterial skinned triangle meshes only; the
+        // unsupported combinations stay on their existing bindings and are reported as conflicts.
+        if (this._morphInstance) {
+            throw new RangeError('SharedSkinPose cannot be combined with a MorphInstance in this scope.');
+        }
+        if (this.instancingData) {
+            throw new RangeError('SharedSkinPose cannot be combined with instancing in this scope.');
+        }
+        if (this._shaderDefs & SHADERDEF_BATCH) {
+            throw new RangeError('SharedSkinPose cannot be combined with batching in this scope.');
+        }
+
+        const mesh = this._mesh;
+        if (!mesh || mesh.skin !== poseOrNull.skin) {
+            throw new RangeError('SharedSkinPose skin does not strictly match this MeshInstance mesh.skin.');
+        }
+
+        // The vertex format must carry the four-weight blend streams the shared variant reads.
+        const format = mesh.vertexBuffer?.format;
+        if (format) {
+            const hasIndices = format.elements.some(e => e.name === SEMANTIC_BLENDINDICES);
+            const hasWeights = format.elements.some(e => e.name === SEMANTIC_BLENDWEIGHT);
+            if (!hasIndices || !hasWeights) {
+                throw new RangeError('SharedSkinPose requires a mesh with BLENDINDICES and BLENDWEIGHT vertex streams.');
+            }
+        }
+
+        // Replacing an existing borrow releases only this instance's slot in the old pose; the old
+        // pose itself is never destroyed.
+        if (this._sharedSkinPose && this._sharedSkinPose !== poseOrNull) {
+            this._sharedSkinPose._removeConsumer(this);
+            this._sharedSkinPose = null;
+            this._updateShaderDefs(this._shaderDefs & ~SHADERDEF_SHARED_SKIN);
+        }
+
+        if (this._sharedSkinPose === poseOrNull) {
+            return this;
+        }
+
+        poseOrNull._addConsumer(this);
+        this._sharedSkinPose = poseOrNull;
+        this._updateShaderDefs(this._shaderDefs | SHADERDEF_SHARED_SKIN);
+
+        return this;
+    }
+
+    /**
+     * Release this instance's borrow of its shared pose without destroying the pose.
+     *
+     * @private
+     */
+    _detachSharedSkinPose() {
+        if (this._sharedSkinPose) {
+            this._sharedSkinPose._removeConsumer(this);
+            this._sharedSkinPose = null;
+            this._updateShaderDefs(this._shaderDefs & ~SHADERDEF_SHARED_SKIN);
+        }
     }
 
     /**
@@ -1440,6 +1598,13 @@ class MeshInstance {
 
         this._skinInstance?.destroy();
         this._skinInstance = null;
+
+        // Release only this instance's borrow of the shared pose; the pose owns its texture and
+        // outlives any individual consumer.
+        if (this._sharedSkinPose) {
+            this._sharedSkinPose._removeConsumer(this);
+            this._sharedSkinPose = null;
+        }
 
         this.morphInstance?.destroy();
         this.morphInstance = null;

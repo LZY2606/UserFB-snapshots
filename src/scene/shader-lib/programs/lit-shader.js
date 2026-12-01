@@ -392,6 +392,15 @@ class LitShader {
             }
         }
 
+        // SharedSkinPose variants reuse the skin attribute/palette machinery but select the
+        // world-space transform branch in transformCore: the weighted palette matrix is the world
+        // transform itself. The separate option also keeps the generated shader cache key distinct
+        // from the ordinary SKIN variant.
+        if (options.sharedSkin) {
+            attributes.vertex_boneWeights = SEMANTIC_BLENDWEIGHT;
+            this.sharedDefineSet(true, 'SHARED_SKIN', true);
+        }
+
         // attribute locations are fixed per semantic, so two attributes on one location cannot share
         // a shader. UV sets 6 and 7 sit on the locations of the default instancing format and UV
         // sets 3 and 4 on those of the MSDF text attributes.
