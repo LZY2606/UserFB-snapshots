@@ -1,0 +1,4 @@
+#!/bin/sh
+f="$TMPDIR/runlog.$$"
+: > "$f"
+echo "$f"

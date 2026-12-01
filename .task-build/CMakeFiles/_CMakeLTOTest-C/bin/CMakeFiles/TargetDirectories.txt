@@ -1,0 +1,4 @@
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/rebuild_cache.dir

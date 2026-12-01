@@ -1,0 +1,7 @@
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/g722_static.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/W3028/attempts/20261201T212837083694Z/repo/.task-build/CMakeFiles/install/strip.dir

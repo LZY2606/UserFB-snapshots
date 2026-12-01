@@ -1,0 +1,12 @@
++ TEST_CMD=.task-build/test_cli
++ MDIR=.
++ TDDIR=./test_data
++ .task-build/test_cli ./test_data/test.g722 test.raw.out
++ .task-build/test_cli --sln16k ./test_data/test.g722 test.raw.16k.out
++ .task-build/test_cli --enc --sln16k --bend ./test_data/pcminb.dat pcminb.g722.out
++ .task-build/test_cli --sln16k --bend pcminb.g722.out pcminb.raw.16k.out
++ .task-build/test_cli --enc test.raw.out test.g722.out
++ .task-build/test_cli --sln16k ./test_data/fullscale.g722 fullscale.raw.out
++ openssl sha256 -r test.raw.out test.raw.16k.out pcminb.g722.out pcminb.raw.16k.out test.g722.out fullscale.raw.out
++ diff ./test_data/test.checksum -
+diff: -: Operation not permitted

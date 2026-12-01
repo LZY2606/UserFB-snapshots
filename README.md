@@ -141,6 +141,62 @@ COPY --from=libg722 /usr/local/lib/libg722.* /usr/local/lib/
 COPY --from=libg722 /usr/local/include/g722* /usr/local/include/
 ```
 
+## Offline Repair of Late Codewords
+
+`g722_repair.h` provides a bounded repair stream for offline playback where
+some codewords arrive after their positions have already been played out.  The
+stream never replays audio that has already been delivered, but a late
+codeword is still used to repair the ADPCM predictor so that subsequent normal
+codewords decode from the correct state.
+
+```c
+#include "g722_repair.h"
+
+G722_REPAIR_CTX *rep = g722_repair_new(64000, 0, 512);
+g722_repair_push(rep, codes, n, pcm);       /* normal positions */
+g722_repair_gap(rep, missing, pcm);          /* silence, predictor frozen */
+g722_repair_patch(rep, first, late_codes, m);/* repair, no PCM output */
+g722_repair_push(rep, rest, k, pcm);         /* continues repaired state */
+g722_repair_destroy(rep);
+```
+
+- Positions are counted in 8 kHz sub-band instants; one codeword occupies one
+  position.  `g722_repair_head()` returns the next position.
+- `push` takes non-packed codewords and validates that every bit above the
+  rate width is zero (6/7/8 bits for 48/56/64 kbit/s).  A normal push is
+  sample-for-sample identical to the classic `g722_decode`.
+- `gap` feeds a zero low band and a zero high band through the same receive
+  QMF and freezes the ADPCM predictors.  In 8 kHz mode its PCM output is
+  zero.  It is neither an encoded silence codeword nor a repeat of the
+  previous sample.
+- `patch` only covers positions that have already passed but are still inside
+  `[max(0, head-window), head)`.  It may cross gaps and known positions; a
+  known position must repeat the identical codeword or the entire patch is
+  rejected.  Repairs are staged and only committed after full validation.
+
+### Window versus audible history
+
+The window is the range of past positions whose codewords are still retained
+and therefore still repairable.  It is not an audio buffer: no PCM is stored.
+When the head advances, known codewords that leave the window are folded into
+a single prefix predictor checkpoint (unknown ones keep the freeze), so later
+repairs replay only the window, never the whole stream.
+
+The *audible history* is the receive QMF state of the sound that was actually
+delivered.  A repair updates the predictor and the codeword record, but never
+rewinds the QMF.  Consequently, the PCM emitted by the next normal push
+reflects both the repaired predictor and the filter tail of the audio that was
+already heard.  This is why a late repair is audible in the following sound
+but never retroactively changes the samples already written.
+
+The sample `examples/g722_repair_example.c` writes a non-zero s16 PCM stream in
+the order normal run, gap, normal run, late repair, normal run.  Build it with:
+
+```sh
+cc -std=c11 -I. examples/g722_repair_example.c libg722.a -lm -o repair_example
+./repair_example > repair_example.raw
+```
+
 ## License
 
 This code is mostly Public Domain. Library test code is under BSD 2-clause

@@ -20,11 +20,11 @@ option(G722_REQUIRE_TEST_SHELL "Require bash or sh when registering C tests on W
 ## add_compile_options(-Wall -Wextra )
 set(CMAKE_C_STANDARD 11)
 
-set(SRC_LIST_C g722_decode.c g722_encode.c)
+set(SRC_LIST_C g722_decode.c g722_encode.c g722_repair.c)
 if(WIN32)
   list(APPEND SRC_LIST_C ld_sugar/g722.def)
 endif()
-set(PUBLIC_HEADERS g722_codec.h g722_decoder.h g722_encoder.h g722.h)
+set(PUBLIC_HEADERS g722_codec.h g722_decoder.h g722_encoder.h g722.h g722_repair.h)
 
 function(configure_g722_target target_name)
   target_include_directories(${target_name}

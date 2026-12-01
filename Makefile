@@ -15,8 +15,8 @@ LIBDIR= ${PREFIX}/lib
 MK_PROFILE=	no
 INCLUDEDIR= ${PREFIX}/include
 MAN=
-SRCS=	g722_decode.c g722_encode.c
-INCS=	g722.h g722_private.h g722_encoder.h g722_decoder.h
+SRCS=	g722_decode.c g722_encode.c g722_repair.c
+INCS=	g722.h g722_private.h g722_encoder.h g722_decoder.h g722_repair.h
 WARNS?=	2
 CFLAGS+= -I${.CURDIR} ${PICFLAG} -Wno-attributes
 

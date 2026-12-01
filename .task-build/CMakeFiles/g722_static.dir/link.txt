@@ -1,0 +1,2 @@
+/usr/bin/ar qc libg722.a CMakeFiles/g722_static.dir/g722_decode.c.o CMakeFiles/g722_static.dir/g722_encode.c.o CMakeFiles/g722_static.dir/g722_repair.c.o
+/usr/bin/ranlib libg722.a

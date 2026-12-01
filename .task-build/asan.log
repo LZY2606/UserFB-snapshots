@@ -1,0 +1,30 @@
+g722_common.h:68:31: runtime error: left shift of negative value -192
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_common.h:68:31 
+g722_common.h:68:31: runtime error: left shift of negative value -192
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_common.h:68:31 
+g722_decode.c:326:45: runtime error: left shift of negative value -529
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_decode.c:326:45 
+g722_repair.c:251:45: runtime error: left shift of negative value -529
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_repair.c:251:45 
+g722_decode.c:321:45: runtime error: left shift of negative value -3
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_decode.c:321:45 
+g722_decode.c:322:46: runtime error: left shift of negative value -2
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior g722_decode.c:322:46 
+tests/repair_target.c:154:34: runtime error: left shift of negative value -529
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior tests/repair_target.c:154:34 
+CASE predictor push_matches_decoder checks=318
+CASE predictor patch_restores checks=42
+CASE predictor late_after_reject checks=9
+GROUP predictor cases=3 checks=369 COMPLETE
+CASE audible_history qmf_tail_patch checks=9
+CASE audible_history gap_semantics checks=40
+CASE audible_history patch_silent checks=72
+GROUP audible_history cases=3 checks=121 COMPLETE
+CASE window new_validation checks=38
+CASE window ranges_and_conflicts checks=17
+CASE window out_of_order_and_rolling checks=14
+CASE window overlapping_holes checks=9
+CASE window limits_and_short_reads checks=594
+CASE window dual_instances checks=15
+GROUP window cases=6 checks=687 COMPLETE
+TARGET_COMPLETE cases=12

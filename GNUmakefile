@@ -4,8 +4,8 @@ VPATH = .
 LIBDIR= ${PREFIX}/lib
 INCLUDEDIR= ${PREFIX}/include
 
-SRCS_C= g722_decode.c g722_encode.c
-SRCS_H= g722.h g722_private.h g722_encoder.h g722_decoder.h
+SRCS_C= g722_decode.c g722_encode.c g722_repair.c
+SRCS_H= g722.h g722_private.h g722_encoder.h g722_decoder.h g722_repair.h g722_decode_core.h
 
 CFLAGS?= -O2 -pipe -Wno-attributes
 

@@ -6,3 +6,9 @@ EXPORTS
     g722_encoder_destroy
     g722_encoder_new
     g722_encode
+    g722_repair_new
+    g722_repair_destroy
+    g722_repair_head
+    g722_repair_push
+    g722_repair_gap
+    g722_repair_patch

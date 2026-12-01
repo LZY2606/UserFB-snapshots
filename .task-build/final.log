@@ -1,0 +1,16 @@
+CASE predictor push_matches_decoder checks=318
+CASE predictor patch_restores checks=42
+CASE predictor late_after_reject checks=9
+GROUP predictor cases=3 checks=369 COMPLETE
+CASE audible_history qmf_tail_patch checks=9
+CASE audible_history gap_semantics checks=40
+CASE audible_history patch_silent checks=72
+GROUP audible_history cases=3 checks=121 COMPLETE
+CASE window new_validation checks=38
+CASE window ranges_and_conflicts checks=17
+CASE window out_of_order_and_rolling checks=14
+CASE window overlapping_holes checks=9
+CASE window limits_and_short_reads checks=594
+CASE window dual_instances checks=15
+GROUP window cases=6 checks=687 COMPLETE
+TARGET_COMPLETE cases=12

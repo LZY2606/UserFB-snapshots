@@ -1,0 +1,7 @@
+G722_BASELINE rate=48000 output=16000 bytes=800 samples=1600 energy=53066382064 hash=5f0ebc51
+G722_BASELINE rate=48000 output=8000 bytes=1600 samples=1600 energy=53845128580 hash=8b67aa77
+G722_BASELINE rate=56000 output=16000 bytes=800 samples=1600 energy=53128105294 hash=c6765dff
+G722_BASELINE rate=56000 output=8000 bytes=1600 samples=1600 energy=53790563232 hash=a5557019
+G722_BASELINE rate=64000 output=16000 bytes=800 samples=1600 energy=53205905247 hash=af6d46fc
+G722_BASELINE rate=64000 output=8000 bytes=1600 samples=1600 energy=53805607412 hash=e8eee21b
+G722_BASELINE_OK paths=6
