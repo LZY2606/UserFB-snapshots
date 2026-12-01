@@ -20,6 +20,7 @@ import { InstancedBufferAttribute } from '../core/InstancedBufferAttribute.js';
 import { Color } from '../math/Color.js';
 import { Vector3 } from '../math/Vector3.js';
 import { Object3D } from '../core/Object3D.js';
+import { AffineRig } from '../core/AffineRig.js';
 import { Group } from '../objects/Group.js';
 import { InstancedMesh } from '../objects/InstancedMesh.js';
 import { BatchedMesh } from '../objects/BatchedMesh.js';
@@ -227,6 +228,7 @@ class ObjectLoader extends Loader {
 
 		this.bindSkeletons( object, skeletons );
 		this.bindLightTargets( object );
+		this.bindAffineRig( object, json );
 
 		//
 
@@ -275,6 +277,7 @@ class ObjectLoader extends Loader {
 
 		this.bindSkeletons( object, skeletons );
 		this.bindLightTargets( object );
+		this.bindAffineRig( object, json );
 
 		return object;
 
@@ -1276,6 +1279,23 @@ class ObjectLoader extends Loader {
 			}
 
 		} );
+
+	}
+
+	bindAffineRig( object, json ) {
+
+		const rules = json.object !== undefined ? json.object.affineRig : undefined;
+
+		if ( rules === undefined ) return;
+
+		if ( object.isScene !== true ) {
+
+			throw new Error( 'ObjectLoader: affineRig data requires a Scene root.' );
+
+		}
+
+		const rig = new AffineRig( object );
+		rig._restore( rules );
 
 	}
 

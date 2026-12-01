@@ -1,4 +1,5 @@
 import { Object3D } from '../core/Object3D.js';
+import { AffineRig } from '../core/AffineRig.js';
 import { Euler } from '../math/Euler.js';
 
 /**
@@ -148,6 +149,39 @@ class Scene extends Object3D {
 
 	}
 
+	/**
+	 * Returns a new scene with copied values from this instance. When this
+	 * scene has an affine rig, its constraint graph is cloned as well and all
+	 * targets are remapped to the corresponding nodes of the clone.
+	 *
+	 * @param {boolean} [recursive=true] - When set to `true`, descendants of the scene are cloned too.
+	 * @return {Scene} A clone of this instance.
+	 */
+	clone( recursive = true ) {
+
+		const clone = new this.constructor().copy( this, recursive );
+
+		if ( this.affineRig !== undefined && this.affineRig !== null ) {
+
+			const map = new Map();
+
+			// Build the mapping by walking both trees in the same order.
+			const sources = [];
+			const copies = [];
+			this.traverse( ( source ) => sources.push( source ) );
+			clone.traverse( ( copy ) => copies.push( copy ) );
+
+			for ( let i = 0; i < sources.length; i ++ ) map.set( sources[ i ], copies[ i ] );
+
+			const rig = new AffineRig( clone );
+			rig._adopt( this.affineRig, map );
+
+		}
+
+		return clone;
+
+	}
+
 	toJSON( meta ) {
 
 		const data = super.toJSON( meta );
@@ -160,6 +194,12 @@ class Scene extends Object3D {
 
 		data.object.environmentIntensity = this.environmentIntensity;
 		data.object.environmentRotation = this.environmentRotation.toArray();
+
+		if ( this.affineRig !== undefined && this.affineRig !== null ) {
+
+			data.object.affineRig = this.affineRig.toJSON();
+
+		}
 
 		return data;
 

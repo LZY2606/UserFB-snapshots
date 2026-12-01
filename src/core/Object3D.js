@@ -1201,6 +1201,18 @@ class Object3D extends EventDispatcher {
 	 */
 	updateMatrixWorld( force ) {
 
+		const rig = findAffineRig( this );
+
+		if ( rig !== null ) {
+
+			// The rig owns every participating world matrix. Re-solving here
+			// guarantees that descendant reads use the constrained results
+			// instead of the plain parent chain.
+			rig.update();
+			return;
+
+		}
+
 		if ( this.matrixAutoUpdate ) this.updateMatrix();
 
 		if ( this.matrixWorldNeedsUpdate || force ) {
@@ -1250,6 +1262,18 @@ class Object3D extends EventDispatcher {
 	 * @return {boolean} Whether the world matrix has changed or not.
 	 */
 	updateWorldMatrix( updateParents, updateChildren, force = false ) {
+
+		const rig = findAffineRig( this );
+
+		if ( rig !== null ) {
+
+			// A constrained node has no plain parent chain that produces its
+			// world matrix. Re-solve the rig so the caller observes the
+			// published constraint result.
+			rig.update();
+			return true;
+
+		}
 
 		const parent = this.parent;
 
@@ -1736,3 +1760,27 @@ Object3D.DEFAULT_MATRIX_AUTO_UPDATE = true;
 Object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE = true;
 
 export { Object3D };
+
+// Walks up the parent chain looking for an affine rig. A local helper rather
+// than an import, to avoid a circular dependency with AffineRig.js.
+function findAffineRig( object ) {
+
+	let current = object;
+
+	while ( current !== null ) {
+
+		const rig = current.affineRig;
+
+		if ( rig !== undefined && rig !== null && rig.isAffineRig === true && typeof rig.update === 'function' ) {
+
+			return rig;
+
+		}
+
+		current = current.parent;
+
+	}
+
+	return null;
+
+}
