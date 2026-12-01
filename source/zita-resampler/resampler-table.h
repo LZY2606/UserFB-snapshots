@@ -54,13 +54,41 @@ public:
 
     static void print_list (void);
 
+    // Read-only access to a table's geometry and coefficients.  The
+    // coefficient for phase row 'ph' (0..np) and tap 'm' (0..hl-1)
+    // is the kernel value at a distance of m + ph/np taps.
+    unsigned int hlen (void) const { return _hl; }
+    unsigned int nphase (void) const { return _np; }
+    float coeff (unsigned int ph, unsigned int m) const
+    {
+        return _ctab [ph * _hl + (_hl - 1 - m)];
+    }
+
+    // Internal factory used by ScrubResampler.  Builds (or shares) a
+    // table with an explicit cutoff and the WIN_SCRUB window.  Unlike
+    // create() the cutoff match is exact and the window type is part of
+    // the identity, so tables of different cutoff frequencies are never
+    // merged by the coarse comparison used for the legacy window.
+    static Resampler_table *create_scrub (double f, unsigned int hl,
+                                          unsigned int np);
+
 private:
 
-    Resampler_table (double fr, unsigned int hl, unsigned int np);
+    Resampler_table (double fr, unsigned int hl, unsigned int np,
+                     unsigned int win = WIN_FONS);
     ~Resampler_table (void);
 
     friend class Resampler;
     friend class VResampler;
+    friend class ScrubResampler;
+
+    // Window functions.  WIN_FONS is the original 0.384/0.500/0.116
+    // window of Resampler and VResampler.  WIN_SCRUB is the equivalent
+    // window used by ScrubResampler, built with an explicit cutoff.
+    // The window type is part of a table's identity, so the coarse
+    // cutoff comparison in create() can never merge two entries that
+    // only agree approximately.
+    enum Window { WIN_FONS = 0, WIN_SCRUB = 1 };
 
     Resampler_table     *_next;
     unsigned int         _refc;
@@ -68,6 +96,7 @@ private:
     double               _fr;
     unsigned int         _hl;
     unsigned int         _np;
+    unsigned int         _win;
 
     static Resampler_table *create (double fr, unsigned int hl, unsigned int np);
     static void destroy (Resampler_table *T);

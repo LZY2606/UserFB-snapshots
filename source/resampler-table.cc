@@ -65,12 +65,14 @@ Resampler_table  *Resampler_table::_list = 0;
 Resampler_mutex   Resampler_table::_mutex;
 
 
-Resampler_table::Resampler_table (double fr, unsigned int hl, unsigned int np) :
+Resampler_table::Resampler_table (double fr, unsigned int hl, unsigned int np,
+                                  unsigned int win) :
     _next (0),
     _refc (0),
     _fr (fr),
     _hl (hl),
-    _np (np)
+    _np (np),
+    _win (win)
 {
     unsigned int  i, j, n;
     double        t;
@@ -79,7 +81,7 @@ Resampler_table::Resampler_table (double fr, unsigned int hl, unsigned int np) :
     n = hl * (np + 1);
 #ifdef ENABLE_VEC4
     posix_memalign ((void **) &_ctab, 16, n * sizeof (float));
-#else    
+#else
     _ctab = new float [n];
 #endif
     p = _ctab;
@@ -88,7 +90,19 @@ Resampler_table::Resampler_table (double fr, unsigned int hl, unsigned int np) :
 	t = (double) j / (double) np;
 	for (i = 0; i < hl; i++)
 	{
-	    p [hl - i - 1] = (float)(fr * sinc (t * fr) * wind (t / hl));
+	    if (_win == WIN_SCRUB)
+	    {
+		// Explicit cutoff, aperiodic 3-term window.  't' is already
+		// phase + tap index, so d = t (no extra i).
+		double d = t;
+		double w = fabs (d) / (double) hl;
+		w = 0.384 + 0.500 * cos (M_PI * w) + 0.116 * cos (2 * M_PI * w);
+		p [hl - i - 1] = (float)(fr * sinc (fr * d) * w);
+	    }
+	    else
+	    {
+		p [hl - i - 1] = (float)(fr * sinc (t * fr) * wind (t / hl));
+	    }
 	    t += 1;
 	}
 	p += hl;
@@ -114,7 +128,9 @@ Resampler_table *Resampler_table::create (double fr, unsigned int hl, unsigned i
     P = _list;
     while (P)
     {
-	if ((fr >= P->_fr * 0.999) && (fr <= P->_fr * 1.001) && (hl == P->_hl) && (np == P->_np))
+	if ((P->_win == (unsigned int) WIN_FONS)
+	    && (fr >= P->_fr * 0.999) && (fr <= P->_fr * 1.001)
+	    && (hl == P->_hl) && (np == P->_np))
 	{
 	    P->_refc++;
             _mutex.unlock ();
@@ -123,6 +139,37 @@ Resampler_table *Resampler_table::create (double fr, unsigned int hl, unsigned i
 	P = P->_next;
     }
     P = new Resampler_table (fr, hl, np);
+    P->_refc = 1;
+    P->_next = _list;
+    _list = P;
+    _mutex.unlock ();
+    return P;
+}
+
+
+Resampler_table *Resampler_table::create_scrub (double f, unsigned int hl,
+                                                unsigned int np)
+{
+    Resampler_table *P;
+
+    _mutex.lock ();
+    P = _list;
+    while (P)
+    {
+	// The cutoff of a scrub table is stored as its _fr.  Exact
+	// matching is required: two cutoff frequencies that are merely
+	// close must not share coefficients.  The window type keeps the
+	// cached tables separate from the legacy window.
+	if ((P->_win == (unsigned int) WIN_SCRUB)
+	    && (P->_fr == f) && (hl == P->_hl) && (np == P->_np))
+	{
+	    P->_refc++;
+	    _mutex.unlock ();
+	    return P;
+	}
+	P = P->_next;
+    }
+    P = new Resampler_table (f, hl, np, WIN_SCRUB);
     P->_refc = 1;
     P->_next = _list;
     _list = P;
@@ -168,7 +215,7 @@ void Resampler_table::print_list (void)
     printf ("Resampler table\n----\n");
     for (P = _list; P; P = P->_next)
     {
-	printf ("refc = %3d   fr = %10.6lf  hl = %4d  np = %4d\n", P->_refc, P->_fr, P->_hl, P->_np);
+	printf ("refc = %3d   fr = %10.6lf  hl = %4d  np = %4d  win = %1u\n", P->_refc, P->_fr, P->_hl, P->_np, P->_win);
     }
     printf ("----\n\n");
 }
