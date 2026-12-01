@@ -155,6 +155,136 @@ libdeflate_gzip_decompress_ex(struct libdeflate_decompressor *d,
 }
 
 LIBDEFLATEAPI enum libdeflate_result
+libdeflate_gzip_decompress_budget(struct libdeflate_decompressor *d,
+				 const void *in, size_t in_nbytes,
+				 void *out, size_t out_nbytes_avail,
+				 size_t *actual_out_nbytes_ret,
+				 struct libdeflate_work_budget *budget)
+{
+	const u8 *in_next = in;
+	const u8 *in_end;
+	u8 flg;
+	size_t actual_in_nbytes;
+	size_t actual_out_nbytes;
+	enum libdeflate_result result;
+
+	if (unlikely(budget == NULL))
+		return LIBDEFLATE_BAD_DATA;
+
+	/*
+	 * Buffers larger than PTRDIFF_MAX cannot be accepted, since pointer
+	 * arithmetic would not be fully defined on such buffers.  (Just check
+	 * 'in_nbytes' here; 'out_nbytes_avail' is checked later.)
+	 */
+	if (unlikely(in_nbytes < GZIP_MIN_OVERHEAD || in_nbytes > PTRDIFF_MAX))
+		return LIBDEFLATE_BAD_DATA;
+	in_end = in_next + in_nbytes;
+
+	/* ID1 */
+	if (*in_next++ != GZIP_ID1)
+		return LIBDEFLATE_BAD_DATA;
+	/* ID2 */
+	if (*in_next++ != GZIP_ID2)
+		return LIBDEFLATE_BAD_DATA;
+	/* CM */
+	if (*in_next++ != GZIP_CM_DEFLATE)
+		return LIBDEFLATE_BAD_DATA;
+	flg = *in_next++;
+	/* MTIME */
+	in_next += 4;
+	/* XFL */
+	in_next += 1;
+	/* OS */
+	in_next += 1;
+
+	if (flg & GZIP_FRESERVED)
+		return LIBDEFLATE_BAD_DATA;
+
+	/* Extra field */
+	if (flg & GZIP_FEXTRA) {
+		u16 xlen = get_unaligned_le16(in_next);
+		in_next += 2;
+
+		if (in_end - in_next < (u32)xlen + GZIP_FOOTER_SIZE)
+			return LIBDEFLATE_BAD_DATA;
+
+		in_next += xlen;
+	}
+
+	/* Original file name (zero terminated) */
+	if (flg & GZIP_FNAME) {
+		while (*in_next++ != 0 && in_next != in_end)
+			;
+		if (in_end - in_next < GZIP_FOOTER_SIZE)
+			return LIBDEFLATE_BAD_DATA;
+	}
+
+	/* File comment (zero terminated) */
+	if (flg & GZIP_FCOMMENT) {
+		while (*in_next++ != 0 && in_next != in_end)
+			;
+		if (in_end - in_next < GZIP_FOOTER_SIZE)
+			return LIBDEFLATE_BAD_DATA;
+	}
+
+	/*
+	 * CRC of gzip header (lower 16 bits of a CRC-32 value).  For now this
+	 * is intentionally not checked, for several reasons:
+	 *
+	 * - It's symmetric with the compressor, which doesn't write it.
+	 *
+	 * - libdeflate doesn't use or return any of the header metadata.  It's
+	 *   parsed only to find the compressed data, which has its own full
+	 *   32-bit CRC that is checked (see below).
+	 *
+	 * - Invalid/malicious headers need to be handled anyway; checking the
+	 *   CRC isn't a shortcut.
+	 *
+	 * - Many other gzip implementations either don't check the header CRC,
+	 *   or didn't check it in older versions.  So there's a risk of
+	 *   interoperability failures with incorrect header CRCs.
+	 */
+	if (flg & GZIP_FHCRC) {
+		in_next += 2;
+		if (in_end - in_next < GZIP_FOOTER_SIZE)
+			return LIBDEFLATE_BAD_DATA;
+	}
+
+	/* Compressed data  */
+	result = libdeflate_deflate_decompress_ex_budget(
+		d, in_next, in_end - GZIP_FOOTER_SIZE - in_next,
+		out, out_nbytes_avail,
+		&actual_in_nbytes, actual_out_nbytes_ret, budget);
+	if (result == LIBDEFLATE_BUDGET_EXHAUSTED) {
+		if (actual_out_nbytes_ret != NULL)
+			*actual_out_nbytes_ret = budget->output_prefix;
+		return result;
+	}
+	if (result != LIBDEFLATE_SUCCESS)
+		return result;
+
+	if (actual_out_nbytes_ret)
+		actual_out_nbytes = *actual_out_nbytes_ret;
+	else
+		actual_out_nbytes = out_nbytes_avail;
+
+	in_next += actual_in_nbytes;
+
+	/* CRC32 */
+	if (libdeflate_crc32(0, out, actual_out_nbytes) !=
+	    get_unaligned_le32(in_next))
+		return LIBDEFLATE_BAD_DATA;
+	in_next += 4;
+
+	/* ISIZE */
+	if ((u32)actual_out_nbytes != get_unaligned_le32(in_next))
+		return LIBDEFLATE_BAD_DATA;
+	in_next += 4;
+
+	return LIBDEFLATE_SUCCESS;
+}
+
+LIBDEFLATEAPI enum libdeflate_result
 libdeflate_gzip_decompress(struct libdeflate_decompressor *d,
 			   const void *in, size_t in_nbytes,
 			   void *out, size_t out_nbytes_avail,

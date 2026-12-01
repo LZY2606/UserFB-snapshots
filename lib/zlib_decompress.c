@@ -99,6 +99,81 @@ libdeflate_zlib_decompress_ex(struct libdeflate_decompressor *d,
 }
 
 LIBDEFLATEAPI enum libdeflate_result
+libdeflate_zlib_decompress_budget(struct libdeflate_decompressor *d,
+				  const void *in, size_t in_nbytes,
+				  void *out, size_t out_nbytes_avail,
+				  size_t *actual_out_nbytes_ret,
+				  struct libdeflate_work_budget *budget)
+{
+	const u8 *in_next = in;
+	const u8 *in_end;
+	u16 hdr;
+	size_t actual_in_nbytes;
+	size_t actual_out_nbytes;
+	enum libdeflate_result result;
+
+	if (unlikely(budget == NULL))
+		return LIBDEFLATE_BAD_DATA;
+
+	/*
+	 * Buffers larger than PTRDIFF_MAX cannot be accepted, since pointer
+	 * arithmetic would not be fully defined on such buffers.  (Just check
+	 * 'in_nbytes' here; 'out_nbytes_avail' is checked later.)
+	 */
+	if (unlikely(in_nbytes < ZLIB_MIN_OVERHEAD || in_nbytes > PTRDIFF_MAX))
+		return LIBDEFLATE_BAD_DATA;
+	in_end = in_next + in_nbytes;
+
+	/* 2 byte header: CMF and FLG  */
+	hdr = get_unaligned_be16(in_next);
+	in_next += 2;
+
+	/* FCHECK */
+	if ((hdr % 31) != 0)
+		return LIBDEFLATE_BAD_DATA;
+
+	/* CM */
+	if (((hdr >> 8) & 0xF) != ZLIB_CM_DEFLATE)
+		return LIBDEFLATE_BAD_DATA;
+
+	/* CINFO */
+	if ((hdr >> 12) > ZLIB_CINFO_32K_WINDOW)
+		return LIBDEFLATE_BAD_DATA;
+
+	/* FDICT */
+	if ((hdr >> 5) & 1)
+		return LIBDEFLATE_BAD_DATA;
+
+	/* Compressed data  */
+	result = libdeflate_deflate_decompress_ex_budget(
+		d, in_next, in_end - ZLIB_FOOTER_SIZE - in_next,
+		out, out_nbytes_avail,
+		&actual_in_nbytes, actual_out_nbytes_ret, budget);
+	if (result == LIBDEFLATE_BUDGET_EXHAUSTED) {
+		if (actual_out_nbytes_ret != NULL)
+			*actual_out_nbytes_ret = budget->output_prefix;
+		return result;
+	}
+	if (result != LIBDEFLATE_SUCCESS)
+		return result;
+
+	if (actual_out_nbytes_ret)
+		actual_out_nbytes = *actual_out_nbytes_ret;
+	else
+		actual_out_nbytes = out_nbytes_avail;
+
+	in_next += actual_in_nbytes;
+
+	/* ADLER32  */
+	if (libdeflate_adler32(1, out, actual_out_nbytes) !=
+	    get_unaligned_be32(in_next))
+		return LIBDEFLATE_BAD_DATA;
+	in_next += 4;
+
+	return LIBDEFLATE_SUCCESS;
+}
+
+LIBDEFLATEAPI enum libdeflate_result
 libdeflate_zlib_decompress(struct libdeflate_decompressor *d,
 			   const void *in, size_t in_nbytes,
 			   void *out, size_t out_nbytes_avail,

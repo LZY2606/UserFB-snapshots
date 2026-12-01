@@ -54,6 +54,42 @@
 #endif
 
 /*
+ * Work-budget accounting primitive.
+ *
+ * BUDGET_CHARGE(budget, ph, prefix_cursor) charges one billing unit for the
+ * operation that is about to start, in the canonical order documented in
+ * libdeflate.h.  'ph' is one of the LIBDEFLATE_BUDGET_PHASE_* values and is
+ * stored in the report's 'phase' field; 'prefix_cursor' is a pointer to the
+ * first output byte that has not yet been delivered (i.e. the current write
+ * cursor) and is used to record the valid paid output prefix in the report.
+ * Note the parameter is named 'ph' rather than 'phase' so that it does not
+ * also substitute the 'phase' member name in 'budget_->phase'.
+ *
+ * The charge happens *before* the operation: if the per-call limit has been
+ * reached, the operation is skipped and the decompression returns
+ * LIBDEFLATE_BUDGET_EXHAUSTED.  The rejected unit is not counted in
+ * 'budget->used'; on exhaustion 'used' equals 'limit'.  When 'budget' is
+ * NULL (the legacy entry points), the macro is a no-op apart from a
+ * predictable NULL test, and the original decode paths are used unchanged.
+ *
+ * The macro returns directly from ADD_SUFFIX(deflate_decompress), which is
+ * the only function in this template that uses it.
+ */
+#define BUDGET_CHARGE(budget, ph, prefix_cursor)				\
+	do {									\
+		struct libdeflate_work_budget * const budget_ = (budget);	\
+		if (unlikely(budget_ != NULL)) {				\
+			budget_->phase = (unsigned)(ph);			\
+			budget_->output_prefix =				\
+				(size_t)((const u8 *)(prefix_cursor) -		\
+					 (const u8 *)out);			\
+			if (budget_->used >= budget_->limit)			\
+				return LIBDEFLATE_BUDGET_EXHAUSTED;		\
+			budget_->used++;					\
+		}								\
+	} while (0)
+
+/*
  * Fill all compound litlen main-table entries whose two codewords have combined
  * length 'total_cw_len' (2-literal pairs and fused literal+length pairs for
  * length symbols in [FIRST_SHORT_LENSYM, LAST_SHORT_LENSYM]), writing at index
@@ -1406,7 +1442,8 @@ ADD_SUFFIX(deflate_decompress)(struct libdeflate_decompressor * restrict d,
 			       const void * restrict in, size_t in_nbytes,
 			       void * restrict out, size_t out_nbytes_avail,
 			       size_t *actual_in_nbytes_ret,
-			       size_t *actual_out_nbytes_ret)
+			       size_t *actual_out_nbytes_ret,
+			       struct libdeflate_work_budget * restrict budget)
 {
 	u8 *out_next = out;
 	u8 * const out_end = out_next + out_nbytes_avail;
@@ -1433,6 +1470,12 @@ ADD_SUFFIX(deflate_decompress)(struct libdeflate_decompressor * restrict d,
 next_block:
 	/* Starting to read the next block */
 	;
+
+	/*
+	 * One unit per block header, charged before BFINAL/BTYPE is read.
+	 * This also covers a zero-length stored block.
+	 */
+	BUDGET_CHARGE(budget, LIBDEFLATE_BUDGET_PHASE_BLOCK_HEADER, out_next);
 
 	STATIC_ASSERT(CAN_CONSUME(1 + 2 + 5 + 5 + 4 + 3));
 	REFILL_BITS();
@@ -1480,6 +1523,9 @@ next_block:
 		 */
 		STATIC_ASSERT(DEFLATE_MAX_PRE_CODEWORD_LEN == (1 << 3) - 1);
 		if (CAN_CONSUME(3 * (DEFLATE_NUM_PRECODE_SYMS - 1))) {
+			BUDGET_CHARGE(budget,
+				       LIBDEFLATE_BUDGET_PHASE_PRECODE_LENGTH,
+				       out_next);
 			d->u.precode_lens[deflate_precode_lens_permutation[0]] =
 				(bitbuf >> 17) & BITMASK(3);
 			bitbuf >>= 20;
@@ -1487,6 +1533,9 @@ next_block:
 			REFILL_BITS();
 			i = 1;
 			do {
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_PRECODE_LENGTH,
+					      out_next);
 				d->u.precode_lens[deflate_precode_lens_permutation[i]] =
 					bitbuf & BITMASK(3);
 				bitbuf >>= 3;
@@ -1499,6 +1548,9 @@ next_block:
 			do {
 				if ((u8)bitsleft < 3)
 					REFILL_BITS();
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_PRECODE_LENGTH,
+					      out_next);
 				d->u.precode_lens[deflate_precode_lens_permutation[i]] =
 					bitbuf & BITMASK(3);
 				bitbuf >>= 3;
@@ -1522,6 +1574,16 @@ next_block:
 				REFILL_BITS();
 
 			/*
+			 * One unit for preparing to decode this code-length
+			 * symbol (a precode symbol describing a literal/length
+			 * or distance code length).  Charged before the table
+			 * lookup.
+			 */
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SYMBOL,
+				      out_next);
+
+			/*
 			 * The code below assumes that the precode decode table
 			 * doesn't have any subtables.
 			 */
@@ -1535,7 +1597,10 @@ next_block:
 			presym = entry >> 16;
 
 			if (presym < 16) {
-				/* Explicit codeword length */
+				/* Explicit codeword length: one expanded slot */
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SLOT,
+					      out_next);
 				d->u.l.lens[i++] = presym;
 				continue;
 			}
@@ -1573,30 +1638,57 @@ next_block:
 				rep_count = 3 + (bitbuf & BITMASK(2));
 				bitbuf >>= 2;
 				bitsleft -= 2;
-				d->u.l.lens[i + 0] = rep_val;
-				d->u.l.lens[i + 1] = rep_val;
-				d->u.l.lens[i + 2] = rep_val;
-				d->u.l.lens[i + 3] = rep_val;
-				d->u.l.lens[i + 4] = rep_val;
-				d->u.l.lens[i + 5] = rep_val;
-				i += rep_count;
+				if (budget != NULL) {
+					/* Charge each expanded slot in order,
+					 * writing only the slots being paid
+					 * for. */
+					unsigned k;
+					for (k = 0; k < rep_count; k++) {
+						BUDGET_CHARGE(
+							budget,
+							LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SLOT,
+							out_next);
+						d->u.l.lens[i + k] = rep_val;
+					}
+					i += rep_count;
+				} else {
+					d->u.l.lens[i + 0] = rep_val;
+					d->u.l.lens[i + 1] = rep_val;
+					d->u.l.lens[i + 2] = rep_val;
+					d->u.l.lens[i + 3] = rep_val;
+					d->u.l.lens[i + 4] = rep_val;
+					d->u.l.lens[i + 5] = rep_val;
+					i += rep_count;
+				}
 			} else if (presym == 17) {
 				/* Repeat zero 3 - 10 times. */
 				STATIC_ASSERT(3 + BITMASK(3) == 10);
 				rep_count = 3 + (bitbuf & BITMASK(3));
 				bitbuf >>= 3;
 				bitsleft -= 3;
-				d->u.l.lens[i + 0] = 0;
-				d->u.l.lens[i + 1] = 0;
-				d->u.l.lens[i + 2] = 0;
-				d->u.l.lens[i + 3] = 0;
-				d->u.l.lens[i + 4] = 0;
-				d->u.l.lens[i + 5] = 0;
-				d->u.l.lens[i + 6] = 0;
-				d->u.l.lens[i + 7] = 0;
-				d->u.l.lens[i + 8] = 0;
-				d->u.l.lens[i + 9] = 0;
-				i += rep_count;
+				if (budget != NULL) {
+					unsigned k;
+					for (k = 0; k < rep_count; k++) {
+						BUDGET_CHARGE(
+							budget,
+							LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SLOT,
+							out_next);
+						d->u.l.lens[i + k] = 0;
+					}
+					i += rep_count;
+				} else {
+					d->u.l.lens[i + 0] = 0;
+					d->u.l.lens[i + 1] = 0;
+					d->u.l.lens[i + 2] = 0;
+					d->u.l.lens[i + 3] = 0;
+					d->u.l.lens[i + 4] = 0;
+					d->u.l.lens[i + 5] = 0;
+					d->u.l.lens[i + 6] = 0;
+					d->u.l.lens[i + 7] = 0;
+					d->u.l.lens[i + 8] = 0;
+					d->u.l.lens[i + 9] = 0;
+					i += rep_count;
+				}
 			} else {
 				/* Repeat zero 11 - 138 times. */
 				STATIC_ASSERT(11 + BITMASK(7) == 138);
@@ -1604,8 +1696,20 @@ next_block:
 				bitbuf >>= 7;
 				bitsleft -= 7;
 				STATIC_ASSERT(sizeof(d->u.l.lens[0]) == 1);
-				memset(&d->u.l.lens[i], 0, 138);
-				i += rep_count;
+				if (budget != NULL) {
+					unsigned k;
+					for (k = 0; k < rep_count; k++) {
+						BUDGET_CHARGE(
+							budget,
+							LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SLOT,
+							out_next);
+						d->u.l.lens[i + k] = 0;
+					}
+					i += rep_count;
+				} else {
+					memset(&d->u.l.lens[i], 0, 138);
+					i += rep_count;
+				}
 			}
 		} while (i < num_litlen_syms + num_offset_syms);
 
@@ -1646,9 +1750,25 @@ next_block:
 			return LIBDEFLATE_INSUFFICIENT_SPACE;
 		SAFETY_CHECK(len <= in_end - in_next);
 
-		memcpy(out_next, in_next, len);
-		in_next += len;
-		out_next += len;
+		if (budget != NULL) {
+			/*
+			 * Bounded byte-at-a-time delivery: each stored byte is
+			 * charged before it is written, so a budget stop leaves
+			 * every unpaid output position untouched.
+			 */
+			size_t k;
+			for (k = 0; k < len; k++) {
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE,
+					      out_next);
+				*out_next++ = in_next[k];
+			}
+			in_next += len;
+		} else {
+			memcpy(out_next, in_next, len);
+			in_next += len;
+			out_next += len;
+		}
 
 		goto block_done;
 
@@ -1720,7 +1840,21 @@ next_block:
 have_decode_tables:
 	litlen_tablemask = ((u32)1 << d->litlen_tablebits) - 1;
 
-	if (in_next < in_fastloop_end && out_next < out_fastloop_end) {
+	/*
+	 * Metered calls always take the bounded generic loop below instead of
+	 * the speculative fastloop.  The fastloop decodes several semantic
+	 * symbols per iteration and uses word/SIMD copies that may write a
+	 * bounded overrun past the logical output end; neither fits the
+	 * requirement that every charge be ordered at its semantic operation
+	 * and that an unpaid output position retain its pre-call contents.
+	 * The generic loop bills each symbol/group/byte before its operation
+	 * and writes output one byte at a time (including matches), which is
+	 * the bounded slow path used for the whole metered call.  The legacy
+	 * entry points pass budget == NULL and continue through this fastloop
+	 * exactly as before.
+	 */
+	if (budget == NULL &&
+	    in_next < in_fastloop_end && out_next < out_fastloop_end) {
 		struct fastloop_ctx ctx = {
 			.out = out,
 			.in_next = in_next,
@@ -1765,6 +1899,14 @@ fastloop_done:
 	 * their respective buffers.  Usually this loop isn't performance-
 	 * critical, as most time is spent in the fastloop above instead.  We
 	 * therefore omit some optimizations here in favor of smaller code.
+	 *
+	 * It is also the metered body path: every semantic event is charged in
+	 * canonical order immediately before its operation, and every output
+	 * byte is charged before it is written.  Compound table entries (two
+	 * literals, or a fused literal+length) are split back into their
+	 * semantic symbols so the first rejection point is the same as in a
+	 * fully sequential decode, even though the table lookup merged the
+	 * steps.
 	 */
 	for (;;) {
 		u32 length, offset;
@@ -1789,12 +1931,25 @@ fastloop_done:
 			bitsleft -= entry;
 		}
 		if (entry & HUFFDEC_LITERAL) {
+			/* First literal of this entry (a double-literal entry
+			 * carries a second literal below). */
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_LITERAL, out_next);
 			if (unlikely(out_next == out_end))
 				return LIBDEFLATE_INSUFFICIENT_SPACE;
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE,
+				      out_next);
 			*out_next++ = entry >> HUFFDEC_LITERAL1_SHIFT;
 			if (entry & HUFFDEC_DOUBLE_LITERAL) {
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_LITERAL,
+					      out_next);
 				if (unlikely(out_next == out_end))
 					return LIBDEFLATE_INSUFFICIENT_SPACE;
+				BUDGET_CHARGE(budget,
+					      LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE,
+					      out_next);
 				*out_next++ = entry >> HUFFDEC_LITERAL2_SHIFT;
 			}
 			continue;
@@ -1807,16 +1962,37 @@ fastloop_done:
 		 */
 		if (unlikely(entry & HUFFDEC_EXCEPTIONAL)) {
 			ASSERT(entry & HUFFDEC_END_OF_BLOCK);
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_END_OF_BLOCK,
+				      out_next);
 			goto block_done;
 		}
 		if (entry & HUFFDEC_LIT_LENGTH) {
+			/*
+			 * Fused (literal, length) entry: the leading literal is
+			 * the first semantic symbol in stream order, so bill
+			 * its symbol and its output byte before the
+			 * length/distance group unit below.
+			 */
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_LITERAL, out_next);
 			if (unlikely(out_next == out_end))
 				return LIBDEFLATE_INSUFFICIENT_SPACE;
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE,
+				      out_next);
 			*out_next++ = entry >> HUFFDEC_LITERAL2_SHIFT;
 			length = (entry >> 16) & SHORT_LENSYM_BASE_MASK;
 		} else {
 			length = entry >> 16;
 		}
+		/*
+		 * One unit for the whole length/distance group (length symbol
+		 * plus its extra bits, distance symbol plus its extra bits),
+		 * charged before the group's remaining decoding and validation.
+		 */
+		BUDGET_CHARGE(budget,
+			      LIBDEFLATE_BUDGET_PHASE_MATCH_GROUP, out_next);
 		STATIC_ASSERT(LENGTH_MAXBITS < 32);
 		length += EXTRACT_VARBITS8(saved_bitbuf, entry) >>
 			  ((entry >> 8) & 0x1F);
@@ -1846,10 +2022,16 @@ fastloop_done:
 		dst = out_next;
 		out_next += length;
 
+		/*
+		 * Copy the match one byte at a time, charging each delivered
+		 * byte immediately before its write.  Forward byte-wise copy
+		 * also implements overlapping matches (offset < length)
+		 * correctly, and there are no speculative overwrites.
+		 */
 		STATIC_ASSERT(DEFLATE_MIN_MATCH_LEN == 3);
-		*dst++ = *src++;
-		*dst++ = *src++;
 		do {
+			BUDGET_CHARGE(budget,
+				      LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE, dst);
 			*dst++ = *src++;
 		} while (dst < out_next);
 	}
@@ -1885,6 +2067,15 @@ block_done:
 		if (out_next != out_end)
 			return LIBDEFLATE_SHORT_OUTPUT;
 	}
+
+	/*
+	 * On full success every output byte has been delivered and charged;
+	 * the last BUDGET_CHARGE() may have recorded the cursor just before
+	 * the final byte, so publish the complete valid prefix here.
+	 */
+	if (budget != NULL)
+		budget->output_prefix = (size_t)(out_next - (u8 *)out);
+
 	return LIBDEFLATE_SUCCESS;
 }
 

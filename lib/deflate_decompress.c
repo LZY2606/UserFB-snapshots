@@ -965,7 +965,8 @@ typedef enum libdeflate_result (*decompress_func_t)
 	(struct libdeflate_decompressor * restrict d,
 	 const void * restrict in, size_t in_nbytes,
 	 void * restrict out, size_t out_nbytes_avail,
-	 size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret);
+	 size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret,
+	 struct libdeflate_work_budget * restrict budget);
 
 struct fastloop_ctx {
 	/*
@@ -996,13 +997,22 @@ enum fastloop_result {
 #  include "arm/decompress_impl.h"
 #endif
 
-#ifndef DEFAULT_IMPL
-#  define SUFFIX _default
+/*
+ * Always compile the plain C (SUFFIX _default) instantiation of the template.
+ * It is the fallback used when no architecture kernel is selected, and it is
+ * also the "generic path" that the test hook below forces so that metered
+ * results and counts can be cross-checked against the platform-optimized
+ * kernel (the arch kernels are themselves just other instantiations of the
+ * same instrumented template).
+ */
+#define SUFFIX _default
 #  undef ATTRIBUTES
 #  undef EXTRACT_VARBITS
 #  undef EXTRACT_VARBITS8
 #  undef COPY_MATCH
 #  include "decompress_template.h"
+
+#ifndef DEFAULT_IMPL
 #  define DEFAULT_IMPL deflate_decompress_default
 #endif
 
@@ -1011,7 +1021,8 @@ static enum libdeflate_result
 dispatch_decomp(struct libdeflate_decompressor * restrict d,
 		const void * restrict in, size_t in_nbytes,
 		void * restrict out, size_t out_nbytes_avail,
-		size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret);
+		size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret,
+		struct libdeflate_work_budget * restrict budget);
 
 static LIBDEFLATE_ATOMIC(decompress_func_t) decompress_func = dispatch_decomp;
 
@@ -1020,7 +1031,8 @@ static enum libdeflate_result
 dispatch_decomp(struct libdeflate_decompressor * restrict d,
 		const void * restrict in, size_t in_nbytes,
 		void * restrict out, size_t out_nbytes_avail,
-		size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret)
+		size_t *actual_in_nbytes_ret, size_t *actual_out_nbytes_ret,
+		struct libdeflate_work_budget * restrict budget)
 {
 	decompress_func_t f = arch_select_decompress_func();
 
@@ -1029,13 +1041,49 @@ dispatch_decomp(struct libdeflate_decompressor * restrict d,
 
 	LIBDEFLATE_ATOMIC_STORE_RELAXED(&decompress_func, f);
 	return f(d, in, in_nbytes, out, out_nbytes_avail,
-		 actual_in_nbytes_ret, actual_out_nbytes_ret);
+		 actual_in_nbytes_ret, actual_out_nbytes_ret, budget);
 }
 #  define decompress_impl LIBDEFLATE_ATOMIC_LOAD_RELAXED(&decompress_func)
 #else
-/* The best implementation is statically known, so call it directly. */
-#  define decompress_impl DEFAULT_IMPL
+/*
+ * The best implementation is statically known (e.g. the NEON kernel on
+ * arm64 or the BMI2 kernel compiled with native support).  Route through an
+ * atomic function pointer anyway so the test hook can temporarily select the
+ * generic instantiation.
+ */
+static LIBDEFLATE_ATOMIC(decompress_func_t) decompress_func = DEFAULT_IMPL;
+#  define decompress_impl LIBDEFLATE_ATOMIC_LOAD_RELAXED(&decompress_func)
 #endif
+
+/* Test-only dispatch hook; defined below.  Declared here to satisfy
+ * -Wmissing-prototypes for the exported symbol. */
+LIBDEFLATEAPI void
+libdeflate_test_force_generic_decompressor(int force_generic);
+
+/*
+ * Test-only hook: force all subsequent decompression calls in this process to
+ * use the generic C instantiation (force_generic != 0), or restore the normal
+ * platform-selected implementation (force_generic == 0).  This is used by the
+ * task checks to compare the generic path against the dispatched optimized
+ * kernel with identical inputs and budgets.  It is not part of the documented
+ * public API and is not thread-safe with concurrent decompression calls.
+ */
+LIBDEFLATEAPI void
+libdeflate_test_force_generic_decompressor(int force_generic)
+{
+	if (force_generic) {
+		LIBDEFLATE_ATOMIC_STORE_RELAXED(&decompress_func,
+					       deflate_decompress_default);
+	} else {
+#ifdef arch_select_decompress_func
+		LIBDEFLATE_ATOMIC_STORE_RELAXED(&decompress_func,
+					       dispatch_decomp);
+#else
+		LIBDEFLATE_ATOMIC_STORE_RELAXED(&decompress_func,
+					       DEFAULT_IMPL);
+#endif
+	}
+}
 
 /*
  * This is the main DEFLATE decompression routine.  See libdeflate.h for the
@@ -1045,12 +1093,18 @@ dispatch_decomp(struct libdeflate_decompressor * restrict d,
  * handles calling the appropriate implementation depending on the CPU features
  * at runtime.
  */
+/*
+ * Core raw DEFLATE decompression entry, with an optional work budget.
+ * When 'budget' is NULL this is exactly the legacy implementation and return
+ * convention used by libdeflate_deflate_decompress_ex().
+ */
 LIBDEFLATEAPI enum libdeflate_result
-libdeflate_deflate_decompress_ex(struct libdeflate_decompressor *d,
-				 const void *in, size_t in_nbytes,
-				 void *out, size_t out_nbytes_avail,
-				 size_t *actual_in_nbytes_ret,
-				 size_t *actual_out_nbytes_ret)
+libdeflate_deflate_decompress_ex_budget(struct libdeflate_decompressor *d,
+					 const void *in, size_t in_nbytes,
+					 void *out, size_t out_nbytes_avail,
+					 size_t *actual_in_nbytes_ret,
+					 size_t *actual_out_nbytes_ret,
+					 struct libdeflate_work_budget *budget)
 {
 	static u8 dummy;
 
@@ -1072,8 +1126,51 @@ libdeflate_deflate_decompress_ex(struct libdeflate_decompressor *d,
 	else if (unlikely(out_nbytes_avail > PTRDIFF_MAX))
 		return LIBDEFLATE_BAD_DATA;
 
+	/* The ledger is per call; never inherit state from a previous call. */
+	if (budget != NULL) {
+		budget->used = 0;
+		budget->phase = LIBDEFLATE_BUDGET_PHASE_BLOCK_HEADER;
+		budget->output_prefix = 0;
+	}
+
 	return decompress_impl(d, in, in_nbytes, out, out_nbytes_avail,
-			       actual_in_nbytes_ret, actual_out_nbytes_ret);
+			       actual_in_nbytes_ret, actual_out_nbytes_ret,
+			       budget);
+}
+
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_deflate_decompress_ex(struct libdeflate_decompressor *d,
+				 const void *in, size_t in_nbytes,
+				 void *out, size_t out_nbytes_avail,
+				 size_t *actual_in_nbytes_ret,
+				 size_t *actual_out_nbytes_ret)
+{
+	return libdeflate_deflate_decompress_ex_budget(
+		d, in, in_nbytes, out, out_nbytes_avail,
+		actual_in_nbytes_ret, actual_out_nbytes_ret, NULL);
+}
+
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_deflate_decompress_budget(struct libdeflate_decompressor *d,
+				     const void *in, size_t in_nbytes,
+				     void *out, size_t out_nbytes_avail,
+				     size_t *actual_out_nbytes_ret,
+				     struct libdeflate_work_budget *budget)
+{
+	enum libdeflate_result result;
+
+	if (unlikely(budget == NULL))
+		return LIBDEFLATE_BAD_DATA;
+
+	result = libdeflate_deflate_decompress_ex_budget(
+		d, in, in_nbytes, out, out_nbytes_avail,
+		NULL, actual_out_nbytes_ret, budget);
+
+	if (result == LIBDEFLATE_BUDGET_EXHAUSTED &&
+	    actual_out_nbytes_ret != NULL)
+		*actual_out_nbytes_ret = budget->output_prefix;
+
+	return result;
 }
 
 LIBDEFLATEAPI enum libdeflate_result

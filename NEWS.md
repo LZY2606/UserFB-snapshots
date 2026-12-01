@@ -56,6 +56,22 @@
 * The `*_compress_bound()` functions now clamp the returned size to `SIZE_MAX`
   if the computed size would have been greater than that.
 
+* Added optional work-budgeted decompression entry points:
+  `libdeflate_deflate_decompress_budget()`,
+  `libdeflate_deflate_decompress_ex_budget()`,
+  `libdeflate_zlib_decompress_budget()`, and
+  `libdeflate_gzip_decompress_budget()`.  They accept a
+  `struct libdeflate_work_budget` with a per-call limit of abstract DEFLATE
+  decode units and return `LIBDEFLATE_BUDGET_EXHAUSTED` when the limit is
+  reached, reporting the stopping phase, the number of units used, and the
+  length of the valid paid output prefix.  Billing follows a fixed semantic
+  order (block headers, dynamic precode lengths and code-length expansion,
+  body symbols and length/distance groups, then per-byte output delivery),
+  and budgeted calls use a bounded byte-precise write path so that unpaid
+  output positions keep their previous contents.  The existing entry points
+  and their return conventions are unchanged.  The units are accounting
+  events, not CPU cycles or a latency bound.
+
 ## Version 1.26
 
 * Added support for compression level -1 as an alias for the default compression

@@ -211,6 +211,117 @@ enum libdeflate_result {
 	/* The data would have decompressed to more than 'out_nbytes_avail'
 	 * bytes.  */
 	LIBDEFLATE_INSUFFICIENT_SPACE = 3,
+
+	/* A work budget was supplied and the decompression had to stop before
+	 * the stream was fully decoded because the budget was exhausted.  The
+	 * budget report (see 'struct libdeflate_work_budget') describes the
+	 * stopping point and the length of the valid output prefix.  This
+	 * result only means that the budget prevented further progress; it does
+	 * not imply anything about the validity of the not-yet-read parts of
+	 * the stream, and any format error actually encountered before the
+	 * stop is still reported as LIBDEFLATE_BAD_DATA.  */
+	LIBDEFLATE_BUDGET_EXHAUSTED = 4,
+};
+
+/*
+ * Phases of the metered DEFLATE decode, in the canonical billing order used
+ * by the work-budget entry points.  Each phase corresponds to one class of
+ * billing unit (see struct libdeflate_work_budget).
+ */
+enum libdeflate_budget_phase {
+	/* Starting to read a BFINAL/BTYPE block header (one unit per block,
+	 * including zero-length stored blocks).  */
+	LIBDEFLATE_BUDGET_PHASE_BLOCK_HEADER = 0,
+
+	/* Reading one explicitly transmitted precode code length in a dynamic
+	 * block (one unit per HCLEN+4 three-bit value, in transmission
+	 * order).  */
+	LIBDEFLATE_BUDGET_PHASE_PRECODE_LENGTH = 1,
+
+	/* About to decode one code-length symbol with the precode Huffman
+	 * code, i.e. one symbol describing the literal/length or distance
+	 * code lengths.  */
+	LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SYMBOL = 2,
+
+	/* One code-length slot produced by a decoded code-length symbol
+	 * (one unit per expanded slot; a literal code-length symbol expands
+	 * to one slot, while symbols 16/17/18 expand to their repeat count).
+	 */
+	LIBDEFLATE_BUDGET_PHASE_CODE_LENGTH_SLOT = 3,
+
+	/* Decoding one literal symbol in the main body.  */
+	LIBDEFLATE_BUDGET_PHASE_LITERAL = 4,
+
+	/* Decoding the end-of-block symbol.  */
+	LIBDEFLATE_BUDGET_PHASE_END_OF_BLOCK = 5,
+
+	/* Decoding one length/distance group: a length symbol together with
+	 * its extra bits and a distance symbol together with its extra bits.
+	 * A fused literal+length table entry still bills its leading literal
+	 * separately, before this unit.  */
+	LIBDEFLATE_BUDGET_PHASE_MATCH_GROUP = 6,
+
+	/* About to deliver one byte to the output buffer.  Every output byte
+	 * is billed this way, whether it comes from a stored block, a literal,
+	 * or a match copy (including overlapping matches).  */
+	LIBDEFLATE_BUDGET_PHASE_OUTPUT_BYTE = 7,
+};
+
+/*
+ * Optional per-call work budget for the *_decompress_budget() entry points.
+ *
+ * The budget is a *coarse, deterministic accounting of DEFLATE decode work*,
+ * not a measure of CPU time or of real CPU cycles.  One billing unit is one
+ * of the named semantic events in enum libdeflate_budget_phase, charged in
+ * the fixed order documented there (semantic order first, then byte order
+ * for output delivery).  A unit can correspond to anything from a single
+ * bit-field read to a Huffman table lookup; the cost in real instructions,
+ * cache traffic, and elapsed time varies widely with the stream and the
+ * CPU.  Consequently the budget gives no precise upper bound on machine
+ * latency or CPU cycles, and it is not a substitute for the caller's own
+ * limits on input size, output buffer size, or wall-clock time.
+ *
+ * The ledger is per call: the library resets 'used', 'phase', and
+ * 'output_prefix' at the start of every budgeted call.  The same
+ * 'struct libdeflate_decompressor' may therefore be reused freely after a
+ * budget-exhausted call; no ledger state is kept in the decompressor.
+ *
+ * Fields:
+ *
+ *	limit (in)
+ *		Maximum number of billing units the call may successfully
+ *		charge.  The first charge that would make 'used' exceed
+ *		'limit' is not performed: the corresponding decode operation
+ *		is skipped and the call returns LIBDEFLATE_BUDGET_EXHAUSTED.
+ *		Use UINT64_MAX (or any value at least as large as the stream's
+ *		total charge count) to meter without stopping.
+ *
+ *	used (out)
+ *		Number of units successfully charged before the call returned.
+ *		On LIBDEFLATE_BUDGET_EXHAUSTED this equals 'limit' (all
+ *		allowed units were consumed; the rejected charge is not
+ *		counted).  On LIBDEFLATE_SUCCESS it is the stream's total
+ *		charge count.  If a format error is found after some charges
+ *		succeeded, the units already charged remain reflected here.
+ *
+ *	phase (out)
+ *		The phase of the charge that stopped the call (the rejected
+ *		charge on LIBDEFLATE_BUDGET_EXHAUSTED), or the phase of the
+ *		last charged event otherwise.
+ *
+ *	output_prefix (out)
+ *		Length of the valid output prefix that has been paid for and
+ *		written.  Bytes at offsets >= this length in the caller's
+ *		output buffer are guaranteed to retain their contents from
+ *		before the call (budgeted calls use a bounded, byte-precise
+ *		write path with no speculative overwrites).  The prefix is
+ *		always a prefix of the stream's true decompressed output.
+ */
+struct libdeflate_work_budget {
+	uint64_t limit;
+	uint64_t used;
+	unsigned phase;
+	size_t output_prefix;
 };
 
 /*
@@ -321,6 +432,64 @@ libdeflate_gzip_decompress_ex(struct libdeflate_decompressor *decompressor,
 			      void *out, size_t out_nbytes_avail,
 			      size_t *actual_in_nbytes_ret,
 			      size_t *actual_out_nbytes_ret);
+
+/*
+ * Work-budgeted variants of the single-member raw DEFLATE, zlib, and gzip
+ * decompression entry points.  They have the same buffer handling and return
+ * conventions as the corresponding non-budgeted functions (including the
+ * zlib Adler-32 and gzip CRC-32/ISIZE trailer checks and the gzip/zlib header
+ * validation), except that decoding is metered through 'budget' and may stop
+ * early with LIBDEFLATE_BUDGET_EXHAUSTED.
+ *
+ * 'budget' must be non-NULL and is reset at the start of the call.  When the
+ * budget is not exhausted and the stream is valid, the result and the output
+ * are identical to the legacy entry points; the legacy functions themselves
+ * always take the original unmetered implementation path.
+ *
+ * On LIBDEFLATE_BUDGET_EXHAUSTED, 'budget->used', 'budget->phase', and
+ * 'budget->output_prefix' describe the stop, and if 'actual_out_nbytes_ret'
+ * is non-NULL it is set to 'budget->output_prefix'.  No decompression state
+ * is retained in the decompressor, so the same decompressor can immediately
+ * be used for another call (with or without a budget).
+ *
+ * The budget counts only the DEFLATE decode events listed in
+ * 'enum libdeflate_budget_phase'; wrapper header parsing and checksum
+ * verification are not metered.  See 'struct libdeflate_work_budget' for the
+ * meaning of a unit and its relationship to real CPU work.
+ */
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_deflate_decompress_budget(struct libdeflate_decompressor *decompressor,
+				     const void *in, size_t in_nbytes,
+				     void *out, size_t out_nbytes_avail,
+				     size_t *actual_out_nbytes_ret,
+				     struct libdeflate_work_budget *budget);
+
+/*
+ * Full '..._ex' form of libdeflate_deflate_decompress_budget(), also
+ * returning the number of compressed input bytes consumed.  Passing NULL for
+ * 'budget' makes this equivalent to libdeflate_deflate_decompress_ex().
+ */
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_deflate_decompress_ex_budget(struct libdeflate_decompressor *decompressor,
+					 const void *in, size_t in_nbytes,
+					 void *out, size_t out_nbytes_avail,
+					 size_t *actual_in_nbytes_ret,
+					 size_t *actual_out_nbytes_ret,
+					 struct libdeflate_work_budget *budget);
+
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_zlib_decompress_budget(struct libdeflate_decompressor *decompressor,
+				  const void *in, size_t in_nbytes,
+				  void *out, size_t out_nbytes_avail,
+				  size_t *actual_out_nbytes_ret,
+				  struct libdeflate_work_budget *budget);
+
+LIBDEFLATEAPI enum libdeflate_result
+libdeflate_gzip_decompress_budget(struct libdeflate_decompressor *decompressor,
+				  const void *in, size_t in_nbytes,
+				  void *out, size_t out_nbytes_avail,
+				  size_t *actual_out_nbytes_ret,
+				  struct libdeflate_work_budget *budget);
 
 /*
  * libdeflate_free_decompressor() frees a decompressor that was allocated with
