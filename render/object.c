@@ -8,6 +8,8 @@
 #include "renderer.h"
 #include "state.h"
 
+#include <math.h>
+
 // Frustum culling helper function
 static int frustum_cull_triangle(Vec4f a, Vec4f b, Vec4f c) {
   // Simple frustum culling - check if all vertices are outside any plane
@@ -223,15 +225,130 @@ int object_render(void *this, Mat4 m, Renderer *r) {
           if (interpInvW == 0) {
             continue;
           }
-          const float textCoordx =
-              (w0 * tca.x + w1 * tcb.x + w2 * tcc.x) / interpInvW;
-          const float textCoordy =
-              (w0 * tca.y + w1 * tcb.y + w2 * tcc.y) / interpInvW;
 
-          Pixel text = texture_readF(o->material->texture,
-                                     (Vec2f){textCoordx, textCoordy});
-          texture_draw(&r->framebuffer, (Vec2i){x, y},
-                       pixelMul(text, diffuseLight));
+          Pixel base;
+          if (o->material->texture != 0) {
+            const float textCoordx =
+                (w0 * tca.x + w1 * tcb.x + w2 * tcc.x) / interpInvW;
+            const float textCoordy =
+                (w0 * tca.y + w1 * tcb.y + w2 * tcc.y) / interpInvW;
+
+            base = texture_readF(o->material->texture,
+                                 (Vec2f){textCoordx, textCoordy});
+          } else {
+            // A material without a texture shades against white.
+            base = pixelFromRGBA(255, 255, 255, 255);
+          }
+
+          if (o->material->wave.field != 0) {
+            /* Wave path. Recover the object-local fragment position with
+             * the same perspective quotient as the UVs and differentiate
+             * that exact quotient against the integer screen steps. The
+             * integer triangle, barycentric weights and sample position are
+             * the ones this rasterizer already uses. */
+            double posv[3][3] = {
+                {(double)ver1->x, (double)ver1->y, (double)ver1->z},
+                {(double)ver2->x, (double)ver2->y, (double)ver2->z},
+                {(double)ver3->x, (double)ver3->y, (double)ver3->z}};
+            const double inv_w[3] = {(double)invAw, (double)invBw,
+                                     (double)invCw};
+            /* Weight increments per +1 screen x / y step, matching the
+             * loop updates (w0 += A12/B12, w1 += A20/B20, w2 += A01/B01). */
+            const double dwx[3] = {(double)A12, (double)A20, (double)A01};
+            const double dwy[3] = {(double)B12, (double)B20, (double)B01};
+            const double qw[3] = {(double)w0 * inv_w[0],
+                                  (double)w1 * inv_w[1],
+                                  (double)w2 * inv_w[2]};
+            const double denom = (double)interpInvW;
+            double P[3], Px[3], Py[3];
+            double num[3] = {0.0, 0.0, 0.0};
+            double nx[3] = {0.0, 0.0, 0.0};
+            double ny[3] = {0.0, 0.0, 0.0};
+            double dx_den = 0.0, dy_den = 0.0;
+            double nloc[3];
+            double nlen;
+            double lin[3][3];
+            double det;
+            double det_sign;
+            WaveSample wave_sample;
+            Pixel wave_pixel;
+            int wv, d;
+            int wave_status;
+
+            for (wv = 0; wv < 3; ++wv) {
+              dx_den += dwx[wv] * inv_w[wv];
+              dy_den += dwy[wv] * inv_w[wv];
+              for (d = 0; d < 3; ++d) {
+                num[d] += qw[wv] * posv[wv][d];
+                nx[d] += dwx[wv] * inv_w[wv] * posv[wv][d];
+                ny[d] += dwy[wv] * inv_w[wv] * posv[wv][d];
+              }
+            }
+            for (d = 0; d < 3; ++d) {
+              P[d] = num[d] / denom;
+              Px[d] = (nx[d] - P[d] * dx_den) / denom;
+              Py[d] = (ny[d] - P[d] * dy_den) / denom;
+            }
+
+            /* Object-local face normal in the triangle's index winding;
+             * cross(P2-P1, P3-P1) is the local counterpart of the
+             * camera-space cross the legacy lighting uses. */
+            nloc[0] = (posv[1][1] - posv[0][1]) *
+                          (posv[2][2] - posv[0][2]) -
+                      (posv[1][2] - posv[0][2]) *
+                          (posv[2][1] - posv[0][1]);
+            nloc[1] = (posv[1][2] - posv[0][2]) *
+                          (posv[2][0] - posv[0][0]) -
+                      (posv[1][0] - posv[0][0]) *
+                          (posv[2][2] - posv[0][2]);
+            nloc[2] = (posv[1][0] - posv[0][0]) *
+                          (posv[2][1] - posv[0][1]) -
+                      (posv[1][1] - posv[0][1]) *
+                          (posv[2][0] - posv[0][0]);
+            nlen = sqrt(nloc[0] * nloc[0] + nloc[1] * nloc[1] +
+                        nloc[2] * nloc[2]);
+            if (nlen > 0.0) {
+              for (d = 0; d < 3; ++d)
+                nloc[d] /= nlen;
+            }
+
+            /* Linear part of the exact matrix applied to the positions
+             * above (mat4MultiplyVec4 consumes rows 0..2 as x/y/z). */
+            lin[0][0] = (double)vm.elements[0];
+            lin[0][1] = (double)vm.elements[1];
+            lin[0][2] = (double)vm.elements[2];
+            lin[1][0] = (double)vm.elements[4];
+            lin[1][1] = (double)vm.elements[5];
+            lin[1][2] = (double)vm.elements[6];
+            lin[2][0] = (double)vm.elements[8];
+            lin[2][1] = (double)vm.elements[9];
+            lin[2][2] = (double)vm.elements[10];
+            det = lin[0][0] * (lin[1][1] * lin[2][2] -
+                               lin[1][2] * lin[2][1]) -
+                  lin[0][1] * (lin[1][0] * lin[2][2] -
+                               lin[1][2] * lin[2][0]) +
+                  lin[0][2] * (lin[1][0] * lin[2][1] -
+                               lin[1][1] * lin[2][0]);
+            det_sign = det < 0.0 ? -1.0 : 1.0;
+
+            wave_status = wave_material_fragment(
+                &o->material->wave, P, Px, Py, nloc, lin, det_sign, base,
+                &wave_pixel, &wave_sample);
+            if (wave_status == WAVE_OK) {
+              texture_draw(&r->framebuffer, (Vec2i){x, y}, wave_pixel);
+              r->wave_queries += 1;
+              r->wave_leaf_evaluations += wave_sample.LeafEvaluations;
+              r->wave_node_visits += wave_sample.NodeVisits;
+            } else {
+              // A failed wave query must not drop the fragment: keep the
+              // original textured face-lighting result.
+              texture_draw(&r->framebuffer, (Vec2i){x, y},
+                           pixelMul(base, diffuseLight));
+            }
+          } else {
+            texture_draw(&r->framebuffer, (Vec2i){x, y},
+                         pixelMul(base, diffuseLight));
+          }
         } else {
           texture_draw(&r->framebuffer, (Vec2i){x, y},
                        pixelMul(pixelFromUInt8(255), diffuseLight));

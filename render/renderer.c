@@ -33,6 +33,11 @@ int renderer_render(Renderer *r) {
   int pixels = r->framebuffer.size.x * r->framebuffer.size.y;
   memset(be->getZetaBuffer(r, be), 0, pixels * sizeof(PingoDepth));
 
+  /* Wave counters count only this frame's real queries and atom evaluations. */
+  r->wave_queries = 0;
+  r->wave_leaf_evaluations = 0;
+  r->wave_node_visits = 0;
+
   be->beforeRender(r, be);
 
   // get current framebuffe from Backend

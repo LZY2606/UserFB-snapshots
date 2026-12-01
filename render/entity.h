@@ -15,3 +15,9 @@ typedef struct {
 } Entity;
 
 extern int entity_init(Entity *this, Renderable *renderable, Mat4 transform);
+
+/* Initializes an entity whose children array is owned by the caller and
+ * must outlive every render of this entity. */
+extern int entity_init_children(Entity *this, Renderable *renderable,
+                                Mat4 transform, Entity children[],
+                                size_t children_count);

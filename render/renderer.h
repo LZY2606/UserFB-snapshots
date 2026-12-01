@@ -21,6 +21,13 @@ struct Renderer {
   bool enable_backface_culling;
   bool enable_frustum_culling;
   bool enable_early_z_test;
+
+  // Wave-field work actually performed during the current renderer_render()
+  // call. Reset to zero at the start of every frame; wave queries on
+  // materials without a binding contribute nothing.
+  size_t wave_queries;
+  size_t wave_leaf_evaluations;
+  size_t wave_node_visits;
 };
 
 extern int renderer_render(Renderer *);
