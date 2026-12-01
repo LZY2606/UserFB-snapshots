@@ -1,0 +1,3 @@
+[INFO] encoded 25 frames in 29 NAL units
+[INFO] plan images=25 reconstructed=5 peak_slots=5 wrote .task-build/range-preview.xvc and .task-build/range-preview.yuv (13824 bytes)
+RANGE_PREVIEW frames=3 PASS

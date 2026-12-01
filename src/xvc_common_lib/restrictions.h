@@ -240,6 +240,7 @@ private:
   friend class Decoder;
   friend class ThreadDecoder;
   friend class ThreadEncoder;
+  friend void SetRangeDecoderRestrictions(const Restrictions &restrictions);
   static thread_local Restrictions instance;
   static Restrictions& GetRW() { return instance; }
 

@@ -41,6 +41,35 @@ struct xvc_decoder {};
 
 namespace xvc {
 
+// Read-only observation of the full synchronous reference trajectory produced
+// by ReferenceListSorter::Prepare. Used by the range decoder tests to cross
+// check the header-only plan against the existing full decode path.
+struct DecoderPrepareTraceRef {
+  int list;
+  int slot;
+  int64_t ref_user_data;
+  PicNum poc;
+  SegmentNum soc;
+  int tid;
+};
+
+struct DecoderPrepareTrace {
+  int64_t user_data;
+  NalUnitType nal_unit_type;
+  PicNum poc;
+  PicNum doc;
+  SegmentNum soc;
+  int tid;
+  int buffer_flag;
+  std::vector<DecoderPrepareTraceRef> refs;
+};
+
+class DecoderTraceObserver {
+public:
+  virtual ~DecoderTraceObserver() {}
+  virtual void OnPrepareTrace(const DecoderPrepareTrace &) {}
+};
+
 // To avoid including all thread related system headers
 class ThreadDecoder;
 
@@ -88,6 +117,9 @@ public:
   }
   void SetDecoderTicks(int ticks) { decoder_ticks_ = ticks; }
   State GetState() { return state_; }
+  void SetTraceObserver(DecoderTraceObserver *observer) {
+    trace_observer_ = observer;
+  }
   xvc_dec_chroma_format getChromaFormatApiStyle() {
     return xvc_dec_chroma_format(curr_segment_header_->chroma_format);
   }
@@ -135,6 +167,7 @@ private:
   std::deque<std::pair<NalUnitPtr, int64_t>> nal_buffer_;
   std::unique_ptr<ThreadDecoder> thread_decoder_;
   bool accept_xvc_bit_zero_ = true;
+  DecoderTraceObserver *trace_observer_ = nullptr;
 };
 
 }   // namespace xvc

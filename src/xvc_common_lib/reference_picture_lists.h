@@ -55,6 +55,11 @@ public:
     return ref_list == RefPicList::kL0 ?
       l0_[ref_idx].ref_pic.get() : l1_[ref_idx].ref_pic.get();
   }
+  const std::shared_ptr<const PictureData>&
+  GetRefPicData(RefPicList ref_list, int ref_idx) const {
+    return ref_list == RefPicList::kL0 ?
+      l0_[ref_idx].data : l1_[ref_idx].data;
+  }
   const YuvPicture* GetRefOrigPic(RefPicList ref_list, int ref_idx) const {
     return ref_list == RefPicList::kL0 ?
       l0_[ref_idx].orig_pic.get() : l1_[ref_idx].orig_pic.get();

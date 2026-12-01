@@ -170,6 +170,9 @@ bool PictureDecoder::Decode(const SegmentHeader &segment,
                             const SegmentHeader &prev_segment_header,
                             BitReader *bit_reader, bool post_process) {
   assert(output_status_ == OutputStatus::kProcessing);
+  if (decode_observer_) {
+    decode_observer_();
+  }
   bool success = true;
   double lambda = 0;
   Qp qp(pic_qp_, pic_data_->GetChromaFormat(), pic_data_->GetBitdepth(),

@@ -274,6 +274,41 @@ Decoder::DecodeOneBufferedNal(NalUnitPtr &&nal, int64_t user_data) {
                             pic_decoders_, &ref_pic_list,
                             segment_header->leading_pictures);
 
+  if (trace_observer_) {
+    DecoderPrepareTrace trace;
+    trace.user_data = user_data;
+    trace.nal_unit_type = pic_header.nal_unit_type;
+    trace.poc = pic_header.poc;
+    trace.doc = pic_header.doc;
+    trace.soc = pic_header.soc;
+    trace.tid = pic_header.tid;
+    trace.buffer_flag = buffer_flag;
+    for (int list = 0; list < static_cast<int>(RefPicList::kTotalNumber);
+         ++list) {
+      RefPicList ref_list = static_cast<RefPicList>(list);
+      int num_refs = ref_pic_list.GetNumRefPics(ref_list);
+      for (int slot = 0; slot < num_refs; ++slot) {
+        DecoderPrepareTraceRef ref_trace;
+        ref_trace.list = list;
+        ref_trace.slot = slot;
+        ref_trace.poc = ref_pic_list.GetRefPoc(ref_list, slot);
+        ref_trace.soc = static_cast<SegmentNum>(-1);
+        ref_trace.tid = -1;
+        const auto &ref_data = ref_pic_list.GetRefPicData(ref_list, slot);
+        for (auto &pic : pic_decoders_) {
+          if (pic->GetPicData().get() == ref_data.get()) {
+            ref_trace.ref_user_data = pic->GetNalUserData();
+            ref_trace.soc = pic->GetPicData()->GetSoc();
+            ref_trace.tid = pic->GetPicData()->GetTid();
+            break;
+          }
+        }
+        trace.refs.push_back(ref_trace);
+      }
+    }
+    trace_observer_->OnPrepareTrace(trace);
+  }
+
   // Bump ref count before finding an available picture decoder
   for (auto &pic_dep : inter_dependencies) {
     pic_dep->AddReferenceCount(1);

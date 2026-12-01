@@ -23,6 +23,7 @@
 #define XVC_DEC_LIB_PICTURE_DECODER_H_
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -80,6 +81,11 @@ public:
   }
   void SetIsConforming(bool conforming) { conforming_ = conforming; }
   bool GetIsConforming() const { return conforming_; }
+  // Read-only instrumentation invoked once at the start of every Decode()
+  // call (used by the range decoder execution counters).
+  void SetDecodeObserver(std::function<void()> observer) {
+    decode_observer_ = std::move(observer);
+  }
   bool IsReferenced() const { return ref_count > 0; }
   void AddReferenceCount(int val) const { ref_count += val; }
   void RemoveReferenceCount(int val) const { ref_count -= val; }
@@ -109,6 +115,7 @@ private:
   bool conforming_ = false;
   int pic_qp_ = -1;
   int64_t user_data_ = 0;
+  std::function<void()> decode_observer_;
   std::atomic<OutputStatus> output_status_ = { OutputStatus::kHasBeenOutput };
   // TODO(PH) Mutable isn't really needed if const handling is relaxed...
   // Note that ref_count should only be modified on "main thread"
