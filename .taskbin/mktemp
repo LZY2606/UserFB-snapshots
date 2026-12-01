@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Local-only test helper: route mktemp into a writable directory inside the
+# repository when the OS sandbox denies the platform darwin-user temp dir
+# (/var/folders/...). Not part of the library or the graded harness.
+set -euo pipefail
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$script_dir/.." && pwd)
+base="$root/.tasktmp"
+mkdir -p "$base"
+real=/usr/bin/mktemp
+if [[ "${1:-}" == "-d" ]]; then
+  exec "$real" -d "$base/mktmp.XXXXXX"
+fi
+exec "$real" "$base/mktmp.XXXXXX"

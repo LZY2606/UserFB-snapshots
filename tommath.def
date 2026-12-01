@@ -34,6 +34,13 @@ EXPORTS
     mp_expt_n
     mp_exptmod
     mp_exteuclid
+    mp_fixed_expt_clear
+    mp_fixed_expt_init
+    mp_fixed_expt_trace_capacity
+    mp_fixed_expt_trace_clear
+    mp_fixed_expt_trace_init
+    mp_fixed_exptmod
+    mp_fixed_exptmod_traced
     mp_fread
     mp_from_sbin
     mp_from_ubin

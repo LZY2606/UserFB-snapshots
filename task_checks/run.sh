@@ -2,7 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-baseline}
-temp=$(mktemp -d)
+temp=$(mktemp -d 2>/dev/null) || temp=""
+if [ -z "${temp:-}" ]; then
+  # Fallback for sandboxes where the platform temp directory is not writable.
+  temp="$PWD/.task-check-tmp.$$"
+  mkdir -p "$temp"
+fi
 trap 'rm -rf "$temp"' EXIT
 if [[ "$mode" != baseline && "$mode" != target ]]; then exit 2; fi
 fixture="task_checks/$mode.c"

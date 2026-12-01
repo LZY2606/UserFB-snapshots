@@ -30,6 +30,7 @@ mp_error_to_string.c
 mp_exch.c
 mp_expt_n.c
 mp_exptmod.c
+mp_fixed_exptmod.c
 mp_exteuclid.c
 mp_fread.c
 mp_from_sbin.c

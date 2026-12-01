@@ -492,6 +492,137 @@ mp_err mp_reduce_2k_l(mp_int *a, const mp_int *n, const mp_int *d) MP_WUR;
 /* Y = G**X (mod P) */
 mp_err mp_exptmod(const mp_int *G, const mp_int *X, const mp_int *P, mp_int *Y) MP_WUR;
 
+/* ------------------------------------------------------------------ */
+/* Fixed public-width, schedule-independent modular exponentiation     */
+/* ------------------------------------------------------------------ */
+
+/*
+ * mp_fixed_expt is an additional entry point for modular exponentiation
+ * whose operation schedule is fixed by two PUBLIC widths chosen by the
+ * host when the context is created:
+ *
+ *   mod_limbs (N): the public modulus limb width.  Every fixed-width limb
+ *                   loop (product, Montgomery reduction, carry
+ *                   propagation, conditional selection) runs exactly N
+ *                   (or a fixed function of N) iterations.  The modulus is
+ *                   a positive odd mp_int with modulus->used <= N and is
+ *                   zero-padded to N limbs.
+ *   exp_bits  (W): the public exponent bit width.  Every call processes
+ *                   exactly W exponent bits, from bit W-1 down to bit 0.
+ *
+ * The exponent is the protected/secret-bearing input: the computation
+ * never derives a window size from the exponent's highest set bit, never
+ * skips leading or trailing zero bits and never indexes a precomputed
+ * table with exponent-derived values (there is no window table at all).
+ * Every bit performs the same fixed N-limb square (the same fixed
+ * multiply kernel) and the same fixed N-limb Montgomery reduction; the
+ * conditional multiply is always computed into scratch and then selected
+ * with a branchless masked limb move.  The reduction's final
+ * modulus subtraction is likewise a fixed N-limb subtraction followed by
+ * a masked selection.  Loop bounds and index trajectories depend only on
+ * (N, W), never on exponent (or base/modulus) values.
+ *
+ * Base and exponent are copied into fixed-width context buffers during
+ * per-call preparation; preparation may inspect ordinary mp_int lengths
+ * and ranges (base is required to be non-negative and < modulus, exponent
+ * non-negative with mp_count_bits(exp) <= W).  All working storage is
+ * reserved in the context by mp_fixed_expt_init(); the compute phase and
+ * the traced core perform no heap allocation.  The only allocation on a
+ * call is the explicit finalization that grows *out and copies the
+ * canonical residue back (mp_grow/mp_clamp), which is deliberately outside
+ * the fixed schedule.
+ *
+ * Contracts:
+ *  - *out must point to an initialized mp_int.  It may alias base or exp
+ *    (and base/exp may alias each other): all inputs are copied into
+ *    context buffers before *out is written.
+ *  - If per-call preparation fails (bad arguments/ranges/widths), no
+ *    persistent context state is changed and *out is left untouched; the
+ *    context remains fully usable for later calls.  If mp_fixed_expt_init
+ *    fails, *ctx is set to NULL and all resources are released.
+ *  - A context reuses one scratch workspace, so it is not safe for
+ *    concurrent calls on the same context from multiple threads.
+ *  - mp_fixed_expt_clear erases every modulus/exponent/workspace byte with
+ *    zeroes before freeing the storage and the context; passing NULL is a
+ *    no-op.  The pointer must not be used after clear.
+ *
+ * Scope of the guarantee: this is a SOURCE-LEVEL schedule/data-flow
+ * guarantee about loop counts, loop bounds and array indices.  It does
+ * not by itself claim resistance to timing, cache, branch-predictor or
+ * microarchitectural leakage: the compiler may still emit data-dependent
+ * branches or the CPU may cache/predict differently for different data,
+ * and those layers are not measured here (see task_checks/SCHEDULE.md).
+ */
+typedef struct mp_fixed_expt_ctx mp_fixed_expt_ctx;
+
+/* Create a context for the public positive odd modulus with widths N, W. */
+MP_WUR mp_err mp_fixed_expt_init(mp_fixed_expt_ctx **ctx, const mp_int *modulus,
+                                 int mod_limbs, int exp_bits);
+
+/* Erase and free a context (NULL is allowed). */
+void mp_fixed_expt_clear(mp_fixed_expt_ctx *ctx);
+
+/* Y = base**exp mod modulus using the fixed (N, W) schedule. */
+MP_WUR mp_err mp_fixed_exptmod(mp_fixed_expt_ctx *ctx, const mp_int *base,
+                               const mp_int *exp, mp_int *out) MP_WUR;
+
+/* Audit trace: one record per real limb-loop iteration / access site. */
+enum mp_fexpt_ev_kind {
+   MP_FEXPT_EV_BIT = 0,      /* one exponent bit step; i = bit position   */
+   MP_FEXPT_EV_MUL_MAC = 1,  /* product MAC; i=row, j=column, k=dst limb  */
+   MP_FEXPT_EV_MUL_CARRY = 2,/* product row carry store; i=row, k=pos     */
+   MP_FEXPT_EV_RED_MAC = 3,  /* Montgomery reduction MAC; i=ix,j=iy,k=col */
+   MP_FEXPT_EV_RED_CARRY = 4,/* fixed carry propagation; i=ix,j=slot,k=pos*/
+   MP_FEXPT_EV_CONDSUB = 5,  /* conditional-subtraction limb; i=limb      */
+   MP_FEXPT_EV_CSEL_RES = 6, /* masked select after reduction; i=limb     */
+   MP_FEXPT_EV_CSEL_EXP = 7  /* masked select of conditional multiply; i  */
+};
+
+/* High-level operation block an event belongs to. */
+enum mp_fexpt_phase {
+   MP_FEXPT_PH_NONE = 0,
+   MP_FEXPT_PH_BASECONV = 1, /* base -> Montgomery form (once per call)   */
+   MP_FEXPT_PH_SQR = 2,      /* per-bit fixed square                      */
+   MP_FEXPT_PH_CMUL = 3,     /* always-computed conditional multiply      */
+   MP_FEXPT_PH_FINAL = 4     /* final Montgomery reduction out of domain    */
+};
+
+typedef struct mp_fexpt_event {
+   int kind;   /* enum mp_fexpt_ev_kind */
+   int phase;  /* enum mp_fexpt_phase   */
+   int i;      /* primary loop index / limb position */
+   int j;      /* secondary loop index              */
+   int k;      /* destination / third index          */
+} mp_fexpt_event;
+
+/*
+ * Trace log owned by the caller.  mp_fixed_expt_trace_init allocates the
+ * event array with the exact upper bound for one call on ctx; the traced
+ * core never allocates.  If the bound is ever exceeded overflow is set and
+ * the traced call returns MP_BUF (the bound is deliberately generous).
+ */
+typedef struct mp_fexpt_trace {
+   size_t cap;
+   size_t len;
+   mp_fexpt_event *ev;
+   int overflow;
+} mp_fexpt_trace;
+
+/* Upper bound on the number of events one traced call can emit. */
+size_t mp_fixed_expt_trace_capacity(const mp_fixed_expt_ctx *ctx) MP_WUR;
+
+/* Initialize (allocate) a trace for ctx; tr itself is caller storage. */
+MP_WUR mp_err mp_fixed_expt_trace_init(mp_fexpt_trace *tr, const mp_fixed_expt_ctx *ctx) MP_WUR;
+
+/* Free the trace event array and reset the struct. */
+void mp_fixed_expt_trace_clear(mp_fexpt_trace *tr);
+
+/* Same computation as mp_fixed_exptmod but additionally records the real
+ * limb-loop index trajectory in tr (may be NULL for the plain entry). */
+MP_WUR mp_err mp_fixed_exptmod_traced(mp_fixed_expt_ctx *ctx, const mp_int *base,
+                                      const mp_int *exp, mp_int *out,
+                                      mp_fexpt_trace *tr) MP_WUR;
+
 #if defined(MP_16BIT)
 typedef uint32_t mp_hval;
 #else

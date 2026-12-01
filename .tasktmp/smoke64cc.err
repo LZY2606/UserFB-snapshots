@@ -1,0 +1,9 @@
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lZxyrlBD' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qSmEgctH' (errno=Operation not permitted)
+.tasktmp/smoke.c:22:4: warning: ignoring return value of function declared with 'warn_unused_result' attribute [-Wunused-result]
+   22 |    mp_init_multi(&m, &b, &e, &e2, &r1, &r2, NULL);
+      |    ^~~~~~~~~~~~~ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.tasktmp/smoke.c:71:7: warning: ignoring return value of function declared with 'warn_unused_result' attribute [-Wunused-result]
+   71 |       mp_init_multi(&m,&b,&e,&r,NULL);
+      |       ^~~~~~~~~~~~~ ~~~~~~~~~~~~~~~~
+2 warnings generated.

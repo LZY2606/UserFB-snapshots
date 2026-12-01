@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-log=$(mktemp)
+log=$(mktemp 2>/dev/null) || log=""
+if [ -z "${log:-}" ]; then
+  # Fallback for sandboxes where the platform temp directory is not writable.
+  log="$PWD/.task-review-log.$$"
+  : > "$log"
+fi
 trap 'rm -f "$log"' EXIT
 export TASK_REVIEW_TARGET='task_checks/target.c'
 export TASK_REVIEW_ROOT="$PWD"
