@@ -46,7 +46,34 @@ extern int zigzag64[64];
 extern int zigzag256[256];
 extern int YPOS,XPOS;
 
+static void palette_put_bits(void *ctx, int nbits, unsigned value)
+{
+  put_flc(nbits, value, (stream_t *)ctx);
+}
+
+void palette_writer_init(palette_writer_t *writer, stream_t *stream)
+{
+  writer->ctx = stream;
+  writer->put = palette_put_bits;
+}
+
 void write_sequence_header(stream_t *stream, enc_params *params) {
+  if (params->palette) {
+    /* Extension prefix.  Two zero bytes followed by "TP", then version 1 and
+       a feature byte whose low bit enables the palette mode.  So an enabled
+       first-packet payload begins 00 00 54 50 01 01 before the original
+       sequence header.  The prefix never starts with a legal sequence header
+       (the first two bytes are zero), which is what keeps old streams
+       unambiguous.  With the feature off no prefix is written at all, so the
+       default bitstream stays byte-identical. */
+    put_flc(8, 0x00, stream);
+    put_flc(8, 0x00, stream);
+    put_flc(8, 0x54, stream);
+    put_flc(8, 0x50, stream);
+    put_flc(8, 0x01, stream);
+    put_flc(8, 0x01, stream);
+  }
+
   put_flc(16, params->width, stream);
   put_flc(16, params->height, stream);
   put_flc(3, params->log2_sb_size, stream);
@@ -387,6 +414,22 @@ int write_block(stream_t *stream,encoder_info_t *encoder_info, block_info_t *blo
     block_info->block_pos.ypos + size <= encoder_info->height &&
     block_info->block_pos.xpos + size <= encoder_info->width;
   write_super_mode(stream, encoder_info, block_info, block_param, split_flag, encode_this_size);
+
+  /* A complete palette-capable leaf follows the super-mode syntax with an
+     explicit palette flag.  The decoder reads the same flag at the same
+     point, for every complete leaf of size 8, 16 or 32. */
+  if (encoder_info->params->palette && encode_this_size &&
+      (size == 8 || size == 16 || size == 32))
+    put_flc(1, block_param->mode == MODE_PALETTE ? 1 : 0, stream);
+
+  if (mode == MODE_PALETTE) {
+    palette_writer_t writer;
+    palette_writer_init(&writer, stream);
+    if (palette_write_block(&block_param->palette, &block_info->palette_cache, size, &writer))
+      fatalerror("Failed to write palette block.");
+    end_bits = get_bit_pos(stream);
+    return (end_bits - start_bits);
+  }
 
   if (size == (1<< encoder_info->params->log2_sb_size) && mode != MODE_SKIP && (encoder_info->params->max_delta_qp || encoder_info->params->bitrate)) {
     write_delta_qp(stream, block_info->delta_qp);

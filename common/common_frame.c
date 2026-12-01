@@ -156,7 +156,7 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
         mv = mv || abs(p_mv1.y - q_mv1.y) >= 2 || abs(p_mv1.x - q_mv1.x) >= 2;
 #endif
         cbp = p_cbp || q_cbp;
-        mode = p_mode == MODE_INTRA || q_mode == MODE_INTRA;
+        mode = BLOCK_MODE_IS_INTRA(p_mode) || BLOCK_MODE_IS_INTRA(q_mode);
         interior = j%q_size > 0 ? 1 : 0;
 #if MODIFIED_DEBLOCK_TEST
         do_filter = !interior && (mv || cbp || mode); //TODO: This logic needs to support 4x4TUs
@@ -292,7 +292,7 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
 #endif
 
         cbp = p_cbp || q_cbp;
-        mode = p_mode == MODE_INTRA || q_mode == MODE_INTRA;
+        mode = BLOCK_MODE_IS_INTRA(p_mode) || BLOCK_MODE_IS_INTRA(q_mode);
         interior = i%q_size > 0 ? 1 : 0;
 #if MODIFIED_DEBLOCK_TEST
         do_filter = !interior && (mv || cbp || mode); //TODO: This logic needs to support 4x4TUs
@@ -382,7 +382,7 @@ void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data,
         q_mode = deblock_data[q_index].mode;
         q_size = deblock_data[q_index].size;
 
-        mode = p_mode == MODE_INTRA || q_mode == MODE_INTRA;
+        mode = BLOCK_MODE_IS_INTRA(p_mode) || BLOCK_MODE_IS_INTRA(q_mode);
         interior = j%q_size > 0 ? 1 : 0;
         do_filter = !interior && mode;
         if (do_filter){
@@ -411,7 +411,7 @@ void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data,
         q_mode = deblock_data[q_index].mode;
         q_size = deblock_data[q_index].size;
 
-        mode = p_mode == MODE_INTRA || q_mode == MODE_INTRA;
+        mode = BLOCK_MODE_IS_INTRA(p_mode) || BLOCK_MODE_IS_INTRA(q_mode);
         interior = i%q_size > 0 ? 1 : 0;
         do_filter = !interior && mode;
         if (do_filter){

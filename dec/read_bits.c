@@ -43,10 +43,44 @@ extern int zigzag256[256];
 
 int YPOS, XPOS;
 
+static int palette_get_bits(void *ctx, int nbits, unsigned *value)
+{
+  *value = get_flc(nbits, (stream_t *)ctx);
+  return 0;
+}
+
+void palette_reader_init(palette_reader_t *reader, stream_t *stream)
+{
+  reader->ctx = stream;
+  reader->get = palette_get_bits;
+}
+
 #undef TEMPLATE
 #define TEMPLATE(func) (decoder_info->bitdepth == 8 ? func ## _lbd : func ## _hbd)
 
 void read_sequence_header(decoder_info_t *decoder_info, stream_t *stream) {
+  decoder_info->palette = 0;
+  /* The extension prefix starts with two zero bytes, which no legal old
+     format sequence header can produce (the width field would be zero). */
+  if (showbits(stream, 16) == 0) {
+    unsigned zero_hi = get_flc(8, stream);
+    unsigned zero_lo = get_flc(8, stream);
+    unsigned tag_hi = get_flc(8, stream);
+    unsigned tag_lo = get_flc(8, stream);
+    unsigned version = get_flc(8, stream);
+    unsigned features = get_flc(8, stream);
+    int header_error = palette_validate_header((tag_hi << 8) | tag_lo, version, features);
+    if (zero_hi != 0 || zero_lo != 0)
+      header_error = 1;
+    if (header_error == 1)
+      fatalerror("Unknown sequence header extension tag.");
+    if (header_error == 2)
+      fatalerror("Unsupported sequence header extension version.");
+    if (header_error == 3)
+      fatalerror("Unsupported sequence header extension features.");
+    decoder_info->palette = features & 1;
+  }
+
   decoder_info->width = get_flc(16, stream);
   decoder_info->height = get_flc(16, stream);
   decoder_info->log2_sb_size = get_flc(3, stream);
@@ -546,6 +580,33 @@ int read_block(decoder_info_t *decoder_info,stream_t *stream,block_info_dec_t *b
   }
 
 
+  /* Palette mode: the payload is a complete, self-delimiting block.  On any
+     syntax error the frame is marked bad and the caller stops; no partial
+     data is committed. */
+  if (mode == MODE_PALETTE) {
+    palette_reader_t reader;
+    int err;
+    palette_reader_init(&reader, stream);
+    err = palette_read_block(&block_info->block_param.palette, &decoder_info->palette_cache, size, &reader);
+    if (err) {
+      decoder_info->palette_error = err;
+      return err;
+    }    block_info->block_param.tb_split = 0;
+    block_info->block_param.pb_part = PART_NONE;
+    block_info->block_param.intra_mode = MODE_DC;
+    block_info->block_param.ref_idx0 = 0;
+    block_info->block_param.ref_idx1 = 0;
+    block_info->block_param.dir = -1;
+    for (int i = 0; i < 4; i++) {
+      block_info->block_param.mv_arr0[i].x = block_info->block_param.mv_arr0[i].y = 0;
+      block_info->block_param.mv_arr1[i].x = block_info->block_param.mv_arr1[i].y = 0;
+      mv_arr[i].x = mv_arr[i].y = 0;
+    }
+    block_info->cbp.y = block_info->cbp.u = block_info->cbp.v = 1;
+    block_info->block_param.mode = mode;
+    goto palette_done;
+  }
+
   if (mode!=MODE_SKIP){
     int tmp;
     int cbp_table[8] = {1,0,5,2,6,3,7,4};
@@ -743,6 +804,7 @@ int read_block(decoder_info_t *decoder_info,stream_t *stream,block_info_dec_t *b
   }
 
   /* Store block data */
+palette_done:
   if (mode==MODE_BIPRED){
     memcpy(block_info->block_param.mv_arr0,mv_arr0,4*sizeof(mv_t)); //Used for mv0 coding
     memcpy(block_info->block_param.mv_arr1,mv_arr1,4*sizeof(mv_t)); //Used for mv1 coding

@@ -66,6 +66,24 @@ struct yuv_block {
 typedef struct yuv_block yuv_block_t;
 
 
+/* Palette mode is offered only for complete square leaves of size 8, 16 or
+   32 in palette-enabled 8-bit 4:4:4 streams. */
+static int palette_mode_allowed(encoder_info_t *encoder_info, block_pos_t *block_pos, int sub)
+{
+  int size = block_pos->size;
+  if (!encoder_info->params->palette)
+    return 0;
+  if (sub != 0)
+    return 0;
+  if (size != 8 && size != 16 && size != 32)
+    return 0;
+  if (block_pos->ypos + size > encoder_info->height ||
+      block_pos->xpos + size > encoder_info->width)
+    return 0;
+  return 1;
+}
+
+
 static inline uint64_t mv_mask_hash(const mv_t *mv) { return (uint64_t)1 << (((mv->y << 3) ^ mv->x) & 63); }
 
 static inline void add_mvcandidate(const mv_t *mv, mv_t *list, int *list_len, uint64_t *mask)
@@ -925,6 +943,110 @@ static uint32_t cost_calc(yuv_block_t *org_block,yuv_block_t *rec_block,int stri
   return cost;
 }
 
+static int encode_block(encoder_info_t *encoder_info, stream_t *stream, block_info_t *block_info,block_param_t *block_param);
+
+/* Count how many table entries can be coded from the committed cache. */
+static int palette_cache_hits(const palette_cache_t *cache, const palette_table_t *table)
+{
+  int i, hits = 0;
+  for (i = 0; i < table->k; i++)
+    if (palette_cache_lookup(cache, table->entry[i]) >= 0)
+      hits++;
+  return hits;
+}
+
+static void palette_fill_rec_block(const palette_block_t *block, yuv_block_t *rec_block, int size)
+{
+  int i, n = size * size;
+  for (i = 0; i < n; i++) {
+    rec_block->y[i] = block->pixel[i].y;
+    rec_block->u[i] = block->pixel[i].u;
+    rec_block->v[i] = block->pixel[i].v;
+  }
+}
+
+/* Evaluate the palette mode for one complete leaf block.  Returns the RD cost
+   and, when it is the best so far, stores the parameters and reconstruction. */
+static uint32_t palette_candidate(encoder_info_t *encoder_info, block_info_t *block_info,
+                                  block_param_t *tmp_block_param)
+{
+  int size = block_info->block_pos.size;
+  yuv_block_t *org_block = block_info->org_block;
+  yuv_block_t *rec_block = block_info->rec_block;
+  palette_cache_t cache_start = block_info->palette_cache;
+  palette_event_t event;
+  uint32_t cost;
+  int nbits, hits;
+
+  palette_build_block(&tmp_block_param->palette, (const uint8_t *)org_block->y,
+                      (const uint8_t *)org_block->u, (const uint8_t *)org_block->v,
+                      size, size);
+  palette_fill_rec_block(&tmp_block_param->palette, rec_block, size);
+
+  hits = palette_cache_hits(&cache_start, &tmp_block_param->palette.table);
+  memset(&event, 0, sizeof(event));
+  event.type = PALETTE_EV_EVAL;
+  event.x = block_info->block_pos.xpos;
+  event.y = block_info->block_pos.ypos;
+  event.size = size;
+  event.k = tmp_block_param->palette.table.k;
+  event.hits = hits;
+  event.mode = MODE_PALETTE;
+  event.cache_len = cache_start.length;
+  memcpy(event.cache, cache_start.entry, sizeof(event.cache));
+  event.table = tmp_block_param->palette.table;
+  palette_emit(&event);
+
+  tmp_block_param->mode = MODE_PALETTE;
+  tmp_block_param->tb_param = 0;
+  tmp_block_param->tb_split = 0;
+  tmp_block_param->pb_part = PART_NONE;
+  tmp_block_param->intra_mode = MODE_DC;
+
+  nbits = encode_block(encoder_info, encoder_info->stream, block_info, tmp_block_param);
+  cost = cost_calc(org_block, rec_block, size, size, size, block_info->sub, nbits,
+                   block_info->lambda, encoder_info->params->bitdepth);
+  return cost;
+}
+
+/* Report which parallel path won an RDO comparison.  With the palette on,
+   test code needs to see ordinary modes winning some comparison so that the
+   search is not silently restricted to palette leaves. */
+static void palette_report_best(block_info_t *block_info)
+{
+  palette_event_t event;
+  if (!block_info->block_param.mode)
+    return;
+  memset(&event, 0, sizeof(event));
+  event.type = block_info->block_param.mode == MODE_PALETTE ? PALETTE_EV_BEST_PALETTE
+                                                            : PALETTE_EV_BEST_NORMAL;
+  event.x = block_info->block_pos.xpos;
+  event.y = block_info->block_pos.ypos;
+  event.size = block_info->block_pos.size;
+  event.mode = block_info->block_param.mode;
+  palette_emit(&event);
+}
+
+static void palette_emit_commit(int xpos, int ypos, int size,
+                                const palette_cache_t *before,
+                                const palette_cache_t *after,
+                                const palette_table_t *table)
+{
+  palette_event_t event;
+  memset(&event, 0, sizeof(event));
+  event.type = PALETTE_EV_COMMIT;
+  event.x = xpos;
+  event.y = ypos;
+  event.size = size;
+  event.k = table->k;
+  event.cache_len = before->length;
+  memcpy(event.cache, before->entry, sizeof(event.cache));
+  event.cache_after_len = after->length;
+  memcpy(event.cache_after, after->entry, sizeof(event.cache_after));
+  event.table = *table;
+  palette_emit(&event);
+}
+
 static int search_intra_prediction_params(SAMPLE *org_y,yuv_frame_t *rec,block_pos_t *block_pos,int width,int height,int num_intra_modes,intra_mode_t *intra_mode,int bitdepth)
 {
   int size = block_pos->size;
@@ -1369,6 +1491,22 @@ static int encode_block(encoder_info_t *encoder_info, stream_t *stream, block_in
     return nbits;
   }
 
+  if (mode == MODE_PALETTE) {
+    /* Palette blocks are lossless before in-loop filtering: the table plus
+       index map reproduce every source triple exactly.  The block carries no
+       motion information and is deblocked as an intra block. */
+    palette_fill_rec_block(&block_param->palette, block_info->rec_block, size);
+    block_param->cbp.y = block_param->cbp.u = block_param->cbp.v = 1;
+    block_param->tb_split = 0;
+    block_param->dir = -1;
+    for (int i = 0; i < 4; i++) {
+      block_param->mv_arr0[i].x = block_param->mv_arr0[i].y = 0;
+      block_param->mv_arr1[i].x = block_param->mv_arr1[i].y = 0;
+    }
+    nbits = write_block(stream, encoder_info, block_info, block_param);
+    return nbits;
+  }
+
   yuv_frame_t *rec = encoder_info->rec;
   SAMPLE *pblock_y = thor_alloc(MAX_SB_SIZE*MAX_SB_SIZE*sizeof(SAMPLE), 32);
   SAMPLE *pblock_u = thor_alloc((MAX_SB_SIZE*MAX_SB_SIZE>>2*block_info->sub)*sizeof(SAMPLE), 32);
@@ -1591,7 +1729,8 @@ static void copy_deblock_data(encoder_info_t *encoder_info, block_info_t *block_
       encoder_info->deblock_data[block_index].tb_split = tb_split;
       encoder_info->deblock_data[block_index].pb_part = pb_part;
       encoder_info->deblock_data[block_index].size = block_info->block_pos.size;
-      encoder_info->deblock_data[block_index].mode = block_info->block_param.mode;
+      /* Palette blocks carry no motion and are deblocked as intra. */
+      encoder_info->deblock_data[block_index].mode = block_info->block_param.mode == MODE_PALETTE ? MODE_INTRA : block_info->block_param.mode;
       if (encoder_info->frame_info.frame_type == B_FRAME && encoder_info->params->interp_ref == 2 && block_info->block_param.mode == MODE_SKIP && block_info->block_param.skip_idx == 0) {
         int phase = encoder_info->frame_info.phase;
         encoder_info->deblock_data[block_index].inter_pred.mv0 = encoder_info->deblock_data[block_index].inter_pred_arr[phase].mv0;
@@ -1627,6 +1766,7 @@ static void copy_best_parameters(int size, int sub, block_info_t *block_info, bl
   block_info->block_param.cbp = block_param.cbp;
   block_info->block_param.tb_param = block_param.tb_param;
   block_info->block_param.tb_split = block_param.tb_split;
+  block_info->block_param.mode = block_param.mode;
 
   int mode = block_param.mode;
   int skip_or_merge_idx = block_param.skip_idx;
@@ -1673,6 +1813,18 @@ static void copy_best_parameters(int size, int sub, block_info_t *block_info, bl
     memcpy(block_info->block_param.mv_arr0, block_param.mv_arr0, 4 * sizeof(mv_t));
     memcpy(block_info->block_param.mv_arr1, block_param.mv_arr1, 4 * sizeof(mv_t));
     block_info->block_param.dir = 2;
+  }
+  else if (mode == MODE_PALETTE) {
+    block_info->block_param.ref_idx0 = 0;
+    block_info->block_param.ref_idx1 = 0;
+    for (int i = 0; i < 4; i++) {
+      block_info->block_param.mv_arr0[i].x = 0;
+      block_info->block_param.mv_arr0[i].y = 0;
+      block_info->block_param.mv_arr1[i].x = 0;
+      block_info->block_param.mv_arr1[i].y = 0;
+    }
+    block_info->block_param.dir = -1;
+    memcpy(&block_info->block_param.palette, &block_param.palette, sizeof(palette_block_t));
   }
 }
 
@@ -2112,7 +2264,20 @@ static int mode_decision_rdo(encoder_info_t *encoder_info,block_info_t *block_in
         }
       }
     } //if do_intra
+
+    /* Evaluate the palette mode as one more candidate.  It uses true
+       reconstruction distortion, so it is not automatically preferred just
+       because it is lossless; the ordinary candidates stay in the race. */
+    if (palette_mode_allowed(encoder_info, &block_info->block_pos, block_info->sub)) {
+      uint32_t palette_cost = palette_candidate(encoder_info, block_info, &tmp_block_param);
+      if (palette_cost < min_cost) {
+        min_cost = palette_cost;
+        copy_best_parameters(size, block_info->sub, block_info, tmp_block_param);
+      }
+    }
   } //if !rectangular_flag
+
+  palette_report_best(block_info);
 
   /* Rewind bitstream to reference position */
   write_stream_pos(stream,&stream_pos_ref);
@@ -2408,6 +2573,7 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
   int nbit,early_skip_flag,split_flag,new_size;
   int sb_size = 1 << encoder_info->params->log2_sb_size;
   frame_type_t frame_type = encoder_info->frame_info.frame_type;
+  palette_cache_t palette_cache_staged;
 
   if (ypos + MIN_BLOCK_SIZE > height || xpos + MIN_BLOCK_SIZE > width)
     return 0;
@@ -2452,6 +2618,23 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
     block_info->lambda = encoder_info->frame_info.lambda_coeff*squared_lambda_QP[encoder_info->frame_info.qp];
   else
     block_info->lambda = encoder_info->frame_info.lambda_coeff*squared_lambda_QP[qp];
+
+  /* The committed palette cache seen by this block is captured before any
+     speculative work.  It is used both when coding a palette leaf here and
+     when measuring the full-size candidate. */
+  block_info->palette_cache = encoder_info->palette_cache;
+  palette_cache_staged = encoder_info->palette_cache;
+  {
+    palette_event_t event;
+    memset(&event, 0, sizeof(event));
+    event.type = PALETTE_EV_ENTER;
+    event.x = xpos;
+    event.y = ypos;
+    event.size = size;
+    event.cache_len = encoder_info->palette_cache.length;
+    memcpy(event.cache, encoder_info->palette_cache.entry, sizeof(event.cache));
+    palette_emit(&event);
+  }
 
   /* Copy original data to smaller compact block */
   copy_frame_to_block(block_info->org_block,encoder_info->orig,&block_info->block_pos);
@@ -2514,6 +2697,8 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
     cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+0*new_size,qp,sub);
     cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+0*new_size,xpos+1*new_size,qp,sub);
     cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+1*new_size,qp,sub);
+    /* These commits are staged: they only apply if this split wins. */
+    palette_cache_staged = encoder_info->palette_cache;
   }
 
   if (encode_this_size || encode_rectangular_size){
@@ -2524,6 +2709,10 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
     block_info->final_encode = 0;
     cost = mode_decision_rdo(encoder_info,block_info);
 
+    /* The full-size palette candidate was measured against the committed
+       cache, so evaluation must not disturb it. */
+    encoder_info->palette_cache = block_info->palette_cache;
+
     if (top_down && cost > top_down_threshold) {
       new_size = size/2;
       split_flag = 1;
@@ -2533,6 +2722,7 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
       cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+0*new_size,qp,sub);
       cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+0*new_size,xpos+1*new_size,qp,sub);
       cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+1*new_size,qp,sub);
+      palette_cache_staged = encoder_info->palette_cache;
     }
 
     if (cost <= cost_small) {
@@ -2546,7 +2736,43 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
 
       /* Store deblock information for this block to frame array */
       copy_deblock_data(encoder_info, block_info);
+
+      /* A full-size leaf won the comparison, so any commits staged by the
+         split that was just searched are discarded.  Report that rollback
+         before reporting this leaf, whether it is palette or ordinary. */
+      if (encoder_info->params->palette &&
+          (palette_cache_staged.length != block_info->palette_cache.length ||
+           memcmp(palette_cache_staged.entry, block_info->palette_cache.entry,
+                  sizeof(palette_cache_staged.entry)) != 0)) {
+        palette_event_t event;
+        memset(&event, 0, sizeof(event));
+        event.type = PALETTE_EV_RESTORE;
+        event.x = xpos;
+        event.y = ypos;
+        event.size = size;
+        event.cache_len = palette_cache_staged.length;
+        memcpy(event.cache, palette_cache_staged.entry, sizeof(event.cache));
+        event.cache_after_len = block_info->palette_cache.length;
+        memcpy(event.cache_after, block_info->palette_cache.entry, sizeof(event.cache_after));
+        palette_emit(&event);
+      }
+      encoder_info->palette_cache = block_info->palette_cache;
+      if (block_info->block_param.mode == MODE_PALETTE) {
+        /* Committed leaf: the rest of the picture sees this block's table. */
+        palette_cache_commit(&encoder_info->palette_cache, &block_info->block_param.palette.table);
+        palette_emit_commit(xpos, ypos, size, &block_info->palette_cache, &encoder_info->palette_cache,
+                            &block_info->block_param.palette.table);
+      }
+    } else {
+      /* The split branch won: keep only the staged commits made by leaves
+         that were actually selected inside it. */
+      encoder_info->palette_cache = palette_cache_staged;
     }
+  }
+
+  if (!(encode_this_size || encode_rectangular_size) && encode_smaller_size && !top_down) {
+    /* Pure split with no full-size competitor: its staged commits stand. */
+    encoder_info->palette_cache = palette_cache_staged;
   }
 
   if (size == sb_size) {

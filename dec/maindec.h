@@ -94,6 +94,9 @@ typedef struct
   int subsample;
   int cfl_inter;
   int cfl_intra;
+  int palette;
+  int palette_error;
+  palette_cache_t palette_cache;
   int bitdepth;
   int input_bitdepth;
   qmtx_t *iwmatrix[NUM_QM_LEVELS][3][2][TR_SIZE_RANGE];

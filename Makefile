@@ -35,6 +35,7 @@ COMMON_SOURCES = \
 	common/common_frame.c \
 	common/common_tables.c \
 	common/transform.c \
+	common/palette.c \
 	common/intra_prediction.c \
 	common/inter_prediction.c \
 	common/common_kernels.c \

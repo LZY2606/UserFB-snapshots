@@ -201,7 +201,8 @@ static void copy_deblock_data(decoder_info_t *decoder_info, block_info_dec_t *bl
       decoder_info->deblock_data[block_index].pb_part = pb_part;
       decoder_info->deblock_data[block_index].size = block_info->block_pos.size;
 
-      decoder_info->deblock_data[block_index].mode = block_info->block_param.mode;
+      /* Palette blocks carry no motion and are deblocked as intra. */
+      decoder_info->deblock_data[block_index].mode = block_info->block_param.mode == MODE_PALETTE ? MODE_INTRA : block_info->block_param.mode;
       if (decoder_info->bit_count.stat_frame_type == B_FRAME && decoder_info->interp_ref == 2 && block_info->block_param.mode == MODE_SKIP && block_info->block_param.skip_idx==0) {
         int phase = decoder_info->frame_info.phase;
         decoder_info->deblock_data[block_index].inter_pred.mv0 = decoder_info->deblock_data[block_index].inter_pred_arr[phase].mv0;
@@ -285,7 +286,42 @@ static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos
   block_info.block_pos.bheight = bheight;
 
   read_block(decoder_info,stream,&block_info,frame_type);
+  if (decoder_info->palette_error)
+    goto palette_abort;
   mode = block_info.block_param.mode;
+
+  if (mode == MODE_PALETTE){
+    /* Palette blocks reproduce the coded triples exactly.  They become
+       intra-coded blocks with no motion, and commit their table to the
+       picture cache only now that the whole block syntax is valid.  Only
+       complete leaves carry the flag, so sizeY == min(sizeY, width - xpos). */
+    int i, cols = min(sizeY, decoder_info->width - xpos);
+    for (i = 0; i < sizeY * cols; i++)
+      rec_y[(i / cols) * rec->stride_y + (i % cols)] =
+          (SAMPLE)block_info.block_param.palette.pixel[(i / cols) * sizeY + (i % cols)].y;
+    if (decoder_info->subsample != 400) {
+      int ccols = min(sizeC, (decoder_info->width >> sub) - xposC);
+      for (i = 0; i < sizeC * ccols; i++) {
+        rec_u[(i / ccols) * rec->stride_c + (i % ccols)] =
+            (SAMPLE)block_info.block_param.palette.pixel[((i / ccols) << sub) * sizeY + ((i % ccols) << sub)].u;
+        rec_v[(i / ccols) * rec->stride_c + (i % ccols)] =
+            (SAMPLE)block_info.block_param.palette.pixel[((i / ccols) << sub) * sizeY + ((i % ccols) << sub)].v;
+      }
+    }
+    block_info.block_param.mode = MODE_INTRA;
+    copy_deblock_data(decoder_info, &block_info);
+    {
+      palette_event_t decode_trace;
+      memset(&decode_trace, 0, sizeof(decode_trace));
+      decode_trace.type = PALETTE_EV_DECODE_COMMIT;
+      decode_trace.x = xpos; decode_trace.y = ypos; decode_trace.size = size;
+      decode_trace.k = block_info.block_param.palette.table.k;
+      decode_trace.table = block_info.block_param.palette.table;
+      palette_emit(&decode_trace);
+    }
+    palette_cache_commit(&decoder_info->palette_cache, &block_info.block_param.palette.table);
+    goto palette_abort; /* fall through to the shared cleanup path below */
+  }
 
   if (mode == MODE_INTRA){
     int ql = decoder_info->qmtx ? qp_to_qlevel(qpY,decoder_info->qmtx_offset) : 0;
@@ -440,6 +476,7 @@ static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos
   /* Copy deblock data to frame array */
   copy_deblock_data(decoder_info,&block_info);
 
+palette_abort:
   thor_free(pblock0_y);
   thor_free(pblock0_u);
   thor_free(pblock0_v);
@@ -474,6 +511,13 @@ static int decode_super_mode(decoder_info_t *decoder_info, int size, int decode_
       split_flag = get_flc(1, stream);
     else
       split_flag = !decode_this_size;
+    /* A non-split complete leaf of size 8, 16 or 32 starts with the palette
+       flag. */
+    if (!split_flag && decode_this_size && size <= PALETTE_MAX_BLOCK_SIZE &&
+        decoder_info->palette) {
+      if (get_flc(1, stream))
+        decoder_info->mode = MODE_PALETTE;
+    }
     return split_flag;
   }
 
@@ -604,6 +648,16 @@ static int decode_super_mode(decoder_info_t *decoder_info, int size, int decode_
     }
     decoder_info->mode = mode;
 
+  }
+
+  /* In palette-enabled pictures a complete leaf of size 8, 16 or 32 carries a
+     palette flag after the super-mode code. */
+  if (!split_flag && decoder_info->palette && decode_this_size &&
+      size <= PALETTE_MAX_BLOCK_SIZE) {
+    if (get_flc(1, stream)) {
+      mode = MODE_PALETTE;
+      decoder_info->mode = MODE_PALETTE;
+    }
   }
   decoder_info->bit_count.super_mode_stat[decoder_info->bit_count.stat_frame_type][idx][stat_mode] += 1;
 

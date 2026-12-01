@@ -647,6 +647,16 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
   if (encoder_info->frame_info.frame_type == I_FRAME)
     memset(encoder_info->deblock_data, 0, ((height/MIN_PB_SIZE) * (width/MIN_PB_SIZE) * sizeof(deblock_data_t)) );
 
+  /* The palette colour cache is cleared at the start of every picture and is
+     only advanced by committed palette leaf blocks. */
+  palette_cache_reset(&encoder_info->palette_cache);
+  if (encoder_info->params->palette) {
+    palette_event_t palette_event;
+    memset(&palette_event, 0, sizeof(palette_event));
+    palette_event.type = PALETTE_EV_FRAME_START;
+    palette_emit(&palette_event);
+  }
+
   frame_info_t *frame_info = &(encoder_info->frame_info);
   uint8_t qp = frame_info->qp;
 
@@ -718,7 +728,9 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
         max_qp = qp+max_delta_qp;
         int pqp = encoder_info->frame_info.prev_qp; // Save prev_qp in local variable
         for (qp0=min_qp;qp0<=max_qp;qp0+=encoder_info->params->delta_qp_step){
+          palette_cache_t palette_cache_start = encoder_info->palette_cache;
           cost = TEMPLATE(process_block)(encoder_info, sb_size, yposY, xposY, qp0, sub);
+          encoder_info->palette_cache = palette_cache_start;
           if (cost < min_cost){
             min_cost = cost;
             best_qp = qp0;
@@ -731,7 +743,9 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
       else{
         if (encoder_info->params->bitrate > 0) {
           start_bits_sb = get_bit_pos(stream);
+          palette_cache_t palette_cache_start = encoder_info->palette_cache;
           TEMPLATE(process_block)(encoder_info, sb_size, yposY, xposY, qp, sub);
+          encoder_info->palette_cache = palette_cache_start;
           end_bits_sb = get_bit_pos(stream);
           num_bits_sb = end_bits_sb - start_bits_sb;
           qp = update_rate_control_sb(encoder_info->rc, sb_idx, num_bits_sb, qp);

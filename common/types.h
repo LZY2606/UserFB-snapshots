@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdint.h>
 #include "global.h"
 #include "assert.h"
+#include "palette.h"
 
 // Default to low bitdepth (8 bit)
 #ifndef SAMPLE
@@ -106,8 +107,13 @@ typedef enum {
     MODE_INTER,
     MODE_BIPRED,
     MODE_MERGE,
+    MODE_PALETTE,
     NUM_BLOCK_MODES
 } block_mode_t;
+
+/* Palette blocks are coded as intra for deblocking purposes; they carry no
+   motion information of their own. */
+#define BLOCK_MODE_IS_INTRA(m) ((m) == MODE_INTRA || (m) == MODE_PALETTE)
 
 // Statistics types
 typedef enum {
@@ -219,6 +225,7 @@ typedef struct
   int16_t coeff_y[4*MAX_QUANT_SIZE*MAX_QUANT_SIZE]; //TODO: Not needed in decoder
   int16_t coeff_u[4*MAX_QUANT_SIZE*MAX_QUANT_SIZE];
   int16_t coeff_v[4*MAX_QUANT_SIZE*MAX_QUANT_SIZE];
+  palette_block_t palette;
 } block_param_t;
 
 typedef struct

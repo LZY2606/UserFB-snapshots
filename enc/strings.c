@@ -354,6 +354,7 @@ enc_params *parse_config_params(int argc, char **argv)
   add_param_to_list(&list, "-bitdepth",              "8", ARG_INTEGER,  &params->bitdepth);  // Internal bitdepth (8, 10 or 12)
   add_param_to_list(&list, "-frame_bitdepth",        "8", ARG_INTEGER,  &params->frame_bitdepth);  // Bitdepth of frame buffers (8 or 16)
   add_param_to_list(&list, "-input_bitdepth",        "8", ARG_INTEGER,  &params->input_bitdepth);  // Bitdepth of input source (8, 10 or 12)
+  add_param_to_list(&list, "-palette",               "0", ARG_INTEGER,  &params->palette);         // 1: enable palette-coded intra leaf blocks
 
   /* Generate "argv" and "argc" for default parameters */
   default_argc = 1;
@@ -551,5 +552,29 @@ void check_parameters(enc_params *params)
 
   if (params->bitdepth > 8) {
     params->frame_bitdepth = 16;
+  }
+
+  if (params->palette != 0 && params->palette != 1) {
+    fatalerror("Illegal value for palette.  Only 0 and 1 supported.\n");
+  }
+
+  /* Palette mode is defined for 8-bit 4:4:4 intra/inter pictures only, with
+     no reordering and no interpolated reference.  Reject other combinations
+     before any output is opened. */
+  if (params->palette) {
+    if (params->subsample != 444 || params->bitdepth != 8 || params->input_bitdepth != 8) {
+      fatalerror("Palette mode requires 8-bit 4:4:4 input.\n");
+    }
+    if (params->num_reorder_pics != 0) {
+      fatalerror("Palette mode requires num_reorder_pics=0 (I/P pictures only).\n");
+    }
+    if (params->interp_ref != 0) {
+      fatalerror("Palette mode requires interp_ref=0.\n");
+    }
+#if CDEF
+    if (params->cdef != 0) {
+      fatalerror("Palette mode requires -cdef 0.\n");
+    }
+#endif
   }
 }

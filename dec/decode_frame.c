@@ -116,6 +116,10 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
   decoder_info->bit_count.frame_type[decoder_info->bit_count.stat_frame_type] += 1;
   decoder_info->frame_info.qp = qp;
   decoder_info->frame_info.qpb = qp;
+  decoder_info->palette_error = 0;
+
+  /* The palette colour cache is cleared at the start of every picture. */
+  palette_cache_reset(&decoder_info->palette_cache);
 
   //Generate new interpolated frame
   for (k=0;k<num_sb_ver;k++){
@@ -124,6 +128,8 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       int xposY = l*sb_size;
       int yposY = k*sb_size;
       TEMPLATE(process_block_dec)(decoder_info, sb_size, yposY, xposY, sub);
+      if (decoder_info->palette_error)
+        fatalerror("Invalid palette block syntax.");
     }
   }
 

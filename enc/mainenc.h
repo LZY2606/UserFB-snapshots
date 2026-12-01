@@ -102,6 +102,7 @@ typedef struct
   int max_clpf_strength;
   int cfl_intra;
   int cfl_inter;
+  int palette;
   int bitdepth;
   int frame_bitdepth;
   int input_bitdepth;
@@ -132,6 +133,7 @@ typedef struct
   double lambda;
   int qp;
   int sub;
+  palette_cache_t palette_cache;   /* committed cache at block start */
 } block_info_t; //TODO: Consider merging with block_pos_t
 
 
@@ -183,6 +185,7 @@ typedef struct
   int cdef_uv_strengths[8];
   stream_pos_t cdef_header_pos;
 #endif
+  palette_cache_t palette_cache;
 } encoder_info_t;
 
 #endif
