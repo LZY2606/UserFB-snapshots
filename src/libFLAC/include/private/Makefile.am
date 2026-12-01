@@ -36,6 +36,7 @@ noinst_HEADERS = \
 	bitwriter.h \
 	cpu.h \
 	crc.h \
+	cue_split_plan.h \
 	fixed.h \
 	float.h \
 	format.h \

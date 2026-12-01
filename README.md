@@ -241,6 +241,115 @@ make && make check
 sudo make install
 ```
 
+## Splitting a CUESHEET FLAC file
+
+libFLAC can split one native FLAC file with an embedded CUESHEET into one
+FLAC file per track while reading the source exactly once, from beginning to
+end.  The input side is a forward-only callback stream; nothing is seeked,
+and neither the whole disc's PCM nor its compressed body is ever buffered.
+The public API lives in `FLAC/stream_cuesplit.h`:
+
+```c
+FLAC__CueSplitStatus FLAC__stream_cuesplit(const FLAC__CueSplitIO *io,
+                                           FLAC__CueSplitPregapPolicy policy);
+```
+
+`FLAC__CueSplitIO` bundles the client data and four callbacks: `read`
+(source bytes, same short-read/EOF contract as the stream decoder), `begin`
+(a new output starts for a given track number and exact sample count), `write`
+(bytes at an absolute offset inside the current output, so the encoder can
+rewrite its STREAMINFO block), and `end` (the output is finished; `complete`
+reflects successful encoding, not source-MD5 verification).  A complete
+FILE-based implementation is in
+`examples/c/cue_split/file/main.c`:
+
+```c
+#include <stdio.h>
+#include <sys/types.h>
+#include "FLAC/stream_cuesplit.h"
+
+typedef struct {
+	FILE *input;
+	const char *output_prefix;
+	FILE *current_output;
+} Client;
+
+static FLAC__StreamDecoderReadStatus read_cb(void *client_data, FLAC__byte buffer[], size_t *bytes)
+{
+	Client *client = client_data;
+	if(*bytes > 0) {
+		*bytes = fread(buffer, 1, *bytes, client->input);
+		if(ferror(client->input))
+			return FLAC__STREAM_DECODER_READ_STATUS_ABORT;
+		return *bytes == 0 ? FLAC__STREAM_DECODER_READ_STATUS_END_OF_STREAM
+		                   : FLAC__STREAM_DECODER_READ_STATUS_CONTINUE;
+	}
+	return FLAC__STREAM_DECODER_READ_STATUS_ABORT;
+}
+
+static FLAC__bool begin_cb(void *client_data, uint32_t track, FLAC__uint64 samples)
+{
+	Client *client = client_data;
+	char name[4096];
+	(void)samples;
+	snprintf(name, sizeof(name), "%s.%02u.flac", client->output_prefix, track);
+	client->current_output = fopen(name, "wb");
+	return client->current_output != NULL;
+}
+
+static FLAC__bool write_cb(void *client_data, uint32_t track, FLAC__uint64 byte_offset,
+                           const FLAC__byte buffer[], size_t bytes)
+{
+	Client *client = client_data;
+	(void)track;
+	return fseeko(client->current_output, (off_t)byte_offset, SEEK_SET) == 0 &&
+	       fwrite(buffer, 1, bytes, client->current_output) == bytes;
+}
+
+static void end_cb(void *client_data, uint32_t track, FLAC__bool complete)
+{
+	Client *client = client_data;
+	(void)track;
+	(void)complete;
+	fclose(client->current_output);
+	client->current_output = NULL;
+}
+```
+
+The splitter is intentionally strict about the input: it accepts only a
+single native (non-Ogg) FLAC stream without an ID3v2 tag, at 44100 or 48000 Hz,
+with one or two channels, 16 or 24 bits per sample, an exact non-zero
+STREAMINFO `total_samples`, and exactly one non-CD CUESHEET whose music tracks
+are numbered 1..N contiguously (N at most 99) and whose final number-170
+lead-out has no indices and an offset equal to `total_samples`.
+
+The `policy` argument decides who owns the audio between a track's CUESHEET
+offset and its INDEX01 point (the pregap):
+
+* `FLAC__CUESPLIT_PREGAP_NEXT` cuts at track offsets, so output `i` is
+  `[track[i].offset, track[i+1].offset)` and each track keeps its own pregap
+  at its beginning.
+* `FLAC__CUESPLIT_PREGAP_PREVIOUS` cuts at INDEX01 points, so output `i` is
+  `[track[i].index01, track[i+1].index01)` and the pregap is appended to the
+  previous track.  Audio before the first INDEX01 is emitted as a separate
+  output with track number 0.
+
+Every output is losslessly re-encoded in the source format, gets a STREAMINFO
+block whose `total_samples` and non-zero MD5 describe its own PCM, and carries
+a fresh non-CD CUESHEET with the catalog number preserved, `lead_in = 0`,
+track offsets relative to the output start, only the indices that fall inside
+the output (shifted accordingly), and a number-170 lead-out at the output
+length.  Source SEEKTABLE, APPLICATION, PICTURE, PADDING and VORBIS_COMMENT
+blocks are not copied.
+
+All metadata is parsed and validated before the first `begin` callback; an
+invalid or ambiguous CUESHEET yields `FLAC__CUESPLIT_INVALID_METADATA` without
+creating any output.  Callback failures are reported as
+`FLAC__CUESPLIT_IO_ERROR`, decode failures as `FLAC__CUESPLIT_DECODE_ERROR`,
+and a mismatch of a non-zero source MD5 signature as
+`FLAC__CUESPLIT_SOURCE_MD5_MISMATCH` (checked last: outputs that already
+finished stay completed).
+
 ## Note to embedded developers
 
 libFLAC has grown larger over time as more functionality has been

@@ -1,3 +1,4 @@
+add_subdirectory("c/cue_split/file")
 add_subdirectory("c/decode/file")
 add_subdirectory("c/encode/file")
 
