@@ -28,6 +28,7 @@
 
 #include "a52enc.h"
 #include "bitalloc.h"
+#include "coupling.h"
 
 /**
  * A52 bit allocation preparation to speed up matching left bits.
@@ -111,6 +112,8 @@ bit_alloc_prepare(A52ThreadContext *tctx)
 //                             2, 0, NULL, NULL, NULL);
             }
         }
+        if (frame->cpl_enabled)
+            coupling_prepare_block(tctx, blk);
     }
 }
 
@@ -119,7 +122,7 @@ bit_alloc_prepare(A52ThreadContext *tctx)
  * Returns number of mantissa bits used.
  */
 static int
-bit_alloc(A52ThreadContext *tctx, int snroffst)
+bit_alloc(A52ThreadContext *tctx, int q_raw)
 {
     A52Context *ctx = tctx->ctx;
     A52Frame *frame = &tctx->frame;
@@ -127,9 +130,10 @@ bit_alloc(A52ThreadContext *tctx, int snroffst)
     int mant_cnt[5];
     int blk, ch;
     int bits;
+    int snroffst;
 
     bits = 0;
-    snroffst = (snroffst << 2) - 960;
+    snroffst = (q_raw << 2) - 960;
 
     for (blk = 0; blk < A52_NUM_BLOCKS; blk++) {
         block = &frame->blocks[blk];
@@ -152,6 +156,16 @@ bit_alloc(A52ThreadContext *tctx, int snroffst)
             }
             bits += compute_mantissa_size(mant_cnt, block->bap[ch], frame->ncoefs[ch]);
 
+        }
+        if (frame->cpl_enabled) {
+            /* Common coupling spectrum: derive the BAP with the reference
+             * decoder's spec allocation for the current trial Q so the
+             * counted and written mantissas match decoder consumption,
+             * then count them in the shared grouping counters in AC-3
+             * read order (low L -> coupling -> low R). */
+            coupling_decoder_bap(tctx, blk, q_raw);
+            coupling_count_segment(block->cpl_bap, frame->cpl_start, frame->cpl_end,
+                                   mant_cnt, &bits);
         }
         bits += compute_mantissa_size_final(mant_cnt);
     }
@@ -191,21 +205,28 @@ count_frame_bits(A52ThreadContext *tctx)
             if (ctx->acmod == A52_ACMOD_DUAL_MONO)
                 frame_bits += 8; // dynrng2
         }
-        frame_bits++; // cplstre
-        if (!blk) {
-            frame_bits++; // cplinu
+        if (frame->cpl_enabled) {
+            // full coupling strategy, coordinates, phase and cplleake for
+            // every block (exponent payload is counted in frame->exp_bits)
+            frame_bits += coupling_count_block_bits(frame);
+        } else {
+            frame_bits++; // cplstre
+            if (!blk) {
+                frame_bits++; // cplinu
+            }
         }
         if (ctx->acmod == 2) {
             frame_bits++; // rematstr
             if (!blk)
-                frame_bits += 4; // rematflg
+                frame_bits += frame->cpl_enabled ? frame->cpl_remat_bits : 4; // rematflg
         }
         frame_bits += 2 * ctx->n_channels; // chexpstr
         if (ctx->lfe)
             frame_bits++; // lfeexpstr
         for (ch = 0; ch < ctx->n_channels; ch++) {
             if (block->exp_strategy[ch] != EXP_REUSE) {
-                frame_bits += 6; // chbwcod
+                if (!frame->cpl_enabled)
+                    frame_bits += 6; // chbwcod (not sent for coupled channels)
                 frame_bits += 2; // gainrng
             }
         }
@@ -217,6 +238,8 @@ count_frame_bits(A52ThreadContext *tctx)
         frame_bits++; // snr
         if (block->write_snr) {
             frame_bits += 6; // csnroffset
+            if (frame->cpl_enabled)
+                frame_bits += 7; // cplba.bai (coupling SNR/fast-gain word)
             frame_bits += ctx->n_all_channels * 4; // fsnroffset
             frame_bits += ctx->n_all_channels * 3; // fgaincod
         }
@@ -402,6 +425,18 @@ start_bit_allocation(A52ThreadContext *tctx)
             }
             frame->bit_alloc.fgain[blk][ch] = a52_fast_gain_tab[block->fgaincod[ch]];
         }
+    }
+
+    if (frame->cpl_enabled) {
+        /* Leak values matching the cplleake codes written by the coupling
+         * writer (code 3 -> decoder leak 9-3 = 6).  The coupling mask
+         * preparation uses these for its leak integration. */
+        frame->bit_alloc.cplfleak = 6;
+        frame->bit_alloc.cplsleak = 6;
+        /* The coupling SNR/BA word is written in every block so the decoder
+         * always derives the coupling BAP from current parameters. */
+        for (blk = 0; blk < A52_NUM_BLOCKS; blk++)
+            frame->blocks[blk].write_snr = 1;
     }
 
     count_frame_bits(tctx);

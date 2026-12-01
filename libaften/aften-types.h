@@ -273,6 +273,36 @@ typedef struct {
      */
     int max_bwcode;
 
+    /**
+     * AC-3 high-frequency coupling option.
+     * Set to 1 to encode the high-frequency range of an ordinary stereo
+     * stream (acmod=A52_ACMOD_STEREO, no LFE) using AC-3 coupling:
+     * the left and right high-frequency spectra share one coded common
+     * spectrum while per-band coupling coordinates and a per-band right
+     * phase flag preserve the individual channel gains and polarity.
+     * Set to 0 (default) to use the regular per-channel encoding, which
+     * keeps the original bitstream bytes.
+     * Coupling is only supported for CBR 128/192/256 kbps at 44.1 or
+     * 48 kHz with bwcode=60 and block switching disabled. Invalid
+     * combinations make aften_encode_init() fail.
+     */
+    int use_coupling;
+
+    /**
+     * Coupling begin frequency code (cplbegf, 4-bit syntax field but
+     * limited to 0..6 by this encoder). The coupled range starts at
+     * mantissa cplbegf*12+37.
+     * default is 6. Ignored when use_coupling is 0.
+     */
+    int cplbegf;
+
+    /**
+     * Coupling end frequency code (cplendf, 0..15, must be >= cplbegf).
+     * The coupled range ends at mantissa cplendf*12+73 (exclusive).
+     * default is 12. Ignored when use_coupling is 0.
+     */
+    int cplendf;
+
 } AftenEncParams;
 
 /**

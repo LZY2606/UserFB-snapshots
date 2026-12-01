@@ -1,0 +1,1905 @@
+In file included from libaften/coupling.c:22:
+In file included from libaften/coupling.h:22:
+In file included from libaften/a52enc.h:33:
+libaften/a52.h:42:9: warning: 'EXP_REUSE' macro redefined [-Wmacro-redefined]
+   42 | #define EXP_REUSE 0
+      |         ^
+./vendor/a52dec/liba52/a52_internal.h:96:9: note: previous definition is here
+   96 | #define EXP_REUSE (0)
+      |         ^
+In file included from libaften/coupling.c:22:
+In file included from libaften/coupling.h:22:
+In file included from libaften/a52enc.h:33:
+libaften/a52.h:44:9: warning: 'EXP_D15' macro redefined [-Wmacro-redefined]
+   44 | #define EXP_D15   1
+      |         ^
+./vendor/a52dec/liba52/a52_internal.h:97:9: note: previous definition is here
+   97 | #define EXP_D15   (1)
+      |         ^
+In file included from libaften/coupling.c:22:
+In file included from libaften/coupling.h:22:
+In file included from libaften/a52enc.h:33:
+libaften/a52.h:45:9: warning: 'EXP_D25' macro redefined [-Wmacro-redefined]
+   45 | #define EXP_D25   2
+      |         ^
+./vendor/a52dec/liba52/a52_internal.h:98:9: note: previous definition is here
+   98 | #define EXP_D25   (2)
+      |         ^
+In file included from libaften/coupling.c:22:
+In file included from libaften/coupling.h:22:
+In file included from libaften/a52enc.h:33:
+libaften/a52.h:46:9: warning: 'EXP_D45' macro redefined [-Wmacro-redefined]
+   46 | #define EXP_D45   3
+      |         ^
+./vendor/a52dec/liba52/a52_internal.h:99:9: note: previous definition is here
+   99 | #define EXP_D45   (3)
+      |         ^
+4 warnings generated.
+vendor/a52dec/liba52/downmix.c:70:55: warning: floating-point comparison is always false; constant cannot be represented exactly in type 'float' [-Wliteral-range]
+   70 |         ((input == A52_DOLBY) || ((input == A52_3F) && (clev == LEVEL_3DB))))
+      |                                                         ~~~~ ^  ~~~~~~~~~
+1 warning generated.
+In file included from vendor/a52dec/liba52/parse.c:33:
+vendor/a52dec/liba52/tables.h:54:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |        ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |           ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |              ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:54:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   54 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:61:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   61 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:61:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   61 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |        ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:61:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   61 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |           ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:62:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   62 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:62:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   62 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |        ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:62:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   62 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |           ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:63:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   63 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:63:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   63 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |        ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:63:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   63 |     Q0,Q0,Q0,Q1,Q1,Q1,Q2,Q2,Q2,
+      |           ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:68:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   68 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:68:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   68 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |              ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:68:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   68 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:69:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   69 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:69:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   69 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |              ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:69:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   69 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:70:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   70 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:70:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   70 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |              ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:70:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   70 |     Q0,Q1,Q2,Q0,Q1,Q2,Q0,Q1,Q2,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:49:17: note: expanded from macro 'Q0'
+   49 | #define Q0 ((-2 << 15) / 3.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:44: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                            ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:47: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                               ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:56: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:59: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:62: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:71: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                                       ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:74: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                                          ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:85:77: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   85 |     Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,Q0,
+      |                                                                             ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |           ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |              ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:44: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                            ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:47: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                               ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:56: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:59: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                           ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:62: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                              ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:71: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:74: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:86:77: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   86 |     Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,Q1,
+      |                                                                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:94:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   94 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:95:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   95 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:96:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   96 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:97:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   97 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:11: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |           ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |              ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:26: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                          ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:98:32: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+   98 |     Q0,Q0,Q0,Q0,Q0,Q1,Q1,Q1,Q1,Q1,Q2,Q2,Q2,Q2,Q2,Q3,Q3,Q3,Q3,Q3,Q4,Q4,Q4,Q4,Q4,
+      |                                ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:103:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  103 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:104:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  104 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:105:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  105 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:106:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  106 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:8: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |        ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:20: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                    ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:23: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                       ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:35: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                   ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:38: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                      ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:50: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                  ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:53: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                     ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:65: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                 ^~
+vendor/a52dec/liba52/tables.h:78:17: note: expanded from macro 'Q0'
+   78 | #define Q0 ((-4 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:107:68: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  107 |     Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,Q0,Q1,Q2,Q3,Q4,
+      |                                                                    ^~
+vendor/a52dec/liba52/tables.h:79:17: note: expanded from macro 'Q1'
+   79 | #define Q1 ((-2 << 15) / 5.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:118:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  118 |     (-6 << 15)/7.0, (-4 << 15)/7.0, (-2 << 15)/7.0, 0,
+      |      ~~ ^
+vendor/a52dec/liba52/tables.h:118:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  118 |     (-6 << 15)/7.0, (-4 << 15)/7.0, (-2 << 15)/7.0, 0,
+      |                      ~~ ^
+vendor/a52dec/liba52/tables.h:118:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  118 |     (-6 << 15)/7.0, (-4 << 15)/7.0, (-2 << 15)/7.0, 0,
+      |                                      ~~ ^
+vendor/a52dec/liba52/tables.h:135:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |         ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |             ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                         ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:33: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                                 ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:37: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                                     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:135:45: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  135 |     Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0, Q0,
+      |                                             ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:136:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |     ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |             ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:33: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                                 ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:37: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                                     ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:136:45: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  136 |     Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1,
+      |                                             ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |     ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |         ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                         ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:33: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                                 ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:37: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                                     ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:137:45: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  137 |     Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2, Q2,
+      |                                             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |     ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |         ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |             ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                         ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:33: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:37: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                                     ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:138:45: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  138 |     Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3, Q3,
+      |                                             ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |         ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |             ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:25: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                         ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:29: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                             ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:33: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                                 ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:37: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:41: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                                         ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:139:45: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  139 |     Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4, Q4,
+      |                                             ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:150:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  150 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:150:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  150 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:150:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  150 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:150:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  150 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:150:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  150 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:151:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  151 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:151:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  151 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:151:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  151 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:151:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  151 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:151:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  151 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:152:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  152 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:152:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  152 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:152:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  152 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:152:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  152 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:152:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  152 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:153:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  153 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:153:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  153 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:153:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  153 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:153:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  153 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:153:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  153 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:154:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  154 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:154:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  154 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:154:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  154 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:154:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  154 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:154:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  154 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:155:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  155 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:155:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  155 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:155:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  155 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:155:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  155 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:155:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  155 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:156:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  156 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:156:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  156 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:156:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  156 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:156:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  156 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:156:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  156 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:157:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  157 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:157:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  157 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:157:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  157 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:157:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  157 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:157:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  157 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:158:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  158 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:158:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  158 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:158:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  158 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:158:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  158 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:158:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  158 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:159:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  159 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:159:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  159 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:159:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  159 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:159:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  159 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:159:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  159 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:160:5: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  160 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |     ^~
+vendor/a52dec/liba52/tables.h:122:18: note: expanded from macro 'Q0'
+  122 | #define Q0 ((-10 << 15) / 11.0)
+      |              ~~~ ^
+vendor/a52dec/liba52/tables.h:160:9: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  160 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |         ^~
+vendor/a52dec/liba52/tables.h:123:17: note: expanded from macro 'Q1'
+  123 | #define Q1 ((-8 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:160:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  160 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |             ^~
+vendor/a52dec/liba52/tables.h:124:17: note: expanded from macro 'Q2'
+  124 | #define Q2 ((-6 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:160:17: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  160 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                 ^~
+vendor/a52dec/liba52/tables.h:125:17: note: expanded from macro 'Q3'
+  125 | #define Q3 ((-4 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:160:21: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  160 |     Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, QA,
+      |                     ^~
+vendor/a52dec/liba52/tables.h:126:17: note: expanded from macro 'Q4'
+  126 | #define Q4 ((-2 << 15) / 11.0)
+      |              ~~ ^
+vendor/a52dec/liba52/tables.h:177:10: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  177 |     (-14 << 15)/15.0,(-12 << 15)/15.0,(-10 << 15)/15.0,
+      |      ~~~ ^
+vendor/a52dec/liba52/tables.h:177:27: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  177 |     (-14 << 15)/15.0,(-12 << 15)/15.0,(-10 << 15)/15.0,
+      |                       ~~~ ^
+vendor/a52dec/liba52/tables.h:177:44: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  177 |     (-14 << 15)/15.0,(-12 << 15)/15.0,(-10 << 15)/15.0,
+      |                                        ~~~ ^
+vendor/a52dec/liba52/tables.h:178:10: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  178 |     ( -8 << 15)/15.0,( -6 << 15)/15.0,( -4 << 15)/15.0,
+      |       ~~ ^
+vendor/a52dec/liba52/tables.h:178:27: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  178 |     ( -8 << 15)/15.0,( -6 << 15)/15.0,( -4 << 15)/15.0,
+      |                        ~~ ^
+vendor/a52dec/liba52/tables.h:178:44: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  178 |     ( -8 << 15)/15.0,( -6 << 15)/15.0,( -4 << 15)/15.0,
+      |                                         ~~ ^
+vendor/a52dec/liba52/tables.h:179:10: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  179 |     ( -2 << 15)/15.0,   0            ,(  2 << 15)/15.0,
+      |       ~~ ^
+297 warnings generated.
+No accelerated IMDCT transform found
+  [matrix-r1] r=1.00 192k beg=0 end=15 remat=0 gr6=1.0000 gr12=1.0000 corr6=1.0000 corr12=1.0000 a6=0.1003/0.1003 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r0.5] r=0.50 192k beg=0 end=15 remat=0 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.0984/0.0492 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r-1] r=-1.00 192k beg=0 end=15 remat=0 gr6=-1.0000 gr12=-1.0000 corr6=-1.0000 corr12=-1.0000 a6=0.1003/0.1003 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r1-128] r=1.00 128k beg=0 end=15 remat=0 gr6=0.9999 gr12=1.0003 corr6=0.9989 corr12=0.9970 a6=0.1136/0.1136 a12=0.0703/0.0703 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r-1-128] r=-1.00 128k beg=0 end=15 remat=0 gr6=-1.0002 gr12=-1.0000 corr6=-0.9989 corr12=-0.9967 a6=0.1136/0.1136 a12=0.0703/0.0703 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r0.5-256] r=0.50 256k beg=0 end=15 remat=0 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.0985/0.0492 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [geom-6-12-r1] r=1.00 192k beg=6 end=12 remat=0 gr6=1.0000 gr12=1.0000 corr6=1.0000 corr12=1.0000 a6=0.1000/0.1000 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [geom-6-15-remat] r=0.50 192k beg=6 end=15 remat=1 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.1001/0.0501 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [silence-R] a6 L=0.0667 R=0.00000 a12 L=0.0534 R=0.00000 Rrms=0.000000
+No accelerated IMDCT transform found
+  [all-zero] rms L=0.000000 R=0.000001 blocks=18
+No accelerated IMDCT transform found
+  [phase-switch f5 b0] block ratio6=-1.0442
+  [phase-switch f5 b1] block ratio6=0.9994
+  [phase-switch f5 b2] block ratio6=0.9999
+  [phase-switch f5 b3] block ratio6=1.0445
+  [phase-switch f5 b4] block ratio6=-0.9995
+  [phase-switch f5 b5] block ratio6=-0.9999
+No accelerated IMDCT transform found
+  [gain-switch f5 b0] block ratio6=0.6188
+  [gain-switch f5 b1] block ratio6=0.8928
+  [gain-switch f5 b2] block ratio6=1.0001
+  [gain-switch f5 b3] block ratio6=0.9141
+  [gain-switch f5 b4] block ratio6=0.6013
+  [gain-switch f5 b5] block ratio6=0.5000
+No accelerated IMDCT transform found
+  [short-tail] tail block0 6k amp=0.0992 flush=0
+No accelerated IMDCT transform found
+No accelerated IMDCT transform found
+  [syntax -1] phs band1=1 coordL=1.000 coordR(signed)=-1.000 band3 phs=1 L=1.000 R=-1.000
+No accelerated IMDCT transform found
+  [syntax switch] blk0 phs=0 cR=1.000 | blk5 phs=1 cR=-1.000
+No accelerated IMDCT transform found
+  [boundary blk0] mant_start=629 walked=982 stored=982 spans=0
+  [boundary blk1] mant_start=2160 walked=557 stored=557 spans=2
+  [boundary blk2] mant_start=3392 walked=306 stored=306 spans=1
+  [boundary blk3] mant_start=4193 walked=306 stored=306 spans=1
+  [boundary blk4] mant_start=4994 walked=306 stored=306 spans=1
+  [boundary blk5] mant_start=5795 walked=306 stored=306 spans=1
+  [boundary tone] block2 amp@3375=0.1012 @3469=0.0605
+invalid coupling configuration
+  [bad cfg mono] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg lfe] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg 32k] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bitrate96] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bitrate320] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bw59] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bw-adaptive] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg blocksw] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg beg7] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg end16] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg end<beg] init rc=-1 (expected failure)
+  [budget cfg 0] 128@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 128@48000] frame bytes first=512 alt=0 frames=4
+  [budget cfg 1] 192@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 192@48000] frame bytes first=768 alt=0 frames=4
+  [budget cfg 2] 256@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 256@48000] frame bytes first=1024 alt=0 frames=4
+  [budget cfg 3] 192@44100 frames=6
+No accelerated IMDCT transform found
+  [budget 192@44100] frame bytes first=834 alt=1 frames=6
+No accelerated IMDCT transform found
+  [budget-accounting 128k] all block boundaries exact
+No accelerated IMDCT transform found
+  [compat-off-golden] 8 frames byte-identical, coupled blocks=0
+No accelerated IMDCT transform found
+No accelerated IMDCT transform found
+  [interleaved] A r6=1.000 (expect 1) B r12=0.500 (expect 0.5)
+No accelerated IMDCT transform found
+  [compat-continuous] 12 frames / 72 blocks decoded clean
+CASE spectrum steady_ratios_matrix checks=73848
+CASE spectrum geometry_rematrixing checks=24616
+CASE spectrum silence_and_zero checks=13832
+CASE spectrum block_phase_gain_switch checks=12
+CASE spectrum short_tail_drain checks=9227
+GROUP spectrum cases=5 checks=121535 COMPLETE
+CASE syntax fields_and_coordinates checks=243
+CASE syntax mantissa_boundary_crc checks=28
+CASE syntax parameter_validation checks=85
+GROUP syntax cases=3 checks=356 COMPLETE
+CASE budget rate_frame_sizes checks=96
+CASE budget bit_accounting_boundary checks=26
+GROUP budget cases=2 checks=122 COMPLETE
+CASE compat off_mode_golden_bytes checks=84
+CASE compat interleaved_instances checks=36
+CASE compat continuous_decode checks=18447
+GROUP compat cases=3 checks=18567 COMPLETE
+TARGET_COMPLETE cases=13

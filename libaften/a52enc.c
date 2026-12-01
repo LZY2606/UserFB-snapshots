@@ -33,6 +33,7 @@
 #include "dynrng.h"
 #include "cpu_caps.h"
 #include "convert.h"
+#include "coupling.h"
 
 /**
  * LUT for number of exponent groups present.
@@ -203,6 +204,9 @@ aften_set_defaults(AftenContext *s)
     s->params.dynrng_profile = DYNRNG_PROFILE_NONE;
     s->params.min_bwcode = 0;
     s->params.max_bwcode = 60;
+    s->params.use_coupling = 0;
+    s->params.cplbegf = 6;
+    s->params.cplendf = 12;
 
     s->meta.cmixlev = 0;
     s->meta.surmixlev = 0;
@@ -235,6 +239,10 @@ aften_encode_init(AftenContext *s)
 
     if (s == NULL) {
         fprintf(stderr, "NULL parameter passed to aften_encode_init\n");
+        return -1;
+    }
+    if (coupling_validate_params(s)) {
+        fprintf(stderr, "invalid coupling configuration\n");
         return -1;
     }
     cpu_caps_detect();
@@ -646,6 +654,9 @@ frame_init(A52ThreadContext *tctx)
     frame->dbkneecod = 2;
     frame->floorcod = 7;
 
+    // AC-3 coupling geometry (no-op unless use_coupling is enabled)
+    coupling_setup_frame(ctx, frame);
+
     return 0;
 }
 
@@ -733,12 +744,12 @@ asym_quant(int c, int e, int qbits)
 }
 
 static void
-quant_mant_ch(FLOAT *mdct_coef, uint8_t *exp, uint8_t *bap, uint16_t *qmant,
-              int ncoefs, uint16_t *qmant_ptr[3], int mant_cnt[3])
+quant_mant_range(FLOAT *mdct_coef, uint8_t *exp, uint8_t *bap, uint16_t *qmant,
+                 int start, int end, uint16_t *qmant_ptr[3], int mant_cnt[3])
 {
     int i, c, e, b, v;
 
-    for (i = 0; i < ncoefs; i++) {
+    for (i = start; i < end; i++) {
         c = (int)(mdct_coef[i] * (1 << 24));
         e = exp[i];
         b = bap[i];
@@ -811,17 +822,33 @@ quantize_mantissas(A52ThreadContext *tctx)
     A52Frame *frame = &tctx->frame;
     A52Block *block;
     uint16_t *qmant_ptr[3];
-    int blk, ch;
     int mant_cnt[3];
+    int blk, ch;
 
     for (blk = 0; blk < A52_NUM_BLOCKS; blk++) {
         block = &frame->blocks[blk];
         mant_cnt[0] = mant_cnt[1] = mant_cnt[2] = 0;
         qmant_ptr[0] = qmant_ptr[1] = qmant_ptr[2] = NULL;
-        for (ch = 0; ch < ctx->n_all_channels; ch++) {
-            quant_mant_ch(block->mdct_coef[ch], block->exp[ch], block->bap[ch],
-                          block->qmant[ch], frame->ncoefs[ch], qmant_ptr,
-                          mant_cnt);
+        if (frame->cpl_enabled) {
+            /* AC-3 mantissa read order for a coupled stereo block:
+             * left low range, shared coupling spectrum, right low range.
+             * The ternary/quinary grouping state is shared across the three
+             * segments, exactly as the decoder's single quantizer does. */
+            quant_mant_range(block->mdct_coef[0], block->exp[0], block->bap[0],
+                             block->qmant[0], 0, frame->cpl_start,
+                             qmant_ptr, mant_cnt);
+            quant_mant_range(block->cpl_coef, block->cpl_exp, block->cpl_bap,
+                             block->cpl_qmant, frame->cpl_start, frame->cpl_end,
+                             qmant_ptr, mant_cnt);
+            quant_mant_range(block->mdct_coef[1], block->exp[1], block->bap[1],
+                             block->qmant[1], 0, frame->cpl_start,
+                             qmant_ptr, mant_cnt);
+        } else {
+            for (ch = 0; ch < ctx->n_all_channels; ch++) {
+                quant_mant_range(block->mdct_coef[ch], block->exp[ch], block->bap[ch],
+                                 block->qmant[ch], 0, frame->ncoefs[ch], qmant_ptr,
+                                 mant_cnt);
+            }
         }
     }
 }
@@ -855,7 +882,12 @@ output_audio_blocks(A52ThreadContext *tctx)
                 bitwriter_writebits(bw, 8, block->dynrng);
             }
         }
-        if (block->block_num == 0) {
+        if (frame->cpl_enabled) {
+            // Full coupling strategy for every long block: this establishes
+            // the range, merged bands, coordinates and phase flags and makes
+            // per-block gain/phase/energy changes effective immediately.
+            coupling_write_strategy(tctx, bw, blk);
+        } else if (block->block_num == 0) {
             // must define coupling strategy in block 0
             bitwriter_writebits(bw, 1, 1); // new coupling strategy
             bitwriter_writebits(bw, 1, 0); // no coupling in use
@@ -867,12 +899,15 @@ output_audio_blocks(A52ThreadContext *tctx)
             int rematstr = !blk;
             bitwriter_writebits(bw, 1, rematstr);
             if (rematstr) {
-                for (rbnd = 0; rbnd < 4; rbnd++)
+                int nremat = frame->cpl_enabled ? frame->cpl_remat_bits : 4;
+                for (rbnd = 0; rbnd < nremat; rbnd++)
                     bitwriter_writebits(bw, 1, frame->rematflg[rbnd]);
             }
         }
 
         // exponent strategy
+        if (frame->cpl_enabled)
+            coupling_write_expstr(tctx, bw, blk); /* cplexpstr */
         for (ch = 0; ch < ctx->n_channels; ch++)
             bitwriter_writebits(bw, 2, block->exp_strategy[ch]);
 
@@ -880,9 +915,17 @@ output_audio_blocks(A52ThreadContext *tctx)
             bitwriter_writebits(bw, 1, block->exp_strategy[ctx->lfe_channel]);
 
         for (ch = 0; ch < ctx->n_channels; ch++) {
-            if (block->exp_strategy[ch] != EXP_REUSE)
+            /* chbwcod is only transmitted for channels that are NOT coupled:
+             * the decoder derives the coupled channel end mantissa from
+             * cplstrtmant and does not read a bandwidth code for it. */
+            if (block->exp_strategy[ch] != EXP_REUSE &&
+                !(frame->cpl_enabled))
                 bitwriter_writebits(bw, 6, frame->bwcode);
         }
+
+        // coupling exponents precede the channel exponents in the bitstream
+        if (frame->cpl_enabled)
+            coupling_write_exponents(tctx, bw, blk);
 
         // exponents
         for (ch = 0; ch < ctx->n_all_channels; ch++) {
@@ -915,36 +958,51 @@ output_audio_blocks(A52ThreadContext *tctx)
         bitwriter_writebits(bw, 1, block->write_snr);
         if (block->write_snr) {
             bitwriter_writebits(bw, 6, frame->csnroffst);
+            if (frame->cpl_enabled)
+                coupling_write_snr_word(tctx, bw, blk); /* cplba.bai */
             for (ch = 0; ch < ctx->n_all_channels; ch++) {
                 bitwriter_writebits(bw, 4, frame->fsnroffst);
                 bitwriter_writebits(bw, 3, block->fgaincod[ch]);
             }
         }
 
+        if (frame->cpl_enabled)
+            coupling_write_cplleake(tctx, bw, blk);
+
         bitwriter_writebits(bw, 1, 0); // no delta bit allocation
         bitwriter_writebits(bw, 1, 0); // no data to skip
 
-        // mantissas
-        for (ch = 0; ch < ctx->n_all_channels; ch++) {
-            int b, q;
-            for (i = 0; i < frame->ncoefs[ch]; i++) {
-                q = block->qmant[ch][i];
-                b = block->bap[ch][i];
-                switch (b) {
-                    case 0:  break;
-                    case 1:  if(q != 128) bitwriter_writebits(bw, 5, q);
-                             break;
-                    case 2:  if(q != 128) bitwriter_writebits(bw, 7, q);
-                             break;
-                    case 3:  bitwriter_writebits(bw, 3, q);
-                             break;
-                    case 4:  if(q != 128) bitwriter_writebits(bw, 7, q);
-                             break;
-                    case 14: bitwriter_writebits(bw, 14, q);
-                             break;
-                    case 15: bitwriter_writebits(bw, 16, q);
-                             break;
-                    default: bitwriter_writebits(bw, b - 1, q);
+        // mantissas, in AC-3 read order (low L, common coupling, low R when
+        // coupling is active; otherwise channel by channel over full range)
+        if (frame->cpl_enabled) {
+            coupling_write_mant_range(bw, block->qmant[0], block->bap[0],
+                                      0, frame->cpl_start);
+            coupling_write_mant_range(bw, block->cpl_qmant, block->cpl_bap,
+                                      frame->cpl_start, frame->cpl_end);
+            coupling_write_mant_range(bw, block->qmant[1], block->bap[1],
+                                      0, frame->cpl_start);
+        } else {
+            for (ch = 0; ch < ctx->n_all_channels; ch++) {
+                int b, q;
+                for (i = 0; i < frame->ncoefs[ch]; i++) {
+                    q = block->qmant[ch][i];
+                    b = block->bap[ch][i];
+                    switch (b) {
+                        case 0:  break;
+                        case 1:  if(q != 128) bitwriter_writebits(bw, 5, q);
+                                 break;
+                        case 2:  if(q != 128) bitwriter_writebits(bw, 7, q);
+                                 break;
+                        case 3:  bitwriter_writebits(bw, 3, q);
+                                 break;
+                        case 4:  if(q != 128) bitwriter_writebits(bw, 7, q);
+                                 break;
+                        case 14: bitwriter_writebits(bw, 14, q);
+                                 break;
+                        case 15: bitwriter_writebits(bw, 16, q);
+                                 break;
+                        default: bitwriter_writebits(bw, b - 1, q);
+                    }
                 }
             }
         }
@@ -1181,11 +1239,20 @@ calc_rematrixing(A52ThreadContext *tctx)
 
     // calculate rematrixing flags and apply rematrixing to coefficients
     for (bnd = 0; bnd < 4; bnd++) {
+        int bnd_start = rematbndtab[bnd];
+        int bnd_end = rematbndtab[bnd + 1];
+        // With coupling active, rematrixing only applies to the uncoupled
+        // low-frequency range; the coupled high bins keep their original
+        // left/right identity and are replaced by the coupling channel.
+        if (frame->cpl_enabled)
+            bnd_end = MIN(bnd_end, frame->cpl_start);
+        if (bnd_start >= bnd_end)
+            continue;
         // calculate sums for this band for all blocks
         sum[bnd][0] = sum[bnd][1] = sum[bnd][2] = sum[bnd][3] = 0;
         for (blk = 0; blk < A52_NUM_BLOCKS; blk++) {
             block = &frame->blocks[blk];
-            for (i = rematbndtab[bnd]; i < rematbndtab[bnd+1]; i++) {
+            for (i = bnd_start; i < bnd_end; i++) {
                 if (i == frame->ncoefs[0])
                     break;
                 lt = block->mdct_coef[0][i];
@@ -1202,7 +1269,7 @@ calc_rematrixing(A52ThreadContext *tctx)
             // apply rematrixing in this band for all blocks
             for (blk = 0; blk < A52_NUM_BLOCKS; blk++) {
                 block = &frame->blocks[blk];
-                for (i = rematbndtab[bnd]; i < rematbndtab[bnd+1]; i++) {
+                for (i = bnd_start; i < bnd_end; i++) {
                     if (i == frame->ncoefs[0])
                         break;
                     ctmp1 = block->mdct_coef[0][i] * FCONST(0.5);
@@ -1310,6 +1377,16 @@ process_frame(A52ThreadContext *tctx, uint8_t *output_frame_buffer)
     if (ctx->acmod == A52_ACMOD_STEREO)
         calc_rematrixing(tctx);
 
+    if (frame->cpl_enabled) {
+        // Build the shared coupling spectrum, coordinates, phase flags and
+        // coupling exponents from the original (post-MDCT, post-rematrix)
+        // left/right spectra.  This must happen before the channel exponent
+        // processing so the low channels are encoded over [0,cpl_start).
+        coupling_analyze_frame(tctx);
+        frame->ncoefs[0] = frame->cpl_start;
+        frame->ncoefs[1] = frame->cpl_start;
+    }
+
     // variable bandwidth
     if (ctx->params.bwcode == -2) {
         // process exponents at full bandwidth
@@ -1319,6 +1396,9 @@ process_frame(A52ThreadContext *tctx, uint8_t *output_frame_buffer)
     }
 
     a52_process_exponents(tctx);
+
+    if (frame->cpl_enabled)
+        frame->exp_bits += coupling_count_exp_bits(frame);
 
     if (ctx->params.encoding_mode == AFTEN_ENC_MODE_CBR)
         adjust_frame_size(tctx);

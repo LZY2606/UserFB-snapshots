@@ -1,0 +1,12 @@
+2026-12-02 07:33:43.438 xcodebuild[38306:8238874]  DVTFilePathFSEvents: Failed to start fs event stream.
+lldb: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MJ1P4Fxz' (errno=Operation not permitted)
+2026-12-02 07:33:43.778 xcodebuild[38307:8240568]  DVTFilePathFSEvents: Failed to start fs event stream.
+lldb: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ks8BgMW2' (errno=Operation not permitted)
+2026-12-02 07:33:44.121 xcodebuild[38308:8242243]  DVTFilePathFSEvents: Failed to start fs event stream.
+lldb: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vsVAPdY0' (errno=Operation not permitted)
+lldb: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gl9koXSa' (errno=Operation not permitted)
+lldb: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HKw4FubB' (errno=Operation not permitted)
+(lldb) target create ".task-build/target"
+Current executable set to '/Users/lzy/pro/UserFB/workspace/V3031/attempts/20261201T212818647399Z/repo/.task-build/target' (arm64).
+(lldb) run
+error: process exited with status -1 (attach failed ((os/kern) invalid address))

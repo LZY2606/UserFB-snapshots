@@ -47,6 +47,9 @@
 
 #define QUALITY(csnr, fsnr) (((csnr) << 4) | (fsnr))
 
+/* Maximum number of AC-3 coupling bands (cplendf=15, cplbegf=0 -> 9 paired bands) */
+#define A52_CPL_MAX_BND 18
+
 extern const uint8_t log2tab[256];
 
 static inline int
@@ -92,6 +95,27 @@ typedef struct A52Block {
     uint16_t qmant[A52_MAX_CHANNELS][256];
     int fgaincod[A52_MAX_CHANNELS];
     int write_snr;
+
+    /* AC-3 coupling state for this block (valid when frame->cpl_enabled).
+       The common spectrum arrays are indexed by the global MDCT bin number,
+       so cpl_exp/cpl_bap/cpl_qmant use [cpl_start, cpl_end). */
+    FLOAT cpl_coef[256];                 /* shared coupling spectrum */
+    uint8_t cpl_exp[256];                /* final decoded exponents */
+    int16_t cpl_psd[256];                /* power spectral density */
+    int16_t cpl_mask[50];                /* masking curve per critical band */
+    uint8_t cpl_bap[256];                /* bit allocation pointers */
+    uint16_t cpl_qmant[256];              /* quantized mantissas */
+    uint8_t cpl_strategy;                /* cplexpstr: EXP_D15/D25/D45 */
+    uint8_t cpl_absexp;                  /* 4-bit cplabsexp nibble */
+    uint8_t cpl_grp[72];                 /* packed 7-bit exponent groups */
+    int cpl_ngrp;                        /* number of exponent groups */
+    uint8_t cpl_mstr[2];                 /* mstrcplco 2-bit field per channel */
+    uint8_t cpl_coexp[2][A52_CPL_MAX_BND];   /* cplcoexp per channel/band */
+    uint8_t cpl_comant[2][A52_CPL_MAX_BND];  /* cplcomant per channel/band */
+    uint8_t cpl_phs[A52_CPL_MAX_BND];    /* phsflg per coupling band */
+    uint8_t cpl_cplcoe[2];               /* cplcoe flag per coupled channel */
+    int cpl_fgaincod;                    /* fast gain code for cpl BA */
+    int cpl_write_snr;                   /* write coupling SNR word */
 } A52Block;
 
 typedef struct A52BitAllocParams {
@@ -124,6 +148,21 @@ typedef struct A52Frame {
     int ncoefs[A52_MAX_CHANNELS];
     int expstr_set[A52_MAX_CHANNELS];
     uint8_t rematflg[4];
+
+    /* AC-3 coupling geometry for the frame (shared by all 6 long blocks) */
+    int cpl_enabled;                     /* coupling active for this frame */
+    int cpl_begf;                        /* configured cplbegf */
+    int cpl_endf;                        /* configured cplendf */
+    int cpl_start;                       /* cplstrtmant = cplbegf*12+37 */
+    int cpl_end;                         /* cplendmant  = cplendf*12+73 */
+    int cpl_nsub;                        /* 12-bin coupling subbands */
+    int cpl_nbnd;                        /* merged coupling bands */
+    int cpl_bnd_start[A52_CPL_MAX_BND];  /* first global bin of each band */
+    int cpl_bnd_len[A52_CPL_MAX_BND];   /* bins per band (12 or 24) */
+    uint32_t cpl_bndstrc;                /* packed cplbndstrc bits (LSB first) */
+    int cpl_remat_bits;                  /* rematflg bits written in block 0 */
+    int cpl_exp_bits;                    /* total coupling exponent syntax bits */
+    int cpl_syntax_bits;                 /* total per-block coupling syntax bits */
 } A52Frame;
 
 void a52_common_init(void);

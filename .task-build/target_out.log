@@ -1,0 +1,110 @@
+No accelerated IMDCT transform found
+  [matrix-r1] r=1.00 192k beg=0 end=15 remat=0 gr6=1.0000 gr12=1.0000 corr6=1.0000 corr12=1.0000 a6=0.1003/0.1003 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r0.5] r=0.50 192k beg=0 end=15 remat=0 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.0984/0.0492 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r-1] r=-1.00 192k beg=0 end=15 remat=0 gr6=-1.0000 gr12=-1.0000 corr6=-1.0000 corr12=-1.0000 a6=0.1003/0.1003 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r1-128] r=1.00 128k beg=0 end=15 remat=0 gr6=0.9999 gr12=1.0003 corr6=0.9989 corr12=0.9970 a6=0.1136/0.1136 a12=0.0703/0.0703 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r-1-128] r=-1.00 128k beg=0 end=15 remat=0 gr6=-1.0002 gr12=-1.0000 corr6=-0.9989 corr12=-0.9967 a6=0.1136/0.1136 a12=0.0703/0.0703 g1k=0.583
+No accelerated IMDCT transform found
+  [matrix-r0.5-256] r=0.50 256k beg=0 end=15 remat=0 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.0985/0.0492 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [geom-6-12-r1] r=1.00 192k beg=6 end=12 remat=0 gr6=1.0000 gr12=1.0000 corr6=1.0000 corr12=1.0000 a6=0.1000/0.1000 a12=0.0804/0.0804 g1k=0.583
+No accelerated IMDCT transform found
+  [geom-6-15-remat] r=0.50 192k beg=6 end=15 remat=1 gr6=0.5000 gr12=0.5000 corr6=1.0000 corr12=1.0000 a6=0.1001/0.0501 a12=0.0788/0.0394 g1k=0.583
+No accelerated IMDCT transform found
+  [silence-R] a6 L=0.0667 R=0.00000 a12 L=0.0534 R=0.00000 Rrms=0.000000
+No accelerated IMDCT transform found
+  [all-zero] rms L=0.000000 R=0.000001 blocks=18
+No accelerated IMDCT transform found
+  [phase-switch f5 b0] block ratio6=-1.0442
+  [phase-switch f5 b1] block ratio6=0.9994
+  [phase-switch f5 b2] block ratio6=0.9999
+  [phase-switch f5 b3] block ratio6=1.0445
+  [phase-switch f5 b4] block ratio6=-0.9995
+  [phase-switch f5 b5] block ratio6=-0.9999
+No accelerated IMDCT transform found
+  [gain-switch f5 b0] block ratio6=0.6188
+  [gain-switch f5 b1] block ratio6=0.8928
+  [gain-switch f5 b2] block ratio6=1.0001
+  [gain-switch f5 b3] block ratio6=0.9141
+  [gain-switch f5 b4] block ratio6=0.6013
+  [gain-switch f5 b5] block ratio6=0.5000
+No accelerated IMDCT transform found
+  [short-tail] tail block0 6k amp=0.0992 flush=0
+No accelerated IMDCT transform found
+No accelerated IMDCT transform found
+  [syntax -1] phs band1=1 coordL=1.000 coordR(signed)=-1.000 band3 phs=1 L=1.000 R=-1.000
+No accelerated IMDCT transform found
+  [syntax switch] blk0 phs=0 cR=1.000 | blk5 phs=1 cR=-1.000
+No accelerated IMDCT transform found
+  [boundary blk0] mant_start=629 walked=982 stored=982 spans=0
+  [boundary blk1] mant_start=2160 walked=557 stored=557 spans=2
+  [boundary blk2] mant_start=3392 walked=306 stored=306 spans=1
+  [boundary blk3] mant_start=4193 walked=306 stored=306 spans=1
+  [boundary blk4] mant_start=4994 walked=306 stored=306 spans=1
+  [boundary blk5] mant_start=5795 walked=306 stored=306 spans=1
+  [boundary tone] block2 amp@3375=0.1012 @3469=0.0605
+invalid coupling configuration
+  [bad cfg mono] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg lfe] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg 32k] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bitrate96] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bitrate320] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bw59] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg bw-adaptive] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg blocksw] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg beg7] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg end16] init rc=-1 (expected failure)
+invalid coupling configuration
+  [bad cfg end<beg] init rc=-1 (expected failure)
+  [budget cfg 0] 128@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 128@48000] frame bytes first=512 alt=0 frames=4
+  [budget cfg 1] 192@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 192@48000] frame bytes first=768 alt=0 frames=4
+  [budget cfg 2] 256@48000 frames=4
+No accelerated IMDCT transform found
+  [budget 256@48000] frame bytes first=1024 alt=0 frames=4
+  [budget cfg 3] 192@44100 frames=6
+No accelerated IMDCT transform found
+  [budget 192@44100] frame bytes first=834 alt=1 frames=6
+No accelerated IMDCT transform found
+  [budget-accounting 128k] all block boundaries exact
+No accelerated IMDCT transform found
+  [compat-off-golden] 8 frames byte-identical, coupled blocks=0
+No accelerated IMDCT transform found
+No accelerated IMDCT transform found
+  [interleaved] A r6=1.000 (expect 1) B r12=0.500 (expect 0.5)
+No accelerated IMDCT transform found
+  [compat-continuous] 12 frames / 72 blocks decoded clean
+CASE spectrum steady_ratios_matrix checks=73848
+CASE spectrum geometry_rematrixing checks=24616
+CASE spectrum silence_and_zero checks=13832
+CASE spectrum block_phase_gain_switch checks=12
+CASE spectrum short_tail_drain checks=9227
+GROUP spectrum cases=5 checks=121535 COMPLETE
+CASE syntax fields_and_coordinates checks=243
+CASE syntax mantissa_boundary_crc checks=28
+CASE syntax parameter_validation checks=85
+GROUP syntax cases=3 checks=356 COMPLETE
+CASE budget rate_frame_sizes checks=96
+CASE budget bit_accounting_boundary checks=26
+GROUP budget cases=2 checks=122 COMPLETE
+CASE compat off_mode_golden_bytes checks=84
+CASE compat interleaved_instances checks=36
+CASE compat continuous_decode checks=18447
+GROUP compat cases=3 checks=18567 COMPLETE
+TARGET_COMPLETE cases=13
