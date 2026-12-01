@@ -11,6 +11,7 @@ module.exports = {
   booleans: require('./operations/booleans'),
   expansions: require('./operations/expansions'),
   extrusions: require('./operations/extrusions'),
+  folds: require('./operations/folds'),
   hulls: require('./operations/hulls'),
   minkowski: require('./operations/minkowski'),
   modifiers: require('./operations/modifiers'),
