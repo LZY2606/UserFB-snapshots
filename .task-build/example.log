@@ -1,0 +1,22 @@
+seek_fence example: dual-worker preview, jump to 20
+  frame   20  generation 1  pixel  36 OK
+  frame   21  generation 1  pixel  37 OK
+  frame   22  generation 1  pixel  38 OK
+  frame   23  generation 1  pixel  39 OK
+  frame   24  generation 1  pixel  40 OK
+seek_fence example: jump back to 5
+  frame    5  generation 2  pixel  21 OK
+  frame    6  generation 2  pixel  22 OK
+  frame    7  generation 2  pixel  23 OK
+  frame    8  generation 2  pixel  24 OK
+seek_fence example: jump forward to 70
+  frame   70  generation 3  pixel  86 OK
+  frame   71  generation 3  pixel  87 OK
+  frame   72  generation 3  pixel  88 OK
+  frame   73  generation 3  pixel  89 OK
+  frame   74  generation 3  pixel  90 OK
+seek_fence example: jump back to 40
+  frame   40  generation 4  pixel  56 OK
+  frame   41  generation 4  pixel  57 OK
+  frame   42  generation 4  pixel  58 OK
+SEEK_FENCE_EXAMPLE_OK

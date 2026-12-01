@@ -1,0 +1,415 @@
+[  9%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_animation.c.o
+[  9%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c.o
+[  9%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_chain.c.o
+[  9%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_audio.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c:132:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  132 |     sprintf(key, "%p", object);
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c:155:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  155 |         sprintf(key, "%p", data);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c:386:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  386 |     sprintf(key, "%p", object);
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c:405:17: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  405 |                 sprintf(key, "%p", orphan->data);
+      |                 ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_animation.c:793:21: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  793 |                     sprintf(ret + used, "%s%s=", time, s);
+      |                     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is p/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c:446:rovided for co9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  446 |         sprintf(key, "%p"mpatibi, *hit);
+      |         ^
+lity reasons only.  Due to securi/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278ty conc:1: note: erns inherent in the design of sprintf(3), it is highly recommended that you use snprin'sprintf' has been explicitly marked deprecated here
+tf(3) instead.")
+  278 | __deprecated_msg("This function is p      | ^
+rovide/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'd for 
+  227 |         compatibility reasons only.  Due to security#define __deprecated_msg(_msg) __attribute__((__ concerns inhedeprecated__(_msg)))
+      |                                                       ^
+rent in the design of sprintf(3), it /Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_animation.c:795:21: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+is hig  795 |            hly recommended that you use snprintf(3         sprintf(r) inet + usestead.")
+      | d, "%d%s=", item.frame - in, s);
+      |                     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+^
+  278 | __deprecated_msg("This function /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #defis provided for compatibility reasons only.  Due to security concerns inherent in the design oine __f sprintf(3), it is deprhighly ecated_msrecommended that you use snpring(_msg) __attf(3) instead.")
+      | ^
+tribute__((__deprecated__(_msg)))
+      | /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+                                                      ^
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_animation.c:803:25: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  803 |                         sprintf(ret + used, "\"%s\"", value);
+      |                         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+5 warnings generated.
+[ 12%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c.o
+[ 14%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_deque.c.o
+[ 17%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c:2050:27: warning: passing arguments to a function without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+ 2050 |             consumer_close(self);
+      |                           ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c:175:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  175 |         sprintf(temp, "list:%s", id);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c:204:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  204 |         sprintf(temp, "list:%s", id);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c:241:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  241 |         sprintf(temp, "list:%s", id);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c:262:21: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  262 |                     sprintf(temp,
+      |                     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+4 warnings generated.
+[ 19%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_factory.c.o
+[ 21%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_field.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_factory.c:504:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  504 |     sprintf(unique, "%08d", mlt_properties_count(global_properties));
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+1 warning generated.
+[ 24%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_filter.c.o
+[ 26%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c.o
+3 warnings generated.
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c:1306:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1306 |         sprintf(filename, "frame-%05d.ppm", (int) mlt_frame_get_position(frame));
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c:1427:24: warning: 'mlt_image_format_size' is deprecated [-Wdeprecated-declarations]
+ 1427 |                 size = mlt_image_format_size(format, width, height, NULL);
+      |                        ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:79:1: note: 'mlt_image_format_size' has been explicitly marked deprecated here
+   79 | MLT_DEPRECATED_EXPORT int mlt_image_format_size(mlt_image_format format,
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c:1567:24: warning: 'mlt_image_format_size' is deprecated [-Wdeprecated-declarations]
+ 1567 |                 size = mlt_image_format_size(format, width, height, NULL);
+      |                        ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:79:1: note: 'mlt_image_format_size' has been explicitly marked deprecated here
+   79 | MLT_DEPRECATED_EXPORT int mlt_image_format_size(mlt_image_format format,
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+[ 29%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c.o
+[ 31%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_link.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c:83:5: warning: 'mlt_image_format_planes' is deprecated [-Wdeprecated-declarations]
+   83 |     mlt_image_format_planes(self->format,
+      |     ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:83:1: note: 'mlt_image_format_planes' has been explicitly marked deprecated here
+   83 | MLT_DEPRECATED_EXPORT void mlt_image_format_planes(
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c:135:5: warning: 'mlt_image_format_planes' is deprecated [-Wdeprecated-declarations]
+  135 |     mlt_image_format_planes(self->format,
+      |     ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:83:1: note: 'mlt_image_format_planes' has been explicitly marked deprecated here
+   83 | MLT_DEPRECATED_EXPORT void mlt_image_format_planes(
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.san-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+1 warning generated.
+[ 34%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_log.c.o
+[ 36%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_luma_map.c.o
+[ 39%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_multitrack.c.o
+3 warnings generated.
+[ 41%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_parser.c.o
+[ 43%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_playlist.c.o
+2 warnings generated.
+[ 46%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_pool.c.o
+[ 48%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_pool.c:285:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  285 |         sprintf(name, "%d", i);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c:711:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  711 |             sprintf(key, "_clone.%d", clone_index - 1);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c:870:17: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  870 |                 sprintf(key, "_clone.%d", i);
+      |                 ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c:880:17: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  880 |                 sprintf(key, "_clone.%d", i);
+      |                 ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c:889:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  889 |         sprintf(key, "_clone.%d", i);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3)1 warning generated.
+ instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c:980:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  980 |         sprintf(key, "%p", parent);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+[ 51%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_profile.c.o
+[ 53%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_properties.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_properties.c:315:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  315 |             sprintf(path, "%s/%s/%s/%s/%s", data, type, service, profile, name);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_properties.c:317:17: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  317 |                 sprintf(path, "%s/%s/%s/%s", data, type, service, name);
+      |                 ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_properties.c:1604:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1604 |             sprintf(key, "%d", mlt_properties_count(self));
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+[ 56%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c.o
+5 warnings generated.
+[ 58%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_repository.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:751:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  751 |             sprintf(self->prop_string, "%d", self->prop_int);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:757:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  757 |             sprintf(self->prop_string, "#%08x", int_value);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:761:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  761 |             sprintf(self->prop_string, "%g", self->prop_double);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:765:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  765 |             sprintf(self->prop_string, "%d", (int) self->prop_position);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:769:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  769 |             sprintf(self->prop_string, "%" PRId64, self->prop_int64);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_repository.c:139:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  139 |             sprintf(denyfile, "%s/%s.", directory, mlt_tokeniser_get_string(tokeniser, j));
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:1842:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1842 |         sprintf(result + strlen(result), "%g", rect->x);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:1844:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1844 |         sprintf(result + strlen(result), " %g", rect->y);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:1846:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1846 |         sprintf(result + strlen(result), " %g", rect->w);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:1848:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1848 |         sprintf(result + strlen(result), " %g", rect->h);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c:1850:9: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+ 1850 |         sprintf(result + strlen(result), " %g", rect->o);
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+1 warning generated.
+[ 60%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_service.c.o
+[ 63%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_slices.c.o
+[ 65%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_tokeniser.c.o
+10 warnings generated.
+[ 68%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_tractor.c.o
+[ 70%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_transition.c.o
+3 warnings generated.
+[ 75%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_types.c.o
+[ 75%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_version.c.o
+[ 78%] Linking C static library libtask_mlt.a
+[ 78%] Built target task_mlt
+[ 87%] Building C object CMakeFiles/task_example.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/examples/seek_fence.c.o
+[ 87%] Building C object CMakeFiles/target.dir/driver.c.o
+[ 87%] Building C object CMakeFiles/baseline.dir/baseline.c.o
+[ 87%] Building C object CMakeFiles/api_probe.dir/api_probe.c.o
+[ 90%] Building C object CMakeFiles/target.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/tests/task_seek_fence.c.o
+[ 92%] Linking C executable task_example
+[ 95%] Linking C executable api_probe
+[ 97%] Linking C executable baseline
+[ 97%] Built target task_example
+[ 97%] Built target api_probe
+[ 97%] Built target baseline
+[100%] Linking C executable target
+[100%] Built target target

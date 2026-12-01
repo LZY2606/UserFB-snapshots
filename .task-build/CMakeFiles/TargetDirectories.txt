@@ -1,0 +1,7 @@
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/task_mlt.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/baseline.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/target.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/api_probe.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/task_example.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/CMakeFiles/rebuild_cache.dir

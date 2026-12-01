@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/api_probe.dir/api_probe.c.o -o api_probe  libtask_mlt.a -lm

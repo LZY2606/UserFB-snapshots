@@ -1,0 +1,98 @@
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build
+[ 11%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_audio.c.o
+[ 11%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_chain.c.o
+[ 11%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_animation.c.o
+[ 11%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_cache.c.o
+[ 20%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c.o
+[ 20%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_events.c.o
+[ 20%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_deque.c.o
+[ 23%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_factory.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c:2040:27: warning: passing arguments to a function without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+ 2040 |             consumer_close(self);
+      |                           ^
+[ 26%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_field.c.o
+[ 29%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_filter.c.o
+1 warning generated.
+[ 32%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c.o
+[ 35%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c.o
+[ 41%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_link.c.o
+[ 41%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_log.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c:83:5: warning: 'mlt_image_format_planes' is deprecated [-Wdeprecated-declarations]
+   83 |     mlt_image_format_planes(self->format,
+      |     ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:83:1: note: 'mlt_image_format_planes' has been explicitly marked deprecated here
+   83 | MLT_DEPRECATED_EXPORT void mlt_image_format_planes(
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.c:135:5: warning: 'mlt_image_format_planes' is deprecated [-Wdeprecated-declarations]
+  135 |     mlt_image_format_planes(self->format,
+      |     ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:83:1: note: 'mlt_image_format_planes' has been explicitly marked deprecated here
+   83 | ML/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c:1427:24: warning: 'mlt_image_format_size' is deprecated [-Wdeprecated-declarations]
+T_DEP 1427 |     RECATED_EXPORT v            oid mlt_image_fosize = mlt_imagermat__format_sizeplanes(format, wid(
+      | ^
+th, height, NULL)/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #;
+      |                        ^
+  def/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:79:1: note: 'mlt_image_format_size' has been explicitly marked deprecated here
+ine MLT   79 | MLT_DEPRECATED_E_DEPRXPORT int mlt_imageECATED_EXP_format_sizeORT MLT_EXPORT MLT(mlt_image_format format,
+      | ^
+_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:29/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  :44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+define MLT_DEPRECATED __attribute__ ((__   29 | depre#  define catedMLT_DEP__))
+      |                                          ^
+RECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_frame.c:1567:24: warning: 'mlt_image_format_size' is deprecated [-Wdeprecated-declarations]
+ 1567 |                 size = mlt_image_format_size(format, width, height, NULL);
+      |                        ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_image.h:79:1: note: 'mlt_image_format_size' has been explicitly marked deprecated here
+   79 | MLT_DEPRECATED_EXPORT int mlt_image_format_size(mlt_image_format format,
+      | ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:29:44: note: expanded from macro 'MLT_DEPRECATED_EXPORT'
+   29 | #  define MLT_DEPRECATED_EXPORT MLT_EXPORT MLT_DEPRECATED
+      |                                            ^
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/.task-build/mlt_export.h:25:42: note: expanded from macro 'MLT_DEPRECATED'
+   25 | #  define MLT_DEPRECATED __attribute__ ((__deprecated__))
+      |                                          ^
+2 warnings generated.
+2 warnings generated.
+[ 47%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_luma_map.c.o
+[ 47%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_multitrack.c.o
+[ 50%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_parser.c.o
+[ 52%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_playlist.c.o
+[ 58%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_pool.c.o
+[ 58%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_producer.c.o
+[ 61%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_profile.c.o
+[ 64%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_properties.c.o
+[ 67%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_property.c.o
+[ 70%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_repository.c.o
+[ 73%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_service.c.o
+[ 79%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_slices.c.o
+[ 79%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_tokeniser.c.o
+[ 82%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_tractor.c.o
+[ 85%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_transition.c.o
+[ 88%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_types.c.o
+[ 91%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_version.c.o
+[ 94%] Linking C static library libtask_mlt.a
+[ 94%] Built target task_mlt
+[ 97%] Building C object CMakeFiles/baseline.dir/baseline.c.o
+[100%] Linking C executable baseline
+[100%] Built target baseline
+mlt_repository_init: no plugins found in ".task-build/empty-modules"
+MLT_LEGACY_MODE_OK mode=0 frames=0,1,2 pixels=16,17,18
+MLT_LEGACY_MODE_OK mode=-1 frames=0,1,2 pixels=16,17,18
+MLT_LEGACY_MODE_OK mode=-2 frames=0,1,2 pixels=16,17,18
+MLT_SEEK_START_OK nested_source=107 pcm=16016..17617 samples=1602

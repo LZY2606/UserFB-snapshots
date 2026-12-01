@@ -1,0 +1,9 @@
+[  2%] Building C object CMakeFiles/task_mlt.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c.o
+/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/src/framework/mlt_consumer.c:2050:27: warning: passing arguments to a function without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+ 2050 |             consumer_close(self);
+      |                           ^
+1 warning generated.
+[  5%] Linking C static library libtask_mlt.a
+[ 91%] Built target task_mlt
+[ 94%] Linking C executable target
+[100%] Built target target

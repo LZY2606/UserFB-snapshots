@@ -1,0 +1,24 @@
+TASK: stop-wait reader frames=0 null_seen=1
+CASE boundary mode0_sequence checks=16
+CASE boundary mode_neg1_sequence checks=16
+CASE boundary mode_neg2_sequence checks=16
+CASE boundary race_fetched_not_enqueued checks=38
+CASE boundary race_worker_in_progress checks=44
+CASE boundary race_readahead_boundary checks=21
+CASE boundary graph_playlist checks=19
+CASE boundary graph_nested_tractor checks=24
+CASE boundary invalid_requests_atomic checks=45
+CASE boundary stopped_prefetch_restart checks=49
+GROUP boundary cases=10 checks=288 COMPLETE
+CASE audio windows_mode0 checks=35
+CASE audio windows_mode_neg1 checks=35
+CASE audio windows_mode_neg2 checks=35
+CASE audio interleaved_back_forth checks=280
+CASE audio two_independent_consumers checks=41
+GROUP audio cases=5 checks=426 COMPLETE
+CASE lifetime old_frame_lazy_read checks=39
+CASE lifetime held_frame_keeps_source checks=12
+CASE lifetime threaded_stop_join_destruct checks=22
+CASE lifetime stop_ends_waiting_fetch checks=9
+GROUP lifetime cases=4 checks=82 COMPLETE
+TARGET_COMPLETE cases=19

@@ -1,0 +1,158 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=96619)
+  Write of size 4 at 0x000109e03988 by thread T13:
+    #0 consumer_read_ahead_thread mlt_consumer.c:1194 (target:arm64+0x100013884)
+
+  Previous read of size 4 at 0x000109e03988 by thread T12 (mutexes: write M0):
+    #0 consumer_rt_frame_raw mlt_consumer.c:1843 (target:arm64+0x100012404)
+    #1 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100012404)
+    #2 task_reader_thread task_seek_fence.c:529 (target:arm64+0x1000077c4)
+
+  Location is heap block of size 616 at 0x000109e03980 allocated by main thread:
+    #0 calloc <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x67ff4)
+    #1 mlt_consumer_init mlt_consumer.c:159 (target:arm64+0x10000fea4)
+    #2 mlt_consumer_new mlt_consumer.c:409 (target:arm64+0x100010788)
+    #3 task_make_consumer task_seek_fence.c:343 (target:arm64+0x100006c40)
+    #4 case_boundary_race_readahead_boundary task_seek_fence.c:732 (target:arm64+0x100002250)
+    #5 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Mutex M0 (0x000109e039a8) created at:
+    #0 pthread_mutex_init <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x35664)
+    #1 consumer_read_ahead_start mlt_consumer.c:1389 (target:arm64+0x100011894)
+    #2 consumer_rt_frame_raw mlt_consumer.c:1829 (target:arm64+0x100011894)
+    #3 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100011894)
+    #4 task_reader_thread task_seek_fence.c:529 (target:arm64+0x1000077c4)
+
+  Thread T13 (tid=3109315, running) created by thread T12 at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 mlt_thread_create mlt_consumer.c:2127 (target:arm64+0x100012370)
+    #2 consumer_read_ahead_start mlt_consumer.c:1395 (target:arm64+0x100012370)
+    #3 consumer_rt_frame_raw mlt_consumer.c:1829 (target:arm64+0x100012370)
+    #4 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100012370)
+    #5 task_reader_thread task_seek_fence.c:529 (target:arm64+0x1000077c4)
+
+  Thread T12 (tid=3109314, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 case_boundary_race_readahead_boundary task_seek_fence.c:741 (target:arm64+0x100002370)
+    #2 main driver.c:21 (target:arm64+0x1000010bc)
+
+SUMMARY: ThreadSanitizer: data race mlt_consumer.c:1194 in consumer_read_ahead_thread
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=96619)
+  Write of size 4 at 0x000109e03988 by thread T27:
+    #0 consumer_read_ahead_thread mlt_consumer.c:1194 (target:arm64+0x100013884)
+
+  Previous read of size 4 at 0x000109e03988 by main thread:
+    #0 consumer_rt_frame_raw mlt_consumer.c:1827 (target:arm64+0x1000116c8)
+    #1 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x1000116c8)
+    #2 task_audio_canonical_mode task_seek_fence.c:1111 (target:arm64+0x100007f24)
+    #3 case_audio_windows_mode_neg1 task_seek_fence.c:1128 (target:arm64+0x100004268)
+    #4 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Location is heap block of size 616 at 0x000109e03980 allocated by main thread:
+    #0 calloc <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x67ff4)
+    #1 mlt_consumer_init mlt_consumer.c:159 (target:arm64+0x10000fea4)
+    #2 mlt_consumer_new mlt_consumer.c:409 (target:arm64+0x100010788)
+    #3 task_make_consumer task_seek_fence.c:343 (target:arm64+0x100006c40)
+    #4 task_audio_canonical_mode task_seek_fence.c:1081 (target:arm64+0x100007bc4)
+    #5 case_audio_windows_mode_neg1 task_seek_fence.c:1128 (target:arm64+0x100004268)
+    #6 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Thread T27 (tid=3109370, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 mlt_thread_create mlt_consumer.c:2127 (target:arm64+0x100012370)
+    #2 consumer_read_ahead_start mlt_consumer.c:1395 (target:arm64+0x100012370)
+    #3 consumer_rt_frame_raw mlt_consumer.c:1829 (target:arm64+0x100012370)
+    #4 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100012370)
+    #5 task_audio_canonical_mode task_seek_fence.c:1096 (target:arm64+0x100007d68)
+    #6 case_audio_windows_mode_neg1 task_seek_fence.c:1128 (target:arm64+0x100004268)
+    #7 main driver.c:21 (target:arm64+0x1000010bc)
+
+SUMMARY: ThreadSanitizer: data race mlt_consumer.c:1194 in consumer_read_ahead_thread
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=96619)
+  Write of size 4 at 0x000109e03988 by thread T30:
+    #0 consumer_read_ahead_thread mlt_consumer.c:1194 (target:arm64+0x100013884)
+
+  Previous read of size 4 at 0x000109e03988 by main thread:
+    #0 consumer_rt_frame_raw mlt_consumer.c:1827 (target:arm64+0x1000116c8)
+    #1 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x1000116c8)
+    #2 case_audio_interleaved_back_forth task_seek_fence.c:1163 (target:arm64+0x10000455c)
+    #3 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Location is heap block of size 616 at 0x000109e03980 allocated by main thread:
+    #0 calloc <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x67ff4)
+    #1 mlt_consumer_init mlt_consumer.c:159 (target:arm64+0x10000fea4)
+    #2 mlt_consumer_new mlt_consumer.c:409 (target:arm64+0x100010788)
+    #3 task_make_consumer task_seek_fence.c:343 (target:arm64+0x100006c40)
+    #4 case_audio_interleaved_back_forth task_seek_fence.c:1149 (target:arm64+0x100004464)
+    #5 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Thread T30 (tid=3109377, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 mlt_thread_create mlt_consumer.c:2127 (target:arm64+0x100012370)
+    #2 consumer_read_ahead_start mlt_consumer.c:1395 (target:arm64+0x100012370)
+    #3 consumer_rt_frame_raw mlt_consumer.c:1829 (target:arm64+0x100012370)
+    #4 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100012370)
+    #5 case_audio_interleaved_back_forth task_seek_fence.c:1163 (target:arm64+0x10000455c)
+    #6 main driver.c:21 (target:arm64+0x1000010bc)
+
+SUMMARY: ThreadSanitizer: data race mlt_consumer.c:1194 in consumer_read_ahead_thread
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=96619)
+  Write of size 4 at 0x000109e03988 by thread T33:
+    #0 consumer_read_ahead_thread mlt_consumer.c:1194 (target:arm64+0x100013884)
+
+  Previous read of size 4 at 0x000109e03988 by main thread:
+    #0 consumer_rt_frame_raw mlt_consumer.c:1827 (target:arm64+0x1000116c8)
+    #1 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x1000116c8)
+    #2 case_audio_two_independent_consumers task_seek_fence.c:1219 (target:arm64+0x100004bb0)
+    #3 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Location is heap block of size 616 at 0x000109e03980 allocated by main thread:
+    #0 calloc <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x67ff4)
+    #1 mlt_consumer_init mlt_consumer.c:159 (target:arm64+0x10000fea4)
+    #2 mlt_consumer_new mlt_consumer.c:409 (target:arm64+0x100010788)
+    #3 task_make_consumer task_seek_fence.c:343 (target:arm64+0x100006c40)
+    #4 case_audio_two_independent_consumers task_seek_fence.c:1190 (target:arm64+0x10000484c)
+    #5 main driver.c:21 (target:arm64+0x1000010bc)
+
+  Thread T33 (tid=3109391, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 mlt_thread_create mlt_consumer.c:2127 (target:arm64+0x100012370)
+    #2 consumer_read_ahead_start mlt_consumer.c:1395 (target:arm64+0x100012370)
+    #3 consumer_rt_frame_raw mlt_consumer.c:1829 (target:arm64+0x100012370)
+    #4 mlt_consumer_rt_frame mlt_consumer.c:1909 (target:arm64+0x100012370)
+    #5 case_audio_two_independent_consumers task_seek_fence.c:1204 (target:arm64+0x1000049e8)
+    #6 main driver.c:21 (target:arm64+0x1000010bc)
+
+SUMMARY: ThreadSanitizer: data race mlt_consumer.c:1194 in consumer_read_ahead_thread
+==================
+TASK: stop-wait reader frames=0 null_seen=1
+CASE boundary mode0_sequence checks=16
+CASE boundary mode_neg1_sequence checks=16
+CASE boundary mode_neg2_sequence checks=16
+CASE boundary race_fetched_not_enqueued checks=38
+CASE boundary race_worker_in_progress checks=44
+CASE boundary race_readahead_boundary checks=21
+CASE boundary graph_playlist checks=19
+CASE boundary graph_nested_tractor checks=24
+CASE boundary invalid_requests_atomic checks=45
+CASE boundary stopped_prefetch_restart checks=49
+GROUP boundary cases=10 checks=288 COMPLETE
+CASE audio windows_mode0 checks=35
+CASE audio windows_mode_neg1 checks=35
+CASE audio windows_mode_neg2 checks=35
+CASE audio interleaved_back_forth checks=280
+CASE audio two_independent_consumers checks=41
+GROUP audio cases=5 checks=426 COMPLETE
+CASE lifetime old_frame_lazy_read checks=39
+CASE lifetime held_frame_keeps_source checks=12
+CASE lifetime threaded_stop_join_destruct checks=22
+CASE lifetime stop_ends_waiting_fetch checks=9
+GROUP lifetime cases=4 checks=82 COMPLETE
+TARGET_COMPLETE cases=19
+ThreadSanitizer: reported 4 warnings

@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/task_example.dir/Users/lzy/pro/UserFB/workspace/Z20008/attempts/20261201T212811010930Z/repo/examples/seek_fence.c.o -o task_example  libtask_mlt.a -lm

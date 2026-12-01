@@ -27,6 +27,7 @@
 #include "mlt_export.h"
 #include "mlt_service.h"
 #include <pthread.h>
+#include <stdint.h>
 
 /** \brief Consumer abstract service class
  *
@@ -156,5 +157,58 @@ MLT_EXPORT int mlt_consumer_is_stopped(mlt_consumer self);
 MLT_EXPORT void mlt_consumer_stopped(mlt_consumer self);
 MLT_EXPORT void mlt_consumer_close(mlt_consumer);
 MLT_EXPORT mlt_position mlt_consumer_position(mlt_consumer);
+
+/** Establish a strict delivery boundary (seek fence) on a consumer.
+ *
+ * This is the explicit, generation-tracked replacement for the loose
+ * seek + purge combination used by preview pipelines. It atomically:
+ *   - validates the request against the connected top-level producer,
+ *   - commits a new strictly-increasing, non-zero consumer generation,
+ *   - repositions the connected seekable producer to \p position, and
+ *   - flushes frames buffered before the boundary.
+ *
+ * The connected top-level service must be a seekable producer: a plain
+ * producer (including a custom C producer), a playlist, or a tractor
+ * graph whose top service is a producer. The \p position is a zero-based
+ * frame number inside that producer's current playable range
+ * (\c 0 <= position < mlt_producer_get_playtime()) and the producer must be
+ * playing at normal speed (\c mlt_producer_get_speed() == 1.0). The
+ * supported consumer real_time modes are 0 (synchronous), -1 (read-ahead
+ * thread, no frame drop), and -2 (parallel workers, no frame drop). Put
+ * mode (a consumer with no connected producer) is not supported.
+ *
+ * The call acts as a barrier. Every \c mlt_consumer_rt_frame() call that
+ * starts after this function returns delivers, as its first frame of the
+ * new generation, the frame at \p position followed by consecutive frame
+ * numbers. A \c consumer.seek_generation property carrying the returned
+ * generation is attached to every frame delivered under that generation.
+ * A rt_frame call overlapping the barrier may be linearized on either side
+ * of it, but frame selection and generation assignment happen in one atomic
+ * step so an old frame can never be tagged with the new generation.
+ *
+ * A failed call changes nothing: the seek cursor, the committed generation
+ * and the output queues are left untouched and \p generation is not written.
+ * The consumer may be stopped when this is called; the pending position is
+ * then used by the next \c mlt_consumer_start(). Generations are per consumer,
+ * never go backwards across stop/start, and submission is refused when the
+ * generation counter would overflow.
+ *
+ * A normal fenced seek neither stops nor starts the consumer, recreates
+ * worker threads, nor switches an asynchronous consumer back to synchronous.
+ * Concurrent fenced seeks on the same consumer are serialized.
+ *
+ * \public \memberof mlt_consumer_s
+ * \param self the consumer to fence
+ * \param position the zero-based target frame in the connected producer's
+ *        playable range
+ * \param generation receives the new strict-increasing non-zero generation
+ *        on success (may not be NULL)
+ * \return 0 on success; non-zero if \p self, \p generation or the
+ *         connection/parameters are invalid, put mode is in use, or the
+ *         generation counter has overflowed
+ */
+MLT_EXPORT int mlt_consumer_seek_fenced(mlt_consumer self,
+                                        mlt_position position,
+                                        uint64_t *generation);
 
 #endif

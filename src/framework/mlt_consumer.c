@@ -21,6 +21,7 @@
  */
 
 #include "mlt_consumer.h"
+#include "mlt_audio.h"
 #include "mlt_factory.h"
 #include "mlt_frame.h"
 #include "mlt_log.h"
@@ -28,6 +29,7 @@
 #include "mlt_profile.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +82,7 @@ typedef struct
 {
     int real_time;
     atomic_int ahead;
-    int preroll;
+    atomic_int preroll;
     mlt_image_format image_format;
     mlt_audio_format audio_format;
     mlt_deque queue;
@@ -109,7 +111,23 @@ typedef struct
     int process_head;
     atomic_int started;
     pthread_t *threads; /**< used to deallocate all threads */
+
+    /* Seek-fence delivery boundary state.
+     *
+     * fence_lock serializes a frame selection (which runs the connected
+     * service graph) with a fence commit (generation increment plus the
+     * re-seek of the top producer). Holding it across selection and
+     * generation stamping makes "choose frame" and "assign generation" one
+     * atomic step, so a frame selected before a barrier can never be tagged
+     * with the new generation. It is never held while waiting on a worker
+     * or queue thread. */
+    pthread_mutex_t fence_lock;
+    uint64_t seek_generation; /**< latest committed fence generation (0 = none) */
+    mlt_position fence_target; /**< target frame of the latest committed fence */
 } consumer_private;
+
+/** Frame property carrying the seek-fence generation a frame was selected under. */
+#define MLT_CONSUMER_SEEK_GENERATION_PROPERTY "consumer.seek_generation"
 
 static void mlt_consumer_property_changed(mlt_properties owner, mlt_consumer self, mlt_event_data);
 static void apply_profile_properties(mlt_consumer self,
@@ -119,6 +137,9 @@ static void on_consumer_frame_show(mlt_properties owner, mlt_consumer self, mlt_
 static void mlt_thread_create(mlt_consumer self, mlt_thread_function_t function);
 static void mlt_thread_join(mlt_consumer self);
 static void consumer_read_ahead_start(mlt_consumer self);
+static mlt_frame consumer_select_frame(mlt_consumer self);
+static int consumer_audio_samples_for_frame(mlt_consumer self, mlt_frame frame, int counter_position);
+static void consumer_fence_drain(mlt_consumer self);
 
 /** Initialize a consumer service.
  *
@@ -203,6 +224,13 @@ int mlt_consumer_init(mlt_consumer self, void *child, mlt_profile profile)
         pthread_cond_init(&priv->put_cond, NULL);
 
         pthread_mutex_init(&priv->position_mutex, NULL);
+
+        // Seek-fence boundary lock; the generation starts at zero so frames
+        // produced before the first fenced seek keep the legacy (untagged)
+        // generation value and the old code paths are unchanged.
+        pthread_mutex_init(&priv->fence_lock, NULL);
+        priv->seek_generation = 0;
+        priv->fence_target = 0;
     }
     return error;
 }
@@ -755,6 +783,192 @@ mlt_frame mlt_consumer_get_frame(mlt_consumer self)
     return frame;
 }
 
+/** Select one frame from the connected service graph and assign its
+ * seek-fence generation.
+ *
+ * The consumer fence lock is held across the whole graph pull and the
+ * generation assignment. A fenced seek commits its generation increment and
+ * the producer re-seek under the same lock, so the selection and the
+ * generation stamp are a single linearizable step: a frame selected before a
+ * barrier carries the old generation and a frame selected after it carries
+ * the new one. The lock is an ordinary consumer lock; user production
+ * callbacks run with it held (the barrier is allowed to wait for them), but
+ * it is never a queue lock and no worker/queue thread ever takes it.
+ */
+
+static mlt_frame consumer_select_frame(mlt_consumer self)
+{
+    consumer_private *priv = self->local;
+
+    pthread_mutex_lock(&priv->fence_lock);
+    mlt_frame frame = mlt_consumer_get_frame(self);
+    if (frame != NULL) {
+        mlt_properties_set_int64(MLT_FRAME_PROPERTIES(frame),
+                                 MLT_CONSUMER_SEEK_GENERATION_PROPERTY,
+                                 (int64_t) priv->seek_generation);
+    }
+    pthread_mutex_unlock(&priv->fence_lock);
+    return frame;
+}
+
+/** Determine the number of audio samples to request for a frame.
+ *
+ * Once any fenced seek has established a boundary on this consumer, the PCM
+ * window of a frame is derived from its absolute program frame position using
+ * the difference of adjacent mlt_audio_calculate_samples_to_position()
+ * boundaries. This makes a post-seek window start exactly at the target
+ * frame's absolute sample offset instead of continuing a per-consumer frame
+ * counter that started at zero. Before the first fence the legacy sequential
+ * counter behaviour is preserved byte for byte.
+ */
+
+static int consumer_audio_samples_for_frame(mlt_consumer self,
+                                            mlt_frame frame,
+                                            int counter_position)
+{
+    consumer_private *priv = self->local;
+
+    /* The generation is committed under fence_lock by a control thread; read
+     * it under the same lock so the absolute-window decision is synchronized
+     * with a boundary commit. This helper runs outside the selection critical
+     * section, so the lock is never held recursively. */
+    pthread_mutex_lock(&priv->fence_lock);
+    uint64_t generation = priv->seek_generation;
+    double fps = priv->fps;
+    int frequency = priv->frequency;
+    pthread_mutex_unlock(&priv->fence_lock);
+
+    if (generation != 0 && frame != NULL && fps > 0.0) {
+        mlt_position position = mlt_frame_get_position(frame);
+        int64_t first = mlt_audio_calculate_samples_to_position((float) fps,
+                                                                frequency,
+                                                                position);
+        int64_t next = mlt_audio_calculate_samples_to_position((float) fps,
+                                                              frequency,
+                                                              position + 1);
+        int samples = (int) (next - first);
+        if (samples > 0)
+            return samples;
+    }
+
+    return mlt_audio_calculate_frame_samples((float) fps,
+                                             frequency,
+                                             counter_position);
+}
+
+/** Drop every frame currently buffered in the consumer queues and wake any
+ * thread waiting on them.
+ *
+ * Frames that are still being produced (fetched but not enqueued) or that a
+ * worker has already started rendering are not reachable here; they keep
+ * their own references and are rejected at head delivery by their
+ * generation tag. This drain is therefore the queue-clearing half of the
+ * boundary, while the generation tagging in consumer_select_frame() and the
+ * generation filter in mlt_consumer_rt_frame() enforce the boundary across
+ * the in-flight stages as well.
+ */
+
+static void consumer_fence_drain(mlt_consumer self)
+{
+    consumer_private *priv = self->local;
+
+    // Before the pipeline threads/queues exist (consumer never started or
+    // already stopped and joined), there is nothing buffered. The committed
+    // generation and the producer position are already in place and the next
+    // start/rt_frame builds the queues at the boundary.
+    if (!priv->started || priv->queue == NULL)
+        return;
+
+    pthread_mutex_lock(&priv->queue_mutex);
+    while (mlt_deque_count(priv->queue))
+        mlt_frame_close(mlt_deque_pop_back(priv->queue));
+    pthread_cond_broadcast(&priv->queue_cond);
+    pthread_mutex_unlock(&priv->queue_mutex);
+
+    // Wake worker-completion waiters in the parallel path; they re-evaluate
+    // against the (now empty or refilled) queue.
+    pthread_mutex_lock(&priv->done_mutex);
+    pthread_cond_broadcast(&priv->done_cond);
+    pthread_mutex_unlock(&priv->done_mutex);
+
+    // Also wake any put-mode waiter for completeness (fenced seek rejects
+    // put mode, but stop/purge coordination shares these conditions).
+    pthread_mutex_lock(&priv->put_mutex);
+    pthread_cond_broadcast(&priv->put_cond);
+    pthread_mutex_unlock(&priv->put_mutex);
+}
+
+/** Establish a seek-fence delivery boundary.
+ *
+ * \public \memberof mlt_consumer_s
+ */
+
+int mlt_consumer_seek_fenced(mlt_consumer self, mlt_position position, uint64_t *generation)
+{
+    if (self == NULL || generation == NULL || self->local == NULL)
+        return 1;
+
+    consumer_private *priv = self->local;
+    mlt_service service = MLT_CONSUMER_SERVICE(self);
+
+    // Put mode / unconnected consumer has no connected producer to fence.
+    if (mlt_properties_get_int(MLT_CONSUMER_PROPERTIES(self), "put_mode")
+        || mlt_service_producer(service) == NULL)
+        return 1;
+
+    // The top of the connected graph must itself be a seekable producer
+    // family service: a plain producer (including a custom C producer), a
+    // playlist or a tractor. Other services (filters, consumers, ...) are
+    // not valid fence targets.
+    mlt_service top = mlt_service_producer(service);
+    mlt_service_type type = mlt_service_identify(top);
+    if (type != mlt_service_producer_type && type != mlt_service_playlist_type
+        && type != mlt_service_tractor_type)
+        return 1;
+
+    mlt_producer top_producer = (mlt_producer) top;
+    mlt_position playtime = mlt_producer_get_playtime(top_producer);
+    if (position < 0 || playtime <= 0 || position >= playtime)
+        return 1;
+
+    // The fence defines a normal-speed, frame-linear boundary.
+    if (mlt_producer_get_speed(top_producer) != 1.0)
+        return 1;
+
+    // Validate and commit atomically with respect to frame selection. Every
+    // check above is read-only, so a rejection below (or any earlier check)
+    // leaves cursor, generation and queues untouched and never writes
+    // *generation.
+    pthread_mutex_lock(&priv->fence_lock);
+
+    if (priv->seek_generation == UINT64_MAX) {
+        pthread_mutex_unlock(&priv->fence_lock);
+        return 1;
+    }
+
+    uint64_t new_generation = priv->seek_generation + 1;
+    priv->seek_generation = new_generation;
+    priv->fence_target = position;
+
+    // Reposition the connected top producer while no selection is inside the
+    // graph pull (consumer_select_frame holds fence_lock across it). The
+    // top service lock additionally waits for any graph pull that entered
+    // through mlt_service_get_frame directly. This never holds a queue lock
+    // while running a user callback.
+    mlt_service_lock(top);
+    mlt_producer_seek(top_producer, position);
+    mlt_service_unlock(top);
+
+    pthread_mutex_unlock(&priv->fence_lock);
+
+    // Remove frames already buffered before the boundary. In-flight frames
+    // are handled by their generation tags at delivery.
+    consumer_fence_drain(self);
+
+    *generation = new_generation;
+    return 0;
+}
+
 /** Compute the time difference between now and a time value.
  *
  * \private \memberof mlt_consumer_s
@@ -830,7 +1044,7 @@ static void *consumer_read_ahead_thread(void *arg)
     mlt_events_fire(properties, "consumer-thread-started", mlt_event_data_none());
 
     // Get the first frame
-    frame = mlt_consumer_get_frame(self);
+    frame = consumer_select_frame(self);
     if (priv->speed != mlt_properties_get_int(MLT_FRAME_PROPERTIES(frame), "_speed")) {
         priv->speed = mlt_properties_get_int(MLT_FRAME_PROPERTIES(frame), "_speed");
         // get_frame might want to recalculate the minimum queue size if the speed has changed.
@@ -840,9 +1054,7 @@ static void *consumer_read_ahead_thread(void *arg)
     if (frame) {
         // Get the audio of the first frame
         if (!audio_off) {
-            samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                        priv->frequency,
-                                                        priv->aud_counter++);
+            samples = consumer_audio_samples_for_frame(self, frame, priv->aud_counter++);
             mlt_frame_get_audio(frame,
                                 &audio,
                                 &priv->audio_format,
@@ -888,7 +1100,7 @@ static void *consumer_read_ahead_thread(void *arg)
 
         mlt_log_timings_begin();
         // Get the next frame
-        frame = mlt_consumer_get_frame(self);
+        frame = consumer_select_frame(self);
         mlt_log_timings_end(NULL, "mlt_consumer_get_frame");
 
         // If there's no frame, we're probably stopped...
@@ -905,9 +1117,7 @@ static void *consumer_read_ahead_thread(void *arg)
 
         // Always process audio
         if (!audio_off) {
-            samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                        priv->frequency,
-                                                        priv->aud_counter++);
+            samples = consumer_audio_samples_for_frame(self, frame, priv->aud_counter++);
             mlt_frame_get_audio(frame,
                                 &audio,
                                 &priv->audio_format,
@@ -1443,13 +1653,13 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
         // Fill the work queue.
         int i = buffer;
         while (priv->ahead && i--) {
-            frame = mlt_consumer_get_frame(self);
+            frame = consumer_select_frame(self);
             if (frame) {
                 // Process the audio
                 if (!audio_off) {
-                    samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                                priv->frequency,
-                                                                priv->aud_counter++);
+                    samples = consumer_audio_samples_for_frame(self,
+                                                               frame,
+                                                               priv->aud_counter++);
                     mlt_frame_get_audio(frame,
                                         &audio,
                                         &priv->audio_format,
@@ -1480,13 +1690,13 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
 
     // Feed the work queupriv->speede
     while (priv->ahead && mlt_deque_count(priv->queue) < buffer) {
-        frame = mlt_consumer_get_frame(self);
+        frame = consumer_select_frame(self);
         if (frame) {
             // Process the audio
             if (!audio_off) {
-                samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                            priv->frequency,
-                                                            priv->aud_counter++);
+                samples = consumer_audio_samples_for_frame(self,
+                                                           frame,
+                                                           priv->aud_counter++);
                 mlt_frame_get_audio(frame,
                                     &audio,
                                     &priv->audio_format,
@@ -1503,11 +1713,22 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
         }
     }
 
-    // Wait if not realtime.
-    while (priv->ahead && priv->real_time < 0 && !priv->is_purge
-           && !(mlt_properties_get_int(MLT_FRAME_PROPERTIES(
-                                           MLT_FRAME(mlt_deque_peek_front(priv->queue))),
-                                       "rendered"))) {
+    // Wait if not realtime. A concurrent seek fence can drain the queue while
+    // this call is waiting; treat an empty queue as "nothing to wait for" so
+    // the pop below yields NULL and mlt_consumer_rt_frame() refills under the
+    // new generation instead of dereferencing a NULL front.
+    while (priv->ahead && priv->real_time < 0 && !priv->is_purge) {
+        int has_front = 0;
+        int front_ready = 0;
+        pthread_mutex_lock(&priv->queue_mutex);
+        has_front = mlt_deque_count(priv->queue) > 0;
+        if (has_front) {
+            mlt_frame front = mlt_deque_peek_front(priv->queue);
+            front_ready = mlt_properties_get_int(MLT_FRAME_PROPERTIES(front), "rendered");
+        }
+        pthread_mutex_unlock(&priv->queue_mutex);
+        if (!has_front || front_ready)
+            break;
         pthread_mutex_lock(&priv->done_mutex);
         pthread_cond_wait(&priv->done_cond, &priv->done_mutex);
         pthread_mutex_unlock(&priv->done_mutex);
@@ -1573,18 +1794,18 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
     return frame;
 }
 
-/** Get the next frame from the producer connected to a consumer.
+/** Get the next raw frame from the configured real-time path.
  *
- * Typically, one uses this instead of \p mlt_consumer_get_frame to make
- * the asynchronous/real-time behavior configurable at runtime.
- * You should close the frame returned from this when you are done with it.
+ * This is the original rt_frame implementation: it selects/pops a frame
+ * according to real_time mode but does not apply seek-fence generation
+ * filtering. mlt_consumer_rt_frame() wraps it with the delivery boundary.
  *
- * \public \memberof mlt_consumer_s
+ * \private \memberof mlt_consumer_s
  * \param self a consumer
  * \return a frame
  */
 
-mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
+static mlt_frame consumer_rt_frame_raw(mlt_consumer self)
 {
     // Frame to return
     mlt_frame frame = NULL;
@@ -1642,7 +1863,7 @@ mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
             mlt_events_fire(properties, "consumer-thread-started", mlt_event_data_none());
         }
         // Get the frame in non real time
-        frame = mlt_consumer_get_frame(self);
+        frame = consumer_select_frame(self);
 
         // This isn't true, but from the consumers perspective it is
         if (frame != NULL) {
@@ -1654,6 +1875,63 @@ mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
     }
 
     return frame;
+}
+
+/** Get the next frame from the producer connected to a consumer.
+ *
+ * Typically, one uses this instead of \p mlt_consumer_get_frame to make
+ * the asynchronous/real-time behavior configurable at runtime.
+ * You should close the frame returned from this when you are done with it.
+ *
+ * This wrapper enforces the seek-fence delivery boundary: frames whose
+ * \c consumer.seek_generation does not match the consumer's latest committed
+ * generation are stale frames from before a barrier and are closed and
+ * skipped internally. A call that starts after mlt_consumer_seek_fenced()
+ * returns therefore delivers the target frame and the following consecutive
+ * frames of the new generation. Calls overlapping a barrier may be
+ * linearized after it (they converge to the new generation here); frame
+ * selection and generation assignment are atomic inside
+ * consumer_select_frame().
+ *
+ * \public \memberof mlt_consumer_s
+ * \param self a consumer
+ * \return a frame
+ */
+
+mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
+{
+    if (self == NULL)
+        return NULL;
+
+    consumer_private *priv = self->local;
+
+    for (;;) {
+        mlt_frame frame = consumer_rt_frame_raw(self);
+
+        if (frame == NULL) {
+            // A fence drain can transiently empty a queue while the pipeline
+            // is still running; let the raw path refill on the next iteration.
+            // Once stop has cleared ahead, return NULL to the caller.
+            if (priv->ahead)
+                continue;
+            return NULL;
+        }
+
+        uint64_t frame_generation = (uint64_t) mlt_properties_get_int64(
+            MLT_FRAME_PROPERTIES(frame), MLT_CONSUMER_SEEK_GENERATION_PROPERTY);
+
+        pthread_mutex_lock(&priv->fence_lock);
+        uint64_t current_generation = priv->seek_generation;
+        pthread_mutex_unlock(&priv->fence_lock);
+
+        if (frame_generation == current_generation)
+            return frame;
+
+        // Stale frame belonging to an earlier boundary (or a pre-fence frame
+        // after the first fenced seek). It has already been removed from the
+        // queue and its reference is ours to release; pull the next frame.
+        mlt_frame_close(frame);
+    }
 }
 
 /** Callback for the implementation to indicate a stopped condition.
@@ -1781,6 +2059,7 @@ void mlt_consumer_close(mlt_consumer self)
             pthread_cond_destroy(&priv->put_cond);
 
             pthread_mutex_destroy(&priv->position_mutex);
+            pthread_mutex_destroy(&priv->fence_lock);
 
             mlt_service_close(&self->parent);
             free(priv);
