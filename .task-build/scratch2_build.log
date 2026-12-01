@@ -1,0 +1,9 @@
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5eSXJ3FQ' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cXsae8De' (errno=Operation not permitted)
+.task-build/scratch2.cpp:37:60: warning: format specifies type 'size_t' (aka 'unsigned long') but the argument has type 'int' [-Wformat]
+   36 |     printf("[%s] n=%zu sum=%.12f ret=%.12f expect=%.12f maxDup=%.2e badAdj=%d win=%zu\n",
+      |                                                                                   ~~~
+      |                                                                                   %d
+   37 |            tag,path.size(),sum,len,expectLen,maxDup,badAdj,0);
+      |                                                            ^
+1 warning generated.

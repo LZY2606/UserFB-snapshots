@@ -1,0 +1,11 @@
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-v34iLXIv' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EQMJ0V5F' (errno=Operation not permitted)
+.task-build/size.cpp:26:47: warning: format specifies type 'int' but the argument has type 'size_t' (aka 'unsigned long') [-Wformat]
+   26 |     printf("built W=%d faces=%d verts=%d\n",W,m.n_faces(),m.n_vertices());
+      |                              ~~               ^~~~~~~~~~~
+      |                              %zu
+.task-build/size.cpp:26:59: warning: format specifies type 'int' but the argument has type 'size_t' (aka 'unsigned long') [-Wformat]
+   26 |     printf("built W=%d faces=%d verts=%d\n",W,m.n_faces(),m.n_vertices());
+      |                                       ~~                  ^~~~~~~~~~~~~~
+      |                                       %zu
+2 warnings generated.

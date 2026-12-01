@@ -1,0 +1,24 @@
+CASE distance planar_rect_analytic checks=8
+CASE distance grid_euclidean_edge_gap checks=19
+CASE distance diagonal_swap_invariant checks=19
+CASE distance folded_strip_analytic checks=18
+CASE distance three_panel_strip_unfold checks=4
+CASE distance hole_detour_analytic checks=5
+CASE distance saddle_turn_length checks=3
+CASE distance disconnected_and_resolve checks=14
+CASE distance exception_contract checks=17
+GROUP distance cases=9 checks=107 COMPLETE
+CASE windows mixed_diagonal_envelope checks=8
+CASE windows diagonal_trace_consistency checks=242
+CASE windows three_panel_competition checks=8
+CASE windows hole_source_symmetry checks=10
+CASE windows repeated_solve_no_residue checks=12
+GROUP windows cases=5 checks=280 COMPLETE
+CASE trace planar_continuity checks=122
+CASE trace cross_edge_duplicates checks=13
+CASE trace hole_route_around checks=12
+CASE trace saddle_face_attribution checks=11
+CASE trace vertex_and_edge_queries checks=20
+CASE trace bad_arguments_and_unreachable checks=8
+GROUP trace cases=6 checks=186 COMPLETE
+TARGET_COMPLETE cases=20

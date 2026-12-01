@@ -1,0 +1,10 @@
+#!/bin/sh
+# Sandbox-only shim: bare `mktemp` on this macOS host resolves the Darwin
+# per-user temp dir (/var/folders/...) which the seatbelt profile blocks.
+# Redirect temp file creation into the sandbox-writable $TMPDIR.
+d="${TMPDIR:-/tmp/claude-501}"
+mkdir -p "$d" 2>/dev/null
+if [ "$#" -eq 0 ]; then
+  exec /usr/bin/mktemp "$d/tmp.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
