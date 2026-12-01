@@ -139,6 +139,80 @@ The formant correction is not a sharp as monophonic algorithms (such such as PSO
 stretch.setFormantBase(200/sampleRate);
 ```
 
+### Monophonic auto-tune
+
+For a single-voice (monophonic) signal you can let the library track the
+fundamental, decide voiced/unvoiced, and snap each analysis window to a musical
+scale, while the existing phase vocoder still produces the sound:
+
+```cpp
+// Low 12 bits: bit 0 = C ... bit 11 = B. At least one class must be set,
+// and all bits above bit 11 must be clear.
+unsigned pitchClasses = 0x1 | (1u << 2) | (1u << 4); // C, D, E
+bool ok = stretch.setAutoTune(/*sampleRate*/ 48000, pitchClasses, /*concertA*/ 440);
+```
+
+`setAutoTune()` returns `false` (without changing the current configuration)
+when:
+
+* the sample rate is not 48 kHz,
+* the number of channels is not 1 or 2,
+* `pitchClasses` is empty, has any bit above bit 11 set,
+* `concertA` is not a finite value in `[400, 480]`,
+* or the stretcher is not configured with a 2048-sample block and 256-sample interval.
+
+While enabled, call `process()` with equal-length input and output.  Manual
+transpose is forced to 1× and any custom frequency map is removed.  Allowed
+targets are MIDI notes 45–81 whose pitch class is enabled; each target
+frequency is `concertA * 2^((midi-69)/12)`.
+
+The first voiced window picks the nearest allowed note (an exactly
+equidistant pitch picks the lower note).  A held note only changes once the
+pitch crosses the logarithmic midpoint to an adjacent allowed note *plus
+another 20 cents*, so ordinary vibrato cannot make the target jitter.  The
+per-window multiplier is `targetFrequency / detectedFundamental`, applied to
+that same analysis window — it is never updated per host `process()` call.
+Silence below a 1e-6 level and fixed-seed white noise are treated as
+unvoiced; after 4096 consecutive unvoiced samples the held note is released
+(the reported target becomes -1 and the multiplier returns to 1), so one
+phrase cannot control the next.
+
+`disableAutoTune()` returns to the original manual path.  Calling
+`setTransposeFactor()`/`setFreqMap()` also leaves auto mode, and with auto
+mode off the output is identical to the unmodified library.
+
+#### Analysis-decision callback
+
+A read-only callback reports one decision per actual analysis window, counted
+from the most recent `reset()`/`seek()`/re-`configure()`:
+
+```cpp
+struct AutoTuneDecision {
+    long long inputSample; // centre of the analysis window, in input samples
+    bool voiced;           // a monophonic pitch was detected
+    double detectedFreq;   // tracked fundamental (Hz), 0 when unvoiced
+    int targetMidi;        // snapped note (45..81), -1 when unvoiced
+    double multiplier;     // multiplier applied to this window (1 when unvoiced)
+};
+stretch.setAutoTuneCallback([](const AutoTuneDecision &d) {
+    // read-only: do not modify the stretcher from here
+});
+```
+
+With `splitComputation` enabled, a window's computation is spread over later
+output samples, but each window still produces exactly one decision belonging
+to that window — you never receive another window's decision early.
+
+#### Auto-tune latency
+
+Auto-tune adds **no** latency beyond the existing
+`inputLatency()`/`outputLatency()` reports and buffers no whole audio segment.
+It uses the same 2048-sample analysis window; internally a denser,
+zero-padded FFT improves frequency resolution without changing the window
+length or the reported latency (enabling `splitComputation` still adds exactly
+one 256-sample interval of output latency, as in manual mode).  The pitch
+tracker keeps only the previous window's spectrum, not extra audio.
+
 ## Compiling
 
 ⚠️ This has mostly been tested with AppleClang (Mac), and MSVC (Windows).  We aim to support other compilers though, so please get in touch if you have any problems.
