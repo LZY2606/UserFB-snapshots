@@ -1,0 +1,111 @@
+CMake Deprecation Warning at CMakeLists.txt:3 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+-- Could NOT find DBus1 (missing: DBus1_INCLUDE_DIRS DBus1_LIBRARIES)
+-- 
+-- Building OpenAL with support for the following backends:
+--     Null
+-- 
+-- Building with support for CPU extensions:
+--     Default
+-- 
+-- NOT installing library and headers
+-- Installing sample configuration
+-- Installing HRTF data files
+-- Installing AmbDec presets
+-- 
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261125BZ1807/attempts/20261201T160244420428Z/repo/.task-build/lib
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gIafarWo' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x8jnASUt' (errno=Operation not permitted)
+[100%] Built target OpenAL
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-V2Eaog0a' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xGMTjCh2' (errno=Operation not permitted)
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+RENDER_MATCH lock-full ch=0 gain=0.595661761
+RENDER_MATCH lock-full ch=1 gain=0.595661761
+RENDER_STATS lock-full ch=0 worst=5.92312e-08 at n=10608 (section gliss) rms=1.29915e-08
+  n=10604 out=0.023722224 ref=0.023722173 wet=0.039824904
+  n=10605 out=0.024624487 ref=0.024624437 wet=0.04133963
+  n=10606 out=0.025428526 ref=0.025428478 wet=0.042689459
+  n=10607 out=0.026138291 ref=0.026138243 wet=0.043881016
+  n=10608 out=0.02676779 ref=0.026767731 wet=0.044937803
+  n=10609 out=0.027299752 ref=0.0272997 wet=0.045830875
+  n=10610 out=0.02770634 ref=0.02770629 wet=0.046513461
+  n=10611 out=0.028010599 ref=0.02801055 wet=0.047024254
+  n=10612 out=0.028201193 ref=0.028201145 wet=0.047344226
+RENDER_STATS lock-full ch=1 worst=5.92312e-08 at n=10608 (section gliss) rms=1.29915e-08
+  n=10604 out=0.023722224 ref=0.023722173 wet=0.039824904
+  n=10605 out=0.024624487 ref=0.024624437 wet=0.04133963
+  n=10606 out=0.025428526 ref=0.025428478 wet=0.042689459
+  n=10607 out=0.026138291 ref=0.026138243 wet=0.043881016
+  n=10608 out=0.02676779 ref=0.026767731 wet=0.044937803
+  n=10609 out=0.027299752 ref=0.0272997 wet=0.045830875
+  n=10610 out=0.02770634 ref=0.02770629 wet=0.046513461
+  n=10611 out=0.028010599 ref=0.02801055 wet=0.047024254
+  n=10612 out=0.028201193 ref=0.028201145 wet=0.047344226
+RENDER_DELAY lock-full ch=0 best_shift=0 mean_err=8.98e-09
+RENDER_DELAY lock-full ch=1 best_shift=0 mean_err=8.98e-09
+RENDER_MATCH lock-full ch=0 worst=5.92312e-08 at n=10608 (limit 3e-04)
+RENDER_MATCH lock-full ch=1 worst=5.92312e-08 at n=10608 (limit 3e-04)
+DFT_PEAK ch=0 f=331.00 mag=0.0077273
+RENDER_LOCK_VS_LEGACY max_diff=0.050719
+RENDER_CHUNK_CONTINUITY worst=0 at n=0 ch=0
+RENDER_MATCH switch-off-on ch=0 gain=0.595661782
+RENDER_MATCH switch-off-on ch=1 gain=0.595661782
+RENDER_STATS switch-off-on ch=0 worst=5.84462e-08 at n=13034 (section gliss) rms=1.32979e-08
+  n=13030 out=0.013166131 ref=0.013166083 wet=0.022103287
+  n=13031 out=0.013222717 ref=0.013222664 wet=0.022198275
+  n=13032 out=0.01313259 ref=0.013132539 wet=0.022046973
+  n=13033 out=0.012900735 ref=0.012900678 wet=0.021657723
+  n=13034 out=0.012533574 ref=0.012533516 wet=0.02104133
+  n=13035 out=0.01203888 ref=0.012038822 wet=0.020210836
+  n=13036 out=0.011425608 ref=0.01142555 wet=0.019181271
+  n=13037 out=0.010703737 ref=0.01070368 wet=0.017969393
+  n=13038 out=0.0098841134 ref=0.0098840594 wet=0.016593409
+RENDER_STATS switch-off-on ch=1 worst=5.84462e-08 at n=13034 (section gliss) rms=1.32979e-08
+  n=13030 out=0.013166131 ref=0.013166083 wet=0.022103287
+  n=13031 out=0.013222717 ref=0.013222664 wet=0.022198275
+  n=13032 out=0.01313259 ref=0.013132539 wet=0.022046973
+  n=13033 out=0.012900735 ref=0.012900678 wet=0.021657723
+  n=13034 out=0.012533574 ref=0.012533516 wet=0.02104133
+  n=13035 out=0.01203888 ref=0.012038822 wet=0.020210836
+  n=13036 out=0.011425608 ref=0.01142555 wet=0.019181271
+  n=13037 out=0.010703737 ref=0.01070368 wet=0.017969393
+  n=13038 out=0.0098841134 ref=0.0098840594 wet=0.016593409
+RENDER_DELAY switch-off-on ch=0 best_shift=0 mean_err=9.08e-09
+RENDER_DELAY switch-off-on ch=1 best_shift=0 mean_err=9.08e-09
+RENDER_MATCH switch-off-on ch=0 worst=5.84462e-08 at n=13034 (limit 3e-04)
+RENDER_MATCH switch-off-on ch=1 worst=5.84462e-08 at n=13034 (limit 3e-04)
+CASE spectral neighborhood_phase_and_complex_cancel checks=1040
+CASE spectral reset_matches_fresh_object checks=3078
+GROUP spectral cases=2 checks=4118 COMPLETE
+CASE tracking moving_peak_one_to_one_inheritance checks=2579
+CASE tracking two_peaks_and_tie_break checks=2576
+CASE tracking spectral_flux_reset checks=2576
+CASE tracking silence_clear_and_rebirth checks=1545
+GROUP tracking cases=4 checks=9276 COMPLETE
+CASE render parameter_get_set_enum_contract checks=36
+CASE render pcm_phase_lock_reference checks=93198
+CASE render whole_vs_chunked_continuity checks=39941
+CASE render switch_at_non_hop_boundary checks=89099
+GROUP render cases=4 checks=222274 COMPLETE
+TARGET_COMPLETE cases=10
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sdZrPjqS' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-80T9bT2f' (errno=Operation not permitted)
+EMPTY_MIX_SILENCE frames=4096 channels=4
+FOA_IDENTITY_PCM samples=3072 max_error=0 leakage=0 energy=3.84961996
+STARTPOINT_OK
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QNjFOAuC' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jVmRjtsX' (errno=Operation not permitted)
+LEGACY_PITCH_PCM channel=0 unity=0.0402071501 octave=0.0268047833 dry=1.61647067e-10
+LEGACY_PITCH_PCM channel=1 unity=0.0402071501 octave=0.0268047833 dry=1.61647067e-10
+LEGACY_PITCH_CHUNKS max_error=0
+PITCH_STARTPOINT_OK

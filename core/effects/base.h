@@ -152,6 +152,9 @@ union EffectProps {
     struct {
         int CoarseTune;
         int FineTune;
+        /* Local phase-lock extension (AL_PITCH_SHIFTER_*_SOFT). */
+        int PhaseLock;
+        float TransientThreshold;
     } Pshifter;
 
     struct {

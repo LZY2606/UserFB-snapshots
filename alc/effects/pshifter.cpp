@@ -27,6 +27,8 @@
 #include <cstdlib>
 #include <iterator>
 
+#include "AL/efx.h"
+
 #include "alc/effects/base.h"
 #include "alcomplex.h"
 #include "almalloc.h"
@@ -39,6 +41,7 @@
 #include "core/effectslot.h"
 #include "core/mixer.h"
 #include "core/mixer/defs.h"
+#include "core/phase_lock.h"
 #include "intrusive_ptr.h"
 
 struct ContextBase;
@@ -87,6 +90,13 @@ struct PshifterState final : public EffectState {
     uint mPitchShiftI;
     float mPitchShift;
 
+    /* Latched local phase-lock extension settings. They are refreshed by
+     * update() at mixer-chunk boundaries and stay fixed for every analysis hop
+     * completed inside the following process() call, so a hop that is still
+     * accumulating across render chunks can never see two settings. */
+    bool mPhaseLockEnabled{false};
+    float mTransientThreshold{AL_PITCH_SHIFTER_DEFAULT_TRANSIENT_THRESHOLD_SOFT};
+
     /* Effects buffers */
     std::array<float,StftSize> mFIFO;
     std::array<float,StftHalfSize+1> mLastPhase;
@@ -97,6 +107,11 @@ struct PshifterState final : public EffectState {
 
     std::array<FrequencyBin,StftHalfSize+1> mAnalysisBuffer;
     std::array<FrequencyBin,StftHalfSize+1> mSynthesisBuffer;
+
+    /* Analysis bins handed to the phase-lock kernel (magnitude/raw phase/
+     * instantaneous frequency in FFT bins), plus the fixed-workspace kernel. */
+    std::array<al::PhaseLockBin,StftHalfSize+1> mPhaseBins;
+    al::PhaseLock1024 mPhaseLock;
 
     alignas(16) FloatBufferLine mBufferOut;
 
@@ -122,6 +137,10 @@ void PshifterState::deviceUpdate(const DeviceBase*, const BufferStorage*)
     mPitchShiftI = MixerFracOne;
     mPitchShift  = 1.0f;
 
+    mPhaseLockEnabled     = false;
+    mTransientThreshold   = AL_PITCH_SHIFTER_DEFAULT_TRANSIENT_THRESHOLD_SOFT;
+    mPhaseLock.reset();
+
     mFIFO.fill(0.0f);
     mLastPhase.fill(0.0f);
     mSumPhase.fill(0.0f);
@@ -129,6 +148,7 @@ void PshifterState::deviceUpdate(const DeviceBase*, const BufferStorage*)
     mFftBuffer.fill(complex_f{});
     mAnalysisBuffer.fill(FrequencyBin{});
     mSynthesisBuffer.fill(FrequencyBin{});
+    mPhaseBins.fill(al::PhaseLockBin{});
 
     std::fill(std::begin(mCurrentGains), std::end(mCurrentGains), 0.0f);
     std::fill(std::begin(mTargetGains),  std::end(mTargetGains),  0.0f);
@@ -141,6 +161,17 @@ void PshifterState::update(const ContextBase*, const EffectSlot *slot,
     const float pitch{std::pow(2.0f, static_cast<float>(tune) / 1200.0f)};
     mPitchShiftI = clampu(fastf2u(pitch*MixerFracOne), MixerFracHalf, MixerFracOne*2);
     mPitchShift  = static_cast<float>(mPitchShiftI) * float{1.0f/MixerFracOne};
+
+    /* The local phase-lock settings take effect at the next completed analysis
+     * hop (the values latched here are used by every hop of the following
+     * process call). Toggling the mode only resets the new kernel's history;
+     * the input FIFO, output accumulator and the legacy phase state are left
+     * untouched so an in-flight OLA tail keeps draining. */
+    const bool phaseLockEnabled{props->Pshifter.PhaseLock != 0};
+    if(phaseLockEnabled != mPhaseLockEnabled)
+        mPhaseLock.reset();
+    mPhaseLockEnabled   = phaseLockEnabled;
+    mTransientThreshold = props->Pshifter.TransientThreshold;
 
     static constexpr auto coeffs = CalcDirectionCoeffs({0.0f, 0.0f, -1.0f});
 
@@ -225,6 +256,13 @@ void PshifterState::process(const size_t samplesToDo,
              */
             mAnalysisBuffer[k].Magnitude = magnitude;
             mAnalysisBuffer[k].FreqBin = static_cast<float>(k) + tmp;
+
+            /* Snapshot the kernel inputs: the raw forward-FFT phase (the
+             * legacy mLastPhase update above keeps the old phase tracker
+             * advancing exactly as before) and the instantaneous frequency in
+             * FFT-bin units. */
+            mPhaseBins[k] = al::PhaseLockBin{magnitude, phase,
+                mAnalysisBuffer[k].FreqBin};
         }
 
         /* Shift the frequency bins according to the pitch adjustment,
@@ -268,6 +306,19 @@ void PshifterState::process(const size_t samplesToDo,
 
             mFftBuffer[k] = std::polar(mSynthesisBuffer[k].Magnitude, mSumPhase[k]);
         }
+
+        /* Optional phase-locked spectrum: replace the legacy half-spectrum
+         * with the tracked, phase-coherent kernel output. The legacy analysis
+         * phases (mLastPhase) and output phases (mSumPhase) above still advance
+         * on every hop, so switching back to the old path stays continuous and
+         * the existing OLA tail drains normally. The kernel defines bins 0..512;
+         * the conjugate completion, IFFT and output window below are shared. */
+        if(mPhaseLockEnabled)
+        {
+            mPhaseLock.process(mPhaseBins.data(), mPitchShift, mTransientThreshold,
+                mFftBuffer.data());
+        }
+
         for(size_t k{StftHalfSize+1};k < StftSize;++k)
             mFftBuffer[k] = std::conj(mFftBuffer[StftSize-k]);
 

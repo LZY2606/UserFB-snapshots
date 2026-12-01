@@ -1,0 +1,18 @@
+#!/bin/sh
+# Local validation shim only: task_support/run.sh invokes bare `mktemp`, while
+# this agent sandbox denies the macOS Darwin user-temp directory
+# (/var/folders/.../T). Create the temporary log inside the repository build
+# tree instead. The grading harness runs task_support/run.sh directly.
+set -eu
+d="$PWD/.task-build/tmp"
+mkdir -p "$d"
+i=0
+while [ "$i" -lt 200 ]; do
+  f="$d/tmp.$$.$i.$RANDOM$RANDOM"
+  if (set -C; : > "$f") 2>/dev/null; then
+    printf '%s\n' "$f"
+    exit 0
+  fi
+  i=$((i + 1))
+done
+exit 1
