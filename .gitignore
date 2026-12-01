@@ -1,5 +1,6 @@
 .s[a-w][a-z]
 .*.s[a-w][a-z]
+/.task-build
 Session.vim
 *~
 

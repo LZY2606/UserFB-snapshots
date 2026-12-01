@@ -31,11 +31,14 @@ libopusenc_la_LDFLAGS = -no-undefined \
  -version-info @OP_LT_CURRENT@:@OP_LT_REVISION@:@OP_LT_AGE@
 
 if OP_ENABLE_EXAMPLES
-noinst_PROGRAMS = examples/opusenc_example
+noinst_PROGRAMS = examples/opusenc_example examples/nonblocking_example
 endif
 
 examples_opusenc_example_SOURCES = examples/opusenc_example.c
 examples_opusenc_example_LDADD = libopusenc.la
+
+examples_nonblocking_example_SOURCES = examples/nonblocking_example.c
+examples_nonblocking_example_LDADD = libopusenc.la
 
 pkgconfigdir = $(libdir)/pkgconfig
 pkgconfig_DATA = libopusenc.pc

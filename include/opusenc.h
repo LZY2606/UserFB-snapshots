@@ -101,6 +101,9 @@ extern "C" {
 #define OPE_WRITE_FAIL -34
 #define OPE_CLOSE_FAIL -35
 
+/** Non-blocking output is temporarily full; the call can be retried. */
+#define OPE_WOULD_BLOCK 1
+
 /**@}*/
 /**@}*/
 
@@ -165,8 +168,11 @@ extern "C" {
  \param ptr       buffer to be written
  \param len       number of bytes to be written
  \return          error code
- \retval 0        success
- \retval 1        failure
+ \retval 0        success; the whole page has been taken over by the callback
+ \retval 1        failure (blocking mode) / page not accepted at all
+                  (non-blocking mode: none of the page is owned by the
+                  callback; the identical page is retried later)
+ \retval negative permanent failure in non-blocking mode
  */
 typedef int (*ope_write_func)(void *user_data, const unsigned char *ptr, opus_int32 len);
 
@@ -376,6 +382,90 @@ OPE_EXPORT int ope_encoder_continue_new_callbacks(OggOpusEnc *enc, void *user_da
     \return Error code
  */
 OPE_EXPORT int ope_encoder_flush_header(OggOpusEnc *enc);
+
+/**\name Non-blocking encoding
+
+   These functions add a resumable, non-blocking encoding mode on top of a
+   freshly-created callback encoder. In this mode the write callback uses
+   extended return values: 0 means the whole page was accepted, 1 means the
+   page was not accepted at all (retry the same page later, with byte-identical
+   contents), and any negative value signals a permanent failure. A write
+   callback that returns 1 never causes busy waiting: the encoding call returns
+   immediately with OPE_WOULD_BLOCK and makes no further progress until the
+   next call. No full PCM segment or complete Ogg stream is ever buffered; the
+   only retained state is the fixed-size decision window, the encoder and
+   resampler state, the packet currently being packed and the bounded set of
+   unacknowledged pages.*/
+/**@{*/
+
+/** Enable non-blocking mode.
+    This is only allowed on a brand-new, unused callback encoder using mapping
+    family 0 or 1 with 1 to 8 channels. Pull/file encoders, chained or continued
+    streams, and unsupported configurations are rejected with an explicit error
+    code and the object is left untouched on failure. All other configuration
+    (bitrate, frame size, decision/muxing delay, serial number, ...) must be set
+    before this call and cannot change while encoding.
+    \param[in,out] enc Encoder
+    \return OPE_OK on success, an error code otherwise
+ */
+OPE_EXPORT int ope_encoder_enable_nonblocking(OggOpusEnc *enc);
+
+/** Encode 16-bit PCM without blocking on a full output queue.
+    \param[in,out] enc      Encoder
+    \param pcm              Interleaved linear 16-bit PCM; may be NULL only when
+                            frames is 0
+    \param frames           Samples per channel offered in this call
+    \param[out] consumed     Number of leading samples per channel actually
+                            accepted; only the accepted prefix may be dropped by
+                            the caller. Set to 0 on any parameter error.
+    \return OPE_OK when all currently available work has been processed (the
+            call may still have accepted only part of the input),
+            OPE_WOULD_BLOCK when an output page could not be written (the same
+            page will be retried first on the next call), or a negative
+            sticky error code.
+ */
+OPE_EXPORT int ope_encoder_write_some(OggOpusEnc *enc, const opus_int16 *pcm,
+    int frames, int *consumed);
+
+/** Encode float PCM without blocking on a full output queue.
+    Behaves exactly like ope_encoder_write_some() but takes floating-point
+    PCM in the +/-1 range.
+    \param[in,out] enc      Encoder
+    \param pcm              Interleaved float PCM; may be NULL only when
+                            frames is 0
+    \param frames           Samples per channel offered in this call
+    \param[out] consumed     Number of leading samples per channel actually
+                            accepted; set to 0 on any parameter error.
+    \return OPE_OK, OPE_WOULD_BLOCK or a negative sticky error code.
+ */
+OPE_EXPORT int ope_encoder_write_float_some(OggOpusEnc *enc, const float *pcm,
+    int frames, int *consumed);
+
+/** Resume work after OPE_WOULD_BLOCK.
+    Retries the pending page and processes anything that can now make progress.
+    Before draining has been requested this never closes the input: OPE_OK only
+    means that everything that could advance has been processed. After draining
+    has been requested, OPE_OK is returned only once the EOS page has been
+    acknowledged and the close callback has succeeded; OPE_WOULD_BLOCK means the
+    finalization is still blocked.
+    \param[in,out] enc Encoder
+    \return OPE_OK, OPE_WOULD_BLOCK or a negative sticky error code
+ */
+OPE_EXPORT int ope_encoder_resume(OggOpusEnc *enc);
+
+/** Begin (or continue) finalizing the stream without blocking.
+    The first call closes the input; afterwards no non-empty PCM can be
+    accepted. LPC extrapolation, resampler tail flushing and encoder padding
+    each run at most once. The call may be repeated, just like
+    ope_encoder_resume(), to push the remaining pages through a slow queue.
+    OPE_OK is returned only once the EOS page has been acknowledged and the
+    close callback has succeeded; completion is idempotent and close is called
+    at most once.
+    \param[in,out] enc Encoder
+    \return OPE_OK, OPE_WOULD_BLOCK or a negative sticky error code
+ */
+OPE_EXPORT int ope_encoder_drain_nonblocking(OggOpusEnc *enc);
+/**@}*/
 
 /** Set encoder options.
     \param[in,out] enc Encoder

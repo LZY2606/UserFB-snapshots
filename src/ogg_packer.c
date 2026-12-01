@@ -145,6 +145,11 @@ struct oggpacker {
   oggp_page *pages;
   size_t pages_size;
   size_t pages_fill;
+  /* Number of pages currently rendered for the non-blocking API and awaiting
+     acknowledgement. Always 0 for the legacy pull/get_next_page path. While
+     non-zero, no new page can be flushed and no packet can be committed, so the
+     rendered bytes can never be overwritten. */
+  int nb_peeked;
   oggp_uint64 muxing_delay;
   int is_eos;
   oggp_uint64 curr_granule;
@@ -178,6 +183,7 @@ oggpacker *oggp_create(oggp_int32 serialno) {
   oggp->lacing_fill = 0;
   oggp->lacing_begin = 0;
   oggp->pages_fill = 0;
+  oggp->nb_peeked = 0;
 
   oggp->is_eos = 0;
   oggp->curr_granule = 0;
@@ -213,8 +219,20 @@ static void shift_buffer(oggpacker *oggp) {
   size_t buf_shift;
   size_t lacing_shift;
   size_t i;
-  buf_shift = oggp->pages_fill ? oggp->pages[0].buf_pos : oggp->buf_begin;
-  lacing_shift = oggp->pages_fill ? oggp->pages[0].lacing_pos : oggp->lacing_begin;
+  /* Pages rendered for the non-blocking API own their backing bytes until
+     they are acknowledged, so nothing they reference may be moved or dropped. */
+  if (oggp->nb_peeked) {
+    if (oggp->pages_fill == (size_t)oggp->nb_peeked) {
+      /* Every buffered byte belongs to a page awaiting acknowledgement; the
+         buffer cannot be compacted, so a reallocation has to make room. */
+      return;
+    }
+    buf_shift = oggp->pages[oggp->nb_peeked].buf_pos;
+    lacing_shift = oggp->pages[oggp->nb_peeked].lacing_pos;
+  } else {
+    buf_shift = oggp->pages_fill ? oggp->pages[0].buf_pos : oggp->buf_begin;
+    lacing_shift = oggp->pages_fill ? oggp->pages[0].lacing_pos : oggp->lacing_begin;
+  }
   if (4*lacing_shift > oggp->lacing_fill) {
     memmove(&oggp->lacing[0], &oggp->lacing[lacing_shift], oggp->lacing_fill-lacing_shift);
     for (i=0;i<oggp->pages_fill;i++) oggp->pages[i].lacing_pos -= lacing_shift;
@@ -360,21 +378,17 @@ int oggp_flush_page(oggpacker *oggp) {
   return 0;
 }
 
-/** Get a pointer to the contents of the next available page. Pointer is
-    invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
-int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+/** Renders page oggp->pages[page_index] into the header space preceding its
+    body. The output is deterministic: rendering the same page again produces
+    byte-identical output, including the CRC. */
+static void render_page(oggpacker *oggp, size_t page_index, unsigned char **page, oggp_int32 *bytes) {
   oggp_page *p;
   int i;
   unsigned char *ptr;
   size_t len;
   int header_size;
   oggp_uint64 granule_pos;
-  if (oggp->pages_fill == 0) {
-    *page = NULL;
-    *bytes = 0;
-    return 0;
-  }
-  p = &oggp->pages[0];
+  p = &oggp->pages[page_index];
   header_size = 27 + p->lacing_size;
   /* Don't use indexing in case header_size > p->buf_pos. */
   ptr = oggp->buf + p->buf_pos - header_size;
@@ -418,6 +432,46 @@ int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes)
 
   *page = ptr;
   *bytes = len;
+}
+
+/** Number of pages that have been packed and not yet acknowledged through
+    oggp_ack_page() (or taken through oggp_get_next_page()). */
+int oggp_num_pages(const oggpacker *oggp) {
+  return (int)oggp->pages_fill;
+}
+
+/** Render the oldest unacknowledged page without consuming it. */
+int oggp_peek_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+  if (oggp->pages_fill == 0) {
+    *page = NULL;
+    *bytes = 0;
+    return 0;
+  }
+  /* Only one page is ever outstanding: the encoder stops at the first page
+     the callback refuses to accept. */
+  render_page(oggp, 0, page, bytes);
+  oggp->nb_peeked = 1;
+  return 1;
+}
+
+/** Acknowledge delivery of the rendered page and remove it exactly once. */
+int oggp_ack_page(oggpacker *oggp) {
+  if (oggp->nb_peeked == 0 || oggp->pages_fill == 0) return 0;
+  oggp->pages_fill--;
+  memmove(&oggp->pages[0], &oggp->pages[1], oggp->pages_fill*sizeof(oggp_page));
+  oggp->nb_peeked = 0;
+  return 1;
+}
+
+/** Get a pointer to the contents of the next available page. Pointer is
+    invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
+int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+  if (oggp->pages_fill == 0) {
+    *page = NULL;
+    *bytes = 0;
+    return 0;
+  }
+  render_page(oggp, 0, page, bytes);
   oggp->pages_fill--;
   memmove(&oggp->pages[0], &oggp->pages[1], oggp->pages_fill*sizeof(oggp_page));
   return 1;

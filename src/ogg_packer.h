@@ -67,6 +67,30 @@ int oggp_flush_page(oggpacker *oggp);
     invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
 int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes);
 
+/** Number of pages that have been packed and not yet acknowledged through
+    oggp_ack_page() (or taken through oggp_get_next_page()). */
+int oggp_num_pages(const oggpacker *oggp);
+
+/* Non-blocking page output: taking a page and acknowledging its delivery are
+   separate operations. oggp_peek_page() renders the oldest unacknowledged page
+   without consuming it, so the same bytes can be presented again after a
+   "would block" reply. The rendered page stays valid (it is not overwritten by
+   newly packed packets or another rendered page) until it is acknowledged with
+   oggp_ack_page(). Acknowledgement is the only operation that removes the page
+   and frees the underlying packet/lacing storage, and each page is removed at
+   most once. */
+
+/** Render the oldest unacknowledged page. Returns 1 and fills page/bytes when
+    one is available, 0 when no page is pending. The pointer remains valid and
+    byte-identical across repeated calls until the page is acknowledged; packing
+    new packets never overwrites an unacknowledged page. */
+int oggp_peek_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes);
+
+/** Acknowledge delivery of the page previously rendered by oggp_peek_page()
+    and remove it. Returns 1 when a page was acknowledged, 0 when there was no
+    rendered page pending. */
+int oggp_ack_page(oggpacker *oggp);
+
 /** Creates a new (chained) stream. This closes all outstanding pages. These
     pages remain available with oggp_get_next_page(). */
 int oggp_chain(oggpacker *oggp, oggp_int32 serialno);
