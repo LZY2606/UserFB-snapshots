@@ -1925,8 +1925,15 @@ in the same byte order.
 a single message that you intend to be received as a whole. In other words, a
 single call to this function determines a message's boundaries.
 
-3. In **live mode**, you are only allowed to send up to the length of
-`SRTO_PAYLOADSIZE`, which can't be larger than 1456 bytes (1316 default).
+3. In **live mode**, the message that you send using this function is a single
+message too, and it is assembled and delivered as a whole at the receiver. The
+length of the message may exceed the payload size of a single packet: the
+sending buffer splits it into several data packets, each carrying no more than
+`SRTO_PAYLOADSIZE` bytes (which can't be larger than 1456 bytes, 1316 default).
+All packets of the message keep one message number and one source time. The
+whole message must fit in the sending buffer (see `SRTO_SNDBUF`); otherwise the
+call fails with `SRT_ELARGEMSG`. A live message spanning more than one packet
+requires both the sender and the receiver to use the updated SRT version.
 
 |      Returns                  |                                                           |
 |:----------------------------- |:--------------------------------------------------------- |
@@ -1943,7 +1950,7 @@ In both **file/message** and **live mode** the successful return is always equal
 |:--------------------------------------------- |:------------------------------------------------------------------------------------------------------------------- |
 | [`SRT_ENOCONN`](#srt_enoconn)                 | Socket [`u`](#u) used when the operation is not connected.                                                          |
 | [`SRT_ECONNLOST`](#srt_econnlost)             | Socket [`u`](#u) used for the operation has lost its connection.                                                    |
-| [`SRT_EINVALMSGAPI`](#srt_einvalmsgapi)       | Incorrect API usage in **message mode**:<br/>**live mode**: trying to send more bytes at once than `SRTO_PAYLOADSIZE` or wrong source time <br/>was provided. |
+| [`SRT_EINVALMSGAPI`](#srt_einvalmsgapi)       | Incorrect API usage in **message mode**:<br/>**live mode**: wrong source time was provided. |
 | [`SRT_EINVALBUFFERAPI`](#srt_einvalbufferapi) | Incorrect API usage in **stream mode** (reserved for future use):<br/>The congestion controller object used for this mode doesn't use any restrictions on this call, <br/>but this may change. |
 | [`SRT_ELARGEMSG`](#srt_elargemsg)             | Message to be sent can't fit in the sending buffer (that is, it exceeds the current total space in the <br/>sending buffer in bytes). This means that the sender buffer is too small, or the application is <br/>trying to send a larger message than initially predicted.  |
 | [`SRT_EASYNCSND`](#srt_easyncsnd)             | There's no free space currently in the buffer to schedule the payload. This is only reported in <br/>non-blocking mode ([`SRTO_SNDSYN`](API-socket-options.md#SRTO_SNDSYN) set to false); in blocking mode the call is blocked until <br/>enough free space in the sending buffer becomes available.  |
@@ -1996,18 +2003,26 @@ function blocks or returns [`SRT_EASYNCRCV`](#srt_easyncrcv)). If the message
 to be returned does not fit in the buffer, nothing will be received and
 the error is reported.
 
-3. In **live mode**, the function behaves as in **file/message mode**, although the
-number of bytes retrieved will be at most the maximum payload of one MTU.
+3. In **live mode** with TSBPD, the function behaves as in **file/message mode**:
+a whole message, which may span several data packets, is delivered by a single
+call. It is returned only when it is complete and its time to play has come;
+until then it is kept in the receiver buffer. If the destination buffer cannot
+hold the whole message, nothing is consumed and the call fails with
+`SRT_ELARGEMSG`, leaving the buffer contents and the `SRT_MSGCTRL` object
+unchanged; calling again with a larger buffer returns the same message. The
+number of bytes retrieved is at most the maximum payload of one MTU per packet,
+but a message may consist of several such packets.
 The [`SRTO_PAYLOADSIZE`](API-socket-options.md#SRTO_PAYLOADSIZE) value configured by the sender
-is not negotiated, and not known to the receiver.
-The [`SRTO_PAYLOADSIZE`](API-socket-options.md#SRTO_PAYLOADSIZE) value set on the SRT receiver
-is mainly used for heuristics. However, the receiver is prepared to receive
+is not negotiated, and not known to the receiver, so the receiver's value is
+used only for heuristics. The receiver is prepared to receive
 the whole MTU as configured with [`SRTO_MSS`](API-socket-options.md#SRTO_MSS).
-In this mode, however, with default settings of [`SRTO_TSBPDMODE`](API-socket-options.md#SRTO_TSBPDMODE)
-and [`SRTO_TLPKTDROP`](API-socket-options.md#SRTO_TLPKTDROP), the message will be
-received only when its time to play has come, and until then it will be kept in the
-receiver buffer. Also, when the time to play has come for a message that is next to
-the currently lost one, it will be delivered and the lost one dropped.
+With default settings of [`SRTO_TSBPDMODE`](API-socket-options.md#SRTO_TSBPDMODE)
+and [`SRTO_TLPKTDROP`](API-socket-options.md#SRTO_TLPKTDROP), when the time to play
+comes for an incomplete message whose end is already known (its LAST packet or the
+FIRST packet of the following message has arrived), the whole message is dropped
+and the delivery continues with the next complete one. Without TLPKTDROP the
+missing packets are waited for. A live message spanning more than one packet
+requires both the sender and the receiver to use the updated SRT version.
 
 |      Returns                  |                                                           |
 |:----------------------------- |:--------------------------------------------------------- |
@@ -2021,6 +2036,7 @@ the currently lost one, it will be delivered and the lost one dropped.
 | [`SRT_ENOCONN`](#srt_enoconn)                 | Socket [`u`](#u) used for the operation is not connected. |
 | [`SRT_ECONNLOST`](#srt_econnlost)             | Socket [`u`](#u) used for the operation has lost connection (this is reported only if the connection <br/> was unexpectedly broken, not when it was closed by the foreign host). |
 | [`SRT_EINVALMSGAPI`](#srt_einvalmsgapi)       | Incorrect API usage in **message mode**:<br/>-- **live mode**: size of the buffer is less than [`SRTO_PAYLOADSIZE`](API-socket-options.md#SRTO_PAYLOADSIZE) |
+| [`SRT_ELARGEMSG`](#srt_elargemsg)             | **Live mode** with TSBPD: the destination buffer cannot hold the whole message. Nothing is consumed; re-read with a larger buffer. |
 | [`SRT_EINVALBUFFERAPI`](#srt_einvalbufferapi) | Incorrect API usage in **stream mode**:<br/>• Currently not in use. File congestion control used for **stream mode** does not restrict <br/> the parameters. :warning: &nbsp; **???**   |
 | [`SRT_ELARGEMSG`](#srt_elargemsg)             | Message to be sent can't fit in the sending buffer (that is, it exceeds the current total space in <br/> the sending buffer in bytes). This means that the sender buffer is too small, or the application <br/> is trying to send a larger message than initially intended.  |
 | [`SRT_EASYNCRCV`](#srt_easyncrcv)             | There are no data currently waiting for delivery. This happens only in non-blocking mode <br/> (when [`SRTO_RCVSYN`](API-socket-options.md#SRTO_RCVSYN) is set to false). In blocking mode the call is blocked until the data are ready. <br/> How this is defined, depends on the mode:<br/>• In **live mode** (with [`SRTO_TSBPDMODE`](API-socket-options.md#SRTO_TSBPDMODE) on), at least one packet must be present in the receiver <br/> buffer and its time to play be in the past<br/>• In **file/message mode**, one full message must be available, the next one waiting if there are no <br/> messages with `inorder` = false, or possibly the first message ready with `inorder` = false<br/>• In **file/stream mode**, it is expected to have at least one byte of data still not extracted  |

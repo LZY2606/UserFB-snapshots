@@ -532,9 +532,17 @@ Setting `SRTO_TRANSTYPE` to `SRTT_LIVE` sets the following [socket options](API-
 - [`SRTO_PAYLOADSIZE`](API-socket-options.md#SRTO_PAYLOADSIZE) = 1316
 - [`SRTO_CONGESTION`](API-socket-options.md#SRTO_CONGESTION) = "live"
 
-In this mode, every call to a sending function is allowed to send only
-so much data, as declared by `SRTO_PAYLOADSIZE`, whose value is still
-limited to a maximum of 1456 bytes. The application that does the sending
+In this mode, every data packet carries at most so much payload, as declared
+by `SRTO_PAYLOADSIZE`, whose value is still limited to a maximum of 1456 bytes.
+This is a packet payload limit, not a limit of a whole message: a single call
+to a sending function may submit a larger message that fits in the sending
+buffer, and it will be split into several packets of at most `SRTO_PAYLOADSIZE`
+bytes, all carrying one message number and one source time. The receiving side
+assembles the whole message and delivers it by a single receive call. A message
+spanning more than one packet requires both the sender and the receiver to use
+the updated SRT version.
+
+The application that does the sending
 is by itself responsible for calling the sending function in appropriate
 time intervals between subsequent calls. By default, this implies that
 the receiver uses 120 ms of latency, which is the declared time interval

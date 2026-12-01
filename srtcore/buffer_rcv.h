@@ -113,13 +113,18 @@ public:
 
     /// Read the whole message from one or several packets.
     ///
+    /// In TSBPD (live) mode a message may consist of several packets. The
+    /// message is read out only as a whole: no partial message is ever copied
+    /// to the destination buffer, and the next message is never appended.
+    ///
     /// @param [in,out] data buffer to write the message into.
     /// @param [in] len size of the buffer.
     /// @param [in,out] message control data
     ///
     /// @return actual number of bytes extracted from the buffer.
     ///          0 if nothing to read.
-    ///         -1 on failure.
+    ///         -1 on failure (in TSBPD mode: the destination buffer is too
+    ///            small for the whole message; the buffer is left unmodified).
     int readMessage(char* data, size_t len, SRT_MSGCTRL* msgctrl = NULL);
 
     /// Read acknowledged data into a user buffer.
@@ -199,6 +204,31 @@ public:
     PacketInfo getFirstValidPacketInfo() const;
 
     PacketInfo getFirstReadablePacketInfo(time_point time_now) const;
+
+    /// State of the first message at the buffer head, as needed by the live
+    /// message (TSBPD) delivery logic.
+    struct FrameInfo
+    {
+        bool       valid;          ///< There is at least one packet in the buffer.
+        bool       complete;       ///< The whole head message is present and readable.
+        bool       boundary_known; ///< The end of the head message can be determined.
+        int32_t    head_seqno;     ///< Sequence number of the first present packet.
+        int32_t    end_seqno;      ///< If boundary_known: first seqno after the head message.
+        int32_t    msgno;          ///< Message number of the head message (-1 if unknown).
+        int64_t    length;         ///< Total payload length of the complete head message (0 if incomplete).
+        time_point tsbpd_time;     ///< Delivery time of the head message (zero if no packet).
+        bool       seq_gap;        ///< The very first packet of the buffer is missing.
+        bool       starts_with_first; ///< The first present packet carries PB_FIRST.
+    };
+
+    /// Inspect the head message.
+    /// Packets belonging to a message are identified by the message number and
+    /// the FIRST/LAST boundary flags. The end of the message at the head can be
+    /// determined either by its LAST packet present in the buffer, or by the
+    /// FIRST packet of the following message. This is enough to decide whether
+    /// a not-yet-complete head message can be dropped as a whole by TLPKTDROP
+    /// without touching the following message.
+    FrameInfo getFirstFrameInfo() const;
 
     /// @brief Get the sequence number of the first packet that can't be read
     /// (either because it is missing, or because it is a part of a bigger message

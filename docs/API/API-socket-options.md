@@ -1139,8 +1139,20 @@ encrypted connection, they have to simply set the same passphrase.
 | -------------------- | ----- | -------- | ---------- | ------- | -------- | ------ | --- | ------ |
 | `SRTO_PAYLOADSIZE`   | 1.3.0 | pre      | `int32_t`  | bytes   | \*       | 0.. \* | W   | GSD    |
 
-Sets the maximum declared size of a single call to sending function in Live
-mode. When set to 0, there's no limit for a single sending call.
+Sets the maximum payload size of a single data packet in Live mode. This is
+the packet payload limit, not the maximum length of a whole live message: a
+single `srt_sendmsg2` call may submit a message of any length that fits in the
+sending buffer (`SRTO_SNDBUF`), and the sending buffer splits it into data
+packets, each carrying at most `SRTO_PAYLOADSIZE` bytes of payload. All packets
+of one message keep the same message number, the same source time and the
+FIRST/LAST boundary flags. When set to 0, the limit is the maximum data payload
+that fits a single packet (as configured by `SRTO_MSS`).
+
+Before this extension, a live-mode message could not exceed a single packet,
+and a larger `srt_sendmsg2` call was rejected. Using live messages larger than
+one packet requires both the sender and the receiver to use the updated SRT
+version: the receiver must assemble and deliver the whole message with one
+`srt_recvmsg2` call.
 
 For Live mode: Default value is 1316, but can be increased up to 1456. Note that
 with the `SRTO_PACKETFILTER` option additional header space is usually required,

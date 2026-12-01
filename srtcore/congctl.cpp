@@ -113,12 +113,10 @@ public:
 
         if (dir == SrtCongestion::STAD_SEND)
         {
-            // For sending, check if the size of data doesn't exceed the maximum live packet size.
-            if (size > m_zMaxPayloadSize)
-            {
-                LOGC(cclog.Error, log << "LiveCC: payload size: " << size << " exceeds maximum allowed " << m_zMaxPayloadSize);
-                return false;
-            }
+            // A live-mode message may be larger than SRTO_PAYLOADSIZE: it is
+            // split by the sending buffer into packets, each not exceeding the
+            // negotiated payload size. The only hard limit is the total sending
+            // buffer size, checked by the socket itself.
         }
         else
         {

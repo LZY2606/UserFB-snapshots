@@ -5690,73 +5690,113 @@ void * srt::CUDT::tsbpd(void* param)
         const steady_clock::time_point tnow = steady_clock::now();
 
         self->m_pRcvBuffer->updRcvAvgDataSize(tnow);
-        const srt::CRcvBuffer::PacketInfo info = self->m_pRcvBuffer->getFirstValidPacketInfo();
 
-        const bool is_time_to_deliver = !is_zero(info.tsbpd_time) && (tnow >= info.tsbpd_time);
-        tsNextDelivery = info.tsbpd_time;
+        // In live (TSBPD) mode a message can consist of several packets. It is
+        // delivered only as a whole. The first packet of the head message defines
+        // its delivery time; the message is readable only when complete.
+        // Dropping an incomplete message may expose another one at the head, so
+        // inspect (and possibly drop) frames until a decision is reached.
+        srt::CRcvBuffer::FrameInfo frame;
+        frame.valid = false;
+        // Every drop advances the buffer start, so the number of drops is bounded
+        // by the buffer capacity; the guard only prevents an infinite loop.
+        const int max_frame_drops = int(self->m_pRcvBuffer->capacity()) + 1;
+        for (int guard = 0; guard < max_frame_drops; ++guard)
+        {
+            frame = self->m_pRcvBuffer->getFirstFrameInfo();
+            if (!frame.valid)
+                break;
+
+            const bool is_time_to_deliver = (tnow >= frame.tsbpd_time);
+            if (!is_time_to_deliver)
+                break;
+
+            if (frame.complete && !frame.seq_gap)
+                break;
+
+            if (!self->m_bTLPktDrop)
+                break; // Wait for the missing packets, the deadline must not spin.
+
+            int32_t dropped_seqno;
+            if (frame.seq_gap && frame.starts_with_first)
+            {
+                // Missing cells before the first packet of a complete new message:
+                // they belong to an earlier, lost message. Drop only them.
+                dropped_seqno = frame.head_seqno;
+            }
+            else if (frame.boundary_known)
+            {
+                // The end of the incomplete head message is known: drop that whole
+                // message (its missing and present packets) and leave the next one.
+                dropped_seqno = frame.end_seqno;
+            }
+            else
+            {
+                // The end of the incomplete message is not known yet. Wait for new
+                // packets to give the boundary rather than spin on the deadline.
+                break;
+            }
+
+            self->rcvDropFrameUpTo(dropped_seqno);
+#if ENABLE_BONDING
+            shall_update_group = true;
+#endif
+
+#if ENABLE_LOGGING
+            const int64_t timediff_us = count_microseconds(tnow - frame.tsbpd_time);
+            string why;
+            if (self->frequentLogAllowed(FREQLOGFA_RCV_DROPPED, tnow, (why)))
+            {
+                LOGC(brlog.Warn, log << self->CONID() << "RCV-DROPPED message #" << frame.msgno
+                        << " (%" << frame.head_seqno << " - %" << CSeqNo::decseq(frame.end_seqno)
+                        << "). Message incomplete. Playable at " << FormatTime(frame.tsbpd_time) << " delayed "
+                        << (timediff_us / 1000) << "." << std::setw(3) << std::setfill('0') << (timediff_us % 1000)
+                        << " ms " << why);
+            }
+#if SRT_ENABLE_FREQUENT_LOG_TRACE
+            else
+            {
+                LOGC(brlog.Warn, log << "SUPPRESSED: RCV-DROPPED LOG: " << why);
+            }
+#endif
+#endif
+        }
+
+        const bool is_time_to_deliver = frame.valid && (tnow >= frame.tsbpd_time);
+        rxready = frame.valid && is_time_to_deliver && frame.complete && !frame.seq_gap;
+
+        // Next wakeup: if the head frame is not yet due, wake up at its delivery
+        // time (even if incomplete: its deadline decides about TLPKTDROP).
+        // Otherwise wait for a state change (new packets that complete a message
+        // or give the boundary of an incomplete one).
+        if (frame.valid && !is_time_to_deliver)
+            tsNextDelivery = frame.tsbpd_time;
+        else
+            tsNextDelivery = steady_clock::time_point();
 
 #if ENABLE_HEAVY_LOGGING
-        if (info.seqno == SRT_SEQNO_NONE)
+        if (!frame.valid)
         {
             HLOGC(tslog.Debug, log << self->CONID() << "sok/tsbpd: packet check: NO PACKETS");
         }
         else
         {
             HLOGC(tslog.Debug, log << self->CONID() << "sok/tsbpd: packet check: %"
-                << info.seqno << " T=" << FormatTime(tsNextDelivery)
-                << " diff-now-playtime=" << FormatDuration(tnow - tsNextDelivery)
+                << frame.head_seqno << " T=" << FormatTime(frame.tsbpd_time)
+                << " diff-now-playtime=" << FormatDuration(tnow - frame.tsbpd_time)
                 << " ready=" << is_time_to_deliver
-                << " ondrop=" << info.seq_gap);
+                << " complete=" << (frame.complete ? 1 : 0)
+                << " boundary=" << (frame.boundary_known ? 1 : 0)
+                << " gap=" << (frame.seq_gap ? 1 : 0));
         }
 #endif
-
-        if (!self->m_bTLPktDrop)
-        {
-            rxready = !info.seq_gap && is_time_to_deliver;
-        }
-        else if (is_time_to_deliver)
-        {
-            rxready = true;
-            if (info.seq_gap)
-            {
-                const int iDropCnt SRT_ATR_UNUSED = self->rcvDropTooLateUpTo(info.seqno);
-#if ENABLE_BONDING
-                shall_update_group = true;
-#endif
-
-#if ENABLE_LOGGING
-                const int64_t timediff_us = count_microseconds(tnow - info.tsbpd_time);
-#if ENABLE_HEAVY_LOGGING
-                HLOGC(tslog.Debug,
-                    log << self->CONID() << "tsbpd: DROPSEQ: up to seqno %" << CSeqNo::decseq(info.seqno) << " ("
-                    << iDropCnt << " packets) playable at " << FormatTime(info.tsbpd_time) << " delayed "
-                    << (timediff_us / 1000) << "." << std::setw(3) << std::setfill('0') << (timediff_us % 1000) << " ms");
-#endif
-                string why;
-                if (self->frequentLogAllowed(FREQLOGFA_RCV_DROPPED, tnow, (why)))
-                {
-                    LOGC(brlog.Warn, log << self->CONID() << "RCV-DROPPED " << iDropCnt << " packet(s). Packet seqno %" << info.seqno
-                            << " delayed for " << (timediff_us / 1000) << "." << std::setw(3) << std::setfill('0')
-                            << (timediff_us % 1000) << " ms " << why);
-                }
-#if SRT_ENABLE_FREQUENT_LOG_TRACE
-                else
-                {
-                    LOGC(brlog.Warn, log << "SUPPRESSED: RCV-DROPPED LOG: " << why);
-                }
-#endif
-#endif
-
-                tsNextDelivery = steady_clock::time_point(); // Ready to read, nothing to wait for.
-            }
-        }
         leaveCS(self->m_RcvBufferLock);
 
         if (rxready)
         {
             HLOGC(tslog.Debug,
-                  log << self->CONID() << "tsbpd: PLAYING PACKET seq=" << info.seqno << " (belated "
-                      << FormatDuration<DUNIT_MS>(steady_clock::now() - info.tsbpd_time) << ")");
+                  log << self->CONID() << "tsbpd: PLAYING PACKET seq=" << frame.head_seqno << " (belated "
+                      << FormatDuration<DUNIT_MS>(steady_clock::now() - frame.tsbpd_time) << ")");
             /*
              * There are packets ready to be delivered
              * signal a waiting "recv" call if there is any data available
@@ -5798,8 +5838,8 @@ void * srt::CUDT::tsbpd(void* param)
                 // When the group is read-ready, it should update its pollers as it sees fit.
 
                 // NOTE: this call will set lock to m_IncludedGroup->m_GroupLock
-                HLOGC(tslog.Debug, log << self->CONID() << "tsbpd: GROUP: checking if %" << info.seqno << " makes group readable");
-                gkeeper.group->updateReadState(self->m_SocketID, info.seqno);
+                HLOGC(tslog.Debug, log << self->CONID() << "tsbpd: GROUP: checking if %" << frame.head_seqno << " makes group readable");
+                gkeeper.group->updateReadState(self->m_SocketID, frame.head_seqno);
 
                 if (shall_update_group)
                 {
@@ -5820,6 +5860,22 @@ void * srt::CUDT::tsbpd(void* param)
             CGlobEvent::triggerEvent();
             tsNextDelivery = steady_clock::time_point(); // Ready to read, nothing to wait for.
         }
+        else
+        {
+            // The head of the queue is not deliverable: either it is not yet due,
+            // or it is an incomplete message that can't be dropped yet. In this
+            // case the read-readiness must not remain signaled: a waiting reader
+            // would only get nothing, and a stale event would make epoll and the
+            // blocking receive disagree with the buffer state.
+            const bool head_readable = frame.valid && frame.complete && !frame.seq_gap
+                && (tnow >= frame.tsbpd_time);
+            if (!head_readable && is_zero(tsNextDelivery))
+            {
+                // Nothing to wait for in a timed sense, but also nothing to read
+                // right now (an incomplete message waiting for its boundary).
+                self->uglobal().m_EPoll.update_events(self->m_SocketID, self->m_sPollID, SRT_EPOLL_IN, false);
+            }
+        }
 
         // We may just briefly unlocked the m_RecvLock, so we need to check m_bClosing again to avoid deadlock.
         if (self->m_bClosing)
@@ -5836,7 +5892,7 @@ void * srt::CUDT::tsbpd(void* param)
              */
             self->m_bTsbPdNeedsWakeup = false;
             HLOGC(tslog.Debug,
-                  log << self->CONID() << "tsbpd: FUTURE PACKET seq=" << info.seqno
+                  log << self->CONID() << "tsbpd: FUTURE PACKET seq=" << frame.head_seqno
                       << " T=" << FormatTime(tsNextDelivery) << " - waiting " << FormatDuration<DUNIT_MS>(timediff));
             THREAD_PAUSED();
             bWokeUpOnSignal = tsbpd_cc.wait_until(tsNextDelivery);
@@ -5896,6 +5952,30 @@ int srt::CUDT::rcvDropTooLateUpTo(int seqno, DropReason reason)
         leaveCS(m_StatsLock);
     }
     return iDropCntTotal;
+}
+
+void srt::CUDT::rcvDropFrameUpTo(int32_t end_seqno)
+{
+    const int32_t from = m_pRcvBuffer->getStartSeqNo();
+    if (CSeqNo::seqcmp(end_seqno, from) <= 0)
+        return;
+
+    // Remove the loss records of the whole dropped message without clipping to
+    // the latest received sequence number. The end boundary may be the FIRST
+    // packet of the following message, which is also the latest received one.
+    // (Same semantics as the regular TLPKTDROP path.)
+    dropFromLossLists(SRT_SEQNO_NONE, CSeqNo::decseq(end_seqno));
+
+    const std::pair<int, int> iDropDiscardedPkts = m_pRcvBuffer->dropUpTo(end_seqno);
+    const int iDropCntTotal = iDropDiscardedPkts.first + iDropDiscardedPkts.second;
+    if (iDropCntTotal > 0)
+    {
+        enterCS(m_StatsLock);
+        // Estimate dropped bytes from average payload size.
+        const uint64_t avgpayloadsz = m_pRcvBuffer->getRcvAvgPayloadSize();
+        m_stats.rcvr.dropped.count(stats::BytesPackets(iDropCntTotal * avgpayloadsz, (uint32_t)iDropCntTotal));
+        leaveCS(m_StatsLock);
+    }
 }
 
 void srt::CUDT::setInitialRcvSeq(int32_t isn)
@@ -5993,7 +6073,7 @@ bool srt::CUDT::prepareBuffers(CUDTException* eout)
                 << " snd-bufsize=" << 32
                 << " authtag=" << authtag);
 
-        m_pSndBuffer = new CSndBuffer(AF_INET, 32, m_iMaxDataPayloadSize, authtag);
+        m_pSndBuffer = new CSndBuffer(AF_INET, 32, m_iMaxDataPayloadSize, authtag, livePayloadSize());
         SRT_ASSERT(m_iPeerISN != -1);
         m_pRcvBuffer = new srt::CRcvBuffer(m_iPeerISN, m_config.iRcvBufSize, m_pRcvQueue->m_pUnitQueue, m_config.bMessageAPI);
         // After introducing lite ACK, the sndlosslist may not be cleared in time, so it requires twice a space.
@@ -6372,6 +6452,11 @@ SRT_REJECT_REASON srt::CUDT::setupCC()
             m_config.zExpPayloadSize = max_payload_size;
         }
     }
+
+    // The payload size is now final: make the sending buffer split messages
+    // at exactly this boundary, so that every packet fits the negotiated limit.
+    if (m_pSndBuffer && m_config.bMessageAPI)
+        m_pSndBuffer->setMaxPayloadSize(livePayloadSize());
 
     bool res = m_CongCtl.select(m_config.sCongestion.str());
     if (!res || !m_CongCtl.configure(this))
@@ -7084,13 +7169,11 @@ int srt::CUDT::sendmsg2(const char *data, int len, SRT_MSGCTRL& w_mctrl)
     // Otherwise it is allowed to send less bytes.
     const int iNumPktsRequired = m_config.bMessageAPI ? m_pSndBuffer->countNumPacketsRequired(len) : 1;
 
-    if (m_bTsbPd && iNumPktsRequired > 1)
-    {
-        LOGC(aslog.Error,
-            log << CONID() << "Message length (" << len << ") can't fit into a single data packet ("
-                << m_pSndBuffer->getMaxPacketLen() << " bytes max).");
-        throw CUDTException(MJ_NOTSUP, MN_XSIZE, 0);
-    }
+    // In live mode the message API is not limited to a single packet. A message
+    // larger than the negotiated payload size is split by the sending buffer into
+    // several packets, each not exceeding SRTO_PAYLOADSIZE. They carry the same
+    // message number and source time, and the FIRST/LAST boundary flags.
+    // The whole message must fit in the sending buffer, which is checked above.
 
     if (sndBuffersLeft() < iNumPktsRequired)
     {
@@ -7372,6 +7455,24 @@ int srt::CUDT::receiveMessage(char* data, int len, SRT_MSGCTRL& w_mctrl, int by_
     UniqueLock recvguard (m_RecvLock);
     CSync tscond     (m_RcvTsbPdCond,  recvguard);
 
+    if (len > 0 && m_pRcvBuffer && m_config.bMessageAPI && m_bTsbPd)
+    {
+        // A live (TSBPD) message can span several packets; the destination must
+        // hold the whole message. This is checked before blocking or consuming.
+        ScopedLock rb(m_RcvBufferLock);
+        if (m_pRcvBuffer->isRcvDataReady(steady_clock::now()))
+        {
+            const CRcvBuffer::FrameInfo frame = m_pRcvBuffer->getFirstFrameInfo();
+            if (frame.valid && frame.complete && frame.length > int64_t(len))
+            {
+                LOGC(arlog.Error, log << CONID() << "receiveMessage: destination buffer too small ("
+                        << len << ") for the message of " << frame.length << " bytes - not reading");
+                SetThreadLocalError(CUDTException(MJ_NOTSUP, MN_XSIZE, 0));
+                return SRT_ERROR;
+            }
+        }
+    }
+
     /* XXX DEBUG STUFF - enable when required
        char charbool[2] = {'0', '1'};
        char ptrn [] = "RECVMSG/BEGIN BROKEN 1 CONN 1 CLOSING 1 SYNCR 1 NMSG                                ";
@@ -7420,6 +7521,14 @@ int srt::CUDT::receiveMessage(char* data, int len, SRT_MSGCTRL& w_mctrl, int by_
                 return APIError(MJ_CONNECTION, MN_CONNLOST, 0);
             throw CUDTException(MJ_CONNECTION, MN_CONNLOST, 0);
         }
+        else if (res == -1)
+        {
+            // Destination buffer too small for the whole message.
+            SetThreadLocalError(CUDTException(MJ_NOTSUP, MN_XSIZE, 0));
+            if (!by_exception)
+                return SRT_ERROR;
+            throw CUDTException(MJ_NOTSUP, MN_XSIZE, 0);
+        }
         else
             return res;
     }
@@ -7434,6 +7543,16 @@ int srt::CUDT::receiveMessage(char* data, int len, SRT_MSGCTRL& w_mctrl, int by_
         leaveCS(m_RcvBufferLock);
         HLOGC(arlog.Debug, log << CONID() << "receiveMessage: AFTER readMessage: (NON-BLOCKING) result=" << res
                 << " %" << w_mctrl.pktseq << " #" << w_mctrl.msgno);
+
+        if (res == -1)
+        {
+            // Live-mode message doesn't fit the destination buffer; the message
+            // stays in the buffer and the read-readiness must remain signaled.
+            SetThreadLocalError(CUDTException(MJ_NOTSUP, MN_XSIZE, 0));
+            if (!by_exception)
+                return SRT_ERROR;
+            throw CUDTException(MJ_NOTSUP, MN_XSIZE, 0);
+        }
 
         if (res == 0)
         {
@@ -7568,6 +7687,20 @@ int srt::CUDT::receiveMessage(char* data, int len, SRT_MSGCTRL& w_mctrl, int by_
             if (!by_exception)
                 return APIError(MJ_CONNECTION, MN_NOCONN, 0);
             throw CUDTException(MJ_CONNECTION, MN_NOCONN, 0);
+        }
+
+        if (res == -1)
+        {
+            // The complete message does not fit the destination buffer. Unlike
+            // the file/message mode, in TSBPD (live) mode the message is not
+            // consumed and must not be truncated: report the error and leave
+            // everything (including read-readiness) intact.
+            if (!by_exception)
+            {
+                SetThreadLocalError(CUDTException(MJ_NOTSUP, MN_XSIZE, 0));
+                return SRT_ERROR;
+            }
+            throw CUDTException(MJ_NOTSUP, MN_XSIZE, 0);
         }
     } while ((res == 0) && !timeout);
 
@@ -11407,6 +11540,15 @@ int srt::CUDT::processData(CUnit* in_unit)
         {
             HLOGC(qrlog.Debug, log << CONID() << "loss: socket is not TSBPD, not signaling");
         }
+    }
+    else if (m_bTsbPd && new_inserted)
+    {
+        // A new packet can complete a message or provide the boundary of an
+        // incomplete one that the TSBPD thread is waiting for. Wake it up so it
+        // re-evaluates the head of the queue instead of waiting for the (now
+        // expired) delivery deadline of an incomplete message.
+        HLOGC(qrlog.Debug, log << CONID() << "new data: signaling TSBPD cond");
+        CSync::lock_notify_one(m_RcvTsbPdCond, m_RecvLock);
     }
 
     // Now review the list of FreshLoss to see if there's any "old enough" to send UMSG_LOSSREPORT to it.

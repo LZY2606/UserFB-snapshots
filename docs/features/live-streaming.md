@@ -25,7 +25,12 @@ transmission (as long as you use Live mode, which is the SRT default mode). You 
 any other suitable data format, and any intermediate protocol on top of MPEG-TS with
 an extra header (this is an option that people often try with RTP) - note that
 1316 is the default maximum payload size, which can be changed using the
-`SRTO_PAYLOADSIZE` option to no more than 1456).
+`SRTO_PAYLOADSIZE` option to no more than 1456). This is a per-packet payload
+limit: an application frame or message sent with one `srt_sendmsg2` call can be
+longer than that. It is split into several SRT packets, each carrying at most
+`SRTO_PAYLOADSIZE` bytes, and the receiver assembles and delivers the complete
+message. Note that the live-message delivery of frames spanning more than one
+packet requires both endpoints to use an SRT version with this extension.
 
 However, the transmission must still satisfy the Live Streaming Requirements.
 

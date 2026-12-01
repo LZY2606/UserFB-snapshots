@@ -87,7 +87,10 @@ public:
     /// @param size initial number of blocks (each block to store one packet payload).
     /// @param maxpld maximum packet payload (including auth tag).
     /// @param authtag auth tag length in bytes (16 for GCM, 0 otherwise).
-    CSndBuffer(int ip_family, int size, int maxpld, int authtag);
+    /// @param maxpldsize maximum user payload per packet (0: use the block capacity).
+    ///        This is the negotiated SRTO_PAYLOADSIZE: a message larger than this
+    ///        value is split into several packets, each not exceeding this limit.
+    CSndBuffer(int ip_family, int size, int maxpld, int authtag, int maxpldsize = 0);
     ~CSndBuffer();
 
 public:
@@ -184,7 +187,15 @@ public:
 
 
     /// Het maximum payload length per packet.
+    /// This is the negotiated payload limit (SRTO_PAYLOADSIZE) limited by the
+    /// physical block capacity, and it defines where a submitted message is split.
     int getMaxPacketLen() const;
+
+    /// @brief Set the maximum user payload length per packet.
+    /// A value of 0 (or one exceeding the physical block capacity) means
+    /// the physical block capacity is used. This is intended to be updated
+    /// once the payload size has been negotiated during the handshake.
+    void setMaxPayloadSize(int len);
 
     /// @brief Count the number of required packets to store the payload (message).
     /// @param iPldLen the length of the payload to check.
@@ -260,6 +271,7 @@ private:
     int m_iSize; // buffer size (number of packets)
     const int m_iBlockLen;  // maximum length of a block holding packet payload and AUTH tag (excluding packet header).
     const int m_iAuthTagSize; // Authentication tag size (if GCM is enabled).
+    int m_iMaxPayloadSize;  // Maximum user payload per packet (0: use the block capacity).
 
     // NOTE: This is atomic AND under lock because the function getCurrBufSize()
     // is returning it WITHOUT locking. Modification, however, must stay under

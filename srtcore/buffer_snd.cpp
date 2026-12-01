@@ -64,7 +64,7 @@ using namespace std;
 using namespace srt_logging;
 using namespace sync;
 
-CSndBuffer::CSndBuffer(int ip_family, int size, int maxpld, int authtag)
+CSndBuffer::CSndBuffer(int ip_family, int size, int maxpld, int authtag, int maxpldsize)
     : m_BufLock()
     , m_pBlock(NULL)
     , m_pFirstBlock(NULL)
@@ -75,6 +75,7 @@ CSndBuffer::CSndBuffer(int ip_family, int size, int maxpld, int authtag)
     , m_iSize(size)
     , m_iBlockLen(maxpld)
     , m_iAuthTagSize(authtag)
+    , m_iMaxPayloadSize(maxpldsize > 0 && maxpldsize <= maxpld - authtag ? maxpldsize : 0)
     , m_iCount(0)
     , m_iBytesCount(0)
     , m_rateEstimator(ip_family)
@@ -581,7 +582,16 @@ int CSndBuffer::getCurrBufSize() const
 
 int CSndBuffer::getMaxPacketLen() const
 {
+    if (m_iMaxPayloadSize > 0)
+        return m_iMaxPayloadSize;
     return m_iBlockLen - m_iAuthTagSize;
+}
+
+void CSndBuffer::setMaxPayloadSize(int len)
+{
+    ScopedLock bufferguard(m_BufLock);
+    const int capacity = m_iBlockLen - m_iAuthTagSize;
+    m_iMaxPayloadSize = (len > 0 && len <= capacity) ? len : 0;
 }
 
 int CSndBuffer::countNumPacketsRequired(int iPldLen) const

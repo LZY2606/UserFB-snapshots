@@ -425,6 +425,31 @@ int CRcvBuffer::readMessage(char* data, size_t len, SRT_MSGCTRL* msgctrl)
     IF_RCVBUF_DEBUG(ScopedLog scoped_log);
     IF_RCVBUF_DEBUG(scoped_log.ss << "CRcvBuffer::readMessage. m_iStartSeqNo " << m_iStartSeqNo << " m_iStartPos " << m_iStartPos << " readPos " << readPos);
 
+    // Live (TSBPD) message mode: a message can consist of several packets and
+    // is delivered only as a whole. If the destination buffer can't hold the
+    // whole message, report the error without consuming it nor modifying the
+    // output SRT_MSGCTRL. This preserves the file-mode behavior below, where the
+    // whole message is consumed and only the available bytes are copied
+    // (truncation). Stream mode has no message boundaries, so it is unaffected.
+    if (m_tsbpd.isEnabled() && m_bMessageAPI)
+    {
+        const FrameInfo frame = getFirstFrameInfo();
+        if (!frame.valid || !frame.complete)
+        {
+            LOGC(rbuflog.Debug,
+                 log << "CRcvBuffer.readMessage(): the head message is not complete, nothing to read.");
+            return 0;
+        }
+
+        if (int64_t(len) < frame.length)
+        {
+            LOGC(rbuflog.Error,
+                 log << "CRcvBuffer.readMessage(): destination buffer of " << len
+                     << " bytes is too small for the message of " << frame.length << " bytes.");
+            return -1;
+        }
+    }
+
     size_t remain = len;
     char* dst = data;
     int    pkts_read = 0;
@@ -762,9 +787,141 @@ bool CRcvBuffer::isRcvDataReady(time_point time_now) const
     if (!haveInorderPackets)
         return false;
 
-    const PacketInfo info = getFirstValidPacketInfo();
+    // TSBPD (live) mode delivers complete messages only. The whole message must
+    // be available and its delivery time must have come; a partially received
+    // message must never make the head readable. In stream mode there are no
+    // message boundaries, so the first valid packet decides (legacy behavior).
+    if (!m_bMessageAPI)
+    {
+        const PacketInfo info = getFirstValidPacketInfo();
+        return info.tsbpd_time <= time_now;
+    }
 
-    return info.tsbpd_time <= time_now;
+    const FrameInfo frame = getFirstFrameInfo();
+    if (!frame.valid || !frame.complete)
+        return false;
+
+    return frame.tsbpd_time <= time_now;
+}
+
+CRcvBuffer::FrameInfo CRcvBuffer::getFirstFrameInfo() const
+{
+    FrameInfo info;
+    info.valid          = false;
+    info.complete       = false;
+    info.boundary_known = false;
+    info.head_seqno     = SRT_SEQNO_NONE;
+    info.end_seqno      = SRT_SEQNO_NONE;
+    info.msgno          = SRT_MSGNO_NONE;
+    info.length         = 0;
+    info.tsbpd_time     = time_point();
+    info.seq_gap        = false;
+    info.starts_with_first = false;
+
+    const int end_pos = incPos(m_iStartPos, m_iMaxPosOff);
+
+    // Find the first present packet at the buffer head.
+    int first_pos = m_iStartPos;
+    while (first_pos != end_pos && !m_entries[first_pos].pUnit)
+        first_pos = incPos(first_pos);
+    if (first_pos == end_pos)
+        return info;
+
+    const CPacket& first_packet = packetAt(first_pos);
+    info.valid      = true;
+    info.head_seqno = first_packet.getSeqNo();
+    info.seq_gap    = (first_pos != m_iStartPos);
+    info.msgno      = first_packet.getMsgSeq(m_bPeerRexmitFlag);
+    info.tsbpd_time = getPktTsbPdTime(first_packet.getMsgTimeStamp());
+
+    // The head message starts with the first packet only if that packet carries
+    // the FIRST (or SOLO) boundary flag. Otherwise the beginning of the message
+    // has been lost, and the message can never be delivered as a whole.
+    const bool starts_with_first = (first_packet.getMsgBoundary() & PB_FIRST) != 0;
+    info.starts_with_first = starts_with_first;
+
+    // The sequence number of the next message's first packet, if it is already
+    // present in the buffer. This makes the end of the head message determinable
+    // even if the LAST packet of the head message is missing.
+    int32_t next_first_seqno = SRT_SEQNO_NONE;
+
+    // Walk over the contiguous area that belongs to the head message.
+    bool    has_last = false;
+    int64_t msglen   = 0;
+    int     pos      = first_pos;
+    int     stop_pos = end_pos;
+    for (; pos != end_pos; pos = incPos(pos))
+    {
+        if (!m_entries[pos].pUnit)
+        {
+            // Already read or dropped filler cells don't break the message; a
+            // truly empty cell (a missing packet) does.
+            if (m_entries[pos].status == EntryState_Empty)
+            {
+                stop_pos = pos;
+                break;
+            }
+            continue;
+        }
+
+        if (m_entries[pos].status != EntryState_Avail)
+            continue;
+
+        const CPacket& pkt = packetAt(pos);
+        if (pos != first_pos && pkt.getMsgSeq(m_bPeerRexmitFlag) != info.msgno)
+        {
+            // A different message starts here (the head message had no LAST flag).
+            // It must be the FIRST packet and it marks the end of the head message.
+            if (pkt.getMsgBoundary() & PB_FIRST)
+                next_first_seqno = pkt.getSeqNo();
+            stop_pos = pos;
+            break;
+        }
+
+        msglen += int64_t(pkt.getLength());
+        if (pkt.getMsgBoundary() & PB_LAST)
+        {
+            has_last            = true;
+            info.boundary_known = true;
+            info.end_seqno      = CSeqNo::incseq(pkt.getSeqNo());
+            ++pos;
+            break;
+        }
+    }
+
+    if (!has_last && next_first_seqno == SRT_SEQNO_NONE)
+    {
+        // The message (or its tail) ends without a LAST present. Look ahead for
+        // the FIRST packet of the following message to know where it ends.
+        for (int i = incPos(stop_pos); i != end_pos; i = incPos(i))
+        {
+            if (!m_entries[i].pUnit)
+                continue;
+
+            const CPacket& pkt = packetAt(i);
+            if (pkt.getMsgSeq(m_bPeerRexmitFlag) != info.msgno)
+            {
+                if (pkt.getMsgBoundary() & PB_FIRST)
+                    next_first_seqno = pkt.getSeqNo();
+                break;
+            }
+        }
+    }
+
+    if (!info.boundary_known && next_first_seqno != SRT_SEQNO_NONE)
+    {
+        info.boundary_known = true;
+        info.end_seqno      = next_first_seqno;
+    }
+
+    // A message is complete only when it starts with its FIRST packet, all its
+    // packets up to and including the LAST one are present, and it is at the head
+    // of the buffer (no missing cells before it).
+    info.complete = has_last && starts_with_first && !info.seq_gap;
+    if (info.complete)
+        info.length = msglen;
+
+    return info;
 }
 
 CRcvBuffer::PacketInfo CRcvBuffer::getFirstReadablePacketInfo(time_point time_now) const
@@ -794,12 +951,33 @@ CRcvBuffer::PacketInfo CRcvBuffer::getFirstReadablePacketInfo(time_point time_no
     if (!hasInorderPackets)
         return unreadableInfo;
 
-    const PacketInfo info = getFirstValidPacketInfo();
-
-    if (info.tsbpd_time <= time_now)
-        return info;
-    else
+    // TSBPD (live) mode: in stream mode a message boundary doesn't matter and
+    // the first valid packet decides. In message mode only a complete message
+    // that is due can be reported as readable; the reported sequence number is
+    // the first packet of the message that will then be delivered as a whole
+    // by readMessage().
+    const FrameInfo frame = getFirstFrameInfo();
+    if (!m_bMessageAPI)
+    {
+        if (!frame.valid)
+            return unreadableInfo;
+        if (frame.tsbpd_time <= time_now)
+        {
+            const PacketInfo info = {frame.head_seqno, frame.seq_gap, frame.tsbpd_time};
+            return info;
+        }
         return unreadableInfo;
+    }
+
+    if (!frame.valid || !frame.complete)
+        return unreadableInfo;
+
+    if (frame.tsbpd_time <= time_now)
+    {
+        const PacketInfo info = {frame.head_seqno, frame.seq_gap, frame.tsbpd_time};
+        return info;
+    }
+    return unreadableInfo;
 }
 
 int32_t CRcvBuffer::getFirstNonreadSeqNo() const

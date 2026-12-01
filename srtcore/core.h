@@ -479,6 +479,21 @@ public: // internal API
     int             peerIdleTimeout_ms()    const { return m_config.iPeerIdleTimeout_ms; }
     size_t          maxDataPayloadSize()    const { return m_iMaxDataPayloadSize; }
     size_t          OPT_PayloadSize()       const { return m_config.zExpPayloadSize; }
+
+    /// @brief Maximum user payload length of a single data packet in live mode.
+    /// This is the negotiated SRTO_PAYLOADSIZE, but not more than the maximum
+    /// data payload that fits in a packet. Zero if not applicable (file mode).
+    int livePayloadSize() const
+    {
+        if (!m_config.bMessageAPI)
+            return 0;
+        if (m_config.zExpPayloadSize == 0)
+            return int(m_iMaxDataPayloadSize);
+
+        const int max_payload = int(m_iMaxDataPayloadSize);
+        return m_config.zExpPayloadSize < size_t(max_payload) ? int(m_config.zExpPayloadSize) : max_payload;
+    }
+
     size_t          payloadSize()           const
     {
         // If payloadsize is set, it should already be checked that
@@ -931,6 +946,15 @@ private:
     /// @return The number of packets dropped.
     SRT_ATTR_EXCLUDES(m_RcvBufferLock, m_RcvLossLock)
     int rcvDropTooLateUpTo(int seqno, DropReason reason = DROP_TOO_LATE);
+
+    /// Drop a whole incomplete message (frame) whose delivery deadline has passed.
+    /// The @a end_seqno packet itself is not dropped. Unlike rcvDropTooLateUpTo(),
+    /// the drop is not clipped to the latest received sequence number: the end
+    /// boundary may be the FIRST packet of the following message, which is also
+    /// the latest received packet. Used by the TSBPD thread in live mode.
+    /// @param end_seqno The sequence number just past the message to drop.
+    SRT_ATTR_EXCLUDES(m_RcvBufferLock, m_RcvLossLock)
+    void rcvDropFrameUpTo(int32_t end_seqno);
 
     static loss_seqs_t defaultPacketArrival(void* vself, CPacket& pkt);
     static loss_seqs_t groupPacketArrival(void* vself, CPacket& pkt);
