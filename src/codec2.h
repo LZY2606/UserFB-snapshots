@@ -90,6 +90,18 @@ void codec2_decode(struct CODEC2 *codec2_state, short speech_out[],
                    const unsigned char bytes[]);
 void codec2_decode_ber(struct CODEC2 *codec2_state, short speech_out[],
                        const unsigned char *bytes, float ber_est);
+
+/*
+  Soft LSP decoding for the 1300 bit/s mode only.  LLRs use the demodulator
+  convention: positive means bit 0 is more likely, negative means bit 1,
+  zero is a hard zero.  Voicing, Wo and energy stay sign based; the ten LSP
+  fields are decoded jointly as marginal posterior expectations.  Returns 0
+  and writes 320 PCM samples, plus the 10 synthesised LSP endpoints in Hz
+  when lsp_hz is non-NULL.  Returns -1 on any invalid argument without
+  changing decoder state.
+*/
+int codec2_decode_soft_1300(struct CODEC2 *codec2_state, short speech_out[],
+                            const float *llr, int nbits, float *lsp_hz);
 int codec2_samples_per_frame(struct CODEC2 *codec2_state);
 int codec2_bits_per_frame(struct CODEC2 *codec2_state);
 int codec2_bytes_per_frame(struct CODEC2 *codec2_state);

@@ -655,3 +655,12 @@ int codec2_rand(void) {
   next = next * 1103515245 + 12345;
   return ((unsigned)(next / 65536) % 32768);
 }
+
+/* Test support: deterministically reset the process wide excitation
+   RNG.  Not part of the public codec2.h API and never called by normal
+   decode paths, so production behaviour is unchanged. */
+void codec2_rand_seed(unsigned long seed) { next = seed; }
+
+/* Test support: read the current RNG state so paired decodes can be
+   replayed from identical excitation sequences. */
+unsigned long codec2_rand_get_seed(void) { return next; }

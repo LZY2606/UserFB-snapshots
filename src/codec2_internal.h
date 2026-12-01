@@ -100,4 +100,13 @@ struct CODEC2 {
 void analyse_one_frame(struct CODEC2 *c2, MODEL *model, short speech[]);
 void synthesise_one_frame(struct CODEC2 *c2, short speech[], MODEL *model,
                           COMP Aw[], float gain);
+
+// shared 1300 interpolation, LPC recovery, synthesis and memory update tail
+void codec2_synthesise_1300_tail(struct CODEC2 *c2, short speech[],
+                                 MODEL model[4], float lsps[4][LPC_ORD],
+                                 float e[4]);
+
+// read only observation of the last soft 1300 decode (contract tests)
+int codec2_soft1300_get_obs(float lsps_rad[4][LPC_ORD], float endpoint_hz[],
+                            float prior_hz[]);
 #endif
