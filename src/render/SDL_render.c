@@ -343,12 +343,9 @@ static bool FlushRenderCommands(SDL_Renderer *renderer)
 
 static bool FlushRenderCommandsIfTextureNeeded(SDL_Texture *texture)
 {
-    SDL_Renderer *renderer = texture->renderer;
-    if (texture->last_command_generation == renderer->render_command_generation) {
-        // the current command queue depends on this texture, flush the queue now before it changes
-        return FlushRenderCommands(renderer);
-    }
-    return true;
+    // For shared storage any alias of the family might have been queued as a
+    // source; the helper checks every live handle of the family.
+    return SDL_FlushRenderCommandsIfSharedStorageNeeded(texture);
 }
 
 static Uint32 SDLCALL HashTexturePaletteKey(void *unused, const void *key)
@@ -503,6 +500,12 @@ static void UpdatePixelClipRect(SDL_Renderer *renderer, SDL_RenderViewState *vie
     view->pixel_clip_rect.y = (int)SDL_floorf(view->clip_rect.y * scale_y);
     view->pixel_clip_rect.w = (int)SDL_ceilf(view->clip_rect.w * scale_x);
     view->pixel_clip_rect.h = (int)SDL_ceilf(view->clip_rect.h * scale_y);
+}
+
+void SDL_InitializeTextureViewState(SDL_Renderer *renderer, SDL_Texture *texture)
+{
+    UpdatePixelViewport(renderer, &texture->view);
+    UpdatePixelClipRect(renderer, &texture->view);
 }
 
 static bool QueueCmdSetClipRect(SDL_Renderer *renderer)
@@ -2505,6 +2508,9 @@ bool SDL_UpdateTexture(SDL_Texture *texture, const SDL_Rect *rect, const void *p
     CHECK_PARAM(!pitch) {
         return SDL_InvalidParamError("pitch");
     }
+    if (SDL_TextureStorageLocked(texture, NULL)) {
+        return SDL_SetError("SDL_UpdateTexture(): the texture storage is locked");
+    }
 
     real_rect.x = 0;
     real_rect.y = 0;
@@ -2530,6 +2536,13 @@ bool SDL_UpdateTexture(SDL_Texture *texture, const SDL_Rect *rect, const void *p
         SDL_Renderer *renderer = texture->renderer;
         if (!FlushRenderCommandsIfTextureNeeded(texture)) {
             return false;
+        }
+        if (texture->shared) {
+            // Pixels are shared with sibling handles: drop cached blit
+            // mappings so a following draw cannot read a stale encoded copy.
+            // The view surface already aliases the correct sub-rectangle, so
+            // no coordinate translation is needed.
+            SDL_InvalidateTextureStorageCaches(texture);
         }
         return renderer->UpdateTexture(renderer, texture, &real_rect, pixels, pitch);
     }
@@ -2807,6 +2820,11 @@ bool SDL_LockTexture(SDL_Texture *texture, const SDL_Rect *rect, void **pixels, 
         return SDL_SetError("SDL_LockTexture(): texture must be streaming");
     }
 
+    if (texture->shared && texture->shared->lock_owner != NULL) {
+        // The storage is already locked through another handle of the family
+        return SDL_SetError("SDL_LockTexture(): the texture storage is already locked");
+    }
+
     if (!rect) {
         full_rect.x = 0;
         full_rect.y = 0;
@@ -2832,6 +2850,16 @@ bool SDL_LockTexture(SDL_Texture *texture, const SDL_Rect *rect, void **pixels, 
         SDL_Renderer *renderer = texture->renderer;
         if (!FlushRenderCommandsIfTextureNeeded(texture)) {
             return false;
+        }
+        if (texture->shared) {
+            // Locks are serialized per shared storage; the view surface
+            // already points at the aliased sub-rectangle of the root pixels.
+            SDL_InvalidateTextureStorageCaches(texture);
+            if (!renderer->LockTexture(renderer, texture, rect, pixels, pitch)) {
+                return false;
+            }
+            texture->shared->lock_owner = texture;
+            return true;
         }
         return renderer->LockTexture(renderer, texture, rect, pixels, pitch);
     }
@@ -2929,6 +2957,11 @@ void SDL_UnlockTexture(SDL_Texture *texture)
         return;
     }
 
+    if (texture->shared && texture->shared->lock_owner != texture) {
+        // Only the handle that took the lock may release the shared storage
+        return;
+    }
+
 #ifdef SDL_HAVE_YUV
     if (texture->yuv) {
         SDL_UnlockTextureYUV(texture);
@@ -2941,6 +2974,10 @@ void SDL_UnlockTexture(SDL_Texture *texture)
     } else {
         SDL_Renderer *renderer = texture->renderer;
         renderer->UnlockTexture(renderer, texture);
+        if (texture->shared) {
+            texture->shared->lock_owner = NULL;
+            SDL_InvalidateTextureStorageCaches(texture);
+        }
     }
 
     if (texture->locked_surface) {
@@ -4378,6 +4415,11 @@ bool SDL_RenderTexture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_F
     CHECK_PARAM(renderer != texture->renderer) {
         return SDL_SetError("Texture was not created with this renderer");
     }
+    if (renderer->target && SDL_TexturesShareStorage(texture, renderer->target)) {
+        // Reading and writing the same pixels in one batch is undefined; reject
+        // the whole call before any command or vertex is submitted.
+        return SDL_SetError("SDL_RenderTexture(): texture shares storage with the current render target");
+    }
 
     SDL_FRect real_srcrect;
     real_srcrect.x = 0.0f;
@@ -4400,7 +4442,9 @@ bool SDL_RenderTexture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_F
         return false;
     }
 
-    if (texture->native) {
+    // A view surface already aliases the correct sub-rectangle of the shared
+    // pixels, so draws keep using the view handle with view-local coordinates.
+    if (!texture->shared && texture->native) {
         texture = texture->native;
     }
 
@@ -4544,6 +4588,10 @@ bool SDL_RenderTextureRotated(SDL_Renderer *renderer, SDL_Texture *texture,
     }
     if (!renderer->QueueCopyEx && !renderer->QueueGeometry) {
         return SDL_SetError("Renderer does not support RenderCopyEx");
+    }
+    if (renderer->target && SDL_TexturesShareStorage(texture, renderer->target)) {
+        // Reject before any command or vertex is submitted
+        return SDL_SetError("SDL_RenderTextureRotated(): texture shares storage with the current render target");
     }
 
     real_srcrect.x = 0.0f;
@@ -5550,6 +5598,10 @@ bool SDL_RenderGeometryRaw(SDL_Renderer *renderer,
         CHECK_PARAM(renderer != texture->renderer) {
             return SDL_SetError("Texture was not created with this renderer");
         }
+        if (renderer->target && SDL_TexturesShareStorage(texture, renderer->target)) {
+            // Reject the whole geometry call before any vertex is committed
+            return SDL_SetError("SDL_RenderGeometry(): texture shares storage with the current render target");
+        }
     }
 
     CHECK_PARAM(!xy) {
@@ -5592,7 +5644,9 @@ bool SDL_RenderGeometryRaw(SDL_Renderer *renderer,
             return false;
         }
 
-        if (texture->native) {
+        // View surfaces alias their sub-rectangle directly; only converted
+        // textures redirect to their native handle.
+        if (!texture->shared && texture->native) {
             texture = texture->native;
         }
 
@@ -5849,6 +5903,7 @@ bool SDL_RenderPresent(SDL_Renderer *renderer)
 static void SDL_DestroyTextureInternal(SDL_Texture *texture, bool is_destroying)
 {
     SDL_Renderer *renderer;
+    SDL_TextureShared *shared = texture->shared;
 
     if (texture->public_palette) {
         SDL_SetTexturePalette(texture, NULL);
@@ -5888,6 +5943,19 @@ static void SDL_DestroyTextureInternal(SDL_Texture *texture, bool is_destroying)
 #endif
     SDL_free(texture->pixels);
 
+    if (shared) {
+        if (shared->lock_owner == texture) {
+            shared->lock_owner = NULL;
+        }
+        if (shared->root == texture && shared->refcount > 1) {
+            // The root leaves first: park its surface, which owns the pixel
+            // allocation, so the surviving views keep valid shared pixels.
+            shared->owner_surface = (struct SDL_Surface *)texture->internal;
+            texture->internal = NULL;
+            shared->root = NULL;
+        }
+    }
+
     renderer->DestroyTexture(renderer, texture);
 
     if (texture->palette_surface) {
@@ -5897,6 +5965,15 @@ static void SDL_DestroyTextureInternal(SDL_Texture *texture, bool is_destroying)
     if (texture->locked_surface) {
         SDL_DestroySurface(texture->locked_surface);
         texture->locked_surface = NULL;
+    }
+
+    if (shared && --shared->refcount == 0) {
+        // Last handle of the family: release the parked pixel-owning surface,
+        // if any, and then the shared record itself.
+        if (shared->owner_surface) {
+            SDL_DestroySurface(shared->owner_surface);
+        }
+        SDL_free(shared);
     }
 
     SDL_free(texture);

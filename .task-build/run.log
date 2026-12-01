@@ -1,0 +1,19 @@
+CASE mapping basic_and_nested checks=29
+CASE mapping null_rect_is_whole checks=10
+CASE mapping reject_invalid_rects checks=10
+CASE mapping unsupported_format checks=4
+GROUP mapping cases=4 checks=53 COMPLETE
+CASE ordering generation_and_visibility checks=22
+CASE ordering rle_cache_freshness checks=14
+CASE ordering family_lock_serialization checks=12
+GROUP ordering cases=3 checks=48 COMPLETE
+CASE ownership root_destroyed_first checks=14
+CASE ownership independent_modulation checks=25
+CASE ownership renderer_reclaims_live_views checks=9
+CASE ownership no_per_view_pixel_copy checks=14
+GROUP ownership cases=4 checks=62 COMPLETE
+CASE targets view_clear_and_clip checks=24
+CASE targets alias_rejection_three_entries checks=20
+CASE targets switch_and_destroy_preserve_order checks=16
+GROUP targets cases=3 checks=60 COMPLETE
+TARGET_COMPLETE cases=14

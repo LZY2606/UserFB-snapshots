@@ -135,6 +135,7 @@
 #define SDL_CreateSystemCursor SDL_CreateSystemCursor_REAL
 #define SDL_CreateTexture SDL_CreateTexture_REAL
 #define SDL_CreateTextureFromSurface SDL_CreateTextureFromSurface_REAL
+#define SDL_CreateTextureView SDL_CreateTextureView_REAL
 #define SDL_CreateTextureWithProperties SDL_CreateTextureWithProperties_REAL
 #define SDL_CreateThreadRuntime    SDL_CreateThreadRuntime_REAL
 #define SDL_CreateThreadWithPropertiesRuntime   SDL_CreateThreadWithPropertiesRuntime_REAL

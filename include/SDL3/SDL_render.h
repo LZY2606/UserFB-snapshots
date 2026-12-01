@@ -717,6 +717,50 @@ extern SDL_DECLSPEC bool SDLCALL SDL_GetCurrentRenderOutputSize(SDL_Renderer *re
 extern SDL_DECLSPEC SDL_Texture * SDLCALL SDL_CreateTexture(SDL_Renderer *renderer, SDL_PixelFormat format, SDL_TextureAccess access, int w, int h);
 
 /**
+ * Create a view of a sub-rectangle of an existing texture.
+ *
+ * The returned texture shares its pixel storage with `parent`: no pixel data
+ * is copied, and writes made through either handle are immediately visible to
+ * all handles of the same texture family. A view can itself be passed to
+ * SDL_CreateTextureView() to create a nested view.
+ *
+ * The view has the dimensions given by `rect`, while its access mode and
+ * renderer are inherited from the parent. The color and alpha modulation,
+ * blend mode and scale mode are copied from the parent when the view is
+ * created; changing them on one handle never affects the other handles.
+ *
+ * `rect` is an integer half-open rectangle relative to `parent`. A NULL
+ * rectangle creates a view covering the whole parent texture. Rectangles with
+ * non-positive dimensions, negative origins, out-of-bounds extents or
+ * integer overflow are rejected before any resource is allocated, leaving the
+ * parent texture unchanged.
+ *
+ * Only the software renderer (SDL_CreateSoftwareRenderer()) and
+ * SDL_PIXELFORMAT_RGBA32 are currently supported. Every other backend or
+ * format fails with NULL and an appropriate error message, without modifying
+ * the parent texture.
+ *
+ * The parent texture may be destroyed while views are still alive: the shared
+ * pixels stay valid until the last handle of the family is destroyed.
+ * Destroying the renderer still reclaims every texture and view it created.
+ *
+ * \param parent the texture whose pixels the new view will alias.
+ * \param rect an SDL_Rect describing the half-open sub-rectangle to view, or
+ *             NULL to view the whole texture.
+ * \returns a new texture sharing the parent's pixel storage, or NULL on
+ *          failure; call SDL_GetError() for more information.
+ *
+ * \threadsafety This function should only be called on the main thread.
+ *
+ * \since This function is available since SDL 3.5.0.
+ *
+ * \sa SDL_CreateTexture
+ * \sa SDL_DestroyTexture
+ * \sa SDL_UpdateTexture
+ */
+extern SDL_DECLSPEC SDL_Texture * SDLCALL SDL_CreateTextureView(SDL_Texture *parent, const SDL_Rect *rect);
+
+/**
  * Create a texture from an existing surface.
  *
  * The surface is not modified or freed by this function.

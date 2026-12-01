@@ -90,6 +90,15 @@ typedef struct SDL_TexturePalette
     void *internal;             // Driver specific palette representation
 } SDL_TexturePalette;
 
+// Shared pixel storage for a texture and all its SDL_CreateTextureView() aliases
+typedef struct SDL_TextureShared
+{
+    int refcount;               // Number of texture handles sharing this storage
+    SDL_Texture *root;          // The handle whose surface currently owns the pixel allocation, NULL once parked
+    SDL_Texture *lock_owner;    // The handle currently holding the streaming lock, NULL when unlocked
+    SDL_Surface *owner_surface; // Parked root surface keeping the pixel allocation alive after the root dies
+} SDL_TextureShared;
+
 // Define the SDL texture structure
 struct SDL_Texture
 {
@@ -123,6 +132,11 @@ struct SDL_Texture
     int pitch;
     SDL_Rect locked_rect;
     SDL_Surface *locked_surface; // Locked region exposed as a SDL surface
+
+    // Texture view support: shared storage and the half-open rectangle of
+    // shared->root covered by this handle, in original root pixel coordinates
+    SDL_TextureShared *shared;
+    SDL_Rect view_rect;
 
     Uint32 last_command_generation; // last command queue generation this texture was in.
 
@@ -416,6 +430,16 @@ extern void SDL_QuitRender(void);
 
 // Add a supported texture format to a renderer
 extern bool SDL_AddSupportedTextureFormat(SDL_Renderer *renderer, SDL_PixelFormat format);
+
+// Texture view (shared pixel storage) helpers, implemented in SDL_texture_view.c
+extern void SDL_GetTextureViewRootRect(SDL_Texture *texture, SDL_Rect *rect);
+extern bool SDL_TexturesShareStorage(SDL_Texture *a, SDL_Texture *b);
+extern bool SDL_TextureStorageLocked(SDL_Texture *texture, SDL_Texture *except);
+extern bool SDL_FlushRenderCommandsIfSharedStorageNeeded(SDL_Texture *texture);
+extern void SDL_InvalidateTextureStorageCaches(SDL_Texture *texture);
+
+// Initialize the render view state of a freshly created texture view
+extern void SDL_InitializeTextureViewState(SDL_Renderer *renderer, SDL_Texture *texture);
 
 // Setup colorspace conversion
 extern void SDL_SetupRendererColorspace(SDL_Renderer *renderer, SDL_PropertiesID props);

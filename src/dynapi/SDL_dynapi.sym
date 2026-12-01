@@ -110,6 +110,7 @@ SDL3_0.0.0 {
     SDL_CreateSystemCursor;
     SDL_CreateTexture;
     SDL_CreateTextureFromSurface;
+    SDL_CreateTextureView;
     SDL_CreateTextureWithProperties;
     SDL_CreateThreadRuntime;
     SDL_CreateThreadWithPropertiesRuntime;
