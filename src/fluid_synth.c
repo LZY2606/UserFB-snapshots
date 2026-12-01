@@ -1232,7 +1232,100 @@ fluid_synth_system_reset(fluid_synth_t* synth)
   fluid_chorus_reset(synth->chorus);
   fluid_revmodel_reset(synth->reverb);
 
+  /* System reset clears the feedback history (the per-frame source sums)
+   * but keeps the configured FM route matrix. */
+  FLUID_MEMSET(synth->fm_prev, 0, sizeof(synth->fm_prev));
+
   return FLUID_OK;
+}
+
+
+/*
+ * FM feedback routing API
+ *
+ * The route matrix is embedded in the synthesizer and is never copied or
+ * allocated per edge. See include/fluidsynth/synth.h for the semantics.
+ */
+int
+fluid_synth_set_fm_route(fluid_synth_t* synth, int source, int destination,
+			 double semitones)
+{
+  double old_depth;
+  int old_active;
+  int new_active;
+
+  if (synth == NULL) {
+    return -1;
+  }
+
+  if ((source < 0) || (source >= FLUID_FM_CHANNELS)
+      || (destination < 0) || (destination >= FLUID_FM_CHANNELS)) {
+    return -1;
+  }
+
+  /* Non-finite depths (NaN/Inf) and depths outside the contracted
+   * [-24, 24] semitone range are rejected without touching the config. */
+  if (!isfinite(semitones)
+      || (semitones < -FLUID_FM_DEPTH_LIMIT)
+      || (semitones > FLUID_FM_DEPTH_LIMIT)) {
+    return -1;
+  }
+
+  old_depth = synth->fm_depth[source][destination];
+  old_active = (old_depth != 0.0);
+  new_active = (semitones != 0.0);
+
+  /* Re-setting the identical value is a pure no-op: oscillators are not
+   * restarted and the feedback history is preserved. */
+  if (old_depth == semitones) {
+    return 0;
+  }
+
+  synth->fm_depth[source][destination] = semitones;
+
+  if (!old_active && new_active) {
+    /* A new non-zero edge appears. When the whole matrix was empty the
+     * 16-way previous frame state is initialized to zero; once any edge
+     * exists, adding further edges keeps the running feedback history. */
+    if (synth->fm_edge_count == 0) {
+      FLUID_MEMSET(synth->fm_prev, 0, sizeof(synth->fm_prev));
+    }
+    synth->fm_edge_count++;
+  } else if (old_active && !new_active) {
+    /* Removing an edge. Removing the last non-zero edge clears the feedback
+     * history and the renderer falls back to the original path. */
+    if (synth->fm_edge_count > 0) {
+      synth->fm_edge_count--;
+    }
+    if (synth->fm_edge_count == 0) {
+      synth->fm_edge_count = 0;
+      FLUID_MEMSET(synth->fm_prev, 0, sizeof(synth->fm_prev));
+    }
+  }
+  /* Updating an existing non-zero edge (old_active && new_active) leaves
+   * fm_prev and all oscillators untouched. */
+
+  return 0;
+}
+
+int
+fluid_synth_get_fm_route(fluid_synth_t* synth, int source, int destination,
+			 double* semitones)
+{
+  if ((synth == NULL) || (semitones == NULL)) {
+    return -1;
+  }
+
+  if ((source < 0) || (source >= FLUID_FM_CHANNELS)
+      || (destination < 0) || (destination >= FLUID_FM_CHANNELS)) {
+    return -1;
+  }
+
+  /* On success only the query target is written; on failure it is left
+   * unchanged. */
+  *semitones = synth->fm_depth[source][destination];
+
+  return 0;
 }
 
 /*
@@ -2198,6 +2291,129 @@ fluid_synth_dither_s16(int *dither_index, int len, float* lin, float* rin,
 }
 
 /*
+ *  fluid_synth_one_block_fm
+ *
+ *  FM-feedback aware rendering of one FLUID_BUFSIZE frame block.
+ *
+ *  Frame order (the contract of the FM routing):
+ *    1. For every destination channel d compute the semitone offset from the
+ *       PREVIOUS output frame's merged source sums fm_prev[] and derive the
+ *       per-frame step factor 2^(offset/12).
+ *    2. Render all voices for the current frame; each voice uses the factor
+ *       of its own MIDI channel. The voice tap is the post-interpolation,
+ *       post-envelope and post-filter mono value (pre-pan / pre-send).
+ *    3. Sum the taps of all active voices per source channel, clamp the sum
+ *       to [-1, 1] and store it as the previous frame for the next frame.
+ *
+ *  The frame loop is outermost, so the one-frame delay is identical for
+ *  self loops and multi-channel rings and does not depend on voice slot
+ *  order, traversal order or channel order. Voices are never clamped
+ *  individually; only the per-channel sum is clamped.
+ *
+ *  The once-per-block control updates (envelopes, LFOs, volume ramps and
+ *  filter coefficients) run exactly once per voice before the frame loop,
+ *  preserving the original 64-frame control timing. No heap allocation
+ *  happens here.
+ */
+static int
+fluid_synth_one_block_fm(fluid_synth_t* synth,
+			  fluid_real_t* reverb_buf, fluid_real_t* chorus_buf)
+{
+  int i, f, c;
+  fluid_voice_t* voice;
+  double factor[FLUID_FM_CHANNELS];
+  double cur[FLUID_FM_CHANNELS];
+
+  /* Phase 1: block-level control update for every voice (64-frame boundary). */
+  for (i = 0; i < synth->polyphony; i++) {
+    voice = synth->voice[i];
+    voice->fm_block_frames = 0;
+    if (_PLAYING(voice)) {
+      voice->fm_block_prep = fluid_voice_prepare_block(voice);
+    } else {
+      voice->fm_block_prep = FLUID_VOICE_PREP_RETURN;
+    }
+  }
+
+  /* Phase 2: the strict per-frame pipeline. */
+  for (f = 0; f < FLUID_BUFSIZE; f++) {
+    /* 2a: target offsets from the previous frame's source sums. */
+    for (c = 0; c < FLUID_FM_CHANNELS; c++) {
+      double acc = 0.0;
+      int s;
+      for (s = 0; s < FLUID_FM_CHANNELS; s++) {
+	acc += synth->fm_depth[s][c] * synth->fm_prev[s];
+      }
+      if (acc > FLUID_FM_OFFSET_LIMIT) acc = FLUID_FM_OFFSET_LIMIT;
+      else if (acc < -FLUID_FM_OFFSET_LIMIT) acc = -FLUID_FM_OFFSET_LIMIT;
+      factor[c] = pow(2.0, acc / 12.0);
+    }
+
+    for (c = 0; c < FLUID_FM_CHANNELS; c++) {
+      cur[c] = 0.0;
+    }
+
+    /* 2b: generate all voices for this frame. */
+    for (i = 0; i < synth->polyphony; i++) {
+      int auchan;
+      fluid_real_t* left_buf;
+      fluid_real_t* right_buf;
+      fluid_real_t tap;
+
+      voice = synth->voice[i];
+
+      if (!_PLAYING(voice)
+	  || (voice->fm_block_prep != FLUID_VOICE_PREP_DSP)) {
+	continue;
+      }
+
+      c = voice->chan;
+      if ((c < 0) || (c >= FLUID_FM_CHANNELS)) {
+	continue;
+      }
+
+      /* Same MIDI-channel -> audio-group mapping as the plain block path. */
+      auchan = c % synth->audio_groups;
+      left_buf = synth->left_buf[auchan];
+      right_buf = synth->right_buf[auchan];
+
+      tap = fluid_voice_write_fm_frame(voice, f, factor[c],
+				       left_buf, right_buf,
+				       reverb_buf, chorus_buf);
+      cur[c] += (double) tap;
+    }
+
+    /* 2c: merge the per-channel voice sums, clamp once per channel and make
+     * this frame the previous frame for the next one. */
+    for (c = 0; c < FLUID_FM_CHANNELS; c++) {
+      double v = cur[c];
+      if (v > 1.0) v = 1.0;
+      else if (v < -1.0) v = -1.0;
+      synth->fm_prev[c] = v;
+    }
+  }
+
+  /* Phase 3: block bookkeeping. A non-looping voice that produced fewer
+   * than FLUID_BUFSIZE frames has reached its sample end and is turned
+   * off, matching the count < FLUID_BUFSIZE rule in fluid_voice_write().
+   * Voice tick accounting follows the prepare result. */
+  for (i = 0; i < synth->polyphony; i++) {
+    voice = synth->voice[i];
+    if (voice->fm_block_prep == FLUID_VOICE_PREP_DSP) {
+      if ((voice->fm_block_frames < FLUID_BUFSIZE) && _PLAYING(voice)) {
+	fluid_voice_off(voice);
+      }
+      voice->ticks += FLUID_BUFSIZE;
+    } else if (voice->fm_block_prep == FLUID_VOICE_PREP_POST) {
+      voice->ticks += FLUID_BUFSIZE;
+    }
+  }
+
+  return 0;
+}
+
+
+/*
  *  fluid_synth_one_block
  */
 int
@@ -2231,29 +2447,35 @@ fluid_synth_one_block(fluid_synth_t* synth, int do_not_mix_fx_to_out)
   reverb_buf = synth->with_reverb ? synth->fx_left_buf[0] : NULL;
   chorus_buf = synth->with_chorus ? synth->fx_left_buf[1] : NULL;
 
-  /* call all playing synthesis processes */
-  for (i = 0; i < synth->polyphony; i++) {
-    voice = synth->voice[i];
+  /* call all playing synthesis processes. When at least one FM route edge
+   * is configured the frame-interleaved FM renderer owns the block; with
+   * no edges the original per-voice block path is used unchanged. */
+  if (synth->fm_edge_count > 0) {
+    fluid_synth_one_block_fm(synth, reverb_buf, chorus_buf);
+  } else {
+    for (i = 0; i < synth->polyphony; i++) {
+      voice = synth->voice[i];
 
-    if (_PLAYING(voice)) {
-      /* The output associated with a MIDI channel is wrapped around
-       * using the number of audio groups as modulo divider.  This is
-       * typically the number of output channels on the 'sound card',
-       * as long as the LADSPA Fx unit is not used. In case of LADSPA
-       * unit, think of it as subgroups on a mixer.
-       *
-       * For example: Assume that the number of groups is set to 2.
-       * Then MIDI channel 1, 3, 5, 7 etc. go to output 1, channels 2,
-       * 4, 6, 8 etc to output 2.  Or assume 3 groups: Then MIDI
-       * channels 1, 4, 7, 10 etc go to output 1; 2, 5, 8, 11 etc to
-       * output 2, 3, 6, 9, 12 etc to output 3.
-       */
-      auchan = fluid_channel_get_num(fluid_voice_get_channel(voice));
-      auchan %= synth->audio_groups;
-      left_buf = synth->left_buf[auchan];
-      right_buf = synth->right_buf[auchan];
+      if (_PLAYING(voice)) {
+	/* The output associated with a MIDI channel is wrapped around
+	 * using the number of audio groups as modulo divider.  This is
+	 * typically the number of output channels on the 'sound card',
+	 * as long as the LADSPA Fx unit is not used. In case of LADSPA
+	 * unit, think of it as subgroups on a mixer.
+	 *
+	 * For example: Assume that the number of groups is set to 2.
+	 * Then MIDI channel 1, 3, 5, 7 etc. go to output 1, channels 2,
+	 * 4, 6, 8 etc to output 2.  Or assume 3 groups: Then MIDI
+	 * channels 1, 4, 7, 10 etc go to output 1; 2, 5, 8, 11 etc to
+	 * output 2, 3, 6, 9, 12 etc to output 3.
+	 */
+	auchan = fluid_channel_get_num(fluid_voice_get_channel(voice));
+	auchan %= synth->audio_groups;
+	left_buf = synth->left_buf[auchan];
+	right_buf = synth->right_buf[auchan];
 
-      fluid_voice_write(voice, left_buf, right_buf, reverb_buf, chorus_buf);
+	fluid_voice_write(voice, left_buf, right_buf, reverb_buf, chorus_buf);
+      }
     }
   }
 

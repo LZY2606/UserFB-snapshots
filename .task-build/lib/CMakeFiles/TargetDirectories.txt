@@ -1,0 +1,7 @@
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/fluidlite-static.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20074/attempts/20261201T160321228232Z/repo/.task-build/lib/CMakeFiles/install/strip.dir

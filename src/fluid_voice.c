@@ -232,39 +232,36 @@ fluid_real_t fluid_voice_gen_value(fluid_voice_t* voice, int num)
 
 
 /*
- * fluid_voice_write
+ * fluid_voice_prepare_block
  *
- * This is where it all happens. This function is called by the
- * synthesizer to generate the sound samples. The synthesizer passes
- * four audio buffers: left, right, reverb out, and chorus out.
+ * Runs the once-per-block (FLUID_BUFSIZE frames) control updates that
+ * fluid_voice_write() used to perform before the DSP loop: note-off
+ * handling, sample sanity / initial phase, volume and modulation envelopes,
+ * LFO advancement, the target amplitude and per-sample amplitude increment,
+ * the base phase increment and the resonant filter coefficients.
  *
- * The biggest part of this function sets the correct values for all
- * the dsp parameters (all the control data boil down to only a few
- * dsp parameters). The dsp routine is #included in several places (fluid_dsp_core.c).
+ * The return value tells the caller whether the 64-sample DSP chain has to
+ * run (FLUID_VOICE_PREP_DSP), whether the block only reaches the old
+ * post_process label (FLUID_VOICE_PREP_POST: the block tick count is
+ * advanced) or whether the function returned early (FLUID_VOICE_PREP_RETURN:
+ * no tick advance), matching the control flow of the original
+ * fluid_voice_write().
  */
 int
-fluid_voice_write(fluid_voice_t* voice,
-		 fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
-		 fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+fluid_voice_prepare_block(fluid_voice_t* voice)
 {
   fluid_real_t fres;
   fluid_real_t target_amp;	/* target amplitude */
-  int count;
-
-  fluid_real_t dsp_buf[FLUID_BUFSIZE];
   fluid_env_data_t* env_data;
   fluid_real_t x;
 
-
   /* make sure we're playing and that we have sample data */
-  if (!_PLAYING(voice)) return FLUID_OK;
-
-  /******************* sample **********************/
+  if (!_PLAYING(voice)) return FLUID_VOICE_PREP_RETURN;
 
   if (voice->sample == NULL)
   {
     fluid_voice_off(voice);
-    return FLUID_OK;
+    return FLUID_VOICE_PREP_RETURN;
   }
 
   if (voice->noteoff_ticks != 0 && voice->ticks >= voice->noteoff_ticks)
@@ -312,7 +309,7 @@ fluid_voice_write(fluid_voice_t* voice,
   if (voice->volenv_section == FLUID_VOICE_ENVFINISHED)
   {
     fluid_voice_off (voice);
-    return FLUID_OK;
+    return FLUID_VOICE_PREP_RETURN;
   }
 
   /******************* mod env **********************/
@@ -389,7 +386,7 @@ fluid_voice_write(fluid_voice_t* voice,
    */
 
   if (voice->volenv_section == FLUID_VOICE_ENVDELAY)
-    goto post_process;	/* The volume amplitude is in hold phase. No sound is produced. */
+    return FLUID_VOICE_PREP_POST;	/* The volume amplitude is in hold phase. No sound is produced. */
 
   if (voice->volenv_section == FLUID_VOICE_ENVATTACK)
   {
@@ -440,7 +437,7 @@ fluid_voice_write(fluid_voice_t* voice,
     if (amp_max < amplitude_that_reaches_noise_floor)
     {
       fluid_voice_off (voice);
-      goto post_process;
+      return FLUID_VOICE_PREP_POST;
     }
   }
 
@@ -449,7 +446,7 @@ fluid_voice_write(fluid_voice_t* voice,
 
   /* no volume and not changing? - No need to process */
   if ((voice->amp == 0.0f) && (voice->amp_incr == 0.0f))
-    goto post_process;
+    return FLUID_VOICE_PREP_POST;
 
   /* Calculate the number of samples, that the DSP loop advances
    * through the original waveform with each step in the output
@@ -477,8 +474,8 @@ fluid_voice_write(fluid_voice_t* voice,
    * resonance frequence is above the maximum frequency. Instead, the
    * filter frequency is set to a maximum of 0.45 times the sampling
    * rate. For a 44100 kHz sampling rate, this amounts to 19845
-   * Hz. The reason is that there were problems with anti-aliasing when the
-   * synthesizer was run at lower sampling rates. Thanks to Stephan
+   * Hz. The reason is that there were problems with anti-aliasing when
+   * the synthesizer was run at lower sampling rates. Thanks to Stephan
    * Tassart for pointing me to this bug. By turning the filter on and
    * clipping the maximum filter frequency at 0.45*srate, the filter
    * is used as an anti-aliasing filter. */
@@ -500,8 +497,8 @@ fluid_voice_write(fluid_voice_t* voice,
     *
     * Those equations from Robert Bristow-Johnson's `Cookbook
     * formulae for audio EQ biquad filter coefficients', obtained
-    * from Harmony-central.com / Computer / Programming. They are
-    * the result of the bilinear transform on an analogue filter
+    * from Harmony-central.com / Computer / Programming. They are the
+    * result of the bilinear transform on an analogue filter
     * prototype. To quote, `BLT frequency warping has been taken
     * into account for both significant frequency relocation and for
     * bandwidth readjustment'. */
@@ -564,6 +561,39 @@ fluid_voice_write(fluid_voice_t* voice,
     voice->last_fres = fres;
   }
 
+  return FLUID_VOICE_PREP_DSP;
+}
+
+
+/*
+ * fluid_voice_write
+ *
+ * This is where it all happens. This function is called by the
+ * synthesizer to generate the sound samples. The synthesizer passes
+ * four audio buffers: left, right, reverb out, and chorus out.
+ *
+ * The biggest part of this function sets the correct values for all
+ * the dsp parameters (all the control data boil down to only a few
+ * dsp parameters). The dsp routine is #included in several places (fluid_dsp_core.c).
+ */
+int
+fluid_voice_write(fluid_voice_t* voice,
+		 fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
+		 fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+{
+  int count;
+
+  fluid_real_t dsp_buf[FLUID_BUFSIZE];
+
+  int prep = fluid_voice_prepare_block(voice);
+
+  if (prep == FLUID_VOICE_PREP_RETURN) return FLUID_OK;
+
+  if (prep == FLUID_VOICE_PREP_POST)
+  {
+    voice->ticks += FLUID_BUFSIZE;
+    return FLUID_OK;
+  }
 
   /*********************** run the dsp chain ************************
    * The sample is mixed with the output buffer.
@@ -600,9 +630,115 @@ fluid_voice_write(fluid_voice_t* voice,
       fluid_voice_off(voice);
   }
 
- post_process:
   voice->ticks += FLUID_BUFSIZE;
   return FLUID_OK;
+}
+
+
+/*
+ * fluid_voice_write_fm_frame
+ *
+ * FM-routed counterpart of fluid_voice_write(): the block-level control
+ * updates have already been run once by fluid_voice_prepare_block() and
+ * this function renders exactly one output frame (index 'frame' of the
+ * 64-frame block). The phase step for this frame is the voice's block
+ * base phase increment multiplied by the per-frame FM factor step_scale.
+ *
+ * The returned value is the mono signal after interpolation, amplitude
+ * envelope and low-pass filter, but before panning and before the reverb /
+ * chorus sends: exactly the tap that the FM router sums per source
+ * channel. The dry stereo signal and the effect sends are accumulated
+ * into the block buffers at position 'frame', using the voice's normal
+ * pan / send coefficients, so the audible output keeps the real per-frame
+ * voice signal and the global effects still run once per block.
+ */
+fluid_real_t
+fluid_voice_write_fm_frame(fluid_voice_t* voice, int frame,
+			 double step_scale,
+			 fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
+			 fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+{
+  fluid_real_t dsp_sample;
+  fluid_real_t tap;
+  fluid_real_t dsp_hist1 = voice->hist1;
+  fluid_real_t dsp_hist2 = voice->hist2;
+  fluid_real_t dsp_a1 = voice->a1;
+  fluid_real_t dsp_a2 = voice->a2;
+  fluid_real_t dsp_b02 = voice->b02;
+  fluid_real_t dsp_b1 = voice->b1;
+  fluid_real_t dsp_a1_incr = voice->a1_incr;
+  fluid_real_t dsp_a2_incr = voice->a2_incr;
+  fluid_real_t dsp_b02_incr = voice->b02_incr;
+  fluid_real_t dsp_b1_incr = voice->b1_incr;
+  int dsp_filter_coeff_incr_count = voice->filter_coeff_incr_count;
+  fluid_real_t dsp_centernode;
+  float v;
+  int active = 1;
+
+  dsp_sample = fluid_dsp_float_frame(voice, step_scale, &active);
+
+  if (!active)
+  {
+    /* Non-looping sample ended before this frame: nothing is mixed and the
+     * source tap is zero. The block renderer turns the voice off once its
+     * produced-frame count is short. */
+    return 0.0f;
+  }
+
+  voice->fm_block_frames++;
+
+  /* Check for denormal number (too close to zero). */
+  if (fabs (dsp_hist1) < 1e-20) dsp_hist1 = 0.0f;
+
+  /* The filter is implemented in Direct-II form, one sample per call.
+   * Coefficient smoothing advances exactly as in fluid_voice_effects(). */
+  dsp_centernode = dsp_sample - dsp_a1 * dsp_hist1 - dsp_a2 * dsp_hist2;
+  tap = dsp_b02 * (dsp_centernode + dsp_hist2) + dsp_b1 * dsp_hist1;
+  dsp_hist2 = dsp_hist1;
+  dsp_hist1 = dsp_centernode;
+
+  if (dsp_filter_coeff_incr_count > 0)
+  {
+    dsp_a1 += dsp_a1_incr;
+    dsp_a2 += dsp_a2_incr;
+    dsp_b02 += dsp_b02_incr;
+    dsp_b1 += dsp_b1_incr;
+    dsp_filter_coeff_incr_count--;
+  }
+
+  voice->hist1 = dsp_hist1;
+  voice->hist2 = dsp_hist2;
+  voice->a1 = dsp_a1;
+  voice->a2 = dsp_a2;
+  voice->b02 = dsp_b02;
+  voice->b1 = dsp_b1;
+  voice->filter_coeff_incr_count = dsp_filter_coeff_incr_count;
+
+  /* pan (copy the filtered mono signal to the left and right output) */
+  if ((-0.5 < voice->pan) && (voice->pan < 0.5))
+  {
+    /* The voice is centered. Use voice->amp_left twice. */
+    v = voice->amp_left * tap;
+    dsp_left_buf[frame] += v;
+    dsp_right_buf[frame] += v;
+  }
+  else
+  {
+    if (voice->amp_left != 0.0)
+      dsp_left_buf[frame] += voice->amp_left * tap;
+    if (voice->amp_right != 0.0)
+      dsp_right_buf[frame] += voice->amp_right * tap;
+  }
+
+  /* reverb send. Buffer may be NULL. */
+  if ((dsp_reverb_buf != NULL) && (voice->amp_reverb != 0.0))
+    dsp_reverb_buf[frame] += voice->amp_reverb * tap;
+
+  /* chorus send. Buffer may be NULL. */
+  if ((dsp_chorus_buf != NULL) && (voice->amp_chorus != 0))
+    dsp_chorus_buf[frame] += voice->amp_chorus * tap;
+
+  return tap;
 }
 
 

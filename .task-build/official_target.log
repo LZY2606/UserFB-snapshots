@@ -1,0 +1,42 @@
+  recur_bidir max_pcm=4.198e-08 max_prev=0.000e+00 max_phase=3.359e-07
+  recur_bidir nofm-variant max_pcm=1.114e-01
+CASE recurrence bidirectional_scalar_reference checks=18
+  recur_self max_pcm=3.569e-08 max_prev=0.000e+00 max_phase=8.003e-09
+CASE recurrence self_loop_one_frame_delay checks=10
+  recur_sumclamp max_pcm=7.225e-08 max_prev=0.000e+00 sat=1
+  recur_sumclamp per-voice-clamp variant max_pcm=6.455e-02
+CASE recurrence multi_voice_sum_then_clamp checks=28
+  recur_ring3 max_pcm=7.849e-08 max_prev=0.000e+00 max_phase=1.674e-07
+CASE recurrence three_channel_ring_delay checks=10
+GROUP recurrence cases=4 checks=66 COMPLETE
+  interp_none max_pcm=4.791e-08 max_phase=1.857e-05 looped=1
+  interp_linear max_pcm=6.059e-08 max_phase=1.649e-06 looped=1
+  interp_4th max_pcm=6.943e-08 max_phase=4.806e-06 looped=1
+  interp_7th max_pcm=3.490e-02 max_phase=1.414e+00 looped=1
+CASE voices four_interpolators_cross_loop checks=40
+  unitscale_none maxdiff=0.000e+00
+  unitscale_linear maxdiff=0.000e+00
+  unitscale_4th maxdiff=0.000e+00
+  unitscale_7th maxdiff=0.000e+00
+CASE voices unit_scale_frame_path_matches_block checks=40
+  traversal era_pcm=6.243e-08 erb_pcm=6.054e-08 mutual=1.490e-08
+CASE voices traversal_order_independence checks=17
+CASE voices multi_zone_layering checks=11
+CASE voices release_and_sustain_pedal checks=144
+CASE voices preemption_no_ghost checks=14
+CASE voices route_lifecycle_history_rules checks=98
+CASE voices reset_and_two_instances checks=114
+GROUP voices cases=8 checks=478 COMPLETE
+  chunk17 vs big maxdiff=0.000e+00
+  chunk65 vs big maxdiff=0.000e+00
+  chunk1  vs big maxdiff=0.000e+00
+  s16 chunk max quant diff=0
+CASE stream big_vs_1_17_65_chunk_reads checks=100
+CASE stream four_render_entries checks=1050
+CASE stream api_validation_contract checks=572
+  cache block0 (route changed after 1 frame) maxdiff=0.000e+00
+  next block route-A vs route-B maxdiff=3.186e-02
+CASE stream 64_frame_cache_boundary checks=17
+CASE stream no_route_legacy_control checks=11
+GROUP stream cases=5 checks=1750 COMPLETE
+TARGET_COMPLETE cases=17

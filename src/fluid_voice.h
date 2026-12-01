@@ -207,6 +207,10 @@ struct _fluid_voice_t
     /* interpolation method, as in fluid_interp in fluidlite.h */
 	int interp_method;
 
+	/* FM feedback block rendering state (used only by the FM path) */
+	int fm_block_prep;        /* result of fluid_voice_prepare_block() */
+	int fm_block_frames;      /* frames actually produced in this block */
+
 	/* for debugging */
 	int debug;
 };
@@ -220,6 +224,35 @@ void fluid_voice_start(fluid_voice_t* voice);
 int fluid_voice_write(fluid_voice_t* voice,
 		      fluid_real_t* left, fluid_real_t* right,
 		      fluid_real_t* reverb_buf, fluid_real_t* chorus_buf);
+
+/* Result of the block-level control update shared by the normal and FM
+ * render paths. */
+enum fluid_voice_block_prep
+{
+  FLUID_VOICE_PREP_DSP = 0,   /* run the sample DSP chain for the block */
+  FLUID_VOICE_PREP_POST = 1,  /* skip DSP; the block tick count is advanced */
+  FLUID_VOICE_PREP_RETURN = 2 /* early return; no block tick advance */
+};
+
+/* Run the once-per-64-frames control updates (envelopes, LFOs, amplitude
+ * ramp target, base phase increment and filter coefficients) for a voice.
+ * Extracted from fluid_voice_write() so the FM frame-interleaved renderer
+ * keeps the exact same 64-frame control timing. */
+int fluid_voice_prepare_block(fluid_voice_t* voice);
+
+/* Render a single output frame of a voice inside an FM-routed block.
+ * step_scale is the per-frame FM multiplier 2^(offset/12) for the voice's
+ * target channel; the base step voice->phase_incr is multiplied by it and
+ * integrated in the fixed-point phase (sample at the current phase, then
+ * advance). The interpolated/amplified sample is filtered, panned and sent
+ * to the effect buffers at index 'frame', and the post-filter mono value
+ * (pre-pan, pre-send) is returned as the FM source tap. */
+fluid_real_t fluid_voice_write_fm_frame(fluid_voice_t* voice, int frame,
+					 double step_scale,
+					 fluid_real_t* dsp_left_buf,
+					 fluid_real_t* dsp_right_buf,
+					 fluid_real_t* dsp_reverb_buf,
+					 fluid_real_t* dsp_chorus_buf);
 
 int fluid_voice_init(fluid_voice_t* voice, fluid_sample_t* sample,
 		     fluid_channel_t* channel, int key, int vel,
@@ -287,5 +320,13 @@ int fluid_dsp_float_interpolate_none (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_linear (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_4th_order (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_7th_order (fluid_voice_t *voice);
+
+/* FM per-frame interpolation: render one frame at the current voice phase
+ * with the per-frame step voice->phase_incr * step_scale, apply the sample
+ * amplitude ramp and handle loop seams. Returns the amp-scaled interpolated
+ * sample. *active is set to 0 when a non-looping sample has ended and this
+ * frame produces no sample. */
+fluid_real_t fluid_dsp_float_frame(fluid_voice_t *voice, double step_scale,
+				     int *active);
 
 #endif /* _FLUID_VOICE_H */

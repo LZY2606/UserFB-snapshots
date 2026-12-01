@@ -159,9 +159,63 @@ FLUIDSYNTH_API int fluid_synth_program_reset(fluid_synth_t* synth);
 FLUIDSYNTH_API int fluid_synth_system_reset(fluid_synth_t* synth);
 
 
+  /**
+   * @name FM feedback routing
+   *
+   * Route the mono pre-pan signal of one MIDI channel (the source) to the
+   * playback rate (audio-frequency modulation) of the voices on another
+   * MIDI channel (the destination). The depth is given in semitones and is
+   * limited to [-24, 24]. A depth of 0 removes the edge. Source and
+   * destination are MIDI channel numbers in [0, 15] (the default 16
+   * channels). Edges may form self loops or multi-channel rings; every edge
+   * is delayed by exactly one output frame.
+   *
+   * For each output frame the target semitone offset is
+   * clamp(sum_s depth[s][d] * previous[s], -48, 48) and a target voice's
+   * per-frame phase step becomes its normal phase increment times
+   * 2^(offset/12). @p previous[s] is the sum of the post-interpolation,
+   * post-envelope and post-filter mono taps of all active voices on source
+   * channel s from the preceding frame, clamped to [-1, 1] (0 when the
+   * channel has no active voice). The tap is taken before panning and
+   * before the reverb/chorus sends; wet signals never feed the routing.
+   *
+   * Route changes take effect at the next 64-frame synthesis block: PCM
+   * already generated and still buffered is not rewritten. System reset
+   * clears voices and the feedback history but keeps the route matrix.
+   */
+  /*@{*/
+
+  /** Set (or remove, with @p semitones == 0) one FM route edge.
+   *
+   * \param synth the synthesizer
+   * \param source source MIDI channel (0..15)
+   * \param destination destination MIDI channel (0..15)
+   * \param semitones edge depth in semitones, finite and within [-24, 24]
+   * \return 0 on success, -1 if @p synth is NULL, an index is out of
+   *         range, @p semitones is non-finite or outside [-24, 24]. On
+   *         failure the route configuration is left unchanged.
+   */
+FLUIDSYNTH_API int fluid_synth_set_fm_route(fluid_synth_t* synth, int source,
+					   int destination, double semitones);
+
+  /** Get the depth of one FM route edge.
+   *
+   * \param synth the synthesizer
+   * \param source source MIDI channel (0..15)
+   * \param destination destination MIDI channel (0..15)
+   * \param semitones (out) receives the stored depth (0 for no edge)
+   * \return 0 on success, -1 if @p synth or @p semitones is NULL or an
+   *         index is out of range. On failure *@p semitones is not touched.
+   */
+FLUIDSYNTH_API int fluid_synth_get_fm_route(fluid_synth_t* synth, int source,
+					   int destination, double* semitones);
+
+  /*@}*/
+
+
   /*
-   * 
-   * Low level access 
+   *
+   * Low level access
    *
    */
 

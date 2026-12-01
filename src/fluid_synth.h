@@ -43,6 +43,11 @@
 #define FLUID_NUM_PROGRAMS      128
 #define DRUM_INST_BANK		128
 
+/* FM feedback routing supports the default 16 MIDI channels. */
+#define FLUID_FM_CHANNELS       16
+#define FLUID_FM_DEPTH_LIMIT    24.0   /* per-edge depth range in semitones */
+#define FLUID_FM_OFFSET_LIMIT   48.0   /* clamped target offset in semitones */
+
 #if defined(WITH_FLOAT)
 #define FLUID_SAMPLE_FORMAT     FLUID_SAMPLE_FLOAT
 #else
@@ -134,6 +139,18 @@ struct _fluid_synth_t
   fluid_tuning_t* cur_tuning;         /** current tuning in the iteration */
 
   unsigned int min_note_length_ticks; /**< If note-offs are triggered just after a note-on, they will be delayed */
+
+  /* FM feedback routing (task extension). Only the default 16 MIDI
+   * channels and one stereo audio group are supported. fm_depth[s][d] is
+   * the edge depth in semitones from source channel s to destination
+   * channel d; 0.0 means that no edge exists. fm_prev[s] holds the merged,
+   * clamped pre-pan source value of the previous output frame (the one-frame
+   * delay state). fm_edge_count is the number of non-zero edges; it gates
+   * the original block render path when zero. All storage is fixed-size and
+   * embedded so rendering never allocates. */
+  double fm_depth[FLUID_FM_CHANNELS][FLUID_FM_CHANNELS];
+  double fm_prev[FLUID_FM_CHANNELS];
+  int fm_edge_count;
 };
 
 /** returns 1 if the value has been set, 0 otherwise */

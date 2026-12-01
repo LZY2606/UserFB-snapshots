@@ -1,0 +1,55 @@
+START [recurrence] bidirectional_scalar_reference
+  recur_bidir max_pcm=4.198e-08 max_prev=0.000e+00 max_phase=3.359e-07
+  recur_bidir nofm-variant max_pcm=1.114e-01
+END   [recurrence] bidirectional_scalar_reference rc=0
+START [recurrence] self_loop_one_frame_delay
+  recur_self max_pcm=3.569e-08 max_prev=0.000e+00 max_phase=8.003e-09
+END   [recurrence] self_loop_one_frame_delay rc=0
+START [recurrence] multi_voice_sum_then_clamp
+  recur_sumclamp max_pcm=7.225e-08 max_prev=0.000e+00 sat=1
+  recur_sumclamp per-voice-clamp variant max_pcm=6.455e-02
+END   [recurrence] multi_voice_sum_then_clamp rc=0
+START [recurrence] three_channel_ring_delay
+  recur_ring3 max_pcm=7.849e-08 max_prev=0.000e+00 max_phase=1.674e-07
+END   [recurrence] three_channel_ring_delay rc=0
+START [voices] four_interpolators_cross_loop
+  interp_none max_pcm=4.791e-08 max_phase=1.857e-05 looped=1
+  interp_linear max_pcm=6.059e-08 max_phase=1.649e-06 looped=1
+  interp_4th max_pcm=6.943e-08 max_phase=4.806e-06 looped=1
+  interp_7th max_pcm=3.490e-02 max_phase=1.414e+00 looped=1
+END   [voices] four_interpolators_cross_loop rc=0
+START [voices] unit_scale_frame_path_matches_block
+  unitscale_none maxdiff=0.000e+00
+  unitscale_linear maxdiff=0.000e+00
+  unitscale_4th maxdiff=0.000e+00
+  unitscale_7th maxdiff=0.000e+00
+END   [voices] unit_scale_frame_path_matches_block rc=0
+START [voices] traversal_order_independence
+  traversal era_pcm=6.243e-08 erb_pcm=6.054e-08 mutual=1.490e-08
+END   [voices] traversal_order_independence rc=0
+START [voices] multi_zone_layering
+END   [voices] multi_zone_layering rc=0
+START [voices] release_and_sustain_pedal
+END   [voices] release_and_sustain_pedal rc=0
+START [voices] preemption_no_ghost
+END   [voices] preemption_no_ghost rc=0
+START [voices] route_lifecycle_history_rules
+END   [voices] route_lifecycle_history_rules rc=0
+START [voices] reset_and_two_instances
+END   [voices] reset_and_two_instances rc=0
+START [stream] big_vs_1_17_65_chunk_reads
+  chunk17 vs big maxdiff=0.000e+00
+  chunk65 vs big maxdiff=0.000e+00
+  chunk1  vs big maxdiff=0.000e+00
+  s16 chunk max quant diff=0
+END   [stream] big_vs_1_17_65_chunk_reads rc=0
+START [stream] four_render_entries
+END   [stream] four_render_entries rc=0
+START [stream] api_validation_contract
+END   [stream] api_validation_contract rc=0
+START [stream] 64_frame_cache_boundary
+  cache block0 (route changed after 1 frame) maxdiff=0.000e+00
+  next block route-A vs route-B maxdiff=3.186e-02
+END   [stream] 64_frame_cache_boundary rc=0
+START [stream] no_route_legacy_control
+END   [stream] no_route_legacy_control rc=0

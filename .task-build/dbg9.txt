@@ -1,0 +1,280 @@
+START [voices] four_interpolators_cross_loop
+    ref block 0 start
+    ref block 0 captured
+    ref block 0 rendered
+    ref block 0 engine 0
+    ref block 0 engine 0 done pcm=3.02971e-08
+    ref block 1 start
+    ref block 1 captured
+    ref block 1 rendered
+    ref block 1 engine 0
+    ref block 1 engine 0 done pcm=3.02971e-08
+    ref block 2 start
+    ref block 2 captured
+    ref block 2 rendered
+    ref block 2 engine 0
+    ref block 2 engine 0 done pcm=3.02971e-08
+    ref block 3 start
+    ref block 3 captured
+    ref block 3 rendered
+    ref block 3 engine 0
+    ref block 3 engine 0 done pcm=3.02971e-08
+    ref block 4 start
+    ref block 4 captured
+    ref block 4 rendered
+    ref block 4 engine 0
+    ref block 4 engine 0 done pcm=3.02971e-08
+    ref block 5 start
+    ref block 5 captured
+    ref block 5 rendered
+    ref block 5 engine 0
+    ref block 5 engine 0 done pcm=3.02971e-08
+    ref block 6 start
+    ref block 6 captured
+    ref block 6 rendered
+    ref block 6 engine 0
+    ref block 6 engine 0 done pcm=3.55924e-08
+    ref block 7 start
+    ref block 7 captured
+    ref block 7 rendered
+    ref block 7 engine 0
+    ref block 7 engine 0 done pcm=4.4862e-08
+    ref block 8 start
+    ref block 8 captured
+    ref block 8 rendered
+    ref block 8 engine 0
+    ref block 8 engine 0 done pcm=4.4862e-08
+    ref block 9 start
+    ref block 9 captured
+    ref block 9 rendered
+    ref block 9 engine 0
+    ref block 9 engine 0 done pcm=4.7911e-08
+  interp_none max_pcm=4.791e-08 max_phase=1.857e-05 looped=1
+    ref block 0 start
+    ref block 0 captured
+    ref block 0 rendered
+    ref block 0 engine 0
+    ref block 0 engine 0 done pcm=3.26228e-08
+    ref block 1 start
+    ref block 1 captured
+    ref block 1 rendered
+    ref block 1 engine 0
+    ref block 1 engine 0 done pcm=3.26228e-08
+    ref block 2 start
+    ref block 2 captured
+    ref block 2 rendered
+    ref block 2 engine 0
+    ref block 2 engine 0 done pcm=3.26228e-08
+    ref block 3 start
+    ref block 3 captured
+    ref block 3 rendered
+    ref block 3 engine 0
+    ref block 3 engine 0 done pcm=3.26228e-08
+    ref block 4 start
+    ref block 4 captured
+    ref block 4 rendered
+    ref block 4 engine 0
+    ref block 4 engine 0 done pcm=3.26228e-08
+    ref block 5 start
+    ref block 5 captured
+    ref block 5 rendered
+    ref block 5 engine 0
+    ref block 5 engine 0 done pcm=3.26228e-08
+    ref block 6 start
+    ref block 6 captured
+    ref block 6 rendered
+    ref block 6 engine 0
+    ref block 6 engine 0 done pcm=3.26228e-08
+    ref block 7 start
+    ref block 7 captured
+    ref block 7 rendered
+    ref block 7 engine 0
+    ref block 7 engine 0 done pcm=3.26687e-08
+    ref block 8 start
+    ref block 8 captured
+    ref block 8 rendered
+    ref block 8 engine 0
+    ref block 8 engine 0 done pcm=4.33437e-08
+    ref block 9 start
+    ref block 9 captured
+    ref block 9 rendered
+    ref block 9 engine 0
+    ref block 9 engine 0 done pcm=6.05946e-08
+  interp_linear max_pcm=6.059e-08 max_phase=1.649e-06 looped=1
+    ref block 0 start
+    ref block 0 captured
+    ref block 0 rendered
+    ref block 0 engine 0
+    ref block 0 engine 0 done pcm=3.07296e-08
+    ref block 1 start
+    ref block 1 captured
+    ref block 1 rendered
+    ref block 1 engine 0
+    ref block 1 engine 0 done pcm=3.07296e-08
+    ref block 2 start
+    ref block 2 captured
+    ref block 2 rendered
+    ref block 2 engine 0
+    ref block 2 engine 0 done pcm=3.07296e-08
+    ref block 3 start
+    ref block 3 captured
+    ref block 3 rendered
+    ref block 3 engine 0
+    ref block 3 engine 0 done pcm=3.07296e-08
+    ref block 4 start
+    ref block 4 captured
+    ref block 4 rendered
+    ref block 4 engine 0
+    ref block 4 engine 0 done pcm=3.07296e-08
+    ref block 5 start
+    ref block 5 captured
+    ref block 5 rendered
+    ref block 5 engine 0
+    ref block 5 engine 0 done pcm=3.07296e-08
+    ref block 6 start
+    ref block 6 captured
+    ref block 6 rendered
+    ref block 6 engine 0
+    ref block 6 engine 0 done pcm=4.71734e-08
+    ref block 7 start
+    ref block 7 captured
+    ref block 7 rendered
+    ref block 7 engine 0
+    ref block 7 engine 0 done pcm=6.94252e-08
+    ref block 8 start
+    ref block 8 captured
+    ref block 8 rendered
+    ref block 8 engine 0
+    ref block 8 engine 0 done pcm=6.94252e-08
+    ref block 9 start
+    ref block 9 captured
+    ref block 9 rendered
+    ref block 9 engine 0
+    ref block 9 engine 0 done pcm=6.94252e-08
+  interp_4th max_pcm=6.943e-08 max_phase=4.806e-06 looped=1
+    ref block 0 start
+    ref block 0 captured
+    ref block 0 rendered
+    ref block 0 engine 0
+DBG m=7 blk=0 f=1 lib=0.0003841 ref=0.000193408 d=0.000191
+DBG-R m=7 blk=0 f=1 lib=0.000388356 ref=0.000195551 d=0.000193
+DBG m=7 blk=0 f=2 lib=0.00167211 ref=0.00122449 d=0.000448
+DBG-R m=7 blk=0 f=2 lib=0.00169063 ref=0.00123806 d=0.000453
+DBG m=7 blk=0 f=3 lib=0.00392028 ref=0.00333325 d=0.000587
+DBG-R m=7 blk=0 f=3 lib=0.00396372 ref=0.00337018 d=0.000594
+DBG m=7 blk=0 f=4 lib=0.00687001 ref=0.00616842 d=0.000702
+DBG-R m=7 blk=0 f=4 lib=0.00694614 ref=0.00623677 d=0.000709
+DBG m=7 blk=0 f=10 lib=0.018426 ref=0.0194717 d=0.00105
+DBG-R m=7 blk=0 f=10 lib=0.0186302 ref=0.0196874 d=0.00106
+DBG m=7 blk=0 f=11 lib=0.0164319 ref=0.0180481 d=0.00162
+DBG-R m=7 blk=0 f=11 lib=0.016614 ref=0.0182481 d=0.00163
+DBG m=7 blk=0 f=12 lib=0.0131117 ref=0.0151081 d=0.002
+DBG-R m=7 blk=0 f=12 lib=0.013257 ref=0.0152755 d=0.00202
+DBG m=7 blk=0 f=13 lib=0.00858613 ref=0.0108905 d=0.0023
+DBG-R m=7 blk=0 f=13 lib=0.00868126 ref=0.0110112 d=0.00233
+DBG m=7 blk=0 f=14 lib=0.00310079 ref=0.00569389 d=0.00259
+DBG-R m=7 blk=0 f=14 lib=0.00313515 ref=0.00575698 d=0.00262
+DBG m=7 blk=0 f=15 lib=-0.00364855 ref=-0.00101648 d=0.00263
+DBG-R m=7 blk=0 f=15 lib=-0.00368898 ref=-0.00102774 d=0.00266
+DBG m=7 blk=0 f=16 lib=-0.011216 ref=-0.0084825 d=0.00273
+DBG-R m=7 blk=0 f=16 lib=-0.0113403 ref=-0.00857649 d=0.00276
+DBG m=7 blk=0 f=25 lib=-0.0403997 ref=-0.0435087 d=0.00311
+DBG-R m=7 blk=0 f=25 lib=-0.0408473 ref=-0.0439908 d=0.00314
+DBG m=7 blk=0 f=26 lib=-0.0354277 ref=-0.0395585 d=0.00413
+DBG-R m=7 blk=0 f=26 lib=-0.0358203 ref=-0.0399968 d=0.00418
+DBG m=7 blk=0 f=27 lib=-0.0281375 ref=-0.0334373 d=0.0053
+DBG-R m=7 blk=0 f=27 lib=-0.0284493 ref=-0.0338078 d=0.00536
+DBG m=7 blk=0 f=28 lib=-0.0188734 ref=-0.0248501 d=0.00598
+DBG-R m=7 blk=0 f=28 lib=-0.0190825 ref=-0.0251255 d=0.00604
+DBG m=7 blk=0 f=29 lib=-0.00771842 ref=-0.014161 d=0.00644
+DBG-R m=7 blk=0 f=29 lib=-0.00780395 ref=-0.0143179 d=0.00651
+DBG m=7 blk=0 f=55 lib=-0.0744172 ref=-0.0809358 d=0.00652
+DBG-R m=7 blk=0 f=55 lib=-0.0752418 ref=-0.0818326 d=0.00659
+DBG m=7 blk=0 f=56 lib=-0.065229 ref=-0.0720996 d=0.00687
+DBG-R m=7 blk=0 f=56 lib=-0.0659518 ref=-0.0728985 d=0.00695
+DBG m=7 blk=0 f=57 lib=-0.0515075 ref=-0.059269 d=0.00776
+DBG-R m=7 blk=0 f=57 lib=-0.0520782 ref=-0.0599257 d=0.00785
+    ref block 0 engine 0 done pcm=0.00784746
+    ref block 1 start
+    ref block 1 captured
+    ref block 1 rendered
+    ref block 1 engine 0
+DBG m=7 blk=1 f=0 lib=0.0732022 ref=0.0643613 d=0.00884
+DBG-R m=7 blk=1 f=0 lib=0.0740133 ref=0.0650744 d=0.00894
+DBG m=7 blk=1 f=1 lib=0.0900632 ref=0.0782614 d=0.0118
+DBG-R m=7 blk=1 f=1 lib=0.0910612 ref=0.0791285 d=0.0119
+DBG m=7 blk=1 f=7 lib=0.0890862 ref=0.103253 d=0.0142
+DBG-R m=7 blk=1 f=7 lib=0.0900733 ref=0.104397 d=0.0143
+DBG m=7 blk=1 f=8 lib=0.0714306 ref=0.0877203 d=0.0163
+DBG-R m=7 blk=1 f=8 lib=0.0722221 ref=0.0886922 d=0.0165
+DBG m=7 blk=1 f=9 lib=0.0517808 ref=0.0691858 d=0.0174
+DBG-R m=7 blk=1 f=9 lib=0.0523545 ref=0.0699524 d=0.0176
+DBG-R m=7 blk=1 f=11 lib=0.0109818 ref=0.0287244 d=0.0177
+DBG-R m=7 blk=1 f=24 lib=-0.0367578 ref=-0.0546126 d=0.0179
+DBG m=7 blk=1 f=25 lib=-0.0242901 ref=-0.0421744 d=0.0179
+DBG-R m=7 blk=1 f=25 lib=-0.0245593 ref=-0.0426417 d=0.0181
+DBG m=7 blk=1 f=37 lib=0.0828565 ref=0.101018 d=0.0182
+DBG-R m=7 blk=1 f=37 lib=0.0837746 ref=0.102137 d=0.0184
+DBG m=7 blk=1 f=38 lib=0.0702832 ref=0.0932069 d=0.0229
+DBG-R m=7 blk=1 f=38 lib=0.071062 ref=0.0942396 d=0.0232
+DBG m=7 blk=1 f=39 lib=0.0556489 ref=0.0809512 d=0.0253
+DBG-R m=7 blk=1 f=39 lib=0.0562655 ref=0.0818482 d=0.0256
+DBG m=7 blk=1 f=40 lib=0.0402517 ref=0.0658949 d=0.0256
+DBG-R m=7 blk=1 f=40 lib=0.0406977 ref=0.066625 d=0.0259
+DBG m=7 blk=1 f=53 lib=-0.0262278 ref=-0.0527729 d=0.0265
+DBG-R m=7 blk=1 f=53 lib=-0.0265184 ref=-0.0533577 d=0.0268
+DBG-R m=7 blk=1 f=54 lib=-0.0252389 ref=-0.0522155 d=0.027
+    ref block 1 engine 0 done pcm=0.0269767
+    ref block 2 start
+    ref block 2 captured
+    ref block 2 rendered
+    ref block 2 engine 0
+    ref block 2 engine 0 done pcm=0.0269767
+    ref block 3 start
+    ref block 3 captured
+    ref block 3 rendered
+    ref block 3 engine 0
+    ref block 3 engine 0 done pcm=0.0269767
+    ref block 4 start
+    ref block 4 captured
+    ref block 4 rendered
+    ref block 4 engine 0
+    ref block 4 engine 0 done pcm=0.0269767
+    ref block 5 start
+    ref block 5 captured
+    ref block 5 rendered
+    ref block 5 engine 0
+    ref block 5 engine 0 done pcm=0.0269767
+    ref block 6 start
+    ref block 6 captured
+    ref block 6 rendered
+    ref block 6 engine 0
+    ref block 6 engine 0 done pcm=0.0269767
+    ref block 7 start
+    ref block 7 captured
+    ref block 7 rendered
+    ref block 7 engine 0
+DBG m=7 blk=7 f=39 lib=0.0295524 ref=0.00239815 d=0.0272
+DBG-R m=7 blk=7 f=39 lib=0.0298799 ref=0.00242472 d=0.0275
+DBG m=7 blk=7 f=40 lib=0.0543952 ref=0.0252301 d=0.0292
+DBG-R m=7 blk=7 f=40 lib=0.0549979 ref=0.0255096 d=0.0295
+DBG m=7 blk=7 f=51 lib=0.00647641 ref=0.0388445 d=0.0324
+DBG-R m=7 blk=7 f=51 lib=0.00654817 ref=0.0392749 d=0.0327
+DBG m=7 blk=7 f=52 lib=-0.0178016 ref=0.0161124 d=0.0339
+DBG-R m=7 blk=7 f=52 lib=-0.0179988 ref=0.0162909 d=0.0343
+DBG-R m=7 blk=7 f=53 lib=-0.0385991 ref=-0.00396029 d=0.0346
+DBG-R m=7 blk=7 f=54 lib=-0.0604085 ref=-0.0255128 d=0.0349
+    ref block 7 engine 0 done pcm=0.0348956
+    ref block 8 start
+    ref block 8 captured
+    ref block 8 rendered
+    ref block 8 engine 0
+    ref block 8 engine 0 done pcm=0.0348956
+    ref block 9 start
+    ref block 9 captured
+    ref block 9 rendered
+    ref block 9 engine 0
+    ref block 9 engine 0 done pcm=0.0348956
+  interp_7th max_pcm=3.490e-02 max_phase=1.270e+02 looped=1
+FAIL tests/fm_feedback.c:703 err.max_pcm < (methods[m] == FLUID_INTERP_7THORDER ? 4e-3 : 2e-3)
+END   [voices] four_interpolators_cross_loop rc=1
