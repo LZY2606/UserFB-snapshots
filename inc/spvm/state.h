@@ -65,6 +65,10 @@ typedef struct spvm_state {
 	spvm_analyzer_t analyzer;
 
 	void* user_data;
+
+	// optional forward-differentiation binding (spvm/forward.h); NULL when
+	// the ordinary numeric execution is used
+	struct spvm_forward* forward;
 } spvm_state;
 typedef spvm_state* spvm_state_t;
 

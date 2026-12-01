@@ -1,5 +1,6 @@
 #include <spvm/state.h>
 #include <spvm/value.h>
+#include <spvm/forward.h>
 #include <string.h>
 
 spvm_state_t spvm_state_create(spvm_program_t prog)
@@ -207,6 +208,7 @@ void spvm_state_step_opcode(spvm_state_t state)
 		state->context->opcode_execute[opcode](word_count, state);
 		if (opcode != SpvOpLine && opcode != SpvOpNoLine)
 			state->instruction_count++;
+		spvm_forward_note(state, (spvm_word)opcode, word_count, cur_code);
 	}
 
 	if (!state->did_jump)
@@ -245,6 +247,7 @@ void spvm_state_call_function(spvm_state_t state)
 			state->context->opcode_execute[opcode](word_count, state);
 			if (opcode != SpvOpLine && opcode != SpvOpNoLine)
 				state->instruction_count++;
+			spvm_forward_note(state, (spvm_word)opcode, word_count, cur_code);
 		}
 
 		if (!state->did_jump)
