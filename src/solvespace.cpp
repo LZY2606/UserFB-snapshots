@@ -1205,7 +1205,8 @@ BBox Sketch::CalculateEntityBBox(bool includingInvisible) {
         // arc center point shouldn't be included in bounding box calculation
         if(e.IsPoint() && e.h.isFromRequest()) {
             Request *r = GetRequest(e.h.request());
-            if(r->type == Request::Type::ARC_OF_CIRCLE && e.h == r->h.entity(1)) {
+            if((r->type == Request::Type::ARC_OF_CIRCLE ||
+                r->type == Request::Type::ELLIPTIC_ARC) && e.h == r->h.entity(1)) {
                 continue;
             }
         }
@@ -1220,7 +1221,8 @@ BBox Sketch::CalculateEntityBBox(bool includingInvisible) {
             // based on Bezier curve bounds. This is not exact for arcs,
             // but the implementation is rather simple.
             case Entity::Type::CIRCLE:
-            case Entity::Type::ARC_OF_CIRCLE: {
+            case Entity::Type::ARC_OF_CIRCLE:
+            case Entity::Type::ELLIPTIC_ARC: {
                 SBezierList sbl = {};
                 e.GenerateBezierCurves(&sbl);
 

@@ -306,6 +306,10 @@ void GraphicsWindow::GroupSelection() {
                     (gs.arcs)++;
                     break;
 
+                case Entity::Type::ELLIPTIC_ARC:
+                    (gs.arcs)++;
+                    break;
+
                 case Entity::Type::CIRCLE:         (gs.circlesOrArcs)++; break;
 
                 default: break;

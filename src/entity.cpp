@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -851,14 +852,20 @@ Vector EntityBase::FaceGetPointNum() const {
 bool EntityBase::HasEndpoints() const {
     return (type == Type::LINE_SEGMENT) ||
            (type == Type::CUBIC) ||
-           (type == Type::ARC_OF_CIRCLE);
+           (type == Type::ARC_OF_CIRCLE) ||
+           (type == Type::ELLIPTIC_ARC);
+}
+bool EntityBase::IsArcCurve() const {
+    return (type == Type::ARC_OF_CIRCLE) ||
+           (type == Type::ELLIPTIC_ARC);
 }
 Vector EntityBase::EndpointStart() const {
     if(type == Type::LINE_SEGMENT) {
         return Owner()->GetEntity(point[0])->PointGetNum();
     } else if(type == Type::CUBIC) {
         return CubicGetStartNum();
-    } else if(type == Type::ARC_OF_CIRCLE) {
+    } else if(type == Type::ARC_OF_CIRCLE ||
+              type == Type::ELLIPTIC_ARC) {
         return Owner()->GetEntity(point[1])->PointGetNum();
     } else ssassert(false, "Unexpected entity type");
 }
@@ -867,7 +874,8 @@ Vector EntityBase::EndpointFinish() const {
         return Owner()->GetEntity(point[1])->PointGetNum();
     } else if(type == Type::CUBIC) {
         return CubicGetFinishNum();
-    } else if(type == Type::ARC_OF_CIRCLE) {
+    } else if(type == Type::ARC_OF_CIRCLE ||
+              type == Type::ELLIPTIC_ARC) {
         return Owner()->GetEntity(point[2])->PointGetNum();
     } else ssassert(false, "Unexpected entity type");
 }
@@ -893,9 +901,11 @@ bool EntityBase::IsInPlane(Vector norm, double distance) const {
         }
 
         case Type::CIRCLE:
-        case Type::ARC_OF_CIRCLE: {
-            // If it is an (arc of) a circle, check whether the normals
-            // are parallel and the mid point is in the plane.
+        case Type::ARC_OF_CIRCLE:
+        case Type::ELLIPTIC_ARC: {
+            // If it is an (arc of a) circle or an elliptic arc, check
+            // whether the normals are parallel and the center is in the
+            // plane.
             Vector n = Normal()->NormalN();
             if (!norm.Equals(n) && !norm.Equals(n.Negated())) return false;
             return PointInPlane(Owner(), point[0], norm, distance);
@@ -971,6 +981,32 @@ void EntityBase::GenerateEquations(IdList<Equation,hEquation> *l) const {
             Expr *ra = Constraint::Distance(Owner(), workplane, point[0], point[1]);
             Expr *rb = Constraint::Distance(Owner(), workplane, point[0], point[2]);
             AddEq(l, ra->Minus(rb), 0);
+            break;
+        }
+
+        case Type::ELLIPTIC_ARC: {
+            // Copied entities have their defining points already fixed, so
+            // they generate no equations of their own.
+            if(Owner()->GetEntity(point[0])->type != Type::POINT_IN_2D) break;
+
+            // When the endpoints are constrained coincident the arc is a
+            // full turn; both endpoints would produce the identical curve
+            // equation, which the rank test would flag as redundant.
+            auto it = std::find_if(Owner()->constraint.begin(), Owner()->constraint.end(),
+                                   [&](ConstraintBase const &con) {
+                                       return (con.group == group) &&
+                                              (con.type == Constraint::Type::POINTS_COINCIDENT) &&
+                                              ((con.ptA == point[1] && con.ptB == point[2]) ||
+                                               (con.ptA == point[2] && con.ptB == point[1]));
+                                   });
+            if(it != Owner()->constraint.end()) {
+                break;
+            }
+
+            // Each endpoint stays on the same ellipse as the center, the
+            // major-axis endpoint, and the minor semi-axis distance move.
+            AddEq(l, EllipticArcPointOnCurveExpr(*this, point[1]), 0);
+            AddEq(l, EllipticArcPointOnCurveExpr(*this, point[2]), 1);
             break;
         }
 

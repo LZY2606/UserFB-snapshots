@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -1010,11 +1011,26 @@ void ConstraintBase::GenerateEquations(Sketch *sketch, IdList<Equation,hEquation
             EntityBase *arc  = sketch->GetEntity(entityA);
             EntityBase *line = sketch->GetEntity(entityB);
 
+            ExprVector ld = line->VectorGetExprs();
+
+            if(arc->type == Entity::Type::ELLIPTIC_ARC) {
+                // The true tangent of the elliptic arc at the chosen end
+                // point; an ellipse's tangent is not perpendicular to the
+                // center-to-endpoint vector, so don't substitute that.
+                ExprVector tangent = arc->EllipticArcTangentExprs(other);
+                if(workplane == EntityBase::FREE_IN_3D) {
+                    AddEq(l, tangent.Cross(ld), 0);
+                } else {
+                    EntityBase *w = sketch->GetEntity(workplane);
+                    ExprVector wn = w->Normal()->NormalExprsN();
+                    AddEq(l, tangent.Cross(ld).Dot(wn), 0);
+                }
+                return;
+            }
+
             ExprVector ac = sketch->GetEntity(arc->point[0])->PointGetExprs();
             ExprVector ap =
                 sketch->GetEntity(arc->point[other ? 2 : 1])->PointGetExprs();
-
-            ExprVector ld = line->VectorGetExprs();
 
             // The line is perpendicular to the radius
             AddEq(l, ld.Dot(ac.Minus(ap)), 0);
@@ -1063,6 +1079,10 @@ void ConstraintBase::GenerateEquations(Sketch *sketch, IdList<Equation,hEquation
                     // an endpoint; so that's normal to the tangent, not
                     // parallel.
                     parallel = !parallel;
+                } else if(e->type == Entity::Type::ELLIPTIC_ARC) {
+                    // The actual tangent of the ellipse at the chosen end
+                    // point, not the center-to-endpoint radius.
+                    dir[i] = e->EllipticArcTangentExprs(oth);
                 } else if(e->type == Entity::Type::CUBIC) { // BRANCH_ALWAYS_TAKEN
                     if(oth) {
                         dir[i] = e->CubicGetFinishTangentExprs();

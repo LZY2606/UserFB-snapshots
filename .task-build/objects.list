@@ -1,0 +1,14 @@
+.task-build/obj.rOyhOr/src_util.cpp.o
+.task-build/obj.rOyhOr/src_entity.cpp.o
+.task-build/obj.rOyhOr/src_expr.cpp.o
+.task-build/obj.rOyhOr/src_constrainteq.cpp.o
+.task-build/obj.rOyhOr/src_system.cpp.o
+.task-build/obj.rOyhOr/src_request.cpp.o
+.task-build/obj.rOyhOr/src_group.cpp.o
+.task-build/obj.rOyhOr/src_drawentity.cpp.o
+.task-build/obj.rOyhOr/src_style.cpp.o
+.task-build/obj.rOyhOr/src_polygon.cpp.o
+.task-build/obj.rOyhOr/src_srf_curve.cpp.o
+.task-build/obj.rOyhOr/src_srf_ratpoly.cpp.o
+.task-build/obj.rOyhOr/task_support_host.cpp.o
+.task-build/obj.rOyhOr/src_elliptic.cpp.o

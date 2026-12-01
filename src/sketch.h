@@ -414,6 +414,7 @@ public:
         CUBIC_PERIODIC         = 301,
         CIRCLE                 = 400,
         ARC_OF_CIRCLE          = 500,
+        ELLIPTIC_ARC           = 501,
         TTF_TEXT               = 600,
         IMAGE                  = 700,
         // A named parameter (variable) that can be used in dimensions.
@@ -510,6 +511,7 @@ public:
         CUBIC_PERIODIC         = 12001,
         CIRCLE                 = 13000,
         ARC_OF_CIRCLE          = 14000,
+        ELLIPTIC_ARC           = 14001,
         TTF_TEXT               = 15000,
         IMAGE                  = 16000
     };
@@ -611,6 +613,11 @@ public:
 
     Vector CubicGetStartNum() const;
     Vector CubicGetFinishNum() const;
+
+    // For an ELLIPTIC_ARC, the three-dimensional derivative of the curve
+    // with respect to its angle parameter, at the start (finish == false)
+    // or the finish (finish == true) endpoint. Not unitized.
+    ExprVector EllipticArcTangentExprs(bool finish) const;
     ExprVector CubicGetStartTangentExprs() const;
     ExprVector CubicGetFinishTangentExprs() const;
     Vector CubicGetStartTangentNum() const;
@@ -620,6 +627,9 @@ public:
     Vector EndpointStart() const;
     Vector EndpointFinish() const;
     bool IsInPlane(Vector norm, double distance) const;
+    // True for the curve entities whose defining points drive a native
+    // symbolic curve equation, i.e. circle arcs and elliptic arcs.
+    bool IsArcCurve() const;
 
     void RectGetPointsExprs(ExprVector *eap, ExprVector *ebp) const;
 

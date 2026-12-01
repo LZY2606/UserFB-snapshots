@@ -6,6 +6,7 @@
 // Copyright 2008-2013 Jonathan Westhues.
 //-----------------------------------------------------------------------------
 #include "solvespace.h"
+#include "elliptic.h"
 
 namespace SolveSpace {
 
@@ -101,6 +102,7 @@ void Entity::GetReferencePoints(std::vector<Vector> *refs) {
         case Type::WORKPLANE:
         case Type::CIRCLE:
         case Type::ARC_OF_CIRCLE:
+        case Type::ELLIPTIC_ARC:
         case Type::CUBIC:
         case Type::CUBIC_PERIODIC:
         case Type::TTF_TEXT:
@@ -470,6 +472,54 @@ void Entity::GenerateBezierCurves(SBezierList *sbl) const {
             break;
         }
 
+        case Type::ELLIPTIC_ARC: {
+            // Nothing to output if the sketch is being dragged through a
+            // degenerate axis; the same convention as the circle above.
+            Vector axisPoint = Owner()->GetEntity(point[3])->PointGetNum();
+            Vector centerPt  = Owner()->GetEntity(point[0])->PointGetNum();
+            double minorB    = Owner()->GetEntity(distance)->DistanceGetNum();
+            double majorA    = axisPoint.Minus(centerPt).Magnitude();
+            if(majorA < LENGTH_EPS || minorB < LENGTH_EPS) {
+                break;
+            }
+
+            EllipticArcFrame f = GetEllipticArcFrame(*this);
+
+            // Split into rational quadratics of no more than ninety degrees,
+            // since a single rational quadratic cannot represent a conic arc
+            // of more than half a turn.
+            int n = (int)ceil(f.sweep/(PI/2) - 1e-9);
+            if(n < 1) n = 1;
+            double dtheta = f.sweep / n;
+
+            for(int j = 0; j < n; j++) {
+                double theta0 = f.start + j*dtheta;
+                double theta1 = theta0 + dtheta;
+
+                Vector p0 = f.center.Plus(f.axisU.ScaledBy(cos(theta0)))
+                                      .Plus(f.axisV.ScaledBy(sin(theta0)));
+                Vector p2 = f.center.Plus(f.axisU.ScaledBy(cos(theta1)))
+                                      .Plus(f.axisV.ScaledBy(sin(theta1)));
+
+                // The tangent is dP/dtheta, so the control point sits on the
+                // intersection of the two endpoint tangent lines.
+                Vector t0 = f.axisV.ScaledBy(cos(theta0))
+                            .Minus(f.axisU.ScaledBy(sin(theta0)));
+                Vector t1 = f.axisV.ScaledBy(cos(theta1))
+                            .Minus(f.axisU.ScaledBy(sin(theta1)));
+
+                Vector p1 = Vector::AtIntersectionOfLines(p0, p0.Plus(t0),
+                                                          p2, p2.Plus(t1),
+                                                          NULL);
+
+                SBezier sb = SBezier::From(p0, p1, p2);
+                sb.weight[1] = cos(dtheta/2);
+                sb.entity = h.v;
+                sbl->l.Add(&sb);
+            }
+            break;
+        }
+
         case Type::TTF_TEXT: {
             Vector topLeft = Owner()->GetEntity(point[0])->PointGetNum();
             Vector botLeft = Owner()->GetEntity(point[1])->PointGetNum();
@@ -752,6 +802,7 @@ void Entity::Draw(DrawAs how, Canvas *canvas) {
         case Type::LINE_SEGMENT:
         case Type::CIRCLE:
         case Type::ARC_OF_CIRCLE:
+        case Type::ELLIPTIC_ARC:
         case Type::CUBIC:
         case Type::CUBIC_PERIODIC:
         case Type::TTF_TEXT: {

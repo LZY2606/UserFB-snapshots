@@ -212,6 +212,20 @@ void TextWindow::DescribeSelection() {
                 Printf(false, " circumference =  %Fi%s", SS.MmToString(2*M_PI*r).c_str());
                 break;
             }
+            case Entity::Type::ELLIPTIC_ARC: {
+                Printf(false, "%FtELLIPTIC ARC%E");
+                p = SK.GetEntity(e->point[0])->PointGetNum();
+                Printf(true,  "     center = " PT_AS_STR, COSTR(SK.GetEntity(e->point[0]), p));
+                p = SK.GetEntity(e->point[1])->PointGetNum();
+                Printf(true,  "  endpoints = " PT_AS_STR, COSTR(SK.GetEntity(e->point[1]), p));
+                p = SK.GetEntity(e->point[2])->PointGetNum();
+                Printf(false, "              " PT_AS_STR, COSTR(SK.GetEntity(e->point[2]), p));
+                p = SK.GetEntity(e->point[3])->PointGetNum();
+                Printf(true,  " axis point = " PT_AS_STR, COSTR(SK.GetEntity(e->point[3]), p));
+                double b = SK.GetEntity(e->distance)->DistanceGetNum();
+                Printf(false, " minor radius =  %Fi%s", SS.MmToString(b).c_str());
+                break;
+            }
             case Entity::Type::FACE_NORMAL_PT:
             case Entity::Type::FACE_XPROD:
             case Entity::Type::FACE_N_ROT_TRANS:

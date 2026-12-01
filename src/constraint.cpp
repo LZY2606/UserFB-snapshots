@@ -865,7 +865,9 @@ void Constraint::MenuConstrain(Command id) {
                       (gs.n == 2 || (gs.points == 1 && gs.n == 3))) {
                 Entity *line = SK.GetEntity(gs.entity[0]),
                        *arc  = SK.GetEntity(gs.entity[1]);
-                if(line->type == Entity::Type::ARC_OF_CIRCLE) {
+                if(arc->IsArcCurve() && line->type == Entity::Type::LINE_SEGMENT) {
+                    // already in the right order
+                } else if(line->IsArcCurve()) {
                     swap(line, arc);
                 }
                 if(!ConstrainArcLineTangent(

@@ -74,6 +74,7 @@ endif()
 add_library(slvs-solver INTERFACE)
 target_sources(slvs-solver INTERFACE
     dsc.h
+    elliptic.h
     expr.h
     handle.h
     param.h
@@ -81,6 +82,7 @@ target_sources(slvs-solver INTERFACE
     solvespace.h
 
     constrainteq.cpp
+    elliptic.cpp
     entity.cpp
     expr.cpp
     platform/platformbase.cpp
@@ -119,6 +121,7 @@ if(ENABLE_GUI OR ENABLE_CLI)
         ui.h
         render/render.h
         srf/surface.h
+        elliptic.h
 
         bsp.cpp
         clipboard.cpp

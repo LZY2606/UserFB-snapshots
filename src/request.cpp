@@ -32,6 +32,9 @@ static const EntReqMapping EntReqMap[] = {
 { Request::Type::CUBIC_PERIODIC,  Entity::Type::CUBIC_PERIODIC, 3,  true,   false,  false },
 { Request::Type::CIRCLE,          Entity::Type::CIRCLE,         1,  false,  true,   true  },
 { Request::Type::ARC_OF_CIRCLE,   Entity::Type::ARC_OF_CIRCLE,  3,  false,  true,   false },
+// center, start point, finish point, and the major-axis endpoint; the
+// minor semi-axis is the entity's distance. The normal is the workplane's.
+{ Request::Type::ELLIPTIC_ARC,    Entity::Type::ELLIPTIC_ARC,   4,  false,  true,   true  },
 { Request::Type::TTF_TEXT,        Entity::Type::TTF_TEXT,       4,  false,  true,   false },
 { Request::Type::IMAGE,           Entity::Type::IMAGE,          4,  false,  true,   false },
 };
@@ -236,6 +239,7 @@ std::string Request::DescriptionString() const {
             case Type::CUBIC_PERIODIC:  s = "periodic-cubic"; break;
             case Type::CIRCLE:          s = "circle";         break;
             case Type::ARC_OF_CIRCLE:   s = "arc-of-circle";  break;
+            case Type::ELLIPTIC_ARC:    s = "elliptic-arc";   break;
             case Type::TTF_TEXT:        s = "ttf-text";       break;
             case Type::IMAGE:           s = "image";          break;
             case Type::NAMED_PARAMETER:
