@@ -1460,6 +1460,8 @@ class SeekHead {
   constexpr static int32_t kSeekEntryCount = 5;
 
  private:
+  friend class Segment;
+
   // Returns the maximum size in bytes of one seek entry.
   uint64_t MaxEntrySize() const;
 
@@ -1519,6 +1521,8 @@ class SegmentInfo {
   // The file position of the duration element.
   int64_t duration_pos_;
 
+  friend class Segment;
+
   LIBWEBM_DISALLOW_COPY_AND_ASSIGN(SegmentInfo);
 };
 
@@ -1546,6 +1550,23 @@ class Segment {
   // Initializes |SegmentInfo| and returns result. Always returns false when
   // |ptr_writer| is NULL.
   bool Init(IMkvWriter* ptr_writer);
+
+  // Reopens a finalized, seekable WebM file produced by this library so that
+  // additional frames can be appended to the same Segment. |reader| is used to
+  // parse the existing metadata and block headers (frame payloads are never
+  // read), and |writer| must already be positioned at the end of the same
+  // bytes. Only ordinary kFile files are supported: a single known-length
+  // Segment with trailing Cues, one VP8/VP9 video track and at most one
+  // Vorbis/Opus audio track, no chunking, accurate cluster durations, cues
+  // before clusters, chapters, tags, encryption, block additions or lacing.
+  // On success the recovered tracks, timecode scale, clock boundary, header
+  // backfill positions and cue points are installed on this Segment; the
+  // caller may then use AddGenericFrame() and Finalize() without adding or
+  // configuring any tracks. |reader| is no longer needed once this returns.
+  // Returns false (without reading payloads, writing any bytes or moving the
+  // writer) when reading fails, the layout is unsupported, or a value is out of
+  // range. This API only accepts a freshly constructed Segment.
+  bool InitAppend(mkvparser::IMkvReader* reader, IMkvWriter* writer);
 
   // Adds a generic track to the segment.  Returns the newly-allocated
   // track object (which is owned by the segment) on success, NULL on
@@ -1794,6 +1815,21 @@ class Segment {
   // reflect the correct offsets.
   void MoveCuesBeforeClusters();
 
+  // Parses the existing file through |reader| and installs the recovered
+  // state for InitAppend(). Returns false on any unsupported layout, read
+  // failure or out-of-range value without writing to the writer.
+  bool RecoverAppendState(mkvparser::IMkvReader* reader);
+
+  // Creates the next cluster for an append session at the end of the existing
+  // clusters. Unlike MakeNewCluster(), it never touches the already finalized
+  // old clusters. Returns true on success.
+  bool MakeAppendCluster(uint64_t frame_timestamp_ns);
+
+  // Finalize() implementation used by sessions started with InitAppend().
+  // Rewrites the trailing Cues (old points first, then new ones), the
+  // SeekHead, Duration and Segment size without disturbing the old clusters.
+  bool FinalizeAppend();
+
   // This function recursively computes the correct cluster offsets (this is
   // done to move the Cues before Clusters). It recursively updates the change
   // in size (which indicates a change in cluster offset) until no sizes change.
@@ -1942,6 +1978,20 @@ class Segment {
 
   // If |duration_| is > 0, then explicitly set the duration of the segment.
   double duration_;
+
+  // Append-session state. When |appending_| is true this Segment was prepared
+  // with InitAppend() instead of Init(): |header_written_| stays true even
+  // though no header is (re)written, the recovered tracks and cue points are
+  // already installed, and the first accepted frame must start a fresh cluster
+  // after the old clusters. |append_failed_| latches a real write/backfill
+  // failure for the rest of the session.
+  bool appending_;
+  bool append_failed_;
+  bool append_first_frame_;
+  uint64_t append_old_end_ns_;
+  uint64_t append_max_end_ns_;
+  double append_old_duration_scaled_;
+  int64_t append_cues_pos_;  // absolute file position of the trailing Cues
 
   // Pointer to the writer objects. Not owned by this class.
   IMkvWriter* writer_cluster_;

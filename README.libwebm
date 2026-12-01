@@ -146,3 +146,67 @@ Bug reports
 Bug reports can be filed in the libwebm issue tracker:
 https://issues.webmproject.org/.
 For security reports, select 'Security report' from the Template dropdown.
+
+
+Appending to an existing WebM file
+
+A long recording split across processes can be continued into the same WebM
+Segment without remuxing the already-written data. mkvmuxer::Segment exposes
+InitAppend(), which reopens a finalized, seekable WebM file produced by this
+library and prepares the Segment so that subsequent AddGenericFrame() calls
+append new clusters and a Finalize() call rewrites the trailing Cues, the
+SeekHead reserved area, the Duration and the Segment size.
+
+Only ordinary kFile files are supported: a single, known-length Segment whose
+Cues are at the end, one VP8/VP9 video track and at most one Vorbis/Opus audio
+track, with no chunking, accurate cluster durations, cues-before-clusters,
+chapters, tags, encryption, block additions or lacing. InitAppend() reads only
+the existing metadata and block headers; it never reads a frame payload. The
+TimecodeScale may be any value; appended timestamps are absolute nanoseconds on
+the original time axis and are never reset or shifted. The first accepted
+frame must be a video keyframe and it starts a new cluster immediately after
+the old ones.
+
+Open the existing file for reading and, separately, for read-write without
+truncating it. The writer must be positioned at the end of the file before
+InitAppend(); the reader may be released once InitAppend() returns, while the
+writer is kept for the append session and the final Finalize().
+
+#include <cstdio>
+#include "mkvmuxer/mkvreader.h"
+#include "mkvmuxer/mkvwriter.h"
+#include "mkvmuxer/mkvmuxer.h"
+
+void ResumeRecording(const char* path) {
+  // "r+b" keeps the existing bytes; the truncating "wb"/Open() mode must not be
+  // used for the writer.
+  FILE* const file = std::fopen(path, "r+b");
+  if (file == NULL)
+    return;
+  if (std::fseek(file, 0, SEEK_END) != 0) {
+    std::fclose(file);
+    return;
+  }
+
+  mkvparser::MkvReader reader;
+  if (reader.Open(path) < 0) {
+    std::fclose(file);
+    return;
+  }
+
+  mkvmuxer::MkvWriter writer(file);  // Does not take ownership of |file|.
+  mkvmuxer::Segment segment;
+  if (!segment.InitAppend(&reader, &writer)) {
+    std::fclose(file);
+    return;
+  }
+
+  // No tracks are added or reconfigured: the recovered track numbers, codec
+  // configuration and timecode scale are already installed. Continue the
+  // timeline from where the previous process stopped.
+  // ... segment.AddGenericFrame(frame); ...
+  // ... segment.Finalize(); ...
+
+  std::fclose(file);
+}
+

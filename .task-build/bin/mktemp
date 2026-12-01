@@ -1,0 +1,6 @@
+#!/bin/bash
+if [ $# -eq 0 ]; then
+  base="${TMPDIR:-$PWD/.task-build/tmp}"
+  exec /usr/bin/mktemp "$base/tmp.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

@@ -1,0 +1,41 @@
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nfeCRchl' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-T4qFTui4' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eAIjOXto' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sdJwHKH9' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gu2HmMJp' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tgUqtxUz' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FSb8NmMH' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-n6hOYk9a' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ky2hrdXY' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ptREjRjG' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XX2Y0Qug' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ii17QR3r' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rXxGnyhj' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zUEQCdXI' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Axd5G4pE' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2SFXtnHe' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ElFGWbVb' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sukmIzEa' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lZaLPn9G' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NySyzfhy' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kBKGfIlx' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hbUu5btK' (errno=Operation not permitted)
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+CASE Reopen BasicTwoRounds checks=48
+CASE Reopen TrackConfig checks=20
+CASE Reopen NoPayloadReader checks=11
+CASE Reopen OddTimecodeAndCodecs checks=22
+GROUP Reopen cases=4 checks=101 COMPLETE
+CASE Timeline FirstFrameAndRejections checks=19
+CASE Timeline ForceNewClusterAndThreshold checks=11
+CASE Timeline TailAudioDrain checks=44
+GROUP Timeline cases=3 checks=74 COMPLETE
+CASE Failure ReadAndWrite checks=15
+CASE Failure UnsupportedLayout checks=8
+CASE Failure NoAppendThenReappend checks=10
+GROUP Failure cases=3 checks=33 COMPLETE
+TARGET_COMPLETE cases=10
+BASELINE audio frames=7 blocks=7 laced=0 clusters=1 bytes_preserved=yes timestamps_preserved=yes
+BASELINE av frames=11 blocks=11 laced=0 clusters=4 bytes_preserved=yes timestamps_preserved=yes
+BASELINE sample_remux frames=11 blocks=11 laced=0 clusters=4 bytes_preserved=yes timestamps_preserved=yes
+OLD_PATHS roundtrip_audio=PASS roundtrip_av=PASS upstream_sample=PASS

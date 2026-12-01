@@ -3151,6 +3151,99 @@ void SegmentInfo::set_writing_app(const char* app) {
 //
 // Segment Class
 
+namespace {
+
+// One cue point recovered from the trailing Cues element.
+struct AppendCue {
+  long long timecode;
+  long long track;
+  long long cluster_pos;  // relative to the Segment payload
+  long long block_number;
+};
+
+// One level-1 Cluster element boundary recovered from the file.
+struct AppendClusterBoundary {
+  long long element_start;  // absolute file position
+  long long element_size;  // total size including the element header
+};
+
+// Reads an EBML element header at |*pos|. On success sets |id| and |size|
+// (the payload size, or -1 for an unknown/EBML-live size) and advances |*pos|
+// to the start of the payload. Only the header bytes are ever read.
+bool AppendReadHeader(mkvparser::IMkvReader* reader, long long limit,
+                      long long* pos, long long* id, long long* size) {
+  if (!reader || !pos || pos[0] < 0)
+    return false;
+
+  long id_len = 0;
+  const long long read_id = mkvparser::ReadID(reader, *pos, id_len);
+  if (read_id < 0 || id_len < 1 || id_len > 4)
+    return false;
+
+  long size_len = 0;
+  if (mkvparser::GetUIntLength(reader, *pos + id_len, size_len) < 0 ||
+      size_len < 1 || size_len > 8)
+    return false;
+
+  const long long coded_size =
+      mkvparser::ReadUInt(reader, *pos + id_len, size_len);
+  if (coded_size < 0)
+    return false;
+
+  const long long payload_start = *pos + id_len + size_len;
+  if (payload_start > limit)
+    return false;
+
+  const long long unknown_size = (1LL << (7 * size_len)) - 1;
+  if (coded_size == unknown_size) {
+    *size = -1;
+  } else if (coded_size < 0 || payload_start + coded_size > limit) {
+    return false;
+  } else {
+    *size = coded_size;
+  }
+
+  *id = read_id;
+  *pos = payload_start;
+  return true;
+}
+
+// Parses the 4-byte (or longer track number) Block header at |payload_start|.
+// Reads only the track number, the signed 16-bit relative timecode and the
+// flags byte. Returns false (and reports lacing) without touching the frame
+// payload.
+bool AppendReadBlockHeader(mkvparser::IMkvReader* reader,
+                           long long payload_start, long long payload_stop,
+                           long long* track, long long* rel_timecode,
+                           bool* laced) {
+  long track_len = 0;
+  const long long track_number =
+      mkvparser::ReadUInt(reader, payload_start, track_len);
+  if (track_number <= 0 || track_len < 1)
+    return false;
+
+  const long long timecode_pos = payload_start + track_len;
+  if (timecode_pos + 3 > payload_stop)
+    return false;
+
+  long long rel = 0;
+  if (mkvparser::UnserializeInt(reader, timecode_pos, 2, rel) != 0)
+    return false;
+  if (rel < SHRT_MIN || rel > SHRT_MAX)
+    return false;
+
+  unsigned char flags = 0;
+  if (reader->Read(timecode_pos + 2, 1, &flags) != 0)
+    return false;
+
+  *track = track_number;
+  *rel_timecode = rel;
+  *laced = (flags & 0x06) != 0;
+  return true;
+}
+
+}  // namespace
+
 Segment::Segment()
     : chunk_count_(0),
       chunk_name_(NULL),
@@ -3186,6 +3279,13 @@ Segment::Segment()
       doc_type_version_(kDefaultDocTypeVersion),
       doc_type_version_written_(0),
       duration_(0.0),
+      appending_(false),
+      append_failed_(false),
+      append_first_frame_(false),
+      append_old_end_ns_(0),
+      append_max_end_ns_(0),
+      append_old_duration_scaled_(-1.0),
+      append_cues_pos_(-1),
       writer_cluster_(NULL),
       writer_cues_(NULL),
       writer_header_(NULL) {
@@ -3297,6 +3397,1016 @@ bool Segment::Init(IMkvWriter* ptr_writer) {
   return segment_info_.Init();
 }
 
+bool Segment::InitAppend(mkvparser::IMkvReader* reader, IMkvWriter* writer) {
+  // Only a freshly constructed Segment may be reused for an append.
+  if (!reader || !writer || header_written_ || appending_ ||
+      writer_cluster_ != NULL || tracks_.track_entries_size() != 0 ||
+      cluster_list_size_ != 0 || frames_size_ != 0) {
+    return false;
+  }
+
+  if (!writer->Seekable())
+    return false;
+
+  const int64_t writer_start = writer->Position();
+  if (writer_start < 0)
+    return false;
+
+  long long file_length = -1;
+  long long available = -1;
+  if (reader->Length(&file_length, &available) != 0 || file_length <= 0 ||
+      available != file_length) {
+    return false;
+  }
+
+  // RecoverAppendState() performs only metadata/block-header reads and never
+  // touches the writer. Bail before installing anything if it fails.
+  if (!RecoverAppendState(reader))
+    return false;
+
+  // The writer must already be parked at the end of the same bytes.
+  if (writer->Position() != writer_start || writer_start != file_length)
+    return false;
+
+  writer_cluster_ = writer;
+  writer_cues_ = writer;
+  writer_header_ = writer;
+
+  // The recovered header is already on disk; CheckHeaderInfo() must be a
+  // no-op for this Segment.
+  header_written_ = true;
+  appending_ = true;
+  append_first_frame_ = true;
+  mode_ = kFile;
+  chunking_ = false;
+  accurate_cluster_duration_ = false;
+  fixed_size_cluster_timecode_ = false;
+  estimate_file_duration_ = false;
+  cues_position_ = kAfterClusters;
+  output_cues_ = true;
+
+  memset(&track_frames_written_, 0,
+         sizeof(track_frames_written_[0]) * kMaxTrackNumber);
+  memset(&last_track_timestamp_, 0,
+         sizeof(last_track_timestamp_[0]) * kMaxTrackNumber);
+  return true;
+}
+
+bool Segment::RecoverAppendState(mkvparser::IMkvReader* reader) {
+  long long total = -1;
+  long long available = -1;
+  if (reader->Length(&total, &available) != 0 || total <= 0 ||
+      available != total) {
+    return false;
+  }
+
+  // EBML header.
+  mkvparser::EBMLHeader ebml_header;
+  long long pos = 0;
+  if (ebml_header.Parse(reader, pos) != 0 || pos <= 0 || pos >= total)
+    return false;
+  if (ebml_header.m_docType == NULL ||
+      strcmp(ebml_header.m_docType, kDocTypeWebm) != 0 ||
+      ebml_header.m_docTypeVersion <= 0) {
+    return false;
+  }
+  const int64_t ebml_header_end = pos;
+  doc_type_version_ = static_cast<uint32_t>(ebml_header.m_docTypeVersion);
+  doc_type_version_written_ = doc_type_version_;
+  ebml_header_size_ = static_cast<int32_t>(ebml_header_end);
+
+  // The single, known-length Segment element.
+  const int64_t segment_element_start = pos;
+  long long segment_id = 0;
+  long long segment_size = 0;
+  if (!AppendReadHeader(reader, total, &pos, &segment_id, &segment_size) ||
+      segment_id != libwebm::kMkvSegment || segment_size <= 0) {
+    return false;
+  }
+  const int64_t segment_payload_start = pos;
+  const int64_t segment_payload_stop = segment_payload_start + segment_size;
+  if (segment_payload_stop != total)
+    return false;
+  payload_pos_ = segment_payload_start;
+  // Locate the segment size field for Finalize(). The Segment ID (0x18538067)
+  // is always 4 bytes.
+  long segment_size_len = 0;
+  {
+    const int64_t size_field_pos = segment_element_start + 4;
+    if (mkvparser::GetUIntLength(reader, size_field_pos, segment_size_len) !=
+            0 ||
+        segment_size_len != 8 ||
+        size_field_pos + segment_size_len != segment_payload_start) {
+      return false;
+    }
+    size_position_ = size_field_pos;
+  }
+
+  // Walk the level-1 elements.
+  int64_t seek_head_start = -1;
+  int64_t seek_head_stop = -1;
+  int64_t info_start = -1;
+  int64_t tracks_start = -1;
+  int64_t tracks_stop = -1;
+  int64_t cues_start = -1;
+  int64_t cues_stop = -1;
+  std::vector<AppendClusterBoundary> old_clusters;
+
+  long long scan = segment_payload_start;
+  while (scan < segment_payload_stop) {
+    const int64_t element_header_pos = scan;
+    long long id = 0;
+    long long size = 0;
+    if (!AppendReadHeader(reader, segment_payload_stop, &scan, &id, &size) ||
+        size <= 0 || scan + size > segment_payload_stop) {
+      return false;
+    }
+    const long long payload = scan;
+    const long long stop = payload + size;
+
+    switch (id) {
+      case libwebm::kMkvSeekHead:
+        if (seek_head_start >= 0)
+          return false;
+        seek_head_start = element_header_pos;
+        seek_head_stop = stop;
+        break;
+      case libwebm::kMkvInfo:
+        if (info_start >= 0)
+          return false;
+        info_start = element_header_pos;
+        break;
+      case libwebm::kMkvTracks:
+        if (tracks_start >= 0)
+          return false;
+        tracks_start = element_header_pos;
+        tracks_stop = stop;
+        break;
+      case libwebm::kMkvCues:
+        if (cues_start >= 0)
+          return false;
+        cues_start = element_header_pos;
+        cues_stop = stop;
+        break;
+      case libwebm::kMkvCluster: {
+        // libwebm always writes the cluster size as an 8-byte field.
+        long cluster_size_len = 0;
+        if (mkvparser::GetUIntLength(reader, element_header_pos + 4,
+                                     cluster_size_len) != 0 ||
+            cluster_size_len != 8) {
+          return false;
+        }
+        old_clusters.push_back(
+            AppendClusterBoundary{element_header_pos,
+                                  stop - element_header_pos});
+        break;
+      }
+      case libwebm::kMkvChapters:
+      case libwebm::kMkvTags:
+        // Unsupported layout.
+        return false;
+      case libwebm::kMkvVoid:
+        // libwebm pads the reserved SeekHead region (and may pad elsewhere)
+        // with Void elements; they carry no state and are safe to skip.
+        break;
+      default:
+        // Support is limited to the elements libwebm writes; any other
+        // level-1 element means an unsupported layout.
+        return false;
+    }
+    scan = stop;
+  }
+
+  // Required layout: SeekHead, Info, Tracks, at least one Cluster, trailing
+  // Cues.
+  if (seek_head_start < 0 || info_start < 0 || tracks_start < 0 ||
+      cues_start < 0 || old_clusters.empty()) {
+    return false;
+  }
+  if (!(seek_head_start < info_start && info_start < tracks_start &&
+        tracks_start < old_clusters.front().element_start &&
+        old_clusters.back().element_start < cues_start &&
+        cues_stop == total)) {
+    return false;
+  }
+  // The Cues must be the last element and nothing may follow them.
+  append_cues_pos_ = cues_start;
+
+  // Parse the SeekHead. It must reserve a single trailing position for Cues.
+  {
+    long long p = seek_head_start;
+    long long head_id = 0;
+    long long head_size = 0;
+    if (!AppendReadHeader(reader, segment_payload_stop, &p, &head_id,
+                          &head_size) ||
+        head_id != libwebm::kMkvSeekHead || head_size <= 0) {
+      return false;
+    }
+    long long seek_cues_relative = -1;
+    int seek_count = 0;
+    std::vector<std::pair<uint32_t, uint64_t> > seek_entries;
+    while (p < seek_head_stop) {
+      long long seek_id = 0;
+      long long seek_size = 0;
+      if (!AppendReadHeader(reader, seek_head_stop, &p, &seek_id,
+                            &seek_size) ||
+          seek_id != libwebm::kMkvSeek || seek_size <= 0) {
+        return false;
+      }
+      long long target_id = 0;
+      long long target_pos = -1;
+      long long sp = p;
+      while (sp < p + seek_size) {
+        long long child_id = 0;
+        long long child_size = 0;
+        if (!AppendReadHeader(reader, p + seek_size, &sp, &child_id,
+                              &child_size) ||
+            child_size < 0) {
+          return false;
+        }
+        if (child_id == libwebm::kMkvSeekID) {
+          if (child_size < 1 || child_size > 4)
+            return false;
+          long id_len = 0;
+          target_id = mkvparser::ReadID(reader, sp, id_len);
+          if (target_id < 0 || id_len != child_size)
+            return false;
+        } else if (child_id == libwebm::kMkvSeekPosition) {
+          const long long value =
+              mkvparser::UnserializeUInt(reader, sp, child_size);
+          if (value < 0)
+            return false;
+          target_pos = value;
+        }
+        sp += child_size;
+      }
+      if (target_pos < 0 || target_id <= 0)
+        return false;
+      if (target_id == libwebm::kMkvCues) {
+        if (seek_cues_relative >= 0)
+          return false;
+        seek_cues_relative = target_pos;
+      }
+      seek_entries.push_back(std::make_pair(
+          static_cast<uint32_t>(target_id),
+          static_cast<uint64_t>(target_pos)));
+      ++seek_count;
+      p += seek_size;
+    }
+    if (seek_count < 1 || seek_cues_relative < 0 ||
+        seek_count > SeekHead::kSeekEntryCount) {
+      return false;
+    }
+    (void)seek_cues_relative;
+    // Reinstall every original SeekHead entry so the reserved region is
+    // rewritten with the same set of targets (only the Cues position changes).
+    for (size_t i = 0; i < seek_entries.size(); ++i) {
+      if (!seek_head_.AddSeekEntry(seek_entries[i].first,
+                                   seek_entries[i].second)) {
+        return false;
+      }
+    }
+  }
+
+  // Parse the Info element (TimecodeScale, Duration).
+  uint64_t timecode_scale = 1000000ULL;
+  double old_duration_scaled = -1.0;
+  int64_t duration_element_pos = -1;
+  {
+    long long p = info_start;
+    long long id = 0;
+    long long size = 0;
+    if (!AppendReadHeader(reader, segment_payload_stop, &p, &id, &size) ||
+        id != libwebm::kMkvInfo || size <= 0) {
+      return false;
+    }
+    const long long info_end = p + size;
+    while (p < info_end) {
+      const long long child_pos = p;
+      long long child_id = 0;
+      long long child_size = 0;
+      if (!AppendReadHeader(reader, info_end, &p, &child_id, &child_size) ||
+          child_size < 0 || p + child_size > info_end) {
+        return false;
+      }
+      if (child_id == libwebm::kMkvTimecodeScale) {
+        const long long value =
+            mkvparser::UnserializeUInt(reader, p, child_size);
+        if (value <= 0)
+          return false;
+        timecode_scale = static_cast<uint64_t>(value);
+      } else if (child_id == libwebm::kMkvDuration) {
+        // libwebm always serializes Duration as a 4-byte float so the element
+        // can be rewritten in place without changing the layout.
+        if (child_size != 4)
+          return false;
+        double duration_value = 0.0;
+        if (mkvparser::UnserializeFloat(reader, p, child_size,
+                                        duration_value) != 0 ||
+            duration_value < 0.0) {
+          return false;
+        }
+        old_duration_scaled = duration_value;
+        duration_element_pos = child_pos;
+      }
+      p += child_size;
+    }
+    if (p != info_end)
+      return false;
+  }
+  if (timecode_scale == 0)
+    return false;
+  // A libwebm kFile file always carries a Duration element that can be
+  // rewritten on finalize.
+  if (duration_element_pos < 0)
+    return false;
+  segment_info_.set_timecode_scale(timecode_scale);
+  segment_info_.set_duration(old_duration_scaled);
+  segment_info_.duration_pos_ = duration_element_pos;
+  append_old_duration_scaled_ = old_duration_scaled;
+  // Keep |duration_| unset so Finalize() recomputes from the frame endpoints.
+  duration_ = 0.0;
+
+  // Parse the Tracks element and rebuild equivalent muxer Track objects.
+  if (!tracks_start || tracks_stop <= tracks_start)
+    return false;
+  {
+    long long p = tracks_start;
+    long long id = 0;
+    long long size = 0;
+    if (!AppendReadHeader(reader, segment_payload_stop, &p, &id, &size) ||
+        id != libwebm::kMkvTracks || size <= 0) {
+      return false;
+    }
+    const long long tracks_end = p + size;
+    bool have_video = false;
+    bool have_audio = false;
+    while (p < tracks_end) {
+      long long entry_id = 0;
+      long long entry_size = 0;
+      if (!AppendReadHeader(reader, tracks_end, &p, &entry_id, &entry_size) ||
+          entry_id != libwebm::kMkvTrackEntry || entry_size <= 0) {
+        return false;
+      }
+      const long long entry_end = p + entry_size;
+
+      long long track_number = -1;
+      long long track_uid = -1;
+      long long track_type = -1;
+      long long default_duration = 0;
+      long long codec_delay = 0;
+      long long seek_pre_roll = 0;
+      long long max_block_additional_id = 0;
+      std::string codec_id;
+      long long codec_private_pos = -1;
+      long long codec_private_size = 0;
+      long long video_width = -1;
+      long long video_height = -1;
+      double audio_rate = -1.0;
+      long long audio_channels = -1;
+      long long audio_bit_depth = 0;
+      bool flag_lacing = false;
+      bool saw_flag_lacing = false;
+      long long content_encodings = 0;
+
+      long long tp = p;
+      while (tp < entry_end) {
+        long long child_id = 0;
+        long long child_size = 0;
+        if (!AppendReadHeader(reader, entry_end, &tp, &child_id, &child_size) ||
+            child_size < 0 || tp + child_size > entry_end) {
+          return false;
+        }
+        switch (child_id) {
+          case libwebm::kMkvTrackNumber: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value <= 0 ||
+                value > static_cast<long long>(kMaxTrackNumber))
+              return false;
+            track_number = value;
+            break;
+          }
+          case libwebm::kMkvTrackUID: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value <= 0)
+              return false;
+            track_uid = value;
+            break;
+          }
+          case libwebm::kMkvTrackType: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value <= 0)
+              return false;
+            track_type = value;
+            break;
+          }
+          case libwebm::kMkvFlagLacing: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value < 0)
+              return false;
+            flag_lacing = value != 0;
+            saw_flag_lacing = true;
+            break;
+          }
+          case libwebm::kMkvDefaultDuration: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value < 0)
+              return false;
+            default_duration = value;
+            break;
+          }
+          case libwebm::kMkvCodecDelay: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value < 0)
+              return false;
+            codec_delay = value;
+            break;
+          }
+          case libwebm::kMkvSeekPreRoll: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value < 0)
+              return false;
+            seek_pre_roll = value;
+            break;
+          }
+          case libwebm::kMkvMaxBlockAdditionID: {
+            const long long value =
+                mkvparser::UnserializeUInt(reader, tp, child_size);
+            if (value < 0)
+              return false;
+            max_block_additional_id = value;
+            break;
+          }
+          case libwebm::kMkvCodecID: {
+            char* str = NULL;
+            if (mkvparser::UnserializeString(reader, tp, child_size, str) !=
+                    0 ||
+                str == NULL) {
+              return false;
+            }
+            codec_id.assign(str);
+            delete[] str;
+            break;
+          }
+          case libwebm::kMkvCodecPrivate:
+            if (child_size <= 0)
+              return false;
+            codec_private_pos = tp;
+            codec_private_size = child_size;
+            break;
+          case libwebm::kMkvContentEncodings:
+            ++content_encodings;
+            break;
+          case libwebm::kMkvVideo: {
+            long long vp = tp;
+            const long long video_end = tp + child_size;
+            while (vp < video_end) {
+              long long v_id = 0;
+              long long v_size = 0;
+              if (!AppendReadHeader(reader, video_end, &vp, &v_id, &v_size) ||
+                  v_size < 0 || vp + v_size > video_end) {
+                return false;
+              }
+              if (v_id == libwebm::kMkvPixelWidth) {
+                video_width =
+                    mkvparser::UnserializeUInt(reader, vp, v_size);
+              } else if (v_id == libwebm::kMkvPixelHeight) {
+                video_height =
+                    mkvparser::UnserializeUInt(reader, vp, v_size);
+              }
+              vp += v_size;
+            }
+            break;
+          }
+          case libwebm::kMkvAudio: {
+            long long ap = tp;
+            const long long audio_end = tp + child_size;
+            while (ap < audio_end) {
+              long long a_id = 0;
+              long long a_size = 0;
+              if (!AppendReadHeader(reader, audio_end, &ap, &a_id, &a_size) ||
+                  a_size < 0 || ap + a_size > audio_end) {
+                return false;
+              }
+              if (a_id == libwebm::kMkvSamplingFrequency) {
+                if (mkvparser::UnserializeFloat(reader, ap, a_size,
+                                                 audio_rate) != 0 ||
+                    audio_rate <= 0.0) {
+                  return false;
+                }
+              } else if (a_id == libwebm::kMkvChannels) {
+                audio_channels =
+                    mkvparser::UnserializeUInt(reader, ap, a_size);
+              } else if (a_id == libwebm::kMkvBitDepth) {
+                audio_bit_depth =
+                    mkvparser::UnserializeUInt(reader, ap, a_size);
+              }
+              ap += a_size;
+            }
+            break;
+          }
+          default:
+            break;
+        }
+        tp += child_size;
+      }
+
+      if (track_number <= 0 || track_uid <= 0 || track_type <= 0 ||
+          codec_id.empty()) {
+        return false;
+      }
+      if (content_encodings != 0 || max_block_additional_id != 0 ||
+          (saw_flag_lacing && flag_lacing)) {
+        return false;
+      }
+
+      Track* mux_track = NULL;
+      if (track_type == Tracks::kVideo) {
+        if (have_video ||
+            (codec_id != Tracks::kVp8CodecId &&
+             codec_id != Tracks::kVp9CodecId) ||
+            video_width <= 0 || video_height <= 0) {
+          return false;
+        }
+        VideoTrack* const video_track = new (std::nothrow) VideoTrack(&seed_);
+        if (!video_track)
+          return false;
+        video_track->set_type(Tracks::kVideo);
+        video_track->set_codec_id(codec_id.c_str());
+        video_track->set_width(static_cast<int32_t>(video_width));
+        video_track->set_height(static_cast<int32_t>(video_height));
+        video_track->set_pixel_width(static_cast<uint64_t>(video_width));
+        video_track->set_pixel_height(static_cast<uint64_t>(video_height));
+        mux_track = video_track;
+        have_video = true;
+        has_video_ = true;
+      } else if (track_type == Tracks::kAudio) {
+        if (have_audio ||
+            (codec_id != Tracks::kVorbisCodecId &&
+             codec_id != Tracks::kOpusCodecId) ||
+            audio_channels <= 0 || audio_rate <= 0.0) {
+          return false;
+        }
+        AudioTrack* const audio_track = new (std::nothrow) AudioTrack(&seed_);
+        if (!audio_track)
+          return false;
+        audio_track->set_type(Tracks::kAudio);
+        audio_track->set_codec_id(codec_id.c_str());
+        audio_track->set_channels(static_cast<uint64_t>(audio_channels));
+        audio_track->set_sample_rate(audio_rate);
+        if (audio_bit_depth > 0)
+          audio_track->set_bit_depth(static_cast<uint64_t>(audio_bit_depth));
+        mux_track = audio_track;
+        have_audio = true;
+      } else {
+        return false;
+      }
+
+      mux_track->set_number(static_cast<uint64_t>(track_number));
+      mux_track->set_uid(static_cast<uint64_t>(track_uid));
+      if (default_duration > 0)
+        mux_track->set_default_duration(
+            static_cast<uint64_t>(default_duration));
+      if (codec_delay > 0)
+        mux_track->set_codec_delay(static_cast<uint64_t>(codec_delay));
+      if (seek_pre_roll > 0)
+        mux_track->set_seek_pre_roll(static_cast<uint64_t>(seek_pre_roll));
+      if (codec_private_size > 0) {
+        // CodecPrivate is container metadata (not a frame payload); read it so
+        // the recovered track serializes identically.
+        std::vector<unsigned char> private_bytes(
+            static_cast<size_t>(codec_private_size));
+        if (reader->Read(codec_private_pos,
+                         static_cast<long>(codec_private_size),
+                         private_bytes.data()) != 0) {
+          delete mux_track;
+          return false;
+        }
+        if (!mux_track->SetCodecPrivate(private_bytes.data(),
+                                        static_cast<uint64_t>(codec_private_size))) {
+          delete mux_track;
+          return false;
+        }
+      }
+
+      if (!tracks_.AddTrack(mux_track, static_cast<int32_t>(track_number))) {
+        delete mux_track;
+        return false;
+      }
+      p = entry_end;
+    }
+    if (p != tracks_end || !have_video)
+      return false;
+  }
+
+  // Recover the Cue points and the old clock boundary.
+  uint64_t max_old_timestamp = 0;
+  bool have_old_block = false;
+  {
+    long long p = cues_start;
+    long long id = 0;
+    long long size = 0;
+    if (!AppendReadHeader(reader, total, &p, &id, &size) ||
+        id != libwebm::kMkvCues || size <= 0) {
+      return false;
+    }
+    const long long cues_end = p + size;
+    while (p < cues_end) {
+      long long cp_id = 0;
+      long long cp_size = 0;
+      if (!AppendReadHeader(reader, cues_end, &p, &cp_id, &cp_size) ||
+          cp_id != libwebm::kMkvCuePoint || cp_size <= 0) {
+        return false;
+      }
+      const long long cp_end = p + cp_size;
+      long long cue_timecode = -1;
+      long long cue_track = -1;
+      long long cue_cluster_pos = -1;
+      long long cue_block_number = 1;
+      long long cp = p;
+      while (cp < cp_end) {
+        long long child_id = 0;
+        long long child_size = 0;
+        if (!AppendReadHeader(reader, cp_end, &cp, &child_id, &child_size) ||
+            child_size < 0 || cp + child_size > cp_end) {
+          return false;
+        }
+        if (child_id == libwebm::kMkvCueTime) {
+          cue_timecode = mkvparser::UnserializeUInt(reader, cp, child_size);
+        } else if (child_id == libwebm::kMkvCueTrackPositions) {
+          long long tp = cp;
+          const long long tp_end = cp + child_size;
+          while (tp < tp_end) {
+            long long tp_id = 0;
+            long long tp_size = 0;
+            if (!AppendReadHeader(reader, tp_end, &tp, &tp_id, &tp_size) ||
+                tp_size < 0 || tp + tp_size > tp_end) {
+              return false;
+            }
+            if (tp_id == libwebm::kMkvCueTrack) {
+              cue_track = mkvparser::UnserializeUInt(reader, tp, tp_size);
+            } else if (tp_id == libwebm::kMkvCueClusterPosition) {
+              cue_cluster_pos =
+                  mkvparser::UnserializeUInt(reader, tp, tp_size);
+            } else if (tp_id == libwebm::kMkvCueBlockNumber) {
+              cue_block_number =
+                  mkvparser::UnserializeUInt(reader, tp, tp_size);
+            }
+            tp += tp_size;
+          }
+        }
+        cp += child_size;
+      }
+      if (cue_timecode < 0 || cue_track <= 0 || cue_cluster_pos < 0 ||
+          cue_block_number <= 0) {
+        return false;
+      }
+      CuePoint* const cue = new (std::nothrow) CuePoint();
+      if (!cue)
+        return false;
+      cue->set_time(static_cast<uint64_t>(cue_timecode));
+      cue->set_track(static_cast<uint64_t>(cue_track));
+      cue->set_cluster_pos(static_cast<uint64_t>(cue_cluster_pos));
+      cue->set_block_number(static_cast<uint64_t>(cue_block_number));
+      if (!cues_.AddCue(cue)) {
+        delete cue;
+        return false;
+      }
+      p = cp_end;
+    }
+    if (p != cues_end || cues_.cue_entries_size() == 0)
+      return false;
+  }
+
+  // Walk every old cluster's block headers to recover the maximum block
+  // timestamp and verify the no-lacing/known-size invariants. Frame payloads
+  // are never read.
+  for (size_t i = 0; i < old_clusters.size(); ++i) {
+    const AppendClusterBoundary& boundary = old_clusters[i];
+    long long p = boundary.element_start;
+    long long id = 0;
+    long long size = 0;
+    if (!AppendReadHeader(reader, total, &p, &id, &size) ||
+        id != libwebm::kMkvCluster || size <= 0) {
+      return false;
+    }
+    const long long cluster_end = p + size;
+    long long cluster_timecode = -1;
+    while (p < cluster_end) {
+      const long long block_element_start = p;
+      long long block_id = 0;
+      long long block_size = 0;
+      if (!AppendReadHeader(reader, cluster_end, &p, &block_id, &block_size) ||
+          block_size <= 0 || p + block_size > cluster_end) {
+        return false;
+      }
+      if (block_id == libwebm::kMkvTimecode) {
+        cluster_timecode =
+            mkvparser::UnserializeUInt(reader, p, block_size);
+        if (cluster_timecode < 0)
+          return false;
+        p += block_size;
+        continue;
+      }
+      if (block_id != libwebm::kMkvSimpleBlock &&
+          block_id != libwebm::kMkvBlockGroup) {
+        p += block_size;
+        continue;
+      }
+      if (cluster_timecode < 0)
+        return false;
+
+      long long block_payload_start = p;
+      long long block_payload_stop = p + block_size;
+      if (block_id == libwebm::kMkvBlockGroup) {
+        // Descend to the nested Block element.
+        bool found_block = false;
+        long long gp = p;
+        while (gp < block_payload_stop) {
+          long long g_id = 0;
+          long long g_size = 0;
+          if (!AppendReadHeader(reader, block_payload_stop, &gp, &g_id,
+                                &g_size) ||
+              g_size < 0 || gp + g_size > block_payload_stop) {
+            return false;
+          }
+          if (g_id == libwebm::kMkvBlock) {
+            block_payload_start = gp;
+            block_payload_stop = gp + g_size;
+            found_block = true;
+            gp += g_size;
+            break;
+          }
+          gp += g_size;
+        }
+        if (!found_block)
+          return false;
+      }
+
+      long long block_track = -1;
+      long long rel_timecode = 0;
+      bool laced = false;
+      if (!AppendReadBlockHeader(reader, block_payload_start,
+                                 block_payload_stop, &block_track,
+                                 &rel_timecode, &laced) ||
+          laced) {
+        return false;
+      }
+      if (!tracks_.GetTrackByNumber(static_cast<uint64_t>(block_track)))
+        return false;
+      const long long abs_timecode = cluster_timecode + rel_timecode;
+      if (abs_timecode < 0 || rel_timecode < 0)
+        return false;
+      const uint64_t timestamp_ns =
+          static_cast<uint64_t>(abs_timecode) * timecode_scale;
+      if (timestamp_ns > max_old_timestamp || !have_old_block)
+        max_old_timestamp = timestamp_ns;
+      have_old_block = true;
+      (void)block_element_start;
+      p += block_size;
+    }
+    if (p != cluster_end)
+      return false;
+  }
+
+  if (!have_old_block)
+    return false;
+
+  append_old_end_ns_ = max_old_timestamp;
+  append_max_end_ns_ = max_old_timestamp;
+  last_timestamp_ = max_old_timestamp;
+
+  // The SeekHead entries were reinstalled while parsing the SeekHead; only the
+  // reserved region's file position still needs to be recorded.
+  seek_head_.start_pos_ = seek_head_start;
+
+  // The recovered Cues track is the video track (the only track that gets cue
+  // points in this library's output).
+  for (uint32_t i = 0; i < tracks_.track_entries_size(); ++i) {
+    const Track* const track = tracks_.GetTrackByIndex(i);
+    if (track && tracks_.TrackIsVideo(track->number())) {
+      cues_track_ = track->number();
+      break;
+    }
+  }
+  if (cues_track_ == 0)
+    return false;
+
+  // cluster_end_offset_ marks the end of the old cluster payloads; the new
+  // clusters begin exactly where the old Cues element started.
+  cluster_end_offset_ = cues_start;
+  return true;
+}
+
+bool Segment::MakeAppendCluster(uint64_t frame_timestamp_ns) {
+  if (!appending_ || append_failed_)
+    return false;
+
+  const int32_t new_size = cluster_list_size_ + 1;
+  if (new_size > cluster_list_capacity_) {
+    const int32_t new_capacity =
+        (cluster_list_capacity_ <= 0) ? 1 : cluster_list_capacity_ * 2;
+    Cluster** const clusters =
+        new (std::nothrow) Cluster*[new_capacity];  // NOLINT
+    if (!clusters) {
+      append_failed_ = true;
+      return false;
+    }
+    for (int32_t i = 0; i < cluster_list_size_; ++i)
+      clusters[i] = cluster_list_[i];
+    delete[] cluster_list_;
+    cluster_list_ = clusters;
+    cluster_list_capacity_ = new_capacity;
+  }
+
+  // Flush queued audio into the current (new) cluster, then finalize it. Old
+  // clusters are never part of |cluster_list_| and are never touched.
+  if (cluster_list_size_ > 0) {
+    if (!WriteFramesLessThan(frame_timestamp_ns)) {
+      append_failed_ = true;
+      return false;
+    }
+    Cluster* const old_cluster = cluster_list_[cluster_list_size_ - 1];
+    if (!old_cluster || !old_cluster->Finalize(true, frame_timestamp_ns)) {
+      append_failed_ = true;
+      return false;
+    }
+  }
+
+  if (output_cues_)
+    new_cuepoint_ = true;
+
+  const uint64_t timecode_scale = segment_info_.timecode_scale();
+  uint64_t cluster_timecode = frame_timestamp_ns / timecode_scale;
+
+  // A held-back audio frame can be earlier than the triggering frame.
+  if (frames_size_ > 0) {
+    const Frame* const queued = frames_[0];
+    const uint64_t queued_timecode = queued->timestamp() / timecode_scale;
+    if (queued_timecode < cluster_timecode)
+      cluster_timecode = queued_timecode;
+  }
+
+  // The new cluster begins at the current writer position. The first one
+  // starts exactly where the old trailing Cues began (overwriting them);
+  // later ones follow the previously written new clusters.
+  if (cluster_list_size_ == 0) {
+    if (writer_cluster_->Position(append_cues_pos_) != 0) {
+      append_failed_ = true;
+      return false;
+    }
+  }
+
+  const int64_t offset = MaxOffset();
+  if (offset < 0) {
+    append_failed_ = true;
+    return false;
+  }
+
+  Cluster*& cluster = cluster_list_[cluster_list_size_];
+  cluster = new (std::nothrow)
+      Cluster(cluster_timecode, offset, timecode_scale,
+              accurate_cluster_duration_, fixed_size_cluster_timecode_);
+  if (!cluster || !cluster->Init(writer_cluster_)) {
+    delete cluster;
+    cluster = NULL;
+    append_failed_ = true;
+    return false;
+  }
+
+  cluster_list_size_ = new_size;
+  return true;
+}
+
+bool Segment::FinalizeAppend() {
+  if (append_failed_)
+    return false;
+
+  // No frames were appended: the file must remain byte-for-byte identical, so
+  // do not rewrite anything (the writer stays parked at the end of file).
+  if (append_first_frame_ && cluster_list_size_ == 0 && frames_size_ == 0) {
+    return true;
+  }
+
+  // Drain any held-back audio. This is one of the two audio drain paths; a
+  // failure must not be swallowed.
+  if (WriteFramesAll() < 0) {
+    append_failed_ = true;
+    return false;
+  }
+
+  // Finalize the last newly written cluster (old clusters are not owned here
+  // and are never touched).
+  if (cluster_list_size_ > 0) {
+    Cluster* const last_cluster = cluster_list_[cluster_list_size_ - 1];
+    if (!last_cluster || !last_cluster->Finalize(false, 0)) {
+      append_failed_ = true;
+      return false;
+    }
+  }
+
+  // Duration is the maximum of the old duration and every accepted frame's
+  // end (including audio drained above). Use the same scaled float format as
+  // the ordinary muxer.
+  const double new_end_scaled =
+      static_cast<double>(append_max_end_ns_) /
+      static_cast<double>(segment_info_.timecode_scale());
+  double final_duration_scaled = new_end_scaled;
+  if (append_old_duration_scaled_ > final_duration_scaled)
+    final_duration_scaled = append_old_duration_scaled_;
+  segment_info_.set_duration(final_duration_scaled);
+  if (!segment_info_.Finalize(writer_header_)) {
+    append_failed_ = true;
+    return false;
+  }
+
+  // Point the SeekHead entry at the new trailing Cues and write them. At this
+  // point at least one new cluster exists, so the writer sits right after them
+  // and the new Cues begin there.
+  if (output_cues_) {
+    const int64_t new_cues_relative = MaxOffset();
+    if (new_cues_relative < 0) {
+      append_failed_ = true;
+      return false;
+    }
+    bool cues_entry_found = false;
+    for (int32_t i = 0; i < SeekHead::kSeekEntryCount; ++i) {
+      if (seek_head_.GetId(i) == libwebm::kMkvCues) {
+        if (!seek_head_.SetSeekEntry(i, libwebm::kMkvCues,
+                                     static_cast<uint64_t>(new_cues_relative))) {
+          append_failed_ = true;
+          return false;
+        }
+        cues_entry_found = true;
+        break;
+      }
+    }
+    if (!cues_entry_found) {
+      append_failed_ = true;
+      return false;
+    }
+
+    if (!cues_.Write(writer_cues_)) {
+      append_failed_ = true;
+      return false;
+    }
+  }
+
+  if (!seek_head_.Finalize(writer_header_)) {
+    append_failed_ = true;
+    return false;
+  }
+
+  // Rewrite the Segment size so it reaches the true end of file, and update
+  // the EBML DocTypeVersion when the tracks require it.
+  if (writer_header_->Seekable()) {
+    if (size_position_ < 0) {
+      append_failed_ = true;
+      return false;
+    }
+
+    const int64_t segment_size = MaxOffset();
+    if (segment_size < 1) {
+      append_failed_ = true;
+      return false;
+    }
+
+    const int64_t pos = writer_header_->Position();
+    UpdateDocTypeVersion();
+    if (doc_type_version_ != doc_type_version_written_) {
+      if (writer_header_->Position(0)) {
+        append_failed_ = true;
+        return false;
+      }
+      if (!WriteEbmlHeader(writer_header_, doc_type_version_, kDocTypeWebm)) {
+        append_failed_ = true;
+        return false;
+      }
+      if (writer_header_->Position() != ebml_header_size_) {
+        append_failed_ = true;
+        return false;
+      }
+      doc_type_version_written_ = doc_type_version_;
+    }
+
+    if (writer_header_->Position(size_position_) ||
+        WriteUIntSize(writer_header_, segment_size, 8) ||
+        writer_header_->Position(pos)) {
+      append_failed_ = true;
+      return false;
+    }
+  }
+
+  return true;
+}
+
 bool Segment::CopyAndMoveCuesBeforeClusters(mkvparser::IMkvReader* reader,
                                             IMkvWriter* writer) {
   if (!writer->Seekable() || chunking_)
@@ -3334,6 +4444,9 @@ bool Segment::CopyAndMoveCuesBeforeClusters(mkvparser::IMkvReader* reader,
 }
 
 bool Segment::Finalize() {
+  if (appending_)
+    return FinalizeAppend();
+
   if (WriteFramesAll() < 0)
     return false;
 
@@ -3461,6 +4574,11 @@ bool Segment::Finalize() {
 }
 
 Track* Segment::AddTrack(int32_t number) {
+  // An append session recovers its tracks from the existing file; the caller
+  // must not add new ones.
+  if (appending_)
+    return NULL;
+
   Track* const track = new (std::nothrow) Track(&seed_);  // NOLINT
 
   if (!track)
@@ -3611,8 +4729,41 @@ bool Segment::AddGenericFrame(const Frame* frame) {
   if (!frame)
     return false;
 
+  // Once a real write/backfill fails in an append session, the session stays
+  // dead for the rest of its life.
+  if (appending_ && append_failed_)
+    return false;
+
   if (!CheckHeaderInfo())
     return false;
+
+  // Append-specific validation. All checks happen before any byte is written
+  // so a rejected frame leaves the file and the state untouched.
+  if (appending_) {
+    if (!frame || frame->length() == 0 || frame->frame() == NULL)
+      return false;
+    if (!tracks_.GetTrackByNumber(frame->track_number()))
+      return false;
+    // Every appended frame carries a positive duration.
+    if (!frame->duration_set() || frame->duration() == 0)
+      return false;
+    // The appended timeline continues the old one without resetting.
+    if (frame->timestamp() <= append_old_end_ns_)
+      return false;
+    // Successive accepted frames are globally non-decreasing.
+    if (frame->timestamp() < last_timestamp_)
+      return false;
+    // timestamp + duration must not overflow.
+    if (frame->timestamp() + frame->duration() < frame->timestamp())
+      return false;
+    // The first accepted frame must be a video keyframe that starts a fresh
+    // cluster.
+    if (append_first_frame_ &&
+        (!frame->is_key() ||
+         !tracks_.TrackIsVideo(frame->track_number()))) {
+      return false;
+    }
+  }
 
   // Check for non-monotonically increasing timestamps.
   if (frame->timestamp() < last_timestamp_)
@@ -3653,11 +4804,37 @@ bool Segment::AddGenericFrame(const Frame* frame) {
       return false;
     }
     track_frames_written_[frame->track_number() - 1]++;
+    if (appending_) {
+      const uint64_t end = frame->timestamp() + frame->duration();
+      if (end > append_max_end_ns_)
+        append_max_end_ns_ = end;
+    }
     return true;
   }
 
-  if (!DoNewClusterProcessing(frame->track_number(), frame->timestamp(),
-                              frame->is_key())) {
+  if (appending_) {
+    // The first frame and any forced/keyframe boundary start a new cluster
+    // after the old ones; the existing cluster machinery is otherwise reused.
+    if (append_first_frame_ || force_new_cluster_ ||
+        (frame->is_key() &&
+         tracks_.TrackIsVideo(frame->track_number()))) {
+      if (!MakeAppendCluster(frame->timestamp())) {
+        append_failed_ = true;
+        return false;
+      }
+      force_new_cluster_ = false;
+    }
+    // Flush held-back audio frames into the current (new) cluster.
+    if (WriteFramesAll() < 0) {
+      append_failed_ = true;
+      return false;
+    }
+    if (cluster_list_size_ < 1) {
+      append_failed_ = true;
+      return false;
+    }
+  } else if (!DoNewClusterProcessing(frame->track_number(),
+                                     frame->timestamp(), frame->is_key())) {
     return false;
   }
 
@@ -3684,23 +4861,36 @@ bool Segment::AddGenericFrame(const Frame* frame) {
     frame_created = true;
   }
 
-  if (!cluster->AddFrame(frame))
+  if (!cluster->AddFrame(frame)) {
+    if (appending_)
+      append_failed_ = true;
     return false;
+  }
 
   if (new_cuepoint_ && cues_track_ == frame->track_number()) {
     // Only add a cue point at the start of a cluster if the frame is a
     // keyframe.
     if (frame->is_key() && !AddCuePoint(frame->timestamp(), cues_track_)) {
+      if (appending_)
+        append_failed_ = true;
       return false;
     } else {
       new_cuepoint_ = false;
     }
   }
 
+  if (appending_)
+    append_first_frame_ = false;
+
   last_timestamp_ = frame->timestamp();
   last_track_timestamp_[frame->track_number() - 1] = frame->timestamp();
   last_block_duration_ = frame->duration();
   track_frames_written_[frame->track_number() - 1]++;
+  if (appending_) {
+    const uint64_t end = frame->timestamp() + frame->duration();
+    if (end > append_max_end_ns_)
+      append_max_end_ns_ = end;
+  }
 
   if (frame_created)
     delete frame;
@@ -4202,6 +5392,14 @@ int Segment::WriteFramesAll() {
     if (frame->discard_padding() != 0)
       doc_type_version_ = 4;
     if (!cluster->AddFrame(frame)) {
+      // In an append session a real write failure must not be swallowed and
+      // reported as success: latch the failure for the rest of the session.
+      if (appending_) {
+        append_failed_ = true;
+        delete frame;
+        frame = NULL;
+        return -1;
+      }
       delete frame;
       continue;
     }
@@ -4210,6 +5408,12 @@ int Segment::WriteFramesAll() {
       // Only add a cue point at the start of a cluster if the frame is a
       // keyframe.
       if (frame->is_key() && !AddCuePoint(frame->timestamp(), cues_track_)) {
+        if (appending_) {
+          append_failed_ = true;
+          delete frame;
+          frame = NULL;
+          return -1;
+        }
         delete frame;
         continue;
       } else {
@@ -4221,11 +5425,15 @@ int Segment::WriteFramesAll() {
       last_timestamp_ = frame->timestamp();
       last_track_timestamp_[frame->track_number() - 1] = frame->timestamp();
     }
+    if (appending_) {
+      const uint64_t end = frame->timestamp() + frame->duration();
+      if (end > append_max_end_ns_)
+        append_max_end_ns_ = end;
+    }
 
     delete frame;
     frame = NULL;
   }
-
   const int result = frames_size_;
   frames_size_ = 0;
 
@@ -4258,6 +5466,10 @@ bool Segment::WriteFramesLessThan(uint64_t timestamp) {
       if (frame_prev->discard_padding() != 0)
         doc_type_version_ = 4;
       if (!cluster->AddFrame(frame_prev)) {
+        if (appending_) {
+          append_failed_ = true;
+          return false;
+        }
         delete frame_prev;
         ++shift_left;
         continue;
@@ -4265,6 +5477,10 @@ bool Segment::WriteFramesLessThan(uint64_t timestamp) {
 
       if (new_cuepoint_ && cues_track_ == frame_prev->track_number()) {
         if (!AddCuePoint(frame_prev->timestamp(), cues_track_)) {
+          if (appending_) {
+            append_failed_ = true;
+            return false;
+          }
           delete frame_prev;
           ++shift_left;
           continue;
@@ -4276,6 +5492,12 @@ bool Segment::WriteFramesLessThan(uint64_t timestamp) {
         last_timestamp_ = frame_prev->timestamp();
         last_track_timestamp_[frame_prev->track_number() - 1] =
             frame_prev->timestamp();
+      }
+      if (appending_) {
+        const uint64_t end =
+            frame_prev->timestamp() + frame_prev->duration();
+        if (end > append_max_end_ns_)
+          append_max_end_ns_ = end;
       }
 
       delete frame_prev;
