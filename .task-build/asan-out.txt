@@ -1,0 +1,10 @@
+CASE bitstreams continuous_32_frames checks=464
+CASE bitstreams formats_strides_75ms checks=2208
+GROUP bitstreams cases=2 checks=2672 COMPLETE
+CASE history rates_and_ltpf_disable checks=944
+CASE history dual_context_interleaved checks=428
+GROUP history cases=2 checks=1372 COMPLETE
+CASE atomic failed_retry checks=169
+CASE atomic edge_streams checks=389
+GROUP atomic cases=2 checks=558 COMPLETE
+TARGET_COMPLETE cases=6

@@ -1,0 +1,7 @@
+#!/bin/bash
+# Sandbox shim: macOS mktemp defaults to a system temp dir that the task
+# sandbox blocks; honor TMPDIR for the bare invocation instead.
+if [[ $# -eq 0 ]]; then
+    exec /usr/bin/mktemp "${TMPDIR:-/tmp}/tmp.XXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

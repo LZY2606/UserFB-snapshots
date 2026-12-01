@@ -20,27 +20,35 @@
 
 
 /**
- * Time domain attack detector
+ * Attack detector enabling
  */
-bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
-    int nbytes, struct lc3_attdet_analysis *attdet, const int16_t *x)
+bool lc3_attdet_enabled(enum lc3_dt dt, enum lc3_srate sr, int nbytes)
 {
-    /* --- Check enabling --- */
-
     const int nbytes_ranges[][LC3_NUM_SRATE - LC3_SRATE_32K][2] = {
         [LC3_DT_7M5 - LC3_DT_7M5] = { { 61,     149 }, {  75,     149 } },
         [LC3_DT_10M - LC3_DT_7M5] = { { 81, INT_MAX }, { 100, INT_MAX } },
     };
 
-    if (dt < LC3_DT_7M5 || sr < LC3_SRATE_32K || lc3_hr(sr) ||
+    return !(dt < LC3_DT_7M5 || sr < LC3_SRATE_32K || lc3_hr(sr) ||
             nbytes < nbytes_ranges[dt - LC3_DT_7M5][sr - LC3_SRATE_32K][0] ||
-            nbytes > nbytes_ranges[dt - LC3_DT_7M5][sr - LC3_SRATE_32K][1]   )
-        return 0;
+            nbytes > nbytes_ranges[dt - LC3_DT_7M5][sr - LC3_SRATE_32K][1]   );
+}
 
-    /* --- Filtering & Energy calculation --- */
+/**
+ * Return number of raw energy blocks
+ */
+int lc3_attdet_block_count(enum lc3_dt dt)
+{
+    return 4 - (dt == LC3_DT_7M5);
+}
 
-    int nblk = 4 - (dt == LC3_DT_7M5);
-    int32_t e[4];
+/**
+ * Raw attack energy blocks
+ */
+void lc3_attdet_energy(enum lc3_dt dt, enum lc3_srate sr,
+    const int16_t *x, int32_t e[LC3_ATTDET_MAX_BLOCKS])
+{
+    int nblk = lc3_attdet_block_count(dt);
 
     for (int i = 0; i < nblk; i++) {
         e[i] = 0;
@@ -69,11 +77,19 @@ bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
             }
         }
     }
+}
 
+/**
+ * Attack detection from raw energy blocks
+ */
+bool lc3_attdet_detect(enum lc3_dt dt,
+    const int32_t e[LC3_ATTDET_MAX_BLOCKS], struct lc3_attdet_analysis *attdet)
+{
     /* --- Attack detection ---
      * The attack block `p_att` is defined as the normative value + 1,
      * in such way, it will be initialized to 0 */
 
+    int nblk = lc3_attdet_block_count(dt);
     int p_att = 0;
     int32_t a[4];
 
@@ -89,4 +105,26 @@ bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
     attdet->p_att = p_att;
 
     return att;
+}
+
+/**
+ * Time domain attack detector
+ */
+bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
+    int nbytes, struct lc3_attdet_analysis *attdet, const int16_t *x)
+{
+    /* --- Check enabling --- */
+
+    if (!lc3_attdet_enabled(dt, sr, nbytes))
+        return 0;
+
+    /* --- Filtering & Energy calculation --- */
+
+    int32_t e[LC3_ATTDET_MAX_BLOCKS];
+
+    lc3_attdet_energy(dt, sr, x, e);
+
+    /* --- Attack detection --- */
+
+    return lc3_attdet_detect(dt, e, attdet);
 }
