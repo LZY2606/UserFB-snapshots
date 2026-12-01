@@ -53,6 +53,7 @@
 #include "threadqueue.h"
 #include "videoframe.h"
 #include "rate_control.h"
+#include "weighted_pred.h"
 
 
 static void encoder_state_write_bitstream_aud(encoder_state_t *const state)
@@ -66,6 +67,44 @@ static void encoder_state_write_bitstream_aud(encoder_state_t *const state)
   WRITE_U(stream, pic_type, 3, "pic_type");
 
   kvz_bitstream_add_rbsp_trailing_bits(stream);
+}
+
+/**
+ * \brief Write the HEVC pred_weight_table() for the single L0 reference
+ *        of a weighted P slice.
+ *
+ * luma_log2_weight_denom and delta_chroma_log2_weight_denom are derived
+ * from the per-picture kvz_wp_params. The luma flag is zero for an
+ * identity luma transform; the shared chroma flag is zero only when both
+ * chroma planes are identity.
+ */
+static void encoder_state_write_bitstream_pred_weight_table(
+  bitstream_t *const stream,
+  encoder_state_t *const state)
+{
+  const kvz_wp_params wp = kvz_wp_effective(state);
+
+  WRITE_UE(stream, wp.denom, "luma_log2_weight_denom");
+  WRITE_SE(stream, 0, "delta_chroma_log2_weight_denom");
+
+  const int luma_flag = kvz_wp_luma_weight_flag(&wp);
+  WRITE_U(stream, luma_flag, 1, "luma_weight_l0_flag");
+  const int chroma_flag = kvz_wp_chroma_weight_flag(&wp);
+  WRITE_U(stream, chroma_flag, 1, "chroma_weight_l0_flag");
+
+  // Single reference entry (num_ref_idx_l0_active_minus1 == 0).
+  if (luma_flag) {
+    WRITE_SE(stream, kvz_wp_delta_luma_weight(&wp), "delta_luma_weight_l0");
+    WRITE_SE(stream, kvz_wp_luma_offset(&wp), "luma_offset_l0");
+  }
+  if (chroma_flag) {
+    for (int c = COLOR_U; c <= COLOR_V; ++c) {
+      WRITE_SE(stream, kvz_wp_delta_chroma_weight(&wp, c),
+               "delta_chroma_weight_l0");
+      WRITE_SE(stream, kvz_wp_delta_chroma_offset(&wp, c),
+               "delta_chroma_offset_l0");
+    }
+  }
 }
 
 static void encoder_state_write_bitstream_PTL(bitstream_t *stream,
@@ -588,7 +627,7 @@ static void encoder_state_write_bitstream_pic_parameter_set(bitstream_t* stream,
   WRITE_SE(stream, 0, "pps_cb_qp_offset");
   WRITE_SE(stream, 0, "pps_cr_qp_offset");
   WRITE_U(stream, 0, 1, "pps_slice_chroma_qp_offsets_present_flag");
-  WRITE_U(stream, 0, 1, "weighted_pred_flag");
+  WRITE_U(stream, encoder->cfg.weighted_pred ? 1 : 0, 1, "weighted_pred_flag");
   WRITE_U(stream, 0, 1, "weighted_bipred_idc");
 
   //WRITE_U(stream, 0, 1, "dependent_slices_enabled_flag");
@@ -938,6 +977,12 @@ static void kvz_encoder_state_write_bitstream_slice_header_independent(
       }
       const uint8_t max_merge_cands = state->encoder_control->cfg.max_merge;
       WRITE_UE(stream, 5- max_merge_cands, "five_minus_max_num_merge_cand");
+
+      // pred_weight_table() is present on weighted P slices.
+      if (state->encoder_control->cfg.weighted_pred &&
+          state->frame->slicetype == KVZ_SLICE_P) {
+        encoder_state_write_bitstream_pred_weight_table(stream, state);
+      }
   }
 
   {

@@ -50,6 +50,7 @@
 #include "strategyselector.h"
 #include "threadqueue.h"
 #include "videoframe.h"
+#include "weighted_pred.h"
 #include "rate_control.h"
 
 
@@ -252,6 +253,17 @@ static int kvazaar_encode(kvz_encoder *enc,
   if (src_out) *src_out = NULL;
 
   encoder_state_t *state = &enc->states[enc->cur_state_num];
+
+  // Validate the per-picture weighted prediction parameters before the
+  // input picture enters the pipeline. The picture is not consumed on
+  // failure and the output parameters stay cleared as required.
+  if (pic_in != NULL && enc->control->cfg.weighted_pred &&
+      !kvz_wp_validate_picture(&pic_in->wp))
+  {
+    fprintf(stderr, "Invalid weighted prediction parameters on input"
+                    " picture (pts=%lld).\n", (long long)pic_in->pts);
+    return 0;
+  }
 
   if (!state->frame->prepared) {
     kvz_encoder_prepare(state);

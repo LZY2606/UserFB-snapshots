@@ -202,6 +202,10 @@ int kvz_config_init(kvz_config *cfg)
 
   cfg->enable_cross_component_prediction = 0;
 
+  // Weighted prediction is opt-in and the per-picture wp structures start
+  // disabled (calloc in kvz_config_alloc and zero init in picture alloc).
+  cfg->weighted_pred = 0;
+
   return 1;
 }
 
@@ -1456,6 +1460,9 @@ int kvz_config_parse(kvz_config *cfg, const char *name, const char *value)
   else if OPT("cross-comp-pred") {
     cfg->enable_cross_component_prediction = atobool(value);
   }
+  else if OPT("weighted-pred") {
+    cfg->weighted_pred = atobool(value);
+  }
   else {
     return 0;
   }
@@ -1810,6 +1817,17 @@ int kvz_config_validate(const kvz_config *const cfg)
     error = 1;
   }
 #endif
+
+  if (cfg->weighted_pred) {
+    // Explicit weighted prediction is only implemented for the low-delay
+    // single-reference P slice path on 8-bit 4:2:0 content.
+    if (cfg->gop_len != 0 || cfg->ref_frames != 1 || cfg->bipred != 0 ||
+        cfg->chroma_format != KVZ_CSP_420 || cfg->input_bitdepth != 8) {
+      fprintf(stderr, "Input error: --weighted-pred is only supported with"
+                      " 8-bit 4:2:0 input, gop=0, ref=1 and bipred=0.\n");
+      error = 1;
+    }
+  }
 
   return !error;
 }

@@ -346,8 +346,14 @@ work at all. [disabled]
 \fB\-\-tr\-depth\-intra <int>
 Transform split depth for intra blocks [0]
 .TP
-\fB\-\-(no\-)bipred         
+\fB\-\-(no\-)bipred
 Bi\-prediction [enabled]
+.TP
+\fB\-\-weighted\-pred <0|1>
+Explicit single\-reference weighted prediction for P slices. Only
+supported for 8\-bit 4:2:0 input with gop=0, ref=1 and bipred=0. The
+per\-picture weights and offsets are given through the library API in
+kvz_picture::wp. [disabled]
 .TP
 \fB\-\-cu\-split\-termination <string>
 CU split search termination [zero]

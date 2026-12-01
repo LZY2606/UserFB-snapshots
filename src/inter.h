@@ -107,4 +107,21 @@ uint8_t kvz_inter_get_merge_cand(const encoder_state_t * const state,
                                  bool use_a1, bool use_b1,
                                  inter_merge_cand_t mv_cand[MRG_MAX_NUM_CANDS],
                                  lcu_t *lcu);
+
+/**
+ * \brief Produce a high-precision (internal accuracy) luma prediction block
+ *        for a fractional motion vector.
+ *
+ * Exposed for the weighted-prediction fractional motion search, which must
+ * score the filtered samples before the 8-bit clipping.
+ */
+void kvz_inter_frac_luma_hi(const encoder_state_t *const state,
+                            const kvz_picture *const ref,
+                            int32_t pu_x,
+                            int32_t pu_y,
+                            int32_t pu_w,
+                            int32_t pu_h,
+                            const int16_t mv_param[2],
+                            yuv_im_t *out,
+                            unsigned out_stride);
 #endif

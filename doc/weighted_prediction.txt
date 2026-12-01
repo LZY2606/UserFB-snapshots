@@ -1,0 +1,98 @@
+Weighted prediction in Kvazaar
+==============================
+
+Kvazaar supports explicit single-reference weighted prediction for P
+slices, controlled by the `weighted_pred` configuration option and the
+per-picture `wp` structure. It is implemented in plain C on top of the
+existing scalar interpolation path; when the option is switched off the
+encoder behaves bit-for-bit identically to a build without the feature.
+
+Configuration
+-------------
+
+Enable it through the public configuration API:
+
+    kvz_config *cfg = api->config_alloc();
+    api->config_init(cfg);
+    api->config_parse(cfg, "weighted-pred", "1");
+
+or on the command line with `--weighted-pred 1`.
+
+The feature is intentionally restricted to the low-delay single-reference
+P-slice configuration. `encoder_open` fails unless all of the following
+hold:
+
+  * 8-bit input (`input_bitdepth == 8`)
+  * 4:2:0 chroma format
+  * `gop=0` (no B frames, no GOP reordering)
+  * `ref=1` (exactly one reference picture)
+  * `bipred=0` (no bi-prediction; `weighted_bipred_idc` stays 0)
+
+Per-picture parameters
+----------------------
+
+Weighting parameters travel with each input picture in
+`kvz_picture::wp` (type `kvz_wp_params`). They describe the transform
+applied to the prediction of the picture being coded - never to the
+reference picture. The component order in the arrays is Y, U, V.
+
+    typedef struct kvz_wp_params {
+      int enabled;    // 1 = apply weighting, 0 = identity for this picture
+      int denom;      // log2 weighting denominator, 0..7
+      int weight[3];  // Y/U/V weights
+      int offset[3];  // final effective Y/U/V offsets, -128..128
+    } kvz_wp_params;
+
+The reconstruction, with d = denom and rounding
+round = (d > 0) ? 1 << (d-1) : 0, is:
+
+    pred = clip(0, 255,
+                ((filtered_sample * weight[c] + round) >> d) + offset[c])
+
+Validation rules (checked on every input picture before it enters the
+pipeline; a failure makes `encoder_encode` return 0 without consuming the
+picture and with all output parameters cleared):
+
+  * 0 <= denom <= 7
+  * -128 <= weight[c] - (1 << denom) <= 127
+  * -128 <= offset[c] <= 128
+  * for the chroma components c = 1, 2:
+    -512 <= offset[c] - 128 + floor(128 * weight[c] / 2^denom) <= 511
+
+Semantics
+---------
+
+  * When the global switch is off, `wp` is ignored entirely.
+  * The first I picture never applies weighting and carries no
+    pred_weight_table, even if `wp.enabled` is set.
+  * A zero-initialized `wp` (or `enabled == 0`) on a P picture requests the
+    identity transform; the per-picture parameters may therefore change
+    freely between pictures, including switching weighted and identity
+    pictures back and forth.
+  * Parameters belong to the current picture, follow it through input
+    buffering and the delayed-output (OWF) pipeline, and never leak into
+    neighbouring pictures.
+  * The same weighted prediction is used for ordinary inter, merge and
+    skip PUs, for integer and fractional motion vectors, and for both the
+    motion-search distortion and the final reconstruction, so the
+    reconstructed reference pictures stay self-consistent.
+
+The interpolation filters first produce internal-precision samples
+(8-bit pixels shifted up by six bits). The weight is applied at that
+precision and only the final weighted value is clipped to 0..255; weighting
+is never applied to an already clipped sample. Edge extension (border
+replication) is applied identically to the weighted integer prediction.
+
+Bitstream signalling
+--------------------
+
+  * `weighted_pred_flag` in the PPS reflects the global switch;
+    `weighted_bipred_idc` is always 0.
+  * Each weighted P slice writes a HEVC `pred_weight_table()` with
+    `luma_log2_weight_denom = denom`, a zero
+    `delta_chroma_log2_weight_denom`, the luma/chroma weight flags and the
+    signed delta weights / offsets. The API offset is the final effective
+    offset; the chroma `delta_chroma_offset_l0` is derived as
+    `offset - 128 + floor(128 * weight / 2^denom)`.
+  * The luma weight flag is 0 for an identity luma transform, and the
+    shared chroma flag is 0 only when both chroma planes are identity.

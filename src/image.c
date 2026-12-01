@@ -64,6 +64,14 @@ kvz_picture * kvz_image_alloc(enum kvz_chroma_format chroma_format, const int32_
   kvz_picture *im = MALLOC(kvz_picture, 1);
   if (!im) return NULL;
 
+  // Weighted prediction parameters default to disabled; callers opt in per
+  // picture after allocation. Zeroing also keeps the other scalar fields
+  // deterministic before they are assigned below.
+  im->wp.enabled = 0;
+  im->wp.denom = 0;
+  im->wp.weight[0] = im->wp.weight[1] = im->wp.weight[2] = 0;
+  im->wp.offset[0] = im->wp.offset[1] = im->wp.offset[2] = 0;
+
   unsigned int luma_size = width * height;
   unsigned chroma_sizes[] = { 0, luma_size / 4, luma_size / 2, luma_size };
   unsigned chroma_size = chroma_sizes[chroma_format];
@@ -209,6 +217,10 @@ kvz_picture *kvz_image_make_subimage(kvz_picture *const orig_image,
   im->num = orig_image->num;
   im->intra_offset = orig_image->intra_offset;
   im->intra_group = orig_image->intra_group;
+
+  // Subimages share the same per-picture coding parameters as the picture
+  // they view into, so tile/WPP encoder states see the same wp settings.
+  im->wp = orig_image->wp;
 
   im->pts = 0;
   im->dts = 0;

@@ -214,6 +214,33 @@ enum kvz_chroma_format {
 };
 
 /**
+ * \brief Per-picture weighted prediction parameters for a single
+ *        reference P-slice prediction.
+ *
+ * The fields describe the affine transformation applied to the filtered
+ * prediction samples of the current picture:
+ *
+ *   pred = clip(0, 255, ((filtered * weight + rounding) >> denom) + offset)
+ *
+ * The component order in the arrays is Y, U, V.
+ *
+ * When \ref enabled is 0, the remaining fields are ignored and the
+ * prediction is the unweighted identity transform. When \ref enabled is 1,
+ * the following ranges must hold:
+ *   - 0 <= denom <= 7
+ *   - -128 <= weight[c] - (1 << denom) <= 127
+ *   - -128 <= offset[c] <= 128
+ *   - -512 <= offset[c] - 128 + floor(128 * weight[c] / 2^denom) <= 511
+ *     for the chroma components c = 1, 2.
+ */
+typedef struct kvz_wp_params {
+  int enabled;        //!< Whether weighted prediction is active.
+  int denom;          //!< Log2 of the weighting denominator.
+  int weight[3];      //!< Weights for Y, U and V, in the API's integer scale.
+  int offset[3];      //!< Final effective offsets for Y, U and V.
+} kvz_wp_params;
+
+/**
  * \brief Chroma subsampling format used for encoding.
  * \since 3.15.0
  */
@@ -506,6 +533,16 @@ typedef struct kvz_config
 
   uint8_t enable_cross_component_prediction; //!< \brief Enable cross-component prediction (4:4:4).
 
+  /**
+   * \brief Enable explicit single-reference weighted prediction for P
+   *        slices. Defaults to 0 (disabled).
+   *
+   * Only supported together with 8-bit 4:2:0 input, gop=0, ref=1 and
+   * bipred=0; encoder_open fails for any other combination. The
+   * per-picture parameters are carried in kvz_picture::wp.
+   */
+  int32_t weighted_pred;
+
 } kvz_config;
 
 /**
@@ -555,6 +592,19 @@ typedef struct kvz_picture {
     int height;
     int8_t *roi_array;
   } roi;
+
+  /**
+   * \brief Weighted prediction parameters for this picture.
+   *
+   * Filled in by the caller for each input picture when
+   * kvz_config::weighted_pred is enabled. The values belong to the picture
+   * being coded (never to the reference picture), travel with the picture
+   * through input buffering and delayed output, and are ignored on the
+   * first I picture. A zero-initialized structure requests the identity
+   * transform for that picture. Ignored entirely when weighted prediction
+   * is disabled in the configuration.
+   */
+  struct kvz_wp_params wp;
 
 } kvz_picture;
 

@@ -48,6 +48,7 @@
 #include "strategies/strategies-picture.h"
 #include "transform.h"
 #include "videoframe.h"
+#include "weighted_pred.h"
 
 typedef struct {
   encoder_state_t *state;
@@ -84,6 +85,12 @@ typedef struct {
    *        NULL for arbitrary-width blocks
    */
   optimized_sad_func_ptr_t optimized_sad;
+
+  /**
+   * \brief Effective weighted prediction parameters for the frame, or a
+   *        zeroed identity transform when weighted prediction is inactive.
+   */
+  kvz_wp_params wp;
 
 } inter_search_info_t;
 
@@ -240,17 +247,34 @@ static bool check_mv_cost(inter_search_info_t *info,
   if (!intmv_within_tile(info, x, y, info->ref_idx)) return false;
 
   double bitcost = 0;
-  double cost = kvz_image_calc_sad(
-      info->pic,
-      info->ref,
-      info->origin.x,
-      info->origin.y,
-      info->state->tile->offset_x + info->origin.x + x,
-      info->state->tile->offset_y + info->origin.y + y,
-      info->width,
-      info->height,
-      info->optimized_sad
-  );
+  double cost;
+  if (info->wp.enabled) {
+    // Weighted integer-search distortion: production prediction, including
+    // edge replication for blocks that extend outside the reference frame.
+    cost = kvz_wp_calc_sad(
+        info->pic,
+        info->origin.x,
+        info->origin.y,
+        info->ref,
+        info->state->tile->offset_x + info->origin.x + x,
+        info->state->tile->offset_y + info->origin.y + y,
+        info->width,
+        info->height,
+        &info->wp
+    );
+  } else {
+    cost = kvz_image_calc_sad(
+        info->pic,
+        info->ref,
+        info->origin.x,
+        info->origin.y,
+        info->state->tile->offset_x + info->origin.x + x,
+        info->state->tile->offset_y + info->origin.y + y,
+        info->width,
+        info->height,
+        info->optimized_sad
+    );
+  }
   // On some platforms comparing two doubles give weird results, so add an offset
 #define KVZ_TEMP_DOUBLE_PRECISION 0.001
   if (cost + KVZ_TEMP_DOUBLE_PRECISION >= *best_cost) return false;
@@ -1198,6 +1222,106 @@ static void search_frac(inter_search_info_t *info,
   *best_bits = bitcost;
 }
 
+/**
+ * \brief Fractional motion estimation against the production weighted
+ *        prediction.
+ *
+ * The stock search_frac() scores the clipped 8-bit output of the
+ * interpolation filters. Weighting has to be applied before that clip, so
+ * the weighted fractional search regenerates the prediction for the
+ * integer position and the 15 surrounding quarter-pel positions through
+ * the same high-precision filter + weighting path used by the final
+ * reconstruction, and scores each candidate with luma SATD plus the MVD
+ * coding cost. Candidate ordering and the tie handling follow search_frac.
+ */
+static void kvz_wp_search_frac(inter_search_info_t *info,
+                               double *best_cost,
+                               double *best_bits,
+                               vector2d_t *best_mv)
+{
+  const encoder_state_t *state = info->state;
+  const kvz_picture *ref = info->ref;
+  const kvz_picture *pic = info->pic;
+  const int width = info->width;
+  const int height = info->height;
+  const vector2d_t orig = info->origin;
+
+  // Quarter-pel offsets relative to the integer position, (0,0) first.
+  static const vector2d_t qpel[16] = {
+    { 0, 0}, {-1, 0}, { 1, 0}, { 0,-1}, { 0, 1},
+    {-1,-1}, { 1,-1}, {-1, 1}, { 1, 1},
+    {-2, 0}, { 2, 0}, { 0,-2}, { 0, 2},
+    {-2,-2}, { 2,-2}, {-2, 2},
+  };
+
+  const vector2d_t int_mv = { best_mv->x >> 2, best_mv->y >> 2 };
+
+  ALIGNED(64) kvz_pixel pred[LCU_LUMA_SIZE];
+  ALIGNED(64) kvz_pixel_im pred_im[LCU_LUMA_SIZE];
+
+  const kvz_pixel *src =
+    pic->y + orig.y * pic->stride + orig.x;
+
+  double best = MAX_DOUBLE;
+  vector2d_t chosen = *best_mv;
+  double chosen_bits = 0;
+
+  for (int i = 0; i < 16; ++i) {
+    const int16_t mv[2] = {
+      (int16_t)(int_mv.x * 4 + qpel[i].x),
+      (int16_t)(int_mv.y * 4 + qpel[i].y),
+    };
+
+    if (!fracmv_within_tile(info, mv[0], mv[1], info->ref_idx)) {
+      continue;
+    }
+
+    yuv_t px;
+    px.size = width * height;
+    px.y = pred;
+    px.u = NULL;
+    px.v = NULL;
+    yuv_im_t im;
+    im.size = width * height;
+    im.y = pred_im;
+    im.u = NULL;
+    im.v = NULL;
+
+    if (qpel[i].x == 0 && qpel[i].y == 0) {
+      // Integer position: build the weighted block with border extension.
+      const int32_t ref_x = state->tile->offset_x + orig.x + int_mv.x;
+      const int32_t ref_y = state->tile->offset_y + orig.y + int_mv.y;
+      kvz_wp_build_integer_block(&info->wp, COLOR_Y, ref,
+        ref_x, ref_y, pred, width, width, height);
+    } else {
+      // Fractional position: high-precision filter then weight.
+      kvz_inter_frac_luma_hi(state, ref,
+        orig.x, orig.y, width, height,
+        mv, &im, width);
+      kvz_wp_apply_internal(&info->wp, COLOR_Y,
+        im.y, width, px.y, width, width, height);
+    }
+
+    double bitcost = 0;
+    double satd = kvz_satd_any_size(width, height,
+      pred, width, src, pic->stride);
+    satd += info->mvd_cost_func(state,
+      mv[0], mv[1], 2,
+      info->mv_cand, NULL, 0, info->ref_idx, &bitcost);
+
+    if (satd < best) {
+      best = satd;
+      chosen.x = mv[0];
+      chosen.y = mv[1];
+      chosen_bits = bitcost;
+    }
+  }
+
+  *best_mv = chosen;
+  *best_cost = best;
+  *best_bits = chosen_bits;
+}
+
 int kvz_get_skip_context(int x, int y, lcu_t* const lcu, cu_array_t* const cu_a) {
   assert(!(lcu && cu_a));
   int context = 0;
@@ -1417,15 +1541,28 @@ static void search_pu_inter_ref(inter_search_info_t *info,
 
   if (cfg->fme_level == 0 && best_cost < MAX_DOUBLE) {
     // Recalculate inter cost with SATD.
-    best_cost = kvz_image_calc_satd(
-      info->state->tile->frame->source,
-      info->ref,
-      info->origin.x,
-      info->origin.y,
-      info->state->tile->offset_x + info->origin.x + (best_mv.x >> 2),
-      info->state->tile->offset_y + info->origin.y + (best_mv.y >> 2),
-      info->width,
-      info->height);
+    if (info->wp.enabled) {
+      best_cost = kvz_wp_calc_satd(
+        info->state->tile->frame->source,
+        info->origin.x,
+        info->origin.y,
+        info->ref,
+        info->state->tile->offset_x + info->origin.x + (best_mv.x >> 2),
+        info->state->tile->offset_y + info->origin.y + (best_mv.y >> 2),
+        info->width,
+        info->height,
+        &info->wp);
+    } else {
+      best_cost = kvz_image_calc_satd(
+        info->state->tile->frame->source,
+        info->ref,
+        info->origin.x,
+        info->origin.y,
+        info->state->tile->offset_x + info->origin.x + (best_mv.x >> 2),
+        info->state->tile->offset_y + info->origin.y + (best_mv.y >> 2),
+        info->width,
+        info->height);
+    }
     best_cost += best_bits * info->state->lambda_sqrt;
   }
 
@@ -1694,6 +1831,7 @@ static void search_pu_inter(encoder_state_t * const state,
   info->height         = height;
   info->mvd_cost_func  = cfg->mv_rdo ? kvz_calc_mvd_cost_cabac : calc_mvd_cost;
   info->optimized_sad  = kvz_get_optimized_sad(width);
+  info->wp             = kvz_wp_effective(state);
 
   // Search for merge mode candidates
   info->num_merge_cand = kvz_inter_get_merge_cand(
@@ -1936,7 +2074,15 @@ static void search_pu_inter(encoder_state_t * const state,
           continue;
         }
 
-        search_frac(info, &frac_cost, &frac_bits, &frac_mv);
+        if (info->wp.enabled) {
+          // The stock fractional search scores clipped 8-bit filtered
+          // samples, which cannot represent weighting before clipping.
+          // Search the quarter-pel neighbourhood against the production
+          // weighted prediction instead.
+          kvz_wp_search_frac(info, &frac_cost, &frac_bits, &frac_mv);
+        } else {
+          search_frac(info, &frac_cost, &frac_bits, &frac_mv);
+        }
 
         uint8_t mv_ref_coded = LX_idx;
         int cu_mv_cand = select_mv_cand(info->state, info->mv_cand, frac_mv.x, frac_mv.y, NULL);

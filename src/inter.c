@@ -42,6 +42,7 @@
 #include "strategies/strategies-ipol.h"
 #include "videoframe.h"
 #include "strategies/strategies-picture.h"
+#include "weighted_pred.h"
 
 
 typedef struct {
@@ -409,14 +410,30 @@ static unsigned inter_recon_unipred(const encoder_state_t * const state,
 
   // With 420, odd coordinates need interpolation.
   // 444: ?
-  const int8_t fractional_luma = ((mv_param[0] & 3) || (mv_param[1] & 3)); 
+  const int8_t fractional_luma = ((mv_param[0] & 3) || (mv_param[1] & 3));
   const int8_t fractional_chroma = shift_w ? (int_mv.x & 1) || (int_mv.y & 1) : fractional_luma;
+
+  // Weighted prediction uses the generic high-precision interpolation so
+  // that weighting is applied to internal samples rather than clipped
+  // 8-bit samples. When inactive, the original (possibly SIMD optimized)
+  // pixel-precision path is used unchanged.
+  const kvz_wp_params wp = kvz_wp_effective(state);
+  const bool weighted = wp.enabled;
 
   // Generate prediction for luma.
   if (predict_luma) {
     if (fractional_luma) {
-      // With a fractional MV, do interpolation.
-      if (state->encoder_control->cfg.bipred && yuv_im) {
+      if (weighted) {
+        inter_recon_frac_luma_hi(state, ref,
+          pu_x, pu_y, pu_w, pu_h,
+          mv_param, yuv_im, out_stride_luma);
+        kvz_wp_apply_internal(&wp, COLOR_Y,
+          yuv_im->y, out_stride_luma,
+          yuv_px->y, out_stride_luma,
+          pu_w, pu_h);
+      }
+      else if (state->encoder_control->cfg.bipred && yuv_im) {
+        // With a fractional MV, do interpolation.
         inter_recon_frac_luma_hi(state, ref,
           pu_x, pu_y,
           pu_w, pu_h,
@@ -445,6 +462,10 @@ static unsigned inter_recon_unipred(const encoder_state_t * const state,
           pu_w, pu_h,
           ref->width, out_stride_luma);
       }
+      if (weighted) {
+        kvz_wp_apply_pixels(&wp, COLOR_Y, yuv_px->y,
+          out_stride_luma, pu_w, pu_h);
+      }
     }
   }
 
@@ -456,11 +477,24 @@ static unsigned inter_recon_unipred(const encoder_state_t * const state,
 
   // Generate prediction for chroma.
   if (fractional_luma || fractional_chroma) {
-    // With a fractional MV, do interpolation.
-    if (state->encoder_control->cfg.bipred && yuv_im) {
+    if (weighted) {
+      inter_recon_frac_chroma_hi(state, ref,
+        pu_x, pu_y, pu_w, pu_h,
+        mv_param, yuv_im, out_stride_c);
+      const unsigned pb_w = pu_w >> shift_w;
+      const unsigned pb_h = pu_h >> shift_h;
+      kvz_wp_apply_internal(&wp, COLOR_U,
+        yuv_im->u, out_stride_c,
+        yuv_px->u, out_stride_c, pb_w, pb_h);
+      kvz_wp_apply_internal(&wp, COLOR_V,
+        yuv_im->v, out_stride_c,
+        yuv_px->v, out_stride_c, pb_w, pb_h);
+    }
+    else if (state->encoder_control->cfg.bipred && yuv_im) {
+      // With a fractional MV, do interpolation.
       inter_recon_frac_chroma_hi(state, ref,
                                     pu_x, pu_y,
-                                    pu_w, pu_h, 
+                                    pu_w, pu_h,
                                     mv_param, yuv_im, out_stride_c);
     } else {
       inter_recon_frac_chroma(state, ref,
@@ -494,6 +528,14 @@ yuv_px->u,
                        yuv_px->v,
                        pu_w >> shift_w, pu_h >> shift_h,
                        ref->width_c, out_stride_c);
+    }
+    if (weighted) {
+      const unsigned pb_w = pu_w >> shift_w;
+      const unsigned pb_h = pu_h >> shift_h;
+      kvz_wp_apply_pixels(&wp, COLOR_U, yuv_px->u,
+        out_stride_c, pb_w, pb_h);
+      kvz_wp_apply_pixels(&wp, COLOR_V, yuv_px->v,
+        out_stride_c, pb_w, pb_h);
     }
   }
 
@@ -574,6 +616,20 @@ void kvz_inter_recon_bipred(const encoder_state_t *const state,
                      predict_luma, predict_chroma, shift_w, shift_h);
 }
 
+
+void kvz_inter_frac_luma_hi(const encoder_state_t *const state,
+                            const kvz_picture *const ref,
+                            int32_t pu_x,
+                            int32_t pu_y,
+                            int32_t pu_w,
+                            int32_t pu_h,
+                            const int16_t mv_param[2],
+                            yuv_im_t *out,
+                            unsigned out_stride)
+{
+  inter_recon_frac_luma_hi(state, ref, pu_x, pu_y, pu_w, pu_h,
+                           mv_param, out, out_stride);
+}
 
 /**
  * Reconstruct a single CU.
@@ -677,9 +733,27 @@ void kvz_inter_pred_pu(const encoder_state_t * const state,
     const unsigned offset_chroma = (SUB_SCU(pu_y) >> shift_h) * lcu_w_c + (SUB_SCU(pu_x) >> shift_w);
     yuv_t lcu_adapter;
     lcu_adapter.size = pu_w * pu_h;
-    lcu_adapter.y = lcu->rec.y + offset_luma,
-    lcu_adapter.u = lcu->rec.u + offset_chroma,
-    lcu_adapter.v = lcu->rec.v + offset_chroma,
+    lcu_adapter.y = lcu->rec.y + offset_luma;
+    lcu_adapter.u = lcu->rec.u + offset_chroma;
+    lcu_adapter.v = lcu->rec.v + offset_chroma;
+
+    // Weighted prediction needs the interpolated samples at internal
+    // precision so the weighting precedes clipping. Provide scratch
+    // buffers when the caller did not. The two chroma planes share one
+    // allocation; each chroma block is at most a quarter of an LCU in
+    // 4:2:0, so the V plane starts after the largest possible U block.
+    const kvz_wp_params wp = kvz_wp_effective(state);
+    yuv_im_t wp_im;
+    ALIGNED(64) kvz_pixel_im wp_im_buf_y[LCU_LUMA_SIZE];
+    ALIGNED(64) kvz_pixel_im wp_im_buf_c[2 * (LCU_LUMA_SIZE / 4)];
+    yuv_im_t *im_ptr = NULL;
+    if (wp.enabled) {
+      wp_im.size = pu_w * pu_h;
+      wp_im.y = wp_im_buf_y;
+      wp_im.u = wp_im_buf_c;
+      wp_im.v = wp_im_buf_c + (LCU_LUMA_SIZE / 4);
+      im_ptr = &wp_im;
+    }
 
     inter_recon_unipred(state,
       ref,
@@ -688,7 +762,7 @@ void kvz_inter_pred_pu(const encoder_state_t * const state,
       LCU_WIDTH,
       pu->inter.mv[mv_idx],
       &lcu_adapter,
-      NULL,
+      im_ptr,
       predict_luma, predict_chroma);
   }
 }

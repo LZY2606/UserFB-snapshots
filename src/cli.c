@@ -180,6 +180,7 @@ static const struct option long_options[] = {
   { "no-enable-logging",        no_argument, NULL, 0 },
   { "cross-comp-pred",          no_argument, NULL, 0 },
   { "no-cross-comp-pred",       no_argument, NULL, 0 },
+  { "weighted-pred",      required_argument, NULL, 0 },
   {0, 0, 0, 0}
 };
 
@@ -653,6 +654,9 @@ void print_help(void)
     "                               with lossless coding. [disabled]\n"
     "      --(no-)tmvp            : Temporal motion vector prediction [enabled]\n"
     "      --(no-)cross-comp-pred : Cross-component prediction for 4:4:4 [disabled]\n"
+    "      --weighted-pred <0|1>  : Explicit single-reference weighted prediction\n"
+    "                               for P slices (8-bit 4:2:0, gop=0, ref=1,\n"
+    "                               bipred=0 only) [disabled]\n"
     "\n"
     /* Word wrap to this width to stay under 80 characters (including ") *************/
     "Parallel processing:\n"
