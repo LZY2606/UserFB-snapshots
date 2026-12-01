@@ -50,6 +50,7 @@
 // armature
 #include "armature/IArmatureProxy.h"
 #include "armature/Armature.h"
+#include "armature/LayeredDeformBlend.h"
 #include "armature/TransformObject.h"
 #include "armature/Bone.h"
 #include "armature/Slot.h"

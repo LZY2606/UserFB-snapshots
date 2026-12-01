@@ -163,6 +163,31 @@ class DeformTimelineState : public SlotTimelineState
 public:
     unsigned vertexOffset;
 
+    /**
+     * @internal
+     * - Layered FFD hook: mark this as a deform timeline.
+     */
+    virtual bool isDeformTimelineState() const override
+    {
+        return true;
+    }
+
+    /**
+     * @internal
+     * - Whether this track belongs to the mesh identified by the given
+     *   DragonBonesData and vertices offset.
+     */
+    bool matchesLayeredMesh(const DragonBonesData* data, unsigned offset) const;
+
+    /**
+     * @internal
+     * - Sample this track into an independent full-mesh buffer (never the
+     *   shared Slot deform array). The sparse front/middle/back packed
+     *   segments and the interpolated middle segment are expanded exactly
+     *   like the legacy direct-apply path.
+     */
+    void copyLayeredSample(std::vector<float>& out, std::size_t totalCount) const;
+
 private:
     bool _dirty;
     unsigned _frameFloatOffset;

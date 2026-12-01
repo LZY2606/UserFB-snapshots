@@ -46,6 +46,16 @@ protected:
 public:
     void init(const VerticesData* weightData, Armature* armature);
     bool isBonesUpdate() const;
+
+    /**
+     * @internal
+     * - Submit the final layered FFD result produced by LayeredDeformBlender.
+     *   Copies the values into the mesh-owned array and marks the mesh dirty
+     *   only when the result actually changed, so Slot can skip a duplicate
+     *   `_updateMesh` upload for identical frames. Returns true when the
+     *   mesh should be uploaded again.
+     */
+    bool submitLayeredDeform(const std::vector<float>& values);
 };
 
 DRAGONBONES_NAMESPACE_END

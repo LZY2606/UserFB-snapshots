@@ -492,8 +492,28 @@ public:
      * @language zh_CN
      */
     inline const AnimationData* getAnimationData() const
-    { 
-        return _animationData; 
+    {
+        return _animationData;
+    }
+
+    /**
+     * @internal
+     * - All slot timeline states owned by this state (including
+     *   DeformTimelineState instances). Used by the layered FFD blender.
+     */
+    inline const std::vector<SlotTimelineState*>& getSlotTimelineStates() const
+    {
+        return _slotTimelines;
+    }
+
+    /**
+     * @internal
+     * - The current fade progress in [0, 1], combined with `weight` as the
+     *   layered FFD participant weight.
+     */
+    inline float getFadeProgress() const
+    {
+        return _fadeProgress;
     }
 };
 /**

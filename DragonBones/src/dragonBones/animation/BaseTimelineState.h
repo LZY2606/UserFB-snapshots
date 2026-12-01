@@ -178,6 +178,16 @@ class SlotTimelineState : public TweenTimelineState
 public:
     Slot* slot;
 
+    /**
+     * @internal
+     * - Whether this timeline is an FFD/DeformTimelineState. Used by the
+     *   layered FFD blender instead of RTTI/dynamic_cast.
+     */
+    virtual bool isDeformTimelineState() const
+    {
+        return false;
+    }
+
 protected:
     virtual void _onClear() override;
 };

@@ -61,14 +61,38 @@ void DeformVertices::init(const VerticesData* verticesDataValue, Armature* armat
 
 bool DeformVertices::isBonesUpdate() const
 {
-    for (const auto bone : bones) 
+    for (const auto bone : bones)
     {
-        if (bone != nullptr && bone->_childrenTransformDirty) 
+        if (bone != nullptr && bone->_childrenTransformDirty)
         {
             return true;
         }
     }
 
+    return false;
+}
+
+bool DeformVertices::submitLayeredDeform(const std::vector<float>& values)
+{
+    if (vertices.size() != values.size())
+    {
+        vertices = values;
+        verticesDirty = true;
+        return true;
+    }
+
+    for (std::size_t i = 0, l = values.size(); i < l; ++i)
+    {
+        if (vertices[i] != values[i])
+        {
+            vertices = values;
+            verticesDirty = true;
+            return true;
+        }
+    }
+
+    // The reduced result is identical to the currently submitted deformation;
+    // keep verticesDirty as-is so Slot does not repeat the mesh upload.
     return false;
 }
 

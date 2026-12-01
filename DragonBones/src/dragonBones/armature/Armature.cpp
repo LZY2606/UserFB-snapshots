@@ -8,6 +8,7 @@
 #include "Bone.h"
 #include "Slot.h"
 #include "Constraint.h"
+#include "LayeredDeformBlend.h"
 
 DRAGONBONES_NAMESPACE_BEGIN
 
@@ -60,6 +61,16 @@ void Armature::_onClear()
 
     inheritAnimation = true;
     userData = nullptr;
+
+    // Clear this instance's layered FFD blending state. The flag returns to its
+    // default (off) so pooled Armature reuse starts from the original behavior.
+    _layeredDeformBlending = false;
+    if (_layeredDeformBlend != nullptr)
+    {
+        _layeredDeformBlend->clear();
+        delete _layeredDeformBlend;
+        _layeredDeformBlend = nullptr;
+    }
 
     _debugDraw = false;
     _lockUpdate = false;
@@ -208,7 +219,13 @@ void Armature::advanceTime(float passedTime)
     }
 
     // Update bones and slots.
-    if (_cacheFrameIndex < 0 || _cacheFrameIndex != prevCacheFrameIndex)
+    // Layered FFD blending recomputes the final mesh on every advance (including
+    // advanceTime(0) weight/fade/display-only changes), so a layered instance
+    // bypasses the same-cache-frame hierarchy skip for its own update chain.
+    // The shared asset cache itself is never disabled or modified here.
+    const auto updateBonesAndSlots =
+        _layeredDeformBlending || _cacheFrameIndex < 0 || _cacheFrameIndex != prevCacheFrameIndex;
+    if (updateBonesAndSlots)
     {
         for (const auto bone : _bones)
         {
@@ -483,11 +500,48 @@ void Armature::setCacheFrameRate(unsigned value)
         for (const auto & slot : _slots)
         {
             const auto childArmature = slot->getChildArmature();
-            if (childArmature != nullptr && childArmature->getCacheFrameRate() == 0) 
+            if (childArmature != nullptr && childArmature->getCacheFrameRate() == 0)
             {
                 childArmature->setCacheFrameRate(value);
             }
         }
+    }
+}
+
+void Armature::setLayeredDeformBlending(bool value)
+{
+    if (_layeredDeformBlending == value)
+    {
+        return;
+    }
+
+    _layeredDeformBlending = value;
+
+    if (value)
+    {
+        if (_layeredDeformBlend == nullptr)
+        {
+            _layeredDeformBlend = new LayeredDeformBlender();
+        }
+    }
+    else
+    {
+        // Drop the per-instance reduction scratch. Animation states and their
+        // time are untouched; the next advance uses the legacy FFD path again.
+        if (_layeredDeformBlend != nullptr)
+        {
+            _layeredDeformBlend->clear();
+            delete _layeredDeformBlend;
+            _layeredDeformBlend = nullptr;
+        }
+    }
+}
+
+void Armature::_applyLayeredDeformBlending()
+{
+    if (_layeredDeformBlending && _layeredDeformBlend != nullptr)
+    {
+        _layeredDeformBlend->apply(this);
     }
 }
 

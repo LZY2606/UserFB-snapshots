@@ -29,6 +29,9 @@
 #include "IArmatureProxy.h"
 
 DRAGONBONES_NAMESPACE_BEGIN
+
+class LayeredDeformBlender;
+
 /**
  * - Armature is the core of the skeleton animation system.
  * @see dragonBones.ArmatureData
@@ -82,6 +85,18 @@ public:
     int _cacheFrameIndex;
     /**
      * @internal
+     * - Whether layered FFD blending is enabled for this instance only.
+     * @see #setLayeredDeformBlending
+     */
+    bool _layeredDeformBlending;
+    /**
+     * @internal
+     * - Per-instance layered FFD reduction state. Owned by the Armature and
+     *   cleared when the Armature is cleared/disposed/pool-reused.
+     */
+    LayeredDeformBlender* _layeredDeformBlend;
+    /**
+     * @internal
      */
     ArmatureData* _armatureData;
     /**
@@ -122,7 +137,9 @@ public:
         _animation(nullptr),
         _proxy(nullptr),
         _clock(nullptr),
-        _replaceTextureAtlasData(nullptr)
+        _replaceTextureAtlasData(nullptr),
+        _layeredDeformBlending(false),
+        _layeredDeformBlend(nullptr)
     {
         _onClear();
     }
@@ -429,6 +446,64 @@ public:
         return _armatureData->cacheFrameRate;
     }
     void setCacheFrameRate(unsigned value);
+    /**
+     * - Enable or disable layered FFD blending for this Armature instance.
+     *
+     * When disabled (the default), FFD tracks keep the original behavior: the
+     * last traversed animation state writes the shared mesh deform array.
+     * When enabled, all eligible non-additive animation states that drive the
+     * currently displayed mesh contribute independent samples which are
+     * reduced by layer and weight inside the normal animation/update chain.
+     *
+     * The switch only changes this instance's mode. It does not restart any
+     * animation state and does not reset animation time; the new mode takes
+     * effect from the next `advanceTime` call (including `advanceTime(0)`).
+     * Shared DragonBonesData, packed arrays, animation keys and the shared
+     * asset cache are never modified or globally disabled.
+     *
+     * @default false
+     * @see #getLayeredDeformBlending
+     * @see dragonBones::LayeredDeformBlender
+     * @language en_US
+     */
+    /**
+     * - 为本骨架实例开启或关闭分层 FFD 混合。
+     *
+     * 默认关闭，关闭时 FFD 保持原有行为：最后遍历到的动画状态写入共享的
+     * 网格形变数组。开启后，所有符合条件的非 additive 动画状态针对当前
+     * 显示网格各自采样，并在正常的动画/更新链上按 layer 与权重归约。
+     *
+     * 切换只影响本实例，不会重启动画，也不会重置动画时间，从下一次
+     * `advanceTime`（包括 `advanceTime(0)`）起生效。不会修改或全局关闭
+     * 共享的 DragonBonesData、packed 数组、动画键或共享资产缓存。
+     *
+     * @default false
+     * @see #getLayeredDeformBlending
+     * @language zh_CN
+     */
+    void setLayeredDeformBlending(bool value);
+    /**
+     * - Whether layered FFD blending is enabled for this Armature instance.
+     * @default false
+     * @see #setLayeredDeformBlending
+     * @language en_US
+     */
+    /**
+     * - 本骨架实例是否开启了分层 FFD 混合。
+     * @default false
+     * @see #setLayeredDeformBlending
+     * @language zh_CN
+     */
+    inline bool getLayeredDeformBlending() const
+    {
+        return _layeredDeformBlending;
+    }
+    /**
+     * @internal
+     * - Run the per-instance layered FFD reduction. Called from
+     *   `Animation::advanceTime` after all states have sampled.
+     */
+    void _applyLayeredDeformBlending();
     /**
      * - The armature name.
      * @version DragonBones 3.0

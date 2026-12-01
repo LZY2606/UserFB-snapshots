@@ -14,6 +14,7 @@
 #include "../armature/Slot.h"
 #include "../armature/Constraint.h"
 #include "../armature/DeformVertices.h"
+#include "../armature/LayeredDeformBlend.h"
 #include "AnimationState.h"
 
 DRAGONBONES_NAMESPACE_BEGIN
@@ -882,6 +883,18 @@ void DeformTimelineState::fadeOut()
 
 void DeformTimelineState::update(float passedTime)
 {
+    if (_armature != nullptr && _armature->getLayeredDeformBlending())
+    {
+        // Layered FFD mode: advance this track's own sampling state machine
+        // only. The sampled values stay in this track's _result/_current
+        // buffers and are expanded into an independent sample by
+        // copyLayeredSample(); LayeredDeformBlender reduces all participants
+        // into the final mesh after every state has advanced. The shared
+        // deform array is never mutated here during sampling.
+        SlotTimelineState::update(passedTime);
+        return;
+    }
+
     const auto deformVertices = slot->_deformVertices;
     if (deformVertices == nullptr || deformVertices->verticesData == nullptr || deformVertices->verticesData->offset != vertexOffset)
     {
@@ -955,7 +968,7 @@ void DeformTimelineState::update(float passedTime)
                     }
                 }
             }
-            else 
+            else
             {
                 _deformCount = result.size();
 
@@ -968,6 +981,42 @@ void DeformTimelineState::update(float passedTime)
             deformVertices->verticesDirty = true;
         }
     }
+}
+
+bool DeformTimelineState::matchesLayeredMesh(const DragonBonesData* data, unsigned offset) const
+{
+    if (vertexOffset != offset)
+    {
+        return false;
+    }
+
+    // Explicit tracks carry their source DragonBonesData; pose tracks
+    // (timelineData == nullptr) are created per mesh offset of their slot and
+    // share the armature data, so the offset match within the slot is enough.
+    if (_timelineData != nullptr && _dragonBonesData != nullptr && _dragonBonesData != data)
+    {
+        return false;
+    }
+
+    return true;
+}
+
+void DeformTimelineState::copyLayeredSample(std::vector<float>& out, std::size_t totalCount) const
+{
+    // Expand this track's independent interpolated segment (and the packed
+    // sparse front/back segments) into one full-mesh sample. The indexing is
+    // the same as the legacy direct-apply path above, just written into the
+    // caller-owned buffer instead of the shared deform array.
+    LayeredDeformBlender::expandTrackSample(
+        _result.empty() ? nullptr : _result.data(),
+        _result.size(),
+        _frameFloatArray,
+        static_cast<std::size_t>(_frameFloatOffset),
+        static_cast<std::size_t>(_valueOffset),
+        static_cast<std::size_t>(_valueCount),
+        totalCount,
+        out
+    );
 }
 
 void IKConstraintTimelineState::_onClear()

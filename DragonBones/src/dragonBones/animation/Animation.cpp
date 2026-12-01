@@ -195,10 +195,17 @@ void Animation::advanceTime(float passedTime)
 
         _armature->_cacheFrameIndex = -1;
     }
-    else 
+    else
     {
         _armature->_cacheFrameIndex = -1;
     }
+
+    // All animation states have sampled their timelines for this advance and
+    // display-track switches have already resolved the final display index.
+    // Run the per-instance layered FFD reduction on the real update chain so
+    // the Slot mesh update below receives the final deformation. When the
+    // instance mode is off this is a no-op and the legacy FFD path is intact.
+    _armature->_applyLayeredDeformBlending();
 }
 
 void Animation::reset()
