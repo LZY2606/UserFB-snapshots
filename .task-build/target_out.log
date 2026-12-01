@@ -1,0 +1,11 @@
+CASE valueJet planeField checks=113
+CASE valueJet vertexJets checks=122
+GROUP valueJet cases=2 checks=235 COMPLETE
+CASE smoothInterface sharedHypotenuse checks=43
+CASE smoothInterface holeMeshInterface checks=155
+CASE smoothInterface incompatibleEdge checks=9
+GROUP smoothInterface cases=3 checks=207 COMPLETE
+CASE creaseInterface creaseNormals checks=73
+CASE creaseInterface creaseTangentClash checks=6
+GROUP creaseInterface cases=2 checks=79 COMPLETE
+TARGET_COMPLETE cases=7
