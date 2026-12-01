@@ -20,6 +20,7 @@
 
 #include "sao.h"
 #include "util.h"
+#include "libde265/picture-scheduler.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -410,6 +411,10 @@ void thread_task_sao::work()
   state = Running;
   img->thread_run(this);
 
+  // Test observation seam (inert unless armed).
+  picture_sched_task_hook(img->decctx, "sao-row",
+                           img->PicOrderCntVal, ctb_y);
+
   const seq_parameter_set& sps = img->get_sps();
 
   const int rightCtb = sps.PicWidthInCtbsY-1;
@@ -477,7 +482,7 @@ void thread_task_sao::work()
 }
 
 
-bool add_sao_tasks(image_unit* imgunit, int saoInputProgress)
+bool launch_sao_tasks(image_unit* imgunit, int saoInputProgress)
 {
   de265_image* img = imgunit->img;
   const seq_parameter_set& sps = img->get_sps();
@@ -517,6 +522,18 @@ bool add_sao_tasks(image_unit* imgunit, int saoInputProgress)
       imgunit->tasks.push_back(task);
       ctx->thread_pool_.add_task(task);
     }
+
+  return true;
+}
+
+
+bool add_sao_tasks(image_unit* imgunit, int saoInputProgress)
+{
+  if (!launch_sao_tasks(imgunit, saoInputProgress)) {
+    return false;
+  }
+
+  de265_image* img = imgunit->img;
 
   /* Currently need barrier here because when are finished, we have to swap the pixel
      data back into the main image. */

@@ -31,6 +31,20 @@ decoded_picture_buffer::~decoded_picture_buffer()
 }
 
 
+size_t decoded_picture_buffer::size() const
+{
+  std::lock_guard<std::mutex> lock(m_vector_mutex);
+  return dpb.size();
+}
+
+
+void decoded_picture_buffer::reserve_capacity(size_t n)
+{
+  std::lock_guard<std::mutex> lock(m_vector_mutex);
+  dpb.reserve(n);
+}
+
+
 void decoded_picture_buffer::log_dpb_content() const
 {
   for (size_t i=0;i<dpb.size();i++) {
@@ -49,12 +63,14 @@ bool decoded_picture_buffer::has_free_dpb_picture(bool high_priority) const
   // we will always adapt the buffer to insert high-priority images
   if (high_priority) return true;
 
+  std::lock_guard<std::mutex> lock(m_vector_mutex);
+
   // quick test to check for free slots
   if (dpb.size() < max_images_in_DPB) return true;
 
   // scan for empty slots
   for (size_t i=0;i<dpb.size();i++) {
-    if (dpb[i]->PicOutputFlag==false && dpb[i]->PicState == UnusedForReference) {
+    if (dpb[i]->is_available_for_reuse()) {
       return true;
     }
   }
@@ -176,13 +192,22 @@ bool decoded_picture_buffer::flush_reorder_buffer()
 
 void decoded_picture_buffer::clear()
 {
+  std::lock_guard<std::mutex> lock(m_vector_mutex);
+
   for (size_t i=0;i<dpb.size();i++) {
-    if (dpb[i]->PicOutputFlag ||
-        dpb[i]->PicState != UnusedForReference)
+    de265_image* img = dpb[i];
+
+    // The pool has been joined before clear() runs (decoder_context::reset /
+    // free), so no task is still touching these counters or progress locks.
+    img->reset_multicore_state();
+    img->scheduler_hold_count = 0;
+
+    if (img->PicOutputFlag ||
+        img->PicState != UnusedForReference)
       {
-        dpb[i]->PicOutputFlag = false;
-        dpb[i]->PicState = UnusedForReference;
-        dpb[i]->release();
+        img->PicOutputFlag = false;
+        img->PicState = UnusedForReference;
+        img->release();
       }
   }
 
@@ -198,13 +223,19 @@ int decoded_picture_buffer::new_image(std::shared_ptr<const seq_parameter_set> s
   loginfo(LogHeaders,"DPB::new_image\n");
   log_dpb_content();
 
+  // Serialize the slot vector against worker-thread get_image() lookups of
+  // in-flight pictures. Slot reuse itself is additionally gated by the
+  // scheduler hold count so images still read by running picture jobs are
+  // never released here.
+  std::lock_guard<std::mutex> lock(m_vector_mutex);
+
   // --- search for a free slot in the DPB ---
 
   uint8_t free_image_buffer_idx = 0;
   uint8_t err = DE265_ERROR_IMAGE_BUFFER_FULL;
 
   for (size_t i=0;i<dpb.size();i++) {
-    if (dpb[i]->can_be_released()) {
+    if (dpb[i]->is_available_for_reuse()) {
       dpb[i]->release(); /* TODO: this is surely not the best place to free the image, but
                             we have to do it here because releasing it in de265_release_image()
                             would break the API compatibility. */
@@ -221,7 +252,7 @@ int decoded_picture_buffer::new_image(std::shared_ptr<const seq_parameter_set> s
 
   if (dpb.size() > norm_images_in_DPB &&           // buffer too large
       free_image_buffer_idx != dpb.size()-1 &&     // last slot not reused in this alloc
-      dpb.back()->can_be_released())               // last slot is free
+      dpb.back()->is_available_for_reuse())         // last slot is free (and not held)
     {
       delete dpb.back();
       dpb.pop_back();

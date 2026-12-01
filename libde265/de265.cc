@@ -27,6 +27,7 @@
 #include "scan.h"
 #include "image.h"
 #include "sei.h"
+#include "picture-scheduler.h"
 
 #include <assert.h>
 #include <string.h>
@@ -85,6 +86,8 @@ LIBDE265_API const char* de265_get_error_text(de265_error err)
   case DE265_ERROR_IMAGE_SIZE_EXCEEDS_SECURITY_LIMIT: return "image size exceeds security limit";
   case DE265_ERROR_NAL_SIZE_EXCEEDS_SECURITY_LIMIT: return "NAL unit size exceeds security limit";
   case DE265_ERROR_INVALID_ARGUMENT: return "invalid argument";
+  case DE265_ERROR_PICTURE_PARALLELISM_BUSY:
+    return "picture parallelism mode cannot be changed while input or picture work is in flight";
   case DE265_ERROR_CANNOT_START_THREADPOOL: return "cannot start decoding threads";
   case DE265_ERROR_LIBRARY_INITIALIZATION_FAILED: return "global library initialization failed";
   case DE265_ERROR_LIBRARY_NOT_INITIALIZED: return "cannot free library data (not initialized";
@@ -304,6 +307,39 @@ LIBDE265_API de265_error de265_start_worker_threads(de265_decoder_context* de265
 }
 
 
+LIBDE265_API de265_error de265_set_picture_parallelism(de265_decoder_context* de265ctx, int mode)
+{
+  decoder_context* ctx = reinterpret_cast<decoder_context*>(de265ctx);
+
+  if (mode != 1 && mode != 2) {
+    return DE265_ERROR_CODED_PARAMETER_OUT_OF_RANGE;
+  }
+
+  if (ctx->picture_parallelism == mode) {
+    return DE265_OK;
+  }
+
+  // The mode is stream-generation configuration. It is only mutable before the
+  // first input or after reset(), and only while no input NALs or picture
+  // jobs are in flight. The scheduler performs the authoritative idle check;
+  // the 'picture_config_editable' flag records the first-input/reset boundary.
+  if (!ctx->picture_config_editable ||
+      !ctx->picture_scheduler->config_change_allowed()) {
+    return DE265_ERROR_PICTURE_PARALLELISM_BUSY;
+  }
+
+  ctx->picture_parallelism = mode;
+  return DE265_OK;
+}
+
+
+LIBDE265_API int de265_get_picture_parallelism(de265_decoder_context* de265ctx)
+{
+  decoder_context* ctx = reinterpret_cast<decoder_context*>(de265ctx);
+  return ctx->picture_parallelism;
+}
+
+
 #ifndef LIBDE265_DISABLE_DEPRECATED
 LIBDE265_API de265_error de265_decode_data(de265_decoder_context* de265ctx,
                                            const void* data8, int len)
@@ -360,6 +396,8 @@ LIBDE265_API de265_error de265_push_data(de265_decoder_context* de265ctx,
   //printf("push data (size %d)\n",len);
   //dumpdata(data8,16);
 
+  ctx->picture_config_editable = false;
+
   return ctx->nal_parser.push_data(data,len,pts,user_data);
 }
 
@@ -373,6 +411,8 @@ LIBDE265_API de265_error de265_push_NAL(de265_decoder_context* de265ctx,
 
   //printf("push NAL (size %d)\n",len);
   //dumpdata(data8,16);
+
+  ctx->picture_config_editable = false;
 
   return ctx->nal_parser.push_NAL(data,len,pts,user_data);
 }

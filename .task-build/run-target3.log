@@ -1,0 +1,27 @@
+API_CONSUMER_COMPLETE
+PICTURE_PARALLEL_DEMO mode=1 workers=8 frames=75 pixel_fnv=1b919cddc637ccac
+PICTURE_PARALLEL_DEMO mode=2 workers=8 frames=75 pixel_fnv=1b919cddc637ccac
+PICTURE_PARALLEL_DEMO_COMPLETE modes=1,2 pixels_and_pts_equal=1
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+CASE dependency reference_blocks_dependent checks=12
+CASE dependency unrelated_picture_overlap checks=15
+CASE dependency late_finish_stays_ordered checks=86
+CASE dependency feature_coverage_b_wpp_tmvp checks=11
+CASE dependency rps_revoke_hold_keeps_readers checks=614
+GROUP dependency cases=5 checks=738 COMPLETE
+CASE lifetime api_values_and_busy_rules checks=19
+CASE lifetime reset_with_inflight_tasks checks=9
+CASE lifetime free_with_inflight_tasks checks=4
+CASE lifetime backlog_recover_and_reuse checks=9
+CASE lifetime dual_instance_isolation checks=8
+CASE lifetime reset_after_full_stream checks=9
+GROUP lifetime cases=6 checks=58 COMPLETE
+CASE compat matrix_mode_workers_delivery checks=533
+CASE compat nal_pts_and_metadata checks=155
+CASE compat original_path_baseline_hash checks=12
+GROUP compat cases=3 checks=700 COMPLETE
+TARGET_COMPLETE cases=14
+HEVC_SEQUENCE workers=0 frames=75 B=57 TMVP=74 multi_ref=72 pixel_fnv=1b919cddc637ccac
+HEVC_SEQUENCE workers=2 frames=75 B=57 TMVP=74 multi_ref=72 pixel_fnv=1b919cddc637ccac
+BASELINE_COMPLETE production=de265_decode pixels_workers_equal=1
+RUNSH_EXIT=0

@@ -23,6 +23,7 @@
 #include "sao.h"
 #include "sei.h"
 #include "deblock.h"
+#include "picture-scheduler.h"
 
 #include <algorithm>
 #include <utility>
@@ -138,6 +139,8 @@ decoder_context::decoder_context()
   param_image_allocation_functions = de265_image::default_image_allocation;
   nal_parser.set_security_limits(&param_security_limits);
   compute_framedrop_table();
+
+  picture_scheduler = std::make_unique<PictureScheduler>(this);
 }
 
 
@@ -179,17 +182,54 @@ de265_error decoder_context::start_thread_pool(int nThreads)
 void decoder_context::stop_thread_pool()
 {
   if (get_num_worker_threads()>0) {
+    // Unblock scheduler test handshakes and CTB-progress waits before joining
+    // so a reset/free with tasks still in flight cannot hang the pool join on
+    // a producer task that is being torn down.
+    if (picture_scheduler) {
+      picture_scheduler->abort_inflight();
+    }
+    abort_all_image_progress();
+
     //flush_thread_pool(&ctx->thread_pool);
     thread_pool_.stop();
   }
 }
 
 
+void decoder_context::abort_all_image_progress()
+{
+  for (size_t i=0;i<dpb.size();i++) {
+    de265_image* img = dpb.get_image(static_cast<uint16_t>(i));
+    if (img == nullptr || img->ctb_progress == nullptr) {
+      continue;
+    }
+    for (uint32_t c=0; c<img->number_of_ctbs(); c++) {
+      img->ctb_progress[c].abort_waiters();
+    }
+  }
+}
+
+
+void decoder_context::reserve_dpb_capacity(size_t n)
+{
+  dpb.reserve_capacity(n);
+}
+
+
 void decoder_context::reset()
 {
+  // Drop dual-picture scheduling state of the old stream generation and
+  // release any test handshakes. The configured picture_parallelism value is
+  // intentionally preserved (see de265_set_picture_parallelism).
+  if (picture_scheduler) {
+    picture_scheduler->handle_reset();
+  }
+  picture_config_editable = true;
+
   if (num_worker_threads>0) {
-    //flush_thread_pool(&ctx->thread_pool);
-    thread_pool_.stop();
+    // Stops and joins the worker pool after aborting progress/handshake waits,
+    // and clears queued tasks of the old generation.
+    stop_thread_pool();
   }
 
   // --------------------------------------------------
@@ -572,8 +612,12 @@ de265_error decoder_context::read_slice_NAL(bitreader& reader, std::unique_ptr<N
 
   // --- add slice to current picture ---
 
+  image_unit* attached_unit = nullptr;
+
   if ( ! image_units.empty() &&
        slice_segment_order_is_valid(image_units.back(), shdr) ) {
+
+    attached_unit = image_units.back();
 
     // Hand the slice header to the picture (which takes ownership and frees it
     // on release). Only do this when there is an active image unit to decode
@@ -603,6 +647,22 @@ de265_error decoder_context::read_slice_NAL(bitreader& reader, std::unique_ptr<N
   }
 
   bool did_work;
+
+  // Dual-picture mode: header/POC/RPS/ref-list parsing stays in input order on
+  // this thread; the scheduler owns when the picture's compute is launched.
+  // If the scheduler declined the stream (unsupported envelope), it switched
+  // itself off and we fall through to the original per-picture path.
+  bool scheduler_active = (picture_parallelism == 2 &&
+                          num_worker_threads > 0 &&
+                          picture_scheduler &&
+                          picture_scheduler->is_driving());
+  if (scheduler_active) {
+    picture_scheduler->on_slice_attached(attached_unit);
+    if (picture_scheduler->is_driving()) {
+      return DE265_OK;
+    }
+  }
+
   err = decode_some(&did_work);
 
   return DE265_OK;
@@ -894,8 +954,8 @@ de265_error decoder_context::decode_slice_unit_parallel(image_unit* imgunit,
 }
 
 
-de265_error decoder_context::decode_slice_unit_WPP(image_unit* imgunit,
-                                                   slice_unit* sliceunit)
+de265_error decoder_context::decode_slice_unit_WPP_launch(image_unit* imgunit,
+                                                          slice_unit* sliceunit)
 {
   de265_error err = DE265_OK;
 
@@ -1026,16 +1086,106 @@ de265_error decoder_context::decode_slice_unit_WPP(image_unit* imgunit,
   }
 #endif
 
-  img->wait_for_completion();
+  return err;
+}
 
-  for (size_t i=0;i<imgunit->tasks.size();i++)
+
+void decoder_context::reap_slice_tasks(image_unit* imgunit)
+{
+  for (size_t i=0;i<imgunit->tasks.size();i++) {
     delete imgunit->tasks[i];
+  }
   imgunit->tasks.clear();
+}
+
+
+de265_error decoder_context::decode_slice_unit_WPP(image_unit* imgunit,
+                                                   slice_unit* sliceunit)
+{
+  de265_error err = decode_slice_unit_WPP_launch(imgunit, sliceunit);
+
+  imgunit->img->wait_for_completion();
+  reap_slice_tasks(imgunit);
 
   return err;
 }
 
-de265_error decoder_context::decode_slice_unit_tiles(image_unit* imgunit,
+
+de265_error decoder_context::launch_slice_unit_async(image_unit* imgunit,
+                                                     slice_unit* sliceunit)
+{
+  de265_error err = DE265_OK;
+
+  remove_images_from_dpb(sliceunit->shdr->RemoveReferencesList);
+
+  de265_image* img = imgunit->img;
+  const pic_parameter_set& pps = img->get_pps();
+
+  sliceunit->state = slice_unit::InProgress;
+
+  bool use_WPP = (num_worker_threads > 0 &&
+                  pps.entropy_coding_sync_enabled_flag);
+
+  bool use_tiles = (num_worker_threads > 0 &&
+                    pps.tiles_enabled_flag);
+
+  if (num_worker_threads > 0 &&
+      pps.entropy_coding_sync_enabled_flag == false &&
+      pps.tiles_enabled_flag == false) {
+    add_warning(DE265_WARNING_NO_WPP_CANNOT_USE_MULTITHREADING, true);
+  }
+
+  // Mark CTBs before this slice as processed (missing first slice etc.).
+  if (imgunit->is_first_slice_segment(sliceunit)) {
+    slice_segment_header* shdr = sliceunit->shdr;
+    int firstCTB = shdr->slice_segment_address;
+
+    for (int ctb=0;ctb<firstCTB;ctb++) {
+      img->ctb_progress[ctb].set_progress(CTB_PROGRESS_PREFILTER);
+    }
+  }
+
+  // If the previous slice segment has completed, mark the CTB range up to this
+  // slice's start as processed.
+  slice_unit* prevSlice = imgunit->get_prev_slice_segment(sliceunit);
+  if (prevSlice && prevSlice->state == slice_unit::Decoded) {
+    mark_whole_slice_as_processed(imgunit, prevSlice, CTB_PROGRESS_PREFILTER);
+  }
+
+  if (!use_WPP && !use_tiles) {
+    // No intra-picture parallelism: decode the slice on the caller thread,
+    // exactly like the legacy path.
+    err = decode_slice_unit_sequential(imgunit, sliceunit);
+    sliceunit->state = slice_unit::Decoded;
+    mark_whole_slice_as_processed(imgunit, sliceunit, CTB_PROGRESS_PREFILTER);
+    return err;
+  }
+
+  if (use_WPP && use_tiles) {
+    return DE265_WARNING_PPS_HEADER_INVALID;
+  }
+
+  if (use_WPP) {
+    return decode_slice_unit_WPP_launch(imgunit, sliceunit);
+  }
+
+  return decode_slice_unit_tiles_launch(imgunit, sliceunit);
+}
+
+
+void decoder_context::reap_slice_unit_async(image_unit* imgunit,
+                                           slice_unit* sliceunit)
+{
+  // All row/tile tasks have finished (the scheduler observed
+  // de265_image::all_tasks_finished()). Release the task objects and mark the
+  // slice segment decoded, matching decode_slice_unit_parallel().
+  reap_slice_tasks(imgunit);
+
+  sliceunit->state = slice_unit::Decoded;
+  mark_whole_slice_as_processed(imgunit, sliceunit, CTB_PROGRESS_PREFILTER);
+}
+
+de265_error decoder_context::decode_slice_unit_tiles_launch(image_unit* imgunit,
                                                      slice_unit* sliceunit)
 {
   de265_error err = DE265_OK;
@@ -1126,11 +1276,17 @@ de265_error decoder_context::decode_slice_unit_tiles(image_unit* imgunit,
                                   static_cast<uint16_t>(ctbAddrRS / ctbsWidth));
   }
 
-  img->wait_for_completion();
+  return err;
+}
 
-  for (size_t i=0;i<imgunit->tasks.size();i++)
-    delete imgunit->tasks[i];
-  imgunit->tasks.clear();
+
+de265_error decoder_context::decode_slice_unit_tiles(image_unit* imgunit,
+                                                     slice_unit* sliceunit)
+{
+  de265_error err = decode_slice_unit_tiles_launch(imgunit, sliceunit);
+
+  imgunit->img->wait_for_completion();
+  reap_slice_tasks(imgunit);
 
   return err;
 }
@@ -1230,6 +1386,22 @@ de265_error decoder_context::decode_NAL(std::unique_ptr<NAL_unit> nal)
 
 
 de265_error decoder_context::decode(int* more)
+{
+  // Dual-picture scheduling path. Only active with mode 2, worker threads and
+  // a stream inside the supported envelope (the scheduler switches itself off
+  // and routes back to decode_original() when it detects anything else).
+  if (picture_parallelism == 2 &&
+      num_worker_threads > 0 &&
+      picture_scheduler &&
+      picture_scheduler->is_driving()) {
+    return picture_scheduler->decode(more);
+  }
+
+  return decode_original(more);
+}
+
+
+de265_error decoder_context::decode_original(int* more)
 {
   decoder_context* ctx = this;
 

@@ -1,0 +1,2309 @@
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: no_output_of_prior_pics_flag         : 0
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : I
+INFO: slice_pic_order_cnt_lsb              : 0
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: slice_qp_delta         : 11
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 11
+INFO: entry point [0] : 1027
+INFO: entry point [1] : 1440
+INFO: entry point [2] : 2025
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 4
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 0
+INFO: num_ref_idx_l0_active          : 1 (from PPS)
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 328
+INFO: entry point [1] : 493
+INFO: entry point [2] : 742
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 2
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..............X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 0
+INFO: num_ref_idx_l0_active          : 1 (from PPS)
+INFO: num_ref_idx_l1_active          : 1 (from PPS)
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 143
+INFO: entry point [1] : 246
+INFO: entry point [2] : 390
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 1
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...............X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 1 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 75
+INFO: entry point [1] : 160
+INFO: entry point [2] : 245
+FRAME outPOC=0 sliceType=2 first=1 nsl=1 nL0=0 nL1=0 tmvp=0 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 3
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 106
+INFO: entry point [1] : 180
+INFO: entry point [2] : 255
+FRAME outPOC=1 sliceType=0 first=1 nsl=1 nL0=1 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 9
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X.X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 128
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 128
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 128
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 128
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 394
+INFO: entry point [1] : 622
+INFO: entry point [2] : 891
+FRAME outPOC=2 sliceType=0 first=1 nsl=1 nL0=1 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 7
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .........X.X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 195
+INFO: entry point [1] : 285
+INFO: entry point [2] : 431
+FRAME outPOC=3 sliceType=0 first=1 nsl=1 nL0=2 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 5
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 129
+INFO: entry point [1] : 183
+INFO: entry point [2] : 258
+FRAME outPOC=4 sliceType=1 first=1 nsl=1 nL0=1 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 6
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 125
+INFO: entry point [1] : 169
+INFO: entry point [2] : 279
+FRAME outPOC=5 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 8
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 90
+INFO: entry point [1] : 157
+INFO: entry point [2] : 240
+FRAME outPOC=6 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 14
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ....X.X..X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 5
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 27
+INFO: luma_offset_l0[0]            : 4
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 32
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 32
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 10
+INFO: entry point [0] : 526
+INFO: entry point [1] : 792
+INFO: entry point [2] : 1138
+FRAME outPOC=7 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 12
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X....X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 274
+INFO: entry point [1] : 416
+INFO: entry point [2] : 569
+FRAME outPOC=8 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 10
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 137
+INFO: entry point [1] : 212
+INFO: entry point [2] : 331
+FRAME outPOC=9 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 11
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 167
+INFO: entry point [1] : 254
+INFO: entry point [2] : 382
+FRAME outPOC=10 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 13
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 132
+INFO: entry point [1] : 201
+INFO: entry point [2] : 282
+FRAME outPOC=11 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 19
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ....X.X..X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 440
+INFO: entry point [1] : 701
+INFO: entry point [2] : 1014
+FRAME outPOC=12 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 17
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X....X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 303
+INFO: entry point [1] : 480
+INFO: entry point [2] : 704
+FRAME outPOC=13 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 15
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 169
+INFO: entry point [1] : 239
+INFO: entry point [2] : 365
+FRAME outPOC=14 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 16
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 193
+INFO: entry point [1] : 270
+INFO: entry point [2] : 410
+FRAME outPOC=15 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 18
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 170
+INFO: entry point [1] : 255
+INFO: entry point [2] : 357
+FRAME outPOC=16 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 23
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .....X.X..X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 128
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 128
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 128
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 128
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 407
+INFO: entry point [1] : 624
+INFO: entry point [2] : 893
+FRAME outPOC=17 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 21
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X....X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 330
+INFO: entry point [1] : 560
+INFO: entry point [2] : 744
+FRAME outPOC=18 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 20
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 176
+INFO: entry point [1] : 270
+INFO: entry point [2] : 346
+FRAME outPOC=19 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 22
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 150
+INFO: entry point [1] : 243
+INFO: entry point [2] : 340
+FRAME outPOC=20 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 28
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .....X.X.X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 454
+INFO: entry point [1] : 699
+INFO: entry point [2] : 929
+FRAME outPOC=21 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 26
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X...X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 290
+INFO: entry point [1] : 434
+INFO: entry point [2] : 625
+FRAME outPOC=22 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 24
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 207
+INFO: entry point [1] : 280
+INFO: entry point [2] : 428
+FRAME outPOC=23 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 25
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 185
+INFO: entry point [1] : 274
+INFO: entry point [2] : 392
+FRAME outPOC=24 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 27
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 170
+INFO: entry point [1] : 247
+INFO: entry point [2] : 355
+FRAME outPOC=25 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 32
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .....X.X..X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 442
+INFO: entry point [1] : 659
+INFO: entry point [2] : 934
+FRAME outPOC=26 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 30
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X....X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 298
+INFO: entry point [1] : 489
+INFO: entry point [2] : 663
+FRAME outPOC=27 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 29
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 155
+INFO: entry point [1] : 262
+INFO: entry point [2] : 352
+FRAME outPOC=28 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 31
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 142
+INFO: entry point [1] : 212
+INFO: entry point [2] : 316
+FRAME outPOC=29 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 36
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 446
+INFO: entry point [1] : 665
+INFO: entry point [2] : 955
+FRAME outPOC=30 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 34
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 263
+INFO: entry point [1] : 392
+INFO: entry point [2] : 594
+FRAME outPOC=31 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 33
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 147
+INFO: entry point [1] : 223
+INFO: entry point [2] : 367
+FRAME outPOC=32 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 35
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 141
+INFO: entry point [1] : 244
+INFO: entry point [2] : 400
+FRAME outPOC=33 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 40
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 16
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 509
+INFO: entry point [1] : 754
+INFO: entry point [2] : 1038
+FRAME outPOC=34 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 38
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 300
+INFO: entry point [1] : 508
+INFO: entry point [2] : 685
+FRAME outPOC=35 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 37
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 175
+INFO: entry point [1] : 255
+INFO: entry point [2] : 341
+FRAME outPOC=36 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 39
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 142
+INFO: entry point [1] : 263
+INFO: entry point [2] : 350
+FRAME outPOC=37 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 44
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 128
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 128
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 128
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 128
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 10
+INFO: entry point [0] : 529
+INFO: entry point [1] : 735
+INFO: entry point [2] : 1114
+FRAME outPOC=38 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 42
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 290
+INFO: entry point [1] : 446
+INFO: entry point [2] : 693
+FRAME outPOC=39 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 41
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 163
+INFO: entry point [1] : 251
+INFO: entry point [2] : 342
+FRAME outPOC=40 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 43
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 165
+INFO: entry point [1] : 250
+INFO: entry point [2] : 392
+FRAME outPOC=41 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 48
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 10
+INFO: entry point [0] : 523
+INFO: entry point [1] : 842
+INFO: entry point [2] : 1179
+FRAME outPOC=42 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 46
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 267
+INFO: entry point [1] : 407
+INFO: entry point [2] : 632
+FRAME outPOC=43 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 45
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 134
+INFO: entry point [1] : 240
+INFO: entry point [2] : 388
+FRAME outPOC=44 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 47
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 185
+INFO: entry point [1] : 307
+INFO: entry point [2] : 447
+FRAME outPOC=45 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 52
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 128
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 128
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 128
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 128
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 485
+INFO: entry point [1] : 716
+INFO: entry point [2] : 1088
+FRAME outPOC=46 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 50
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 294
+INFO: entry point [1] : 496
+INFO: entry point [2] : 794
+FRAME outPOC=47 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 49
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 112
+INFO: entry point [1] : 258
+INFO: entry point [2] : 378
+FRAME outPOC=48 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 51
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 124
+INFO: entry point [1] : 193
+INFO: entry point [2] : 311
+FRAME outPOC=49 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 56
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 471
+INFO: entry point [1] : 731
+INFO: entry point [2] : 1085
+FRAME outPOC=50 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 54
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 292
+INFO: entry point [1] : 485
+INFO: entry point [2] : 770
+FRAME outPOC=51 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 53
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 104
+INFO: entry point [1] : 179
+INFO: entry point [2] : 334
+FRAME outPOC=52 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 55
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 140
+INFO: entry point [1] : 222
+INFO: entry point [2] : 293
+FRAME outPOC=53 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 61
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .....X.X.X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 510
+INFO: entry point [1] : 765
+INFO: entry point [2] : 1103
+FRAME outPOC=54 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 59
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X...X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 291
+INFO: entry point [1] : 501
+INFO: entry point [2] : 717
+FRAME outPOC=55 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 57
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 187
+INFO: entry point [1] : 319
+INFO: entry point [2] : 453
+FRAME outPOC=56 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 58
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 144
+INFO: entry point [1] : 294
+INFO: entry point [2] : 435
+FRAME outPOC=57 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 60
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 183
+INFO: entry point [1] : 305
+INFO: entry point [2] : 404
+FRAME outPOC=58 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 66
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ....X.X..X.X....|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 10
+INFO: entry point [0] : 533
+INFO: entry point [1] : 808
+INFO: entry point [2] : 1149
+FRAME outPOC=59 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 64
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X....X.X..|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 239
+INFO: entry point [1] : 405
+INFO: entry point [2] : 622
+FRAME outPOC=60 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 62
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|.X.X............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 183
+INFO: entry point [1] : 278
+INFO: entry point [2] : 441
+FRAME outPOC=61 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 63
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ............X.X.|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 121
+INFO: entry point [1] : 223
+INFO: entry point [2] : 365
+FRAME outPOC=62 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 65
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ..........X.X..X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 160
+INFO: entry point [1] : 237
+INFO: entry point [2] : 356
+FRAME outPOC=63 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 70
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .....X.X..X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 7
+INFO: LumaWeight_L0[0]             : 128
+INFO: luma_offset_l0[0]            : 0
+INFO: ChromaWeight_L0[0][0]        : 128
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 128
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 128
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 128
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 128
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 128
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 17
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 418
+INFO: entry point [1] : 658
+INFO: entry point [2] : 1022
+FRAME outPOC=64 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 68
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .......X....X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 254
+INFO: entry point [1] : 457
+INFO: entry point [2] : 653
+FRAME outPOC=65 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 67
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 98
+INFO: entry point [1] : 175
+INFO: entry point [2] : 278
+FRAME outPOC=66 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 69
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 69
+INFO: entry point [1] : 157
+INFO: entry point [2] : 243
+FRAME outPOC=67 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : P
+INFO: slice_pic_order_cnt_lsb              : 74
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ......X.X.X.X...|................
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 1
+INFO: collocated_ref_idx             : 0
+INFO: luma_log2_weight_denom         : 7
+INFO: ChromaLog2WeightDenom          : 6
+INFO: LumaWeight_L0[0]             : 121
+INFO: luma_offset_l0[0]            : 3
+INFO: ChromaWeight_L0[0][0]        : 64
+INFO: ChromaOffset_L0[0][0]        : 0
+INFO: ChromaWeight_L0[0][1]        : 64
+INFO: ChromaOffset_L0[0][1]        : 0
+INFO: LumaWeight_L0[1]             : 128
+INFO: luma_offset_l0[1]            : 0
+INFO: ChromaWeight_L0[1][0]        : 64
+INFO: ChromaOffset_L0[1][0]        : 0
+INFO: ChromaWeight_L0[1][1]        : 64
+INFO: ChromaOffset_L0[1][1]        : 0
+INFO: LumaWeight_L0[2]             : 128
+INFO: luma_offset_l0[2]            : 0
+INFO: ChromaWeight_L0[2][0]        : 64
+INFO: ChromaOffset_L0[2][0]        : 0
+INFO: ChromaWeight_L0[2][1]        : 64
+INFO: ChromaOffset_L0[2][1]        : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 9
+INFO: entry point [0] : 358
+INFO: entry point [1] : 584
+INFO: entry point [2] : 872
+FRAME outPOC=68 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 72
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ........X...X.X.|.X..............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 18
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 0
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 212
+INFO: entry point [1] : 392
+INFO: entry point [2] : 632
+FRAME outPOC=69 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 71
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: .............X.X|X.X.............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 2 
+INFO: num_ref_idx_l1_active          : 2 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 19
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 7
+INFO: entry point [0] : 90
+INFO: entry point [1] : 172
+INFO: entry point [2] : 274
+FRAME outPOC=70 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0
+INFO: ----------------- SLICE -----------------
+INFO: first_slice_segment_in_pic_flag      : 1
+INFO: slice_pic_parameter_set_id           : 0
+INFO: slice_type                           : B
+INFO: slice_pic_order_cnt_lsb              : 73
+INFO: short_term_ref_pic_set_sps_flag      : 0
+INFO: ref_pic_set[  0 ]: ...........X.X.X|X...............
+INFO: slice_temporal_mvp_enabled_flag : 1
+INFO: slice_sao_luma_flag             : 1
+INFO: slice_sao_chroma_flag           : 1
+INFO: num_ref_idx_active_override_flag : 1
+INFO: num_ref_idx_l0_active          : 3 
+INFO: num_ref_idx_l1_active          : 1 
+INFO: mvd_l1_zero_flag               : 0
+INFO: cabac_init_flag                : 0
+INFO: collocated_from_l0_flag        : 0
+INFO: collocated_ref_idx             : 0
+INFO: five_minus_max_num_merge_cand  : 2
+INFO: slice_qp_delta         : 20
+INFO: slice_deblocking_filter_disabled_flag : 0 (from pps)
+INFO: slice_loop_filter_across_slices_enabled_flag : 1
+INFO: num_entry_point_offsets    : 3
+INFO: offset_len                 : 8
+INFO: entry point [0] : 90
+INFO: entry point [1] : 163
+INFO: entry point [2] : 292
+FRAME outPOC=71 sliceType=0 first=1 nsl=1 nL0=2 nL1=2 tmvp=1 cabsinit=0
+FRAME outPOC=72 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+FRAME outPOC=73 sliceType=0 first=1 nsl=1 nL0=3 nL1=1 tmvp=1 cabsinit=0
+FRAME outPOC=74 sliceType=1 first=1 nsl=1 nL0=3 nL1=0 tmvp=1 cabsinit=0

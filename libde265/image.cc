@@ -737,6 +737,30 @@ void de265_image::wait_for_completion()
   }
 }
 
+bool de265_image::all_tasks_finished()
+{
+  std::unique_lock<std::mutex> lock(mutex);
+  return nThreadsFinished==nThreadsTotal;
+}
+
+void de265_image::reset_multicore_state()
+{
+  std::unique_lock<std::mutex> lock(mutex);
+
+  nThreadsQueued = 0;
+  nThreadsRunning = 0;
+  nThreadsBlocked = 0;
+  nThreadsFinished = 0;
+  nThreadsTotal = 0;
+
+  if (ctb_progress) {
+    for (uint32_t i = 0; i < number_of_ctbs(); i++) {
+      // reset() also clears the shutdown abort flag set during teardown.
+      ctb_progress[i].reset(CTB_PROGRESS_NONE);
+    }
+  }
+}
+
 bool de265_image::debug_is_completed() const
 {
   return nThreadsFinished==nThreadsTotal;

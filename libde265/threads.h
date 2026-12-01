@@ -57,7 +57,18 @@ public:
   void set_progress(int progress);
   void increase_progress(int progress);
   int  get_progress() const;
-  void reset(int value=0) { mProgress.store(value, std::memory_order_release); }
+  void reset(int value=0) {
+    mAbort.store(false, std::memory_order_release);
+    mProgress.store(value, std::memory_order_release);
+  }
+
+  /* Wake every waiter and make wait_for_progress() return immediately even if
+     the requested progress was never reached. Used when the decoder is torn
+     down (reset/free) while worker tasks may be blocked on CTB progress; the
+     thread pool stop then joins all workers without waiting for a producer
+     task that is no longer going to run. A following reset() (new stream
+     reuses the lock) clears the abort flag. */
+  void abort_waiters();
 
 private:
   // Read lock-free on the fast paths of wait_for_progress()/get_progress()
@@ -67,6 +78,7 @@ private:
   // is published to a consumer that observes the progress value without taking
   // the mutex (GHSA-xp3h-6f5r-8cxp).
   std::atomic<int> mProgress;
+  std::atomic<bool> mAbort;
 
   // private data
 
@@ -106,18 +118,18 @@ class thread_pool
   void        add_task(thread_task* task);
 
 
-  bool stopped;
+  bool stopped = false;
 
   std::deque<thread_task*> tasks;  // we are not the owner
 
-  int num_threads_working;
+  int num_threads_working = 0;
 
   std::mutex  mutex;
   std::condition_variable  cond_var;
 
 private:
   std::thread thread[MAX_THREADS];
-  int num_threads;
+  int num_threads = 0;
 
   //int ctbx[MAX_THREADS]; // the CTB the thread is working on
   //int ctby[MAX_THREADS];

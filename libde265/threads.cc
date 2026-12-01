@@ -32,6 +32,7 @@
 de265_progress_lock::de265_progress_lock()
 {
   mProgress.store(0, std::memory_order_relaxed);
+  mAbort.store(false, std::memory_order_relaxed);
 }
 
 de265_progress_lock::~de265_progress_lock()
@@ -43,14 +44,25 @@ void de265_progress_lock::wait_for_progress(int progress)
   // Fast path: acquire-load pairs with the release-store in set_progress()/
   // increase_progress() so that everything the signalling thread wrote before
   // reaching this progress value is visible once we observe it here.
-  if (mProgress.load(std::memory_order_acquire) >= progress) {
+  if (mProgress.load(std::memory_order_acquire) >= progress ||
+      mAbort.load(std::memory_order_acquire)) {
     return;
   }
 
   std::unique_lock<std::mutex> lock(mutex);
-  while (mProgress.load(std::memory_order_acquire) < progress) {
+  while (mProgress.load(std::memory_order_acquire) < progress &&
+         !mAbort.load(std::memory_order_acquire)) {
     cond.wait(lock);
   }
+}
+
+void de265_progress_lock::abort_waiters()
+{
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    mAbort.store(true, std::memory_order_release);
+  }
+  cond.notify_all();
 }
 
 void de265_progress_lock::set_progress(int progress)
@@ -219,6 +231,18 @@ void thread_pool::stop()
 
   for (int i=0;i<num_threads;i++) {
     thread[i].join();
+  }
+
+  // Tasks still queued were never started and their owners (image_unit objects)
+  // are about to be torn down by the decoder reset/free path. The pool does
+  // not own the task objects, so dropping the raw pointers here is enough;
+  // the owners delete them. Clearing also makes a subsequent start() (reset
+  // restarts the pool) unable to pick up stale tasks from the old stream
+  // generation.
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    tasks.clear();
+    num_threads_working = 0;
   }
 }
 

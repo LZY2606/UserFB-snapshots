@@ -360,6 +360,25 @@ public:
   PictureState PicState = UnusedForReference;
   bool PicOutputFlag = false;
 
+  /* Number of picture-scheduler jobs whose in-flight computation (or the pool
+     tasks they spawn) may still read this image's pixels or motion metadata.
+     The scheduler increments this for a job's own image and for every image in
+     its reference lists when the job's compute is launched and decrements it
+     when the job has fully finished reconstruction/deblock/SAO. The DPB slot
+     reuse path must not recycle (release/reallocate or delete) an image with
+     a non-zero hold even if a later RPS has already marked it
+     UnusedForReference. Accessed only by the decoder owner thread (the thread
+     driving de265_decode/reset/free); pool worker tasks never touch it. */
+  int  scheduler_hold_count = 0;
+
+  /* True if the DPB slot may be handed to a new picture. This extends
+     can_be_released() with the picture-scheduler lifetime hold. */
+  bool is_available_for_reuse() const {
+    return PicOutputFlag==false &&
+           PicState==UnusedForReference &&
+           scheduler_hold_count==0;
+  }
+
   uint32_t removed_at_picture_id = 0; // picture not used, so we can assume it has been removed
 
   const video_parameter_set& get_vps() const { return *vps; }
@@ -452,6 +471,12 @@ public:
   void thread_run(const thread_task*);
   void thread_blocks();
   void thread_unblocks();
+  /* Reset the per-image task counters and CTB progress locks after a stream
+     generation was torn down (de265_reset) while tasks were in flight. DPB
+     slots are reused for the next stream; stale nThreadsFinished/Total
+     imbalance would make the scheduler wait for a completion that can never
+     happen. Called only after the thread pool has been joined. */
+  void reset_multicore_state();
   /* NOTE: you should not access any data in the thread_task after
      calling this, as this function may unlock other threads that
      will push this image to the output queue and free all decoder data. */
@@ -461,6 +486,10 @@ public:
   void wait_for_progress(thread_task* task, int ctbAddrRS, int progress);
 
   void wait_for_completion();  // block until image is decoded by background threads
+  /* Non-blocking equivalent of wait_for_completion(): true once every task
+     counted via thread_start() has reported thread_finishes(). Used by the
+     picture scheduler pump to reap an asynchronously launched stage. */
+  bool all_tasks_finished();
   bool debug_is_completed() const;
   int  num_threads_active() const { return nThreadsRunning + nThreadsBlocked; } // for debug only
 

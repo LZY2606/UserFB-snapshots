@@ -29,6 +29,7 @@
 #include "transform.h"
 #include "threads.h"
 #include "image.h"
+#include "libde265/picture-scheduler.h"
 
 #include <assert.h>
 #include <string.h>
@@ -5032,6 +5033,9 @@ void thread_task_slice_segment::work()
   thread_context* tctx = data->tctx;
   de265_image* img = tctx->img;
 
+  picture_sched_task_hook(tctx->decctx, "tile-segment",
+                           img->PicOrderCntVal, (int)data->debug_startCtbY);
+
   state = Running;
   img->thread_run(this);
 
@@ -5076,6 +5080,9 @@ void thread_task_ctb_row::work()
 
   state = Running;
   img->thread_run(this);
+
+  picture_sched_task_hook(tctx->decctx, "wpp-row",
+                           img->PicOrderCntVal, (int)data->debug_startCtbRow);
 
   setCtbAddrFromTS(tctx);
 

@@ -50,6 +50,7 @@ class slice_segment_header;
 class image_unit;
 class slice_unit;
 class decoder_context;
+class PictureScheduler;
 
 
 class thread_context
@@ -305,6 +306,8 @@ class base_context : public error_queue
 
 class decoder_context : public base_context {
  public:
+  friend class PictureScheduler;
+
   decoder_context();
   ~decoder_context();
 
@@ -336,12 +339,33 @@ class decoder_context : public base_context {
   de265_error decode_NAL(std::unique_ptr<NAL_unit> nal);
 
   de265_error decode(int* more);
+  /* The original one-picture-at-a-time decode loop body. decode() dispatches
+     to this when picture parallelism is off or the scheduler is not active
+     (zero workers, unsupported stream, ...). */
+  de265_error decode_original(int* more);
+
   de265_error decode_some(bool* did_work);
 
   de265_error decode_slice_unit_sequential(image_unit* imgunit, slice_unit* sliceunit);
   de265_error decode_slice_unit_parallel(image_unit* imgunit, slice_unit* sliceunit);
   de265_error decode_slice_unit_WPP(image_unit* imgunit, slice_unit* sliceunit);
   de265_error decode_slice_unit_tiles(image_unit* imgunit, slice_unit* sliceunit);
+
+  /* Asynchronous slice-segment launch/reap used by PictureScheduler (mode 2).
+     launch_* submits WPP/tile row tasks to the shared pool and returns without
+     waiting; for a plain (non-WPP/non-tile) slice it decodes inline and the
+     slice is already marked Decoded. reap_* performs the completion cleanup
+     (task deletion and CTB progress marking) after
+     de265_image::all_tasks_finished() observed the stage completion. */
+  de265_error launch_slice_unit_async(image_unit* imgunit, slice_unit* sliceunit);
+  void        reap_slice_unit_async(image_unit* imgunit, slice_unit* sliceunit);
+
+  /* Unblock every CTB progress waiter in the DPB (used by reset/free before
+     the thread pool is joined). */
+  void abort_all_image_progress();
+
+  /* Reserve DPB slot-vector capacity for scheduler mode. */
+  void reserve_dpb_capacity(size_t n);
 
 
   void process_nal_hdr(nal_header*);
@@ -393,7 +417,7 @@ class decoder_context : public base_context {
   /* */ de265_image* get_image(uint16_t dpb_index)       { return dpb.get_image(dpb_index); }
   const de265_image* get_image(uint16_t dpb_index) const override { return dpb.get_image(dpb_index); }
 
-  bool has_image(uint16_t dpb_index) const override { return dpb_index<dpb.size(); }
+  bool has_image(uint16_t dpb_index) const override { return dpb.has_image_index(dpb_index); }
 
   de265_image* get_next_picture_in_output_queue() { return dpb.get_next_picture_in_output_queue(); }
   int          num_pictures_in_output_queue() const { return dpb.num_pictures_in_output_queue(); }
@@ -420,6 +444,20 @@ class decoder_context : public base_context {
 
  public:
   thread_pool thread_pool_;
+
+  /* Picture-level parallelism configuration (de265_set/get_picture_parallelism).
+     1 = original one-picture-at-a-time path (default), 2 = dual-picture
+     scheduler (PictureScheduler). The value survives de265_reset().
+     picture_config_editable is true before the first pushed input and after
+     reset(); the public setter additionally requires an idle scheduler. */
+  int  picture_parallelism = 1;
+  bool picture_config_editable = true;
+
+  /* Owns the dual-picture scheduling state and the test observation seams.
+     Always created; only consulted when picture_parallelism==2 and worker
+     threads are running. Complete type is defined in picture-scheduler.h,
+     included from decctx.cc/de265.cc. */
+  std::unique_ptr<PictureScheduler> picture_scheduler;
 
  private:
   int num_worker_threads = 0;
@@ -529,6 +567,15 @@ class decoder_context : public base_context {
   void add_task_decode_CTB_row(thread_context* tctx, bool firstSliceSubstream, uint16_t ctbRow);
   void add_task_decode_slice_segment(thread_context* tctx, bool firstSliceSubstream,
                                      uint16_t ctbX, uint16_t ctbY);
+
+  // Submit WPP/tile row tasks and return without waiting (used by both the
+  // blocking legacy wrappers and the asynchronous picture scheduler).
+  de265_error decode_slice_unit_WPP_launch(image_unit* imgunit, slice_unit* sliceunit);
+  de265_error decode_slice_unit_tiles_launch(image_unit* imgunit, slice_unit* sliceunit);
+
+  // Delete the tasks owned by an image unit and clear its task list after all
+  // of them have completed.
+  void reap_slice_tasks(image_unit* imgunit);
 
   /* Check that the slice segment 'shdr' may be appended to 'imgunit', i.e. that
      its first CTB follows the previous slice segment of the picture in tile-scan

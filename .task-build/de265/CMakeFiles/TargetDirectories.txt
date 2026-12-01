@@ -1,0 +1,14 @@
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/dist.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/CMakeFiles/install/strip.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/de265.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20005/attempts/20261201T212813502953Z/repo/.task-build/de265/libde265/CMakeFiles/install/strip.dir

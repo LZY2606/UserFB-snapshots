@@ -33,4 +33,11 @@ void apply_sample_adaptive_offset_sequential(de265_image* img);
  */
 bool add_sao_tasks(image_unit* imgunit, int saoInputProgress);
 
+/* Asynchronous variant: allocates the SAO output buffer and enqueues the SAO
+   row tasks without waiting or swapping the result back. The caller (picture
+   scheduler) reaps de265_image::all_tasks_finished() and then performs
+   de265_image::exchange_pixel_data_with(imgunit->sao_output). Returns false if
+   SAO is disabled or allocation failed. */
+bool launch_sao_tasks(image_unit* imgunit, int saoInputProgress);
+
 #endif

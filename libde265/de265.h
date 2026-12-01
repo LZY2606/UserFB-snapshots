@@ -146,7 +146,14 @@ typedef enum {
   DE265_WARNING_INVALID_TU_BLOCK_SPLIT=1034,
   DE265_WARNING_RICE_PARAMETER_OUT_OF_RANGE=1035,
   DE265_WARNING_MAX_NUMBER_OF_SEI_MESSAGES_EXCEEDED=1036,
-  DE265_WARNING_SLICE_SEGMENT_ADDRESS_NOT_INCREASING=1037
+  DE265_WARNING_SLICE_SEGMENT_ADDRESS_NOT_INCREASING=1037,
+
+  /* Picture-level parallelism configuration is fixed for the current stream
+     generation: the caller tried to change de265_set_picture_parallelism()
+     while the input queue or picture work was still in flight. Call
+     de265_reset() first (the configured value is preserved) or wait until
+     the decoder is idle. */
+  DE265_ERROR_PICTURE_PARALLELISM_BUSY=22
 } de265_error;
 
 LIBDE265_API const char* de265_get_error_text(de265_error err);
@@ -226,6 +233,42 @@ LIBDE265_API de265_decoder_context* de265_new_decoder(void);
 /* Initialize background decoding threads. If this function is not called,
    all decoding is done in the main thread (no multi-threading). */
 LIBDE265_API de265_error de265_start_worker_threads(de265_decoder_context*, int number_of_threads);
+
+/* Picture-level parallelism mode.
+
+   Value 1 (the default) selects the original scheduling path: NAL parsing and
+   picture decoding are driven one picture at a time by the calling thread; the
+   worker threads only parallelize the work inside a single picture (WPP, tiles,
+   deblocking/SAO).
+
+   Value 2 enables dual-picture scheduling. While reference dependencies allow
+   it, up to two pictures may have their computation (slice entropy/CTB decode
+   and post-processing) in flight at the same time, using the same worker thread
+   pool. A picture's compute tasks are only submitted once every reference it
+   uses has finished reconstruction, deblocking and SAO (conservative whole
+   picture granularity). Completed pictures are still handed to the original
+   DPB/reorder/output logic in decoding order, so display order, planes, PTS,
+   user_data and image release rules are unchanged. Mode 2 only activates for
+   the supported fixed-parameter-set, single-layer, progressive 8-bit 4:2:0
+   Main profile streams with the default image allocator and at least one
+   worker thread; every other configuration transparently keeps the mode-1
+   path and behaviour. With zero worker threads both modes use the sequential
+   path.
+
+   The value is configuration state of the context and is preserved by
+   de265_reset(). It may only be changed before the first input has been pushed
+   or after de265_reset(), and only when the pending input queue and all
+   in-flight picture work are empty. Changing it while a stream generation is
+   active returns DE265_ERROR_PICTURE_PARALLELISM_BUSY and leaves the current
+   value unchanged. Values other than 1 and 2 return
+   DE265_ERROR_CODED_PARAMETER_OUT_OF_RANGE and leave the current value
+   unchanged.
+
+   Threading: like all other context calls, these functions must be serialized
+   with every other de265_* call on the same context by the caller. The
+   scheduler's internal worker tasks are managed by libde265. */
+LIBDE265_API de265_error de265_set_picture_parallelism(de265_decoder_context*, int mode);
+LIBDE265_API int        de265_get_picture_parallelism(de265_decoder_context*);
 
 /* Free decoder context. May only be called once on a context. */
 LIBDE265_API de265_error de265_free_decoder(de265_decoder_context*);

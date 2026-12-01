@@ -25,6 +25,7 @@
 #include "libde265/sps.h"
 
 #include <deque>
+#include <mutex>
 #include <vector>
 
 class decoder_context;
@@ -36,6 +37,11 @@ public:
 
   void set_max_size_of_DPB(uint8_t n)  { max_images_in_DPB=n; }
   void set_norm_size_of_DPB(uint8_t n) { norm_images_in_DPB=n; }
+
+  /* Reserve the slot vector so picture-scheduler mode (which runs pool tasks
+     of two pictures concurrently while the owner thread keeps parsing) never
+     reallocates the pointer array under worker lookups. */
+  void reserve_capacity(size_t n);
 
   /* Alloc a new image in the DPB and return its index.
      If there is no space for a new image, returns the negative value of an de265_error.
@@ -52,18 +58,28 @@ public:
   /* Remove all pictures from DPB and queues. Decoding should be stopped while calling this. */
   void clear();
 
-  size_t size() const { return dpb.size(); }
+  size_t size() const;
 
-  /* Raw access to the images. */
+  /* Raw access to the images. The locked accessors are safe to call from
+     pool worker threads while the owner thread allocates new slots; the
+     returned image pointer's lifetime is additionally protected by the
+     per-image scheduler hold count for referenced pictures. */
 
   /* */ de265_image* get_image(uint16_t index)       {
+    std::lock_guard<std::mutex> lock(m_vector_mutex);
     if (index>=dpb.size()) return nullptr;
     return dpb[index];
   }
 
   const de265_image* get_image(uint16_t index) const {
+    std::lock_guard<std::mutex> lock(m_vector_mutex);
     if (index>=dpb.size()) return nullptr;
     return dpb[index];
+  }
+
+  bool has_image_index(uint16_t index) const {
+    std::lock_guard<std::mutex> lock(m_vector_mutex);
+    return index<dpb.size();
   }
 
   /* Search DPB for the slot index of a specific picture. */
@@ -108,6 +124,8 @@ private:
 
   uint8_t max_images_in_DPB = DPB_DEFAULT_MAX_IMAGES;
   uint8_t norm_images_in_DPB = DPB_DEFAULT_MAX_IMAGES;
+
+  mutable std::mutex m_vector_mutex; // protects the dpb pointer vector's structure/size
 
   std::vector<struct de265_image*> dpb; // decoded picture buffer
 

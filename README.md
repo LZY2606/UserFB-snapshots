@@ -119,6 +119,91 @@ Additional logging information can be turned on and off using these `./configure
 </pre>
 
 
+Picture-level parallelism
+==========================
+
+Besides the existing within-picture parallelism (WPP rows, tiles and parallel
+deblocking/SAO on the worker thread pool), libde265 can schedule two pictures
+at once when their reference dependencies allow it.
+
+The switch is part of the public C API:
+
+```c
+de265_error de265_set_picture_parallelism(de265_decoder_context* ctx, int mode);
+int         de265_get_picture_parallelism(de265_decoder_context* ctx);
+```
+
+- `mode = 1` (the default) selects the original path: NAL parsing and picture
+  decoding are driven one picture at a time by the calling thread; the worker
+  threads only parallelize the work inside a single picture.
+- `mode = 2` enables dual-picture scheduling (`libde265/picture-scheduler.cc`).
+  NAL headers, POC, RPS and reference lists are still parsed in input order on
+  the calling thread. A picture's slice/CABAC/CTB tasks are submitted to the
+  **existing** worker pool only after every picture in its reference lists has
+  completed reconstruction, deblocking and SAO (a conservative whole-picture
+  dependency granularity; no cross-picture CTB pipeline). At most two pictures
+  have compute tasks in flight at the same time, and no additional thread pool
+  is created. Pictures may finish out of order, but they are handed to the
+  original DPB/reorder/output logic strictly in decoding order, so display
+  order, the three planes, PTS, `user_data` and the image release rules are
+  identical to mode 1.
+
+Mode 2 is enabled for the supported milestone: fixed parameter sets and
+picture size, a single layer, progressive 8-bit 4:2:0 Main-profile streams
+with the default image allocator and at least one worker thread
+(`de265_start_worker_threads()` with a positive count). With zero worker
+threads both modes use the sequential path, and any stream outside the
+envelope (other chroma formats/bit depths, parameter-set or size changes, ...)
+transparently keeps the mode-1 behaviour and output.
+
+Return values and configuration lifetime:
+
+- Values other than `1` and `2` return `DE265_ERROR_CODED_PARAMETER_OUT_OF_RANGE`
+  and leave the current value unchanged.
+- The mode is stream-generation configuration. It can only be changed before
+  the first input has been pushed or after `de265_reset()`, and only while the
+  pending input queue and all in-flight picture work are empty. Otherwise the
+  call returns the new `DE265_ERROR_PICTURE_PARALLELISM_BUSY` error code
+  (22) and the value is unchanged.
+- `de265_reset()` preserves the configured mode, stops/joins the worker pool,
+  clears the old stream's tasks, notifications and output queues and restarts
+  the pool with the previous worker count, so the instance can be reused for a
+  new stream. `de265_free_decoder()` performs the same quiesce/join before
+  destruction.
+
+Calling-thread constraints: the existing single-owner-thread rule still
+applies — all `de265_*` calls on one context (push, decode, query, retrieve
+and release pictures, reset, free and the mode getter/setter) must be
+serialized by the caller. The internal pool threads are managed by
+libde265; applications that decode multiple streams should use one context
+(and one owner thread) per stream, as before. The scheduler's test
+observation seams (`de265_psched::TestControl` in
+`libde265/picture-scheduler.h`) are inert unless the test suite arms a
+bounded condition-variable barrier; they are used by `tests/picture_parallel.cc`
+to pin the scheduling order without sleeps or timing-based judgments.
+
+In-flight hold relationships: while a picture job is computing, the scheduler
+holds a lifetime reference on its own `de265_image` and on every image in
+its slice reference lists (`de265_image::scheduler_hold_count`). The DPB slot
+reuse path never recycles (releases, reallocates or deletes) a held image,
+even if a later RPS has already revoked an older reference's qualification.
+The hold is released only after the job's reconstruction and post-processing
+have finished. Together with the two-picture compute cap and the parameter-set
+DPB capacity this bounds the extra picture/task state: the scheduler is not a
+second unbounded DPB and cannot accumulate a whole decoded video when the
+application stops consuming output. Output back-pressure
+(`DE265_ERROR_IMAGE_BUFFER_FULL`), flush, reset and free all drain or tear
+down this state and can be recovered without losing or duplicating frames.
+
+The command-line example `examples/picture_parallel_demo.cc <file>` decodes
+the same clip with modes 1 and 2 and compares the full per-frame pixel
+summaries and PTS sequences; it exits 0 only when they agree. The task
+harness `bash task_support/run.sh target` force-builds the new production
+header/source and the public-API consumer, then runs the demo,
+`tests/picture_parallel.cc` (registered as the `dependency`, `lifetime` and
+`compat` task groups) and the normal decoding baseline.
+
+
 Building using vcpkg
 ====================
 

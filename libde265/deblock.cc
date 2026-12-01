@@ -24,6 +24,7 @@
 #include "de265.h"
 #include "decctx.h"
 #include "fallback-deblk.h"
+#include "libde265/picture-scheduler.h"
 
 #include <assert.h>
 
@@ -805,6 +806,12 @@ void thread_task_deblock_CTBRow::work()
 {
   state = Running;
   img->thread_run(this);
+
+  // Test observation seam (inert unless the picture-parallel test arms a
+  // barrier): marks entry into a reference picture's post-processing.
+  picture_sched_task_hook(img->decctx, "deblock-row",
+                           img->PicOrderCntVal,
+                           ctb_y * 2 + (vertical ? 0 : 1));
 
   int xStart=0;
   int xEnd = img->get_deblk_width();
