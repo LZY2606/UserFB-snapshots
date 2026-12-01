@@ -58,7 +58,7 @@ components = []
 if get_option('with_decode')
   components += 'decode'
   headers += files('fadec.h')
-  sources += files('decode.c', 'format.c')
+  sources += files('decode.c', 'format.c', 'fd_path.c')
 endif
 if get_option('with_encode')
   components += 'encode'
@@ -102,6 +102,7 @@ fadec = declare_dependency(link_with: libfadec,
                            include_directories: include_directories('.'),
                            sources: tables)
 install_headers(headers)
+install_headers('fd_path.h')
 
 foreach component : components
   test(component, executable('@0@-test'.format(component),
