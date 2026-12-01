@@ -185,6 +185,10 @@ type compiler struct {
 
 	// needSourceOffset is true if this module requires DWARF based stack trace.
 	needSourceOffset bool
+	// forceSourceOffset makes emit record IROperationSourceOffsetsInWasmBinary even when the module carries no
+	// DWARF section. This is used by the experimental memanalysis engine to map lowered operations back to
+	// offsets in the original function Body.
+	forceSourceOffset bool
 	// bodyOffsetInCodeSection is the offset of the body of this function in the original Wasm binary's code section.
 	bodyOffsetInCodeSection uint64
 
@@ -3533,7 +3537,7 @@ func (c *compiler) emit(op unionOperation) {
 			}
 		}
 		c.result.Operations = append(c.result.Operations, op)
-		if c.needSourceOffset {
+		if c.needSourceOffset || c.forceSourceOffset {
 			c.result.IROperationSourceOffsetsInWasmBinary = append(c.result.IROperationSourceOffsetsInWasmBinary,
 				c.currentOpPC+c.bodyOffsetInCodeSection)
 		}

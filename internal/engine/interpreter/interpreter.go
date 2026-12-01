@@ -32,12 +32,28 @@ type engine struct {
 	enabledFeatures   api.CoreFeatures
 	compiledFunctions map[wasm.ModuleID][]compiledFunction // guarded by mutex.
 	mux               sync.RWMutex
+
+	// analysis is non-nil only for runtimes created by the experimental memanalysis package. When set,
+	// CompileModule keeps source offsets for every lowered operation and callNativeFunc runs the
+	// taint-tracking analysis VM instead of the plain interpreter loop.
+	analysis *analysisState
 }
 
 func NewEngine(_ context.Context, enabledFeatures api.CoreFeatures, _ filecache.Cache) wasm.Engine {
 	return &engine{
 		enabledFeatures:   enabledFeatures,
 		compiledFunctions: map[wasm.ModuleID][]compiledFunction{},
+	}
+}
+
+// NewAnalysisEngine returns an interpreter engine that drives the memanalysis taint VM. The returned
+// engine records Body offsets on every lowered operation and its call engines execute through
+// analysisState instead of the plain interpreter loop. It is only used by experimental/memanalysis.
+func NewAnalysisEngine(enabledFeatures api.CoreFeatures, analysis *analysisState) wasm.Engine {
+	return &engine{
+		enabledFeatures:   enabledFeatures,
+		compiledFunctions: map[wasm.ModuleID][]compiledFunction{},
+		analysis:          analysis,
 	}
 }
 
@@ -364,6 +380,9 @@ func (e *engine) CompileModule(_ context.Context, module *wasm.Module, listeners
 	irCompiler, err := newCompiler(e.enabledFeatures, callFrameStackSize, module, ensureTermination)
 	if err != nil {
 		return err
+	}
+	if e.analysis != nil {
+		irCompiler.forceSourceOffset = true
 	}
 	imported := module.ImportFunctionCount
 	for i := range module.CodeSection {
@@ -696,6 +715,10 @@ func (ce *callEngine) callGoFunc(ctx context.Context, m *wasm.ModuleInstance, f 
 }
 
 func (ce *callEngine) callNativeFunc(ctx context.Context, m *wasm.ModuleInstance, f *function) {
+	if analysis := analysisStateOf(m); analysis != nil {
+		analysis.runNativeFunc(ctx, m, f, ce)
+		return
+	}
 	frame := &callFrame{f: f, base: len(ce.stack)}
 	moduleInst := f.moduleInstance
 	functions := moduleInst.Engine.(*moduleEngine).functions
