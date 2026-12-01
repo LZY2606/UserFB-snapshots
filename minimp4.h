@@ -74,6 +74,9 @@ extern "C" {
 // http://www.mp4ra.org/object.html 0xC0-E0  && 0xE2 - 0xFE are specified as "user private"
 #define MP4_OBJECT_TYPE_USER_PRIVATE                           0xC0
 
+/*          Value of MP4D_track_t->sample_entry for Opus tracks           */
+#define MP4D_SAMPLE_ENTRY_OPUS                                 0x4f707573  // 'Opus'
+
 /************************************************************************/
 /*          API error codes                                             */
 /************************************************************************/
@@ -130,7 +133,8 @@ typedef enum
     e_audio,
     e_video,
     e_private,
-    e_audio_pcm // raw/uncompressed PCM audio (QuickTime 'sowt' sample entry)
+    e_audio_pcm, // raw/uncompressed PCM audio (QuickTime 'sowt' sample entry)
+    e_audio_opus // Opus: 'Opus' sample entry + 'dOps', added via MP4E_add_opus_track()
 } track_media_kind_t;
 
 typedef struct
@@ -181,6 +185,29 @@ typedef struct
 
     // DSI data size
     unsigned dsi_bytes;
+
+    // Sample entry fourcc of the (first) sample description, e.g.
+    // MP4D_SAMPLE_ENTRY_OPUS for 'Opus' tracks. 0 if not recognized.
+    unsigned sample_entry;
+
+    // Opus track trimming, in 48 kHz sample frames, from its edit list:
+    // samples to skip at the start (OpusHead pre-skip) and samples to
+    // drop at the end (media duration - start - presented duration).
+    // Both are 0 for non-Opus tracks.
+    unsigned opus_trim_start;
+    unsigned opus_trim_end;
+
+    // Private: Opus descriptor/edit-list bookkeeping filled while parsing.
+    unsigned dops_seen;
+    unsigned dops_valid;
+    unsigned stsd_count;
+    unsigned elst_seen;
+    unsigned elst_entries;
+    unsigned elst_media_time;
+    unsigned elst_segment_duration;
+    unsigned elst_media_time_negative;
+    unsigned elst_rate_ok;
+    unsigned elst_bad;
 
     // MP4 object type code
     // case 0x00: return "Forbidden";
@@ -457,6 +484,55 @@ int MP4E_add_track(MP4E_mux_t *mux, const MP4E_track_t *track_data);
 int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes, int duration, int kind);
 
 /**
+*   Add an Opus track from a complete Ogg Opus identification header
+*   ("OpusHead", RFC 7845 section 5.1).  The header is validated and copied,
+*   so the caller's buffer may be reused immediately afterwards.
+*
+*   Accepted: version 1; mapping family 0 (1 or 2 output channels, header
+*   exactly 19 bytes) or family 255 (header exactly 21 + channel count
+*   bytes, stream count N, coupled count M, mapping values < N+M or 255).
+*   Fragmented mode, other families and malformed headers are rejected
+*   without adding a track.
+*
+*   The track's media/movie timescale is 48 kHz and its samples are the
+*   packed multi-stream packets supplied to MP4E_put_opus_packet().
+*
+*   return zero-based track number, or error code MP4E_STATUS_*
+*/
+int MP4E_add_opus_track(MP4E_mux_t *mux, const void *head, int head_bytes);
+
+/**
+*   Append one complete multi-stream Opus packet to an Opus track.
+*
+*   The first streams-1 streams use RFC 6716 Appendix B self-delimiting
+*   framing, the final stream uses the regular framing; every stream's TOC
+*   is parsed to locate its true end (code 0..3 incl. padding and 2-byte
+*   lengths).  All streams must have the same duration and the last stream
+*   must consume exactly the remaining bytes.  The packet bytes are copied
+*   verbatim as one MP4 sample; its duration is that stream's real 48 kHz
+*   duration.
+*
+*   A rejected packet leaves the muxer unchanged (in sequential mode the
+*   previously pending sample is not emitted), so a corrected packet may
+*   follow.
+*
+*   return error code MP4E_STATUS_*
+*/
+int MP4E_put_opus_packet(MP4E_mux_t *mux, int track_num, const void *packet, int bytes);
+
+/**
+*   Declare the end trim (48 kHz frames per channel) and finish an Opus
+*   track.  The last packet must be present and end_trim must be smaller
+*   than its full duration; the total raw duration must be at least
+*   pre_skip + end_trim.  On success the track is sealed (no more packets,
+*   no second finish); MP4E_close() fails if an Opus track was left
+*   unfinished.
+*
+*   return error code MP4E_STATUS_*
+*/
+int MP4E_finish_opus(MP4E_mux_t *mux, int track_num, uint32_t end_trim);
+
+/**
 *   Finalize MP4 file, de-allocated memory, and closes MP4 multiplexer.
 *   The close operation takes a time and disk space, since it writes MP4 file
 *   indexes.  Please note that this function does not closes file handle,
@@ -578,6 +654,14 @@ enum
     BOX_sowt    = FOUR_CHAR_INT( 's', 'o', 'w', 't' ),//QuickTime uncompressed 16-bit little-endian PCM sample entry
     BOX_chan    = FOUR_CHAR_INT( 'c', 'h', 'a', 'n' ),//QuickTime channel layout box (inside 'sowt')
     BOX_mp4v    = FOUR_CHAR_INT( 'm', 'p', '4', 'v' ),//MPEGVisualSampleEntryAtomType
+
+    // Opus in ISO BMFF (https://opus-codec.org/docs/opus_in_isobmff.html)
+    BOX_Opus    = FOUR_CHAR_INT( 'O', 'p', 'u', 's' ),//OpusSampleEntry
+    BOX_dOps    = FOUR_CHAR_INT( 'd', 'O', 'p', 's' ),//OpusSpecificBox
+    // Sample groups for pre-roll
+    BOX_sgpd    = FOUR_CHAR_INT( 's', 'g', 'p', 'd' ),//SampleGroupDescriptionBox
+    BOX_sbgp    = FOUR_CHAR_INT( 's', 'b', 'g', 'p' ),//SampleToGroupBox
+    BOX_roll    = FOUR_CHAR_INT( 'r', 'o', 'l', 'l' ),//AudioPreRollEntry grouping type
 
     // http://www.itscj.ipsj.or.jp/sc29/open/29view/29n7644t.doc
     BOX_avc1    = FOUR_CHAR_INT( 'a', 'v', 'c', '1' ),
@@ -707,6 +791,19 @@ typedef struct
     minimp4_vector_t vpps;  // not used for audio
     minimp4_vector_t vvps;  // used for HEVC
 
+    // --- Opus track state (track_media_kind == e_audio_opus only) ---
+    unsigned is_opus;
+    int opus_valid;                 // head was accepted
+    int opus_finished;              // MP4E_finish_opus() succeeded
+    unsigned char opus_head[21 + 255];  // full OpusHead copy (family 255: 21 + C)
+    int opus_head_bytes;
+    unsigned opus_output_channels;  // C (output channel count from the mapping)
+    unsigned opus_stream_count;     // N
+    unsigned opus_coupled_count;    // M
+    unsigned opus_pre_skip;
+    unsigned opus_total_duration;   // sum of all sample durations, 48 kHz frames
+    unsigned opus_end_trim;
+    minimp4_vector_t opus_duration; // per-sample 48 kHz duration (unsigned)
 } track_t;
 
 typedef struct MP4E_mux_tag
@@ -722,6 +819,7 @@ typedef struct MP4E_mux_tag
     int enable_fragmentation; // flag, indicating streaming-friendly 'fragmentation' mode
     int fragments_count;      // # of fragments in 'fragmentation' mode
 
+    int has_opus;             // any Opus track was added (movie timescale 48000)
 } MP4E_mux_t;
 
 static const unsigned char box_ftyp[] = {
@@ -736,6 +834,17 @@ static const unsigned char box_ftyp[] = {
     'm','p','4','1','i','s','o','m',
     'i','s','o','2','a','v','c','1',
 #endif
+};
+
+// File header used when at least one Opus track is present.  It has the
+// same fixed size as box_ftyp (24 bytes) so that sequential-mode sample
+// offsets never move; only the compatible-brand list changes to advertise
+// 'iso2'.  Written at finalize time only when needed, so files without
+// Opus stay byte-for-byte identical to the original output.
+static const unsigned char box_ftyp_opus[] = {
+    0,0,0,0x18,'f','t','y','p',
+    'm','p','4','2',0,0,0,0,
+    'm','p','4','2','i','s','o','2'
 };
 
 /**
@@ -846,6 +955,7 @@ MP4E_mux_t *MP4E_open(int sequential_mode_flag, int enable_fragmentation, void *
     mux->token = token;
     mux->text_comment = NULL;
     mux->write_pos = sizeof(box_ftyp);
+    mux->has_opus = 0;
 
     if (!mux->sequential_mode_flag)
     {   // Write filler, which would be updated later
@@ -861,6 +971,259 @@ MP4E_mux_t *MP4E_open(int sequential_mode_flag, int enable_fragmentation, void *
 }
 
 /**
+*   Opus framing helpers (RFC 6716 section 3 and Appendix B).
+*
+*   The muxer needs to know the exact byte length of every stream in a
+*   packed multi-stream packet: the first N-1 streams are self-delimited
+*   and must therefore be measured, only the last one may run to the end
+*   of the packet.  Reading the TOC and header bytes is enough: the
+*   compressed frame payloads are opaque and are never inspected.
+*/
+
+// Parse a frame length as used by code 2 / code 3 (RFC 6716 3.2.1).
+// Returns bytes consumed (0 on malformed/truncated input) and stores the
+// decoded frame length (0..1275) in *len.  A one-byte value needs one
+// byte available, a two-byte value two.
+static int opus_read_frame_length(const unsigned char *p, int avail, int *len)
+{
+    if (avail < 1)
+        return 0;
+    if (p[0] < 252)
+    {
+        *len = p[0];
+        return 1;
+    }
+    if (avail < 2)
+        return 0;
+    *len = (p[1] * 4) + p[0];
+    return 2;
+}
+
+// Opus packet duration in 48 kHz sample frames per channel, from the TOC
+// configuration number (RFC 6716 Table 2).
+static unsigned opus_packet_duration(const unsigned char *toc, unsigned frames)
+{
+    unsigned config = toc[0] >> 3;
+    static const unsigned ms_x2[3][4] = {
+        { 20,  40,  80, 120 },   // SILK-only: 10/20/40/60 ms
+        { 20,  40,   0,   0 },   // Hybrid:    10/20 ms (upper two unused)
+        {  5,  10,  20,  40 }    // CELT-only: 2.5/5/10/20 ms
+    };
+    unsigned row = config < 12 ? 0 : (config < 16 ? 1 : 2);
+    unsigned idx = config & 3;
+    // Hybrid only uses the low bit.
+    if (row == 1)
+        idx &= 1;
+    return frames * ms_x2[row][idx] * 24;   // x2 ms * 24 = samples at 48 kHz
+}
+
+// Parse one Opus packet.  "self_delimited" selects the Appendix B variant,
+// which carries one extra frame length right before the frame data.  Regular
+// framing has no such field: its last frame simply consumes all remaining
+// bytes, so the caller's slice length is the packet length.
+//
+// On success stores the total packet length (header + frames + padding) in
+// *packet_len and the real 48 kHz duration per channel in *duration_48k,
+// then returns 1.  Returns 0 on malformed input (every R1..R7 constraint
+// that can be checked without entropy decoding).
+static int opus_parse_packet(const unsigned char *p, int avail, int self_delimited,
+    int *packet_len, unsigned *duration_48k)
+{
+    unsigned toc, frames = 1;
+    int pos, frame_bytes = 0, i;
+    int vbr = 0, padding_bytes = 0, remaining, total, lengths[48];
+
+    if (avail < 1)                                  // [R1]
+        return 0;
+    toc = p[0];
+    pos = 1;
+    switch (toc & 3)
+    {
+    case 0:
+        break;
+    case 1:
+    case 2:
+        frames = 2;
+        break;
+    default:
+        // Code 3: frame count byte follows the TOC.
+        // bit 0 = VBR, bit 1 = padding present, bits 2..7 = M.
+        if (avail < 2)                              // [R6,R7]
+            return 0;
+        vbr = p[1] & 1;
+        if (p[1] & 2)
+        {
+            // Padding length: 0..254 directly, 255 means 254 + next byte,
+            // repeatable.  The indicator bytes themselves are part of P.
+            do
+            {
+                if (pos + 1 >= avail)               // [R6,R7]
+                    return 0;
+                ++pos;
+                padding_bytes += p[pos] == 255 ? 254 : p[pos];
+            } while (p[pos] == 255);
+            // Only the trailing zero bytes count here; the indicator bytes
+            // have already been consumed (pos advanced past them).
+        }
+        frames = p[1] >> 2;
+        if (frames == 0)                            // [R5]
+            return 0;
+        pos++;                                      // frame count byte
+        break;
+    }
+    if (frames > 48u)                               // [R5]: <= 120 ms
+        return 0;
+    *duration_48k = opus_packet_duration(p, frames);
+    if (*duration_48k > 5760u)                      // [R5]: <= 120 ms
+        return 0;
+
+    // Read all regular framing header bytes and the explicit frame
+    // lengths; infer the ones the regular framing leaves implicit.
+    switch (toc & 3)
+    {
+    case 0:
+        if (!self_delimited)
+        {
+            frame_bytes = avail - pos;              // single frame runs to the end
+            if (frame_bytes > 1275)                 // [R2]
+                return 0;
+            lengths[0] = frame_bytes;
+        }
+        break;
+    case 1:
+        if (!self_delimited)
+        {
+            remaining = avail - pos;
+            if (remaining & 1)                      // [R3]
+                return 0;
+            lengths[1] = lengths[0] = remaining / 2;
+            if (lengths[0] > 1275)                  // [R2]
+                return 0;
+        }
+        break;
+    case 2:
+        {
+            int n = opus_read_frame_length(p + pos, avail - pos, &frame_bytes);
+            if (!n)                                 // [R4]
+                return 0;
+            pos += n;
+            lengths[0] = frame_bytes;
+            if (!self_delimited)
+            {
+                remaining = avail - pos - lengths[0];
+                if (remaining < 0)                  // [R4]
+                    return 0;
+                lengths[1] = remaining;
+            }
+            if (lengths[0] > 1275)                  // [R2]
+                return 0;
+        }
+        break;
+    default:
+        // Code 3.  Padding bytes sit at the very end; frame data lies
+        // between the headers and the padding.
+        remaining = avail - pos - padding_bytes;
+        if (remaining < 0)                          // [R6,R7]
+            return 0;
+        if (vbr)
+        {
+            // M-1 explicit lengths; the regular framing infers the last
+            // frame size, the self-delimited variant transmits it.
+            total = 0;
+            for (i = 0; i + 1 < (int)frames; i++)
+            {
+                int n = opus_read_frame_length(p + pos, avail - pos, &frame_bytes);
+                if (!n)                             // [R7]
+                    return 0;
+                pos += n;
+                remaining -= n;
+                if (frame_bytes > 1275 || frame_bytes > remaining) // [R2,R7]
+                    return 0;
+                lengths[i] = frame_bytes;
+                total += frame_bytes;
+                remaining -= frame_bytes;
+            }
+            if (!self_delimited)
+            {
+                if (remaining < 0)                  // [R7]
+                    return 0;
+                lengths[frames - 1] = remaining;
+                if (lengths[frames - 1] > 1275)     // [R2]
+                    return 0;
+            }
+        } else if (!self_delimited)
+        {
+            // CBR: R must be an exact multiple of M [R6].
+            if (remaining % (int)frames)
+                return 0;
+            for (i = 0; i < (int)frames; i++)
+                lengths[i] = remaining / (int)frames;
+            if (lengths[0] > 1275)                  // [R2]
+                return 0;
+        }
+        break;
+    }
+
+    // Appendix B: the extra length comes immediately before the frame
+    // data, i.e. after all the regular header bytes handled above.
+    if (self_delimited)
+    {
+        int n = opus_read_frame_length(p + pos, avail - pos, &frame_bytes);
+        if (!n)
+            return 0;
+        pos += n;
+        if (frame_bytes > 1275)                     // [R2]
+            return 0;
+        switch (toc & 3)
+        {
+        case 0:
+            lengths[0] = frame_bytes;
+            break;
+        case 1:
+            lengths[1] = lengths[0] = frame_bytes;
+            break;
+        case 2:
+            lengths[1] = frame_bytes;               // length of the second frame
+            break;
+        default:
+            if (vbr)
+            {
+                lengths[frames - 1] = frame_bytes;  // length of the last frame
+            } else
+            {
+                for (i = 0; i < (int)frames; i++)
+                    lengths[i] = frame_bytes;       // shared CBR frame size
+            }
+            break;
+        }
+    }
+
+    total = 0;
+    for (i = 0; i < (int)frames; i++)
+    {
+        if (lengths[i] < 0 || lengths[i] > 1275)
+            return 0;
+        total += lengths[i];
+    }
+    if (self_delimited)
+    {
+        // This stream ends where its own headers say; the bytes after it
+        // belong to the next stream.
+        total += pos + padding_bytes;
+        if (total > avail)                          // [R7]
+            return 0;
+        *packet_len = total;
+    } else
+    {
+        // The last stream must consume exactly the remaining bytes.
+        if (total + pos + padding_bytes != avail)
+            return 0;
+        *packet_len = avail;
+    }
+    return 1;
+}
+
+/**
 *   Add new track
 */
 int MP4E_add_track(MP4E_mux_t *mux, const MP4E_track_t *track_data)
@@ -870,6 +1233,8 @@ int MP4E_add_track(MP4E_mux_t *mux, const MP4E_track_t *track_data)
 
     if (!mux || !track_data)
         return MP4E_STATUS_BAD_ARGUMENTS;
+    if (track_data->track_media_kind == e_audio_opus)
+        return MP4E_STATUS_BAD_ARGUMENTS; // use MP4E_add_opus_track()
 
     tr = (track_t*)minimp4_vector_alloc_tail(&mux->tracks, sizeof(track_t));
     if (!tr)
@@ -881,6 +1246,7 @@ int MP4E_add_track(MP4E_mux_t *mux, const MP4E_track_t *track_data)
     minimp4_vector_init(&tr->vsps, 0);
     minimp4_vector_init(&tr->vpps, 0);
     minimp4_vector_init(&tr->pending_sample, 0);
+    minimp4_vector_init(&tr->opus_duration, 0);
     return ntr;
 }
 
@@ -964,6 +1330,74 @@ static unsigned get_duration(const track_t *tr)
         sum_duration += s[i].duration;
     }
     return sum_duration;
+}
+
+#define MOOV_TIMESCALE 1000
+#define OPUS_TIMESCALE 48000
+
+// Duration of a track in the movie timescale.  Opus media is already in
+// 48 kHz frames; when any Opus track exists the movie timescale is 48000,
+// so its duration needs no scaling (this keeps it exact).  Other tracks are
+// converted from their own media timescale; when no Opus track exists the
+// legacy 1000-based conversion is preserved to keep old files identical.
+static unsigned get_movie_duration(const MP4E_mux_t *mux, const track_t *tr)
+{
+    unsigned duration = get_duration(tr);
+    if (mux->has_opus)
+    {
+        if (tr->is_opus)
+            return duration;
+        return (unsigned)(((uint64_t)duration * OPUS_TIMESCALE + tr->info.time_scale/2) / tr->info.time_scale);
+    }
+    return (unsigned)((uint64_t)duration * MOOV_TIMESCALE / tr->info.time_scale);
+}
+
+// Film duration value used in tkhd for each track: an Opus track presents
+// the trimmed (audible) duration, other tracks their full duration.
+static unsigned get_presented_duration(const MP4E_mux_t *mux, const track_t *tr)
+{
+    unsigned full = get_movie_duration(mux, tr);
+    if (tr->is_opus && tr->opus_finished)
+    {
+        unsigned trimmed = tr->opus_pre_skip + tr->opus_end_trim;
+        if (trimmed >= tr->opus_total_duration || full < trimmed)
+            return 0;
+        return full - trimmed;
+    }
+    return full;
+}
+
+// Fill distances[i] with the pre-roll distance in packets for sample i:
+// the smallest k such that the k packets before i cover 3840 frames, or
+// -(i+1) if the earlier packets do not add up to that.  Durations are the
+// full packet durations, not the trimmed presentation durations.
+//
+// prefix[i] is the total duration before sample i.  The largest earlier
+// index whose cumulative duration is at least 3840 before i gives the
+// smallest k = i - start; that start only moves forward, so this is O(n).
+static void opus_roll_distances(const unsigned *durations, int count, int *distances)
+{
+    uint64_t *prefix = (uint64_t *)malloc(((size_t)count + 1)*sizeof(uint64_t));
+    int i, start = 0;
+    if (!prefix)
+    {
+        for (i = 0; i < count; i++)
+            distances[i] = -(i + 1);
+        return;
+    }
+    prefix[0] = 0;
+    for (i = 0; i < count; i++)
+        prefix[i + 1] = prefix[i] + durations[i];
+    for (i = 0; i < count; i++)
+    {
+        while (start < i && prefix[i] - prefix[start + 1] >= 3840ULL)
+            start++;
+        if (i > 0 && prefix[i] - prefix[start] >= 3840ULL)
+            distances[i] = -(i - start);
+        else
+            distances[i] = -(i + 1);
+    }
+    free(prefix);
 }
 
 static int write_pending_data(MP4E_mux_t *mux, track_t *tr)
@@ -1127,6 +1561,9 @@ int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_b
         return MP4E_STATUS_BAD_ARGUMENTS;
     tr = ((track_t*)mux->tracks.data) + track_num;
 
+    if (tr->is_opus)
+        return MP4E_STATUS_BAD_ARGUMENTS;   // Opus tracks accept MP4E_put_opus_packet() only
+
     if (mux->enable_fragmentation)
     {
         #if MP4D_TFDT_SUPPORT
@@ -1176,6 +1613,198 @@ int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_b
         ERR(mux->write_callback(mux->write_pos, data, data_bytes, mux->token));
         mux->write_pos += data_bytes;
     }
+    return MP4E_STATUS_OK;
+}
+
+// Allocate one more per-sample duration slot for an Opus track.
+static int opus_duration_push(track_t *tr, unsigned duration)
+{
+    unsigned *slot = (unsigned *)minimp4_vector_alloc_tail(&tr->opus_duration, sizeof(unsigned));
+    if (!slot)
+        return 0;
+    *slot = duration;
+    return 1;
+}
+
+// Parse the OpusHead supplied to MP4E_add_opus_track(), filling the track.
+// Returns 1 if valid.
+static int opus_parse_head(track_t *tr, const unsigned char *head, int head_bytes)
+{
+    unsigned family, i, n, m, c;
+
+    if (head_bytes < 19 || memcmp(head, "OpusHead", 8))
+        return 0;
+    if (head[8] != 1)                               // version
+        return 0;
+    c = head[9];
+    if (!c)                                         // Output Channel Count
+        return 0;
+    tr->opus_pre_skip = head[10] | (head[11] << 8); // little endian
+    family = head[18];
+
+    if (family == 0)
+    {
+        if (head_bytes != 19)
+            return 0;
+        if (c != 1 && c != 2)                       // family 0: mono or stereo
+            return 0;
+        n = 1;                                      // defaults from RFC 7845
+        m = c - 1;
+    } else if (family == 255)
+    {
+        if (head_bytes != 21 + (int)c)              // 21 + C mapping bytes
+            return 0;
+        n = head[19];                               // Stream Count
+        m = head[20];                               // Coupled Count
+        if (!n || m > n || n + m > 255)
+            return 0;
+        for (i = 0; i < c; i++)
+        {
+            unsigned v = head[21 + i];
+            if (v != 255 && v >= n + m)             // mapping index
+                return 0;
+        }
+    } else
+        return 0;                                   // only families 0 and 255
+
+    tr->opus_stream_count = n;
+    tr->opus_coupled_count = m;
+    tr->opus_output_channels = c;
+    memcpy(tr->opus_head, head, head_bytes);
+    tr->opus_head_bytes = head_bytes;
+    return 1;
+}
+
+int MP4E_add_opus_track(MP4E_mux_t *mux, const void *head, int head_bytes)
+{
+    track_t *tr;
+    int ntr;
+
+    if (!mux || !head || head_bytes < 8 || head_bytes > (int)sizeof(tr->opus_head))
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    // Fragmented mode is out of scope for Opus and would also bypass the
+    // sample index this track relies on.
+    if (mux->enable_fragmentation)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+
+    ntr = mux->tracks.bytes / sizeof(track_t);
+    tr = (track_t*)minimp4_vector_alloc_tail(&mux->tracks, sizeof(track_t));
+    if (!tr)
+        return MP4E_STATUS_NO_MEMORY;
+    memset(tr, 0, sizeof(track_t));
+    // Opus media is always 48 kHz, regardless of the input sample rate
+    // stored in the header.  The channel count of the sample entry is the
+    // number of decoded channels (N + M), not the output channel count.
+    tr->info.track_media_kind = e_audio_opus;
+    tr->info.object_type_indication = MP4_OBJECT_TYPE_USER_PRIVATE;
+    tr->info.time_scale = 48000;
+    tr->info.default_duration = 0;
+    tr->info.language[0] = 'u';
+    tr->info.language[1] = 'n';
+    tr->info.language[2] = 'd';
+    tr->info.language[3] = 0;
+    if (!opus_parse_head(tr, (const unsigned char *)head, head_bytes))
+    {
+        // Roll back the just-appended track so no half track remains.
+        mux->tracks.bytes -= sizeof(track_t);
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    }
+    tr->info.u.a.channelcount = tr->opus_stream_count + tr->opus_coupled_count;
+    if (!minimp4_vector_init(&tr->smpl, 256) ||
+        !minimp4_vector_init(&tr->pending_sample, 0) ||
+        !minimp4_vector_init(&tr->opus_duration, 0))
+    {
+        mux->tracks.bytes -= sizeof(track_t);   // no half track left behind
+        return MP4E_STATUS_NO_MEMORY;
+    }
+    tr->is_opus = 1;
+    tr->opus_valid = 1;
+    mux->has_opus = 1;
+    return ntr;
+}
+
+int MP4E_put_opus_packet(MP4E_mux_t *mux, int track_num, const void *packet, int bytes)
+{
+    track_t *tr;
+    const unsigned char *p = (const unsigned char *)packet;
+    int pos = 0, i, packet_len, duration;
+    unsigned common = 0;
+
+    if (!mux || !packet || bytes < 0)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    if (track_num < 0 || track_num >= (int)(mux->tracks.bytes / sizeof(track_t)))
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    tr = ((track_t*)mux->tracks.data) + track_num;
+    if (!tr->is_opus || !tr->opus_valid)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    if (tr->opus_finished)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+
+    // Validate the multi-stream packet completely *before* touching any
+    // output.  The first N-1 streams are self-delimited and are measured
+    // from their own framing; the final stream is regular framing and
+    // must consume exactly the remaining bytes.  Each stream's real
+    // duration must agree; mono/stereo TOC bits may differ freely.
+    for (i = 0; i < (int)tr->opus_stream_count; i++)
+    {
+        int self_delimited = (i + 1 < (int)tr->opus_stream_count);
+        unsigned duration_48k;
+        if (!opus_parse_packet(p + pos, bytes - pos, self_delimited, &packet_len, &duration_48k))
+            return MP4E_STATUS_BAD_ARGUMENTS;
+        if (i == 0)
+            common = duration_48k;
+        else if (duration_48k != common)
+            return MP4E_STATUS_BAD_ARGUMENTS;
+        pos += packet_len;
+    }
+    if (pos != bytes)                               // tail stream must consume all bytes
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    duration = (int)common;
+    if ((uint64_t)tr->opus_total_duration + (uint64_t)duration > 0xffffffffu)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+
+    // Sequential mode defers writing so a rejected packet can never evict
+    // the previous pending sample; only now that validation passed may the
+    // pending data be flushed.
+    if (mux->sequential_mode_flag)
+        ERR(write_pending_data(mux, tr));
+    if (!add_sample_descriptor(mux, tr, bytes, duration, MP4E_SAMPLE_RANDOM_ACCESS))
+        return MP4E_STATUS_NO_MEMORY;
+    if (!opus_duration_push(tr, (unsigned)duration))
+        return MP4E_STATUS_NO_MEMORY;
+    tr->opus_total_duration += (unsigned)duration;
+
+    if (mux->sequential_mode_flag)
+    {
+        if (!minimp4_vector_put(&tr->pending_sample, packet, bytes))
+            return MP4E_STATUS_NO_MEMORY;
+    } else
+    {
+        ERR(mux->write_callback(mux->write_pos, packet, bytes, mux->token));
+        mux->write_pos += bytes;
+    }
+    return MP4E_STATUS_OK;
+}
+
+int MP4E_finish_opus(MP4E_mux_t *mux, int track_num, uint32_t end_trim)
+{
+    track_t *tr;
+    unsigned last_duration;
+
+    if (!mux || track_num < 0 || track_num >= (int)(mux->tracks.bytes / sizeof(track_t)))
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    tr = ((track_t*)mux->tracks.data) + track_num;
+    if (!tr->is_opus || !tr->opus_valid)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    if (tr->opus_finished || !tr->opus_duration.bytes)
+        return MP4E_STATUS_BAD_ARGUMENTS;           // no packets, or already finished
+    last_duration = ((const unsigned *)tr->opus_duration.data)[tr->opus_duration.bytes / sizeof(unsigned) - 1];
+    if (end_trim >= last_duration)                  // must leave a non-empty last packet
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    if ((uint64_t)tr->opus_total_duration < (uint64_t)tr->opus_pre_skip + end_trim)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    tr->opus_end_trim = end_trim;
+    tr->opus_finished = 1;
     return MP4E_STATUS_OK;
 }
 
@@ -1239,6 +1868,13 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
         index_bytes += tr->vsps.bytes;
         index_bytes += tr->vpps.bytes;
         index_bytes += tr->vvps.bytes;
+        if (tr->is_opus)
+        {
+            // dOps box, edit list, and worst-case roll sgpd/sbgp tables
+            // (one entry per sample in each, no run-length compression).
+            index_bytes += 1024;
+            index_bytes += tr->smpl.bytes/sizeof(sample_t) * 12;
+        }
 
         ERR(write_pending_data(mux, tr));
     }
@@ -1247,6 +1883,13 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
     if (!base)
         return MP4E_STATUS_NO_MEMORY;
     p = base;
+
+    if (mux->has_opus && !mux->enable_fragmentation)
+    {
+        // Advertise 'iso2' as a compatible brand.  box_ftyp_opus is the
+        // same size as box_ftyp, so nothing else in the file moves.
+        ERR(mux->write_callback(0, box_ftyp_opus, sizeof(box_ftyp_opus), mux->token));
+    }
 
     if (!mux->sequential_mode_flag)
     {
@@ -1275,7 +1918,6 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
     }
 
     // Write index atoms; order taken from Table 1 of [1]
-#define MOOV_TIMESCALE 1000
     ATOM(BOX_moov);
         ATOM_FULL(BOX_mvhd, 0);
         WRITE_4(0); // creation_time
@@ -1283,11 +1925,28 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
 
         if (ntracks)
         {
-            track_t *tr = ((track_t*)mux->tracks.data) + 0;    // take 1st track
-            unsigned duration = get_duration(tr);
-            duration = (unsigned)(duration * 1LL * MOOV_TIMESCALE / tr->info.time_scale);
-            WRITE_4(MOOV_TIMESCALE); // duration
-            WRITE_4(duration); // duration
+            unsigned movie_duration, movie_timescale;
+            if (mux->has_opus)
+            {
+                // Movie timescale 48 kHz; movie duration is the longest
+                // track's presented (displayed) duration.
+                movie_timescale = OPUS_TIMESCALE;
+                movie_duration = 0;
+                for (ntr = 0; ntr < ntracks; ntr++)
+                {
+                    track_t *tr = ((track_t*)mux->tracks.data) + ntr;
+                    unsigned d = get_presented_duration(mux, tr);
+                    if (d > movie_duration)
+                        movie_duration = d;
+                }
+            } else
+            {
+                track_t *tr = ((track_t*)mux->tracks.data) + 0;    // take 1st track
+                movie_timescale = MOOV_TIMESCALE;
+                movie_duration = get_movie_duration(mux, tr);
+            }
+            WRITE_4(movie_timescale);
+            WRITE_4(movie_duration);
         }
 
         WRITE_4(0x00010000); // rate
@@ -1329,6 +1988,7 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
         {
             case e_audio:
             case e_audio_pcm:
+            case e_audio_opus:
                 handler_type = MP4E_HANDLER_TYPE_SOUN;
                 handler_ascii = "SoundHandler";
                 break;
@@ -1349,7 +2009,7 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
             WRITE_4(0);             // modification_time
             WRITE_4(ntr + 1);       // track_ID
             WRITE_4(0);             // reserved
-            WRITE_4((unsigned)(duration * 1LL * MOOV_TIMESCALE / tr->info.time_scale));
+            WRITE_4(get_presented_duration(mux, tr));
             WRITE_4(0); WRITE_4(0); // reserved[2]
             WRITE_2(0);             // layer
             WRITE_2(0);             // alternate_group
@@ -1361,7 +2021,8 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
             WRITE_4(0); WRITE_4(0x00010000); WRITE_4(0);
             WRITE_4(0); WRITE_4(0); WRITE_4(0x40000000);
 
-            if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
+            if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private ||
+                tr->info.track_media_kind == e_audio_opus)
             {
                 WRITE_4(0); // width
                 WRITE_4(0); // height
@@ -1371,6 +2032,25 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                 WRITE_4(tr->info.u.v.height*0x10000); // height
             }
             END_ATOM;
+
+            if (tr->is_opus)
+            {
+                // Edit list: skip the decoder pre-skip at the start and
+                // present exactly the recorded duration after end trimming.
+                // A single rate=1 entry, empty when nothing would be shown.
+                unsigned shown = 0;
+                if (tr->opus_finished && tr->opus_total_duration > tr->opus_pre_skip + tr->opus_end_trim)
+                    shown = tr->opus_total_duration - tr->opus_pre_skip - tr->opus_end_trim;
+                ATOM(BOX_edts);
+                    ATOM_FULL(BOX_elst, 0);
+                    WRITE_4(1);                      // entry_count
+                    WRITE_4(shown);                  // segment_duration (48 kHz)
+                    WRITE_4(tr->opus_pre_skip);      // media_time (48 kHz)
+                    WRITE_2(1);                      // media_rate_integer
+                    WRITE_2(0);                      // media_rate_fraction
+                    END_ATOM;
+                END_ATOM;
+            }
 
             ATOM(BOX_mdia);
                 ATOM_FULL(BOX_mdhd, 0);
@@ -1406,7 +2086,8 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
 
                 ATOM(BOX_minf);
 
-                    if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_audio_pcm)
+                    if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_audio_pcm ||
+                        tr->info.track_media_kind == e_audio_opus)
                     {
                         // Sound Media Header Box
                         ATOM_FULL(BOX_smhd, 0);
@@ -1440,7 +2121,48 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                         ATOM_FULL(BOX_stsd, 0);
                         WRITE_4(1); // entry_count;
 
-                        if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
+                        if (tr->info.track_media_kind == e_audio_opus)
+                        {
+                            // OpusSampleEntry.  channelcount is the number of
+                            // encoded channels (streams + coupled); the
+                            // output channel count lives in 'dOps'.
+                            ATOM(BOX_Opus);
+                                WRITE_4(0); WRITE_2(0); // reserved[6]
+                                WRITE_2(1); // data_reference_index
+                                // AudioSampleEntry fields (QuickTime layout)
+                                WRITE_4(0); WRITE_4(0); // reserved[2]
+                                WRITE_2(tr->info.u.a.channelcount); // channelcount
+                                WRITE_2(16); // samplesize
+                                WRITE_4(0);  // pre_defined+reserved
+                                WRITE_4((uint32_t)OPUS_TIMESCALE << 16); // samplerate, fixed 48 kHz
+
+                                // 'dOps' (OpusSpecificBox), version 0.  All
+                                // multi-byte fields are big-endian; only the
+                                // 16-bit Pre-Skip is carried over from the
+                                // little-endian OpusHead unchanged.
+                                ATOM(BOX_dOps);
+                                {
+                                    const unsigned char *h = tr->opus_head;
+                                    unsigned out_channels = h[9];
+                                    unsigned i2;
+                                    WRITE_1(0);                          // Version (dOps v0)
+                                    WRITE_1(h[9]);                       // OutputChannelCount
+                                    WRITE_2(tr->opus_pre_skip);          // PreSkip (native value)
+                                    WRITE_4((unsigned)(h[12] | (h[13] << 8) | (h[14] << 16) | ((unsigned)h[15] << 24))); // InputSampleRate
+                                    WRITE_2((unsigned)(h[16] | (h[17] << 8))); // OutputGain (signed, bits preserved)
+                                    WRITE_1(h[18]);                      // ChannelMappingFamily
+                                    if (h[18] != 0)
+                                    {
+                                        WRITE_1(h[19]);                  // StreamCount
+                                        WRITE_1(h[20]);                  // CoupledCount
+                                        for (i2 = 0; i2 < out_channels; i2++)
+                                            WRITE_1(h[21 + i2]);         // ChannelMapping
+                                    }
+                                }
+                                END_ATOM;
+                            END_ATOM;
+                        }
+                        else if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
                         {
                             // AudioSampleEntry() assume MP4E_HANDLER_TYPE_SOUN
                             if (tr->info.track_media_kind == e_audio)
@@ -1733,6 +2455,93 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                                 END_ATOM;
                             }
                         }
+
+                        if (tr->is_opus && samples_count > 0)
+                        {
+                            // Audio pre-roll sample groups ('roll'), as
+                            // requested by the Opus-in-ISOBMFF mapping.  The
+                            // description holds the distinct negative
+                            // distances sorted descending (sgpd v1,
+                            // default_length = 2); the mapping gives every
+                            // sample an index into it.
+                            const unsigned *durations = (const unsigned *)tr->opus_duration.data;
+                            int *distance = (int *)malloc((size_t)samples_count * sizeof(int));
+                            int *desc = (int *)malloc((size_t)samples_count * sizeof(int));
+                            int desc_count = 0, k;
+                            unsigned s2;
+                            if (!distance || !desc)
+                            {
+                                free(distance);
+                                free(desc);
+                                return MP4E_STATUS_NO_MEMORY;
+                            }
+                            opus_roll_distances(durations, samples_count, distance);
+                            // Distinct distances, largest (closest to zero) first.
+                            for (k = 0; k < samples_count; k++)
+                            {
+                                int d = distance[k], found = 0, j;
+                                for (j = 0; j < desc_count; j++)
+                                    if (desc[j] == d)
+                                        found = 1;
+                                if (!found)
+                                {
+                                    int pos2 = desc_count;
+                                    while (pos2 > 0 && desc[pos2 - 1] < d)
+                                    {
+                                        desc[pos2] = desc[pos2 - 1];
+                                        pos2--;
+                                    }
+                                    desc[pos2] = d;
+                                    desc_count++;
+                                }
+                            }
+                            ATOM_FULL(BOX_sgpd, 0x01000000); // version 1
+                            WRITE_4(BOX_roll);               // grouping_type
+                            WRITE_4(2);                      // default_length
+                            WRITE_4(desc_count);             // entry_count
+                            for (k = 0; k < desc_count; k++)
+                            {
+                                WRITE_2((unsigned)(short)desc[k]);
+                            }
+                            END_ATOM;
+
+                            // sbgp version 0: run-length encoded (sample_count,
+                            // group_description_index).
+                            ATOM_FULL(BOX_sbgp, 0);
+                            WRITE_4(BOX_roll);               // grouping_type
+                            {
+                                unsigned char *pentry_count = p;
+                                int entries = 0, run = 0;
+                                unsigned last_index = 0;
+                                WRITE_4(0);                  // entry_count placeholder
+                                for (s2 = 0; s2 <= (unsigned)samples_count; s2++)
+                                {
+                                    unsigned index = 0;
+                                    if (s2 < (unsigned)samples_count)
+                                    {
+                                        for (k = 0; k < desc_count; k++)
+                                            if (desc[k] == distance[s2])
+                                                index = (unsigned)(k + 1); // 1-based
+                                    }
+                                    if (s2 && (index != last_index || s2 == (unsigned)samples_count))
+                                    {
+                                        WRITE_4((unsigned)run);
+                                        WRITE_4(last_index);
+                                        entries++;
+                                        run = 0;
+                                    }
+                                    if (s2 < (unsigned)samples_count)
+                                    {
+                                        last_index = index;
+                                        run++;
+                                    }
+                                }
+                                WR4(pentry_count, (unsigned)entries);
+                            }
+                            END_ATOM;
+                            free(distance);
+                            free(desc);
+                        }
                     END_ATOM;
                 END_ATOM;
             END_ATOM;
@@ -1800,14 +2609,26 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
 int MP4E_close(MP4E_mux_t *mux)
 {
     int err = MP4E_STATUS_OK;
-    unsigned ntr, ntracks;
+    unsigned ntr, ntracks, i;
     if (!mux)
         return MP4E_STATUS_BAD_ARGUMENTS;
-    if (!mux->enable_fragmentation)
+
+    // Every Opus track must be sealed with MP4E_finish_opus(); otherwise
+    // no final moov is produced and resources are still released.
+    ntracks = mux->tracks.bytes / sizeof(track_t);
+    for (i = 0; i < ntracks; i++)
+    {
+        track_t *tr = ((track_t*)mux->tracks.data) + i;
+        if (tr->is_opus && !tr->opus_finished)
+        {
+            err = MP4E_STATUS_BAD_ARGUMENTS;
+            break;
+        }
+    }
+    if (err == MP4E_STATUS_OK && !mux->enable_fragmentation)
         err = mp4e_flush_index(mux);
     if (mux->text_comment)
         free(mux->text_comment);
-    ntracks = mux->tracks.bytes / sizeof(track_t);
     for (ntr = 0; ntr < ntracks; ntr++)
     {
         track_t *tr = ((track_t*)mux->tracks.data) + ntr;
@@ -1816,6 +2637,7 @@ int MP4E_close(MP4E_mux_t *mux)
         minimp4_vector_reset(&tr->vvps);
         minimp4_vector_reset(&tr->smpl);
         minimp4_vector_reset(&tr->pending_sample);
+        minimp4_vector_reset(&tr->opus_duration);
     }
     minimp4_vector_reset(&mux->tracks);
     free(mux);
@@ -2709,6 +3531,9 @@ int MP4D_open(MP4D_demux_t *mp4, int (*read_callback)(int64_t offset, void *buff
             {BOX_stco, 0, 1},
             {BOX_co64, 0, 1},
             {BOX_stsd, 0, 0},
+            {BOX_sgpd, 1, 0},   // version 1 (default_length) as written; v0 also accepted
+            {BOX_sbgp, 0, 0},
+            {BOX_elst, 1, 1},   // version 0 and 1 (64-bit media/time fields)
             {BOX_esds, 0, 1}    // esds does not use track, but switches to OD mode. Check here, to avoid OD check
         };
 
@@ -2735,8 +3560,10 @@ int MP4D_open(MP4D_demux_t *mp4, int (*read_callback)(int64_t offset, void *buff
             {BOX_dinf, BOX_ATOM},
             {BOX_stbl, BOX_ATOM},
             {BOX_stsd, BOX_ATOM},
+            {BOX_edts, BOX_ATOM},
             {BOX_mp4a, BOX_ATOM},
             {BOX_mp4s, BOX_ATOM},
+            {BOX_Opus, BOX_ATOM},
 #if MP4D_AVC_SUPPORTED
             {BOX_mp4v, BOX_ATOM},
             {BOX_avc1, BOX_ATOM},
@@ -3158,7 +3985,12 @@ broken_android_meta_hack:
 #endif
 
         case BOX_stsd:
-            SKIP(4); // entry_count, BOX_mp4a & BOX_mp4v boxes follows immediately
+            if (tr)
+            {
+                unsigned entry_count = READ(4);
+                tr->stsd_count = entry_count;
+            } else
+                SKIP(4); // entry_count, BOX_mp4a & BOX_mp4v boxes follows immediately
             break;
 
         case BOX_mp4s:  // private stream
@@ -3182,6 +4014,182 @@ broken_android_meta_hack:
 #else
             SKIP(28);
 #endif
+            break;
+
+        case BOX_Opus:  // OpusSampleEntry extends AudioSampleEntry
+            if (!tr)
+            {
+                ERROR("broken file structure!");
+            }
+            tr->sample_entry = MP4D_SAMPLE_ENTRY_OPUS;
+#if MP4D_INFO_SUPPORTED
+            SKIP(6*1 + 2/*Base SampleEntry*/ + 4*2);
+            tr->SampleDescription.audio.channelcount = READ(2);
+            SKIP(2/*samplesize*/ + 2 + 2);
+            tr->SampleDescription.audio.samplerate_hz = READ(4) >> 16;
+#else
+            SKIP(28);
+#endif
+            break;
+
+        case BOX_dOps:  // OpusSpecificBox, version 0
+            if (!tr)
+                break;
+            {
+                unsigned char rec[300];
+                unsigned rec_bytes = 0, version, out_ch, i2, ok = 1;
+                unsigned box_payload = (unsigned)payload_bytes;
+                // Reconstruct an equivalent version 1 OpusHead.  Fields we
+                // need for validation are captured first, then any excess
+                // (unknown extension) bytes are appended verbatim.
+                version = READ(1);
+                out_ch = READ(1);
+                rec[0] = 'O'; rec[1] = 'p'; rec[2] = 'u'; rec[3] = 's';
+                rec[4] = 'H'; rec[5] = 'e'; rec[6] = 'a'; rec[7] = 'd';
+                rec[8] = 1;                     // OpusHead version 1
+                rec[9] = (unsigned char)out_ch;
+                {
+                    unsigned pre = READ(2), rate = READ(4), gain = READ(2), family = READ(1);
+                    rec[10] = (unsigned char)(pre & 255);        // little-endian
+                    rec[11] = (unsigned char)(pre >> 8);
+                    rec[12] = (unsigned char)(rate & 255);
+                    rec[13] = (unsigned char)((rate >> 8) & 255);
+                    rec[14] = (unsigned char)((rate >> 16) & 255);
+                    rec[15] = (unsigned char)((rate >> 24) & 255);
+                    rec[16] = (unsigned char)(gain & 255);
+                    rec[17] = (unsigned char)(gain >> 8);
+                    rec[18] = (unsigned char)family;
+                    rec_bytes = 19;
+                    if (version != 0 || !out_ch || (family != 0 && family != 255))
+                        ok = 0;
+                    if (family == 0)
+                    {
+                        if (out_ch > 2 || box_payload < 11)    // truncated dOps
+                            ok = 0;
+                    } else
+                    {
+                        unsigned streams, coupled, n;
+                        if (payload_bytes < 2)
+                            ok = 0;
+                        else
+                        {
+                            streams = READ(1);
+                            coupled = READ(1);
+                            rec[19] = (unsigned char)streams;
+                            rec[20] = (unsigned char)coupled;
+                            rec_bytes = 21;
+                            if (!streams || coupled > streams || streams + coupled > 255)
+                                ok = 0;
+                            n = streams + coupled;
+                            for (i2 = 0; i2 < out_ch; i2++)
+                            {
+                                unsigned v;
+                                if (!payload_bytes)
+                                {
+                                    ok = 0;     // truncated mapping
+                                    break;
+                                }
+                                v = READ(1);
+                                rec[rec_bytes++] = (unsigned char)v;
+                                if (v != 255 && v >= n)
+                                    ok = 0;
+                            }
+                        }
+                    }
+                    // Append any remaining bytes (a future minor revision may
+                    // carry extra configuration); the header copy keeps them.
+                    while (payload_bytes && rec_bytes < sizeof(rec))
+                        rec[rec_bytes++] = (unsigned char)READ(1);
+                }
+                if (tr->dops_seen)
+                {
+                    ok = 0;                 // duplicate dOps
+                    tr->dops_valid = 0;
+                }
+                tr->dops_seen = 1;
+                if (ok)
+                {
+                    unsigned char *copy = (unsigned char*)minimp4_bounded_malloc(rec_bytes);
+                    if (!copy)
+                    {
+                        ERROR("out of memory");
+                    } else
+                    {
+                        free(tr->dsi);
+                        memcpy(copy, rec, rec_bytes);
+                        tr->dsi = copy;
+                        tr->dsi_bytes = rec_bytes;
+                        tr->dops_valid = 1;
+                        tr->object_type_indication = MP4_OBJECT_TYPE_USER_PRIVATE;
+                    }
+                }
+            }
+            break;
+
+        case BOX_elst:  // EditListBox (version 0/1); only single-entry lists used here
+            if (!tr)
+                break;
+            {
+                unsigned version = FullAtomVersionAndFlags >> 24;
+                unsigned count = READ(4), k;
+                tr->elst_seen++;
+                if (tr->elst_seen > 1)
+                {
+                    // Only one edit list per track is supported.
+                    tr->elst_bad = 1;
+                    SKIP(payload_bytes);
+                    break;
+                }
+                tr->elst_entries = count;
+                tr->elst_bad = 0;
+                tr->elst_media_time_negative = 0;
+                tr->elst_rate_ok = 1;
+                tr->elst_media_time = 0;
+                if (count != 1)
+                    tr->elst_bad = 1;
+                // Bound the loop by the bytes actually present: a malformed
+                // count must not spin through zero-padded reads.
+                {
+                    unsigned entry_bytes = (version == 1) ? 20 : 12;
+                    unsigned avail_entries = (unsigned)(payload_bytes / entry_bytes);
+                    if (count > avail_entries)
+                        count = avail_entries;
+                }
+                for (k = 0; k < count; k++)
+                {
+                    uint64_t seg = (version == 1) ? ((uint64_t)READ(4) << 32) : 0;
+                    int mt_hi = 0, mt_lo = 0;
+                    unsigned rate_i, rate_f;
+                    if (version == 1)
+                        seg |= READ(4);
+                    else
+                        seg = READ(4);
+                    if (version == 1)
+                    {
+                        mt_hi = (int)READ(4);
+                        mt_lo = (int)READ(4);
+                    } else
+                        mt_lo = (int)READ(4);
+                    rate_i = READ(2);
+                    rate_f = READ(2);
+                    if (k == 0 && count == 1)
+                    {
+                        tr->elst_segment_duration = (unsigned)seg;
+                        if (seg > 0xffffffffu)
+                            tr->elst_bad = 1;   // cannot represent >32-bit duration here
+                        if (mt_hi < 0 || mt_lo < 0)
+                            tr->elst_media_time_negative = 1;
+                        else
+                            tr->elst_media_time = (unsigned)mt_lo;
+                        if (rate_i != 1 || rate_f != 0)
+                            tr->elst_rate_ok = 0;
+                    }
+                }
+            }
+            break;
+
+        case BOX_sgpd:  // read-side: validated but not needed for the API
+        case BOX_sbgp:
             break;
 
 #if MP4D_AVC_SUPPORTED
@@ -3419,6 +4427,48 @@ broken_android_meta_hack:
     if (!mp4->track_count)
     {
         RETURN_ERROR("no tracks found");
+    }
+
+    // Opus tracks: validate the descriptor and derive the trim values from
+    // the edit list.  Opening fails (and cleans up) on any inconsistency,
+    // rather than handing back a track whose trimming cannot be represented.
+    for (i = 0; i < mp4->track_count; i++)
+    {
+        MP4D_track_t *otr = mp4->track + i;
+        if (otr->sample_entry != MP4D_SAMPLE_ENTRY_OPUS)
+            continue;
+        if (!otr->dops_seen || !otr->dops_valid || !otr->dsi)
+        {
+            RETURN_ERROR("missing or invalid Opus dOps");
+        }
+        if (otr->timescale != OPUS_TIMESCALE || otr->stsd_count != 1)
+        {
+            RETURN_ERROR("unsupported Opus media timescale or sample description count");
+        }
+        if (mp4->timescale != OPUS_TIMESCALE)
+        {
+            RETURN_ERROR("unsupported Opus movie timescale");
+        }
+        if (!otr->elst_seen || otr->elst_bad || otr->elst_entries != 1)
+        {
+            RETURN_ERROR("unsupported Opus edit list");
+        }
+        if (otr->elst_media_time_negative || !otr->elst_rate_ok)
+        {
+            RETURN_ERROR("unsupported Opus edit list");
+        }
+        {
+            unsigned total = 0, k;
+            for (k = 0; k < otr->timestamp_count; k++)
+                total += otr->duration[k];
+            if (otr->elst_media_time > total ||
+                otr->elst_segment_duration > total - otr->elst_media_time)
+            {
+                RETURN_ERROR("Opus edit list out of range");
+            }
+            otr->opus_trim_start = otr->elst_media_time;
+            otr->opus_trim_end = total - otr->elst_media_time - otr->elst_segment_duration;
+        }
     }
     return 1;
 }
