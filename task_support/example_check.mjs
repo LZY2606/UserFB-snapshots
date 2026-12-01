@@ -1,0 +1,6 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';import {ObjectLoader} from '../src/Three.Core.js';
+const scenes=['scene','edited'].map(n=>JSON.parse(fs.readFileSync(`${process.argv[2]}/${n}.json`,'utf8')));
+const snapshots=[];
+for(const json of scenes){const rules=json.object.affineRig;assert(Array.isArray(rules)&&rules.length>=2,'feedback graph absent');assert(rules.some(a=>rules.some(b=>a.node!==b.node&&a.terms.some(t=>t.target===b.node)&&b.terms.some(t=>t.target===a.node))),'two-node feedback absent');const s=new ObjectLoader().parse(json);assert(s.affineRig,'rig not restored');s.affineRig.update();const world=new Map();s.traverse(o=>{for(const v of o.matrixWorld.elements)assert(Number.isFinite(v),'NONFINITE example world');world.set(o.uuid,[...o.matrixWorld.elements]);});assert(world.size>=3);snapshots.push(world);}
+assert.equal(snapshots[0].size,snapshots[1].size,'example must edit same scene');let changed=false;for(const [id,m] of snapshots[0]){assert(snapshots[1].has(id),'example replaced node identity');if(m.some((v,i)=>Math.abs(v-snapshots[1].get(id)[i])>1e-8))changed=true;}assert(changed,'example edit did not change world geometry');
+console.log('EXAMPLE_FRESH_JSON_OK');

@@ -1,0 +1,25 @@
+{
+  "repo": "https://github.com/mrdoob/three.js",
+  "commit": "d62d52733d0fbc9223d30bd2c52c0e09892a32ab",
+  "license": "MIT",
+  "included": [
+    "src/**",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "excluded_roots": [
+    "build",
+    "examples",
+    "docs",
+    "editor",
+    "test",
+    "manual",
+    "files",
+    "devtools",
+    "tsl",
+    "utils",
+    ".github"
+  ],
+  "reason": "Node CPU scene graph/loader/raycast source closure; no browser/GPU/bundle or dev dependencies"
+}
