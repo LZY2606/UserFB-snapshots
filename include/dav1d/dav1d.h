@@ -58,6 +58,102 @@ typedef struct Dav1dLogger {
     void (*callback)(void *cookie, const char *format, va_list ap);
 } Dav1dLogger;
 
+/**
+ * Type of a stable row delivery event.
+ *
+ * For every displayed picture with a non-NULL Dav1dSettings.row_callback,
+ * the callback receives exactly one DAV1D_ROW_BEGIN event first, followed
+ * by zero or more DAV1D_ROW_PIXELS events whose [y0, y1) luma row ranges
+ * partition the final output image from row 0 to the picture height without
+ * overlap or holes, and finally exactly one DAV1D_ROW_END (status == 0) or
+ * DAV1D_ROW_ABORT (status is a negative DAV1D_ERR code) event.
+ */
+enum Dav1dRowEventType {
+    /**
+     * A displayed picture is starting. The event carries the picture
+     * parameters and the original input properties; y0 and y1 are both 0
+     * (the pixel range is empty). picture_id is a per-instance monotonically
+     * increasing display occurrence number.
+     */
+    DAV1D_ROW_BEGIN = 0,
+    /**
+     * A new contiguous prefix of the final output image has passed all
+     * in-loop processing (deblocking, CDEF, super-resolution and loop
+     * restoration). Only the luma rows [y0, y1) (and the corresponding
+     * chroma rows) of event->picture are guaranteed final and readable.
+     */
+    DAV1D_ROW_PIXELS = 1,
+    /**
+     * The picture was decoded successfully and all rows have been
+     * published. status is 0. This event is delivered before the matching
+     * dav1d_get_picture() call returns the picture.
+     */
+    DAV1D_ROW_END = 2,
+    /**
+     * The picture was abandoned because decoding failed or dav1d_flush()
+     * discarded it after BEGIN. status is a negative DAV1D_ERR code. No
+     * further events for this picture_id are delivered. Rows published
+     * before the abort may be copied and retained, but the picture is not
+     * a successful output.
+     */
+    DAV1D_ROW_ABORT = 3,
+};
+
+/**
+ * A single stable-row delivery event.
+ *
+ * The @p picture pointer and the pixel data it references are only valid
+ * for the duration of the callback invocation; copy any data you need to
+ * keep. The picture is the same final image that dav1d_get_picture() returns
+ * (with apply_grain disabled, as required for row delivery).
+ */
+typedef struct Dav1dRowEvent {
+    int type; ///< enum Dav1dRowEventType
+    /**
+     * Monotonically increasing display occurrence number within the decoder
+     * instance. Every displayed picture (including show_existing_frame
+     * displays) gets a fresh id; input timestamps are never used as id.
+     */
+    uint64_t picture_id;
+    /**
+     * Read-only final output picture. Valid only during the callback.
+     * For DAV1D_ROW_BEGIN this carries the picture parameters and the
+     * original input properties (picture->m).
+     */
+    const Dav1dPicture *picture;
+    /**
+     * First stable luma row (inclusive) in final output (post super-resolution)
+     * coordinates. 0 for DAV1D_ROW_BEGIN.
+     */
+    int y0;
+    /**
+     * One past the last stable luma row (exclusive) in final output
+     * coordinates. y0 == y1 for DAV1D_ROW_BEGIN.
+     *
+     * For 4:2:0 content, non-final stripe boundaries are aligned to the
+     * chroma vertical sampling period (2 luma rows); the chroma range
+     * corresponding to [y0, y1) is [y0 >> 1, (y1 + 1) >> 1) (with the
+     * final boundary covering the rounded-up chroma extent).
+     */
+    int y1;
+    /**
+     * 0 for DAV1D_ROW_BEGIN and DAV1D_ROW_PIXELS and DAV1D_ROW_END;
+     * a negative DAV1D_ERR code for DAV1D_ROW_ABORT.
+     */
+    int status;
+} Dav1dRowEvent;
+
+/**
+ * Callback invoked when stable final-image row ranges become available.
+ *
+ * The callback may run on a dav1d worker thread in multi-threaded decoding.
+ * Callbacks for the same picture are never concurrent; events for different
+ * pictures may interleave and the caller is responsible for cross-picture
+ * synchronization. The callback must not call back into dav1d on the same
+ * context.
+ */
+typedef void (*Dav1dRowCallback)(void *cookie, const Dav1dRowEvent *event);
+
 enum Dav1dInloopFilterType {
     DAV1D_INLOOPFILTER_NONE        = 0,
     DAV1D_INLOOPFILTER_DEBLOCK     = 1 << 0,
@@ -95,6 +191,19 @@ typedef struct Dav1dSettings {
                                                ///< DAV1D_INLOOPFILTER_ALL)
     enum Dav1dDecodeFrameType decode_frame_type; ///< frame types to decode (default
                                                  ///< DAV1D_DECODEFRAMETYPE_ALL)
+    /**
+     * Optional stable row delivery callback. When non-NULL, dav1d delivers
+     * final, fully filtered row stripes as soon as a contiguous stable prefix
+     * is available, instead of only returning the whole picture from
+     * dav1d_get_picture().
+     *
+     * Row delivery is only supported with apply_grain == 0; dav1d_open()
+     * returns DAV1D_ERR(EINVAL) (a negative error code) if a callback is
+     * set together with apply_grain != 0. When row_callback is NULL the
+     * decoder behaves exactly as before.
+     */
+    Dav1dRowCallback row_callback;
+    void *row_cookie; ///< Custom cookie passed to row_callback.
     uint8_t reserved[16]; ///< reserved for future use
 } Dav1dSettings;
 

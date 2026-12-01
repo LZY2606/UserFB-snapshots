@@ -465,6 +465,7 @@ static inline void abort_frame(Dav1dFrameContext *const f, const int error) {
     atomic_store(&f->sr_cur.progress[0], FRAME_ERROR);
     atomic_store(&f->sr_cur.progress[1], FRAME_ERROR);
     dav1d_decode_frame_exit(f, error);
+    dav1d_row_frame_finish((Dav1dContext *) f->c, f, f->task_thread.retval);
     f->n_tile_data = 0;
     pthread_cond_signal(&f->task_thread.cond);
 }
@@ -782,6 +783,8 @@ void *dav1d_worker_task(void *data) {
                     error = atomic_load(&f->task_thread.error);
                     dav1d_decode_frame_exit(f, error == 1 ? DAV1D_ERR(EINVAL) :
                                             error ? DAV1D_ERR(ENOMEM) : 0);
+                    dav1d_row_frame_finish((Dav1dContext *) c, f,
+                                           f->task_thread.retval);
                     f->n_tile_data = 0;
                     pthread_cond_signal(&f->task_thread.cond);
                 }
@@ -879,6 +882,8 @@ void *dav1d_worker_task(void *data) {
                 error = atomic_load(&f->task_thread.error);
                 dav1d_decode_frame_exit(f, error == 1 ? DAV1D_ERR(EINVAL) :
                                         error ? DAV1D_ERR(ENOMEM) : 0);
+                dav1d_row_frame_finish((Dav1dContext *) c, f,
+                                       f->task_thread.retval);
                 f->n_tile_data = 0;
                 pthread_cond_signal(&f->task_thread.cond);
             }
@@ -886,6 +891,10 @@ void *dav1d_worker_task(void *data) {
             continue;
         }
     // t->type != DAV1D_TASK_TYPE_ENTROPY_PROGRESS
+        // The full deblock/CDEF/super-res/LR chain for this sbrow has run
+        // (possibly out of order relative to other sbrows); feed the row
+        // delivery tracker so only the contiguous stable prefix is published.
+        dav1d_row_note_sbrow((Dav1dContext *) c, f, t->sby);
         atomic_fetch_or(&f->frame_thread.frame_progress[sby >> 5],
                         1U << (sby & 31));
         pthread_mutex_lock(&f->task_thread.lock);

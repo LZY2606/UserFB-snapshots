@@ -48,6 +48,7 @@ libdav1d_sources = files(
     'qm.c',
     'ref.c',
     'refmvs.c',
+    'row_event.c',
     'scan.c',
     'tables.c',
     'thread_task.c',

@@ -3260,6 +3260,8 @@ int dav1d_decode_frame_main(Dav1dFrameContext *const f) {
 
     // no threading - we explicitly interleave tile/sbrow decoding
     // and post-filtering, so that the full process runs in-line
+    f->row_stage_recon_sby = -1;
+    f->row_stage_filter_sby = -1;
     for (int tile_row = 0; tile_row < f->frame_hdr->tiling.rows; tile_row++) {
         const int sbh_end =
             imin(f->frame_hdr->tiling.row_start_sb[tile_row + 1], f->sbh);
@@ -3280,9 +3282,15 @@ int dav1d_decode_frame_main(Dav1dFrameContext *const f) {
                 dav1d_refmvs_save_tmvs(&f->c->refmvs_dsp, &t->rt,
                                        0, f->bw >> 1, t->by >> 1, by_end);
             }
+            f->row_stage_recon_sby = sby;
 
             // loopfilter + cdef + restoration
             f->bd_fn.filter_sbrow(f, sby);
+            f->row_stage_filter_sby = sby;
+
+            // The whole post-filter chain for this sbrow is done; publish
+            // any newly stable contiguous row prefix to row callbacks.
+            dav1d_row_note_sbrow((Dav1dContext *) f->c, f, sby);
         }
     }
 
@@ -3366,6 +3374,10 @@ int dav1d_decode_frame(Dav1dFrameContext *const f) {
     }
     dav1d_decode_frame_exit(f, res);
     res = f->task_thread.retval;
+    /* Deliver the terminal row event (END on success, ABORT on failure).
+     * The task-pool path may already have terminated the session from a
+     * worker completion; the call is idempotent. */
+    dav1d_row_frame_finish((Dav1dContext *) f->c, f, res);
     f->n_tile_data = 0;
     return res;
 }
@@ -3613,6 +3625,18 @@ int dav1d_submit_frame(Dav1dContext *const c) {
     f->b4_stride = (f->bw + 31) & ~31;
     f->bitdepth_max = (1 << f->cur.p.bpc) - 1;
     atomic_init(&f->task_thread.error, 0);
+
+    // Start stable row delivery for displayed pictures only. Hidden
+    // reference frames produce no events; show_existing_frame is handled
+    // separately in obu.c with its own fresh display occurrence id.
+    if (c->row.cb && (f->frame_hdr->show_frame || c->output_invisible_frames)) {
+        const Dav1dPicture *const row_out = c->n_fc == 1 ? &c->out.p
+                                                         : &out_delayed->p;
+        res = dav1d_row_begin(c, f, row_out);
+        if (res < 0)
+            goto error;
+    }
+
     const int uses_2pass = c->n_fc > 1;
     const int cols = f->frame_hdr->tiling.cols;
     const int rows = f->frame_hdr->tiling.rows;
@@ -3767,6 +3791,10 @@ int dav1d_submit_frame(Dav1dContext *const c) {
 
     return 0;
 error:
+    /* If a row session was started for this frame, deliver exactly one ABORT.
+     * When dav1d_decode_frame() already ran it has terminated the session
+     * itself; this call is then a no-op. */
+    dav1d_row_frame_finish(c, f, res < 0 ? res : DAV1D_ERR(EINVAL));
     atomic_init(&f->task_thread.error, 1);
     dav1d_cdf_thread_unref(&f->in_cdf);
     if (f->frame_hdr->refresh_context)

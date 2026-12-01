@@ -84,6 +84,8 @@ COLD void dav1d_default_settings(Dav1dSettings *const s) {
     s->output_invisible_frames = 0;
     s->inloop_filters = DAV1D_INLOOPFILTER_ALL;
     s->decode_frame_type = DAV1D_DECODEFRAMETYPE_ALL;
+    s->row_callback = NULL;
+    s->row_cookie = NULL;
 }
 
 static void close_internal(Dav1dContext **const c_out, int flush);
@@ -155,6 +157,10 @@ COLD int dav1d_open(Dav1dContext **const c_out, const Dav1dSettings *const s) {
                           s->operating_point <= 31, DAV1D_ERR(EINVAL));
     validate_input_or_ret(s->decode_frame_type >= DAV1D_DECODEFRAMETYPE_ALL &&
                           s->decode_frame_type <= DAV1D_DECODEFRAMETYPE_KEY, DAV1D_ERR(EINVAL));
+    /* Stable row delivery publishes the final post-filter image and therefore
+     * cannot coexist with decoder-applied film grain (which mutates the
+     * output after the in-loop stages). */
+    validate_input_or_ret(!s->row_callback || !s->apply_grain, DAV1D_ERR(EINVAL));
 
     pthread_attr_t thread_attr;
     if (pthread_attr_init(&thread_attr)) return DAV1D_ERR(ENOMEM);
@@ -176,6 +182,8 @@ COLD int dav1d_open(Dav1dContext **const c_out, const Dav1dSettings *const s) {
     c->output_invisible_frames = s->output_invisible_frames;
     c->inloop_filters = s->inloop_filters;
     c->decode_frame_type = s->decode_frame_type;
+
+    dav1d_row_init(&c->row, s->row_callback, s->row_cookie);
 
     dav1d_data_props_set_defaults(&c->cached_error_props);
 
@@ -525,6 +533,11 @@ error:
 }
 
 void dav1d_flush(Dav1dContext *const c) {
+    /* Cancel any row sessions still open (emits ABORT exactly once per
+     * BEGIN'ed picture) and wait for a callback currently executing on a
+     * worker thread to finish. */
+    dav1d_row_flush(c);
+
     dav1d_data_unref_internal(&c->in);
     if (c->out.p.frame_hdr)
         dav1d_thread_picture_unref(&c->out);
@@ -596,6 +609,17 @@ void dav1d_flush(Dav1dContext *const c) {
             }
         }
         c->frame_thread.next = 0;
+    }
+    if (c->row.cb && c->n_fc == 1 && c->n_tc > 1) {
+        /* A flush can race with a frame still running on the task pool when
+         * the row callback blocks. The worker handshake above parked every
+         * worker; release the dav1d_decode_frame() waiter so the cancelled
+         * frame unwinds and the instance can be reused. */
+        Dav1dFrameContext *const f = &c->fc[0];
+        atomic_store(&f->task_thread.error, 1);
+        atomic_store(&f->task_thread.done[0], 1);
+        atomic_store(&f->task_thread.task_counter, 0);
+        pthread_cond_signal(&f->task_thread.cond);
     }
     atomic_store(c->flush, 0);
 }
@@ -701,6 +725,10 @@ static COLD void close_internal(Dav1dContext **const c_out, int flush) {
     dav1d_mem_pool_end(c->cdf_pool);
     dav1d_mem_pool_end(c->picture_pool);
     dav1d_mem_pool_end(c->pic_ctx_pool);
+
+    /* All worker threads have been joined and dav1d_flush() terminated every
+     * row session, so no callback can still be running. */
+    dav1d_row_close(&c->row);
 
     dav1d_freep_aligned(c_out);
 }

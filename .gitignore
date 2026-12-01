@@ -1,4 +1,6 @@
 /build*
+/.task-build/
+/.task-cmake.log
 /Session.vim
 [._]*.swp
 *~

@@ -57,6 +57,7 @@ typedef struct Dav1dTask Dav1dTask;
 #include "src/picture.h"
 #include "src/recon.h"
 #include "src/refmvs.h"
+#include "src/row_event.h"
 #include "src/thread.h"
 
 typedef struct Dav1dDSPContext {
@@ -197,6 +198,9 @@ struct Dav1dContext {
     int cached_error;
 
     Dav1dLogger logger;
+
+    // optional stable row event delivery (see src/row_event.c)
+    Dav1dRowDelivery row;
 
     Dav1dMemPool *picture_pool;
     Dav1dMemPool *pic_ctx_pool;
@@ -350,6 +354,15 @@ struct Dav1dFrameContext {
         int (*lowest_pixel_mem)[7][2];
         int lowest_pixel_mem_sz;
     } tile_thread;
+
+    // stable row event delivery session for this frame context
+    Dav1dRowSession row;
+
+    // Read-only stage progress for the single-thread in-order path, exposed
+    // to the task's row delivery tests via src/internal.h: highest sbrow
+    // whose reconstruction / full filter chain has completed.
+    int row_stage_recon_sby;
+    int row_stage_filter_sby;
 };
 
 struct Dav1dTileState {

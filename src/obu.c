@@ -1582,6 +1582,10 @@ ptrdiff_t dav1d_parse_obus(Dav1dContext *const c, Dav1dData *const in) {
                 c->itut_t35 = NULL;
                 c->n_itut_t35 = 0;
                 c->event_flags |= dav1d_picture_get_event_flags(&c->refs[c->frame_hdr->existing_frame_idx].p);
+                // show_existing_frame is a new display occurrence: deliver the
+                // whole referenced picture as one complete row range with a
+                // fresh picture_id (never reuse the previous event identity).
+                dav1d_row_deliver_existing(c, c->fc, &c->out.p);
             } else {
                 pthread_mutex_lock(&c->task_thread.lock);
                 // need to append this to the frame output queue
@@ -1637,6 +1641,7 @@ ptrdiff_t dav1d_parse_obus(Dav1dContext *const c, Dav1dData *const in) {
                 c->n_itut_t35 = 0;
 
                 pthread_mutex_unlock(&c->task_thread.lock);
+                dav1d_row_deliver_existing(c, f, &out_delayed->p);
             }
             if (c->refs[c->frame_hdr->existing_frame_idx].p.p.frame_hdr->frame_type == DAV1D_FRAME_TYPE_KEY) {
                 const int r = c->frame_hdr->existing_frame_idx;
