@@ -1,0 +1,2 @@
+#include "pixel_probe.h"
+int main(void){ASS_Library*l=ass_library_init();if(!l)return 2;ASS_Renderer*r=fixture_renderer(l);ASS_Track*t=fixture_track(l);if(!r||!t||t->n_events!=1)return 3;int c=0;Footprint p=footprint(ass_render_frame(r,t,1000,&c));if(!p.sum)return 4;printf("CONTEXT_BASELINE events=1 legacy_height=%d fill_coverage=%llu\n",p.maxy-p.miny+1,(unsigned long long)p.sum);ass_free_track(t);ass_renderer_done(r);ass_library_done(l);return 0;}
