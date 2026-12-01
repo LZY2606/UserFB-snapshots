@@ -51,6 +51,7 @@ endif()
 set(BASISU_SRC_LIST ${COMMON_SRC_LIST} 
 	jpgd.cpp
 	jpge.cpp
+	jpeg_progressive.cpp
 	tga2jpg.cpp
 	timer.cpp
 	)

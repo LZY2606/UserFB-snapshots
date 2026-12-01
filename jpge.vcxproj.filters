@@ -21,6 +21,9 @@
     <ClCompile Include="jpge.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="jpeg_progressive.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="tga2jpg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -33,6 +36,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="jpge.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="jpeg_progressive.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="timer.h">

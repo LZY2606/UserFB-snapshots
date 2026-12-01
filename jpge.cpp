@@ -29,6 +29,7 @@
 // v1.05, March 25, 2020: Added Apache 2.0 alternate license
 
 #include "jpge.h"
+#include "jpeg_progressive.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -529,6 +530,33 @@ namespace jpge {
 			memcpy(m_quantization_tables[1], m_quantization_tables[0], sizeof(m_quantization_tables[1]));
 		}
 
+		if (m_params.m_progressive)
+		{
+			// Progressive path: keep the exact same geometry/quant setup, but cache
+			// every quantized block and emit the SOF2 scans only after all rows
+			// have been submitted. No baseline Huffman tables or markers are emitted
+			// here; the progressive backend owns the whole output stream.
+			const int mcu_rows = m_image_y_mcu / m_mcu_y;
+			int cbw[3], cbh[3];
+			for (int c = 0; c < 3; c++)
+			{
+				cbw[c] = m_mcus_per_row * m_comp_h_samp[c];
+				cbh[c] = mcu_rows * m_comp_v_samp[c];
+			}
+			m_prog = new progressive_backend();
+			m_prog_mcu_row = 0;
+			m_mcu_y_ofs = 0; // the progressive branch skips first_pass_init(), which normally resets this
+			if ((!m_prog) || (!m_prog->init(m_pStream, m_num_components, m_comp_h_samp, m_comp_v_samp,
+			                                m_image_x, m_image_y, cbw, cbh, m_quantization_tables)))
+			{
+				delete m_prog;
+				m_prog = NULL;
+				return false;
+			}
+			m_pass_num = 1;
+			return m_all_stream_writes_succeeded;
+		}
+
 		m_out_buf_left = JPGE_OUT_BUF_SIZE;
 		m_pOut_buf = m_out_buf;
 
@@ -766,37 +794,79 @@ namespace jpge {
 			code_coefficients_pass_two(component_num);
 	}
 
+	void jpeg_encoder::finish_loaded_block(int component_num, int prog_bx, int prog_by)
+	{
+		DCT2D(m_sample_array);
+		load_quantized_coefficients(component_num);
+		if (m_params.m_progressive)
+		{
+			// Cache the quantized block for the progressive scans. The coefficient
+			// array is in JPEG zigzag/spectral order, exactly what the scan writer
+			// consumes. Only coefficients (never a copy of the source RGB) are kept.
+			if ((!m_prog) || (!m_prog->store_block(component_num, prog_bx, prog_by, m_coefficient_array)))
+				m_all_stream_writes_succeeded = false;
+		}
+		else if (m_pass_num == 1)
+			code_coefficients_pass_one(component_num);
+		else
+			code_coefficients_pass_two(component_num);
+	}
+
+	bool jpeg_encoder::terminate_progressive()
+	{
+		if (!m_prog)
+		{
+			m_all_stream_writes_succeeded = false;
+			return false;
+		}
+		const bool ok = m_prog->finish();
+		m_pass_num = 2;
+		m_all_stream_writes_succeeded = m_all_stream_writes_succeeded && ok;
+		return m_all_stream_writes_succeeded;
+	}
+
 	void jpeg_encoder::process_mcu_row()
 	{
+		// MCU row-band index within the padded image grid. Only used to place blocks
+		// in the progressive coefficient cache; the baseline path ignores it.
+		const int prog_my = m_prog_mcu_row++;
 		if (m_num_components == 1)
 		{
 			for (int i = 0; i < m_mcus_per_row; i++)
 			{
-				load_block_8_8_grey(i); code_block(0);
+				load_block_8_8_grey(i);
+				finish_loaded_block(0, i, prog_my);
 			}
 		}
 		else if ((m_comp_h_samp[0] == 1) && (m_comp_v_samp[0] == 1))
 		{
 			for (int i = 0; i < m_mcus_per_row; i++)
 			{
-				load_block_8_8(i, 0, 0); code_block(0); load_block_8_8(i, 0, 1); code_block(1); load_block_8_8(i, 0, 2); code_block(2);
+				load_block_8_8(i, 0, 0); finish_loaded_block(0, i, prog_my);
+				load_block_8_8(i, 0, 1); finish_loaded_block(1, i, prog_my);
+				load_block_8_8(i, 0, 2); finish_loaded_block(2, i, prog_my);
 			}
 		}
 		else if ((m_comp_h_samp[0] == 2) && (m_comp_v_samp[0] == 1))
 		{
 			for (int i = 0; i < m_mcus_per_row; i++)
 			{
-				load_block_8_8(i * 2 + 0, 0, 0); code_block(0); load_block_8_8(i * 2 + 1, 0, 0); code_block(0);
-				load_block_16_8_8(i, 1); code_block(1); load_block_16_8_8(i, 2); code_block(2);
+				load_block_8_8(i * 2 + 0, 0, 0); finish_loaded_block(0, i * 2 + 0, prog_my);
+				load_block_8_8(i * 2 + 1, 0, 0); finish_loaded_block(0, i * 2 + 1, prog_my);
+				load_block_16_8_8(i, 1); finish_loaded_block(1, i, prog_my);
+				load_block_16_8_8(i, 2); finish_loaded_block(2, i, prog_my);
 			}
 		}
 		else if ((m_comp_h_samp[0] == 2) && (m_comp_v_samp[0] == 2))
 		{
 			for (int i = 0; i < m_mcus_per_row; i++)
 			{
-				load_block_8_8(i * 2 + 0, 0, 0); code_block(0); load_block_8_8(i * 2 + 1, 0, 0); code_block(0);
-				load_block_8_8(i * 2 + 0, 1, 0); code_block(0); load_block_8_8(i * 2 + 1, 1, 0); code_block(0);
-				load_block_16_8(i, 1); code_block(1); load_block_16_8(i, 2); code_block(2);
+				load_block_8_8(i * 2 + 0, 0, 0); finish_loaded_block(0, i * 2 + 0, prog_my * 2 + 0);
+				load_block_8_8(i * 2 + 1, 0, 0); finish_loaded_block(0, i * 2 + 1, prog_my * 2 + 0);
+				load_block_8_8(i * 2 + 0, 1, 0); finish_loaded_block(0, i * 2 + 0, prog_my * 2 + 1);
+				load_block_8_8(i * 2 + 1, 1, 0); finish_loaded_block(0, i * 2 + 1, prog_my * 2 + 1);
+				load_block_16_8(i, 1); finish_loaded_block(1, i, prog_my);
+				load_block_16_8(i, 2); finish_loaded_block(2, i, prog_my);
 			}
 		}
 	}
@@ -832,6 +902,9 @@ namespace jpge {
 
 			process_mcu_row();
 		}
+
+		if (m_params.m_progressive)
+			return terminate_progressive();
 
 		if (m_pass_num == 1)
 			return terminate_pass_one();
@@ -887,6 +960,9 @@ namespace jpge {
 	void jpeg_encoder::clear()
 	{
 		m_mcu_lines[0] = NULL;
+		m_prog = NULL;
+		m_prog_mcu_row = 0;
+		m_mcu_y_ofs = 0;
 		m_pass_num = 0;
 		m_all_stream_writes_succeeded = true;
 	}
@@ -904,7 +980,9 @@ namespace jpge {
 	bool jpeg_encoder::init(output_stream* pStream, int width, int height, int src_channels, const params& comp_params)
 	{
 		deinit();
-		if (((!pStream) || (width < 1) || (height < 1)) || ((src_channels != 1) && (src_channels != 3) && (src_channels != 4)) || (!comp_params.check())) return false;
+		if (((!pStream) || (width < 1) || (height < 1)) || ((src_channels != 1) && (src_channels != 3) && (src_channels != 4)) || (!comp_params.check())
+			|| (comp_params.m_progressive && comp_params.m_two_pass_flag))
+			return false; // progressive is single-pass only; the combination is explicitly rejected
 		m_pStream = pStream;
 		m_params = comp_params;
 		return jpg_open(width, height, src_channels);
@@ -912,6 +990,8 @@ namespace jpge {
 
 	void jpeg_encoder::deinit()
 	{
+		delete m_prog;
+		m_prog = NULL;
 		jpge_free(m_mcu_lines[0]);
 		clear();
 	}

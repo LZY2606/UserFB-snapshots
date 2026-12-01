@@ -19,7 +19,7 @@ namespace jpge
 	// JPEG compression parameters structure.
 	struct params
 	{
-		inline params() : m_quality(85), m_subsampling(H2V2), m_no_chroma_discrim_flag(false), m_two_pass_flag(false), m_use_std_tables(false) { }
+		inline params() : m_quality(85), m_subsampling(H2V2), m_no_chroma_discrim_flag(false), m_two_pass_flag(false), m_use_std_tables(false), m_progressive(false) { }
 
 		inline bool check() const
 		{
@@ -44,10 +44,20 @@ namespace jpge
 
 		bool m_two_pass_flag;
 
-		// By default we use the same quantization tables as mozjpeg's default. 
+		// By default we use the same quantization tables as mozjpeg's default.
 		// Set to true to use the traditional tables from JPEG Annex K.
 		bool m_use_std_tables;
+
+		// If true, emit a progressive (SOF2) JPEG with the fixed four-group scan
+		// order (interleaved DC first, per-component AC first, interleaved DC
+		// refinement, per-component AC refinement). Defaults to false (baseline
+		// SOF0 output, byte-for-byte the original encoder path). Progressive mode
+		// uses a single pass and cannot be combined with m_two_pass_flag.
+		bool m_progressive;
 	};
+
+	// Internal progressive scan writer (implemented in jpeg_progressive.cpp).
+	class progressive_backend;
 
 	// Writes JPEG image to a file. 
 	// num_channels must be 1 (Y) or 3 (RGB), image pitch must be width*num_channels.
@@ -88,7 +98,9 @@ namespace jpge
 		// Deinitializes the compressor, freeing any allocated memory. May be called at any time.
 		void deinit();
 
-		uint get_total_passes() const { return m_params.m_two_pass_flag ? 2 : 1; }
+		// Progressive output is produced in a single submission pass: all source
+		// scanlines are fed once and the NULL terminator writes every scan.
+		uint get_total_passes() const { return m_params.m_progressive ? 1 : (m_params.m_two_pass_flag ? 2 : 1); }
 		inline uint get_cur_pass() { return m_pass_num; }
 
 		// Call this method with each source scanline.
@@ -123,6 +135,8 @@ namespace jpge
 		uint8 m_huff_val[4][256];
 		uint32 m_huff_count[4][256];
 		int m_last_dc_val[3];
+		progressive_backend* m_prog;
+		int m_prog_mcu_row;
 		enum { JPGE_OUT_BUF_SIZE = 2048 };
 		uint8 m_out_buf[JPGE_OUT_BUF_SIZE];
 		uint8* m_pOut_buf;
@@ -159,6 +173,12 @@ namespace jpge
 		void code_coefficients_pass_one(int component_num);
 		void code_coefficients_pass_two(int component_num);
 		void code_block(int component_num);
+		// DCT + quantization of the loaded block, then either entropy coding it
+		// (baseline/two-pass) or storing it in the progressive coefficient cache.
+		// prog_bx/prog_by are the padded component block-grid coordinates used by
+		// the progressive backend (ignored by the baseline path).
+		void finish_loaded_block(int component_num, int prog_bx, int prog_by);
+		bool terminate_progressive();
 		void process_mcu_row();
 		bool terminate_pass_one();
 		bool terminate_pass_two();

@@ -172,6 +172,7 @@
   <ItemGroup>
     <ClCompile Include="jpgd.cpp" />
     <ClCompile Include="jpge.cpp" />
+    <ClCompile Include="jpeg_progressive.cpp" />
     <ClCompile Include="tga2jpg.cpp" />
     <ClCompile Include="timer.cpp" />
   </ItemGroup>
@@ -179,6 +180,7 @@
     <ClInclude Include="jpgd.h" />
     <ClInclude Include="jpgd_idct.h" />
     <ClInclude Include="jpge.h" />
+    <ClInclude Include="jpeg_progressive.h" />
     <ClInclude Include="timer.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

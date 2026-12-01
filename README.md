@@ -1,6 +1,6 @@
 # jpeg-compressor
 
-A small (~1000 lines), easy to use public domain (or Apache 2.0) C++ class in a single source file [jpge.cpp](https://github.com/orian/jpeg-compressor/blob/master/jpge.cpp) that writes baseline [JPEG](http://en.wikipedia.org/wiki/JPEG) compressed images. It supports grayscale and H1V1/H2V1/H2V2 [chroma subsampling](http://en.wikipedia.org/wiki/Chroma_subsampling) factors, [Libjpeg](http://en.wikipedia.org/wiki/Libjpeg)-compatible quality settings, and is reasonably fast with fairly low (typically less than 64KB) memory consumption. The core compression class consists of a single 890 line C++ file with a small header, along with a couple optional higher-level helper/example functions. The current release supports both single pass [Huffman coding](http://en.wikipedia.org/wiki/Huffman_coding) and more efficient (but slower) two pass coding, makes only a single dynamic memory allocation, and now accepts 32-bit source images.
+A small (~1000 lines), easy to use public domain (or Apache 2.0) C++ class in a single source file [jpge.cpp](https://github.com/orian/jpeg-compressor/blob/master/jpge.cpp) that writes baseline [JPEG](http://en.wikipedia.org/wiki/JPEG) compressed images, and (via the added `jpeg_progressive.cpp` backend, selected with `jpge::params::m_progressive`) true progressive SOF2 JPEG with the standard four scan groups. It supports grayscale and H1V1/H2V1/H2V2 [chroma subsampling](http://en.wikipedia.org/wiki/Chroma_subsampling) factors, [Libjpeg](http://en.wikipedia.org/wiki/Libjpeg)-compatible quality settings, and is reasonably fast with fairly low (typically less than 64KB) memory consumption for the baseline path. The core compression class consists of a small header plus `jpge.cpp` and the optional progressive scan writer, along with a couple optional higher-level helper/example functions. The current release supports both single pass [Huffman coding](http://en.wikipedia.org/wiki/Huffman_coding) and more efficient (but slower) two pass coding for baseline output, makes only a single dynamic memory allocation for the baseline MCU line buffer, and accepts 1/3/4-channel source images. Baseline and two-pass output remain byte-compatible with the original encoder; the progressive path keeps the same DCT/quantization and adds a coefficient cache described below.
 
 The source distribution also includes an optional, completely stand-alone public domain (or Apache 2.0) JPEG decompression class with progressive image support in a single source file [jpgd.cpp](https://github.com/orian/jpeg-compressor/blob/master/jpgd.cpp). It supports both box and linear chroma upsampling, and grayscale or H1V1/H2V1/H1V2/H2V2 chroma upsampling factors. Unlike every other small JPEG decompressor I've seen, this decompressor has been fuzz tested using zzuf and afl, making it resilent against crashing, overwriting memory, or bad memory reads when given accidently or purposely corrupted inputs. Also unlike many other small JPEG decompressors, jpgd.cpp does not require loading the entire image into memory, just single MCU rows at a time (even when doing linear chroma upsampling). This property makes the decompressor useful on small 32-bit microcontrollers.
 
@@ -26,6 +26,56 @@ bool compress_image_to_jpeg_file_in_memory(void *pBuf, int &buf_size, int width,
 See [tga2jpg.cpp](https://github.com/orian/jpeg-compressor/blob/master/tga2jpg.cpp) for an example usage. This example uses Sean Barrett's [stb_image.c](http://www.nothings.org/stb_image.c) module to load image files.
 
 You can also call the `jpge::jpeg_encoder class` directly if you need more control over the image source or how/where the output stream is written.
+
+## Progressive JPEG output
+
+Set `jpge::params::m_progressive` to `true` to emit a progressive (SOF2, marker `0xC2`) JPEG instead of the default baseline (SOF0) stream. The switch is wired through all three entry points — the file helper, the memory helper, and the `jpge::jpeg_encoder` scanline API:
+
+``` cpp
+#include "jpge.h"
+
+jpge::params p;
+p.m_quality     = 85;                 // same quality/quantization path as baseline
+p.m_subsampling = jpge::H2V2;         // Y_ONLY, H1V1, H2V1 or H2V2 are all supported
+p.m_progressive = true;               // default is false (baseline SOF0, unchanged bytes)
+
+// Memory entry point:
+std::vector<jpge::uint8> dst(width * height * 3 + 64 * 1024);
+int dst_size = (int)dst.size();
+bool ok = jpge::compress_image_to_jpeg_file_in_memory(
+              dst.data(), dst_size, width, height, /*num_channels=*/3,
+              source_rgb, p);
+dst.resize(dst_size);
+
+// File entry point:
+ok = jpge::compress_image_to_jpeg_file("out.jpg", width, height, 3, source_rgb, p);
+
+// Scanline entry point (one submission pass; get_total_passes() returns 1):
+jpge::output_stream* out = /* your stream, e.g. jpge::memory_stream */;
+jpge::jpeg_encoder enc;
+if (!enc.init(out, width, height, 3, p)) { /* invalid params / OOM */ }
+for (int y = 0; y < height; ++y)
+    enc.process_scanline(source_rgb + y * width * 3);
+enc.process_scanline(NULL);   // writes all progressive scans here
+enc.deinit();
+```
+
+The progressive stream always uses the fixed scan order required by the encoder:
+
+1. one interleaved DC first scan for all components (`Ss=0, Se=0, Ah=0, Al=1`);
+2. one AC first scan (`Ss=1, Se=63, Ah=0, Al=1`) per component;
+3. one interleaved DC refinement scan (`Ah=1, Al=0`) for all components;
+4. one AC refinement scan (`Ah=1, Al=0`) per component.
+
+Each SOS carries matching component/table selectors, the file has exactly one EOI, and the Huffman tables are generated from the actual scan symbols (including the EOBRUN/ZRL symbols the stock baseline AC tables do not contain). EOBRUN runs accumulate across adjacent blocks, refinement correction bits follow the canonical run/new-significant traversal, and odd-size images with 4:2:0 keep the MCU edge-padding blocks distinct from the per-component non-interleaved block grids.
+
+Progressive mode reuses the original color conversion, chroma downsampling, edge extension, forward DCT and quantization unchanged, so the reconstructed coefficients (and the decoded RGB) match the baseline output for the same parameters. It is a single-pass mode: `m_progressive` together with `m_two_pass_flag` makes `init()` fail explicitly. The source image is submitted exactly once — after all scanlines and the `NULL` terminator the complete progressive file is written.
+
+### Coefficient cache / memory notes
+
+Unlike the baseline path, which entropy-codes each block as soon as its scanline MCU row is processed, the progressive writer needs every quantized block before it can emit the multi-scan file and build the scan Huffman tables. The encoder therefore caches **only the quantized whole-image coefficients**: one `int16[64]` (JPEG zigzag/spectral order, DC first) per 8×8 block per component, i.e. roughly 128 bytes of coefficient storage per block plus the per-component block grids. It never stores a copy of the source RGB and never invokes a second encoder over the original image. The cache allocation sizes are computed with 64-bit multiply-add overflow checks, and all cache/table memory is released by `jpeg_encoder::deinit()` (and by the destructor). The progressive implementation lives in `jpeg_progressive.cpp` with its internal header `jpeg_progressive.h` and is built by the CMake project, the Visual Studio project, and the `devcheck/build.sh` helper used by the checks.
+
+`tests/progressive.cpp` (run via `bash devcheck/target.sh`) independently parses DHT/SOS and the entropy stream, reconstructs every scan's quantized coefficients, compares them block-by-block against a baseline stream encoded with `m_progressive = false`, and verifies both streams decode to identical RGB with the in-repo `jpgd` decoder across the four sampling modes, odd sizes, negative odd DC, zero-to-significant AC, refinement correction bits, ZRL/EOBRUN adjacency and long zero-block runs.
 
 ## Basic Usage (Decompression)
 
@@ -58,6 +108,11 @@ Set the "JPGD_USE_SSE2" macro to 0 to completely disable SSE2 usage during compi
 jpgd supports a superset of JPEG features utilized by jpge, so it can decompress any file generated by jpge along with most (if not almost all) JPEG files you're likely to encounter in the wild. It supports progressive and baseline sequential JPEG image files and the H1V1, H2V1, H1V2, and H2V2 chroma subsampling factors.
 
 ## Testing
+
+The `devcheck/` directory contains self-contained checks that need no image files, browser or external JPEG tools (everything is generated and decoded in-process with the bundled `jpgd` decoder):
+
+  - `bash devcheck/baseline.sh` builds and runs `devcheck/baseline.cpp`, which encodes/decodes a generated 35×19 RGB image and checks the baseline SOF0 stream.
+  - `bash devcheck/target.sh` builds the new `tests/progressive.cpp` suite (four fixed runner functions `case_scans`, `case_refinement`, `case_geometry`, `case_compatibility`) together with `devcheck/target_main.cpp` and the library, runs all four groups, and then re-runs the baseline check. The test independently parses DHT/SOS/entropy data, recovers per-scan quantized coefficients, compares them against a baseline stream read with `m_progressive = false`, and verifies identical `jpgd` RGB output plus byte-identical file/memory/scanline entry points.
 
 The source distribution includes a simple example command line tool called "jpge.exe" (or jpge_x64.exe for Win64 systems) that converts images from any format that [stb_image.c](http://www.nothings.org/stb_image.c) supports (such as PNG, TGA, BMP, etc.) to baseline JPEG using the jpeg_encoder class. Its usage is:
   bin/jpge source_file.png destination_file.jpg quality_factor
