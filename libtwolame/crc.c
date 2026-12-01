@@ -53,7 +53,7 @@ static unsigned int crc_update(unsigned int value, unsigned int crc, unsigned in
  * and then the bits up and until the scale-factor bits.
  */
 
-void twolame_crc_writeheader(unsigned char *bitstream, int bit_count)
+unsigned int twolame_crc_compute(const unsigned char *bitstream, int bit_count)
 {
     unsigned int crc = 0xffff;  /* (jo) init crc16 for error_protection */
     int whole_bytes = (bit_count >> 3);
@@ -72,6 +72,14 @@ void twolame_crc_writeheader(unsigned char *bitstream, int bit_count)
     if (bit_count & 7) {
         crc = crc_update(bitstream[byte], crc, bit_count & 7);
     }
+
+    return crc;
+}
+
+void twolame_crc_writeheader(unsigned char *bitstream, int bit_count)
+{
+    unsigned int crc = twolame_crc_compute(bitstream, bit_count);
+
     // Insert the CRC into the 16-bits after the header
     bitstream[4] = crc >> 8;
     bitstream[5] = crc & 0xFF;

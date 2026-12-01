@@ -23,6 +23,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 #include "twolame.h"
@@ -30,6 +31,8 @@
 #include "bitbuffer.h"
 #include "availbits.h"
 #include "encode.h"
+#include "crc.h"
+#include "stream.h"
 #include "util.h"
 
 #include "bitbuffer_inline.h"
@@ -1301,6 +1304,331 @@ int twolame_a_bit_allocation(twolame_options * glopts, FLOAT SMR[2][SBLIMIT],
             bit_alloc[ch][sb] = 0;
 
     return 0;
+}
+
+
+/************************************************************************
+*
+*  Pausable frame emission cursor
+*
+*  The state machine below replays exactly the bit-item sequence emitted
+*  by twolame_write_header() + the CRC placeholder +
+*  twolame_write_bit_alloc() + twolame_write_scalefactors() +
+*  twolame_write_samples() + the zero fill / padding / ancillary tail
+*  of encode_frame().  Each call to twolame_frame_writer_next() returns
+*  one bit-field item; the caller's bit pump may pause inside an item
+*  and resume it without restarting the frame.  All table/field rules
+*  are the production ones above.
+*
+************************************************************************/
+
+void twolame_frame_writer_init(twolame_options * glopts, twolame_frame_writer * w,
+                               unsigned int crc_value)
+{
+    memset(w, 0, sizeof(*w));
+    w->stage = TWOLAME_FW_HEADER;
+    w->crc = crc_value;
+    w->bits_left = glopts->stream_frame_zero_bits;
+}
+
+unsigned int twolame_frame_crc_value(twolame_options * glopts)
+{
+    /* The CRC covers header bytes 2-3 plus the bit-allocation and SCF
+     * selection bits that follow the 6 byte header/CRC prefix.  Run the
+     * real production writers into a small scratch bit stream so the
+     * exact packed bits and num_crc_bits count are used. */
+    unsigned char crcbuf[1024];
+    bit_stream *bs;
+    unsigned int crc;
+
+    memset(crcbuf, 0, sizeof(crcbuf));
+    bs = twolame_buffer_init(crcbuf, (int) sizeof(crcbuf));
+    if (bs == NULL)
+        return 0;
+
+    glopts->num_crc_bits = 0;
+    twolame_write_header(glopts, bs);
+    buffer_putbits(bs, 0, 16);      /* CRC field placeholder (bytes 4-5) */
+    twolame_write_bit_alloc(glopts, glopts->bit_alloc, bs);
+    twolame_write_scalefactors(glopts, glopts->bit_alloc, glopts->scfsi,
+                               glopts->scalar, bs);
+
+    crc = twolame_crc_compute(crcbuf, (int) glopts->num_crc_bits);
+
+    twolame_buffer_deinit(&bs);
+    return crc;
+}
+
+int twolame_frame_writer_next(twolame_options * glopts, twolame_frame_writer * w,
+                              unsigned int *val, int *nbits)
+{
+    frame_header *header = &glopts->header;
+    int nch = glopts->num_channels_out;
+    int sblimit = glopts->sblimit;
+    int jsbound = glopts->jsbound;
+    int thisline, thisstep_index;
+
+    /* The outer dispatch loop lets a call skip inactive candidates
+     * (scfsi/sample stages) by advancing the persisted indices and
+     * re-dispatching; every index step is bounds checked against the
+     * same limits as the production nested for-loops.  Exactly one
+     * bit-field item is returned per call. */
+    for (;;) {
+        switch (w->stage) {
+
+        case TWOLAME_FW_HEADER: {
+            /* 13 put calls, matching twolame_write_header(). */
+            int k = w->sub;
+            if (k >= 13) {
+                w->sub = 0;
+                w->stage = TWOLAME_FW_CRC;
+                break;
+            }
+            w->sub = k + 1;
+            switch (k) {
+            case 0:
+                *val = 0xfff; *nbits = 12; return 0;
+            case 1:
+                *val = (unsigned int) header->version; *nbits = 1; return 0;
+            case 2:
+                *val = (unsigned int) (4 - header->lay); *nbits = 2; return 0;
+            case 3:
+                *val = (unsigned int) !header->error_protection; *nbits = 1; return 0;
+            case 4:
+                *val = (unsigned int) header->bitrate_index; *nbits = 4; return 0;
+            case 5:
+                *val = (unsigned int) header->samplerate_idx; *nbits = 2; return 0;
+            case 6:
+                *val = (unsigned int) header->padding; *nbits = 1; return 0;
+            case 7:
+                *val = (unsigned int) header->private_extension; *nbits = 1; return 0;
+            case 8:
+                *val = (unsigned int) header->mode; *nbits = 2; return 0;
+            case 9:
+                *val = (unsigned int) header->mode_ext; *nbits = 2; return 0;
+            case 10:
+                *val = (unsigned int) header->copyright; *nbits = 1; return 0;
+            case 11:
+                *val = (unsigned int) header->original; *nbits = 1; return 0;
+            default:
+                *val = (unsigned int) header->emphasis; *nbits = 2; return 0;
+            }
+        }
+
+        case TWOLAME_FW_CRC:
+            if (header->error_protection && w->sub == 0) {
+                w->sub = 1;
+                *val = w->crc; *nbits = 16;
+                return 0;
+            }
+            w->sub = 0;
+            w->sb = 0;
+            w->ch = 0;
+            w->stage = TWOLAME_FW_BITALLOC;
+            break;
+
+        case TWOLAME_FW_BITALLOC: {
+            int chlimit;
+            if (w->sb >= sblimit) {
+                w->sb = 0;
+                w->ch = 0;
+                w->stage = TWOLAME_FW_SCFSI;
+                break;
+            }
+            chlimit = (w->sb < jsbound) ? nch : 1;
+            if (w->ch >= chlimit) {
+                w->ch = 0;
+                w->sb++;
+                continue;
+            }
+            {
+                int sb = w->sb, ch = w->ch;
+                w->ch++;
+                thisline = line[glopts->tablenum][sb];
+                *val = glopts->bit_alloc[ch][sb];
+                *nbits = nbal[thisline];
+                return 0;
+            }
+        }
+
+        case TWOLAME_FW_SCFSI:
+            /* First loop of twolame_write_scalefactors(): ch runs over
+             * all output channels for every subband. */
+            if (w->sb >= sblimit) {
+                w->sb = 0;
+                w->ch = 0;
+                w->sub = 0;
+                w->stage = TWOLAME_FW_SCALEF;
+                break;
+            }
+            if (w->ch >= nch) {
+                w->ch = 0;
+                w->sb++;
+                continue;
+            }
+            {
+                int sb = w->sb, ch = w->ch;
+                w->ch++;
+                if (glopts->bit_alloc[ch][sb]) {
+                    *val = glopts->scfsi[ch][sb];
+                    *nbits = 2;
+                    return 0;
+                }
+                continue;   /* inactive entry: scan the next candidate */
+            }
+
+        case TWOLAME_FW_SCALEF: {
+            int sb, ch, sel, nitems, item;
+            if (w->sb >= sblimit) {
+                w->gr = 0;
+                w->j = 0;
+                w->sb = 0;
+                w->ch = 0;
+                w->x = 0;
+                w->sub = 0;
+                w->stage = TWOLAME_FW_SAMPLES;
+                break;
+            }
+            if (w->ch >= nch) {
+                w->ch = 0;
+                w->sb++;
+                w->sub = 0;
+                continue;
+            }
+            sb = w->sb;
+            ch = w->ch;
+            if (!glopts->bit_alloc[ch][sb]) {
+                w->ch++;
+                w->sub = 0;
+                continue;
+            }
+            sel = (int) glopts->scfsi[ch][sb];
+            nitems = (sel == 0) ? 3 : (sel == 2) ? 1 : 2;
+            if (w->sub < nitems) {
+                item = w->sub++;
+                if (sel == 0) {
+                    *val = glopts->scalar[ch][item][sb];   /* gr 0..2 */
+                } else if (sel == 2) {
+                    *val = glopts->scalar[ch][0][sb];
+                } else {                /* sel == 1 or 3 */
+                    *val = (item == 0) ? glopts->scalar[ch][0][sb]
+                                       : glopts->scalar[ch][2][sb];
+                }
+                *nbits = 6;
+                return 0;
+            }
+            /* Group's items all handed out: advance to the next candidate. */
+            w->sub = 0;
+            w->ch++;
+            continue;
+        }
+
+        case TWOLAME_FW_SAMPLES: {
+            int gr, j, sb, ch, chlimit, x;
+            /* Normalize the nested gr/j/sb/ch position. */
+            if (w->gr >= 3) {
+                w->stage = TWOLAME_FW_ZERO;
+                break;
+            }
+            if (w->j >= SCALE_BLOCK) {
+                w->j = 0;
+                w->gr++;
+                continue;
+            }
+            if (w->sb >= sblimit) {
+                w->sb = 0;
+                w->j += 3;
+                continue;
+            }
+            chlimit = (w->sb < jsbound) ? nch : 1;
+            if (w->ch >= chlimit) {
+                w->ch = 0;
+                w->sb++;
+                continue;
+            }
+            gr = w->gr;
+            j = w->j;
+            sb = w->sb;
+            ch = w->ch;
+
+            if (!glopts->bit_alloc[ch][sb]) {
+                w->ch++;
+                w->x = 0;
+                continue;
+            }
+            thisline = line[glopts->tablenum][sb];
+            thisstep_index =
+                step_index[thisline][glopts->bit_alloc[ch][sb]];
+
+            if (group[thisstep_index] == 3) {
+                /* Three separate samples, one codeword each. */
+                if (w->x < 3) {
+                    x = w->x++;
+                    if (w->x >= 3) {
+                        w->x = 0;
+                        w->ch++;
+                    }
+                    *val = (*glopts->subband)[ch][gr][j + x][sb];
+                    *nbits = bits[thisstep_index];
+                    return 0;
+                }
+                w->x = 0;
+                w->ch++;
+                continue;
+            } else {
+                /* Three samples grouped into a single codeword. */
+                unsigned int y = steps[thisstep_index];
+                unsigned int temp =
+                    (*glopts->subband)[ch][gr][j][sb]
+                    + (*glopts->subband)[ch][gr][j + 1][sb] * y
+                    + (*glopts->subband)[ch][gr][j + 2][sb] * y * y;
+                w->ch++;
+                w->x = 0;
+                *val = temp;
+                *nbits = bits[thisstep_index];
+                return 0;
+            }
+        }
+
+        case TWOLAME_FW_ZERO:
+            /* The production loop emits frame_zero_bits individual zero
+             * bits; a single zero item packs identically. */
+            if (w->bits_left > 0) {
+                int n = w->bits_left;
+                w->bits_left = 0;
+                *val = 0;
+                *nbits = n;
+                return 0;
+            }
+            w->stage = TWOLAME_FW_PADDING;
+            break;
+
+        case TWOLAME_FW_PADDING:
+            if (header->padding) {
+                w->stage = TWOLAME_FW_ANCILLARY;
+                *val = 0;
+                *nbits = 8;
+                return 0;
+            }
+            w->stage = TWOLAME_FW_ANCILLARY;
+            break;
+
+        case TWOLAME_FW_ANCILLARY:
+            if (glopts->num_ancillary_bits > 0 && w->bits_left == 0) {
+                int n = glopts->num_ancillary_bits;
+                w->bits_left = 1;   /* marker: ancillary item handed out */
+                *val = 0;
+                *nbits = n;
+                return 0;
+            }
+            w->stage = TWOLAME_FW_IDLE;
+            return 1;
+
+        case TWOLAME_FW_IDLE:
+        default:
+            return 1;
+        }
+    }
 }
 
 

@@ -26,6 +26,10 @@
 
 int twolame_encode_init(twolame_options * glopts);
 
+/* Prepare one frame (filter/psycho/allocation/quantization) exactly
+ * once; shared by the legacy encoder and the streaming engine. */
+int twolame_frame_prepare(twolame_options * glopts);
+
 void twolame_scalefactor_calc(FLOAT sb_sample[][3][SCALE_BLOCK][SBLIMIT],
                               unsigned int scalar[][3][SBLIMIT], int nch, int sblimit);
 
@@ -59,6 +63,44 @@ void twolame_subband_quantization(twolame_options * glopts,
 void twolame_write_samples(twolame_options * glopts,
                            unsigned int sbband[2][3][SCALE_BLOCK][SBLIMIT],
                            unsigned int bit_alloc[2][SBLIMIT], bit_stream * bs);
+
+
+/*******************************************************
+   Pausable frame emission cursor (used by stream.c)
+
+   Walks the exact same field order, widths, tables and grouping rules
+   as the twolame_write_*() sequence above, one bit-field item per
+   call.  The caller pumps each returned item through its own pausable
+   bit sink and may resume after backpressure without restarting the
+   frame.  The prepared arrays in glopts must be stable.
+******************************************************/
+
+typedef struct twolame_frame_writer {
+    int stage;          /* enum twolame_frame_stage from stream.h */
+    int sub;            /* inner step (header item / scalefactor group) */
+    int sb;             /* subband index */
+    int ch;             /* channel index */
+    int gr;             /* granularity / group index */
+    int j;              /* scale-block base (0,3,6,9) */
+    int x;              /* sample-within-triplet index */
+    int bits_left;      /* remaining bulk zero / ancillary bits */
+    unsigned int crc;   /* precomputed CRC value to emit at the CRC field */
+} twolame_frame_writer;
+
+void twolame_frame_writer_init(twolame_options * glopts, twolame_frame_writer * w,
+                               unsigned int crc_value);
+
+/* Return the next bit-field item.
+ * Returns 0 and fills the val and nbits out-parameters for the next
+ * item (cursor advanced), 1 when the whole frame sequence has been
+ * emitted, -1 on error. */
+int twolame_frame_writer_next(twolame_options * glopts, twolame_frame_writer * w,
+                              unsigned int *val, int *nbits);
+
+/* Compute the correct CRC-16 value for a prepared frame by running the
+ * production header/bit-alloc/scalefactor writers into a small scratch
+ * bit stream.  The returned value is what belongs in the CRC field. */
+unsigned int twolame_frame_crc_value(twolame_options * glopts);
 
 
 /*******************************************************

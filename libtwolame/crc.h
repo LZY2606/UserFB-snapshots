@@ -23,6 +23,12 @@
 #ifndef TWOLAME_CRC_H
 #define TWOLAME_CRC_H
 
+/* Compute the Layer II CRC-16 over the frame prefix starting at
+ * bitstream[0] (4 byte header, 2 byte CRC placeholder, then the
+ * bit-allocation / SCFSI bits described by bit_count).  Returns the CRC
+ * value that belongs in bitstream[4..5]. */
+unsigned int twolame_crc_compute(const unsigned char *bitstream, int bit_count);
+
 void twolame_crc_writeheader(unsigned char *bitstream, int bit_count);
 
 #endif

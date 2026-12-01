@@ -258,6 +258,10 @@ typedef FLOAT sb_sample_t[2][3][SCALE_BLOCK][SBLIMIT];
  Defaults shown in []
  ++ means it is an advanced option. Only use it if you know what you're doing.
 ****************************************************************************************/
+
+/* Opaque pausable streaming state, defined in stream.c / stream.h */
+struct twolame_stream;
+
 struct twolame_options_struct {
     // Input PCM audio File Information
     int samplerate_in;          // mpeg1: 32000 [44100] 48000
@@ -330,6 +334,13 @@ struct twolame_options_struct {
     unsigned int samples_in_buffer; // Number of samples currently in buffer
     unsigned int psycount;
     unsigned int num_crc_bits;  // Number of bits CRC is calculated on
+
+    // Pausable streaming output (stream.c).  streaming_enabled is set by
+    // twolame_set_streaming() before init_params(); stream is the live
+    // cursor/pump state allocated by twolame_stream_attach().
+    int streaming_enabled;      // [FALSE] use twolame_encode_stream()
+    int stream_frame_zero_bits; // leftover zero-fill bits for the prepared frame
+    struct twolame_stream *stream;
 
     unsigned int bit_alloc[2][SBLIMIT];
     unsigned int scfsi[2][SBLIMIT];

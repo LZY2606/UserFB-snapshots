@@ -44,6 +44,7 @@
 #include "encode.h"
 #include "energy.h"
 #include "util.h"
+#include "stream.h"
 
 #include "bitbuffer_inline.h"
 
@@ -190,6 +191,17 @@ int twolame_init_params(twolame_options * glopts)
     if (glopts->twolame_init) {
         fprintf(stderr, "Already called twolame_init_params() once.\n");
         return 1;
+    }
+    /* The pausable streaming entry only supports the core MPEG-1/2
+     * Layer II configurations.  DAB extensions, the energy-level
+     * ancillary extension and freeformat streams are rejected up
+     * front so the streaming write path can stay byte-faithful to the
+     * production frame layout. */
+    if (glopts->streaming_enabled
+            && (glopts->do_dab || glopts->do_energy_levels || glopts->freeformat)) {
+        fprintf(stderr,
+                "twolame_init_params(): streaming mode does not support DAB, energy levels or freeformat.\n");
+        return -1;
     }
     // Check the number of channels
     if (glopts->num_channels_in != 1 && glopts->num_channels_in != 2) {
@@ -424,6 +436,10 @@ int twolame_init_params(twolame_options * glopts)
     if (twolame_init_subband(&glopts->smem) < 0) {
         return -1;
     }
+    // Allocate the pausable streaming cursor/pump state when requested
+    if (glopts->streaming_enabled && twolame_stream_attach(glopts) != 0) {
+        return -1;
+    }
     // All initialised now :)
     glopts->twolame_init++;
 
@@ -480,19 +496,25 @@ static void scale_and_mix_samples(twolame_options * glopts)
 }
 
 /*
-    Encode a single frame of audio from 1152 samples
-    Audio samples are taken from glopts->buffer
-    Encoded bit stream is placed in to parameter bs
-    (not intended for use outside the library)
+    Prepare one frame for encoding: scale/mix the PCM in glopts->buffer,
+    run the polyphase filter bank, scalefactor/psychoacoustic analysis,
+    VBR/CBR bit allocation (which advances the padding history exactly
+    once) and quantization.
 
-    Returns the size of the frame
-    or -1 if there is an error
+    This is the single production frame-preparation path shared by the
+    legacy one-shot encoder (encode_frame below) and the pausable
+    streaming engine (stream.c).  It must be called exactly once per
+    frame; the subsequent bit writing is separate and may be paused.
+
+    On success the prepared arrays (bit_alloc, scfsi, scalar, j_scale,
+    subband, header fields) are valid and glopts->stream_frame_zero_bits
+    holds the number of unused zero-fill bits for the write stage.
+    Returns 0 on success, -1 on error.
 */
-static int encode_frame(twolame_options * glopts, bit_stream * bs)
+int twolame_frame_prepare(twolame_options * glopts)
 {
     int nch = glopts->num_channels_out;
     int sb, ch, adb, i;
-    unsigned long frameBits, initial_bits;
     short sam[2][1056];
 
     if (!glopts->twolame_init) {
@@ -508,9 +530,6 @@ static int encode_frame(twolame_options * glopts, bit_stream * bs)
 
     // Number of bits to calculate CRC on
     glopts->num_crc_bits = 0;
-
-    // Store the number of bits initially in the bit buffer
-    initial_bits = twolame_buffer_sstell(bs);
 
     adb = twolame_available_bits(glopts);
 
@@ -601,6 +620,37 @@ static int encode_frame(twolame_options * glopts, bit_stream * bs)
     twolame_sf_transmission_pattern(glopts, glopts->scalar, glopts->scfsi);
     twolame_main_bit_allocation(glopts, glopts->smr, glopts->scfsi, glopts->bit_alloc, &adb);
 
+    twolame_subband_quantization(glopts, glopts->scalar, *glopts->sb_sample, glopts->j_scale,
+                                 *glopts->j_sample, glopts->bit_alloc, *glopts->subband);
+
+    /* Remaining unused bits are written as zero fill by the write stage. */
+    glopts->stream_frame_zero_bits = adb;
+
+    return 0;
+}
+
+
+/*
+    Encode a single frame of audio from 1152 samples
+    Audio samples are taken from glopts->buffer
+    Encoded bit stream is placed in to parameter bs
+    (not intended for use outside the library)
+
+    Returns the size of the frame
+    or -1 if there is an error
+*/
+static int encode_frame(twolame_options * glopts, bit_stream * bs)
+{
+    int nch = glopts->num_channels_out;
+    int i;
+    unsigned long frameBits, initial_bits;
+
+    /* Store the number of bits initially in the bit buffer */
+    initial_bits = twolame_buffer_sstell(bs);
+
+    if (twolame_frame_prepare(glopts) != 0)
+        return -1;
+
     twolame_write_header(glopts, bs);
 
     // Leave space for 2 bytes of CRC to be filled in later
@@ -610,12 +660,10 @@ static int encode_frame(twolame_options * glopts, bit_stream * bs)
     twolame_write_bit_alloc(glopts, glopts->bit_alloc, bs);
     twolame_write_scalefactors(glopts, glopts->bit_alloc, glopts->scfsi, glopts->scalar, bs);
 
-    twolame_subband_quantization(glopts, glopts->scalar, *glopts->sb_sample, glopts->j_scale,
-                                 *glopts->j_sample, glopts->bit_alloc, *glopts->subband);
     twolame_write_samples(glopts, *glopts->subband, glopts->bit_alloc, bs);
 
     // If not all the bits were used, write out a stack of zeros
-    for (i = 0; i < adb; i++)
+    for (i = 0; i < glopts->stream_frame_zero_bits; i++)
         buffer_put1bit(bs, 0);
 
 
@@ -679,6 +727,9 @@ int twolame_encode_buffer(twolame_options * glopts,
                           const short int rightpcm[],
                           int num_samples, unsigned char *mp2buffer, int mp2buffer_size)
 {
+    if (glopts != NULL && glopts->streaming_enabled)
+        return -1;              /* streaming mode uses twolame_encode_stream() */
+
     int mp2_size = 0;
     bit_stream *mybs;
     int i;
@@ -740,6 +791,9 @@ int twolame_encode_buffer_interleaved(twolame_options * glopts,
                                       const short int pcm[],
                                       int num_samples, unsigned char *mp2buffer, int mp2buffer_size)
 {
+    if (glopts != NULL && glopts->streaming_enabled)
+        return -1;              /* streaming mode uses twolame_encode_stream() */
+
     int mp2_size = 0;
     bit_stream *mybs;
     int i;
@@ -829,6 +883,9 @@ int twolame_encode_buffer_float32(twolame_options * glopts,
                                   const float rightpcm[],
                                   int num_samples, unsigned char *mp2buffer, int mp2buffer_size)
 {
+    if (glopts != NULL && glopts->streaming_enabled)
+        return -1;              /* streaming mode uses twolame_encode_stream() */
+
     int mp2_size = 0;
     bit_stream *mybs;
 
@@ -888,6 +945,9 @@ int twolame_encode_buffer_float32_interleaved(twolame_options * glopts,
         int num_samples,
         unsigned char *mp2buffer, int mp2buffer_size)
 {
+    if (glopts != NULL && glopts->streaming_enabled)
+        return -1;              /* streaming mode uses twolame_encode_stream() */
+
     int mp2_size = 0;
     bit_stream *mybs;
 
@@ -949,6 +1009,9 @@ int twolame_encode_flush(twolame_options * glopts, unsigned char *mp2buffer, int
     int mp2_size = 0;
     int i;
 
+    if (glopts != NULL && glopts->streaming_enabled)
+        return -1;              /* streaming mode drains via twolame_encode_stream() */
+
     if (glopts->samples_in_buffer == 0) {
         // No samples left over
         return 0;
@@ -993,6 +1056,8 @@ void twolame_close(twolame_options ** glopts)
     twolame_psycho_2_deinit(&opts->p2mem);
     twolame_psycho_1_deinit(&opts->p1mem);
     twolame_psycho_0_deinit(&opts->p0mem);
+
+    twolame_stream_destroy(opts);
 
     TWOLAME_FREE(opts->subband);
     TWOLAME_FREE(opts->j_sample);

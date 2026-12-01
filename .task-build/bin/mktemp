@@ -1,0 +1,4 @@
+#!/bin/bash
+d="$TMPDIR"; if [ -z "$d" ] || [ ! -d "$d" ]; then d="$PWD/.task-build/tmp"; fi
+mkdir -p "$d" 2>/dev/null
+f="$d/task-mktemp-$$-$RANDOM.log"; (umask 077; : > "$f"); printf '%s\n' "$f"

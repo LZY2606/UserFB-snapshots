@@ -23,6 +23,8 @@
 #ifndef TWOLAME_H
 #define TWOLAME_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -283,6 +285,73 @@ TL_API int twolame_encode_buffer_float32_interleaved(twolame_options * glopts,
  */
 TL_API int twolame_encode_flush(twolame_options * glopts,
                                     unsigned char *mp2buffer, int mp2buffer_size);
+
+
+/** \name Streaming (pausable output) API
+ *
+ *  The streaming entry point feeds interleaved 16-bit PCM in arbitrary
+ *  chunks and writes encoded bytes into a caller supplied buffer of
+ *  arbitrary capacity.  Unlike the one-shot encode/flush entries, the
+ *  write stage of a frame can be paused in the middle of a bit field and
+ *  resumed later with fresh output space; no whole compressed frame is
+ *  ever buffered inside the library.
+ *
+ *  The streaming mode must be enabled with twolame_set_streaming()
+ *  before twolame_init_params().  While it is enabled the legacy
+ *  encode/flush entry points are rejected.
+ */
+/*@{*/
+
+/** Return codes for twolame_encode_stream(). */
+#define TWOLAME_STREAM_ACCEPTED    0  /**< Input batch accepted, more input may follow */
+#define TWOLAME_STREAM_NEED_SPACE  1  /**< Output buffer full; call again with more space */
+#define TWOLAME_STREAM_DONE        2  /**< End of stream reached, all bytes delivered */
+#define TWOLAME_STREAM_ERROR      (-1) /**< Illegal request / invalid state */
+
+
+/** Enable or disable the pausable streaming encoder.
+ *
+ *  May only be called before twolame_init_params().  The default is 0
+ *  (legacy one-shot behaviour).  Only 0 and 1 are accepted.
+ *
+ *  \param glopts          options pointer created by twolame_init()
+ *  \param streaming       0 to keep the legacy API, 1 to use streaming
+ *  \return                0 on success, -1 if the value is invalid or
+ *                         initialization has already run
+ */
+TL_API int twolame_set_streaming(twolame_options * glopts, int streaming);
+
+
+/** Encode a chunk of interleaved 16-bit PCM with pausable output.
+ *
+ *  \param glopts          options pointer (streaming mode enabled and initialized)
+ *  \param pcm              interleaved int16 PCM (L,R,L,R... for stereo input);
+ *                         may be NULL when \a frames is 0
+ *  \param frames           number of samples per channel in \a pcm
+ *  \param used             [out] samples per channel consumed from \a pcm
+ *  \param dst              output byte buffer; may be NULL when \a capacity is 0
+ *  \param capacity         size of \a dst in bytes
+ *  \param written          [out] number of bytes written to \a dst
+ *  \param finish           0 for a normal batch, 1 if this is the final PCM batch
+ *  \return                TWOLAME_STREAM_ACCEPTED (0),
+ *                         TWOLAME_STREAM_NEED_SPACE (1),
+ *                         TWOLAME_STREAM_DONE (2) or
+ *                         TWOLAME_STREAM_ERROR (-1)
+ *
+ *  \a used and \a written are always required and are reset to 0 on an
+ *  illegal call.  When \a capacity is 0 the call always returns
+ *  TWOLAME_STREAM_NEED_SPACE with both counters zero and without
+ *  consuming input or latching \a finish.
+ */
+TL_API int twolame_encode_stream(twolame_options * glopts,
+                                 const short int pcm[],
+                                 size_t frames,
+                                 size_t *used,
+                                 unsigned char *dst,
+                                 size_t capacity,
+                                 size_t *written,
+                                 int finish);
+/*@}*/
 
 
 /** Shut down the twolame encoder.
