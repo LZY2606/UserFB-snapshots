@@ -11,7 +11,14 @@ if [[ $mode == target ]]; then
   mkdir -p .task-build/demo
   .task-build/example .task-build/demo
   test -s .task-build/demo/paired.svg
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null || true)
+  if [[ -z "${output_log:-}" ]]; then
+    # Sandboxed environments may deny the system temp directory; keep the
+    # captured target log inside the writable build directory.
+    mkdir -p .task-build
+    output_log=".task-build/target-output.$$.log"
+    : > "$output_log"
+  fi
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
