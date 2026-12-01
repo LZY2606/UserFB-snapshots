@@ -250,6 +250,11 @@ typedef struct _SHEMU_CONTEXT
     // Optional context to be passed to Log. Can be NULL.
     void                *LogContext;
 
+    // Internal use only. When non-NULL, the exploration engine (ShemuExplore) has
+    // attached a per-run controller to this context. Normal ShemuEmulate calls leave
+    // this NULL and never touch it. Integrators must not set or inspect this field.
+    void                *ExploreCtl;
+
 } SHEMU_CONTEXT, *PSHEMU_CONTEXT;
 
 
@@ -486,7 +491,233 @@ ShemuEmulate(
     SHEMU_CONTEXT *Context
     );
 
-#ifdef __cplusplus 
+
+//
+// Counterfactual Jcc exploration (ShemuExplore).
+//
+// ShemuExplore runs the existing x86-64 user-mode emulator on an independent
+// deep copy of the supplied initial context and its three buffers. For every Jcc
+// instruction located at one of the caller-provided offsets (offsets are relative
+// to SHEMU_CONTEXT.ShellcodeBase) that is encountered for the first time on a
+// path, the exploration forks the path into two successors: the fall-through
+// (not-taken) successor is queued first, the taken successor second, and the
+// queue is processed FIFO. The two successors share the exact machine state at the
+// fork except for the next RIP and their own decision records; RFLAGS are never
+// rewritten to manufacture the two sides. Each designated offset forks at most
+// once per path; later encounters are emulated with the normal concrete condition
+// and loop heuristics.
+//
+// The exploration is counterfactual: it does not claim that every reported path is
+// reachable from the original register state, and it does not build a dynamic
+// instruction graph. CALL, RET and REP are executed by the regular emulator; the
+// exploration layer only snapshots state, schedules paths and records evidence.
+//
+
+// Why a leaf stopped.
+typedef enum _SHEMU_EXPLORE_LEAF_REASON
+{
+    // The path ran to a natural emulator termination (ShemuX86Emulate returned a
+    // status, including SHEMU_SUCCESS when the per-context MaxInstructionsCount
+    // was reached, or an abort such as SHEMU_ABORT_CANT_EMULATE for UD2).
+    SHEMU_EXPLORE_LEAF_NATIVE = 0,
+
+    // The global outer-dispatch quota was exhausted. The current path and every
+    // still-queued path are retained as budget leaves without dispatching any
+    // further instruction.
+    SHEMU_EXPLORE_LEAF_BUDGET = 1,
+
+} SHEMU_EXPLORE_LEAF_REASON;
+
+
+// Reason recorded when a requested fork could not be expanded.
+#define SHEMU_EXPLORE_OMIT_CAPACITY             1u  // MaxLeaves would be exceeded
+
+
+// One forced Jcc decision on a path, in fork order from the entry.
+typedef struct _SHEMU_EXPLORE_DECISION
+{
+    // Jcc offset relative to ShellcodeBase.
+    ND_UINT64           Offset;
+
+    // Absolute RIP of the Jcc instruction.
+    ND_UINT64           JccRip;
+
+    // Absolute address the taken successor would use (fall-through RIP plus the
+    // decoded relative offset, computed with the same wrapping arithmetic as the
+    // emulator).
+    ND_UINT64           TargetRip;
+
+    // ND_TRUE (1) for the taken successor, ND_FALSE (0) for the fall-through.
+    ND_UINT8            Taken;
+
+    ND_UINT8            Reserved[7];
+
+} SHEMU_EXPLORE_DECISION;
+
+
+// A designated Jcc encounter whose fork was omitted (the path continued with the
+// native concrete decision).
+typedef struct _SHEMU_EXPLORE_OMISSION
+{
+    // Jcc offset relative to ShellcodeBase.
+    ND_UINT64           Offset;
+
+    // Absolute RIP of the Jcc instruction.
+    ND_UINT64           JccRip;
+
+    // SHEMU_EXPLORE_OMIT_* value.
+    ND_UINT32           Reason;
+
+    ND_UINT32           Reserved;
+
+} SHEMU_EXPLORE_OMISSION;
+
+
+// One provenance record for a fetched instruction byte that had a write source.
+// Records are append-only snapshots: a later overwrite never changes an already
+// recorded event. Events are ordered by execution order and then by the byte
+// index inside the final decoded instruction length.
+typedef struct _SHEMU_EXPLORE_ORIGIN
+{
+    // RIP of the instruction that fetched the byte for execution.
+    ND_UINT64           ExecRip;
+
+    // RIP of the most recent instruction that wrote this byte at fetch time
+    // (snapshot; later overwrites do not update this field).
+    ND_UINT64           WriterRip;
+
+    // Position of the byte inside the decoded instruction (0-based, strictly less
+    // than INSTRUX.Length; bytes in the 16-byte fetch window beyond the decoded
+    // length are never recorded).
+    ND_UINT32           ByteIndex;
+
+    // The byte value actually fetched/executed.
+    ND_UINT8            Value;
+
+    ND_UINT8            Reserved[3];
+
+} SHEMU_EXPLORE_ORIGIN;
+
+
+// One terminal path of the exploration. All pointed-to memory is independently
+// owned by the SHEMU_EXPLORE_REPORT and stays valid after the input context and
+// its Shellcode/Stack/Intbuf buffers have been released.
+typedef struct _SHEMU_EXPLORE_LEAF
+{
+    // Why this leaf stopped.
+    SHEMU_EXPLORE_LEAF_REASON Reason;
+
+    // Native emulator status for SHEMU_EXPLORE_LEAF_NATIVE leaves. For budget
+    // leaves this is 0.
+    SHEMU_STATUS        NativeStatus;
+
+    // Number of outer instruction dispatches actually entered on this path from
+    // the initial entry, counting the shared prefix and each fork Jcc exactly
+    // once and excluding REP internal elements. This is NOT the context
+    // InstructionsCount attempt counter.
+    ND_UINT64           DispatchCount;
+
+    // Fully independent final machine state: registers, flags, decoded
+    // instruction, segments, tracker, icache, loop tracking, counters and the
+    // private Shellcode/Stack/Intbuf copies (Context->Shellcode/Stack/Intbuf).
+    SHEMU_CONTEXT      *Context;
+
+    // Forced decision sequence from the entry, in fork order.
+    SHEMU_EXPLORE_DECISION *Decisions;
+    ND_UINT32           DecisionCount;
+
+    // Forks that were requested at a designated offset but omitted (native
+    // continuation), in encounter order.
+    SHEMU_EXPLORE_OMISSION *Omissions;
+    ND_UINT32           OmissionCount;
+
+    // Source events for fetched bytes that had a committed write source.
+    SHEMU_EXPLORE_ORIGIN *Origins;
+    ND_UINT32           OriginCount;
+
+} SHEMU_EXPLORE_LEAF;
+
+
+// Owned exploration report. Leaf order is deterministic for identical inputs and
+// limits: FIFO expansion order with fall-through children enqueued before taken
+// children.
+typedef struct _SHEMU_EXPLORE_REPORT
+{
+    ND_UINT32           LeafCount;
+    ND_UINT32           Reserved;
+
+    SHEMU_EXPLORE_LEAF *Leaves;
+
+    // Total outer instruction dispatches executed across the whole exploration
+    // (the shared prefix is executed once; each instruction of every branch is
+    // dispatched at most once thanks to snapshot continuation).
+    ND_UINT64           GlobalDispatches;
+
+    // Number of forks actually expanded (omitted forks are not counted).
+    ND_UINT64           ForkCount;
+
+    // Echo of the limits used.
+    ND_UINT64           MaxLeaves;
+    ND_UINT64           MaxDispatches;
+
+} SHEMU_EXPLORE_REPORT;
+
+
+// Parameters for ShemuExplore.
+typedef struct _SHEMU_EXPLORE_PARAMS
+{
+    // Designated Jcc offsets relative to Initial->ShellcodeBase. May be NULL when
+    // JccOffsetCount is 0 (a single un-forked path).
+    const ND_UINT64    *JccOffsets;
+
+    ND_UINT32           JccOffsetCount;
+    ND_UINT32           Reserved;
+
+    // Maximum number of report leaves. Must be at least 1. Each performed fork
+    // raises the final leaf requirement by one; when the limit would be exceeded
+    // the encountered fork is omitted and the current path continues natively.
+    ND_UINT64           MaxLeaves;
+
+    // Global quota for outer instruction dispatches across the exploration.
+    // REP internal iterations do not consume quota; a single REP still obeys the
+    // per-context MaxInstructionsCount internal cap.
+    ND_UINT64           MaxDispatches;
+
+} SHEMU_EXPLORE_PARAMS;
+
+
+//
+// ShemuExplore - run counterfactual Jcc exploration.
+//
+// The initial context and its three buffers are only read; the caller's context
+// and buffers are never modified. On success returns SHEMU_SUCCESS and stores an
+// owned report in *Report (release with ShemuExploreFree). On rejection or failure
+// returns a SHEMU_ABORT_* status and sets *Report to NULL.
+//
+// The new entry supports only local-buffered x86-64 user mode and explicitly
+// rejects (SHEMU_ABORT_INVALID_PARAMETER) contexts with a non-NULL
+// AccessMemory/AccessShellcode/Log callback, the SHEMU_OPT_DIRECT_MAPPED_SHELL,
+// SHEMU_OPT_BYPASS_SELF_WRITES or SHEMU_OPT_STOP_ON_EXPLOIT options, invalid
+// limits, and overflowing or overlapping code/stack virtual intervals. The
+// legacy ShemuEmulate entry keeps all of its original capabilities.
+//
+SHEMU_STATUS
+ShemuExplore(
+    const SHEMU_CONTEXT         *Initial,
+    const SHEMU_EXPLORE_PARAMS  *Params,
+    SHEMU_EXPLORE_REPORT       **Report
+    );
+
+
+//
+// ShemuExploreFree - release a report and every buffer it owns. Safe with NULL.
+//
+void
+ShemuExploreFree(
+    SHEMU_EXPLORE_REPORT        *Report
+    );
+
+#ifdef __cplusplus
 }
 #endif
 

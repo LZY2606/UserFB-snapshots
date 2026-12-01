@@ -1,0 +1,8 @@
+# CMake / task build directories
+.task-build/
+build/
+
+# Scratch / temporary files
+.scratch/
+*.o
+*.obj

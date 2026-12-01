@@ -1960,6 +1960,17 @@ ShemuX86Emulate(
         ND_UINT8 ibytes[16];
         ND_BOOL hasNd = ND_FALSE;
 
+        // Exploration dispatch accounting / global budget gate. This counts one
+        // outer dispatch per loop entry; REP internal iterations never reach here.
+        if (Context->ExploreCtl != ND_NULL)
+        {
+            SHEMU_STATUS exploreStatus = ShemuExploreHookDispatch(Context);
+            if (SHEMU_SUCCESS != exploreStatus)
+            {
+                return exploreStatus;
+            }
+        }
+
         tsc++;
 
         // Reset all the operands to 0.
@@ -2017,6 +2028,15 @@ ShemuX86Emulate(
         if (!ShemuIsShellcodePtr(Context, Context->Arch.X86.Registers.RegRip, Context->Arch.X86.Instruction.Length))
         {
             return SHEMU_ABORT_RIP_OUTSIDE;
+        }
+
+        // Exploration provenance: record source events only for the bytes covered
+        // by the final decoded instruction length (never the whole 16-byte fetch
+        // window). The hook is a no-op for ordinary ShemuEmulate calls.
+        if (Context->ExploreCtl != ND_NULL)
+        {
+            ShemuExploreHookFetch(Context, Context->ShellcodeBase + rip, ibytes,
+                                 Context->Arch.X86.Instruction.Length);
         }
 
         // Check if this is a new, unique, address being executed.
@@ -2644,6 +2664,22 @@ ShemuX86Emulate(
             break;
 
         case ND_INS_Jcc:
+            // Counterfactual exploration fork point. When this Jcc is a designated
+            // offset encountered for the first time on this path, the hook returns
+            // SHEMU_EXPLORE_RC_FORK and the loop returns before any concrete
+            // condition evaluation or loop heuristic: the exploration engine owns
+            // the two forced decisions. Otherwise the native behavior below runs
+            // unchanged (including capacity-omitted forks, which are recorded by
+            // the hook and then handled exactly like an ordinary Jcc).
+            if (Context->ExploreCtl != ND_NULL)
+            {
+                SHEMU_STATUS exploreStatus = ShemuExploreHookJcc(Context);
+                if (SHEMU_SUCCESS != exploreStatus)
+                {
+                    return exploreStatus;
+                }
+            }
+
             // Initial condition evaluation.
             taken = ShemuX86EvalCondition(Context, Context->Arch.X86.Instruction.Condition);
 

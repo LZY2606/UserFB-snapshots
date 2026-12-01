@@ -380,6 +380,14 @@ ShemuMemStore(
         {
             // Shellocode is local copy, we can directly access it.
             ShemuCopyMem(Context->Shellcode + (Gla - Context->ShellcodeBase), Value, Size);
+
+            // Exploration provenance: remember the last writing instruction RIP for
+            // every committed byte (writes of the same value still count). No-op
+            // for ordinary ShemuEmulate calls.
+            if (Context->ExploreCtl != ND_NULL)
+            {
+                ShemuExploreHookWrite(Context, Gla, Size, Value);
+            }
         }
         else
         {

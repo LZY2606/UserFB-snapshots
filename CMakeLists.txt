@@ -10,6 +10,7 @@ option(BDD_NO_MNEMONIC "Exclude mnemonics - this option involves setting the BDD
 option(BDD_ASAN "Build with ASAN" OFF)
 option(BDD_UBSAN "Build with UBSAN" OFF)
 option(BDD_LTO "Enable LTO" OFF)
+option(BDD_INCLUDE_EXAMPLES "Build the bdshemu examples" ON)
 
 set(BDD_VER_FILE ${CMAKE_CURRENT_LIST_DIR}/inc/bddisasm_version.h)
 
@@ -209,6 +210,7 @@ add_library(
     bdshemu STATIC
     bdshemu/bdshemu.c
     bdshemu/bdshemu_x86.c
+    bdshemu/bdshemu_explore.c
     # Add the headers so they will show up in IDEs.
     bdshemu/include/bdshemu_common.h
     "${BDSHEMU_PUBLIC_HEADERS}")
@@ -239,6 +241,15 @@ set_target_properties(
                SOVERSION ${CMAKE_PROJECT_VERSION_MAJOR})
 
 add_library(bddisasm::bdshemu ALIAS bdshemu)
+
+# -- bdshemu examples --
+
+if (BDD_INCLUDE_EXAMPLES)
+    add_executable(shemu_explore_demo examples/explore_demo.c)
+    target_link_libraries(shemu_explore_demo PRIVATE bdshemu)
+    set_target_properties(shemu_explore_demo PROPERTIES C_STANDARD 11)
+    target_compile_options(shemu_explore_demo PRIVATE -Wall -Wextra)
+endif ()
 
 if (BDD_LTO)
     include(CheckIPOSupported)

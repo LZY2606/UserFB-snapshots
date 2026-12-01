@@ -348,6 +348,32 @@ Working with the minimal decoder is equally simple:
     ...
 ```
 
+## Shellcode emulation and counterfactual Jcc exploration
+
+The `bdshemu` library (`inc/bdshemu.h`) emulates x86/x86-64 shellcode with
+`ShemuEmulate`. In addition, `ShemuExplore` performs deterministic
+counterfactual exploration of designated conditional jumps: given a read-only
+initial `SHEMU_CONTEXT`, a set of Jcc offsets relative to `ShellcodeBase`, a
+maximum leaf count and a global outer-dispatch budget, it forks every
+designated `ND_INS_Jcc` encountered for the first time on a path (fall-through
+queued first, taken second, FIFO), reusing the existing emulator for all other
+instructions (including `CALL`/`RET`/`REP`). The returned
+`SHEMU_EXPLORE_REPORT` owns independent per-leaf register/flag/code/stack
+state, decision sequences, capacity omissions, budget leaves and byte-level
+self-write provenance events; release it with `ShemuExploreFree`.
+
+The new entry supports local-buffered x86-64 user mode only and rejects
+non-NULL `AccessMemory`/`AccessShellcode`/`Log`, direct-mapped and
+self-write-bypass/stop-on-exploit options, invalid limits and overflowing or
+overlapping code/stack intervals. The legacy `ShemuEmulate` entry keeps all of
+its original capabilities.
+
+See [`docs/ShemuExplore.md`](docs/ShemuExplore.md) for the full API and
+semantics, and [`examples/explore_demo.c`](examples/explore_demo.c) for a
+runnable example (built as the `shemu_explore_demo` CMake target when
+`BDD_INCLUDE_EXAMPLES` is ON). The task test suite is
+`tests/explore_cases.c` (`bash task_support/run.sh target`).
+
 ## Credits
 
 The entire Bitdefender HVI team.

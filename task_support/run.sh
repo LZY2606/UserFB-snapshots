@@ -7,7 +7,7 @@ cmake -S . -B .task-build/cmake -DBDD_INCLUDE_TOOL=OFF -DBDD_INCLUDE_ISAGENERATO
 cmake --build .task-build/cmake --target bdshemu -j 2
 if [[ $mode == target ]]; then
   cc -std=c11 -I. -Iinc task_support/driver.c tests/explore_cases.c .task-build/cmake/libbdshemu.a .task-build/cmake/libbddisasm.a -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/shemu_target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

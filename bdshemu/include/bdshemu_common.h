@@ -161,6 +161,52 @@ ShemuFlushIcache(
     SHEMU_CONTEXT *Context
     );
 
+
+//
+// Exploration hooks. Implemented in bdshemu_explore.c; the emulator loop calls
+// them only when Context->ExploreCtl is non-NULL (i.e. a ShemuExplore run).
+// The special status codes make the reused loop return at a fork point or at the
+// global dispatch budget boundary without interpreting the Jcc decision itself.
+//
+#define SHEMU_EXPLORE_RC_FORK           ((SHEMU_STATUS)0x7E5A0001u)
+#define SHEMU_EXPLORE_RC_BUDGET         ((SHEMU_STATUS)0x7E5A0002u)
+
+// Called once per entered outer instruction dispatch, at the top of the loop
+// body. Returns SHEMU_EXPLORE_RC_BUDGET when the global quota is exhausted.
+SHEMU_STATUS
+ShemuExploreHookDispatch(
+    SHEMU_CONTEXT *Context
+    );
+
+// Called from the ND_INS_Jcc case, before the concrete condition is evaluated.
+// Returns SHEMU_EXPLORE_RC_FORK when the current Jcc is a designated offset that
+// must be forked now; otherwise SHEMU_SUCCESS so the native Jcc handling runs
+// (this also covers capacity-omitted forks, which are recorded by the hook).
+SHEMU_STATUS
+ShemuExploreHookJcc(
+    SHEMU_CONTEXT *Context
+    );
+
+// Called after an instruction is decoded, with the fetched bytes and the final
+// decoded length. Records provenance events only for bytes inside that length.
+void
+ShemuExploreHookFetch(
+    SHEMU_CONTEXT *Context,
+    ND_UINT64 ExecRip,
+    const ND_UINT8 *Bytes,
+    ND_UINT32 Length
+    );
+
+// Called after bytes are committed to the local shellcode buffer by a store.
+// Updates the per-path last-writer provenance map (same-value writes count).
+void
+ShemuExploreHookWrite(
+    SHEMU_CONTEXT *Context,
+    ND_UINT64 Gla,
+    ND_UINT64 Size,
+    const ND_UINT8 *Value
+    );
+
 void
 ShemuDisplayMemValue(
     SHEMU_CONTEXT *Context,
