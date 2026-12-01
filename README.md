@@ -127,6 +127,75 @@ The full list of callbacks exposed by `GLcanvas` to interact with user events (e
 ## Other examples
 A tutorial with detailed info on how to use the library is under developement. In the meanwhile, you can explore the [**examples**](https://github.com/mlivesu/cinolib/tree/master/examples#examples)  folder, which contains a constantly growing number of sample projects that showcase the core features of the library, and will be the backbone of the forthcoming tutorial.
 
+## Offline multiresolution editing (`cinolib::MultiresDetail`)
+
+`include/cinolib/multires_detail.h` provides an offline, window- and GPU-free
+multiresolution editing session built on top of the standard 1-to-4
+subdivision. Unlike most of CinoLib, this component is **not** header-only:
+`multires_detail.cpp` and `detail/multires_projection.cpp` are standalone
+translation units that must be compiled and linked once into the consuming
+program (the headers never include their `.cpp`). Only the C++17 standard
+library and the bundled Eigen are used.
+
+### Levels and rest geometry
+
+* The constructor takes a source `Trimesh<>` and a number of levels in
+  `[1,3]`. Level `0` is the input coarse mesh and level `L` the finest one.
+* Every level connectivity is produced by the stock
+  `subdivision_1_to_4` routine (each triangle becomes four). The session owns
+  independent snapshots of all levels, so the source mesh can be released
+  right after construction.
+* At level `l` the midpoint interpolation matrix `P_l` has one row per fine
+  vertex: an old vertex keeps an identity row, while an edge midpoint gets the
+  two `1/2` rows of its parent edge endpoints. Rest geometry is obtained by
+  repeatedly applying these midpoint interpolations to the input mesh.
+* `subdivision_1_to_4(m, report)` accepts an optional parentage report. When
+  `report` is non-null it records, with the actual output element numbering
+  (i.e. following the real face deletions and id swaps), the parent vertex or
+  parent-edge endpoints of every new vertex and the parent face of every
+  output face. Passing `nullptr` (or using the original one-argument entry
+  point) preserves the legacy behavior exactly.
+
+### Masses
+
+For every fine vertex of a level, a fixed lumped mass is computed on the
+**rest** mesh as
+
+```
+m_l,i = (sum of the areas of the triangles incident to vertex i) / 3
+```
+
+i.e. each rest triangle distributes one third of its area to each of its
+vertices. Analysis then solves, per level from fine to coarse,
+
+```
+C = argmin  sum_i m_l,i * || P_l C - H_l ||^2
+```
+
+with `Q = P_l C` the prediction and `D = H_l - Q` the residual, feeding `C`
+into the next coarser level. The weighted orthogonality condition
+`P_l^T M_l D = 0` holds up to a relative tolerance of `1e-9`. Each level
+assembles the symmetric positive definite system `A = P_l^T M_l P_l`
+sparsely (no dense quadratic-size matrix, no finite penalty weights) and
+numerically factors it exactly once during construction; every later
+`analyze`/`set_coarse` reuses that factorization, so `factorization_count()`
+equals the number of levels and never grows.
+
+### Anchor, local frame and detail
+
+For every fine vertex one anchor neighbor is fixed on the rest mesh: the
+adjacent vertex with the smallest id whose edge has a non-zero projection on
+the vertex tangent plane (projection length at least `1e-12` times the edge
+length). At synthesis time the per-vertex frame is rebuilt on the current
+prediction `Q`: `N` is the normalized sum of the twice-area vectors of the
+incident oriented triangles, `T` is the unit projection of the fixed anchor
+edge onto the plane orthogonal to `N`, and `B = N x T`. The residual is stored
+as the three local components `(dot(D,T), dot(D,B), dot(D,N))`. Editing the
+coarse mesh re-interpolates every level, recomputes these frames on the
+predicted (already detailed) geometry and adds the stored detail back, so the
+fine detail rigidly follows the coarse shape instead of being re-attached to
+the rest pose or summed directly onto the finest mesh.
+
 ## Contributors
 Marco Livesu is the creator and lead developer of the library. CinoLib has also received contributions from: Daniela Cabiddu and Tommaso Sorgente (CNR IMATI), Claudio Mancinelli and Enrico Puppo (University of Genoa), Chrystiano Araújo (UBC), Thomas Alderighi (CNR ISTI), Fabrizio Corda, Gianmarco Cherchi and Federico Meloni (University of Cagliari).
 
