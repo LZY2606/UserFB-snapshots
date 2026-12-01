@@ -47,6 +47,7 @@ The `options` argument supports the following properties:
 - `throttled` - when using `progressive`, whether to defer loading chunks when they're not needed for playback yet. Default `true`.
 - `chunkSize` - when using `progressive`, the chunk size in bytes to load at a time. Default `1024*1024` (1mb).
 - `decodeFirstFrame` - whether to decode and display the first frame of the video. Useful to set up the Canvas size and use the frame as the "poster" image. This has no effect when using `autoplay` or streaming sources. Default `true`.
+- `decodeBFrames` - whether to reconstruct B-pictures in the pure JavaScript MPEG-1 video decoder (`JSMpeg.Decoder.MPEG1Video`). Default `false`, which keeps the original behavior of skipping B-pictures and only outputting I/P pictures. See [B-Frame Decoding](#b-frame-decoding) below.
 - `maxAudioLag` – when streaming, the maximum enqueued audio length in seconds.
 - `videoBufferSize` – when streaming, size in bytes for the video decode buffer. Default 512*1024 (512kb). You may have to increase this for very high bitrates.
 - `audioBufferSize` – when streaming, size in bytes for the audio decode buffer. Default 128*1024 (128kb). You may have to increase this for very high bitrates.
@@ -245,6 +246,33 @@ Have a look a the [jsmpeg.js source](https://github.com/phoboslab/jsmpeg/blob/ma
 
 Using parts of the library without creating a full player should also be fairly straightforward. E.g. you can create a stand-alone instance of the `JSMpeg.Decoder.MPEG1Video` class, `.connect()` a renderer, `.write()` some data to it and `.decode()` a frame, without touching JSMpeg's other parts.
 
+
+## B-Frame Decoding
+
+The pure JavaScript video decoder can reconstruct MPEG-1 B-pictures when it is created with `decodeBFrames: true`. This only applies to `JSMpeg.Decoder.MPEG1Video`; the Player, TS demuxer, audio, WASM and seek logic are unchanged. When the option is omitted or `false`, B-pictures are skipped and I/P pixels, the render callback and timing behave exactly as before.
+
+```javascript
+var decoder = new JSMpeg.Decoder.MPEG1Video({
+	decodeFirstFrame: false,
+	decodeBFrames: true
+});
+decoder.connect(renderer);
+decoder.write(0, mpeg1ElementaryStream);
+decoder.finish();
+while (decoder.decode()) { /* one picture in display order */ }
+```
+
+### Reordering and latency
+
+B-pictures reference both an earlier and a later anchor picture, so they arrive out of display order in the bitstream (e.g. `I0 P3 B1 B2`). With `decodeBFrames` enabled the decoder keeps at most three complete Y/Cr/Cb plane sets (the picture being reconstructed plus the two anchors) and outputs pictures strictly in display order through the connected renderer and `onVideoDecode`. A future P-picture is never shown before the B-pictures that precede it, and B-pictures never enter the reference chain used by later I/P pictures.
+
+Consequently `.decode()` may reconstruct more than one bitstream picture internally, but each successful call delivers exactly one display picture and returns `true`; it returns `false` when nothing can be shown yet. Each success advances `currentTime` by `1/frameRate`, so after `n` successful calls `currentTime` equals the first PTS plus `n/frameRate`, whether or not a renderer is connected. Output is delayed: an anchor picture is held back until the following picture (or the end of the input) is reached.
+
+### Ending the input: `finish()`
+
+Call `.finish()` once the whole elementary stream has been written. It only marks the input as complete and renders nothing itself. The subsequent `.decode()` calls then flush the final anchor picture that was being held for reordering. After it has been delivered, further `.finish()` or `.decode()` calls are no-ops: no picture is published twice and `currentTime` no longer advances. Calling `.write()` after `.finish()` throws an error; the decoder expects a single complete stream (the typical offline/preview case) rather than byte-level continuation.
+
+The decoder assumes progressive 4:2:0 material with a fixed size and frame rate, a sequence starting on an I-frame, no open GOP and no D-pictures. Streams without any B-pictures produce the same I/P pictures with and without the option.
 
 ## Previous Version
 

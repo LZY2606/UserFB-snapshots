@@ -21,12 +21,29 @@ var MPEG1 = function(options) {
 
 	this.currentFrame = 0;
 	this.decodeFirstFrame = options.decodeFirstFrame !== false;
+
+	// When enabled, B-pictures are fully reconstructed and pictures are
+	// delivered in display order instead of bitstream order. When disabled,
+	// the decoder keeps its original I/P-only behavior.
+	this.decodeBFrames = options.decodeBFrames === true;
+
+	// Reorder state (only used with decodeBFrames)
+	this.reorderQueue = [];
+	this.planePool = [];
+	this.lastAnchorEntry = null;
+	this.prevAnchorEntry = null;
+	this.inputEnded = false;
 };
 
 MPEG1.prototype = Object.create(JSMpeg.Decoder.Base.prototype);
 MPEG1.prototype.constructor = MPEG1;
 
 MPEG1.prototype.write = function(pts, buffers) {
+	if (this.inputEnded) {
+		throw new Error(
+			'JSMpeg.Decoder.MPEG1Video: write() after finish() is not allowed'
+		);
+	}
 	JSMpeg.Decoder.Base.prototype.write.call(this, pts, buffers);
 
 	if (!this.hasSequenceHeader) {
@@ -43,9 +60,15 @@ MPEG1.prototype.write = function(pts, buffers) {
 
 MPEG1.prototype.decode = function() {
 	var startTime = JSMpeg.Now();
-	
+
 	if (!this.hasSequenceHeader) {
 		return false;
+	}
+
+	// B-frame mode: decode as many bitstream pictures as needed to produce
+	// exactly one picture in display order.
+	if (this.decodeBFrames) {
+		return this.decodeInDisplayOrder(startTime);
 	}
 
 	if (this.bits.findStartCode(MPEG1.START.PICTURE) === -1) {
@@ -54,6 +77,7 @@ MPEG1.prototype.decode = function() {
 	}
 
 	this.decodePicture();
+	this.currentFrame++;
 	this.advanceDecodedTime(1/this.frameRate);
 
 	var elapsedTime = JSMpeg.Now() - startTime;
@@ -61,6 +85,69 @@ MPEG1.prototype.decode = function() {
 		this.onDecodeCallback(this, elapsedTime);
 	}
 	return true;
+};
+
+// Marks the input as complete. Does not render anything by itself; the
+// delayed final reference picture is delivered by the next decode() call.
+// Calling finish() more than once is harmless.
+MPEG1.prototype.finish = function() {
+	this.inputEnded = true;
+};
+
+MPEG1.prototype.decodeInDisplayOrder = function(startTime) {
+	// A picture queued for display is always handed out before more
+	// bitstream pictures are decoded.
+	if (this.reorderQueue.length > 0 && this.headEntryReady()) {
+		this.deliverEntry(this.reorderQueue.shift(), startTime);
+		return true;
+	}
+
+	// Reconstruct bitstream pictures until one becomes displayable.
+	while (this.bits.findStartCode(MPEG1.START.PICTURE) !== -1) {
+		this.decodePicture();
+		if (this.reorderQueue.length > 0 && this.headEntryReady()) {
+			this.deliverEntry(this.reorderQueue.shift(), startTime);
+			return true;
+		}
+	}
+
+	// The bitstream is exhausted. Once finish() was called, the last
+	// delayed reference picture may be flushed exactly once.
+	if (this.inputEnded && this.reorderQueue.length > 0) {
+		this.deliverEntry(this.reorderQueue.shift(), startTime);
+		return true;
+	}
+
+	return false;
+};
+
+MPEG1.prototype.headEntryReady = function() {
+	var head = this.reorderQueue[0];
+	// B-pictures are inserted in front of their future anchor and are
+	// displayable as soon as they are decoded. An anchor at the head is
+	// displayable once another picture follows it in the queue, or when
+	// the queue is flushed at the end of the input.
+	return head.pictureType === MPEG1.PICTURE_TYPE.B ||
+		this.reorderQueue.length > 1;
+};
+
+MPEG1.prototype.deliverEntry = function(entry, startTime) {
+	if (this.destination) {
+		this.destination.render(entry.Y, entry.Cr, entry.Cb, true);
+	}
+
+	// The picture leaves the display queue. A B-picture's plane set returns
+	// to the pool immediately; an anchor's planes stay allocated until the
+	// predictor window rotates the entry out.
+	entry.queueReleased = true;
+	this.releaseEntryPlanes(entry);
+
+	this.currentFrame++;
+	this.advanceDecodedTime(1/this.frameRate);
+
+	if (this.onDecodeCallback) {
+		this.onDecodeCallback(this, JSMpeg.Now() - startTime);
+	}
 };
 
 MPEG1.prototype.readHuffman = function(codeTable) {
@@ -132,24 +219,68 @@ MPEG1.prototype.initBuffers = function() {
 	this.halfHeight = this.mbHeight << 3;
 
 	// Allocated buffers and resize the canvas
-	this.currentY = new Uint8ClampedArray(this.codedSize);
-	this.currentY32 = new Uint32Array(this.currentY.buffer);
+	var firstY = new Uint8ClampedArray(this.codedSize);
+	var firstCr = new Uint8ClampedArray(this.codedSize >> 2);
+	var firstCb = new Uint8ClampedArray(this.codedSize >> 2);
+	var firstSet = {
+		Y: firstY, Y32: new Uint32Array(firstY.buffer),
+		Cr: firstCr, Cr32: new Uint32Array(firstCr.buffer),
+		Cb: firstCb, Cb32: new Uint32Array(firstCb.buffer)
+	};
 
-	this.currentCr = new Uint8ClampedArray(this.codedSize >> 2);
-	this.currentCr32 = new Uint32Array(this.currentCr.buffer);
+	var secondY = new Uint8ClampedArray(this.codedSize);
+	var secondCr = new Uint8ClampedArray(this.codedSize >> 2);
+	var secondCb = new Uint8ClampedArray(this.codedSize >> 2);
+	var secondSet = {
+		Y: secondY, Y32: new Uint32Array(secondY.buffer),
+		Cr: secondCr, Cr32: new Uint32Array(secondCr.buffer),
+		Cb: secondCb, Cb32: new Uint32Array(secondCb.buffer)
+	};
 
-	this.currentCb = new Uint8ClampedArray(this.codedSize >> 2);
-	this.currentCb32 = new Uint32Array(this.currentCb.buffer);
+	if (this.decodeBFrames) {
+		// Exactly three complete plane sets: the picture being reconstructed
+		// plus the forward and backward anchors. The sets live in a pool and
+		// are handed to queue entries / predictors as needed, so a plane is
+		// never overwritten while it is still waiting to be displayed.
+		var thirdY = new Uint8ClampedArray(this.codedSize);
+		var thirdCr = new Uint8ClampedArray(this.codedSize >> 2);
+		var thirdCb = new Uint8ClampedArray(this.codedSize >> 2);
+		var thirdSet = {
+			Y: thirdY, Y32: new Uint32Array(thirdY.buffer),
+			Cr: thirdCr, Cr32: new Uint32Array(thirdCr.buffer),
+			Cb: thirdCb, Cb32: new Uint32Array(thirdCb.buffer)
+		};
 
+		this.planePool = [firstSet, secondSet, thirdSet];
+		this.currentY = this.currentCr = this.currentCb = null;
+		this.currentY32 = this.currentCr32 = this.currentCb32 = null;
+		this.forwardY = this.forwardCr = this.forwardCb = null;
+		this.forwardY32 = this.forwardCr32 = this.forwardCb32 = null;
+		this.lastAnchorEntry = null;
+		this.prevAnchorEntry = null;
+		this.reorderQueue = [];
 
-	this.forwardY = new Uint8ClampedArray(this.codedSize);
-	this.forwardY32 = new Uint32Array(this.forwardY.buffer);
+		// Macroblock-local scratch for the backward half of bidirectional
+		// prediction; far smaller than a fourth full plane set.
+		this.mbTempY = new Uint8ClampedArray(256);
+		this.mbTempCr = new Uint8ClampedArray(64);
+		this.mbTempCb = new Uint8ClampedArray(64);
+	}
+	else {
+		this.currentY = firstSet.Y;
+		this.currentY32 = firstSet.Y32;
+		this.currentCr = firstSet.Cr;
+		this.currentCr32 = firstSet.Cr32;
+		this.currentCb = firstSet.Cb;
+		this.currentCb32 = firstSet.Cb32;
 
-	this.forwardCr = new Uint8ClampedArray(this.codedSize >> 2);
-	this.forwardCr32 = new Uint32Array(this.forwardCr.buffer);
-
-	this.forwardCb = new Uint8ClampedArray(this.codedSize >> 2);
-	this.forwardCb32 = new Uint32Array(this.forwardCb.buffer);
+		this.forwardY = secondSet.Y;
+		this.forwardY32 = secondSet.Y32;
+		this.forwardCr = secondSet.Cr;
+		this.forwardCr32 = secondSet.Cr32;
+		this.forwardCb = secondSet.Cb;
+		this.forwardCb32 = secondSet.Cb32;
+	}
 };
 
 
@@ -171,20 +302,31 @@ MPEG1.prototype.forwardFCode = 0;
 MPEG1.prototype.forwardRSize = 0;
 MPEG1.prototype.forwardF = 0;
 
-MPEG1.prototype.decodePicture = function(skipOutput) {
-	this.currentFrame++;
+MPEG1.prototype.fullPelBackward = false;
+MPEG1.prototype.backwardFCode = 0;
+MPEG1.prototype.backwardRSize = 0;
+MPEG1.prototype.backwardF = 0;
 
+MPEG1.prototype.decodePicture = function() {
 	this.bits.skip(10); // skip temporalReference
 	this.pictureType = this.bits.read(3);
 	this.bits.skip(16); // skip vbv_delay
 
-	// Skip B and D frames or unknown coding type
-	if (this.pictureType <= 0 || this.pictureType >= MPEG1.PICTURE_TYPE.B) {
+	// Skip unknown coding types (D-pictures are not supported). B-pictures
+	// are only decoded when the decodeBFrames option is enabled.
+	if (
+		this.pictureType <= 0 ||
+		this.pictureType > MPEG1.PICTURE_TYPE.B ||
+		(!this.decodeBFrames && this.pictureType === MPEG1.PICTURE_TYPE.B)
+	) {
 		return;
 	}
 
 	// full_pel_forward, forward_f_code
-	if (this.pictureType === MPEG1.PICTURE_TYPE.PREDICTIVE) {
+	if (
+		this.pictureType === MPEG1.PICTURE_TYPE.PREDICTIVE ||
+		(this.decodeBFrames && this.pictureType === MPEG1.PICTURE_TYPE.B)
+	) {
 		this.fullPelForward = this.bits.read(1);
 		this.forwardFCode = this.bits.read(3);
 		if (this.forwardFCode === 0) {
@@ -195,11 +337,26 @@ MPEG1.prototype.decodePicture = function(skipOutput) {
 		this.forwardF = 1 << this.forwardRSize;
 	}
 
+	// B-pictures additionally carry the backward motion parameters
+	if (this.decodeBFrames && this.pictureType === MPEG1.PICTURE_TYPE.B) {
+		this.fullPelBackward = this.bits.read(1);
+		this.backwardFCode = this.bits.read(3);
+		if (this.backwardFCode === 0) {
+			// Ignore picture with zero backward_f_code
+			return;
+		}
+		this.backwardRSize = this.backwardFCode - 1;
+		this.backwardF = 1 << this.backwardRSize;
+	}
+
 	var code = 0;
 	do {
 		code = this.bits.findNextStartCode();
 	} while (code === MPEG1.START.EXTENSION || code === MPEG1.START.USER_DATA );
 
+	if (this.decodeBFrames) {
+		this.preparePicturePlanes();
+	}
 
 	while (code >= MPEG1.START.SLICE_FIRST && code <= MPEG1.START.SLICE_LAST) {
 		this.decodeSlice(code & 0x000000FF);
@@ -212,38 +369,130 @@ MPEG1.prototype.decodePicture = function(skipOutput) {
 		this.bits.rewind(32);
 	}
 
-	// Invoke decode callbacks
-	if (this.destination) {
-		this.destination.render(this.currentY, this.currentCr, this.currentCb, true);
+	if (!this.decodeBFrames) {
+		// Invoke decode callbacks
+		if (this.destination) {
+			this.destination.render(this.currentY, this.currentCr, this.currentCb, true);
+		}
+
+		// If this is a reference picutre then rotate the prediction pointers
+		if (
+			this.pictureType === MPEG1.PICTURE_TYPE.INTRA ||
+			this.pictureType === MPEG1.PICTURE_TYPE.PREDICTIVE
+		) {
+			var
+				tmpY = this.forwardY,
+				tmpY32 = this.forwardY32,
+				tmpCr = this.forwardCr,
+				tmpCr32 = this.forwardCr32,
+				tmpCb = this.forwardCb,
+				tmpCb32 = this.forwardCb32;
+
+			this.forwardY = this.currentY;
+			this.forwardY32 = this.currentY32;
+			this.forwardCr = this.currentCr;
+			this.forwardCr32 = this.currentCr32;
+			this.forwardCb = this.currentCb;
+			this.forwardCb32 = this.currentCb32;
+
+			this.currentY = tmpY;
+			this.currentY32 = tmpY32;
+			this.currentCr = tmpCr;
+			this.currentCr32 = tmpCr32;
+			this.currentCb = tmpCb;
+			this.currentCb32 = tmpCb32;
+		}
+		return;
 	}
 
-	// If this is a reference picutre then rotate the prediction pointers
-	if (
-		this.pictureType === MPEG1.PICTURE_TYPE.INTRA ||
-		this.pictureType === MPEG1.PICTURE_TYPE.PREDICTIVE
-	) {
-		var
-			tmpY = this.forwardY,
-			tmpY32 = this.forwardY32,
-			tmpCr = this.forwardCr,
-			tmpCr32 = this.forwardCr32,
-			tmpCb = this.forwardCb,
-			tmpCb32 = this.forwardCb32;
+	this.enqueuePicture();
+};
 
-		this.forwardY = this.currentY;
-		this.forwardY32 = this.currentY32;
-		this.forwardCr = this.currentCr;
-		this.forwardCr32 = this.currentCr32;
-		this.forwardCb = this.currentCb;
-		this.forwardCb32 = this.currentCb32;
+// Assigns the scratch plane set to current* and points the motion
+// compensation sources at the correct reference entries. P-pictures
+// predict from the most recent anchor; B-pictures use the older anchor
+// for forward prediction and the newer anchor for backward prediction.
+MPEG1.prototype.preparePicturePlanes = function() {
+	var scratch = this.planePool.pop();
+	this.currentY = scratch.Y;
+	this.currentY32 = scratch.Y32;
+	this.currentCr = scratch.Cr;
+	this.currentCr32 = scratch.Cr32;
+	this.currentCb = scratch.Cb;
+	this.currentCb32 = scratch.Cb32;
 
-		this.currentY = tmpY;
-		this.currentY32 = tmpY32;
-		this.currentCr = tmpCr;
-		this.currentCr32 = tmpCr32;
-		this.currentCb = tmpCb;
-		this.currentCb32 = tmpCb32;
+	var forwardEntry = (this.pictureType === MPEG1.PICTURE_TYPE.B)
+		? this.prevAnchorEntry
+		: this.lastAnchorEntry;
+	var backwardEntry = (this.pictureType === MPEG1.PICTURE_TYPE.B)
+		? this.lastAnchorEntry
+		: null;
+
+	if (forwardEntry) {
+		this.forwardY = forwardEntry.Y;
+		this.forwardY32 = forwardEntry.Y32;
+		this.forwardCr = forwardEntry.Cr;
+		this.forwardCr32 = forwardEntry.Cr32;
+		this.forwardCb = forwardEntry.Cb;
+		this.forwardCb32 = forwardEntry.Cb32;
 	}
+	if (backwardEntry) {
+		this.backwardY = backwardEntry.Y;
+		this.backwardY32 = backwardEntry.Y32;
+		this.backwardCr = backwardEntry.Cr;
+		this.backwardCr32 = backwardEntry.Cr32;
+		this.backwardCb = backwardEntry.Cb;
+		this.backwardCb32 = backwardEntry.Cb32;
+	}
+};
+
+// Wraps the reconstructed planes in a queue entry and updates reference
+// ownership. B-pictures are inserted before their future anchor; anchor
+// pictures rotate the forward/backward predictor entries.
+MPEG1.prototype.enqueuePicture = function() {
+	var entry = {
+		pictureType: this.pictureType,
+		Y: this.currentY,
+		Y32: this.currentY32,
+		Cr: this.currentCr,
+		Cr32: this.currentCr32,
+		Cb: this.currentCb,
+		Cb32: this.currentCb32,
+		queueReleased: false,
+		// B-pictures never serve as predictors; anchors are released when
+		// they rotate out of the two-entry predictor window.
+		anchorReleased: this.pictureType === MPEG1.PICTURE_TYPE.B
+	};
+
+	if (this.pictureType === MPEG1.PICTURE_TYPE.B) {
+		// Display order: ... previous anchor, this B, future anchor ...
+		this.reorderQueue.splice(this.reorderQueue.length - 1, 0, entry);
+	}
+	else {
+		if (this.prevAnchorEntry) {
+			this.prevAnchorEntry.anchorReleased = true;
+			this.releaseEntryPlanes(this.prevAnchorEntry);
+		}
+		this.prevAnchorEntry = this.lastAnchorEntry;
+		this.lastAnchorEntry = entry;
+		this.reorderQueue.push(entry);
+	}
+};
+
+// Returns an entry's plane set to the pool once neither the display queue
+// nor the predictor window references it any more.
+MPEG1.prototype.releaseEntryPlanes = function(entry) {
+	if (!entry.queueReleased || !entry.anchorReleased) {
+		return;
+	}
+	this.planePool.push({
+		Y: entry.Y,
+		Y32: entry.Y32,
+		Cr: entry.Cr,
+		Cr32: entry.Cr32,
+		Cb: entry.Cb,
+		Cb32: entry.Cb32
+	});
 };
 
 
@@ -259,9 +508,14 @@ MPEG1.prototype.decodeSlice = function(slice) {
 	// Reset motion vectors and DC predictors
 	this.motionFwH = this.motionFwHPrev = 0;
 	this.motionFwV = this.motionFwVPrev = 0;
+	this.motionBwH = this.motionBwHPrev = 0;
+	this.motionBwV = this.motionBwVPrev = 0;
 	this.dcPredictorY  = 128;
 	this.dcPredictorCr = 128;
 	this.dcPredictorCb = 128;
+
+	// Nothing in this slice yet that skipped macroblocks could inherit
+	this.lastInterDirection = 0;
 
 	this.quantizerScale = this.bits.read(5);
 
@@ -285,11 +539,26 @@ MPEG1.prototype.mbCol = 0;
 MPEG1.prototype.macroblockType = 0;
 MPEG1.prototype.macroblockIntra = false;
 MPEG1.prototype.macroblockMotFw = false;
+MPEG1.prototype.macroblockMotBw = false;
 
 MPEG1.prototype.motionFwH = 0;
 MPEG1.prototype.motionFwV = 0;
 MPEG1.prototype.motionFwHPrev = 0;
 MPEG1.prototype.motionFwVPrev = 0;
+
+MPEG1.prototype.motionBwH = 0;
+MPEG1.prototype.motionBwV = 0;
+MPEG1.prototype.motionBwHPrev = 0;
+MPEG1.prototype.motionBwVPrev = 0;
+
+// Prediction mode (1 = forward, 2 = backward, 3 = bidirectional) and
+// vectors of the most recent coded inter macroblock; skipped B
+// macroblocks reuse these instead of the P-picture zero-vector rule.
+MPEG1.prototype.lastInterDirection = 0;
+MPEG1.prototype.lastInterFwH = 0;
+MPEG1.prototype.lastInterFwV = 0;
+MPEG1.prototype.lastInterBwH = 0;
+MPEG1.prototype.lastInterBwV = 0;
 
 MPEG1.prototype.decodeMacroblock = function() {
 	// Decode macroblock_address_increment
@@ -326,7 +595,9 @@ MPEG1.prototype.decodeMacroblock = function() {
 			this.dcPredictorCr = 128;
 			this.dcPredictorCb = 128;
 
-			// Skipped macroblocks in P-pictures reset motion vectors
+			// Skipped macroblocks in P-pictures reset motion vectors. In
+			// B-pictures the vectors of the previous coded inter
+			// macroblock stay valid and are reused below.
 			if (this.pictureType === MPEG1.PICTURE_TYPE.PREDICTIVE) {
 				this.motionFwH = this.motionFwHPrev = 0;
 				this.motionFwV = this.motionFwVPrev = 0;
@@ -338,10 +609,7 @@ MPEG1.prototype.decodeMacroblock = function() {
 			this.macroblockAddress++;
 			this.mbRow = (this.macroblockAddress / this.mbWidth)|0;
 			this.mbCol = this.macroblockAddress % this.mbWidth;
-			this.copyMacroblock(
-				this.motionFwH, this.motionFwV,
-				this.forwardY, this.forwardCr, this.forwardCb
-			);
+			this.predictSkippedMacroblock();
 			increment--;
 		}
 		this.macroblockAddress++;
@@ -354,6 +622,7 @@ MPEG1.prototype.decodeMacroblock = function() {
 	this.macroblockType = this.readHuffman(mbTable);
 	this.macroblockIntra = (this.macroblockType & 0x01);
 	this.macroblockMotFw = (this.macroblockType & 0x08);
+	this.macroblockMotBw = (this.macroblockType & 0x04);
 
 	// Quantizer scale
 	if ((this.macroblockType & 0x10) !== 0) {
@@ -361,9 +630,14 @@ MPEG1.prototype.decodeMacroblock = function() {
 	}
 
 	if (this.macroblockIntra) {
-		// Intra-coded macroblocks reset motion vectors
+		// Intra-coded macroblocks reset all motion vectors
 		this.motionFwH = this.motionFwHPrev = 0;
 		this.motionFwV = this.motionFwVPrev = 0;
+		this.motionBwH = this.motionBwHPrev = 0;
+		this.motionBwV = this.motionBwVPrev = 0;
+
+		// No inter prediction exists for skipped macroblocks to inherit
+		this.lastInterDirection = 0;
 	}
 	else {
 		// Non-intra macroblocks reset DC predictors
@@ -372,10 +646,19 @@ MPEG1.prototype.decodeMacroblock = function() {
 		this.dcPredictorCb = 128;
 
 		this.decodeMotionVectors();
-		this.copyMacroblock(
-			this.motionFwH, this.motionFwV,
-			this.forwardY, this.forwardCr, this.forwardCb
-		);
+		this.predictCodedMacroblock();
+
+		if (this.pictureType === MPEG1.PICTURE_TYPE.B) {
+			// Remember the prediction mode and vectors so skipped B
+			// macroblocks can reproduce them.
+			this.lastInterDirection =
+				(this.macroblockMotFw ? 1 : 0) |
+				(this.macroblockMotBw ? 2 : 0);
+			this.lastInterFwH = this.motionFwH;
+			this.lastInterFwV = this.motionFwV;
+			this.lastInterBwH = this.motionBwH;
+			this.lastInterBwV = this.motionBwV;
+		}
 	}
 
 	// Decode blocks
@@ -391,11 +674,125 @@ MPEG1.prototype.decodeMacroblock = function() {
 	}
 };
 
+// Reconstructs a macroblock position skipped via address_increment.
+MPEG1.prototype.predictSkippedMacroblock = function() {
+	if (this.pictureType === MPEG1.PICTURE_TYPE.B) {
+		if (this.lastInterDirection === 0) {
+			// No preceding inter macroblock in this slice; the format only
+			// reaches here with zero vectors, so forward prediction is used.
+			this.predictMacroblock(1, 0, 0, 0, 0);
+		}
+		else {
+			this.predictMacroblock(
+				this.lastInterDirection,
+				this.lastInterFwH, this.lastInterFwV,
+				this.lastInterBwH, this.lastInterBwV
+			);
+		}
+	}
+	else {
+		// P-picture: zero-vector forward prediction
+		this.copyMacroblock(
+			this.motionFwH, this.motionFwV,
+			this.forwardY, this.forwardCr, this.forwardCb
+		);
+	}
+};
+
+// Dispatches the prediction of a coded non-intra macroblock.
+MPEG1.prototype.predictCodedMacroblock = function() {
+	if (this.pictureType === MPEG1.PICTURE_TYPE.B) {
+		var direction =
+			(this.macroblockMotFw ? 1 : 0) |
+			(this.macroblockMotBw ? 2 : 0);
+		this.predictMacroblock(
+			direction,
+			this.motionFwH, this.motionFwV,
+			this.motionBwH, this.motionBwV
+		);
+	}
+	else {
+		this.copyMacroblock(
+			this.motionFwH, this.motionFwV,
+			this.forwardY, this.forwardCr, this.forwardCb
+		);
+	}
+};
+
+// direction: 1 = forward, 2 = backward, 3 = bidirectional.
+MPEG1.prototype.predictMacroblock = function(direction, fwH, fwV, bwH, bwV) {
+	if (direction === 1) {
+		this.copyMacroblock(
+			fwH, fwV, this.forwardY, this.forwardCr, this.forwardCb
+		);
+	}
+	else if (direction === 2) {
+		this.copyMacroblock(
+			bwH, bwV, this.backwardY, this.backwardCr, this.backwardCb
+		);
+	}
+	else {
+		// Bidirectional: interpolate both sides independently, then
+		// average. The backward side is rendered into macroblock-local
+		// scratch, so no fourth full plane set is needed.
+		this.interpolateMacroblockLocal(
+			bwH, bwV, this.backwardY, this.backwardCr, this.backwardCb,
+			this.mbTempY, this.mbTempCr, this.mbTempCb
+		);
+		this.averageForwardMacroblock(fwH, fwV);
+	}
+};
 
 MPEG1.prototype.decodeMotionVectors = function() {
+	if (this.pictureType === MPEG1.PICTURE_TYPE.B) {
+		// Forward component
+		if (this.macroblockMotFw) {
+			var fwH = this.decodeMotionComponent(
+				this.motionFwHPrev,
+				this.forwardF, this.forwardRSize, this.fullPelForward
+			);
+			this.motionFwH = fwH.vector;
+			this.motionFwHPrev = fwH.prev;
+
+			var fwV = this.decodeMotionComponent(
+				this.motionFwVPrev,
+				this.forwardF, this.forwardRSize, this.fullPelForward
+			);
+			this.motionFwV = fwV.vector;
+			this.motionFwVPrev = fwV.prev;
+		}
+		else {
+			// Absent forward vectors reset both vector and predictor
+			this.motionFwH = this.motionFwHPrev = 0;
+			this.motionFwV = this.motionFwVPrev = 0;
+		}
+
+		// Backward component
+		if (this.macroblockMotBw) {
+			var bwH = this.decodeMotionComponent(
+				this.motionBwHPrev,
+				this.backwardF, this.backwardRSize, this.fullPelBackward
+			);
+			this.motionBwH = bwH.vector;
+			this.motionBwHPrev = bwH.prev;
+
+			var bwV = this.decodeMotionComponent(
+				this.motionBwVPrev,
+				this.backwardF, this.backwardRSize, this.fullPelBackward
+			);
+			this.motionBwV = bwV.vector;
+			this.motionBwVPrev = bwV.prev;
+		}
+		else {
+			this.motionBwH = this.motionBwHPrev = 0;
+			this.motionBwV = this.motionBwVPrev = 0;
+		}
+		return;
+	}
+
 	var code, d, r = 0;
 
-	// Forward
+	// Forward (P-pictures)
 	if (this.macroblockMotFw) {
 		// Horizontal forward
 		code = this.readHuffman(MPEG1.MOTION);
@@ -453,6 +850,158 @@ MPEG1.prototype.decodeMotionVectors = function() {
 		// No motion information in P-picture, reset vectors
 		this.motionFwH = this.motionFwHPrev = 0;
 		this.motionFwV = this.motionFwVPrev = 0;
+	}
+};
+
+// Decodes one motion vector component (horizontal or vertical), applies
+// the f_code dependent wraparound and the full-pel doubling.
+MPEG1.prototype.decodeMotionComponent = function(prev, f, rSize, fullPel) {
+	var code = this.readHuffman(MPEG1.MOTION);
+	var d, r = 0;
+	if ((code !== 0) && (f !== 1)) {
+		r = this.bits.read(rSize);
+		d = ((Math.abs(code) - 1) << rSize) + r + 1;
+		if (code < 0) {
+			d = -d;
+		}
+	}
+	else {
+		d = code;
+	}
+
+	prev += d;
+	if (prev > (f << 4) - 1) {
+		prev -= f << 5;
+	}
+	else if (prev < ((-f) << 4)) {
+		prev += f << 5;
+	}
+
+	var vector = prev;
+	if (fullPel) {
+		vector <<= 1;
+	}
+	return {vector: vector, prev: prev};
+};
+
+// Scalar half-pel interpolation for one sample, matching the MPEG-1
+// rules used by copyMacroblock(): motion values are in half-pel units.
+MPEG1.prototype.interpolatedSample = function(src, width, base, lineStride, halfH, halfV) {
+	if (!halfH && !halfV) {
+		return src[base];
+	}
+	else if (halfH && !halfV) {
+		return (src[base] + src[base + 1] + 1) >> 1;
+	}
+	else if (!halfH && halfV) {
+		return (src[base] + src[base + lineStride] + 1) >> 1;
+	}
+	return (
+		src[base] + src[base + 1] +
+		src[base + lineStride] + src[base + lineStride + 1] + 2
+	) >> 2;
+};
+
+// Interpolates a whole macroblock from sY/sCr/sCb into MB-local buffers
+// (16x16 luma, 8x8 chroma) using scalar MPEG-1 half-pel rules.
+MPEG1.prototype.interpolateMacroblockLocal = function(
+	motionH, motionV, sY, sCr, sCb, outY, outCr, outCb
+) {
+	var
+		mbTop = this.mbRow << 4,
+		mbLeft = this.mbCol << 4,
+		width = this.codedWidth,
+		intH = motionH >> 1,
+		intV = motionV >> 1,
+		halfH = (motionH & 1) === 1,
+		halfV = (motionV & 1) === 1,
+		x, y, base;
+
+	for (y = 0; y < 16; y++) {
+		for (x = 0; x < 16; x++) {
+			base = (mbTop + intV + y) * width + mbLeft + intH + x;
+			outY[y * 16 + x] = this.interpolatedSample(
+				sY, width, base, width, halfH, halfV
+			);
+		}
+	}
+
+	// Chroma motion is derived from the luma motion exactly like in
+	// copyMacroblock(): integer division truncates toward zero.
+	var
+		halfWidth = this.halfWidth,
+		cmH = motionH / 2,
+		cmV = motionV / 2,
+		cIntH = cmH >> 1,
+		cIntV = cmV >> 1,
+		cHalfH = (cmH & 1) === 1,
+		cHalfV = (cmV & 1) === 1,
+		cmbTop = this.mbRow << 3,
+		cmbLeft = this.mbCol << 3;
+
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			base = (cmbTop + cIntV + y) * halfWidth + cmbLeft + cIntH + x;
+			outCr[y * 8 + x] = this.interpolatedSample(
+				sCr, halfWidth, base, halfWidth, cHalfH, cHalfV
+			);
+			outCb[y * 8 + x] = this.interpolatedSample(
+				sCb, halfWidth, base, halfWidth, cHalfH, cHalfV
+			);
+		}
+	}
+};
+
+// Forward-interpolates the current macroblock and averages it with the
+// backward prediction stored in the MB-local scratch buffers.
+MPEG1.prototype.averageForwardMacroblock = function(motionH, motionV) {
+	var
+		mbTop = this.mbRow << 4,
+		mbLeft = this.mbCol << 4,
+		width = this.codedWidth,
+		intH = motionH >> 1,
+		intV = motionV >> 1,
+		halfH = (motionH & 1) === 1,
+		halfV = (motionV & 1) === 1,
+		x, y, base, dest;
+
+	for (y = 0; y < 16; y++) {
+		for (x = 0; x < 16; x++) {
+			base = (mbTop + intV + y) * width + mbLeft + intH + x;
+			var forward = this.interpolatedSample(
+				this.forwardY, width, base, width, halfH, halfV
+			);
+			dest = (mbTop + y) * width + mbLeft + x;
+			// (a + b + 1) >> 1; the clamped array takes care of clipping
+			this.currentY[dest] = (forward + this.mbTempY[y * 16 + x] + 1) >> 1;
+		}
+	}
+
+	var
+		halfWidth = this.halfWidth,
+		cmH = motionH / 2,
+		cmV = motionV / 2,
+		cIntH = cmH >> 1,
+		cIntV = cmV >> 1,
+		cHalfH = (cmH & 1) === 1,
+		cHalfV = (cmV & 1) === 1,
+		cmbTop = this.mbRow << 3,
+		cmbLeft = this.mbCol << 3;
+
+	for (y = 0; y < 8; y++) {
+		for (x = 0; x < 8; x++) {
+			base = (cmbTop + cIntV + y) * halfWidth + cmbLeft + cIntH + x;
+			var
+				fCr = this.interpolatedSample(
+					this.forwardCr, halfWidth, base, halfWidth, cHalfH, cHalfV
+				),
+				fCb = this.interpolatedSample(
+					this.forwardCb, halfWidth, base, halfWidth, cHalfH, cHalfV
+				);
+			dest = (cmbTop + y) * halfWidth + cmbLeft + x;
+			this.currentCr[dest] = (fCr + this.mbTempCr[y * 8 + x] + 1) >> 1;
+			this.currentCb[dest] = (fCb + this.mbTempCb[y * 8 + x] + 1) >> 1;
+		}
 	}
 };
 
