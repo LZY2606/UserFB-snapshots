@@ -13,17 +13,22 @@ if(NOT TINYNURBS_USE_OWN_GLM)
     find_package(GLM 0.9.9 REQUIRED MODULE)
 endif()
 
-set(HEADER_FILES 
+set(HEADER_FILES
     include/tinynurbs/tinynurbs.h
     include/tinynurbs/core/basis.h
     include/tinynurbs/core/check.h
     include/tinynurbs/core/curve.h
+    include/tinynurbs/core/develop.h
     include/tinynurbs/core/evaluate.h
     include/tinynurbs/core/modify.h
     include/tinynurbs/core/surface.h
     include/tinynurbs/io/obj.h
     include/tinynurbs/util/util.h
     include/tinynurbs/util/array2.h
+)
+set(SOURCE_FILES
+    src/develop.cpp
+    src/develop_mesh.cpp
 )
 source_group("Header Files" FILES ${HEADER_FILES})
 source_group("CMake Files" FILES CMakeLists.txt)
@@ -38,7 +43,7 @@ else()
 endif()
 target_include_directories(tinynurbs INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 
-add_custom_target(tinynurbs_dummy SOURCES ${HEADER_FILES} CMakeLists.txt)
+add_custom_target(tinynurbs_dummy SOURCES ${HEADER_FILES} ${SOURCE_FILES} CMakeLists.txt)
 
 if(BUILD_TESTS)
     enable_testing()

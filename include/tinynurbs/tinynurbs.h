@@ -8,6 +8,7 @@
 #include "core/basis.h"
 #include "core/check.h"
 #include "core/curve.h"
+#include "core/develop.h"
 #include "core/evaluate.h"
 #include "core/modify.h"
 #include "core/surface.h"

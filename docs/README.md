@@ -144,6 +144,81 @@ parm v 0 0 0 0 1 1 1 1
 end
 ```
 
+## Developing (flattening) a ruled strip
+
+`tinynurbs::DevelopedStrip` (header `core/develop.h`, compiled sources
+`src/develop.cpp` and `src/develop_mesh.cpp`) isometrically develops a
+developable rational ruled strip onto the plane and carries guide curves
+(traces) drawn on the strip over with the map.
+
+### Supported input
+
+A `RationalSurface3d` that is:
+
+- V degree 1 with exactly two control point columns, the two columns of every
+  row sharing one positive weight, so each ruling is linear in V;
+- U degree 1, 2 or 3 with clamped knot vectors, non-uniform knots and
+  non-unit parameter domains are allowed;
+- regular and developable: nonzero rulings, nondegenerate surface normals and
+  at least C1 continuity across internal knots.
+
+U/V are the original knot parameters; they are never interpreted as arc
+length. Non-developable (twisted) strips, zero-length or singular rulings,
+derivative jumps across knots and illegal structures are rejected with
+`std::runtime_error` rather than producing a misleading flattening.
+Developability and regularity are certified over every non-zero U knot
+interval: internal knots are elevated to full multiplicity, the exact
+projective developability polynomial
+`det(A^w, D^w, (A^w)', (D^w)')` is formed in Bernstein form, and regularity is
+confirmed with recursively subdivided interval enclosures. No triangulation or
+analytic primitive (cylinder/cone) template is used.
+
+### Construction and evaluation
+
+```cpp
+tinynurbs::DevelopOptions opt; // metric_tolerance=1e-7, chord_tolerance=1e-5,
+                               // work_limit=200000
+tinynurbs::DevelopedStrip strip(surface, /*closed_u=*/true, opt);
+
+tinynurbs::FlatPoint fp = strip.evaluate(u, v);
+// fp.point          : planar XY point
+// fp.derivative_u/v : planar partials wrt the ORIGINAL U/V parameters
+```
+
+The planar rigid motion is fixed by placing the lower-left corner
+`(u_min, v_min)` at the origin, the V growth direction on +X and the component
+of the U tangent perpendicular to the ruling on +Y. The developed map keeps
+the first fundamental form: the squared lengths and dot product of the two
+planar partials equal the surface E, G and F. The directrix ODE
+(`phi'` ruling angle, `q'` directrix velocity) is integrated with adaptive
+step-doubling RK4; a segment is accepted only when both the integration error
+and the cubic-Hermite reconstruction error (value and slope, including the
+cubic-derivative extrema) are within `metric_tolerance`.
+
+### Errors and the work budget
+
+- `metric_tolerance` (relative, denominator `max(1, |value|)`) bounds
+  developability/regularity certification, the integration error and the
+  construction-time E/F/G verification.
+- `chord_tolerance` (relative to `max(1, chord length)`) bounds the deviation
+  of each flattened trace chord from the true developed mapping at the
+  segment midpoint and two quarter points.
+- `work_limit` is a hard budget counting real rational evaluations and
+  subdivision steps; exceeding it throws `std::runtime_error`.
+- Invalid structure or options throw `std::invalid_argument`; non-developable,
+  degenerate, undecidable or over-budget cases throw `std::runtime_error`.
+
+### Periodic strips and traces
+
+With `closed_u = true` the two U edges must match in position and first
+derivative; the strip is still cut at the minimum U, and `evaluate` keeps
+distinct identities for the minimum and maximum seam values (they coincide in
+3D but are separate planar points). `mapTraces` accepts U values in any
+integer period, splits segments exactly at knot lines and periodic cuts, and
+records both cut sides. `mapGrid` maps an increasing U/V grid (which must
+contain all knot lines and domain boundaries) to a triangle strip with
+independent cut-side vertices.
+
 ## Primary Reference
 
 - "The NURBS Book," Les Piegl and Wayne Tiller, Springer-Verlag, 1995.
