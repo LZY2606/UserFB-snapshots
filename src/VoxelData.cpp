@@ -158,17 +158,38 @@ void VoxelData::buildTopLut() {
 }
 
 void VoxelData::buildLowLut() {
-    int threadCount = ThreadUtils::pool->threadCount();
-    ThreadUtils::pool->enqueue([&](uint32 id, uint32, uint32) {
-        int start = (((_bufferD/2)*id)/threadCount)*2;
-        int   end = (((_bufferD/2)*(id + 1))/threadCount)*2;
+    // The low LUT is indexed relative to the currently cached window and is rebuilt
+    // for every window swap; drop the previous window's consumed/stale entries first.
+    if (_lowLutLevels > 0)
+        std::memset(_lowLut.get(), 0, countCellsInHiarchicalGrid(_lowLutLevels));
 
-        for (int z = start; z < end; ++z)
-            for (int y = 0; y < _bufferH; ++y)
-                for (int x = 0; x < _bufferW; ++x)
-                    if (_bufferedData[x + size_t(_bufferW)*(y + size_t(_bufferH)*z)])
-                        getLowLut(_lowLutLevels - 1, x/2, y/2, z/2) = 1;
-    }, threadCount)->wait();
+    // The finest low-LUT level covers pairs of z slices (z/2 cells). Partition the
+    // pair range [0, (_bufferD + 1) / 2) across threads so that an odd trailing z
+    // slice (the last pair has only one slice) is not dropped by truncated bounds.
+    int pairCount = (_bufferD + 1) / 2;
+    auto buildBaseLevel = [&](uint32 id, uint32 numSubTasks) {
+        int start = int((uint64(pairCount) * id) / numSubTasks);
+        int end   = int((uint64(pairCount) * (id + 1)) / numSubTasks);
+
+        for (int pair = start; pair < end; ++pair) {
+            int zBegin = pair * 2;
+            int zEnd = std::min(_bufferD, zBegin + 2);
+            for (int z = zBegin; z < zEnd; ++z)
+                for (int y = 0; y < _bufferH; ++y)
+                    for (int x = 0; x < _bufferW; ++x)
+                        if (_bufferedData[x + size_t(_bufferW)*(y + size_t(_bufferH)*z)])
+                            getLowLut(_lowLutLevels - 1, x/2, y/2, z/2) = 1;
+        }
+    };
+
+    int threadCount = ThreadUtils::pool ? int(ThreadUtils::pool->threadCount()) : 1;
+    if (threadCount > 1 && pairCount > 1) {
+        ThreadUtils::pool->enqueue([&](uint32 id, uint32 numSubTasks, uint32) {
+            buildBaseLevel(id, numSubTasks);
+        }, threadCount)->wait();
+    } else {
+        buildBaseLevel(0, 1);
+    }
 
     for (int i = _lowLutLevels - 2; i >= 0; i--)
         upsampleLutLevel<false>(i);

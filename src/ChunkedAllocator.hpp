@@ -112,6 +112,28 @@ public:
 
         return std::move(result);
     }
+
+    // Snapshot of the raw (pre-insertion) append stream and the recorded
+    // insertion points. Used by the parallel raw builder to merge independently
+    // built subtree fragments into one canonical allocator.
+    struct ExportedInsertion {
+        size_t index;
+        Type value;
+    };
+
+    void exportRaw(std::vector<Type> &out) const {
+        out.resize(_size);
+        for (size_t i = 0; i < _size; ++i)
+            out[i] = (*this)[i];
+    }
+
+    std::vector<ExportedInsertion> exportInsertions() const {
+        std::vector<ExportedInsertion> out;
+        out.reserve(_insertions.size());
+        for (const InsertionPoint &p : _insertions)
+            out.push_back(ExportedInsertion{p.idx, p.data});
+        return out;
+    }
 };
 
 #endif /* CHUNKEDALLOCATOR_HPP_ */
