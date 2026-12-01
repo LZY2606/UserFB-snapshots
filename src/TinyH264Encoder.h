@@ -391,6 +391,30 @@ class TinyH264Encoder {
   }
 
   /**
+   * Enables/disables the optional exhaustive partition-motion coding for
+   * P frames - P_16x16/P_16x8/P_8x16 plus P_8x8 with per-8x8 8x8/8x4/
+   * 4x8/4x4 sub-partitions, decided by the fixed SAD + L*Exp-Golomb-bit
+   * rulebook (see docs/partition-search.md and
+   * SoftwareEncoder::setPartitionSearch()). Defaults to false, so an
+   * untouched encoder produces the original P_16x16/P_Skip stream
+   * byte-for-byte. The software pipeline (the default on native builds
+   * and the inherited fallback on ESP32-P4) always accepts both values and
+   * returns true. The ESP32-P4 hardware backend explicitly rejects
+   * `true` (returns false) because its hardware encoder has no
+   * partition-search mode; the call still leaves the inherited software
+   * setting at `false`, and a later setUseHardware(false) +
+   * setPartitionSearch(true) opts into the software partition path.
+   * Toggling this mid-sequence never resets the reference picture.
+   *
+   *   encoder.setPartitionSearch(true);
+   */
+  bool setPartitionSearch(bool enable) {
+    return concreteEncoder_.setPartitionSearch(enable);
+  }
+  /// Whether partition search is currently enabled - see setPartitionSearch().
+  bool partitionSearch() const { return concreteEncoder_.partitionSearch(); }
+
+  /**
    * Runtime alternative to `#define H264_MAX_WIDTH ...`/`#define
    * H264_MAX_HEIGHT ...` before `#include`ing this header - overrides
    * the picture-buffer/metadata-table/color-conversion-scratch

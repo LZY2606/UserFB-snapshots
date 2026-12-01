@@ -1202,6 +1202,30 @@ class HwEncoderP4 : public SoftwareEncoder {
   bool useHardware() const { return useHardware_; }
 
   /**
+   * Partition motion search (P_16x8/P_8x16/P_8x8 sub-partitions, see
+   * SoftwareEncoder::setPartitionSearch()/docs/partition-search.md) is a
+   * software-pipeline decision: the ESP32-P4 H.264 hardware core's fixed
+   * macroblock mode is not driven by this library's exhaustive partition
+   * rulebook. A request to enable it is therefore explicitly rejected
+   * (returns false and leaves the inherited SoftwareEncoder partition
+   * flag at its default-off value) rather than silently ignored - the
+   * caller can switch to the inherited software path with
+   * setUseHardware(false) and call setPartitionSearch(true) there.
+   * Disabling (false) is accepted and forwards to the software base so
+   * the inherited fallback state stays consistent.
+   */
+  bool setPartitionSearch(bool enable) override {
+    if (enable) {
+      H264LOG.warn("HwEncoderP4::setPartitionSearch(true): partition motion "
+                   "search is software-only and rejected by the hardware "
+                   "backend; call setUseHardware(false) to use the software "
+                   "partition path");
+      return false;
+    }
+    return SoftwareEncoder::setPartitionSearch(false);
+  }
+
+  /**
    * Encodes one picture via real ESP32-P4 hardware when possible,
    * falling back to the inherited SoftwareEncoder::encodeFrame() (the
    * software Baseline/CAVLC pipeline) whenever hardware mode is off,

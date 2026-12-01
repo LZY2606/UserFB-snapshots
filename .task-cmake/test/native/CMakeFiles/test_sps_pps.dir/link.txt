@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_sps_pps.dir/test_sps_pps.cpp.o -o test_sps_pps  ../../libTinyH264.a

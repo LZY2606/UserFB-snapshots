@@ -1,0 +1,2 @@
+# Empty dependencies file for test_rgb888.
+# This may be replaced when dependencies are built.

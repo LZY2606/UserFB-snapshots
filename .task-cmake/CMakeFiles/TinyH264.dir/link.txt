@@ -1,0 +1,2 @@
+/usr/bin/ar qc libTinyH264.a CMakeFiles/TinyH264.dir/src/encoder/h264_partition_search.cpp.o
+/usr/bin/ranlib libTinyH264.a

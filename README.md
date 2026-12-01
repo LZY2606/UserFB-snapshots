@@ -211,6 +211,13 @@ logged where.
 - [Encoding](docs/encoding.md) - `TinyH264Encoder` usage, `encodeFrame()`
   and its RGB/YUV422 overloads, automatic I-frame/P-frame dispatch,
   periodic keyframes, and rate control.
+- [Partition search](docs/partition-search.md) - the opt-in
+  `setPartitionSearch(true)` exhaustive P_16x8/P_8x16/P_8x8 (with
+  8x8/8x4/4x8/4x4 sub-partitions) rulebook: predictor/MVD,
+  SAD + L·Exp-Golomb-bit cost, tie-breaks and ordering, the decoder's
+  16-partition list, and the `examples/PartitionSearchExample` host demo.
+  Off by default; the off path is byte-identical to the original
+  P_16x16/P_Skip stream.
 - [Logging](docs/logging.md) - `H264LOG`, the shared logger every
   encoder/decoder failure path reports through, the `kError`/`kWarn`
   level policy, and what's deliberately left uninstrumented.

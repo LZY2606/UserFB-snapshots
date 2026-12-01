@@ -1,0 +1,69 @@
+Test project /Users/lzy/pro/UserFB/workspace/RE20261125BZ02204/attempts/20261201T160256209964Z/repo/.task-cmake
+      Start 11: test_encode_autoframe
+      Start 10: test_decode_multiref
+      Start  9: test_decode_multiframe_nodbf
+      Start  8: test_decode_multiframe
+ 1/32 Test  #9: test_decode_multiframe_nodbf ........   Passed    0.00 sec
+      Start 29: test_scale
+ 2/32 Test  #8: test_decode_multiframe ..............   Passed    0.00 sec
+      Start 32: test_yuv420
+ 3/32 Test #10: test_decode_multiref ................   Passed    0.01 sec
+      Start 17: test_encode_ratecontrol
+ 4/32 Test #32: test_yuv420 .........................   Passed    0.01 sec
+      Start  3: test_cavlc_tables
+ 5/32 Test  #3: test_cavlc_tables ...................   Passed    0.00 sec
+      Start 18: test_encode_setters
+ 6/32 Test #11: test_encode_autoframe ...............   Passed    0.02 sec
+      Start 19: test_lifecycle
+ 7/32 Test #17: test_encode_ratecontrol .............   Passed    0.03 sec
+      Start 15: test_encode_pframe
+ 8/32 Test #18: test_encode_setters .................   Passed    0.03 sec
+      Start 21: test_max_dimension
+ 9/32 Test #19: test_lifecycle ......................   Passed    0.03 sec
+      Start 12: test_encode_color_formats
+10/32 Test #15: test_encode_pframe ..................   Passed    0.01 sec
+      Start 13: test_encode_i4x4
+11/32 Test #12: test_encode_color_formats ...........   Passed    0.01 sec
+      Start 14: test_encode_iframe
+12/32 Test #29: test_scale ..........................   Passed    0.05 sec
+      Start 25: test_public_api
+13/32 Test #21: test_max_dimension ..................   Passed    0.02 sec
+      Start 23: test_motion_search_range
+14/32 Test #25: test_public_api .....................   Passed    0.00 sec
+      Start 20: test_logger_wiring
+15/32 Test #13: test_encode_i4x4 ....................   Passed    0.01 sec
+      Start 22: test_motion_search_fast
+16/32 Test #20: test_logger_wiring ..................   Passed    0.00 sec
+      Start  5: test_decode_flat
+17/32 Test #14: test_encode_iframe ..................   Passed    0.01 sec
+      Start  1: test_alloc_failure
+18/32 Test #23: test_motion_search_range ............   Passed    0.01 sec
+      Start  6: test_decode_flat_multi
+19/32 Test  #5: test_decode_flat ....................   Passed    0.00 sec
+      Start 26: test_rgb565
+20/32 Test #22: test_motion_search_fast .............   Passed    0.01 sec
+      Start 31: test_sps_pps
+21/32 Test  #6: test_decode_flat_multi ..............   Passed    0.00 sec
+      Start 16: test_encode_pslice_intra_fallback
+22/32 Test #26: test_rgb565 .........................   Passed    0.00 sec
+      Start 27: test_rgb666
+23/32 Test  #1: test_alloc_failure ..................   Passed    0.00 sec
+      Start  7: test_decode_iframe
+24/32 Test #31: test_sps_pps ........................   Passed    0.00 sec
+      Start  2: test_bitreader
+25/32 Test #27: test_rgb666 .........................   Passed    0.00 sec
+      Start  4: test_decode_debug
+26/32 Test  #2: test_bitreader ......................   Passed    0.00 sec
+      Start 24: test_nal
+27/32 Test  #7: test_decode_iframe ..................   Passed    0.00 sec
+      Start 30: test_slice_header
+28/32 Test #24: test_nal ............................   Passed    0.00 sec
+      Start 28: test_rgb888
+29/32 Test  #4: test_decode_debug ...................   Passed    0.00 sec
+30/32 Test #16: test_encode_pslice_intra_fallback ...   Passed    0.01 sec
+31/32 Test #30: test_slice_header ...................   Passed    0.00 sec
+32/32 Test #28: test_rgb888 .........................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 32
+
+Total Test time (real) =   0.08 sec

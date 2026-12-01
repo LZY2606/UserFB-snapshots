@@ -10,6 +10,7 @@
 # generic CMake code if special IDF-specific logic is required."
 if(ESP_PLATFORM)
     idf_component_register(
+        SRCS "src/encoder/h264_partition_search.cpp"
         INCLUDE_DIRS "src" "src/common" "src/decoder" "src/encoder"
     )
     return()
@@ -32,12 +33,17 @@ project(TinyH264 CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Header-only library target: no .cpp files of its own, so this is an
-# INTERFACE target - it only contributes an include path and a C++17
-# requirement to whatever links against it.
-add_library(TinyH264 INTERFACE)
+# The codec is header-only except for the optional partition-search rule
+# engine (src/encoder/h264_partition_search.cpp, the out-of-line decision
+# implementation behind SoftwareEncoder::setPartitionSearch()). Build that
+# one production translation unit into a small static library so every
+# native test links it; the run.sh task builds compile the same src/*.cpp
+# glob directly instead. The include dirs/ C++17 requirement are PUBLIC so
+# consumers (the test executables and any add_subdirectory user) inherit
+# them exactly as the old INTERFACE target provided.
+add_library(TinyH264 STATIC src/encoder/h264_partition_search.cpp)
 add_library(TinyH264::TinyH264 ALIAS TinyH264)
-target_include_directories(TinyH264 INTERFACE
+target_include_directories(TinyH264 PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/common
     ${CMAKE_CURRENT_SOURCE_DIR}/src/decoder
@@ -47,7 +53,7 @@ target_include_directories(TinyH264 INTERFACE
 # just this build of it), so a project linking against TinyH264 without
 # C++17 enabled should fail to configure rather than fail with confusing
 # compiler errors deep inside a header.
-target_compile_features(TinyH264 INTERFACE cxx_std_17)
+target_compile_features(TinyH264 PUBLIC cxx_std_17)
 
 # Only build the test suite when this is the top-level CMake project
 # (i.e. not when some other project add_subdirectory()s this one just to

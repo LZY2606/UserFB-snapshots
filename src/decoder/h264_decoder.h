@@ -200,6 +200,16 @@ class SoftwareDecoder {
   const Frame& frame() const { return curFrame_; }
 
   /**
+   * The per-picture macroblock metadata table for the most recently decoded
+   * picture (valid after next() returns DecodeStatus::kOk - it is reset at
+   * the start of each picture's first slice). Exposed for tests and
+   * diagnostics that need the saved partition list
+   * (MacroblockInfo::partitions[], up to 16 P_8x8 sub-partitions per MB),
+   * per-4x4 MV grids or nnz counts; ordinary pixel consumers use frame().
+   */
+  const MbInfoTable& mbInfoTable() const { return mbInfo_; }
+
+  /**
    * The SPS in effect for the most recently decoded picture's slices
    * (valid after next() returns DecodeStatus::kOk) - e.g. for its
    * declared frame rate, Sps::frameRate(). Default-constructed

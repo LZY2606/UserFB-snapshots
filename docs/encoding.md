@@ -5,9 +5,14 @@ deliberately kept simple for a real-time embedded target rather than
 maximally compression-efficient: I_16x16 and I_4x4 intra macroblocks
 (SAD-based mode decision, no full rate-distortion optimization), P_16x16
 and P_Skip inter macroblocks against a single reference frame (small
-integer-pel-only motion search - no sub-pel refinement, no P_16x8/
-P_8x16/P_8x8 sub-partitions, no multi-reference), automatic per-
-macroblock Intra fallback within a P-slice when motion-compensated
+integer-pel-only motion search - no sub-pel refinement), plus an
+**opt-in exhaustive partition-motion mode**
+(`setPartitionSearch(true)`) that additionally codes P_16x8, P_8x16 and
+P_8x8 (with per-8x8 8x8/8x4/4x8/4x4 sub-partitions) under a fixed
+SAD-plus-Exp-Golomb-bit rulebook - see
+[Partition search](partition-search.md); the default off path stays
+P_16x16/P_Skip only and is byte-identical to earlier releases. Automatic
+per-macroblock Intra fallback within a P-slice when motion-compensated
 prediction is a poor match (scene cuts, occlusion, content entering/
 leaving the search range), and simple real-time-appropriate rate
 control.
@@ -182,6 +187,31 @@ optimization's own setter individually as more get added over time:
 encoder.setAllOptimizationsActive(true);  // == setMotionSearchAlgorithm(Fast) today
 ```
 
+**Partition motion search (P_16x8 / P_8x16 / P_8x8)**:
+`setPartitionSearch(true)` switches the P-macroblock decision from the
+single 16x16 region to an exhaustive, deterministic partition search over
+all four big shapes and (for P_8x8) all four sub-shapes per 8x8 quadrant.
+Each candidate displacement is scored with the real H.264 neighbor
+predictor/MVD and `raw SAD + L * Exp-Golomb syntax bits`
+(`L = 1 + floor(QP/6)`), with the task-specified tie-breaks and sequential
+state rules; the winning partitions drive one shared whole-MB prediction,
+residual/CAVLC pass and deblocked reconstruction. It stays single-reference,
+integer-pel and CAVLC-only, works with every YUV/RGB/YUYV entry point and
+with fixed QP or rate control, and toggling it mid-stream does not reset the
+reference. Defaults to `false` (original stream byte-identical; the Fast/
+Exhaustive algorithm choice only governs that off path). The software
+encoder returns `true`; the ESP32-P4 hardware backend explicitly rejects
+`true` (returns `false`). The full rulebook, the decoder's saved
+up-to-16-partition list and the verification layout are documented in
+[Partition search](partition-search.md), with a runnable example at
+[`examples/PartitionSearchExample`](../examples/PartitionSearchExample/partition_search_example.cpp)
+and the registered task suite `test/native/test_partition_search_task.cpp`
+(`bash task_support/run.sh target`).
+
+```cpp
+encoder.setPartitionSearch(true);   // opt-in; default is false
+```
+
 For source data that isn't already three separate Y/U/V planes,
 `encodeFrameRgb888()`/`encodeFrameRgb666()`/`encodeFrameRgb565()`/
 `encodeFrameYuv422()` take a single packed-pixel source buffer instead
@@ -256,6 +286,12 @@ While hardware mode is active:
     // ignored - hardware mode is active; setQp() controls quality instead
   }
   ```
+- `setPartitionSearch(true)` is a software-pipeline feature with no
+  hardware equivalent: the `HwEncoderP4` override logs a warning and returns
+  `false` (leaving partition search off) instead of silently ignoring the
+  request. To use partitioned P frames on an ESP32-P4 build, call
+  `encoder.setUseHardware(false)` and then `setPartitionSearch(true)` to
+  route through the inherited software encoder.
 - A real hardware encode failure falls back to the software encoder
   automatically from then on, rather than returning `0` to the caller -
   see [Logging](logging.md) for how that (and every other failure path

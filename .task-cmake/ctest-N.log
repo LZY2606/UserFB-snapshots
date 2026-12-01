@@ -1,0 +1,35 @@
+Test project /Users/lzy/pro/UserFB/workspace/RE20261125BZ02204/attempts/20261201T160256209964Z/repo/.task-cmake
+  Test  #1: test_alloc_failure
+  Test  #2: test_bitreader
+  Test  #3: test_cavlc_tables
+  Test  #4: test_decode_debug
+  Test  #5: test_decode_flat
+  Test  #6: test_decode_flat_multi
+  Test  #7: test_decode_iframe
+  Test  #8: test_decode_multiframe
+  Test  #9: test_decode_multiframe_nodbf
+  Test #10: test_decode_multiref
+  Test #11: test_encode_autoframe
+  Test #12: test_encode_color_formats
+  Test #13: test_encode_i4x4
+  Test #14: test_encode_iframe
+  Test #15: test_encode_pframe
+  Test #16: test_encode_pslice_intra_fallback
+  Test #17: test_encode_ratecontrol
+  Test #18: test_encode_setters
+  Test #19: test_lifecycle
+  Test #20: test_logger_wiring
+  Test #21: test_max_dimension
+  Test #22: test_motion_search_fast
+  Test #23: test_motion_search_range
+  Test #24: test_nal
+  Test #25: test_public_api
+  Test #26: test_rgb565
+  Test #27: test_rgb666
+  Test #28: test_rgb888
+  Test #29: test_scale
+  Test #30: test_slice_header
+  Test #31: test_sps_pps
+  Test #32: test_yuv420
+
+Total Tests: 32

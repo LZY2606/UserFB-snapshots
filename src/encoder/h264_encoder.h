@@ -7,6 +7,7 @@
 #include "h264_color_convert.h"
 #include "h264_macroblock_encode.h"
 #include "h264_macroblock_encode_inter.h"
+#include "h264_partition_search.h"
 #include "h264_nal_writer.h"
 #include "h264_sps_pps_writer.h"
 #include "../common/h264_frame.h"
@@ -398,6 +399,59 @@ class SoftwareEncoder {
   }
 
   /**
+   * Switches the optional *partition motion coding* decision on/off for P
+   * frames (default `false` - the original single-16x16-region path, whose
+   * output is byte-identical to every earlier release while this stays
+   * off; the MotionSearchAlgorithm Fast/Exhaustive choice above only
+   * selects the search used by that off path).
+   *
+   * When `true`, every P macroblock is decided by the exhaustive rulebook
+   * in encoder/h264_partition_search.h (documented in full in
+   * docs/partition-search.md): all four big shapes P_16x16, P_16x8
+   * (top/bottom order), P_8x16 (left/right) and P_8x8 (four quadrants in
+   * TL,TR,BL,BR order, each greedily choosing 8x8/8x4/4x8/4x4 sub
+   * partitions in H.264 syntax order) are evaluated from the same
+   * pre-macroblock neighbor state; every displacement in the
+   * setMotionSearchRange() +/-integer-pel window is scored as raw luma
+   * SAD plus L times the exact mb_type/sub_mb_type/mvd_l0 Exp-Golomb bit
+   * count with L = 1 + floor(current picture QP / 6), using the real
+   * H.264 neighbor predictor for each partition's MVD; deterministic
+   * tie-breaks (candidate: cost, SAD, |dx|+|dy|, mvY, mvX; shape: equal
+   * cost prefers the smaller mb_type/sub_mb_type code) make the result
+   * independent of enumeration order. The winner is then carried through
+   * the real partition prediction plane, the one whole-MB residual
+   * transform/CAVLC pass, the per-4x4 MV grid and the deblocked
+   * reconstruction reference - partitions are never encoded as separate
+   * macroblocks (no reset nC/QP). P_Skip and the Intra-in-P fallback keep
+   * their existing rules, with the skip test covering ALL partitions and
+   * the intra comparison using the winning plan's total raw SAD.
+   *
+   * Scope stays deliberately narrow: single reference, integer-pel only
+   * (no sub-pel), 8-bit YUV 4:2:0 (the RGB/YUYV entry points convert to
+   * the same planes and therefore work unchanged), CAVLC, no B frames,
+   * and the existing width/height/search-range ceilings. Toggling this
+   * mid-stream does NOT reset the reference picture or frame numbering -
+   * the next P frame simply uses whichever path is current against the
+   * same most-recently-reconstructed reference. Rate control keeps
+   * choosing the one picture QP and feedback still runs once per actually
+   * written picture.
+   *
+   * The software encoder always supports this and returns `true`. The
+   * ESP32-P4 hardware backend (HwEncoderP4) has no partition decision of
+   * its own and explicitly rejects `true` (returns false, leaves the
+   * software setting off for the hardware path); callers should treat a
+   * false return as "partition search not active". Virtual and
+   * bool-returning for the same subclass-rejection reason as the other
+   * software-only setters.
+   */
+  virtual bool setPartitionSearch(bool enable) {
+    partitionSearch_ = enable;
+    return true;
+  }
+  /// Whether the exhaustive partition-motion path is enabled - see setPartitionSearch().
+  bool partitionSearch() const { return partitionSearch_; }
+
+  /**
    * Overrides the H264_MAX_WIDTH/H264_MAX_HEIGHT compile-time defaults
    * (h264_config.h) for this Encoder instance's own picture-buffer,
    * per-macroblock-metadata, and color-conversion-scratch allocation
@@ -774,6 +828,28 @@ class SoftwareEncoder {
       mbInfo_.beginMb(mbX, mbY, ctx.sliceId);
       ctx.mbX = mbX;
       ctx.mbY = mbY;
+
+      /*
+       * Opt-in partition-motion path (setPartitionSearch(true)): the
+       * exhaustive P_16x16/P_16x8/P_8x16/P_8x8 decision plus the shared
+       * skip/intra rules lives in h264_partition_search.h. When the switch
+       * is off (the default) execution falls through to the original
+       * single-16x16-region path below unchanged, so existing streams are
+       * byte-identical and the Fast/Exhaustive algorithm selection keeps
+       * governing only that path.
+       */
+      if (partitionSearch_) {
+        qpRunning = encodePartitionedMacroblock(
+            sliceW, ctx, refFrame_, qpRunning, qp, motionSearchRange_,
+            pendingSkipRun);
+        if (sliceW.error()) {
+          H264LOG.error("encodePFrame: slice scratch buffer overflowed in "
+                        "partition search at mb(%d,%d)",
+                        ctx.mbX, ctx.mbY);
+          return 0;
+        }
+        continue;
+      }
 
       int16_t bestMv[2];
       int interSad = motionSearchAlgorithm_ == MotionSearchAlgorithm::Fast
@@ -1357,6 +1433,7 @@ class SoftwareEncoder {
   int motionSearchRange_ = 8;  ///< +/-pixel search window, see setMotionSearchRange()
   MotionSearchAlgorithm motionSearchAlgorithm_ =
       MotionSearchAlgorithm::Exhaustive;  ///< see setMotionSearchAlgorithm()
+  bool partitionSearch_ = false;  ///< opt-in exhaustive P partition search, see setPartitionSearch()
 };
 
 }  // namespace tinyh264

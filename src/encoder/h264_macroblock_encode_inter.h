@@ -412,40 +412,25 @@ inline bool wouldHaveZeroResidual(MbEncodeContext& ctx,
 }
 
 /**
- * Writes one P_L0_16x16 macroblock's bitstream (mb_type, mvd_l0, cbp,
- * mb_qp_delta, luma/chroma residual) and reconstructs it into ctx.frame,
- * from a residual already computed by computeInterResidual() for the same
- * (mvX,mvY) - the "bitstream writing" half of what used to be one
- * monolithic encodeMacroblockInter16x16() (see that function, now just a
- * thin compute-then-finish wrapper, and computeInterResidual()'s own
- * comment for why this split exists). `mb` is copied into
- * ctx.mbInfo->at(ctx.mbX, ctx.mbY) as-is (its cbpLuma/cbpChroma/mv/refIdx
- * were already set by computeInterResidual()); only qpY/nnz are filled in
- * here, since those depend on whether this macroblock actually has
- * residual to code. Returns the running QP after this macroblock (see the
- * mb_qp_delta gating note below - same "only coded if there's residual"
- * rule as I_4x4, not I_16x16's unconditional one).
+ * The CBP/QP/residual-and-reconstruction tail of an Inter macroblock's
+ * bitstream, shared by the P_L0_16x16 writer (finishInterMacroblock()) and
+ * the partition-search writer (h264_partition_search.h): by the time this
+ * runs, the mb_type/sub_mb_type/mvd syntax (the partition header) has
+ * already been written and `mb` (the table entry) already carries its
+ * cbpLuma/cbpChroma and per-4x4 MV grid. Writes coded_block_pattern,
+ * mb_qp_delta (only when there is residual - same gate as the old
+ * P_L0_16x16 path), the 16 luma 4x4 CAVLC blocks (with the same per-block
+ * nC context and nnz fill) and the chroma residual, and reconstructs every
+ * coded block into ctx.frame exactly as the decoder will. Returns the
+ * running QP after this macroblock.
  */
-inline int finishInterMacroblock(BitWriter& bw, MbEncodeContext& ctx,
-                                  const MacroblockInfo& computedMb,
+inline int writeInterResidualTail(BitWriter& bw, MbEncodeContext& ctx,
+                                  MacroblockInfo& mb,
                                   int32_t lumaBlocks[16][16],
                                   int32_t chromaBlocks[2][4][16],
-                                  int32_t chromaDcGrid[2][4], int16_t mvX,
-                                  int16_t mvY, int qpPrev, int targetQp) {
-  MacroblockInfo& mb = ctx.mbInfo->at(ctx.mbX, ctx.mbY);
-  mb = computedMb;
+                                  int32_t chromaDcGrid[2][4], int qpPrev,
+                                  int targetQp) {
   int px0 = ctx.mbX * 16, py0 = ctx.mbY * 16;
-
-  // --- mb_type, ref_idx_l0, mvd_l0 ---------------------------------------
-  bw.ue(kPL0_16x16);
-  /*
-   * ref_idx_l0: decodeRefIdx() reads zero bits when numActiveRefs <= 1
-   * (this milestone's only case, single-reference) - nothing to write.
-   */
-  int16_t predMv[2];
-  predictMvGeneral(ctx, 0, 0, 4, 4, /*curRefIdx=*/0, -1, predMv);
-  bw.se(mvX - predMv[0]);
-  bw.se(mvY - predMv[1]);
 
   // --- coded_block_pattern (Inter uses kCbpInter, not kCbpIntra4x4) -----
   uint32_t cbpCode = 0;
@@ -498,6 +483,45 @@ inline int finishInterMacroblock(BitWriter& bw, MbEncodeContext& ctx,
   writeChromaResidual(bw, ctx, mb, targetQp, chromaBlocks, chromaDcGrid);
 
   return qpUsed;
+}
+
+/**
+ * Writes one P_L0_16x16 macroblock's bitstream (mb_type, mvd_l0, cbp,
+ * mb_qp_delta, luma/chroma residual) and reconstructs it into ctx.frame,
+ * from a residual already computed by computeInterResidual() for the same
+ * (mvX,mvY) - the "bitstream writing" half of what used to be one
+ * monolithic encodeMacroblockInter16x16() (see that function, now just a
+ * thin compute-then-finish wrapper, and computeInterResidual()'s own
+ * comment for why this split exists). `mb` is copied into
+ * ctx.mbInfo->at(ctx.mbX, ctx.mbY) as-is (its cbpLuma/cbpChroma/mv/refIdx
+ * were already set by computeInterResidual()); only qpY/nnz are filled in
+ * here, since those depend on whether this macroblock actually has
+ * residual to code. Returns the running QP after this macroblock (see the
+ * mb_qp_delta gating note below - same "only coded if there's residual"
+ * rule as I_4x4, not I_16x16's unconditional one).
+ */
+inline int finishInterMacroblock(BitWriter& bw, MbEncodeContext& ctx,
+                                  const MacroblockInfo& computedMb,
+                                  int32_t lumaBlocks[16][16],
+                                  int32_t chromaBlocks[2][4][16],
+                                  int32_t chromaDcGrid[2][4], int16_t mvX,
+                                  int16_t mvY, int qpPrev, int targetQp) {
+  MacroblockInfo& mb = ctx.mbInfo->at(ctx.mbX, ctx.mbY);
+  mb = computedMb;
+
+  // --- mb_type, ref_idx_l0, mvd_l0 ---------------------------------------
+  bw.ue(kPL0_16x16);
+  /*
+   * ref_idx_l0: decodeRefIdx() reads zero bits when numActiveRefs <= 1
+   * (this milestone's only case, single-reference) - nothing to write.
+   */
+  int16_t predMv[2];
+  predictMvGeneral(ctx, 0, 0, 4, 4, /*curRefIdx=*/0, -1, predMv);
+  bw.se(mvX - predMv[0]);
+  bw.se(mvY - predMv[1]);
+
+  return writeInterResidualTail(bw, ctx, mb, lumaBlocks, chromaBlocks,
+                                chromaDcGrid, qpPrev, targetQp);
 }
 
 /**

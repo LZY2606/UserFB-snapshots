@@ -91,6 +91,22 @@ inline void decodePSkipMacroblock(MbDecodeContext& ctx, int qpY) {
   }
 
   fillPartitionMv(mb, 0, 0, 4, 4, mv[0], mv[1], 0);
+  /*
+   * Save the (single, whole-MB) P_Skip partition in the same list the
+   * macroblock_layer() path fills, so later inspection/deblock/tooling sees
+   * the topology uniformly. P_Skip has no mb_type code on the wire, so the
+   * saved record uses the kMbPSkip type marker (0xFF).
+   */
+  mb.numPartitions = 1;
+  mb.partitions[0] = MbPartitionInfo();
+  mb.partitions[0].mbType = 0xFF;
+  mb.partitions[0].bx = 0;
+  mb.partitions[0].by = 0;
+  mb.partitions[0].pw = 4;
+  mb.partitions[0].ph = 4;
+  mb.partitions[0].refIdx = 0;
+  mb.partitions[0].mv[0] = (int16_t)mv[0];
+  mb.partitions[0].mv[1] = (int16_t)mv[1];
   motionCompensatePartition(ctx, 0, 0, 4, 4, mv[0], mv[1], 0);
 }
 
@@ -177,9 +193,33 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
   struct Part {
     int bx, by, pw, ph, dirSide;
     int8_t refIdx;
+    uint8_t mbType;     ///< raw mb_type code this part belongs to
+    uint8_t subMbType;  ///< sub_mb_type code for a P_8x8 quadrant part (0xFF otherwise)
+    uint8_t quadrant;   ///< P_8x8 quadrant index (0..3), 0xFF otherwise
   };
-  Part parts[4];
+  /*
+   * Capacity is kMaxMbPartitions (16), NOT 4: a P_8x8 macroblock whose four
+   * 8x8 quadrants all use P_4x4 signals 4 sub-partitions per quadrant = 16
+   * motion partitions. The previous `Part parts[4]` scratch array overflowed
+   * stack/heap metadata for exactly those legal streams, which is why the
+   * decoder's small-partition expansion could not serve as a correctness
+   * reference for full sub-partition streams. Every append below is bounds
+   * checked against the same 16-entry limit the saved
+   * MacroblockInfo::partitions[] list uses.
+   */
+  Part parts[kMaxMbPartitions];
   int numParts = 0;
+  auto addPart = [&](int bx, int by, int pw, int ph, int dirSide, int8_t r,
+                     uint8_t mbTypeCode, uint8_t subTypeCode = 0xFF,
+                     uint8_t quad = 0xFF) -> bool {
+    if (numParts >= kMaxMbPartitions) {
+      H264LOG.error("decodeMacroblockInter: more than %d partitions at mb(%d,%d)",
+                    kMaxMbPartitions, ctx.mbX, ctx.mbY);
+      return false;
+    }
+    parts[numParts++] = {bx, by, pw, ph, dirSide, r, mbTypeCode, subTypeCode, quad};
+    return true;
+  };
 
   if (mbTypeRaw == kPL0_16x16) {
     int8_t r;
@@ -188,7 +228,7 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
                      ctx.mbX, ctx.mbY);
       return false;
     }
-    parts[numParts++] = {0, 0, 4, 4, -1, r};
+    if (!addPart(0, 0, 4, 4, -1, r, (uint8_t)mbTypeRaw)) return false;
   } else if (mbTypeRaw == kPL0_L0_16x8) {
     int8_t r0, r1;
     if (!decodeRefIdx(br, ctx.numActiveRefs, &r0) ||
@@ -197,8 +237,8 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
                      ctx.mbX, ctx.mbY);
       return false;
     }
-    parts[numParts++] = {0, 0, 4, 2, 1, r0};
-    parts[numParts++] = {0, 2, 4, 2, 0, r1};
+    if (!addPart(0, 0, 4, 2, 1, r0, (uint8_t)mbTypeRaw) ||
+        !addPart(0, 2, 4, 2, 0, r1, (uint8_t)mbTypeRaw)) return false;
   } else if (mbTypeRaw == kPL0_L0_8x16) {
     int8_t r0, r1;
     if (!decodeRefIdx(br, ctx.numActiveRefs, &r0) ||
@@ -207,8 +247,8 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
                      ctx.mbX, ctx.mbY);
       return false;
     }
-    parts[numParts++] = {0, 0, 2, 4, 0, r0};
-    parts[numParts++] = {2, 0, 2, 4, 2, r1};
+    if (!addPart(0, 0, 2, 4, 0, r0, (uint8_t)mbTypeRaw) ||
+        !addPart(2, 0, 2, 4, 2, r1, (uint8_t)mbTypeRaw)) return false;
   } else {
     /*
      * P_8x8 / P_8x8ref0: four 8x8 (2x2 in 4x4 units) quadrants, each with
@@ -222,6 +262,13 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
       H264LOG.error("decodeMacroblockInter: bitstream error reading sub_mb_type at mb(%d,%d)",
                      ctx.mbX, ctx.mbY);
       return false;
+    }
+    for (int i = 0; i < 4; i++) {
+      if (subType[i] > kSub4x4) {
+        H264LOG.error("decodeMacroblockInter: illegal sub_mb_type %u at mb(%d,%d) quadrant %d",
+                      subType[i], ctx.mbX, ctx.mbY, i);
+        return false;
+      }
     }
 
     int8_t quadRefIdx[4];
@@ -240,27 +287,53 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
     for (int q = 0; q < 4; q++) {
       int qx = quadX[q], qy = quadY[q];
       int8_t r = quadRefIdx[q];
+      uint8_t st = (uint8_t)subType[q];
       switch (subType[q]) {
         case kSub8x8:
-          parts[numParts++] = {qx, qy, 2, 2, -1, r};
+          if (!addPart(qx, qy, 2, 2, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q))
+            return false;
           break;
         case kSub8x4:
-          parts[numParts++] = {qx, qy, 2, 1, -1, r};
-          parts[numParts++] = {qx, qy + 1, 2, 1, -1, r};
+          if (!addPart(qx, qy, 2, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q) ||
+              !addPart(qx, qy + 1, 2, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q))
+            return false;
           break;
         case kSub4x8:
-          parts[numParts++] = {qx, qy, 1, 2, -1, r};
-          parts[numParts++] = {qx + 1, qy, 1, 2, -1, r};
+          if (!addPart(qx, qy, 1, 2, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q) ||
+              !addPart(qx + 1, qy, 1, 2, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q))
+            return false;
           break;
         case kSub4x4:
-        default:
-          parts[numParts++] = {qx, qy, 1, 1, -1, r};
-          parts[numParts++] = {qx + 1, qy, 1, 1, -1, r};
-          parts[numParts++] = {qx, qy + 1, 1, 1, -1, r};
-          parts[numParts++] = {qx + 1, qy + 1, 1, 1, -1, r};
+          if (!addPart(qx, qy, 1, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q) ||
+              !addPart(qx + 1, qy, 1, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q) ||
+              !addPart(qx, qy + 1, 1, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q) ||
+              !addPart(qx + 1, qy + 1, 1, 1, -1, r, (uint8_t)mbTypeRaw, st, (uint8_t)q))
+            return false;
           break;
+        default:  // unreachable: subType validated above
+          return false;
       }
     }
+  }
+
+  /*
+   * Save the complete, wire-order partition list on the MacroblockInfo
+   * before processing the MVs: numParts <= kMaxMbPartitions by construction
+   * (the addPart() bounds checks above), and mb was just reset to its
+   * default at the top of this function so numPartitions starts at 0.
+   */
+  mb.numPartitions = (uint8_t)numParts;
+  for (int i = 0; i < numParts; i++) {
+    MbPartitionInfo& saved = mb.partitions[i];
+    saved = MbPartitionInfo();
+    saved.mbType = parts[i].mbType;
+    saved.subMbType = parts[i].subMbType;
+    saved.quadrant = parts[i].quadrant;
+    saved.bx = (uint8_t)parts[i].bx;
+    saved.by = (uint8_t)parts[i].by;
+    saved.pw = (uint8_t)parts[i].pw;
+    saved.ph = (uint8_t)parts[i].ph;
+    saved.refIdx = parts[i].refIdx;
   }
 
 #ifdef TINYH264_DEBUG_MB
@@ -283,6 +356,8 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
             parts[i].bx, parts[i].by, parts[i].pw, parts[i].ph, parts[i].refIdx,
             pred[0], pred[1], mvd[0], mvd[1], mv[0], mv[1]);
 #endif
+    mb.partitions[i].mv[0] = mv[0];
+    mb.partitions[i].mv[1] = mv[1];
     fillPartitionMv(mb, parts[i].bx, parts[i].by, parts[i].pw, parts[i].ph,
                      mv[0], mv[1], parts[i].refIdx);
     motionCompensatePartition(ctx, parts[i].bx, parts[i].by, parts[i].pw,

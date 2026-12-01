@@ -284,6 +284,17 @@ class TinyH264Decoder {
   int strideUV() const { return decoder_.frame().strideC; } ///< bytes per row of u()/v()
 
   /**
+   * The most recently decoded picture's per-macroblock metadata (valid
+   * inside the frame callback and after decodeNext()/write() produced a
+   * frame): the saved wire-order partition list
+   * (`MbInfoTable::at(mbX,mbY).partitions`, up to 16 entries for a full
+   * P_8x8/P_4x4 macroblock), the expanded per-4x4 MV/refIdx grids, nnz
+   * counts and QP. Intended for tests and tooling; rendering code uses
+   * y()/u()/v().
+   */
+  const MbInfoTable& mbInfoTable() const { return decoder_.mbInfoTable(); }
+
+  /**
    * Sets an output scale factor applied by the toRGB565()/toRGB666()/
    * toRGB888()/toYUV420() conversion methods below (both whole-frame and
    * windowed/tiled overloads) - useful when the decoded resolution is

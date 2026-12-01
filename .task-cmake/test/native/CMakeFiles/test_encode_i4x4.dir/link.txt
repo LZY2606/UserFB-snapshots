@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_encode_i4x4.dir/test_encode_i4x4.cpp.o -o test_encode_i4x4  ../../libTinyH264.a

@@ -38,9 +38,13 @@ Streams using any of the above are detected and rejected
 `TinyH264Encoder`, the matching encoder, supports I_16x16/I_4x4 intra
 and P_16x16/P_Skip inter macroblocks with automatic per-macroblock
 Intra fallback on a poor motion match (single reference frame, integer-
-pel-only motion search - no P_16x8/P_8x16/P_8x8 sub-partitions, no
-multi-reference) plus simple rate control - see [Encoding](encoding.md)
-for full scope and usage.
+pel-only motion search, no multi-reference) plus simple rate control.
+An opt-in `setPartitionSearch(true)` additionally codes P_16x8/P_8x16
+and P_8x8 with per-8x8 8x8/8x4/4x8/4x4 sub-partitions under the
+documented exhaustive SAD+bit rulebook ([Partition search](partition-search.md));
+the default off path remains P_16x16/P_Skip and byte-identical. The
+ESP32-P4 hardware backend rejects the partition request. See
+[Encoding](encoding.md) for full scope and usage.
 
 On ESP32-P4, `TinyH264Encoder` also has an alternative, dedicated
 hardware H.264 encoder path (`HwEncoderP4`) - a genuinely different

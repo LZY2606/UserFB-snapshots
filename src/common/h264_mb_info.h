@@ -34,6 +34,37 @@ enum MbType {
 };
 
 /**
+ * One motion partition as actually signaled on the wire for a macroblock
+ * (the decoder-side saved partition list the partition-search milestone
+ * added): the rectangle in 4x4-grid units ((bx,by) top-left, pw x ph
+ * cells), the raw mb_type/sub_mb_type codes it belongs to, its ref_idx and
+ * its final/predicted/difference MVs in quarter-luma-sample units. A
+ * P_8x8 macroblock with every quadrant split into P_4x4 carries exactly
+ * 16 entries - the per-MB maximum (four 8x8 quadrants x four 4x4
+ * sub-partitions); P_16x16 carries 1, P_16x8/P_8x16 carry 2, a mixed
+ * P_8x8 layout carries 1..16 depending on the four sub_mb_type choices.
+ * The per-4x4 mv[]/refIdx[] grid below stays the expansion every neighbor
+ * lookup/deblock/CAVLC-nC consumer reads; this list additionally preserves
+ * the actual partition topology for inspection and as the correctness
+ * reference for sub-partition streams (the old decoder only kept a local
+ * `Part parts[4]` scratch array, which overflowed once a P_8x8 MB had more
+ * than four partitions).
+ */
+struct MbPartitionInfo {
+  int16_t mv[2] = {0, 0};   ///< final MV (pred + mvd), quarter-luma-sample units
+  uint8_t bx = 0, by = 0;   ///< partition top-left in the MB's 4x4 block grid (0..3)
+  uint8_t pw = 4, ph = 4;   ///< partition size in 4x4 grid cells (1..4)
+  uint8_t mbType = 0;       ///< raw P-slice mb_type code (0..4); 0xFF for P_Skip
+  uint8_t subMbType = 0xFF;  ///< sub_mb_type code (0..3) for a P_8x8 quadrant part; 0xFF otherwise
+  uint8_t quadrant = 0xFF;  ///< P_8x8 quadrant index 0..3 (TL,TR,BL,BR); 0xFF otherwise
+  int8_t refIdx = 0;        ///< ref_idx_l0 (always 0 in this single-reference scope)
+};
+
+/// Maximum number of motion partitions one macroblock can signal (P_8x8,
+/// all four quadrants split to P_4x4).
+constexpr int kMaxMbPartitions = 16;
+
+/**
  * Everything about a decoded macroblock that a *later* macroblock in the
  * same picture needs for spatial prediction: intra mode/CAVLC-nC context
  * (clause 9.2.1, 8.3), and (once the whole picture is reconstructed) the
@@ -79,6 +110,19 @@ struct MacroblockInfo {
    * kMbPSkip/kMbInter (always 0 for P_Skip, clause 8.4.1.1).
    */
   int8_t refIdx[16] = {0};
+
+  /**
+   * The saved, wire-order motion-partition list (see MbPartitionInfo),
+   * populated by the P-slice decoder for every Inter/P_Skip macroblock
+   * and by the partition-search encoder's chosen plan. `numPartitions` is
+   * 0 for Intra macroblocks and 1..kMaxMbPartitions otherwise. The
+   * mv[16][2]/refIdx[16] grids above are the expanded form every existing
+   * consumer uses; this list is the topology-preserving record the
+   * partition milestone added (and the capacity fix for full P_8x8
+   * sub-partition streams).
+   */
+  MbPartitionInfo partitions[kMaxMbPartitions];
+  uint8_t numPartitions = 0;
 
   /**
    * True for any of the three Intra macroblock types (as opposed to
