@@ -83,6 +83,15 @@ bool Interaction::BSDF(glm::dvec3& bsdf_absIdotN, const glm::dvec3& world_wi, do
 
 glm::dvec3 Interaction::BSDF(const glm::dvec3& wo, const glm::dvec3& wi, double &pdf, bool flux, bool wi_dirac_delta) const
 {
+    // The layered coating is a smooth opaque reflective BSDF that replaces
+    // every other scattering term. It uses the same response for radiance
+    // and photon flux evaluation since no index-of-refraction boundary is
+    // crossed inside the stack.
+    if (material->layered)
+    {
+        return material->layeredReflection(wi, wo, pdf);
+    }
+
     double cos_theta = wo.z;
     if(material->rough_specular)
     {
@@ -158,6 +167,11 @@ void Interaction::selectType()
     if (material->perfect_mirror || material->complex_ior)
     {
         type = REFLECT;
+    }
+    else if (material->layered)
+    {
+        // Smooth opaque reflection; no INTERACTION random variate is consumed.
+        type = DIFFUSE;
     }
     else if (n2 < 1.0)
     {

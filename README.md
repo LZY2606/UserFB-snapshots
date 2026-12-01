@@ -314,6 +314,67 @@ and the same for `Y` and `Z`. The constant illuminant is also the reason why the
 
 ___
 
+### Layered Scattering Coating
+
+<details><summary>The optional <code>layered</code> field defines a thick, multiply-scattering coating over a closed Lambert substrate.</summary><br>
+
+A `layered` material models a stack of participating slabs whose light can scatter back and forth any number of times before leaving the top surface. It is a finite-angle, all-orders solution rather than a sum of per-layer single-bounce colors. The model assumes a single shared index of refraction, parallel planar interfaces and isotropic volume scattering; refraction and microfacet interfaces are not extended. When present, `layered` replaces every other scattering term of the material (diffuse, specular and transmission). `emittance` stays independent and is preserved, and the coating cannot be combined with `transparency`, `perfect_mirror` or a complex `ior`.
+
+```json
+"coated": {
+  "layered": {
+    "ordinates": 8,
+    "substrate": [0.6, 0.2, 0.7],
+    "layers": [
+      { "tau": 1.3, "albedo": [0.8, 0.4, 0.2] },
+      { "tau": 0.7, "albedo": [0.3, 0.9, 0.5] }
+    ]
+  }
+}
+```
+
+The `layers` array is ordered from the outside (eye side) to the inside. Each layer has an optical thickness `tau` and a single-scattering `albedo` per RGB channel. Constraints: `ordinates` is an integer in [2, 24], at most 16 layers are allowed, each `tau` is in [0, 80], the total thickness is at most 80, and every albedo as well as the `substrate` reflectance must be finite and in [0, 1]. Invalid configurations throw `std::invalid_argument`.
+
+#### Discrete ordinate model
+
+Each hemisphere is divided into `N = ordinates` complete azimuthal rings with cosines
+
+<pre><code>mu_j = (j + 0.5) / N,    j = 0..N-1,
+dOmega = 2*pi/N  per ring,    Q_j = 2*pi*mu_j/N  (projected weight).</code></pre>
+
+Every RGB channel independently solves the coupled ordinate equations over the signed ordinates of both hemispheres, with optical depth `tau` pointing toward the substrate:
+
+<pre><code>mu_i dL_i/dtau = -L_i + (a / (2N)) sum_k L_k.</code></pre>
+
+Radiance is continuous between layers, and the closed Lambert substrate sets the upwelling radiance to `substrate/pi` times the projected integral of the downward radiance. The boundary value problem is solved exactly for all scattering orders (no single-scattering approximation, empirical energy compensation or bounce truncation), producing a two-terminal operator with top/bottom reflection and bidirectional transmission; inter-layer round trips are summed as an infinite geometric series.
+
+The top reflection matrix satisfies `L_up[i] = sum_j R[i,j] L_down[j]`, so the effective ring-constant BRDF is `R[i,j] / Q_j`. A real direction maps to ring `min(N-1, floor(N*mu))`; the azimuth does not change the response and no interpolation is performed. Directions outside the upper hemisphere evaluate to zero. Ring selection for sampling uses the Rec.709 luminance of this response times the projected ring weight, the direction is then sampled continuously with the projected (cosine) measure inside the ring and a uniform azimuth, and the matching solid-angle PDF is returned. A fully black response row yields zero weight and zero PDF and is never resampled onto a non-black ring.
+
+The same solved operator is shared read-only by every surface and camera that use the material, and it is the single BSDF used by the path tracer (area-light next-event estimation, continuation MIS) and by the photon mapper's flux entry.
+
+#### C++ interface
+
+`source/material/layered.hpp` exposes the sampleable BSDF directly:
+
+```cpp
+struct OpticalLayer { double tau; glm::dvec3 albedo; };
+
+class LayeredBSDF {
+public:
+    LayeredBSDF(const std::vector<OpticalLayer>& layers,
+                glm::dvec3 substrate, std::size_t N);
+    glm::dvec3 evaluate(const glm::dvec3& wo, const glm::dvec3& wi, double& pdf) const;
+    glm::dvec3 sample(const glm::dvec3& wo, double u, double v, double& pdf) const;
+    glm::dvec3 directionalAlbedo(std::size_t outgoingRing) const;
+};
+```
+
+The local frame has its z axis pointing toward the eye; `u` performs ring selection and the conditional within-ring remap, while `v` samples the azimuth. With no layers the result is exactly the Lambert substrate, and splitting one slab into two layers of the same medium leaves the operator unchanged. The lower-level two-terminal operators used to build the stack live in `source/material/layer-operator.hpp`.
+
+</details>
+
+___
+
 ### Vertices
 
 <details><summary>The <code>vertices</code> object contains a map of vertex sets.</summary><br>

@@ -57,7 +57,21 @@ Ray::Ray(const Interaction &ia) :
         {
             diffuse_depth++;
             auto u = Sampler::get<Dim::BSDF, 2>();
-            direction = ia.shading_cs.from(Sampling::cosWeightedHemi(u[0], u[1]));
+            if (ia.material->layered)
+            {
+                // Sample the layered BSDF in the local shading frame and
+                // transform the incident direction back to world space.
+                // A fully black response returns the zero vector, which
+                // makes Interaction::sampleBSDF terminate the path.
+                glm::dvec3 local_wo = ia.shading_cs.to(ia.out);
+                double layered_pdf;
+                glm::dvec3 local_wi = ia.material->sampleLayered(local_wo, u[0], u[1], layered_pdf);
+                direction = ia.shading_cs.from(local_wi);
+            }
+            else
+            {
+                direction = ia.shading_cs.from(Sampling::cosWeightedHemi(u[0], u[1]));
+            }
             medium_ior = ia.n1;
             start += ia.normal * C::EPSILON;
             break;
