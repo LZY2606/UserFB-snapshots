@@ -28,7 +28,7 @@ test -s .task-build/output/record.ppm
 test -s .task-build/output/replay.ppm
 test -s .task-build/output/gradients.txt
 .task-build/artifact_probe .task-build/output
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/alpha_target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

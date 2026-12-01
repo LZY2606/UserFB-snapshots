@@ -139,6 +139,15 @@
 #include <cstddef>
 #include <vector>
 
+// Alpha capture is opt-in.  With CANVAS_ITY_ALPHA_CAPTURE defined the canvas
+// gains the begin/set/end alpha capture methods and records its real pixel
+// stores into an AlphaTape.  Without it the original single-header build is
+// untouched and never needs alpha_tape.cpp at link time.
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+#include "alpha_tape.hpp"
+#include <memory>
+#endif
+
 namespace canvas_ity
 {
 
@@ -1147,6 +1156,55 @@ public:
     ///
     void restore();
 
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+
+    // ======== ALPHA CAPTURE ========
+
+    /// @brief  Begin recording pixel stores for offline alpha fitting.
+    ///
+    /// The current floating-point, linear, premultiplied canvas is snapshotted
+    /// as the background and every subsequent composite, shadow composite,
+    /// clear, and direct pixel replacement is recorded in its original order.
+    /// Each parameter is a shared drawing-alpha variable in [0,1]; an empty
+    /// parameter vector is legal.  Fails, leaving the canvas untouched, when
+    /// a capture is already active, the dimensions exceed the tape limits, or
+    /// any parameter is non-finite or outside [0,1].  On success the active
+    /// parameter binding is reset to unbound (-1).
+    ///
+    /// @param parameters  the shared alpha variables, each finite in [0,1]
+    /// @return            true when the capture session was started
+    ///
+    bool begin_alpha_capture(
+        std::vector< double > const &parameters );
+
+    /// @brief  Bind the next drawing operations to one alpha parameter.
+    ///
+    /// While a capture is active, bound drawing calls use parameters[index]
+    /// in place of (without changing) the stored global_alpha.  The index -1
+    /// restores the unbound state, in which the recorded global_alpha is
+    /// used.  Fails outside a capture or with an out-of-range index.
+    ///
+    /// @param index  parameter index, or -1 to unbind
+    /// @return       true when the binding was accepted
+    ///
+    bool set_alpha_parameter(
+        int index );
+
+    /// @brief  Finish the capture and hand over the owned record.
+    ///
+    /// The resulting tape is independent of this canvas: later changes to
+    /// the canvas, brushes, or source images never affect it.  Fails,
+    /// leaving the output unchanged, when no capture is active.  On success
+    /// the session ends and the binding is reset to unbound.
+    ///
+    /// @param output  receives the completed tape
+    /// @return        true when a session was finalized
+    ///
+    bool end_alpha_capture(
+        AlphaTape &output );
+
+#endif // CANVAS_ITY_ALPHA_CAPTURE
+
 private:
     int size_x;
     int size_y;
@@ -1186,6 +1244,26 @@ private:
     rgba paint_pixel( xy, paint_brush const & );
     void render_shadow( paint_brush const & );
     void render_main( paint_brush const & );
+
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+    // The active session is owned by the canvas but is deliberately not part
+    // of the save/restore state stack.  The tag is the currently bound alpha
+    // parameter (-1 when unbound); it is saved and restored like the rest of
+    // the drawing state.
+    std::shared_ptr< AlphaCaptureData > alpha_data;
+    int alpha_parameter;
+    bool alpha_capture_active() const;
+    float effective_alpha() const;
+    void record_composite(
+        std::size_t pixel_index,
+        unsigned char kind,
+        unsigned char operation,
+        float clip,
+        rgba const &source );
+    void record_replacement(
+        std::size_t pixel_index,
+        rgba const &color );
+#endif // CANVAS_ITY_ALPHA_CAPTURE
 };
 
 }
@@ -2515,11 +2593,28 @@ void canvas::render_shadow(
             for ( ; x < to; ++x )
             {
                 rgba &back = bitmap[ y * size_x + x ];
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+                rgba shadow_source = shadow[
+                        static_cast< size_t >( y + border - top ) * width +
+                        static_cast< size_t >( x + border - left ) ] *
+                    shadow_color;
+                if ( alpha_capture_active() )
+                    record_composite(
+                        static_cast< std::size_t >( y * size_x + x ), 1,
+                        static_cast< unsigned char >( operation ),
+                        visibility, shadow_source );
+                rgba fore = effective_alpha() *
+                    shadow[
+                        static_cast< size_t >( y + border - top ) * width +
+                        static_cast< size_t >( x + border - left ) ] *
+                    shadow_color;
+#else
                 rgba fore = global_alpha *
                     shadow[
                         static_cast< size_t >( y + border - top ) * width +
                         static_cast< size_t >( x + border - left ) ] *
                     shadow_color;
+#endif
                 float mix_fore = operation & 1 ? back.a : 0.0f;
                 if ( operation & 2 )
                     mix_fore = 1.0f - mix_fore;
@@ -2576,10 +2671,23 @@ void canvas::render_main(
             for ( ; x < to; ++x )
             {
                 rgba &back = bitmap[ y * size_x + x ];
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+                rgba paint = paint_pixel(
+                    xy( static_cast< float >( x ) + 0.5f,
+                        static_cast< float >( y ) + 0.5f ), brush );
+                rgba source = coverage * paint;
+                if ( alpha_capture_active() )
+                    record_composite(
+                        static_cast< std::size_t >( y * size_x + x ), 0,
+                        static_cast< unsigned char >( operation ),
+                        visibility, source );
+                rgba fore = coverage * effective_alpha() * paint;
+#else
                 rgba fore = coverage * global_alpha *
                     paint_pixel( xy( static_cast< float >( x ) + 0.5f,
                                      static_cast< float >( y ) + 0.5f ),
                                  brush );
+#endif
                 float mix_fore = operation & 1 ? back.a : 0.0f;
                 if ( operation & 2 )
                     mix_fore = 1.0f - mix_fore;
@@ -2627,6 +2735,9 @@ canvas::canvas(
       face(),
       bitmap( new rgba[ width * height ] ),
       saves( 0 )
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+      , alpha_parameter( -1 )
+#endif
 {
     affine_matrix identity = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
     forward = identity;
@@ -3145,7 +3256,17 @@ void canvas::clear_rectangle(
     global_alpha = 1.0f;
     shadow_color.a = 0.0f;
     fill_brush.type = paint_brush::color;
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+    // A clear is always an unbound constant-alpha operation: detach any
+    // parameter binding for its duration and restore it afterwards.
+    int saved_alpha_parameter = alpha_parameter;
+    if ( alpha_capture_active() )
+        alpha_parameter = -1;
+#endif
     fill_rectangle( x, y, width, height );
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+    alpha_parameter = saved_alpha_parameter;
+#endif
     fill_brush.type = saved_type;
     shadow_color.a = saved_alpha;
     global_alpha = saved_global_alpha;
@@ -3402,8 +3523,15 @@ void canvas::put_image_data(
             rgba color = rgba(
                 image[ index + 0 ] / 255.0f, image[ index + 1 ] / 255.0f,
                 image[ index + 2 ] / 255.0f, image[ index + 3 ] / 255.0f );
-            bitmap[ canvas_y * size_x + canvas_x ] =
-                premultiplied( linearized( color ) );
+            rgba replacement = premultiplied( linearized( color ) );
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+            if ( alpha_capture_active() )
+                record_replacement(
+                    static_cast< std::size_t >(
+                        canvas_y * size_x + canvas_x ),
+                    replacement );
+#endif
+            bitmap[ canvas_y * size_x + canvas_x ] = replacement;
         }
 }
 
@@ -3431,6 +3559,11 @@ void canvas::save()
     state->mask = mask;
     state->face = face;
     state->saves = saves;
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+    // The binding travels with the saved drawing state; the capture session
+    // itself stays on the live canvas and never enters the stack.
+    state->alpha_parameter = alpha_parameter;
+#endif
     saves = state;
 }
 
@@ -3461,8 +3594,153 @@ void canvas::restore()
     face = state->face;
     saves = state->saves;
     state->saves = 0;
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+    alpha_parameter = state->alpha_parameter;
+    // A binding saved against an older, larger parameter array loses its
+    // meaning and reverts to unbound.
+    if ( alpha_parameter >= 0 &&
+         ( !alpha_data ||
+           static_cast< std::size_t >( alpha_parameter ) >=
+               alpha_data->parameters.size() ) )
+        alpha_parameter = -1;
+#endif
     delete state;
 }
+
+#ifdef CANVAS_ITY_ALPHA_CAPTURE
+
+bool canvas::alpha_capture_active() const
+{
+    return alpha_data.get() != 0;
+}
+
+// The bound parameter replaces only the effective drawing alpha; the stored
+// global_alpha is left untouched.
+float canvas::effective_alpha() const
+{
+    if ( alpha_parameter >= 0 )
+        return static_cast< float >(
+            alpha_data->parameters[
+                static_cast< std::size_t >( alpha_parameter ) ] );
+    return global_alpha;
+}
+
+void canvas::record_composite(
+    std::size_t pixel_index,
+    unsigned char kind,
+    unsigned char operation,
+    float clip,
+    rgba const &source )
+{
+    AlphaRecord record;
+    record.kind = kind;
+    record.pixel_index = static_cast< std::uint64_t >( pixel_index );
+    record.op = operation;
+    record.tag = alpha_parameter;
+    record.constant_alpha = static_cast< double >( global_alpha );
+    record.clip = static_cast< double >( clip );
+    record.source[ 0 ] = static_cast< double >( source.r );
+    record.source[ 1 ] = static_cast< double >( source.g );
+    record.source[ 2 ] = static_cast< double >( source.b );
+    record.source[ 3 ] = static_cast< double >( source.a );
+    alpha_data->records.push_back( record );
+    ++alpha_data->stats.writes;
+    if ( kind == 1 )
+        ++alpha_data->stats.shadow_writes;
+}
+
+void canvas::record_replacement(
+    std::size_t pixel_index,
+    rgba const &color )
+{
+    AlphaRecord record;
+    record.kind = 2;
+    record.pixel_index = static_cast< std::uint64_t >( pixel_index );
+    record.op = 0;
+    record.tag = -1;
+    record.constant_alpha = 1.0;
+    record.clip = 1.0;
+    record.source[ 0 ] = static_cast< double >( color.r );
+    record.source[ 1 ] = static_cast< double >( color.g );
+    record.source[ 2 ] = static_cast< double >( color.b );
+    record.source[ 3 ] = static_cast< double >( color.a );
+    alpha_data->records.push_back( record );
+    ++alpha_data->stats.writes;
+    ++alpha_data->stats.barrier_writes;
+}
+
+bool canvas::begin_alpha_capture(
+    std::vector< double > const &parameters )
+{
+    if ( alpha_capture_active() || size_x <= 0 || size_y <= 0 )
+        return false;
+    std::size_t width = static_cast< std::size_t >( size_x );
+    std::size_t height = static_cast< std::size_t >( size_y );
+    if ( width > 4096 || height > 4096 ||
+         width * height > 4194304ul ||
+         parameters.size() > 65536ul )
+        return false;
+    for ( std::size_t index = 0; index < parameters.size(); ++index )
+        if ( !std::isfinite( parameters[ index ] ) ||
+             parameters[ index ] < 0.0 ||
+             parameters[ index ] > 1.0 )
+            return false;
+
+    std::shared_ptr< AlphaCaptureData > data( new AlphaCaptureData() );
+    data->width = width;
+    data->height = height;
+    data->parameters = parameters;
+    std::size_t pixel_count = width * height;
+    data->background.resize( pixel_count * 4 );
+    for ( std::size_t index = 0; index < pixel_count; ++index )
+    {
+        rgba const &pixel = bitmap[ index ];
+        data->background[ index * 4 + 0 ] =
+            static_cast< double >( pixel.r );
+        data->background[ index * 4 + 1 ] =
+            static_cast< double >( pixel.g );
+        data->background[ index * 4 + 2 ] =
+            static_cast< double >( pixel.b );
+        data->background[ index * 4 + 3 ] =
+            static_cast< double >( pixel.a );
+    }
+    alpha_data = data;
+    alpha_parameter = -1;
+    return true;
+}
+
+bool canvas::set_alpha_parameter(
+    int index )
+{
+    // -1 is the universal "unbound" tag and is accepted even when no
+    // capture is active; every other index requires an active session and
+    // a position within the recorded parameter array.
+    if ( index == -1 )
+    {
+        if ( alpha_capture_active() )
+            alpha_parameter = -1;
+        return true;
+    }
+    if ( !alpha_capture_active() || index < 0 ||
+         static_cast< std::size_t >( index ) >=
+             alpha_data->parameters.size() )
+        return false;
+    alpha_parameter = index;
+    return true;
+}
+
+bool canvas::end_alpha_capture(
+    AlphaTape &output )
+{
+    if ( !alpha_capture_active() )
+        return false;
+    output = AlphaTape( alpha_data );
+    alpha_data.reset();
+    alpha_parameter = -1;
+    return true;
+}
+
+#endif // CANVAS_ITY_ALPHA_CAPTURE
 
 }
 
