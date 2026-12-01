@@ -1,0 +1,6 @@
+{
+  "repo": "katyo/fluidlite",
+  "commit": "37e812d31d9f6b712e4385f6134084b5803a74a3",
+  "source_family": "FluidSynth-derived FluidLite (README lines 8-10)",
+  "closure": "C/C++ compiler, CMake and system C/C++ runtime/libm only; optional audio devices, SF3/HQ/serial/network disabled"
+}
