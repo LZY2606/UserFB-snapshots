@@ -49,9 +49,29 @@
 #include "image.h"
 #include "rate_control.h"
 #include "sao.h"
+#include "sao_contract_hook.h"
 #include "search.h"
 #include "tables.h"
 #include "threadqueue.h"
+
+/* Read-only SAO contract observation points, NULL in production. */
+void (*kvz_sao_contract_border_observer)(
+    const encoder_state_t *state,
+    const lcu_order_element_t *lcu,
+    const yuv_t *hor_before_sao,
+    const yuv_t *ver_before_sao) = NULL;
+
+void (*kvz_sao_contract_bitstream_observer)(
+    const encoder_state_t *state,
+    int lcu_x, int lcu_y, uint64_t bit_pos,
+    const sao_info_t *sao_luma,
+    const sao_info_t *sao_chroma) = NULL;
+
+void (*kvz_sao_contract_bitstream_end_observer)(
+    const encoder_state_t *state,
+    int lcu_x, int lcu_y, uint64_t bit_pos,
+    const sao_info_t *sao_luma,
+    const sao_info_t *sao_chroma) = NULL;
 
 #include "strategies/strategies-picture.h"
 
@@ -557,6 +577,13 @@ static void encode_sao(encoder_state_t * const state,
                        unsigned x_lcu, uint16_t y_lcu,
                        sao_info_t *sao_luma, sao_info_t *sao_chroma)
 {
+  /* Read-only contract observation point: bit position at the start of the
+   * SAO syntax of this CTU plus the parameters about to be written. */
+  if (kvz_sao_contract_bitstream_observer) {
+    kvz_sao_contract_bitstream_observer(state, (int)x_lcu, (int)y_lcu,
+                                        kvz_bitstream_tell(&state->stream),
+                                        sao_luma, sao_chroma);
+  }
   // TODO: transmit merge flags outside sao_info
   encode_sao_merge_flags(state, sao_luma, x_lcu, y_lcu);
 
@@ -567,6 +594,14 @@ static void encode_sao(encoder_state_t * const state,
       encode_sao_color(state, sao_chroma, COLOR_U);
       encode_sao_color(state, sao_chroma, COLOR_V);
     }
+  }
+
+  /* Read-only contract observation point: the writer has finished; context
+   * models now reflect the committed SAO syntax of this CTU. */
+  if (kvz_sao_contract_bitstream_end_observer) {
+    kvz_sao_contract_bitstream_end_observer(state, (int)x_lcu, (int)y_lcu,
+                                            kvz_bitstream_tell(&state->stream),
+                                            sao_luma, sao_chroma);
   }
 }
 
@@ -700,6 +735,13 @@ static void encoder_state_worker_encode_lcu(void * opaque)
                                              lcu,
                                              state->tile->hor_buf_before_sao,
                                              state->tile->ver_buf_before_sao);
+    /* Read-only contract observation point: the delayed-reconstruction
+     * neighbour stores, kept separate from the search statistics. */
+    if (kvz_sao_contract_border_observer) {
+      kvz_sao_contract_border_observer(state, lcu,
+                                       state->tile->hor_buf_before_sao,
+                                       state->tile->ver_buf_before_sao);
+    }
     kvz_sao_search_lcu(state, lcu->position.x, lcu->position.y);
     encoder_sao_reconstruct(state, lcu, false);
   }

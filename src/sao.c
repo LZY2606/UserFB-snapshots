@@ -39,7 +39,15 @@
 #include "cabac.h"
 #include "image.h"
 #include "rdo.h"
+#include "sao_contract_hook.h"
 #include "strategies/strategies-sao.h"
+
+/* Read-only SAO contract observation points, NULL in production. */
+void (*kvz_sao_contract_search_observer)(
+    const encoder_state_t *state,
+    int lcu_x, int lcu_y,
+    const sao_info_t *top_y, const sao_info_t *left_y,
+    const sao_info_t *top_c, const sao_info_t *left_c) = NULL;
 
 
 static void init_sao_info(sao_info_t *sao) {
@@ -698,6 +706,14 @@ void kvz_sao_search_lcu(const encoder_state_t* const state, int lcu_x, int lcu_y
   if (enable_chroma) {
     if (lcu_y != 0) sao_top_chroma =  &frame->sao_chroma[(lcu_y - 1) * stride + lcu_x];
     if (lcu_x != 0) sao_left_chroma = &frame->sao_chroma[lcu_y       * stride + lcu_x - 1];
+  }
+
+  /* Read-only contract observation point: records the search inputs and the
+   * neighbour sao_info_t actually visible to this CTU. */
+  if (kvz_sao_contract_search_observer) {
+    kvz_sao_contract_search_observer(state, lcu_x, lcu_y,
+                                     sao_top_luma, sao_left_luma,
+                                     sao_top_chroma, sao_left_chroma);
   }
 
   sao_search_luma(state, frame, lcu_x, lcu_y, sao_luma, sao_top_luma, sao_left_luma, merge_cost_luma);

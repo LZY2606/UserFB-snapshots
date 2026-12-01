@@ -1,6 +1,7 @@
 # Build files
 /bin
 /build/*
+/.task-build/
 !/build/kvazaar_lib
 /build/kvazaar_lib/*
 !/build/kvazaar_lib/kvazaar_lib.vcxproj
