@@ -41,6 +41,10 @@ class VertexArrayObjectSoft : public VertexArrayObject {
   std::vector<uint8_t> vertexes;
   std::vector<int32_t> indices;
 
+  // bake-private: whether the first float of each vertex is the source face
+  // index (used by PrtTransferSoft, never set during normal draws).
+  bool prtFaceAttribute = false;
+
  private:
   UUID<VertexArrayObjectSoft> uuid_;
 };

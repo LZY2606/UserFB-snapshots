@@ -1,0 +1,9 @@
+DUMP rec x=15 y=15 depth=0.99645 face=1 bary=0.0162 0.4236 0.5602
+DUMP rec x=12 y=14 depth=0.99691 face=1 bary=0.2514 0.0228 0.7258
+DUMP rec x=13 y=14 depth=0.99691 face=1 bary=0.0811 0.1931 0.7258
+DUMP rec x=13 y=15 depth=0.99645 face=1 bary=0.3154 0.1244 0.5602
+DUMP rec x=14 y=15 depth=0.99645 face=1 bary=0.1658 0.2740 0.5602
+DUMP rec x=3 y=14 depth=0.99706 face=1 bary=0.0000 0.3955 0.6045
+DUMP rec x=1 y=15 depth=0.99651 face=1 bary=0.0043 0.3050 0.6907
+DUMP rec x=2 y=15 depth=0.99656 face=1 bary=0.0097 0.3703 0.6200
+DUMP rec x=3 y=15 depth=0.99660 face=1 bary=0.0152 0.4371 0.5477

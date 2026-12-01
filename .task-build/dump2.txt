@@ -1,0 +1,4 @@
+DUMP rec x=4 y=14 depth=0.99660 face=2 bary=0.1905 0.6796 0.1299
+DUMP rec x=4 y=13 depth=0.99660 face=3 bary=0.0755 0.1150 0.8095
+DUMP rec x=4 y=15 depth=0.99660 face=2 bary=0.1905 0.4347 0.3748
+DUMP rec x=3 y=15 depth=0.99556 face=3 bary=0.1571 0.2873 0.5556

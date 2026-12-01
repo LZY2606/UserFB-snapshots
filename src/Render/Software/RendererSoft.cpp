@@ -5,6 +5,7 @@
  */
 
 #include "RendererSoft.h"
+#include <cstdio>
 #include "Base/SIMD.h"
 #include "Base/HashUtils.h"
 #include "FramebufferSoft.h"
@@ -433,6 +434,12 @@ void RendererSoft::processPolygonAssembly() {
     triangle.indices[1] = vao_->indices[idx * 3 + 1];
     triangle.indices[2] = vao_->indices[idx * 3 + 2];
     triangle.discard = false;
+    // The vertex layout of a PRT bake VAO starts with the original face index
+    // as a float attribute; other vertex layouts leave this unused.
+    if (vao_->prtFaceAttribute) {
+      const float *facePtr = (const float *) (vao_->vertexes.data() + triangle.indices[0] * vao_->vertexStride);
+      triangle.prtFace = (size_t) facePtr[0];
+    }
   }
 }
 
@@ -499,10 +506,16 @@ void RendererSoft::clippingTriangle(PrimitiveHolder &triangle, std::vector<Primi
   bool fullClip = false;
   std::vector<size_t> indicesIn;
   std::vector<size_t> indicesOut;
+  // parallel to indicesIn: original-triangle corner barycentrics (bake only)
+  std::vector<glm::dvec3> baryIn;
+  std::vector<glm::dvec3> baryOut;
 
   indicesIn.push_back(v0->index);
   indicesIn.push_back(v1->index);
   indicesIn.push_back(v2->index);
+  baryIn.push_back(triangle.prtBary[0]);
+  baryIn.push_back(triangle.prtBary[1]);
+  baryIn.push_back(triangle.prtBary[2]);
 
   for (int planeIdx = 0; planeIdx < 6; planeIdx++) {
     if (mask & FrustumClipMaskArray[planeIdx]) {
@@ -511,16 +524,20 @@ void RendererSoft::clippingTriangle(PrimitiveHolder &triangle, std::vector<Primi
         break;
       }
       indicesOut.clear();
+      baryOut.clear();
       size_t idxPre = indicesIn[0];
+      glm::dvec3 baryPre = baryIn[0];
       float dPre = glm::dot(FrustumClipPlane[planeIdx], vertexes_[idxPre].clipPos);
 
       indicesIn.push_back(idxPre);
+      baryIn.push_back(baryPre);
       for (int i = 1; i < indicesIn.size(); i++) {
         size_t idx = indicesIn[i];
         float d = glm::dot(FrustumClipPlane[planeIdx], vertexes_[idx].clipPos);
 
         if (dPre >= 0) {
           indicesOut.push_back(idxPre);
+          baryOut.push_back(baryPre);
         }
 
         if (std::signbit(dPre) != std::signbit(d)) {
@@ -528,13 +545,17 @@ void RendererSoft::clippingTriangle(PrimitiveHolder &triangle, std::vector<Primi
           // create new vertex
           auto vertIdx = clippingNewVertex(idxPre, idx, t);
           indicesOut.push_back(vertIdx);
+          glm::dvec3 bary = (1.0 - (double) t) * baryPre + (double) t * baryIn[i];
+          baryOut.push_back(bary);
         }
 
         idxPre = idx;
         dPre = d;
+        baryPre = baryIn[i];
       }
 
       std::swap(indicesIn, indicesOut);
+      std::swap(baryIn, baryOut);
     }
   }
 
@@ -546,6 +567,9 @@ void RendererSoft::clippingTriangle(PrimitiveHolder &triangle, std::vector<Primi
   triangle.indices[0] = indicesIn[0];
   triangle.indices[1] = indicesIn[1];
   triangle.indices[2] = indicesIn[2];
+  triangle.prtBary[0] = baryIn[0];
+  triangle.prtBary[1] = baryIn[1];
+  triangle.prtBary[2] = baryIn[2];
 
   for (int i = 3; i < indicesIn.size(); i++) {
     appendPrimitives.emplace_back();
@@ -555,6 +579,10 @@ void RendererSoft::clippingTriangle(PrimitiveHolder &triangle, std::vector<Primi
     ph.indices[1] = indicesIn[i - 1];
     ph.indices[2] = indicesIn[i];
     ph.frontFacing = triangle.frontFacing;
+    ph.prtFace = triangle.prtFace;
+    ph.prtBary[0] = baryIn[0];
+    ph.prtBary[1] = baryIn[i - 1];
+    ph.prtBary[2] = baryIn[i];
   }
 }
 
@@ -629,7 +657,9 @@ void RendererSoft::rasterizationPolygonsTriangle(std::vector<PrimitiveHolder> &p
     rasterizationTriangle(&vertexes_[triangle.indices[0]],
                           &vertexes_[triangle.indices[1]],
                           &vertexes_[triangle.indices[2]],
-                          triangle.frontFacing);
+                          triangle.frontFacing,
+                          triangle.prtFace,
+                          triangle.prtBary);
   }
 }
 
@@ -717,7 +747,8 @@ void RendererSoft::rasterizationLine(VertexHolder *v0, VertexHolder *v1, float l
   }
 }
 
-void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, VertexHolder *v2, bool frontFacing) {
+void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, VertexHolder *v2, bool frontFacing,
+                                        size_t prtFace, const glm::dvec3 *prtBary) {
   // TODO top-left rule
   VertexHolder *vert[3] = {v0, v1, v2};
   glm::aligned_vec4 screenPos[3] = {vert[0]->fragPos, vert[1]->fragPos, vert[2]->fragPos};
@@ -731,7 +762,7 @@ void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, Ver
   for (int blockY = 0; blockY < blockCntY; blockY++) {
     for (int blockX = 0; blockX < blockCntX; blockX++) {
 #ifdef RASTER_MULTI_THREAD
-      threadPool_.pushTask([&, vert, bounds, blockSize, blockX, blockY](int thread_id) {
+      threadPool_.pushTask([&, vert, bounds, blockSize, blockX, blockY, prtFace, prtBary](int thread_id) {
         // init pixel quad
         auto pixelQuad = threadQuadCtx_[thread_id];
 #else
@@ -744,7 +775,9 @@ void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, Ver
           pixelQuad.vertZ[i] = &vert[i]->fragPos.z;
           pixelQuad.vertW[i] = vert[i]->fragPos.w;
           pixelQuad.vertVaryings[i] = vert[i]->varyings;
+          pixelQuad.prtCornerBary[i] = prtBary[i];
         }
+        pixelQuad.prtFace = prtFace;
 
         glm::aligned_vec4 *vertPos = pixelQuad.vertPos;
         pixelQuad.vertPosFlat[0] = {vertPos[2].x, vertPos[1].x, vertPos[0].x, 0.f};
@@ -807,6 +840,23 @@ void RendererSoft::rasterizationPixelQuad(PixelQuadContext &quad) {
   if (earlyZ_ && renderState_->depthTest) {
     if (!earlyZTest(quad)) {
       return;
+    }
+  }
+
+  // bake-private: report the depth winner (tested/clamped through the same
+  // production path) with its source face and original-triangle barycentrics.
+  if (prtCapture_ && quad.prtFace != PrimitiveHolder::kPrtNoFace && quad.vertW.x > 0.f) {
+    for (auto &pixel : quad.pixels) {
+      if (!pixel.inside) continue;
+      auto &sample = *pixel.sampleShading;
+      if (!sample.inside) continue;
+      PrtFragmentInfo info;
+      info.face = quad.prtFace;
+      for (int c = 0; c < 3; c++) {
+        info.bary += (double) sample.barycentric[c] * quad.prtCornerBary[c];
+      }
+      { static int dbt=0; if(dbt<5){dbt++; fprintf(stderr,"TAG bc=%.3f %.3f %.3f tags=%.2f,%.2f,%.2f / %.2f,%.2f,%.2f / %.2f,%.2f,%.2f\n",sample.barycentric.x,sample.barycentric.y,sample.barycentric.z,quad.prtCornerBary[0].x,quad.prtCornerBary[0].y,quad.prtCornerBary[0].z,quad.prtCornerBary[1].x,quad.prtCornerBary[1].y,quad.prtCornerBary[1].z,quad.prtCornerBary[2].x,quad.prtCornerBary[2].y,quad.prtCornerBary[2].z);} }
+      prtCapture_(sample.fboCoord.x, sample.fboCoord.y, sample.position.z, info);
     }
   }
 

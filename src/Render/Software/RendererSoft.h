@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include "RendererInternal.h"
 #include "Base/Geometry.h"
 #include "Base/ThreadPool.h"
@@ -51,6 +52,55 @@ class RendererSoft : public Renderer {
 
  public:
   inline void setEnableEarlyZ(bool enable) { earlyZ_ = enable; };
+  inline bool earlyZEnabled() const { return earlyZ_; };
+
+  // Bake-private capture hook. It is installed only for the duration of a PRT
+  // bake; normal draws leave it empty (no behavior change).
+  using PrtFragmentCapture = std::function<void(int x, int y, float depth, const PrtFragmentInfo &info)>;
+  inline void setPrtCapture(PrtFragmentCapture capture) { prtCapture_ = std::move(capture); }
+  inline void clearPrtCapture() { prtCapture_ = nullptr; }
+
+  // Read-only access to the currently bound pipeline objects, so helpers can
+  // save and restore the caller's state after temporary render passes.
+  inline FrameBufferSoft *currentFrameBuffer() const { return fbo_; }
+  inline const Viewport &currentViewport() const { return viewport_; }
+  inline VertexArrayObjectSoft *currentVertexArray() const { return vao_; }
+  inline ShaderProgramSoft *currentShaderProgram() const { return shaderProgram_; }
+  inline const RenderStates *currentRenderStates() const { return renderState_; }
+  inline size_t threadCount() const { return threadPool_.getThreadCnt(); }
+
+  struct SavedState {
+    FrameBufferSoft *frameBuffer = nullptr;
+    Viewport viewport{};
+    VertexArrayObjectSoft *vertexArray = nullptr;
+    ShaderProgramSoft *shaderProgram = nullptr;
+    const RenderStates *renderStates = nullptr;
+  };
+
+  SavedState saveState() const {
+    SavedState s;
+    s.frameBuffer = fbo_;
+    s.viewport = viewport_;
+    s.vertexArray = vao_;
+    s.shaderProgram = shaderProgram_;
+    s.renderStates = renderState_;
+    return s;
+  }
+
+  void restoreState(const SavedState &s) {
+    fbo_ = s.frameBuffer;
+    viewport_ = s.viewport;
+    vao_ = s.vertexArray;
+    shaderProgram_ = s.shaderProgram;
+    renderState_ = s.renderStates;
+    if (fbo_) {
+      fboColor_ = fbo_->getColorBuffer();
+      fboDepth_ = fbo_->getDepthBuffer();
+    } else {
+      fboColor_ = nullptr;
+      fboDepth_ = nullptr;
+    }
+  }
 
  private:
   void processVertexShader();
@@ -80,7 +130,8 @@ class RendererSoft : public Renderer {
 
   void rasterizationPoint(VertexHolder *v, float pointSize);
   void rasterizationLine(VertexHolder *v0, VertexHolder *v1, float lineWidth);
-  void rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, VertexHolder *v2, bool frontFacing);
+  void rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, VertexHolder *v2, bool frontFacing,
+                             size_t prtFace, const glm::dvec3 *prtBary);
   void rasterizationPolygons(std::vector<PrimitiveHolder> &primitives);
   void rasterizationPolygonsPoint(std::vector<PrimitiveHolder> &primitives);
   void rasterizationPolygonsLine(std::vector<PrimitiveHolder> &primitives);
@@ -129,6 +180,7 @@ class RendererSoft : public Renderer {
 
   ThreadPool threadPool_;
   std::vector<PixelQuadContext> threadQuadCtx_;
+  PrtFragmentCapture prtCapture_;
 };
 
 }

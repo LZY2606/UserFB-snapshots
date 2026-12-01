@@ -46,6 +46,20 @@ struct PrimitiveHolder {
   bool discard = false;
   bool frontFacing = true;
   size_t indices[3] = {0, 0, 0};
+
+  // Bake-private capture metadata. `prtFace` is the source face of this
+  // triangle (preserved through clipping); `prtBary` maps each clipped corner
+  // back to barycentric coordinates on that source triangle. Both are unused
+  // for normal draws (prtFace == kPrtNoFace).
+  static const size_t kPrtNoFace = static_cast<size_t>(-1);
+  size_t prtFace = kPrtNoFace;
+  glm::dvec3 prtBary[3] = {glm::dvec3(1, 0, 0), glm::dvec3(0, 1, 0), glm::dvec3(0, 0, 1)};
+};
+
+// Bake-private payload handed to the capture callback for one fragment.
+struct PrtFragmentInfo {
+  size_t face = static_cast<size_t>(-1);
+  glm::dvec3 bary{0.0};
 };
 
 class SampleContext {
@@ -170,6 +184,11 @@ class PixelQuadContext {
   // triangle barycentric correct
   const float *vertZ[3] = {nullptr, nullptr, nullptr};
   glm::aligned_vec4 vertW = glm::aligned_vec4(0.f, 0.f, 0.f, 1.f);
+
+  // bake-private: original-triangle barycentrics per corner, interpolated by
+  // the same perspective-correct barycentric weights as the varyings.
+  size_t prtFace = static_cast<size_t>(-1);
+  glm::dvec3 prtCornerBary[3] = {glm::dvec3(1, 0, 0), glm::dvec3(0, 1, 0), glm::dvec3(0, 0, 1)};
 
   // triangle vertex shader varyings
   const float *vertVaryings[3] = {nullptr, nullptr, nullptr};
