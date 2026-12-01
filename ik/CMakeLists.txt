@@ -141,6 +141,7 @@ set (IK_HEADERS
     "include/private/ik/memory.h"
     "include/public/ik/bstv.h"
     "include/public/ik/build_info.h"
+    "include/public/ik/collision.h"
     "include/public/ik/constraint.h"
     "include/public/ik/effector.h"
     "include/public/ik/ik.h"
@@ -160,6 +161,7 @@ set (IK_HEADERS
 set (IK_SOURCES
     "src/bstv.c"
     "src/chain.c"
+    "src/collision.c"
     "src/ik.c"
     "src/log_static.c"
     "src/memory.c"
