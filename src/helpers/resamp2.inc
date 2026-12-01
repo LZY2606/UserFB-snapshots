@@ -171,6 +171,7 @@ static int process_pickup(DUMB_RESAMPLER *resampler) {
 #undef STEREO_DEST_MIX_FIR
 #undef ADVANCE_FIR
 #undef POKE_FIR
+#undef POKE_FIR_XFADE
 #undef COPYSRC2
 #undef COPYSRC
 #undef DIVIDE_BY_SRC_CHANNELS

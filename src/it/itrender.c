@@ -27,6 +27,7 @@
 #include "internal/lpc.h"
 
 #include "internal/resampler.h"
+#include "internal/xfade.h"
 
 // Keep this disabled, as it's actually slower than the original C/integer
 // version
@@ -45,6 +46,8 @@ static IT_PLAYING *new_playing() {
     IT_PLAYING *r = (IT_PLAYING *)malloc(sizeof(*r));
     if (r) {
         r->resampler.fir_resampler_ratio = 0.0;
+        r->resampler.xfade = NULL;
+        r->sustain_crossfade_frames = 0;
         r->resampler.fir_resampler[0] = resampler_create();
         if (!r->resampler.fir_resampler[0]) {
             free(r);
@@ -63,6 +66,7 @@ static IT_PLAYING *new_playing() {
 static void free_playing(IT_PLAYING *r) {
     resampler_delete(r->resampler.fir_resampler[1]);
     resampler_delete(r->resampler.fir_resampler[0]);
+    free(r->resampler.xfade);
     free(r);
 }
 
@@ -149,15 +153,27 @@ static IT_PLAYING *dup_playing(IT_PLAYING *src, IT_CHANNEL *dstchannel,
 
     dst->fadeoutcount = src->fadeoutcount;
 
+    dst->sustain_crossfade_frames = src->sustain_crossfade_frames;
+
     dst->filter_state[0] = src->filter_state[0];
     dst->filter_state[1] = src->filter_state[1];
 
     dst->resampler = src->resampler;
     dst->resampler.pickup_data = dst;
+    if (src->resampler.xfade) {
+        dst->resampler.xfade = malloc(sizeof(DUMB_XFADE));
+        if (!dst->resampler.xfade) {
+            /* fir_resampler[] still alias src's objects; only free dst. */
+            free(dst);
+            return NULL;
+        }
+        memcpy(dst->resampler.xfade, src->resampler.xfade, sizeof(DUMB_XFADE));
+    }
     dst->resampler.fir_resampler_ratio = src->resampler.fir_resampler_ratio;
     dst->resampler.fir_resampler[0] =
         resampler_dup(src->resampler.fir_resampler[0]);
     if (!dst->resampler.fir_resampler[0]) {
+        free(dst->resampler.xfade);
         free(dst);
         return NULL;
     }
@@ -165,6 +181,7 @@ static IT_PLAYING *dup_playing(IT_PLAYING *src, IT_CHANNEL *dstchannel,
         resampler_dup(src->resampler.fir_resampler[1]);
     if (!dst->resampler.fir_resampler[1]) {
         resampler_delete(dst->resampler.fir_resampler[0]);
+        free(dst->resampler.xfade);
         free(dst);
         return NULL;
     }
@@ -305,6 +322,11 @@ static DUMB_IT_SIGRENDERER *dup_sigrenderer(DUMB_IT_SIGRENDERER *src,
     dst->n_channels = n_channels;
 
     dst->resampling_quality = src->resampling_quality;
+
+    dst->sustain_crossfade_frames = src->sustain_crossfade_frames;
+    /* A duplicated renderer is a running one, so post-creation configuration is
+     * no longer permitted. */
+    dst->generate_started = 1;
 
     dst->globalvolume = src->globalvolume;
     dst->globalvolslide = src->globalvolslide;
@@ -1310,9 +1332,142 @@ static void it_pickup_stop_after_reverse(DUMB_RESAMPLER *resampler,
     resampler->dir = 0;
 }
 
+/* Pickup for the optional sustain crossfade. All geometry changes happen here,
+ * on the resampler's boundary, so the fractional position (subpos) survives and
+ * pulling one frame at a time or in large blocks yields the same virtual
+ * source sequence.
+ *
+ * The resampler runs two alternating segments:
+ *   steady  [S, E-C) ending at blend_start = E-C, then
+ *   blend   [E-C, E) with blending enabled, wrapping back to S+C.
+ * A latched key off suppresses every new round and plays out to the physical
+ * sample end. */
+static void it_pickup_sustain_crossfade(DUMB_RESAMPLER *resampler, void *data) {
+    DUMB_XFADE *xf = (DUMB_XFADE *)resampler->xfade;
+    (void)data;
+
+    if (!xf) {
+        resampler->dir = 0;
+        return;
+    }
+
+    if (xf->blending) {
+        /* Reached E at the end of a blend segment. */
+        xf->blending = 0;
+        if (xf->released) {
+            /* This was the last round: play out from S+C to the sample end. */
+            resampler->pos = xf->S + xf->C;
+            resampler->start = xf->S + xf->C;
+            resampler->end = xf->sample_end;
+            resampler->pickup = &it_pickup_stop_at_end;
+            return;
+        }
+        /* Wrap into the steady region following the crossfaded head. */
+        resampler->pos = xf->S + xf->C;
+        resampler->start = xf->S;
+        resampler->end = xf->blend_start;
+        return;
+    }
+
+    /* Reached E-C at the end of a steady region. */
+    if (xf->released) {
+        /* Key off before entering the blend: stop looping, keep the current
+         * physical position and play straight to the sample end. */
+        resampler->pos = xf->blend_start;
+        resampler->start = xf->S;
+        resampler->end = xf->sample_end;
+        resampler->pickup = &it_pickup_stop_at_end;
+        return;
+    }
+
+    /* Begin another crossfade round. */
+    xf->blending = 1;
+    resampler->pos = xf->blend_start;
+    resampler->start = xf->S;
+    resampler->end = xf->E;
+}
+
+/* Whether this voice may use the sustain crossfade. Only forward sustain
+ * loops without a regular loop qualify, and only the three resampling
+ * qualities whose interpolation is covered. */
+static int it_sustain_crossfade_applies(IT_PLAYING *playing, int quality) {
+    IT_SAMPLE *sample = playing->sample;
+
+    if (quality != DUMB_RQ_ALIASING && quality != DUMB_RQ_LINEAR &&
+        quality != DUMB_RQ_CUBIC)
+        return 0;
+    if (playing->flags & IT_PLAYING_REVERSE)
+        return 0;
+    if (!(sample->flags & IT_SAMPLE_SUS_LOOP))
+        return 0;
+    if (sample->flags & IT_SAMPLE_PINGPONG_SUS_LOOP)
+        return 0;
+    if (sample->flags & IT_SAMPLE_LOOP)
+        return 0;
+    if (sample->sus_loop_end <= sample->sus_loop_start)
+        return 0;
+    return 1;
+}
+
+/* Arm the crossfade for a sustain-loop voice. Returns nonzero on success; on
+ * failure (no memory or a zero effective width) the caller uses the normal
+ * loop path. */
+static int it_arm_sustain_crossfade(IT_PLAYING *playing, int quality) {
+    IT_SAMPLE *sample = playing->sample;
+    DUMB_XFADE *xf;
+    long S, E, C, half;
+
+    if (!it_sustain_crossfade_applies(playing, quality) ||
+        playing->sustain_crossfade_frames <= 0)
+        return 0;
+
+    S = sample->sus_loop_start;
+    E = sample->sus_loop_end;
+    half = (E - S) / 2;
+    C = playing->sustain_crossfade_frames;
+    if (C > half)
+        C = half;
+    if (C <= 0)
+        return 0;
+
+    xf = (DUMB_XFADE *)playing->resampler.xfade;
+    if (!xf) {
+        xf = (DUMB_XFADE *)malloc(sizeof(*xf));
+        if (!xf)
+            return 0;
+        playing->resampler.xfade = xf;
+    }
+
+    xf->S = S;
+    xf->E = E;
+    xf->C = C;
+    xf->period = (E - S) - C;
+    xf->blend_start = E - C;
+    xf->sample_end = sample->length;
+    xf->blending = 0;
+    xf->released = 0;
+
+    playing->resampler.start = S;
+    playing->resampler.end = xf->blend_start;
+    playing->resampler.pickup = &it_pickup_sustain_crossfade;
+    return 1;
+}
+
 static void it_playing_update_resamplers(IT_PLAYING *playing) {
+    /* Once the crossfade pickup owns the geometry it manages its own segment
+     * boundaries and key-off transition; never overwrite it from here. A real
+     * re-init goes through it_playing_reset_resamplers(), which clears the
+     * pickup first. */
+    if (playing->resampler.pickup == &it_pickup_sustain_crossfade)
+        return;
+    /* A normal loop path now owns the geometry; make sure the resampler feed
+     * never applies a blend left over from a previous crossfade round. */
+    if (playing->resampler.xfade)
+        ((DUMB_XFADE *)playing->resampler.xfade)->blending = 0;
     if ((playing->sample->flags & IT_SAMPLE_SUS_LOOP) &&
         !(playing->flags & IT_PLAYING_SUSTAINOFF)) {
+        if (it_arm_sustain_crossfade(playing, playing->resampler.quality))
+            return;
         playing->resampler.start = playing->sample->sus_loop_start;
         playing->resampler.end = playing->sample->sus_loop_end;
         if (playing->resampler.start == playing->resampler.end)
@@ -1354,8 +1509,15 @@ static void it_playing_reset_resamplers(IT_PLAYING *playing, long pos) {
     if (playing->sample->max_resampling_quality >= 0 &&
         quality > playing->sample->max_resampling_quality)
         quality = playing->sample->max_resampling_quality;
-    dumb_reset_resampler_n(bits, &playing->resampler, playing->sample->data,
-                           channels, pos, 0, 0, quality);
+    {
+        /* The crossfade state belongs to the voice, not the resampler; keep it
+         * across resets so retriggers and sample offsets neither leak nor
+         * duplicate it. */
+        void *saved_xfade = playing->resampler.xfade;
+        dumb_reset_resampler_n(bits, &playing->resampler, playing->sample->data,
+                               channels, pos, 0, 0, quality);
+        playing->resampler.xfade = saved_xfade;
+    }
     playing->resampler.pickup_data = playing;
     playing->time_lost = 0;
     playing->flags &= ~IT_PLAYING_DEAD;
@@ -2013,8 +2175,16 @@ static void it_note_off(IT_PLAYING *playing) {
     if (playing) {
         playing->enabled_envelopes |= IT_ENV_VOLUME;
         playing->flags |= IT_PLAYING_BACKGROUND | IT_PLAYING_SUSTAINOFF;
-        fix_sample_looping(playing);
-        it_playing_update_resamplers(playing);
+        if (playing->resampler.xfade &&
+            playing->resampler.pickup == &it_pickup_sustain_crossfade) {
+            /* Latch the release; the crossfade pickup finishes the current
+             * round (or plays straight out) and keeps the loop geometry, so
+             * the volume envelope still releases on the tracker clock. */
+            ((DUMB_XFADE *)playing->resampler.xfade)->released = 1;
+        } else {
+            fix_sample_looping(playing);
+            it_playing_update_resamplers(playing);
+        }
         if (playing->instrument)
             if ((playing->instrument->volume_envelope.flags &
                  (IT_ENVELOPE_ON | IT_ENVELOPE_LOOP_ON)) != IT_ENVELOPE_ON)
@@ -2033,7 +2203,12 @@ static void xm_note_off(DUMB_IT_SIGDATA *sigdata, IT_CHANNEL *channel) {
             // dunno what that was there for ...
             channel->volume = 0;
         channel->playing->flags |= IT_PLAYING_SUSTAINOFF | IT_PLAYING_FADING;
-        it_playing_update_resamplers(channel->playing);
+        if (channel->playing->resampler.xfade &&
+            channel->playing->resampler.pickup ==
+                &it_pickup_sustain_crossfade)
+            ((DUMB_XFADE *)channel->playing->resampler.xfade)->released = 1;
+        else
+            it_playing_update_resamplers(channel->playing);
     }
 }
 
@@ -2184,6 +2359,9 @@ static void it_retrigger_note(DUMB_IT_SIGRENDERER *sigrenderer,
 
     if (!channel->playing)
         return;
+
+    channel->playing->sustain_crossfade_frames =
+        sigrenderer->sustain_crossfade_frames;
 
     if (!envelopes_copied && sigdata->flags & IT_USE_INSTRUMENTS) {
         for (i = 0; i < DUMB_IT_N_NNA_CHANNELS; i++) {
@@ -3818,6 +3996,8 @@ static void process_xm_note_data(DUMB_IT_SIGRENDERER *sigrenderer,
                         free_playing(playing);
                     return;
                 }
+                channel->playing->sustain_crossfade_frames =
+                    sigrenderer->sustain_crossfade_frames;
                 // Adding the following seems to do the trick for the case where
                 // a piece starts with an instrument alone and then some notes
                 // alone.
@@ -5714,6 +5894,8 @@ static DUMB_IT_SIGRENDERER *init_sigrenderer(DUMB_IT_SIGDATA *sigdata,
     sigrenderer->sigdata = sigdata;
     sigrenderer->n_channels = n_channels;
     sigrenderer->resampling_quality = dumb_resampling_quality;
+    sigrenderer->sustain_crossfade_frames = 0;
+    sigrenderer->generate_started = 0;
     sigrenderer->ramp_style = DUMB_IT_RAMP_FULL;
     sigrenderer->globalvolume = sigdata->global_volume;
     sigrenderer->tempo = sigdata->tempo;
@@ -5920,6 +6102,14 @@ void dumb_it_set_ramp_style(DUMB_IT_SIGRENDERER *sigrenderer, int ramp_style) {
     }
 }
 
+int dumb_it_set_sustain_crossfade(DUMB_IT_SIGRENDERER *sigrenderer,
+                                  int source_frames) {
+    if (!sigrenderer || source_frames < 0 || sigrenderer->generate_started)
+        return -1;
+    sigrenderer->sustain_crossfade_frames = source_frames;
+    return 0;
+}
+
 void dumb_it_set_loop_callback(DUMB_IT_SIGRENDERER *sigrenderer,
                                int (*callback)(void *data), void *data) {
     if (sigrenderer) {
@@ -6065,6 +6255,10 @@ static long it_sigrenderer_get_samples(sigrenderer_t *vsigrenderer,
 
     if (!sigrenderer->tempo)
         return 0; // also problematic
+
+    /* Any call through the public sample generation entry point commits the
+     * crossfade configuration; the setter will refuse afterwards. */
+    sigrenderer->generate_started = 1;
 
     pos = 0;
     dt = (int)(delta * 65536.0f + 0.5f);

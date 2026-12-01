@@ -502,6 +502,10 @@ struct IT_PLAYING {
 
     int fadeoutcount;
 
+    /* Requested sustain crossfade width in source frames; 0 disables it.
+     * Copied from the renderer when the voice is created. */
+    int sustain_crossfade_frames;
+
     IT_FILTER_STATE filter_state[2]; /* Left and right */
 
     DUMB_RESAMPLER resampler;
@@ -644,6 +648,9 @@ struct DUMB_IT_SIGRENDERER {
     int n_channels;
 
     int resampling_quality;
+
+    int sustain_crossfade_frames;
+    int generate_started; /* Set once audio generation begins. */
 
     unsigned char globalvolume;
     signed char globalvolslide;

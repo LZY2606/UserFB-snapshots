@@ -346,6 +346,25 @@ enum {
 
 void dumb_it_set_ramp_style(DUMB_IT_SIGRENDERER *sigrenderer, int ramp_style);
 
+/* Enable an optional overlapping crossfade on forward sustain loops.
+ *
+ * source_frames is the requested crossfade width in source frames; 0 (the
+ * default) keeps the historical playback behaviour. Only samples that have a
+ * forward sustain loop and no ordinary loop are affected. Ping-pong sustain
+ * loops, samples that also carry an ordinary loop, and resampling qualities
+ * other than DUMB_RQ_ALIASING, DUMB_RQ_LINEAR and DUMB_RQ_CUBIC are left on
+ * their original code paths.
+ *
+ * The width actually used per voice is min(source_frames, (E-S)/2); a result
+ * of zero means the old path is used. The source PCM is never modified, so a
+ * sample shared by several notes keeps independent per-voice state.
+ *
+ * Must be called on a freshly created renderer, before any audio has been
+ * generated. Returns 0 on success and -1 if source_frames is negative or the
+ * renderer has already started, in which case the previous setting is kept. */
+int dumb_it_set_sustain_crossfade(DUMB_IT_SIGRENDERER *sigrenderer,
+                                  int source_frames);
+
 void dumb_it_set_loop_callback(DUMB_IT_SIGRENDERER *sigrenderer,
                                int (*callback)(void *data), void *data);
 void dumb_it_set_xm_speed_zero_callback(DUMB_IT_SIGRENDERER *sigrenderer,
@@ -664,6 +683,9 @@ struct DUMB_RESAMPLER {
     int overshot;
     double fir_resampler_ratio;
     void *fir_resampler[2];
+    /* Opaque sustain crossfade state (DUMB_XFADE), managed by the IT renderer.
+     * NULL when sustain crossfade is not active for this voice. */
+    void *xfade;
 };
 
 struct DUMB_VOLUME_RAMP_INFO {

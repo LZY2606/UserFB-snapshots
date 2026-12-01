@@ -45,6 +45,7 @@
 #include <math.h>
 #include "internal/resampler.h"
 #include "internal/dumb.h"
+#include "internal/xfade.h"
 
 /* Compile with -DHEAVYDEBUG if you want to make sure the pick-up function is
  * called when it should be. There will be a considerable performance hit,

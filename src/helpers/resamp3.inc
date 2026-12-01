@@ -182,7 +182,7 @@ long dumb_resample(DUMB_RESAMPLER *resampler, sample_t *dst, long dst_size,
 #endif
                                      )) &&
                                pos < resampler->end) {
-                            POKE_FIR(0);
+                            POKE_FIR_XFADE(resampler, x);
                             pos++;
                             x += SRC_CHANNELS;
                         }

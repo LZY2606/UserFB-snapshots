@@ -54,6 +54,7 @@ void dumb_reset_resampler(DUMB_RESAMPLER *resampler, SRCTYPE *src,
     resampler->dir = 1;
     resampler->pickup = NULL;
     resampler->pickup_data = NULL;
+    resampler->xfade = NULL;
     if (quality < 0) {
         resampler->quality = 0;
     } else if (quality > DUMB_RQ_N_LEVELS - 1) {
@@ -136,6 +137,33 @@ DUMB_RESAMPLER *dumb_start_resampler(SRCTYPE *src, int src_channels, long pos,
         resampler_write_sample_float(resampler->fir_resampler[0],              \
                                      FIR(x[offset]));                          \
     }
+/* Float normalisation matching FIR() for a blended (non-integer) value. */
+#if SRCBITS == 16
+#define XFADE_SCALE (1.0f / 32768.0f)
+#else
+#define XFADE_SCALE (1.0f / 256.0f)
+#endif
+/* Feed the inner interpolator one virtual frame for the sustain crossfade.
+ * The blend is computed in full precision on the virtual source sequence,
+ * before the selected interpolation, so the intermediate value is never
+ * quantised back to the 8/16-bit source depth. Mono source version. */
+#define POKE_FIR_XFADE(r, xp)                                                  \
+    do {                                                                       \
+        DUMB_XFADE *_xf = (DUMB_XFADE *)(r)->xfade;                            \
+        if (_xf && _xf->blending) {                                            \
+            SRCTYPE *_xbase = (SRCTYPE *)(r)->src;                            \
+            long _j = ((xp) - _xbase) / SRC_CHANNELS - _xf->blend_start;       \
+            float _t = (float)_j / (float)_xf->C;                             \
+            SRCTYPE *_hp = _xbase + (_xf->S + _j) * SRC_CHANNELS;             \
+            resampler_write_sample_float(                                      \
+                (r)->fir_resampler[0],                                         \
+                ((float)(xp)[0] * (1.0f - _t) + (float)_hp[0] * _t) *         \
+                    XFADE_SCALE);                                              \
+        } else {                                                               \
+            resampler_write_sample_float((r)->fir_resampler[0],                \
+                                         FIR((xp)[0]));                        \
+        }                                                                      \
+    } while (0)
 #define MONO_DEST_PEEK_FIR                                                     \
     *dst = resampler_get_sample_float(resampler->fir_resampler[0]) * vol *     \
            16777216.0f
@@ -238,6 +266,31 @@ DUMB_RESAMPLER *dumb_start_resampler(SRCTYPE *src, int src_channels, long pos,
         resampler_write_sample_float(resampler->fir_resampler[1],              \
                                      FIR(x[(offset)*2 + 1]));                  \
     }
+/* Stereo source version of the sustain crossfade feed. Both channels share the
+ * same virtual position, so they are blended with the same weight. */
+#define POKE_FIR_XFADE(r, xp)                                                  \
+    do {                                                                       \
+        DUMB_XFADE *_xf = (DUMB_XFADE *)(r)->xfade;                            \
+        if (_xf && _xf->blending) {                                            \
+            SRCTYPE *_xbase = (SRCTYPE *)(r)->src;                            \
+            long _j = ((xp) - _xbase) / SRC_CHANNELS - _xf->blend_start;       \
+            float _t = (float)_j / (float)_xf->C;                             \
+            SRCTYPE *_hp = _xbase + (_xf->S + _j) * SRC_CHANNELS;             \
+            resampler_write_sample_float(                                      \
+                (r)->fir_resampler[0],                                         \
+                ((float)(xp)[0] * (1.0f - _t) + (float)_hp[0] * _t) *         \
+                    XFADE_SCALE);                                              \
+            resampler_write_sample_float(                                      \
+                (r)->fir_resampler[1],                                         \
+                ((float)(xp)[1] * (1.0f - _t) + (float)_hp[1] * _t) *         \
+                    XFADE_SCALE);                                              \
+        } else {                                                               \
+            resampler_write_sample_float((r)->fir_resampler[0],                \
+                                         FIR((xp)[0]));                        \
+            resampler_write_sample_float((r)->fir_resampler[1],                \
+                                         FIR((xp)[1]));                        \
+        }                                                                      \
+    } while (0)
 #define MONO_DEST_PEEK_FIR                                                     \
     {                                                                          \
         *dst =                                                                 \
@@ -283,6 +336,7 @@ void dumb_end_resampler(DUMB_RESAMPLER *resampler) {
 }
 
 #undef FIR
+#undef XFADE_SCALE
 #undef SRCBITS
 #undef SRCTYPE
 #undef SUFFIX
