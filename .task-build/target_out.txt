@@ -1,0 +1,39 @@
+    map niv=1 strong=120 band=0 records=120 vs=3
+CASE geometry arc_reference checks=4703
+CASE geometry different_w checks=533
+    map niv=1 strong=128 band=0 records=128 vs=3
+CASE geometry endpoints_outside checks=4745
+    map niv=2 strong=105 band=0 records=105 vs=3
+CASE geometry two_segments checks=4630
+    map niv=1 strong=118 band=0 records=118 vs=3
+CASE geometry interior_tangent checks=4692
+CASE geometry isolated_tangent checks=4100
+    map niv=1 strong=241 band=0 records=241 vs=3
+CASE geometry foldback checks=5307
+    map niv=1 strong=7 band=0 records=7 vs=3
+CASE geometry constant_point checks=4144
+    map niv=1 strong=25 band=0 records=25 vs=3
+    map niv=1 strong=52 band=0 records=52 vs=3
+    map niv=1 strong=111 band=0 records=111 vs=3
+    map niv=1 strong=229 band=0 records=229 vs=3
+    map niv=1 strong=491 band=0 records=491 vs=3
+CASE geometry width_range_0p5_to_8 checks=25055
+GROUP geometry cases=9 checks=57909 COMPLETE
+CASE attributes varying_interpolation checks=537
+    map niv=1 strong=128 band=0 records=128 vs=3
+    map niv=1 strong=128 band=0 records=128 vs=3
+CASE attributes clipped_provoking checks=9740
+GROUP attributes cases=2 checks=10277 COMPLETE
+CASE submission indexed_elements checks=5
+CASE submission multidraw_arrays checks=5
+CASE submission multidraw_elements checks=4
+CASE submission instanced checks=1289
+CASE submission scissor checks=308
+CASE submission blend_and_order checks=1451
+    partial discard kept=60 dropped=60 band=0
+CASE submission discard_background checks=4284
+CASE submission color_mask checks=190
+CASE submission depth_and_fragdepth checks=223
+CASE submission two_contexts checks=10
+GROUP submission cases=10 checks=7769 COMPLETE
+TARGET_COMPLETE cases=21

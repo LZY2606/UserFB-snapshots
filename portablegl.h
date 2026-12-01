@@ -2906,6 +2906,12 @@ enum
 	GL_TRIANGLE_STRIP,
 	GL_TRIANGLE_FAN,
 
+	// PortableGL extension: direct quadratic Bezier curves.  Every three
+	// consecutive vertex outputs define one independent curve from the
+	// three homogeneous gl_Position values; a trailing group of 1 or 2
+	// vertices is ignored.  See pgl_draw_quadratic_curve in gl_internal.c.
+	GL_QUADRATIC_CURVES_PGL,
+
 	// unsupported primitives because I don't support the geometry shader
 	GL_LINE_STRIP_ADJACENCY,
 	GL_LINES_ADJACENCY,
@@ -7489,6 +7495,7 @@ static void draw_triangle_fill(glVertex* v0, glVertex* v1,  glVertex* v2, unsign
 
 static void pgl_assemble_lines(GLenum mode, GLsizei count);
 static void pgl_assemble_tris(GLenum mode, GLsizei count);
+static void pgl_assemble_quadratics(GLsizei count);
 static void pgl_update_clip_rect(void);
 
 // This is the prototype for either implementation; only one is defined based on
@@ -7872,6 +7879,10 @@ static void run_pipeline(GLenum mode, const GLvoid* indices, GLsizei count, GLsi
 		pgl_assemble_lines(mode, count);
 	} else if (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN) {
 		pgl_assemble_tris(mode, count);
+	} else if (mode == GL_QUADRATIC_CURVES_PGL) {
+		// Three consecutive vertex outputs per curve; the tail under three
+		// vertices is ignored inside pgl_assemble_quadratics.
+		pgl_assemble_quadratics(count);
 	}
 }
 
@@ -8407,6 +8418,709 @@ static void pgl_assemble_tris(GLenum mode, GLsizei count)
 		pgl_raster_tris(recs, n_out);
 		c->clip_arena.count = 0;
 	}
+}
+
+/* ==========================================================================
+ * GL_QUADRATIC_CURVES_PGL
+ *
+ * Direct quadratic Bezier curve rasterization.  A draw with this mode groups
+ * the vertex outputs three at a time: the three homogeneous gl_Position
+ * values C0..C2 are the Bernstein controls of
+ *     C(t) = (1-t)^2 C0 + 2t(1-t) C1 + t^2 C2,  t in [0,1]
+ * The Bernstein blend is evaluated on the homogeneous clip positions first;
+ * perspective divide and the viewport transform happen only afterwards.
+ *
+ * Clipping is performed in the parameter domain against the fixed six half
+ * spaces -w <= x,y,z <= w.  Every quadratic root of every plane polynomial
+ * inside (0,1) is isolated, so the retained parameter set can be several
+ * disjoint closed intervals; an isolated tangent point with no retained
+ * open cell is not drawn.  Each interval gets round end caps because coverage
+ * is the distance to the closed curve segment.
+ *
+ * For every pixel center P the global minimum squared distance from P to the
+ * projected curve over ALL retained intervals is computed from interval
+ * endpoints and all interior stationary points (Bernstein-Descartes root
+ * isolation of the cleared stationarity polynomial, polished by bisection).
+ * Ties resolve to the smallest t.  A covered pixel invokes the fragment
+ * callback exactly once per curve, even when several segments, a foldback or
+ * duplicate controls meet at the same pixel.  The normal fragment pipeline
+ * (early/late depth, stencil, discard, blending, color masks, MRT, shader
+ * gl_FragDepth) is reused unchanged.  All curve scratch state is local to the
+ * draw call; nothing curve-specific is kept on glContext.
+ * ========================================================================== */
+
+typedef struct pgl_qv4 { double x, y, z, w; } pgl_qv4;
+typedef struct pgl_q_interval { double a, b; } pgl_q_interval;
+typedef struct pgl_qpoly { int deg; double c[6]; } pgl_qpoly;
+typedef struct pgl_qmat { double m[16]; } pgl_qmat;
+typedef struct pgl_qbest { double t, d2; } pgl_qbest;
+
+#define PGL_Q_MAX_INTERVALS 16
+
+static double pgl_q_bern(const double b[3], double t)
+{
+	double u = 1.0 - t;
+	return b[0]*u*u + b[1]*2.0*t*u + b[2]*t*t;
+}
+
+/* Bernstein-degree-2 control values -> ascending power coefficients. */
+static void pgl_q_bern2_power(const double b[3], double p[3])
+{
+	p[0] = b[0];
+	p[1] = -2.0*b[0] + 2.0*b[1];
+	p[2] = b[0] - 2.0*b[1] + b[2];
+}
+
+static double pgl_q_poly_eval(const double* p, int deg, double t)
+{
+	double r = p[deg];
+	int i;
+	for (i = deg-1; i >= 0; --i)
+		r = r*t + p[i];
+	return r;
+}
+
+/* Roots in [0,1] of p[0] + p[1] t + p[2] t^2.  Tangent discriminants are
+ * clamped to zero; near-degenerate leading coefficients fall back to linear. */
+static int pgl_q_quad_roots(const double p[3], double roots[4])
+{
+	double A = p[2], B = p[1], C = p[0];
+	double scale = fabs(A) + fabs(B) + fabs(C);
+	int n = 0;
+	if (scale < 1e-300)
+		return 0;
+	if (fabs(A) <= 1e-14 * scale) {
+		if (fabs(B) <= 1e-14 * scale)
+			return 0;
+		double r = -C / B;
+		if (r >= -1e-12 && r <= 1.0 + 1e-12) {
+			if (r < 0.0) r = 0.0;
+			if (r > 1.0) r = 1.0;
+			roots[n++] = r;
+		}
+		return n;
+	}
+	{
+		double disc = B*B - 4.0*A*C;
+		double dscale = B*B + 4.0*fabs(A*C) + 1e-300;
+		if (disc < 0.0) {
+			if (disc > -1e-12 * dscale)
+				disc = 0.0;
+			else
+				return 0;
+		}
+		{
+			double sq = sqrt(disc);
+			double q = -0.5 * (B + (B >= 0.0 ? sq : -sq));
+			double r1 = q / A;
+			double r2 = (q != 0.0) ? C / q : (-B - sq) / (2.0*A);
+			double rr[2] = { r1, r2 };
+			int i;
+			for (i = 0; i < 2; ++i) {
+				double r = rr[i];
+				int j, dup = 0;
+				if (r >= -1e-10 && r <= 1.0 + 1e-10) {
+					if (r < 0.0) r = 0.0;
+					if (r > 1.0) r = 1.0;
+					for (j = 0; j < n; ++j)
+						if (fabs(roots[j] - r) < 1e-12)
+							dup = 1;
+					if (!dup)
+						roots[n++] = r;
+				}
+			}
+		}
+	}
+	return n;
+}
+
+static int pgl_q_cmp_double(const void* a, const void* b)
+{
+	double x = *(const double*)a, y = *(const double*)b;
+	return (x > y) - (x < y);
+}
+
+/* Parameter-domain clipping against the six fixed half spaces.  Returns the
+ * number of non-degenerate retained closed intervals (adjacent kept cells are
+ * merged; a lone tangent point yields no interval). */
+static int pgl_q_clip_intervals(const pgl_qv4 C[3], pgl_q_interval out[PGL_Q_MAX_INTERVALS])
+{
+	double plane[6][3];
+	double bp[32], br[32];
+	int nbp = 0, nbr = 0;
+	int ax, side, i, j, k;
+
+	for (ax = 0; ax < 3; ++ax) {
+		for (side = 0; side < 2; ++side) {
+			int jp = ax*2 + side;
+			for (i = 0; i < 3; ++i) {
+				double comp = (ax == 0) ? C[i].x : (ax == 1) ? C[i].y : C[i].z;
+				double w = C[i].w;
+				/* lo: u + w >= 0 (-w <= u); hi: w - u >= 0 (u <= w) */
+				plane[jp][i] = (side == 0) ? (comp + w) : (w - comp);
+			}
+		}
+	}
+
+	bp[nbp++] = 0.0;
+	bp[nbp++] = 1.0;
+	for (j = 0; j < 6; ++j) {
+		double pow[3];
+		double roots[4];
+		int nr;
+		pgl_q_bern2_power(plane[j], pow);
+		nr = pgl_q_quad_roots(pow, roots);
+		for (i = 0; i < nr; ++i) {
+			double r = roots[i];
+			if (r > 1e-12 && r < 1.0 - 1e-12)
+				bp[nbp++] = r;
+		}
+	}
+	qsort(bp, (size_t)nbp, sizeof(double), pgl_q_cmp_double);
+	for (i = 0; i < nbp; ++i) {
+		if (nbr == 0 || fabs(bp[i] - br[nbr-1]) > 1e-11)
+			br[nbr++] = bp[i];
+		else
+			br[nbr-1] = 0.5*(br[nbr-1] + bp[i]);
+	}
+
+	{
+		int niv = 0, cur_open = 0;
+		double cur_a = 0.0;
+		for (k = 0; k + 1 < nbr; ++k) {
+			double mid = 0.5*(br[k] + br[k+1]);
+			int ok = 1;
+			for (j = 0; j < 6; ++j) {
+				double v = pgl_q_bern(plane[j], mid);
+				double scale = 0.0;
+				for (i = 0; i < 3; ++i)
+					scale += fabs(plane[j][i]);
+				if (v < -1e-12 * (1.0 + scale)) {
+					ok = 0;
+					break;
+				}
+			}
+			if (ok) {
+				if (!cur_open) {
+					cur_open = 1;
+					cur_a = br[k];
+				}
+			} else if (cur_open) {
+				double b = br[k];
+				if (b - cur_a > 1e-12 && niv < PGL_Q_MAX_INTERVALS) {
+					out[niv].a = cur_a;
+					out[niv].b = b;
+					++niv;
+				}
+				cur_open = 0;
+			}
+		}
+		if (cur_open) {
+			double b = br[nbr-1];
+			if (b - cur_a > 1e-12 && niv < PGL_Q_MAX_INTERVALS) {
+				out[niv].a = cur_a;
+				out[niv].b = b;
+				++niv;
+			}
+		}
+		return niv;
+	}
+}
+
+/* ---- small double polynomial helpers for the stationarity equation ---- */
+
+static pgl_qpoly pgl_q_poly_mul(pgl_qpoly a, pgl_qpoly b)
+{
+	pgl_qpoly r;
+	int i, j;
+	memset(&r, 0, sizeof(r));
+	r.deg = a.deg + b.deg;
+	for (i = 0; i <= a.deg; ++i)
+		for (j = 0; j <= b.deg; ++j)
+			r.c[i+j] += a.c[i]*b.c[j];
+	return r;
+}
+
+static pgl_qpoly pgl_q_poly_scale(pgl_qpoly a, double s)
+{
+	int i;
+	for (i = 0; i <= a.deg; ++i)
+		a.c[i] *= s;
+	return a;
+}
+
+static pgl_qpoly pgl_q_poly_add(pgl_qpoly a, pgl_qpoly b)
+{
+	pgl_qpoly r;
+	int i;
+	memset(&r, 0, sizeof(r));
+	r.deg = (a.deg > b.deg) ? a.deg : b.deg;
+	for (i = 0; i <= r.deg; ++i)
+		r.c[i] = (i <= a.deg ? a.c[i] : 0.0) + (i <= b.deg ? b.c[i] : 0.0);
+	return r;
+}
+
+static pgl_qpoly pgl_q_poly_sub(pgl_qpoly a, pgl_qpoly b)
+{
+	pgl_qpoly r;
+	int i;
+	memset(&r, 0, sizeof(r));
+	r.deg = (a.deg > b.deg) ? a.deg : b.deg;
+	for (i = 0; i <= r.deg; ++i)
+		r.c[i] = (i <= a.deg ? a.c[i] : 0.0) - (i <= b.deg ? b.c[i] : 0.0);
+	return r;
+}
+
+static pgl_qpoly pgl_q_poly_deriv(pgl_qpoly a)
+{
+	pgl_qpoly r;
+	int i;
+	memset(&r, 0, sizeof(r));
+	if (a.deg <= 0) {
+		r.deg = 0;
+		r.c[0] = 0.0;
+		return r;
+	}
+	r.deg = a.deg - 1;
+	for (i = 1; i <= a.deg; ++i)
+		r.c[i-1] = a.c[i]*(double)i;
+	return r;
+}
+
+static pgl_qpoly pgl_q_bern2_pp(const double b[3])
+{
+	pgl_qpoly p;
+	p.deg = 2;
+	pgl_q_bern2_power(b, p.c);
+	return p;
+}
+
+static double pgl_q_pe(const pgl_qpoly* p, double t)
+{
+	return pgl_q_poly_eval(p->c, p->deg, t);
+}
+
+/* Convert power polynomial p (variable t in [0,1]) to degree-d Bernstein
+ * coefficients on [lo, hi]. */
+static void pgl_q_power_to_bern(const pgl_qpoly* p, double lo, double hi, double bc[6])
+{
+	int d = p->deg;
+	double s = hi - lo;
+	double q[6];
+	double lo_pow[7], s_pow[7];
+	int k, j, i;
+	memset(q, 0, sizeof(q));
+	lo_pow[0] = s_pow[0] = 1.0;
+	for (i = 1; i <= d; ++i) {
+		lo_pow[i] = lo_pow[i-1]*lo;
+		s_pow[i] = s_pow[i-1]*s;
+	}
+	for (k = 0; k <= d; ++k) {
+		for (j = 0; j <= k; ++j) {
+			double comb = 1.0;
+			for (i = 0; i < j; ++i)
+				comb = comb*(double)(k-i)/(double)(i+1);
+			q[j] += p->c[k]*comb*lo_pow[k-j]*s_pow[j];
+		}
+	}
+	for (i = 0; i <= d; ++i) {
+		bc[i] = 0.0;
+		for (j = 0; j <= i; ++j) {
+			double cij = 1.0, cdj = 1.0;
+			int m;
+			for (m = 0; m < j; ++m) {
+				cij = cij*(double)(i-m)/(double)(m+1);
+				cdj = cdj*(double)(d-m)/(double)(m+1);
+			}
+			bc[i] += q[j]*cij/cdj;
+		}
+	}
+}
+
+static void pgl_q_add_root(double roots[], int* nroots, int cap, double r)
+{
+	int i;
+	if (r < 0.0) r = 0.0;
+	if (r > 1.0) r = 1.0;
+	for (i = 0; i < *nroots; ++i)
+		if (fabs(roots[i] - r) < 1e-11)
+			return;
+	if (*nroots < cap)
+		roots[(*nroots)++] = r;
+}
+
+/* V==1 Descartes leaf: exactly one root in the open interval.  Find its sign
+ * bracket with a bounded scan (endpoint zeros are recorded by the caller and
+ * never used as anchors) and polish by bisection. */
+static void pgl_q_refine_leaf(const pgl_qpoly* e, double lo, double hi,
+                             double roots[], int* nroots, int cap)
+{
+	const int NS = 128;
+	double prev_t = 0.0, prev_v = 0.0;
+	int have = 0, i;
+	for (i = 0; i <= NS; ++i) {
+		double t = lo + (hi-lo)*(double)i/(double)NS;
+		double v = pgl_q_pe(e, t);
+		if (v == 0.0) {
+			if (t > lo && t < hi)
+				pgl_q_add_root(roots, nroots, cap, t);
+			continue;
+		}
+		if (have && (prev_v < 0.0) != (v < 0.0)) {
+			double l = prev_t, r = t, el = prev_v;
+			int it;
+			for (it = 0; it < 80; ++it) {
+				double m = 0.5*(l+r), em = pgl_q_pe(e, m);
+				if (em == 0.0) { l = r = m; break; }
+				if ((el < 0.0) == (em < 0.0)) { l = m; el = em; }
+				else { r = m; }
+				if (r - l < 1e-15)
+					break;
+			}
+			pgl_q_add_root(roots, nroots, cap, 0.5*(l+r));
+			return;
+		}
+		prev_t = t;
+		prev_v = v;
+		have = 1;
+	}
+	/* Even-multiplicity / no sign bracket: Newton from the midpoint.  Such a
+	 * stationary point cannot be a strict distance minimum; endpoints and
+	 * the odd roots already cover every global minimizer. */
+	{
+		pgl_qpoly ep = pgl_q_poly_deriv(*e);
+		double t = 0.5*(lo+hi);
+		int it;
+		for (it = 0; it < 50; ++it) {
+			double ev = pgl_q_pe(e, t), dv = pgl_q_pe(&ep, t);
+			double nt;
+			if (fabs(dv) < 1e-300)
+				break;
+			nt = t - ev/dv;
+			if (!(nt >= lo && nt <= hi))
+				nt = 0.5*(lo+hi);
+			if (fabs(nt - t) < 1e-14) { t = nt; break; }
+			t = nt;
+		}
+		pgl_q_add_root(roots, nroots, cap, t);
+	}
+}
+
+/* Recursive Bernstein-Descartes isolation of all roots of E on [lo,hi]. */
+static void pgl_q_isolate(const pgl_qpoly* e, double lo, double hi, int depth,
+                        double roots[], int* nroots, int cap)
+{
+	double bc[6];
+	int d = e->deg, vars = 0, last_sign = 0, i;
+	double mx = 0.0;
+	if (*nroots >= cap)
+		return;
+	if (pgl_q_pe(e, lo) == 0.0)
+		pgl_q_add_root(roots, nroots, cap, lo);
+	if (pgl_q_pe(e, hi) == 0.0)
+		pgl_q_add_root(roots, nroots, cap, hi);
+
+	pgl_q_power_to_bern(e, lo, hi, bc);
+	for (i = 0; i <= d; ++i)
+		mx = fmax(mx, fabs(bc[i]));
+	for (i = 0; i <= d; ++i) {
+		int s;
+		if (fabs(bc[i]) <= 1e-18*(mx + 1e-300))
+			continue;
+		s = (bc[i] > 0.0) ? 1 : -1;
+		if (last_sign != 0 && s != last_sign)
+			++vars;
+		last_sign = s;
+	}
+	if (vars == 0)
+		return;
+	if (vars == 1 || depth >= 58) {
+		pgl_q_refine_leaf(e, lo, hi, roots, nroots, cap);
+		return;
+	}
+	{
+		double m = 0.5*(lo+hi);
+		pgl_q_isolate(e, lo, m, depth+1, roots, nroots, cap);
+		pgl_q_isolate(e, m, hi, depth+1, roots, nroots, cap);
+	}
+}
+
+static pgl_qv4 pgl_q_xform(const pgl_qmat* M, const pgl_qv4* v)
+{
+	pgl_qv4 r;
+	r.x = M->m[0]*v->x + M->m[4]*v->y + M->m[8]*v->z + M->m[12]*v->w;
+	r.y = M->m[1]*v->x + M->m[5]*v->y + M->m[9]*v->z + M->m[13]*v->w;
+	r.z = M->m[2]*v->x + M->m[6]*v->y + M->m[10]*v->z + M->m[14]*v->w;
+	r.w = M->m[3]*v->x + M->m[7]*v->y + M->m[11]*v->z + M->m[15]*v->w;
+	return r;
+}
+
+/* E(t) = 0 is the cleared numerator of d(|Q(t)-P|^2)/dt for the projected
+ * rational quadratic Q = S/W with S = M*H.  Degree at most five. */
+static pgl_qpoly pgl_q_stationary(const pgl_qv4 C[3], const pgl_qmat* M,
+                                  double px, double py)
+{
+	double bx[3] = { C[0].x, C[1].x, C[2].x };
+	double by[3] = { C[0].y, C[1].y, C[2].y };
+	double bz[3] = { C[0].z, C[1].z, C[2].z };
+	double bw[3] = { C[0].w, C[1].w, C[2].w };
+	pgl_qpoly Hx = pgl_q_bern2_pp(bx);
+	pgl_qpoly Hy = pgl_q_bern2_pp(by);
+	pgl_qpoly Hz = pgl_q_bern2_pp(bz);
+	pgl_qpoly Hw = pgl_q_bern2_pp(bw);
+	pgl_qpoly Sx = pgl_q_poly_add(
+		pgl_q_poly_add(pgl_q_poly_scale(Hx, M->m[0]), pgl_q_poly_scale(Hy, M->m[4])),
+		pgl_q_poly_add(pgl_q_poly_scale(Hz, M->m[8]), pgl_q_poly_scale(Hw, M->m[12])));
+	pgl_qpoly Sy = pgl_q_poly_add(
+		pgl_q_poly_add(pgl_q_poly_scale(Hx, M->m[1]), pgl_q_poly_scale(Hy, M->m[5])),
+		pgl_q_poly_add(pgl_q_poly_scale(Hz, M->m[9]), pgl_q_poly_scale(Hw, M->m[13])));
+	pgl_qpoly Sw = pgl_q_poly_add(
+		pgl_q_poly_add(pgl_q_poly_scale(Hx, M->m[3]), pgl_q_poly_scale(Hy, M->m[7])),
+		pgl_q_poly_add(pgl_q_poly_scale(Hz, M->m[11]), pgl_q_poly_scale(Hw, M->m[15])));
+	pgl_qpoly Rx = pgl_q_poly_sub(Sx, pgl_q_poly_scale(Sw, px));
+	pgl_qpoly Ry = pgl_q_poly_sub(Sy, pgl_q_poly_scale(Sw, py));
+	pgl_qpoly Rxd = pgl_q_poly_deriv(Rx);
+	pgl_qpoly Ryd = pgl_q_poly_deriv(Ry);
+	pgl_qpoly Wd = pgl_q_poly_deriv(Sw);
+	pgl_qpoly dot = pgl_q_poly_add(pgl_q_poly_mul(Rx, Rxd), pgl_q_poly_mul(Ry, Ryd));
+	pgl_qpoly R2 = pgl_q_poly_add(pgl_q_poly_mul(Rx, Rx), pgl_q_poly_mul(Ry, Ry));
+	return pgl_q_poly_sub(pgl_q_poly_mul(Sw, dot), pgl_q_poly_mul(R2, Wd));
+}
+
+static void pgl_q_project(const pgl_qv4 C[3], const pgl_qmat* M, double t,
+                         double* qx, double* qy, double* qz, double* cw)
+{
+	double u = 1.0 - t;
+	double B0 = u*u, B1 = 2.0*t*u, B2 = t*t;
+	pgl_qv4 h, s;
+	h.x = B0*C[0].x + B1*C[1].x + B2*C[2].x;
+	h.y = B0*C[0].y + B1*C[1].y + B2*C[2].y;
+	h.z = B0*C[0].z + B1*C[1].z + B2*C[2].z;
+	h.w = B0*C[0].w + B1*C[1].w + B2*C[2].w;
+	s = pgl_q_xform(M, &h);
+	*qx = s.x/s.w;
+	*qy = s.y/s.w;
+	*qz = s.z/s.w;
+	*cw = h.w;
+}
+
+/* Global closest point over every retained interval.  Candidate set: interval
+ * endpoints plus all isolated stationary roots.  On a near-exact distance tie
+ * the smallest t wins (tie band is far below the 1e-6 pixel^2 requirement). */
+static pgl_qbest pgl_q_solve(const pgl_qv4 C[3], const pgl_qmat* M,
+                            const pgl_q_interval* iv, int niv, double px, double py)
+{
+	pgl_qbest best;
+	int k;
+	best.t = 0.0;
+	best.d2 = 1e300;
+	for (k = 0; k < niv; ++k) {
+		double cand[24];
+		double roots[24];
+		int nc = 0, nr = 0, i;
+		pgl_qpoly E = pgl_q_stationary(C, M, px, py);
+		cand[nc++] = iv[k].a;
+		cand[nc++] = iv[k].b;
+		pgl_q_isolate(&E, iv[k].a, iv[k].b, 0, roots, &nr, 24);
+		for (i = 0; i < nr && nc < 24; ++i)
+			cand[nc++] = roots[i];
+		for (i = 0; i < nc; ++i) {
+			double t = cand[i];
+			double qx, qy, qz, cw;
+			double dx, dy, d2;
+			pgl_q_project(C, M, t, &qx, &qy, &qz, &cw);
+			dx = qx - px;
+			dy = qy - py;
+			d2 = dx*dx + dy*dy;
+			if (d2 < best.d2 - 1e-12) {
+				best.d2 = d2;
+				best.t = t;
+			} else if (fabs(d2 - best.d2) <= 1e-12 && t < best.t) {
+				best.d2 = d2;
+				best.t = t;
+			}
+		}
+	}
+	return best;
+}
+
+/* Conservative pixel-index box for the curve: the homogeneous Bernstein
+ * control hull bounds every t in [0,1] (hence every retained interval) in
+ * projected space; the stroke radius is added afterwards.  The result is
+ * clamped to the raster rect, so the box can only ever be a superset. */
+static void pgl_q_pixel_box(const pgl_qv4 C[3], const pgl_qmat* M, double half,
+                           int rl, int rb, int rr, int rt,
+                           int* x0, int* y0, int* x1, int* y1)
+{
+	double xmin = C[0].x, xmax = C[0].x;
+	double ymin = C[0].y, ymax = C[0].y;
+	double wmin = C[0].w, wmax = C[0].w;
+	int i;
+	for (i = 1; i < 3; ++i) {
+		xmin = MIN(xmin, C[i].x); xmax = MAX(xmax, C[i].x);
+		ymin = MIN(ymin, C[i].y); ymax = MAX(ymax, C[i].y);
+		wmin = MIN(wmin, C[i].w); wmax = MAX(wmax, C[i].w);
+	}
+	if (!(wmin > 0.0) || !(wmax > 0.0)) {
+		*x0 = rl; *y0 = rb; *x1 = rr; *y1 = rt;
+		return;
+	}
+	{
+		/* Extrema of H_u/H_w over the Bernstein control box. */
+		double rx_lo = MIN(MIN(xmin/wmin, xmin/wmax), MIN(xmax/wmin, xmax/wmax));
+		double rx_hi = MAX(MAX(xmin/wmin, xmin/wmax), MAX(xmax/wmin, xmax/wmax));
+		double ry_lo = MIN(MIN(ymin/wmin, ymin/wmax), MIN(ymax/wmin, ymax/wmax));
+		double ry_hi = MAX(MAX(ymin/wmin, ymin/wmax), MAX(ymax/wmin, ymax/wmax));
+		double axs = M->m[0], txs = M->m[12];
+		double ays = M->m[5], tys = M->m[13];
+		double qx_lo = (axs >= 0.0) ? axs*rx_lo + txs : axs*rx_hi + txs;
+		double qx_hi = (axs >= 0.0) ? axs*rx_hi + txs : axs*rx_lo + txs;
+		double qy_lo = (ays >= 0.0) ? ays*ry_lo + tys : ays*ry_hi + tys;
+		double qy_hi = (ays >= 0.0) ? ays*ry_hi + tys : ays*ry_lo + tys;
+		double margin = half + 1.5;
+		double cx_lo = qx_lo - margin, cx_hi = qx_hi + margin;
+		double cy_lo = qy_lo - margin, cy_hi = qy_hi + margin;
+		int ix0 = (int)floor(cx_lo - 0.5);
+		int ix1 = (int)ceil(cx_hi - 0.5);
+		int iy0 = (int)floor(cy_lo - 0.5);
+		int iy1 = (int)ceil(cy_hi - 0.5);
+		*x0 = MAX(rl, ix0);
+		*y0 = MAX(rb, iy0);
+		*x1 = MIN(rr, ix1);
+		*y1 = MIN(rt, iy1);
+		if (*x0 >= *x1 || *y0 >= *y1) {
+			/* Conservative box missed the rect intersection; scan all. */
+			*x0 = rl; *y0 = rb; *x1 = rr; *y1 = rt;
+		}
+	}
+}
+
+/* Emit the single fragment for one covered pixel at the selected t. */
+static void pgl_q_emit_fragment(const pgl_qv4 C[3], const pgl_qmat* M, double t,
+                               glVertex* v0, glVertex* v1, glVertex* v2,
+                               int ix, int iy)
+{
+	double u = 1.0 - t;
+	double B0 = u*u, B1 = 2.0*t*u, B2 = t*t;
+	double cw = B0*C[0].w + B1*C[1].w + B2*C[2].w;
+	double zndc = (B0*C[0].z + B1*C[1].z + B2*C[2].z) / cw;
+	float z = (float)rsw_mapf((float)zndc, -1.0f, 1.0f,
+	                          c->depth_range_near, c->depth_range_far);
+	int n = c->vs_output.size;
+	int fragdepth_or_discard = c->programs.a[c->cur_program].fragdepth_or_discard;
+	int first_convention = (c->provoking_vert == GL_FIRST_VERTEX_CONVENTION);
+	float fs_input[GL_MAX_VERTEX_OUTPUT_COMPONENTS];
+	Shader_Builtins builtins;
+	int i;
+
+	memset(fs_input, 0, sizeof(fs_input));
+	for (i = 0; i < n; ++i) {
+		float f0 = v0->vs_out[i];
+		float f1 = v1->vs_out[i];
+		float f2 = v2->vs_out[i];
+		if (c->vs_output.interpolation[i] == PGL_SMOOTH) {
+			/* Spec: smooth slots are plain Bernstein blends of the raw
+			 * per-vertex outputs. */
+			fs_input[i] = (float)(B0*f0 + B1*f1 + B2*f2);
+		} else if (c->vs_output.interpolation[i] == PGL_NOPERSPECTIVE) {
+			/* Spec: w-weighted blend divided by the curve's homogeneous w. */
+			fs_input[i] = (float)((B0*C[0].w*f0 + B1*C[1].w*f1 + B2*C[2].w*f2)/cw);
+		} else {
+			/* Flat: the original triple's first or last provoking vertex,
+			 * even if that control point lies outside a retained interval. */
+			fs_input[i] = first_convention ? v0->vs_out[i] : v2->vs_out[i];
+		}
+	}
+
+	memset(&builtins, 0, sizeof(builtins));
+	SET_V4(builtins.gl_FragCoord, (float)ix + 0.5f, (float)iy + 0.5f, z,
+	       (float)(1.0/cw));
+	builtins.discard = GL_FALSE;
+	builtins.gl_FragDepth = z;
+	/* Curves have no facing/culling; mirror the line path's deterministic
+	 * front state for stencil front/back state selection. */
+	builtins.gl_FrontFacing = GL_FALSE;
+	builtins.gl_InstanceID = c->builtins.gl_InstanceID;
+	builtins.gl_BaseInstance = c->builtins.gl_BaseInstance;
+	c->builtins.gl_FrontFacing = GL_FALSE;
+
+	/* Early depth/stencil skip exactly like the triangle/line paths when the
+	 * shader cannot write depth or discard. */
+	if (!fragdepth_or_discard && !fragment_processing(ix, iy, z))
+		return;
+
+	c->programs.a[c->cur_program].fragment_shader(
+		fs_input, &builtins, c->programs.a[c->cur_program].uniform);
+
+	if (!builtins.discard)
+		draw_fragment(&builtins, ix, iy, fragdepth_or_discard);
+}
+
+static void pgl_draw_quadratic_curve(glVertex* v0, glVertex* v1, glVertex* v2)
+{
+	pgl_qv4 C[3];
+	pgl_qmat M;
+	pgl_q_interval iv[PGL_Q_MAX_INTERVALS];
+	int niv;
+	int rl, rb, rr, rt;
+	int x0, y0, x1, y1;
+	int iy, ix;
+	double half_w, r2;
+	int i;
+
+	C[0].x = (double)v0->clip_space.x;
+	C[0].y = (double)v0->clip_space.y;
+	C[0].z = (double)v0->clip_space.z;
+	C[0].w = (double)v0->clip_space.w;
+	C[1].x = (double)v1->clip_space.x;
+	C[1].y = (double)v1->clip_space.y;
+	C[1].z = (double)v1->clip_space.z;
+	C[1].w = (double)v1->clip_space.w;
+	C[2].x = (double)v2->clip_space.x;
+	C[2].y = (double)v2->clip_space.y;
+	C[2].z = (double)v2->clip_space.z;
+	C[2].w = (double)v2->clip_space.w;
+	for (i = 0; i < 16; ++i)
+		M.m[i] = (double)c->vp_mat[i];
+
+	niv = pgl_q_clip_intervals(C, iv);
+	if (niv == 0)
+		return;
+
+	/* framebuffer ∩ scissor ∩ viewport pixel range */
+	if (!pgl_viewport_raster_rect(&rl, &rb, &rr, &rt))
+		return;
+
+	half_w = (double)c->line_width * 0.5;
+	if (!(half_w > 0.0))
+		half_w = 0.5; /* glLineWidth rejects <= 0; keep a sane fallback */
+	r2 = half_w*half_w;
+
+	pgl_q_pixel_box(C, &M, half_w, rl, rb, rr, rt, &x0, &y0, &x1, &y1);
+
+	for (iy = y0; iy < y1; ++iy) {
+		double py = (double)iy + 0.5;
+		for (ix = x0; ix < x1; ++ix) {
+			double px = (double)ix + 0.5;
+			pgl_qbest best = pgl_q_solve(C, &M, iv, niv, px, py);
+			if (best.d2 > r2 + 1e-12)
+				continue;
+			pgl_q_emit_fragment(C, &M, best.t, v0, v1, v2, ix, iy);
+		}
+	}
+}
+
+static void pgl_assemble_quadratics(GLsizei count)
+{
+	GLsizei ncurves = count / 3;
+	GLsizei k;
+	for (k = 0; k < ncurves; ++k) {
+		glVertex* v0 = &c->glverts.a[k*3];
+		glVertex* v1 = &c->glverts.a[k*3 + 1];
+		glVertex* v2 = &c->glverts.a[k*3 + 2];
+		pgl_draw_quadratic_curve(v0, v1, v2);
+	}
+	/* count % 3 trailing outputs are intentionally ignored. */
 }
 
 #ifndef PGL_BETTER_THICK_LINES
@@ -13993,7 +14707,7 @@ PGLDEF void glVertexAttribDivisor(GLuint index, GLuint divisor)
 //TODO(rswinkle): Why is first, an index, a GLint and not GLuint or GLsizei?
 PGLDEF void glDrawArrays(GLenum mode, GLint first, GLsizei count)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR(count < 0, GL_INVALID_VALUE);
 	PGL_ERR(!pgl_draw_framebuffer_ok(), GL_INVALID_FRAMEBUFFER_OPERATION);
 
@@ -14005,7 +14719,7 @@ PGLDEF void glDrawArrays(GLenum mode, GLint first, GLsizei count)
 
 PGLDEF void glMultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei drawcount)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR(drawcount < 0, GL_INVALID_VALUE);
 
 	for (GLsizei i=0; i<drawcount; i++) {
@@ -14016,7 +14730,7 @@ PGLDEF void glMultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* co
 
 PGLDEF void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR(count < 0, GL_INVALID_VALUE);
 
 	// TODO error not in the spec but says type must be one of these ... strange
@@ -14032,7 +14746,7 @@ PGLDEF void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid
 // TODO fix
 PGLDEF void glMultiDrawElements(GLenum mode, const GLsizei* count, GLenum type, const GLvoid* const* indices, GLsizei drawcount)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR(drawcount < 0, GL_INVALID_VALUE);
 
 	// TODO error not in the spec but says type must be one of these ... strange
@@ -14046,7 +14760,7 @@ PGLDEF void glMultiDrawElements(GLenum mode, const GLsizei* count, GLenum type, 
 
 PGLDEF void glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instancecount)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR((count < 0 || instancecount < 0), GL_INVALID_VALUE);
 
 	if (!count || !instancecount)
@@ -14059,7 +14773,7 @@ PGLDEF void glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsiz
 
 PGLDEF void glDrawArraysInstancedBaseInstance(GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR((count < 0 || instancecount < 0), GL_INVALID_VALUE);
 
 	if (!count || !instancecount)
@@ -14073,7 +14787,7 @@ PGLDEF void glDrawArraysInstancedBaseInstance(GLenum mode, GLint first, GLsizei 
 
 PGLDEF void glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices, GLsizei instancecount)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR((count < 0 || instancecount < 0), GL_INVALID_VALUE);
 
 	// NOTE: error not in the spec but says type must be one of these ... strange
@@ -14089,7 +14803,7 @@ PGLDEF void glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, con
 
 PGLDEF void glDrawElementsInstancedBaseInstance(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices, GLsizei instancecount, GLuint baseinstance)
 {
-	PGL_ERR((mode < GL_POINTS || mode > GL_TRIANGLE_FAN), GL_INVALID_ENUM);
+	PGL_ERR((mode < GL_POINTS || mode > GL_QUADRATIC_CURVES_PGL), GL_INVALID_ENUM);
 	PGL_ERR((count < 0 || instancecount < 0), GL_INVALID_VALUE);
 
 	//error not in the spec but says type must be one of these ... strange

@@ -1,0 +1,47 @@
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HqrxhshF' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PWoiN4Rb' (errno=Operation not permitted)
+In file included from checks/pgl_impl.cpp:3:
+.task-build/include/portablegl.h:7660:66: warning: implicit conversion from 'int' to 'float' changes value from 2147483647 to 2147483648 [-Wimplicit-const-int-float-conversion]
+ 7660 |                                 case GL_INT:            tv[i] = rsw_mapf(i32p[i], INT32_MIN, INT32_MAX, 0.0f, 1.0f); break;
+      |                                                                 ~~~~~~~~                     ^~~~~~~~~
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/stdint.h:93:26: note: expanded from macro 'INT32_MAX'
+   93 | #define INT32_MAX        2147483647
+      |                          ^~~~~~~~~~
+In file included from checks/pgl_impl.cpp:3:
+.task-build/include/portablegl.h:7661:58: warning: implicit conversion from 'unsigned int' to 'float' changes value from 4294967295 to 4294967296 [-Wimplicit-const-int-float-conversion]
+ 7661 |                                 case GL_UNSIGNED_INT:   tv[i] = rsw_mapf(u32p[i], 0, UINT32_MAX, 0.0f, 1.0f); break;
+      |                                                                 ~~~~~~~~             ^~~~~~~~~~
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/stdint.h:109:27: note: expanded from macro 'UINT32_MAX'
+  109 | #define UINT32_MAX        4294967295U
+      |                           ^~~~~~~~~~~
+2 warnings generated.
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QaFAlQM9' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0YFk0opv' (errno=Operation not permitted)
+In file included from checks/pgl_impl.cpp:3:
+.task-build/include/portablegl.h:7660:66: warning: implicit conversion from 'int' to 'float' changes value from 2147483647 to 2147483648 [-Wimplicit-const-int-float-conversion]
+ 7660 |                                 case GL_INT:            tv[i] = rsw_mapf(i32p[i], INT32_MIN, INT32_MAX, 0.0f, 1.0f); break;
+      |                                                                 ~~~~~~~~                     ^~~~~~~~~
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/stdint.h:93:26: note: expanded from macro 'INT32_MAX'
+   93 | #define INT32_MAX        2147483647
+      |                          ^~~~~~~~~~
+In file included from checks/pgl_impl.cpp:3:
+.task-build/include/portablegl.h:7661:58: warning: implicit conversion from 'unsigned int' to 'float' changes value from 4294967295 to 4294967296 [-Wimplicit-const-int-float-conversion]
+ 7661 |                                 case GL_UNSIGNED_INT:   tv[i] = rsw_mapf(u32p[i], 0, UINT32_MAX, 0.0f, 1.0f); break;
+      |                                                                 ~~~~~~~~             ^~~~~~~~~~
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/stdint.h:109:27: note: expanded from macro 'UINT32_MAX'
+  109 | #define UINT32_MAX        4294967295U
+      |                           ^~~~~~~~~~~
+2 warnings generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qZMoi9dk' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-48uFxh9D' (errno=Operation not permitted)
+checks/baseline.cpp:3:9: warning: 'assert' macro redefined [-Wmacro-redefined]
+    3 | #define assert(e) do { if(!(e)) { std::fprintf(stderr,"BASELINE_FAIL line=%d %s\n",__LINE__,#e); std::exit(9); } } while(0)
+      |         ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/assert.h:71:9: note: previous definition is here
+   71 | #define assert(e) \
+      |         ^
+1 warning generated.
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TMbRvGls' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wMo0YVob' (errno=Operation not permitted)
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.phNElCSpOa: Operation not permitted

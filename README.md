@@ -381,6 +381,108 @@ So if you want OpenGL, don't need to use C, like modern C++/OOP style, and want 
 own shaders and avoid the old fixed-function mess, this might be the best option on this list (or a generic C++ OpenGL wrapper library
 linked with modern Mesa+llvmpipe).
 
+Quadratic curves (`GL_QUADRATIC_CURVES_PGL`)
+=============================================
+
+On top of points, lines and triangles PortableGL also ships a direct quadratic
+Bézier curve primitive, `GL_QUADRATIC_CURVES_PGL`, so line-art that needs
+perspective-correct curves no longer has to be tessellated into short line
+segments (which show facets when zoomed and double-blend where the segments
+overlap).  Every three consecutive vertex outputs form one independent curve;
+a trailing group of one or two vertices is ignored.  The same mode is accepted
+by every draw entry point (`glDrawArrays`, `glDrawElements`, the instanced and
+base-instance variants, and both `glMultiDraw*` functions), and the vertex
+callback is invoked exactly as many times as for the equivalent array/index
+count.
+
+The three `gl_Position` values are the Bernstein controls *in homogeneous clip
+space*:
+
+```
+C(t) = (1-t)^2 C0 + 2 t (1-t) C1 + t^2 C2,   t in [0,1]
+```
+
+The Bernstein blend is evaluated first; perspective divide and the viewport
+transform happen afterwards.  Clipping is done in the parameter domain against
+the six fixed frustum half-spaces `-w <= x,y,z <= w` (all quadratic roots are
+found, so a curve can be split into several disjoint visible intervals and an
+isolated tangent point is not drawn).  Coverage is the exact global
+point-to-curve minimum distance over the retained intervals (endpoints and
+interior stationary points), with round caps and `glLineWidth` as the stroke
+width (the tested range is 0.5–8 pixels with the default depth range,
+`GL_DEPTH_CLAMP` off and line smoothing off).  Each covered pixel runs the
+fragment callback exactly once per curve even when segments, a foldback or
+duplicate controls meet, and the normal color mask / blend / stencil / depth /
+discard / `gl_FragDepth` pipeline is reused unchanged.  Smooth varyings are
+plain Bernstein blends `Σ Bᵢ fᵢ`, noperspective slots are
+`Σ Bᵢ wᵢ fᵢ / Cw(t)`, and flat slots take the original triple's first or last
+provoking vertex (`glProvokingVertex`).
+
+A minimal C/C++ call looks like this (the shader callbacks are plain C
+functions, so the same code builds with C99 and C++17):
+
+```c
+#include "portablegl.h"   /* define PORTABLEGL_IMPLEMENTATION in one TU */
+
+static void curve_vs(float* out, vec4* attribs, Shader_Builtins* b, void* u)
+{
+    (void)u;
+    b->gl_Position = attribs[0];          /* homogeneous clip position Ci */
+    out[0] = attribs[1].x;                /* e.g. a color / t-encoding */
+}
+
+static void curve_fs(float* in, Shader_Builtins* b, void* u)
+{
+    (void)u;
+    b->gl_FragColor = make_v4(in[0], 0.2f, 0.1f, 1.0f);
+}
+
+int draw_quadratic_curve(glContext* ctx, pix_t* pixels, int w, int h)
+{
+    if (!init_glContext(ctx, &pixels, w, h))
+        return 1;
+    set_glContext(ctx);
+
+    GLenum interp[1] = { PGL_SMOOTH };
+    GLuint prog = pglCreateProgram(curve_vs, curve_fs, 1, interp, GL_FALSE);
+    glUseProgram(prog);
+
+    /* One curve: three interleaved [clip xyzw, varying] vertices.
+       Controls are in clip space; w must be positive for all three. */
+    float verts[3][5] = {
+        { -0.8f, -0.2f, 0.0f, 1.0f, 1.0f },   /* C0 */
+        {  0.0f,  0.9f, 0.0f, 1.0f, 0.5f },   /* C1 (control handle) */
+        {  0.8f, -0.2f, 0.0f, 1.0f, 0.0f },   /* C2 */
+    };
+    GLuint vbo;
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 5*sizeof(float), (void*)0);
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5*sizeof(float),
+                          (void*)(4*sizeof(float)));
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glLineWidth(2.0f);
+
+    /* Three consecutive outputs -> exactly one quadratic curve. */
+    glDrawArrays(GL_QUADRATIC_CURVES_PGL, 0, 3);
+
+    /* Indexed / instanced / multi-draw use the same mode and grouping: */
+    /* glDrawElements(GL_QUADRATIC_CURVES_PGL, 6, GL_UNSIGNED_INT, 0); */
+    return glGetError() == GL_NO_ERROR ? 0 : 2;
+}
+```
+
+See `testing/quadratic_target.cpp` for the registration-based geometry,
+attributes and submission coverage (independent double-precision reference,
+index/instance/MultiDraw, scissor, blend, discard, color mask, depth and two
+contexts), and run `bash task_support/run.sh target` to build and execute it
+together with the original triangle/occlusion baseline.
+
 TODO/IDEAS
 ==========
 - [x] Render to texture / FBOs (color + depth/stencil attach, MRT, renderbuffers, thin ReadPixels; see header docs)

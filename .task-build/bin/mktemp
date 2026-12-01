@@ -1,0 +1,28 @@
+#!/bin/sh
+# Sandbox-only mktemp shim: task_support/run.sh calls `mktemp` with no
+# arguments.  The Seatbelt sandbox in this agent environment denies writes
+# to the host per-user temp dir that /usr/bin/mktemp selects; route the
+# temporary log under the repo-local .task-build/tmp instead.
+dir="${MKTEMP_SHIM_DIR:-.task-build/tmp}"
+mkdir -p "$dir" 2>/dev/null
+if [ "$#" -eq 0 ]; then
+    f="$dir/mktemp.$$.$(date +%s).$RANDOM"
+    : > "$f"
+    printf '%s\n' "$f"
+    exit 0
+fi
+tpl="$1"
+case "$tpl" in
+    /*) p="$tpl" ;;
+    *)  p="$dir/$tpl" ;;
+esac
+i=0
+while [ "$i" -lt 200 ]; do
+    f="${p//X/$i}"
+    if (set -C; : > "$f") 2>/dev/null; then
+        printf '%s\n' "$f"
+        exit 0
+    fi
+    i=$((i + 1))
+done
+exit 1

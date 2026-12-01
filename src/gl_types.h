@@ -158,6 +158,12 @@ enum
 	GL_TRIANGLE_STRIP,
 	GL_TRIANGLE_FAN,
 
+	// PortableGL extension: direct quadratic Bezier curves.  Every three
+	// consecutive vertex outputs define one independent curve from the
+	// three homogeneous gl_Position values; a trailing group of 1 or 2
+	// vertices is ignored.  See pgl_draw_quadratic_curve in gl_internal.c.
+	GL_QUADRATIC_CURVES_PGL,
+
 	// unsupported primitives because I don't support the geometry shader
 	GL_LINE_STRIP_ADJACENCY,
 	GL_LINES_ADJACENCY,
