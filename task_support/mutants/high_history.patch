@@ -1,0 +1,5 @@
+--- a/libspeex/filters.c
++++ b/libspeex/filters.c
+@@ -509,1 +509,1 @@
+-      xx2[N2+i] = mem2[2*i+1];
++      xx2[N2+i] = 0;
