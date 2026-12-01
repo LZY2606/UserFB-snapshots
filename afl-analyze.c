@@ -35,6 +35,7 @@
 #include "debug.h"
 #include "alloc-inl.h"
 #include "hash.h"
+#include "afl-tool-runner.h"
 
 #include <stdio.h>
 #include <unistd.h>
@@ -78,7 +79,10 @@ static s32 shm_id,                    /* ID of the SHM region              */
 
 static u8  edges_only,                /* Ignore hit counts?                */
            use_hex_offsets,           /* Show hex offsets?                 */
-           use_stdin = 1;             /* Use stdin for program input?      */
+           use_stdin = 1,             /* Use stdin for program input?      */
+           forkserver_mode;           /* -F: reuse one forkserver backend  */
+
+static afl_runner* tool_runner;       /* The single -F forkserver client   */
 
 static volatile u8
            stop_soon,                 /* Ctrl-C pressed?                   */
@@ -257,6 +261,39 @@ static u32 run_target(char** argv, u8* mem, u32 len, u8 first_run) {
   memset(trace_bits, 0, MAP_SIZE);
   MEM_BARRIER();
 
+  if (forkserver_mode) {
+
+    /* -F: drive the single long-lived forkserver started in main().
+       The runner rewrites the stable stdin file itself (the default stdin
+       path); with -f/@@ the candidate is written to prog_in for delivery
+       by file path.  The runner enforces the -t deadline and relays the
+       raw wait status, including persistent-loop WIFSTOPPED boundaries. */
+
+    afl_run_outcome outcome;
+    afl_run_rc      rc;
+
+    child_pid = 0;
+    child_timed_out = 0;
+
+    if (!use_stdin) {
+
+      prog_in_fd = write_to_file(prog_in, mem, len);
+      close(prog_in_fd);
+
+    }
+
+    rc = afl_runner_run(tool_runner, mem, len, &outcome);
+
+    if (rc != AFL_RUN_OK)
+      FATAL("Forkserver execution failed: %s",
+            afl_runner_error(tool_runner));
+
+    status          = outcome.wait_status;
+    child_timed_out = outcome.timed_out ? 1 : 0;
+    child_pid       = outcome.target_pid;
+
+  } else {
+
   prog_in_fd = write_to_file(prog_in, mem, len);
 
   child_pid = fork();
@@ -322,6 +359,8 @@ static u32 run_target(char** argv, u8* mem, u32 len, u8 first_run) {
   it.it_value.tv_usec = 0;
 
   setitimer(ITIMER_REAL, &it, NULL);
+
+  } /* !forkserver_mode */
 
   MEM_BARRIER();
 
@@ -816,7 +855,10 @@ static void usage(u8* argv0) {
        "  -f file       - input file read by the tested program (stdin)\n"
        "  -t msec       - timeout for each run (%u ms)\n"
        "  -m megs       - memory limit for child process (%u MB)\n"
-       "  -Q            - use binary-only instrumentation (QEMU mode)\n\n"
+       "  -Q            - use binary-only instrumentation (QEMU mode)\n"
+       "  -F            - reuse one LLVM forkserver for all candidates\n"
+       "                  (faster; requires an AFL-instrumented target;\n"
+       "                   cannot be combined with -Q)\n\n"
 
        "Analysis settings:\n\n"
 
@@ -963,7 +1005,7 @@ int main(int argc, char** argv) {
 
   SAYF(cCYA "afl-analyze " cBRI VERSION cRST " by <lcamtuf@google.com>\n");
 
-  while ((opt = getopt(argc,argv,"+i:f:m:t:eQV")) > 0)
+  while ((opt = getopt(argc,argv,"+i:f:m:t:eQVF")) > 0)
 
     switch (opt) {
 
@@ -1043,6 +1085,15 @@ int main(int argc, char** argv) {
         qemu_mode = 1;
         break;
 
+      case 'F':
+
+        /* Forkserver backend: one target process is started once and every
+           candidate is served through the runtime forkserver protocol.
+           The default direct execve path remains when -F is absent. */
+
+        forkserver_mode = 1;
+        break;
+
       case 'V': /* Show version number */
 
         /* Version number has been printed already, just quit. */
@@ -1055,6 +1106,10 @@ int main(int argc, char** argv) {
     }
 
   if (optind == argc || !in_file) usage(argv[0]);
+
+  if (forkserver_mode && qemu_mode)
+    FATAL("-F (forkserver backend) and -Q (QEMU mode) are mutually "
+          "exclusive; pick one execution mode.");
 
   use_hex_offsets = !!getenv("AFL_ANALYZE_HEX");
 
@@ -1075,6 +1130,28 @@ int main(int argc, char** argv) {
 
   read_initial_file();
 
+  if (forkserver_mode) {
+
+    afl_run_cfg rcfg;
+
+    memset(&rcfg, 0, sizeof(rcfg));
+
+    rcfg.target_path   = target_path;
+    rcfg.argv          = use_argv;
+    rcfg.timeout_ms    = exec_tmout;
+    rcfg.mem_limit_mb  = mem_limit;
+    rcfg.stdin_path    = use_stdin ? (const char*)prog_in : NULL;
+    rcfg.active_pid    = &child_pid;
+
+    tool_runner = afl_runner_start(&rcfg);
+
+    if (!tool_runner)
+      FATAL("Unable to start forkserver (-F): %s", afl_runner_error(NULL));
+
+    OKF("Forkserver backend active - one server reused for all candidates.");
+
+  }
+
   ACTF("Performing dry run (mem limit = %llu MB, timeout = %u ms%s)...",
        mem_limit, exec_tmout, edges_only ? ", edges only" : "");
 
@@ -1086,6 +1163,9 @@ int main(int argc, char** argv) {
   if (!anything_set()) FATAL("No instrumentation detected.");
 
   analyze(use_argv);
+
+  if (tool_runner) afl_runner_close(tool_runner);
+  tool_runner = NULL;
 
   OKF("We're done here. Have a nice day!\n");
 
