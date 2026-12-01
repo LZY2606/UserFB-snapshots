@@ -2,6 +2,7 @@ package mp4
 
 import (
     "encoding/binary"
+    "errors"
     "io"
 )
 
@@ -37,6 +38,13 @@ type Movmuxer struct {
     movFlag        MP4_FLAG
     onNewFragment  OnFragment
     fragDuration   uint32
+
+    // manual fragment interleaving (WithFragmentInterleave)
+    fragmentInterleave bool
+    interleaveFailed   error
+    interleaveFinished bool
+    interleaveLastDur  map[uint32]uint32
+    interleaveIndex    map[uint32][]interleavedIndexEntry
 }
 
 type MuxerOption func(muxer *Movmuxer)
@@ -44,6 +52,15 @@ type MuxerOption func(muxer *Movmuxer)
 func WithMp4Flag(f MP4_FLAG) MuxerOption {
     return func(muxer *Movmuxer) {
         muxer.movFlag |= f
+    }
+}
+
+// WithFragmentInterleave makes the muxer write the samples of all tracks
+// interleaved in decode order. Fragments are only cut by FlushFragment and
+// WriteTrailer. It is only valid together with MP4_FLAG_FRAGMENT.
+func WithFragmentInterleave() MuxerOption {
+    return func(muxer *Movmuxer) {
+        muxer.fragmentInterleave = true
     }
 }
 
@@ -58,6 +75,14 @@ func CreateMp4Muxer(w io.WriteSeeker, options ...MuxerOption) (*Movmuxer, error)
 
     for _, opt := range options {
         opt(muxer)
+    }
+
+    if muxer.fragmentInterleave {
+        if !muxer.movFlag.isFragment() || muxer.movFlag.isDash() {
+            return nil, errors.New("WithFragmentInterleave requires MP4_FLAG_FRAGMENT and cannot be combined with MP4_FLAG_DASH")
+        }
+        muxer.interleaveLastDur = make(map[uint32]uint32)
+        muxer.interleaveIndex = make(map[uint32][]interleavedIndexEntry)
     }
 
     if !muxer.movFlag.isFragment() && !muxer.movFlag.isDash() {
@@ -162,6 +187,9 @@ func (muxer *Movmuxer) addTrack(cid MP4_CODEC_TYPE, options ...TrackOption) uint
 }
 
 func (muxer *Movmuxer) Write(track uint32, data []byte, pts uint64, dts uint64) error {
+    if muxer.fragmentInterleave {
+        return muxer.interleaveWrite(track, data, pts, dts)
+    }
     mp4track := muxer.tracks[track]
     err := mp4track.writeSample(data, pts, dts)
     if err != nil {
@@ -194,6 +222,9 @@ func (muxer *Movmuxer) Write(track uint32, data []byte, pts uint64, dts uint64) 
 }
 
 func (muxer *Movmuxer) WriteTrailer() (err error) {
+    if muxer.fragmentInterleave {
+        return muxer.interleaveWriteTrailer()
+    }
 
     for _, track := range muxer.tracks {
         if err = track.flush(); err != nil {
@@ -337,6 +368,9 @@ func (muxer *Movmuxer) writeMfra() (err error) {
 }
 
 func (muxer *Movmuxer) FlushFragment() (err error) {
+    if muxer.fragmentInterleave {
+        return muxer.interleaveFlushFragment()
+    }
     for _, track := range muxer.tracks {
         track.flush()
     }

@@ -114,6 +114,10 @@ type mp4track struct {
     writer      io.WriteSeeker
     fragments   []movFragment
 
+    //for demuxing fragments: dts cursor shared by the truns of one traf
+    fragDts    uint64
+    fragDtsSet bool
+
     //for fmp4
     extraData          []byte
     startDts           uint64

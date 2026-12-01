@@ -157,7 +157,9 @@ func decodeTfhdBox(demuxer *MovDemuxer, size uint32) error {
         demuxer.currentTrack = demuxer.tracks[i]
         demuxer.tracks[i].defaultDuration = tfhd.DefaultSampleDuration
         demuxer.tracks[i].defaultSize = tfhd.DefaultSampleSize
+        demuxer.tracks[i].defaultSampleFlags = tfhd.DefaultSampleFlags
         demuxer.tracks[i].baseDataOffset = tfhd.BaseDataOffset
+        demuxer.tracks[i].fragDtsSet = false
     }
     return err
 }

@@ -45,7 +45,10 @@ func NewTrackFragmentRandomAccessBox(trackid uint32) *TrackFragmentRandomAccessB
 }
 
 func (tfra *TrackFragmentRandomAccessBox) Size() uint64 {
-    return tfra.Box.Size() + 12 + uint64(tfra.NumberOfEntry)*19
+    trafLen := uint64(tfra.LengthSizeOfTrafNum) + 1
+    trunLen := uint64(tfra.LengthSizeOfTrunNum) + 1
+    sampleLen := uint64(tfra.LengthSizeOfSampleNum) + 1
+    return tfra.Box.Size() + 12 + uint64(tfra.NumberOfEntry)*(16+trafLen+trunLen+sampleLen)
 }
 
 func (tfra *TrackFragmentRandomAccessBox) Decode(r io.Reader) (offset int, err error) {

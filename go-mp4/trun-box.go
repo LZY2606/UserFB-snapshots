@@ -171,6 +171,9 @@ func decodeTrunBox(demuxer *MovDemuxer, size uint32) (err error) {
 
     dataOffset := trun.Dataoffset
     nextDts := demuxer.currentTrack.startDts
+    if demuxer.currentTrack.fragDtsSet {
+        nextDts = demuxer.currentTrack.fragDts
+    }
     delta := 0
     var cts int64 = 0
     for _, entry := range trun.EntryList.entrys {
@@ -192,9 +195,16 @@ func decodeTrunBox(demuxer *MovDemuxer, size uint32) (err error) {
         }
         cts = int64(entry.sampleCompositionTimeOffset)
         sample.pts = uint64(int64(sample.dts) + cts)
+        if entry.sampleFlags != 0 {
+            sample.isKeyFrame = entry.sampleFlags&MOV_FRAG_SAMPLE_FLAG_IS_NON_SYNC == 0
+        } else if demuxer.currentTrack.defaultSampleFlags != 0 {
+            sample.isKeyFrame = demuxer.currentTrack.defaultSampleFlags&MOV_FRAG_SAMPLE_FLAG_IS_NON_SYNC == 0
+        }
         nextDts += uint64(delta)
         demuxer.currentTrack.samplelist = append(demuxer.currentTrack.samplelist, sample)
     }
+    demuxer.currentTrack.fragDts = nextDts
+    demuxer.currentTrack.fragDtsSet = true
     demuxer.dataOffset = uint32(dataOffset)
     return
 }

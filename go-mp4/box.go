@@ -98,6 +98,20 @@ func (box *BasicBox) Encode() (int, []byte) {
     return nn, buf
 }
 
+// Encode64 always allocates the whole box, including a 64-bit size when the
+// box is larger than 4GiB, so that streaming writers can send header and
+// payload separately.
+func (box *BasicBox) Encode64() (int, []byte) {
+    if box.Size <= 0xFFFFFFFF {
+        return box.Encode()
+    }
+    buf := make([]byte, 16)
+    binary.BigEndian.PutUint32(buf, 1)
+    copy(buf[4:], box.Type[:])
+    binary.BigEndian.PutUint64(buf[8:], box.Size)
+    return 16, buf
+}
+
 // aligned(8) class FullBox(unsigned int(32) boxtype, unsigned int(8) v, bit(24) f) extends Box(boxtype) {
 //     unsigned int(8) version = v;
 //     bit(24) flags = f;
