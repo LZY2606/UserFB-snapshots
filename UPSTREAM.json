@@ -1,0 +1,673 @@
+{
+  "repo": "https://github.com/xiph/speex",
+  "commit": "09b569d1b437e5edccf3406a38714ad795e46d38",
+  "license": "BSD-3-Clause",
+  "files": [
+    {
+      "path": "AUTHORS",
+      "sha256": "da457c4cb1faec3b1dabad4ddb8269c560347686965052afcdde6902ea0e8827",
+      "mode": "644"
+    },
+    {
+      "path": "COPYING",
+      "sha256": "2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01",
+      "mode": "644"
+    },
+    {
+      "path": "README",
+      "sha256": "75151bf738e419a42dd99ff200b9f195c4870fb89d844a0dde03839a1b988986",
+      "mode": "644"
+    },
+    {
+      "path": "include/Makefile.am",
+      "sha256": "8e788047bdd82c3de5de411fafebc2dbad0d1cc283421ed50d9f58b7e6af8f3e",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/Makefile.am",
+      "sha256": "e5f9bd663975f89916ed4c660f4cbdce22cb9a32ee22bdb7304c5ab616725cf1",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/meson.build",
+      "sha256": "47a3a190cfb56826165269f6a84aa5a7f6ab3aa3e967d9064fe61a68c86daf76",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex.h",
+      "sha256": "32a4c1a8161a47c1f53b8bd35129fa4132745546ca0830f964a44739e6b81c14",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_bits.h",
+      "sha256": "7abb31dd98c83e6f609f04bedff166341f788dd1acb18ce3042f9b8419cca420",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_callbacks.h",
+      "sha256": "1962147f928790582fe8da21977c5d1c45f6a4fa28c7e387bc81d47e33b13489",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_config_types.h.in",
+      "sha256": "52e5b3ba5f00b4f2729f04ab6ef8ad3d26dbe16a65e998e231de6b1e316e92e1",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_header.h",
+      "sha256": "cf73f0a3687d50407c2ab1481545b1215d7027e12d883ace78cacfdc7d1881ab",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_stereo.h",
+      "sha256": "af7dc45d348cbce614a112539a475c3794166cb69423a97fe3697cc6c57f3d2e",
+      "mode": "644"
+    },
+    {
+      "path": "include/speex/speex_types.h",
+      "sha256": "db0b75f099a370b9bc196b268b677799c9f0bbd01f1fd4ac3bfc2c9bf40166c3",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/Makefile.am",
+      "sha256": "d1a9fda0fd926c816ac6a6481bab58be529951ebfde3ef4ecccf966236454c4c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/_kiss_fft_guts.h",
+      "sha256": "a375fe2c2006fa18605a9e75431a537101caf4084b614d33240068bb1f475c86",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/arch.h",
+      "sha256": "924810a1366377aede73aea094537bd86966a69583be7d95118de89e2c4e1285",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/bfin.h",
+      "sha256": "c0ddab9ee357edc62de172c7913dbb4990c103bdd6becc5021420f0314e57a79",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/bits.c",
+      "sha256": "cc326d16a06cf3758fd8c7182d0bae58d09ecf6947c957c820de1ea800f99461",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/cb_search.c",
+      "sha256": "f2698cab1aba87d6e203f3f4930ba30aef1187bcae4a9728ad43ec75d5e3826e",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/cb_search.h",
+      "sha256": "fc9b3e6657390e9c3f28f3eff47c1a313f3f670d71c8d6f35c3a43e91355122b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/cb_search_arm4.h",
+      "sha256": "5e02e5247d15cf55b9201d3e7a18a01e77638d1cc4dcf672b13ca80f75646b8c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/cb_search_bfin.h",
+      "sha256": "87ce944f7e992a9ab4e021d88b957f926cee712fb03b566d87564a7a89e406aa",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/cb_search_sse.h",
+      "sha256": "43b3405ca8577f1e5631fb9916edd5d2585e982c63cfb2c80d73ee836339b14b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_10_16_table.c",
+      "sha256": "b31b41657b2fc0e68e729448f296149db0926674a35f590b5906ea8cd6d553aa",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_10_32_table.c",
+      "sha256": "b2cef9d2bd38d53d2414a9acc6272e38fcee30e39a7491d53f175bfa9b6b94cb",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_20_32_table.c",
+      "sha256": "d2cd29d2c2dee08d059240965a398f5863a2f204b1ebf12eef681b53c3c54346",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_5_256_table.c",
+      "sha256": "d61edbb767e991f7237aaa3ba955866518778e5fd55b8a1dbe658274d472b901",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_5_64_table.c",
+      "sha256": "ad32ea8109048e1b67b0c74af62c450badf719160ec3f5e9da19ff203fc77384",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/exc_8_128_table.c",
+      "sha256": "f69eb3622e05961d22e2173b32b4aa7e446a6c01d548520ceb0271ad04078b51",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fftwrap.c",
+      "sha256": "a59ec583e5660207da9cf3c1ddd6a7ff1ed91382eb40df2a4e77d5cddfe14c52",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fftwrap.h",
+      "sha256": "fd289dcc47b9ddb2b33039c1990c4644bb279c9413ede6e74fdb2742c3888ee5",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/filters.c",
+      "sha256": "d072485a37ab056cae3c87b94f18dad2ad3550e9a8d43ef101a2b82be63becc5",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/filters.h",
+      "sha256": "0cb808719064dee1c3a2124180c53f88ef6424668f564e8913c0591fcede1cce",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/filters_arm4.h",
+      "sha256": "b433861fb8e222ae5ccaa16dafd0709158530dc798c3d4135890a5e48b41569b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/filters_bfin.h",
+      "sha256": "428a175acc1badf558acf14611437ef3ec4dd48fa7a1c7b4f26a7abae1bbec5e",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/filters_sse.h",
+      "sha256": "a5a9d73462e433f7fd4edfe361d6ce2076b8d58967495ae794b0a284cf5d2aa4",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fixed_arm4.h",
+      "sha256": "ef8869ea8a1a7f772ef47f38bad74052a102dfcce066961c1b291ef6ccb969b9",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fixed_arm5e.h",
+      "sha256": "93a85568fd1c9a8676dcff16748cce2e58d470103ff2edd44055c905f43a1c4b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fixed_bfin.h",
+      "sha256": "2d74bb3940cffc0b29e6947d7563f824b7d168ca667bc886c5196fae91e10cbe",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fixed_debug.h",
+      "sha256": "d1565d01c278c895e29397ffd52948f86430d8cba47aebe5920df2b28d08c1cc",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/fixed_generic.h",
+      "sha256": "2c03ddd22882a6d36e119d42a49078446526e7190317c6f24122efe22dd14091",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/gain_table.c",
+      "sha256": "2a0953ee1e1fa3d47fbc7d870820a86a63ac8c70a793351b18bb899a4de421b4",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/gain_table_lbr.c",
+      "sha256": "cf5343fb500e5f560c7ebeabd8f409714f082b4fbf60eeaed867e290cd068848",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/hexc_10_32_table.c",
+      "sha256": "cd1d54f2e2efdd92c3ee3e58003d11859403e12fa7daa3468cd4cc8ad4d70004",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/hexc_table.c",
+      "sha256": "e278fda62931e0421fc117a96216c58859bfe17fa85156bc0398b2059b0187fb",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/high_lsp_tables.c",
+      "sha256": "f1c49702928f617eb61edf36527c5961eefe63eb81888294139a223cddb0c411",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/kiss_fft.c",
+      "sha256": "cf0da304f5067c71cf85df711af74252802805714dfda736be93be391e7c4c1c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/kiss_fft.h",
+      "sha256": "61c31ff4a2002186086c8b7efa14cc28af733741175056abad95d985c2ecf3ae",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/kiss_fftr.c",
+      "sha256": "13b7ec32c17b927e0978195ce9eeb09e9791b236fcee94b807fd0086d14cb25e",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/kiss_fftr.h",
+      "sha256": "2f6ef60fa5900508d8aa0d303a27cae6c1f17a6620a4e174d51f0ff8adc18bf2",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lpc.c",
+      "sha256": "e756a91dacb4266c0a9f81a098f75659042719383600a66dc76847c936504a8d",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lpc.h",
+      "sha256": "a474ca1e36faf27dcb37fc5d1264b44fafdc036566322792ed6e63fde0a50c60",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lpc_bfin.h",
+      "sha256": "8baf969acdf77acbb9a3cfb3189da4cdd0f27ecf90e8c5798abcd89b95af5767",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lsp.c",
+      "sha256": "2f86caffe2fcfcc9f3f3e6b8e0c516598633d2666e0a317f12b355515a38d856",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lsp.h",
+      "sha256": "3b727b47e2ab4d9136642636671b490d8b16449cf8c071cde298c1434660a482",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lsp_bfin.h",
+      "sha256": "0c8e5424c33cc28f12baa9905bee16b7977a7ea879db32552536d7006bc5b5e1",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/lsp_tables_nb.c",
+      "sha256": "826b31f36f300ec40e9910409453e27c22bfa4bec3bfdaaceca5820c1e85aae7",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/ltp.c",
+      "sha256": "16788159b0dc3efcfbccdd51abf31bb4a3f49835e284fd3d7f21a262676cdf2a",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/ltp.h",
+      "sha256": "30bf424a1726cc89adad94408c05aa4c27830b5ac85d7e329445a3ba59cb71a6",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/ltp_arm4.h",
+      "sha256": "57e942e3f6726515a3e1afbe54ee14792ff0053ab1075b95b7a789ab0117e544",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/ltp_bfin.h",
+      "sha256": "38861ac833a31e7854f131a1ca575b646549c5e8d50c3b754a510da1f99c8e98",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/ltp_sse.h",
+      "sha256": "2c25f3dcd8402e4c45f19daa7f8592838d697de548333c009284277e29de2a19",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/math_approx.h",
+      "sha256": "b99fcd3424c6741c7b5ceca5579b80511fa5914499bfd3bf8ab45fb045fa8809",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/meson.build",
+      "sha256": "148256cb8a644894fe0fb4c1d56b07e229cea1801acf5f8ab07353c8b925ecf2",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/misc_bfin.h",
+      "sha256": "d6d8e15caf36437a29eced5b7cfcfde79ccceea316ae385175be05b0149f69da",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/modes.c",
+      "sha256": "68929f7e120e47623259288d69e5ff0c5d3658b7ca331f0d93fc144182560cf0",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/modes.h",
+      "sha256": "1eaf2b0e56fa5965e54a8229edf8641bd179e24745874be740ac2c385d572ecb",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/modes_wb.c",
+      "sha256": "f25c8c84fabff718e483437aa61b3624bbddd6ecc07782641f7fcc5424e0094b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/nb_celp.c",
+      "sha256": "988c7675acdf763cb93d0bb1a6093f46de2f83cee2f1bd271e981e9a37d7c99a",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/nb_celp.h",
+      "sha256": "7b31236713dc17e9dce7ebed91547f5c74810eeddfb55c201ddfcf12c259bce1",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/os_support.h",
+      "sha256": "5ab9c979e8ac1f72c7441d24e39e7840828dd9356aac49a31eabeddb808bf1d3",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/quant_lsp.c",
+      "sha256": "9182542bb78d8886549a3adc11e1d9bccd855e6922f228b095c747834ddbd033",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/quant_lsp.h",
+      "sha256": "a121ea04066e7d5d443558f9838dd26649c8368d1ba48a1ef2dec0d01847cbbd",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/quant_lsp_bfin.h",
+      "sha256": "362fecbf9cd21b87f868c957a79e633c428eb93541a44f8cea0c8fd5172640dc",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/sb_celp.c",
+      "sha256": "ac5ff56479c69c744278e7929a3c357b1e61ad1f0b4709ecb3b8c2a083743a58",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/sb_celp.h",
+      "sha256": "1abcb673c7a2ff50734d0ad9cae9d922237861f0b37c142b1ddfb1f28191b61b",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/smallft.c",
+      "sha256": "25bcc6e38baeca23e828bfcbbb1cc0a0d3f6f898d9e02c95cbb4b4c0fb4b3df7",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/smallft.h",
+      "sha256": "715352e7efe55cb671f37fa341610ce7df893016625506e22175d9f1b1b817e9",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/speex.c",
+      "sha256": "4fe73c540d7c4611454b0a846df6c96c743b1980711e695177240c12018a7297",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/speex.def",
+      "sha256": "7b0fc6d3510bd6cff4389a6c583c88047e637acf6ae8f19eac0e5712132fd9f4",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/speex_callbacks.c",
+      "sha256": "fa23919c8bc9d0c85ae1e5865a3b9662c01066337cd287a0a84c8bc533662f70",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/speex_header.c",
+      "sha256": "048e87026f09e68139d90ca28ea6bd38b1a3ba5e6cd4787f7487a16bb0e87989",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/stack_alloc.h",
+      "sha256": "69ce6484585e63c961c8c3319122eb4095d2a4673cb1a0875e43ebd7ae3fd583",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/stereo.c",
+      "sha256": "6d63d02a6f042bf3faa86edec8cb3e198d49aa3255005bb3bf8b0278956f9b75",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/testenc.c",
+      "sha256": "033bb92f1094b91f3d9ee597223f834febf5fa2b934b67d7f9f5b177615fe946",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/testenc_uwb.c",
+      "sha256": "82e36885d2747e4e9c7cbdf55e4a2f00e204d77688e6506ed410d088b9900b25",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/testenc_wb.c",
+      "sha256": "2feb0b1f538b6c5698e8a0595be98e2d85384434a9cac2e9374736edc2b05553",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vbr.c",
+      "sha256": "c749da4ab6eb9955e1d42f0d14bc320b6e202451956dc2b0db4b3f57b7aaad1c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vbr.h",
+      "sha256": "a02d896b4b9f8c633dfe5176d0d878e299fd7b33d7aa0265b7bc8c4cbd91185c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vorbis_psy.c",
+      "sha256": "eba6ce7be058c71a8268e308098f10abbc2cbd74726851064f117d976dab4cde",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vorbis_psy.h",
+      "sha256": "bdce08a5a05d9536771b2c687c5a464647b8132f405271872f4ae84f1f7bb177",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vq.c",
+      "sha256": "d3762f4124a743d53222ad46d169e6ca7c7488fca4eeed488b5f33fb6f2e8646",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vq.h",
+      "sha256": "f35ea0e1015540fe796fe047fc165b927965d0d8b28a3ae468bc5de9c671fd13",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vq_arm4.h",
+      "sha256": "ee2b89afec06f226c17dbc041dc671230b03feeeed9f33fa0b27aacf49c5368c",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vq_bfin.h",
+      "sha256": "ced7dd1fc9c581430b58157bfae805e4b721501b2280ac95d853f265f63ebd67",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/vq_sse.h",
+      "sha256": "4eb8ed6a22a1fcd89e664d14c879bc156a10d8548478d6ee1444e1104a31092e",
+      "mode": "644"
+    },
+    {
+      "path": "libspeex/window.c",
+      "sha256": "269b5e54659ee57b519947e8f40212afe3019b52a05c04c33b579518236422d9",
+      "mode": "644"
+    }
+  ],
+  "excluded": [
+    ".clusterfuzzlite/Dockerfile",
+    ".clusterfuzzlite/build.sh",
+    ".clusterfuzzlite/project.yaml",
+    ".gitignore",
+    ".gitlab-ci.yml",
+    ".travis.yml",
+    "CONTRIBUTING.md",
+    "ChangeLog",
+    "Doxyfile",
+    "IDEAS",
+    "INSTALL",
+    "Makefile.am",
+    "NEWS",
+    "OPTIMIZE",
+    "README.TI-DSP",
+    "README.Trimedia",
+    "README.blackfin",
+    "README.symbian",
+    "README.win32",
+    "Speex.kdevelop",
+    "Speex.spec.in",
+    "TODO",
+    "autogen.sh",
+    "configure.ac",
+    "contrib/oss-fuzz/speexdec_fuzzer.cc",
+    "contrib/oss-fuzz/speexenc_fuzzer.cc",
+    "doc/Makefile.am",
+    "doc/celp_decoder.eps",
+    "doc/celp_decoder.odg",
+    "doc/components.eps",
+    "doc/components.odg",
+    "doc/draft-herlein-avt-rtp-speex-00.txt",
+    "doc/draft-herlein-speex-rtp-profile-02.txt",
+    "doc/draft-herlein-speex-rtp-profile-03.txt",
+    "doc/draft-herlein-speex-rtp-profile-03.xml",
+    "doc/draft-ietf-avt-rtp-speex-00.txt",
+    "doc/draft-ietf-avt-rtp-speex-01-tmp.txt",
+    "doc/draft-ietf-avt-rtp-speex-05-tmp.txt",
+    "doc/echo_path.eps",
+    "doc/echo_path.odg",
+    "doc/manual.lyx",
+    "doc/manual.pdf",
+    "doc/meson.build",
+    "doc/nb_celp.c",
+    "doc/programming.html",
+    "doc/ref_shaping.eps",
+    "doc/rtp.txt",
+    "doc/sampledec.c",
+    "doc/sampleenc.c",
+    "doc/speex_abs.eps",
+    "doc/speex_abs.odg",
+    "doc/speex_analysis.eps",
+    "doc/speex_analysis.odg",
+    "html/index.html",
+    "html/patents.html",
+    "html/speex.png",
+    "html/speex.webprj",
+    "html/speex.xcf",
+    "library.json",
+    "m4/add_cflags.m4",
+    "m4/pkg.m4",
+    "macosx/English.lproj/InfoPlist.strings",
+    "macosx/Info.plist",
+    "macosx/Speex.xcodeproj/project.pbxproj",
+    "macosx/Speex_Prefix.pch",
+    "macosx/Speex_UB.xcodeproj/project.pbxproj",
+    "meson.build",
+    "meson_options.txt",
+    "speex.m4",
+    "speex.pc.in",
+    "speexclient/README",
+    "speexclient/alsa_device.c",
+    "speexclient/alsa_device.h",
+    "speexclient/compile.sh",
+    "speexclient/speex_jitter_buffer.c",
+    "speexclient/speex_jitter_buffer.h",
+    "speexclient/speexclient.c",
+    "src/Makefile.am",
+    "src/generate-samples.sh",
+    "src/getopt.c",
+    "src/getopt1.c",
+    "src/getopt_win.h",
+    "src/meson.build",
+    "src/skeleton.c",
+    "src/skeleton.h",
+    "src/speexdec.1",
+    "src/speexdec.c",
+    "src/speexenc.1",
+    "src/speexenc.c",
+    "src/wav_io.c",
+    "src/wav_io.h",
+    "src/wave_out.c",
+    "src/wave_out.h",
+    "symbian/Makefile.am",
+    "symbian/bld.inf",
+    "symbian/config.h",
+    "symbian/speex.mmp",
+    "ti/Makefile.am",
+    "ti/config.h",
+    "ti/os_support_custom.h",
+    "ti/speex_C54_test/Makefile.am",
+    "ti/speex_C54_test/speex_C54_test.cmd",
+    "ti/speex_C54_test/speex_C54_test.pjt",
+    "ti/speex_C55_test/Makefile.am",
+    "ti/speex_C55_test/speex_C55_test.cmd",
+    "ti/speex_C55_test/speex_C55_test.pjt",
+    "ti/speex_C64_test/Makefile.am",
+    "ti/speex_C64_test/speex_C64_test.cmd",
+    "ti/speex_C64_test/speex_C64_test.pjt",
+    "ti/testenc-TI-C5x.c",
+    "ti/testenc-TI-C64x.c",
+    "tmv/_kiss_fft_guts_tm.h",
+    "tmv/cb_search_tm.h",
+    "tmv/config.h",
+    "tmv/fftwrap_tm.h",
+    "tmv/filterbank_tm.h",
+    "tmv/filters_tm.h",
+    "tmv/fixed_tm.h",
+    "tmv/kiss_fft_tm.h",
+    "tmv/kiss_fftr_tm.h",
+    "tmv/lpc_tm.h",
+    "tmv/lsp_tm.h",
+    "tmv/ltp_tm.h",
+    "tmv/misc_tm.h",
+    "tmv/profile_tm.h",
+    "tmv/quant_lsp_tm.h",
+    "tmv/speex_config_types.h",
+    "tmv/vq_tm.h",
+    "win32/Makefile.am",
+    "win32/VS2003/Makefile.am",
+    "win32/VS2003/libspeex.sln",
+    "win32/VS2003/libspeex/Makefile.am",
+    "win32/VS2003/libspeex/libspeex.vcproj",
+    "win32/VS2003/speexdec/Makefile.am",
+    "win32/VS2003/speexdec/speexdec.vcproj",
+    "win32/VS2003/speexenc/Makefile.am",
+    "win32/VS2003/speexenc/speexenc.vcproj",
+    "win32/VS2003/tests/Makefile.am",
+    "win32/VS2003/tests/testenc.vcproj",
+    "win32/VS2003/tests/testenc_uwb.vcproj",
+    "win32/VS2003/tests/testenc_wb.vcproj",
+    "win32/VS2005/Makefile.am",
+    "win32/VS2005/libspeex.sln",
+    "win32/VS2005/libspeex/Makefile.am",
+    "win32/VS2005/libspeex/libspeex.vcproj",
+    "win32/VS2005/speexdec/Makefile.am",
+    "win32/VS2005/speexdec/speexdec.vcproj",
+    "win32/VS2005/speexenc/Makefile.am",
+    "win32/VS2005/speexenc/speexenc.vcproj",
+    "win32/VS2005/tests/Makefile.am",
+    "win32/VS2005/tests/testenc.vcproj",
+    "win32/VS2005/tests/testenc_uwb.vcproj",
+    "win32/VS2005/tests/testenc_wb.vcproj",
+    "win32/VS2008/Makefile.am",
+    "win32/VS2008/libspeex.sln",
+    "win32/VS2008/libspeex/Makefile.am",
+    "win32/VS2008/libspeex/libspeex.vcproj",
+    "win32/VS2008/speexdec/Makefile.am",
+    "win32/VS2008/speexdec/speexdec.vcproj",
+    "win32/VS2008/speexenc/Makefile.am",
+    "win32/VS2008/speexenc/speexenc.vcproj",
+    "win32/VS2008/tests/Makefile.am",
+    "win32/VS2008/tests/testenc.vcproj",
+    "win32/VS2008/tests/testenc_uwb.vcproj",
+    "win32/VS2008/tests/testenc_wb.vcproj",
+    "win32/config.h",
+    "win32/libspeex.def",
+    "win32/libspeex/Makefile.am",
+    "win32/libspeex/libspeex.dsp",
+    "win32/libspeex/libspeex.dsw",
+    "win32/libspeex/libspeex_dynamic.dsp",
+    "win32/speex.iss",
+    "win32/speexdec/Makefile.am",
+    "win32/speexdec/speexdec.dsp",
+    "win32/speexdec/speexdec.dsw",
+    "win32/speexenc/Makefile.am",
+    "win32/speexenc/speexenc.dsp",
+    "win32/speexenc/speexenc.dsw"
+  ],
+  "exclusion_reason": "原生产libspeex/include完整保留；外部容器CLI、平台项目、文档生成和打包不在运行闭包；独立编译默认声学编码路径，不启用可选Vorbis psycho/FFT。"
+}

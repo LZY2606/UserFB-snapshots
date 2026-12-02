@@ -1,0 +1,5 @@
+--- a/libspeex/filters.c
++++ b/libspeex/filters.c
+@@ -482,1 +482,1 @@
+-      y2[k] = EXTRACT16(SATURATE(PSHR32(y2k,15),32767));
++      y2[k] = EXTRACT16(SATURATE(PSHR32(-y2k,15),32767));
