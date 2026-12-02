@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "state.h"
+#include "residueobs.h"
 #if defined(OC_DUMP_IMAGES)
 # include <stdio.h>
 # include "png.h"
@@ -986,17 +987,28 @@ void oc_state_frag_recon_c(const oc_theora_state *_state,ptrdiff_t _fragi,
   if(refi==OC_FRAME_SELF)oc_frag_recon_intra(_state,dst,ystride,_dct_coeffs+64);
   else{
     const unsigned char *ref;
+    const unsigned char *obs_src=NULL;
+    const unsigned char *obs_src2=NULL;
+    int                  obs_kind=1;
     int                  mvoffsets[2];
     ref=_state->ref_frame_data[refi]+frag_buf_off;
     if(oc_state_get_mv_offsets(_state,mvoffsets,_pli,
      _state->frag_mvs[_fragi])>1){
+      obs_src=ref+mvoffsets[0];
+      obs_src2=ref+mvoffsets[1];
+      obs_kind=2;
       oc_frag_recon_inter2(_state,
        dst,ref+mvoffsets[0],ref+mvoffsets[1],ystride,_dct_coeffs+64);
     }
     else{
+      obs_src=ref+mvoffsets[0];
       oc_frag_recon_inter(_state,dst,ref+mvoffsets[0],ystride,_dct_coeffs+64);
     }
+    oc_res_obs_pixels(_state,_pli,(int)_fragi,obs_kind,dst,ystride,
+     obs_src,ystride,obs_src2,ystride);
+    return;
   }
+  oc_res_obs_pixels(_state,_pli,(int)_fragi,0,dst,ystride,NULL,0,NULL,0);
 }
 
 static void loop_filter_h(unsigned char *_pix,int _ystride,signed char *_bv){

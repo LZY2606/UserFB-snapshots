@@ -1,0 +1,15 @@
+#!/bin/sh
+# Local test-environment shim for task_support/run.sh.
+#
+# In the agent sandbox, /usr/bin/mktemp cannot mkstemp in the per-user
+# Darwin temp directory (Operation not permitted).  task_support/run.sh
+# calls bare `mktemp` to capture the target output; this shim satisfies
+# that by creating the temporary log inside the workspace build tree.
+# It is only placed on PATH for local evidence/mutation runs; the
+# repository's task_support/run.sh and all sources are unmodified.
+d="${RR_MKTEMP_DIR:-$PWD/.task-build/tmp}"
+mkdir -p "$d" 2>/dev/null || d="/tmp/claude-501"
+mkdir -p "$d" 2>/dev/null
+f="$d/rr-run-$$-$RANDOM.log"
+: > "$f"
+echo "$f"

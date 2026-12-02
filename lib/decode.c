@@ -19,6 +19,7 @@
 #include <string.h>
 #include <ogg/ogg.h>
 #include "decint.h"
+#include "residueobs.h"
 #if defined(OC_DUMP_IMAGES)
 # include <stdio.h>
 # include "png.h"
@@ -1418,8 +1419,16 @@ void oc_dec_dc_unpredict_mcu_plane_c(oc_dec_ctx *_dec,
       for(fragx=0;fragx<nhfrags;fragx++,fragi++){
         if(frags[fragi].coded){
           int refi;
+          int rawdc=frags[fragi].dc;
+          int pred;
+          int afterdc;
           refi=frags[fragi].refi;
+          pred=pred_last[refi];
           pred_last[refi]=frags[fragi].dc+=pred_last[refi];
+          afterdc=frags[fragi].dc;
+          oc_res_obs_dc(&_dec->state,_pli,(int)fragi,refi,
+           (int)frags[fragi].qii,_pipe->fragy0[_pli],
+           _pipe->fragy_end[_pli],rawdc,pred,afterdc,pred_last);
           ncoded_fragis++;
         }
       }
@@ -1483,7 +1492,15 @@ void oc_dec_dc_unpredict_mcu_plane_c(oc_dec_ctx *_dec,
               else if(abs(pred-p1)>128)pred=p1;
             }break;
           }
-          pred_last[refi]=frags[fragi].dc+=pred;
+          {
+            int rawdc=frags[fragi].dc;
+            int afterdc;
+            pred_last[refi]=frags[fragi].dc+=pred;
+            afterdc=frags[fragi].dc;
+            oc_res_obs_dc(&_dec->state,_pli,(int)fragi,refi,
+             (int)frags[fragi].qii,_pipe->fragy0[_pli],
+             _pipe->fragy_end[_pli],rawdc,pred,afterdc,pred_last);
+          }
           ncoded_fragis++;
           l_ref=refi;
         }
@@ -1570,8 +1587,12 @@ static void oc_dec_frags_recon_mcu_plane(oc_dec_ctx *_dec,
         eob_runs[zzi]=eob;
         ti[zzi]=lti;
         zzi+=rlen;
-        _pipe->dct_coeffs[dct_fzig_zag[zzi]]=
-         (ogg_int16_t)(coeff*(int)ac_quant[zzi]);
+        {
+          ogg_int16_t qv=(ogg_int16_t)(coeff*(int)ac_quant[zzi]);
+          _pipe->dct_coeffs[dct_fzig_zag[zzi]]=qv;
+          oc_res_obs_ac(&_dec->state,_pli,(int)fragi,
+           (int)dct_fzig_zag[zzi],(short)qv);
+        }
         zzi+=!eob;
       }
     }
@@ -1579,6 +1600,9 @@ static void oc_dec_frags_recon_mcu_plane(oc_dec_ctx *_dec,
       If it's not, we should report some kind of warning.*/
     zzi=OC_MINI(zzi,64);
     _pipe->dct_coeffs[0]=(ogg_int16_t)frags[fragi].dc;
+    oc_res_obs_block(&_dec->state,_pli,(int)fragi,
+     (int)frags[fragi].qii,qti,(int)dc_quant[qti],last_zzi,
+     (int)frags[fragi].dc);
     /*last_zzi is always initialized.
       If your compiler thinks otherwise, it is dumb.*/
     oc_state_frag_recon(&_dec->state,fragi,_pli,

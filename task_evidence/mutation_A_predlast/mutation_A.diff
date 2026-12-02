@@ -1,0 +1,12 @@
+--- lib/decode.c	2026-12-03 02:25:12
++++ task_evidence/copies/mutA_predlast/lib/decode.c	2026-12-03 04:17:44
+@@ -1409,6 +1409,9 @@
+   fragy_end=_pipe->fragy_end[_pli];
+   nhfrags=fplane->nhfrags;
+   pred_last=_pipe->pred_last[_pli];
++  /* MUTATION-A (task regression experiment): every MCU plane call wipes
++     the per-plane, per-reference DC predictor history. */
++  memset(pred_last,0,sizeof(int)*4);
+   frags=_dec->state.frags;
+   ncoded_fragis=0;
+   fragi=fplane->froffset+fragy0*(ptrdiff_t)nhfrags;

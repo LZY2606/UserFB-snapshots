@@ -1,0 +1,235 @@
+FAIL task_evidence/copies/mutB_eobruns/tests/residual_reference.c:1187 e.dec->pipe.eob_runs[pl][z]==0
+ALLCASE dc_neighbors dc_weight_rules rc=0
+ALLCASE dc_neighbors dc_uncoded_empty_strip rc=0
+ALLCASE dc_neighbors dc_plane_ref_reset rc=0
+  420-64x192 stripe callbacks=3
+ALLCASE stripe_state stripe_mcu_schedule rc=1
+ALLCASE stripe_state stripe_history_checkpoints rc=0
+  MISMATCH AC p=1 frag=114 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=122 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=123 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=115 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=107 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=106 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=98 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=99 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=100 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=101 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=109 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=108 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=116 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=124 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=125 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=117 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=118 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=126 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=127 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=119 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=111 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=110 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=102 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=103 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=128 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=129 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=137 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=136 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=144 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=152 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=153 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=145 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=146 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=154 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=155 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=147 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=139 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=138 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=130 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=131 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=132 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=133 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=141 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=140 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=148 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=156 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=157 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=149 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=150 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=158 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=159 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=151 ci=1 z=1 q=1 qii=0 qi=30 scaleFAIL task_evidence/copies/mutB_eobruns/tests/residual_reference.c:1304 b2==0
+=64 got=0 exp=64
+  MISMATCH AC p=1 frag=143 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=142 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=134 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=135 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=160 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=161 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=169 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=168 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=176 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=184 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=185 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=177 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=178 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=186 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=187 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=179 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=171 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=170 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=162 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=163 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=164 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=165 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=173 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=172 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=180 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=188 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=189 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=181 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=182 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=190 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=191 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=183 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=175 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=174 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=166 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+  MISMATCH AC p=1 frag=167 ci=1 z=1 q=1 qii=0 qi=30 scale=64 got=0 exp=64
+ALLCASE token_runs token_eob_spans rc=1
+  MISMATCH AC p=0 frag=25 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=17 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=26 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=27 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=11 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=10 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=3 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=4 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=13 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=12 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=28 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=29 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=22 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=30 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=23 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=15 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=6 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=7 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=33 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=41 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=48 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=56 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=49 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=50 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=59 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=51 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=42 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=34 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=36 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=37 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=44 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=52 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=61 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=53 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=0 frag=62 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=63 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=47 ci=7 z=28 q=1 qii=0 qi=24 scale=96 got=0 exp=96
+  MISMATCH AC p=0 frag=46 ci=7 z=28 q=-2 qii=0 qi=24 scale=96 got=0 exp=-192
+  MISMATCH AC p=0 frag=39 ci=7 z=28 q=-1 qii=0 qi=24 scale=96 got=0 exp=-96
+  MISMATCH AC p=1 frag=73 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=72 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=88 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=89 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=82 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=90 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=83 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=75 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=66 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=67 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=69 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=77 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=84 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=92 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=85 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=86 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=95 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=87 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=78 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=70 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=96 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=97 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=104 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=112 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=121 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=113 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=122 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=123 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=107 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=106 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=99 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=100 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=109 ci=7 z=28 q=1 qii=0 qi=FAIL task_evidence/copies/mutB_eobruns/tests/residual_reference.c:1365 e.dec->pipe.eob_runs[p][z]==0
+24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=108 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=124 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=125 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=118 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=126 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=119 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=1 frag=111 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=1 frag=102 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=1 frag=103 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=129 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=137 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=144 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=152 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=145 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=146 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=155 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=147 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=138 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=130 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=132 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=133 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=140 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=148 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=157 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=149 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=158 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=159 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=143 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=142 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=135 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=160 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=169 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=168 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=184 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=185 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=178 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=186 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=179 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=171 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=162 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=163 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=165 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=173 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=180 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=188 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=181 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=182 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=191 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+  MISMATCH AC p=2 frag=183 ci=7 z=28 q=-2 qii=0 qi=24 scale=116 got=0 exp=-232
+  MISMATCH AC p=2 frag=174 ci=7 z=28 q=-1 qii=0 qi=24 scale=116 got=0 exp=-116
+  MISMATCH AC p=2 frag=166 ci=7 z=28 q=1 qii=0 qi=24 scale=116 got=0 exp=116
+ALLCASE token_runs token_zigzag_sparse rc=1
+ALLCASE coefficients coefficient_multiqi_exact rc=0
+  dc-only pixel blocks checked=96 mismatches=0
+  hand DC-only frag0: D=1 dcq=76 p=2 pixel=130
+ALLCASE coefficients coefficient_dconly_pixels rc=0
+ALLCASE packet_pipeline pipeline_420 rc=0
+  dc-only pixel blocks checked=288 mismatches=0
+ALLCASE packet_pipeline pipeline_444 rc=0
+  encoder stream sums=1282768,1376350,1473781,1567043 stripe_calls=12
+ALLCASE packet_pipeline pipeline_encoder_frames rc=0
+  dc-only pixel blocks checked=192 mismatches=0
+  hand inter DC records self=48 prev=144
+ALLCASE packet_pipeline pipeline_hand_inter rc=0
+ALLCASES_DONE total=13 failed=3

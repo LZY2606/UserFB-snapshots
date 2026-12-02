@@ -1,0 +1,90 @@
+FAIL task_evidence/copies/mutA_predlast/tests/residual_reference.c:980 bad==0
+FAIL task_evidence/copies/mutA_predlast/tests/residual_reference.c:1075 pipe.pred_last[0][r]==snap[r]
+  MISMATCH whitebox_dc frag=22 got=4 expected=0
+  MISMATCH whitebox_dc frag=34 got=7 expected=3
+ALLCASE dc_neighbors dc_weight_rules rc=1
+ALLCASE dc_neighbors dc_uncoded_empty_strip rc=1
+ALLCASE dc_neighbors dc_plane_ref_reset rc=0
+  420-64x192 stripe callbacks=3
+  444-64x96 stripe callbacks=3
+ALLCASE stripe_state stripe_mcu_schedule rc=0
+ALLCASE stripe_state stripe_history_checkpoints rc=0
+ALLCASE token_runs token_eob_spans rc=0
+ALLCASE token_runs token_zigzag_sparse rc=0
+ALLCASE coefficients coefficient_multiqi_exact rc=0
+  dc-only pixel blocks checked=96 mismatches=0
+  hand DC-only frag0: D=1 dcq=76 p=2 pixel=130
+ALLCASE coefficients coefficient_dconly_pixels rc=0
+ALLCASE packet_pipeline pipeline_420 rc=0
+  dc-only pixel blocks checked=288 mismatches=0
+ALLCASE packet_pipeline pipeline_444 rc=0
+  encoder stream sums=1284872,1380761,1479412,1574100 stripe_calls=12
+ALLCASE packet_pipeline pipeline_encoder_frames rc=0
+  MISMATCH dc_after frag=32 got=-1 expected=1
+  MISMATCH dc_pred frag=32 got=0 expected=2
+  MISMATCH dc_after frag=33 got=0 expected=2
+  MISMATCH dc_pred frag=33 got=-1 expected=1
+  MISMATCH dc_after frag=36 got=-2 expected=0
+  MISMATCH dc_pred frag=36 got=0 expected=2
+  MISMATCH dc_after frag=37 got=-3 expected=-1
+  MISMATCH dc_pred frag=37 got=-2 expected=0
+  MISMATCH dc_after frag=40 got=0 expected=2
+  MISMATCH dc_pred frag=40 got=-1 expected=1
+  MISMATCH dc_after frag=41 got=-2 expected=0
+  MISMATCH dc_pred frag=41 got=0 expected=2
+  MISMATCH dc_after frag=44 got=0 expected=2
+  MISMATCH dc_pred frag=44 got=-2 expected=0
+  MISMATCH dc_after frag=45 got=0 expected=1
+  MISMATCH dc_pred frag=45 got=-1 expected=0
+  MISMATCH pred_last p=0 mcu=4-8 ref=2 got=0 exp=1
+  MISMATCH dc_after frag=96 got=-1 expected=1
+  MISMATCH dc_pred frag=96 got=0 expected=2
+  MISMATCH dc_after frag=97 got=0 expected=2
+  MISMATCH dc_pred frag=97 got=-1 expected=1
+  MISMATCH dc_after frag=100 got=-2 expected=0
+  MISMATCH dc_pred frag=100 got=0 expected=2
+  MISMATCH dc_after frag=101 got=-3 expected=-1
+  MISMATCH dc_pred frag=101 got=-2 expected=0
+  MISMATCH dc_after frag=104 got=0 expected=2
+  MISMATCH dc_pred frag=104 got=-1 expected=1
+  MISMATCH dc_after frag=105 got=-2 expected=0
+  MISMATCH dc_pred frag=105 got=0 expected=2
+  MISMATCH dc_after frag=108 got=0 expected=2
+  MISMATCH dc_pred frag=108 got=-2 expected=0
+  MISMATCH dc_after frag=109 got=0 expected=1
+  MISMATCH dc_pred frag=109 got=-1 expected=0
+  MISMATCH pred_last p=1 mcu=4-8 ref=2 got=0 exp=1
+  MISMATCH dc_after frag=160 got=-1 expected=1
+  MISMATCH dc_pred frag=160 got=0 expected=2
+  MISMATCH dc_after frag=161 got=0 expected=2
+  MISMATCH dc_pred frag=161 got=-1 expected=1
+  MISMATCH dc_after frag=164 got=-2 expected=0
+  MISMATCH dc_pred frag=164 got=0 expected=2
+  MISMATCH dc_after frag=165 got=-3 expected=-1
+  MISMATCH dc_pred frag=165 got=-2 expected=0
+  MISMATCH dc_after frag=168 got=0 expected=2
+  MISMATCH dc_pred frag=168 got=-1 expected=1
+  MISMATCH dc_after frag=169 got=-2 expected=0
+  MISMATCH dc_pred frag=169 got=0 expected=2
+  MISMATCH dc_after frag=172 got=0 expected=2
+  MISMATCH dc_pred frag=172 got=-2 expected=0
+  MISMATCH dc_after frag=173 got=0 expected=1
+  MISMATCH dc_pred frag=173 got=-1 expected=0
+  MISMATCH pred_last p=2 mcu=4-8 ref=2 got=0 exp=1
+  PIXEL MISMATCH p=0 frag=32 i=0 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=1 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=2 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=3 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=4 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=5 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=6 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=7 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=8 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=9 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=10 got=126 exp=130 kind=0 D=1 dcq=72
+  PIXEL MISMATCH p=0 frag=32 i=11 got=126 exp=130 kind=0 D=1 dcq=72
+  dc-only piFAIL task_evidence/copies/mutA_predlast/tests/residual_reference.c:1677 bad==0
+xel blocks checked=192 mismatches=1536
+  hand inter DC records self=48 prev=144
+ALLCASE packet_pipeline pipeline_hand_inter rc=1
+ALLCASES_DONE total=13 failed=3

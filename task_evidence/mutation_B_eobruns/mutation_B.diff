@@ -1,0 +1,12 @@
+--- lib/decode.c	2026-12-03 02:25:12
++++ task_evidence/copies/mutB_eobruns/lib/decode.c	2026-12-03 04:19:51
+@@ -1558,7 +1558,8 @@
+       int token;
+       last_zzi=zzi;
+       if(eob_runs[zzi]){
+-        eob_runs[zzi]--;
++        /* MUTATION-B (task regression experiment): the outstanding EOB
++           run counter is no longer decremented while rebuilding blocks. */
+         break;
+       }
+       else{

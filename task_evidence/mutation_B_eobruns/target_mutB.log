@@ -1,0 +1,6 @@
+FAIL tests/residual_reference.c:1187 e.dec->pipe.eob_runs[pl][z]==0
+CASE dc_neighbors dc_weight_rules checks=10
+CASE dc_neighbors dc_uncoded_empty_strip checks=9
+CASE dc_neighbors dc_plane_ref_reset checks=13
+GROUP dc_neighbors cases=3 checks=32 COMPLETE
+  420-64x192 stripe callbacks=3

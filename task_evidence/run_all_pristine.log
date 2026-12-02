@@ -1,0 +1,22 @@
+ALLCASE dc_neighbors dc_weight_rules rc=0
+ALLCASE dc_neighbors dc_uncoded_empty_strip rc=0
+ALLCASE dc_neighbors dc_plane_ref_reset rc=0
+  420-64x192 stripe callbacks=3
+  444-64x96 stripe callbacks=3
+ALLCASE stripe_state stripe_mcu_schedule rc=0
+ALLCASE stripe_state stripe_history_checkpoints rc=0
+ALLCASE token_runs token_eob_spans rc=0
+ALLCASE token_runs token_zigzag_sparse rc=0
+ALLCASE coefficients coefficient_multiqi_exact rc=0
+  dc-only pixel blocks checked=96 mismatches=0
+  hand DC-only frag0: D=1 dcq=76 p=2 pixel=130
+ALLCASE coefficients coefficient_dconly_pixels rc=0
+ALLCASE packet_pipeline pipeline_420 rc=0
+  dc-only pixel blocks checked=288 mismatches=0
+ALLCASE packet_pipeline pipeline_444 rc=0
+  encoder stream sums=1284872,1380761,1479412,1574100 stripe_calls=12
+ALLCASE packet_pipeline pipeline_encoder_frames rc=0
+  dc-only pixel blocks checked=192 mismatches=0
+  hand inter DC records self=48 prev=144
+ALLCASE packet_pipeline pipeline_hand_inter rc=0
+ALLCASES_DONE total=13 failed=0
