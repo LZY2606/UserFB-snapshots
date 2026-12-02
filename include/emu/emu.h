@@ -39,6 +39,14 @@
 	#define        MAX(a,b) (((a)>(b))?(a):(b))
 #endif
 
+/*
+ * Distinct emu errno raised by the DIV/IDIV implementations when the
+ * divisor is zero. Quotient overflow keeps plain EINVAL, so callers can
+ * tell an integer divide-by-zero fault apart from every other CPU
+ * failure without inspecting the error string.
+ */
+#define EMU_ERRNO_INT_DIVIDE_BY_ZERO 0x53454830u
+
 
 struct emu;
 struct emu_logging;

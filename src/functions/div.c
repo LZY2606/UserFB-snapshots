@@ -34,7 +34,7 @@
 	if (divisor == 0) \
 	{ \
 		emu_strerror_set(cpu->emu,"div by zero (%i bits)\n",bits); \
-		emu_errno_set(cpu->emu,EINVAL); \
+		emu_errno_set(cpu->emu,EMU_ERRNO_INT_DIVIDE_BY_ZERO); \
 		return -1; \
 	} \
 	UINTOF(dbits) q_result = dividend / divisor; \

@@ -1,0 +1,8 @@
+NORMAL eax=12 instructions=2
+DIVZERO step=-1 parsed_eip=1002
+
+0	Exception caught SEH=0x2000 (seh foffset:2000)
+	cur_esp=11f000 new_esp=11eff8
+
+LEGACY_SEH handler=2000 esp=11eff8 no_context_dispatch
+BASELINE_COMPLETE

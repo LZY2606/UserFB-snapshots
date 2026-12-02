@@ -1,0 +1,29 @@
+CASE dispatch resume_skips_divzero checks=12
+CASE dispatch search_then_resume checks=10
+CASE dispatch search_discards_context checks=6
+CASE dispatch ret16_form checks=4
+CASE dispatch exception_context_layout checks=30
+CASE dispatch div_widths_register checks=15
+CASE dispatch div_widths_memory checks=9
+CASE dispatch normal_arithmetic checks=7
+CASE dispatch overflow_not_dispatched checks=8
+CASE dispatch unknown_and_access_failures checks=8
+GROUP dispatch cases=10 checks=109 COMPLETE
+CASE chain chain_end_unhandled checks=4
+CASE chain default_handler_unhandled checks=3
+CASE chain self_cycle_bad_chain checks=4
+CASE chain two_node_cycle_bad_chain checks=3
+CASE chain unreadable_head_bad_chain checks=3
+CASE chain unreadable_next_bad_chain checks=3
+CASE chain unaligned_record_bad_chain checks=2
+CASE chain wrapping_record_bad_chain checks=3
+CASE chain next_sampled_before_handler checks=4
+GROUP chain cases=9 checks=29 COMPLETE
+CASE limits step_budget_boundary checks=7
+CASE limits handler_budget_zero checks=3
+CASE limits handler_budget_one_of_two checks=3
+CASE limits handler_secondary_fault checks=5
+CASE limits illegal_disposition checks=4
+CASE limits report_survives_env_free checks=9
+GROUP limits cases=6 checks=31 COMPLETE
+TARGET_COMPLETE cases=25
