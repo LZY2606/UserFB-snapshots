@@ -1,0 +1,16 @@
+#!/bin/sh
+# Sandbox-only compatibility shim for validating task_support/run.sh inside
+# the local Seatbelt sandbox.  macOS /usr/bin/mktemp resolves the argument-less
+# form (and -t) to the per-user Darwin temp directory under /var/folders,
+# which the sandbox denies writes to, even though TMPDIR points at a
+# writable directory.  The task_support scripts use mktemp in only two shapes:
+#
+#   mktemp                                      -> capture log file
+#   mktemp -d "$TMPDIR/task-baseline.XXXXXX"     -> baseline build directory
+#
+# Both are delegated to the real system mktemp with an explicit template
+# rooted at the sandbox-writable TMPDIR, preserving XXXX semantics.
+if [ "$#" -ge 2 ] && [ "$1" = "-d" ]; then
+    exec /usr/bin/mktemp -d "$2"
+fi
+exec /usr/bin/mktemp "${TMPDIR:-/tmp}/task-run.XXXXXXXXXX"

@@ -1,0 +1,11 @@
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/safestring_objlib.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/safestring_shared.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/safestring_static.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/X3005/attempts/20261202T175917396213Z/repo/.task-build/safestring/CMakeFiles/install/strip.dir
