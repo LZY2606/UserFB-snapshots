@@ -31,6 +31,10 @@
 
 void Process_This_Codec_Block();
 
+// Run the upstream per-channel analysis for the current codec block (shared by
+// the normal pipeline and the --noise-mask candidate planner).
+void Analyze_Codec_Block_Channel(int32_t this_channel);
+
 void nProcess_Init();
 
 #endif // nProcess_h_

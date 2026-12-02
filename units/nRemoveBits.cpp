@@ -268,6 +268,46 @@ void Remove_Bits()
 }//============================================================================================================================
 
 //=============================================================================================================================
+// Single-pass variant for the spectral noise-mask planner / final plan pass.
+// Runs exactly the same per-bit processing as one iteration of Remove_Bits()
+// without the retry decrement, so a candidate at `bits` is rendered from the
+// block's fresh filter initialisation state and its protection verdict is
+// returned to the caller.
+//=============================================================================================================================
+bool Remove_Bits_SinglePass(int32_t bits)
+{
+    process.Channel_Data[Global.Channel].bits_to_remove = bits;
+    process.Channel_Data[Global.Channel].bits_removed = bits;
+
+    process.Channel_Data[Global.Channel].Total.eclip = 0;
+    process.Channel_Data[Global.Channel].Total.sclip = 0;
+    process.Channel_Data[Global.Channel].Total.rclip = 0;
+    process.Channel_Data[Global.Channel].Total.aclip = 0;
+    process.Channel_Data[Global.Channel].Total.noise = 0;
+    process.Channel_Data[Global.Channel].Total.round = 0;
+
+    if (bits == 0)
+        Store_Proc();
+    else
+        if (parameters.shaping.active)
+            Remove_Bits_Proc_Adaptive_Noise_Shaping_On();
+        else
+            Remove_Bits_Proc_Shaping_Off();
+
+    process.Channel_Data[Global.Channel].Total.eclip += process.Channel_Data[Global.Channel].Incidence.eclip;
+    process.Channel_Data[Global.Channel].Total.sclip += process.Channel_Data[Global.Channel].Incidence.sclip;
+    process.Channel_Data[Global.Channel].Total.rclip += process.Channel_Data[Global.Channel].Incidence.rclip;
+    process.Channel_Data[Global.Channel].Total.aclip += process.Channel_Data[Global.Channel].Incidence.aclip;
+    process.Channel_Data[Global.Channel].Total.noise += process.Channel_Data[Global.Channel].Incidence.noise;
+    process.Channel_Data[Global.Channel].Total.round += process.Channel_Data[Global.Channel].Incidence.round;
+
+    // The planned bit count is used as-is: no retry decrement is performed.
+    process.Channel_Data[Global.Channel].bits_lost = 0;
+
+    return process.Channel_Data[Global.Channel].Incidence.retry;
+}//=============================================================================================================================
+
+//=============================================================================================================================
 void nRemoveBits_Init()
 {//============================================================================================================================
     Removal.this_max_sample = PowersOf.TwoM1[Global.bits_per_sample - 1];

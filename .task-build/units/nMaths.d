@@ -1,0 +1,10 @@
+.task-build/units/nMaths.o: \
+  /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json \
+  units/nMaths.cpp units/nMaths.h units/nCore.h units/../version.h \
+  units/nSupport.h units/nComplex.h
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json:
+units/nMaths.h:
+units/nCore.h:
+units/../version.h:
+units/nSupport.h:
+units/nComplex.h:

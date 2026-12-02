@@ -6,7 +6,7 @@ if [[ $mode == target ]]; then test -s task_support/noise_plan_cases.cpp; fi
 bash task_support/build.sh
 if [[ $mode == target ]]; then
   c++ -std=c++11 -O1 -I. task_support/driver.c task_support/noise_plan_cases.cpp .task-build/units/*.o -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/lossywav-target-XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

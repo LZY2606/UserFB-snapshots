@@ -89,7 +89,14 @@ const char lossyWAV_standard_help [] =
     "-M, --merge          merge existing lossy.wav and lwcdf.wav files.\n"
     "-o, --outdir <t>     destination directory for the output file(s).\n"
     "-v, --version        display the lossyWAV version number.\n"
-    "-w, --writetolog     create (or add to) lossyWAV.log in the output directory.\n";
+    "-w, --writetolog     create (or add to) lossyWAV.log in the output directory.\n"
+    "    --noise-mask <f>  spectral error budget: 33 whitespace-separated non-negative\n"
+    "                      decimal limits for bins 0..32 of the 64-point Hann DFT\n"
+    "                      of the PCM error (units: squared integer PCM error).\n"
+    "                      Supports seekable 16-bit 44.1 kHz mono/stereo WAV only;\n"
+    "                      plans all blocks globally and writes the ordinary\n"
+    "                      .lossy.wav (and .lwcdf.wav with --correction).\n"
+    "    --noise-plan <f>  write the final block plan CSV (mask mode only).\n";
 
 const char lossyWAV_advanced_help [] =
     "\n"
@@ -512,6 +519,82 @@ bool check_parameter()
         parameters.feedback.rclips = std::atoi(current_parameter.c_str());
 
         check_permitted_values(parameters.feedback.rclips, 0, 16);
+
+        parameters.feedback.rclips_explicit = true;
+
+        return true;
+    }
+
+    if (current_parameter == "--noise-mask")
+    {
+        parmError = "noise mask file";
+
+        if (parameters.noiseMaskFile != "")
+        {
+            parmerror_multiple_selection();
+        }
+
+        if (!GetNextParamStr())
+        {
+            parmerror_no_value_given();
+        }
+
+        if (current_parameter.length() == 0)
+        {
+            parmerror_no_value_given();
+        }
+
+        parameters.noiseMaskFile = current_parameter;
+
+        return true;
+    }
+
+    if (current_parameter == "--noise-plan")
+    {
+        parmError = "noise plan CSV file";
+
+        if (parameters.noisePlanFile != "")
+        {
+            parmerror_multiple_selection();
+        }
+
+        if (!GetNextParamStr())
+        {
+            parmerror_no_value_given();
+        }
+
+        if (current_parameter.length() == 0)
+        {
+            parmerror_no_value_given();
+        }
+
+        parameters.noisePlanFile = current_parameter;
+
+        return true;
+    }
+
+    if (current_parameter == "--noise-apply-plan")
+    {
+        // Internal option used by the mask-mode re-execution; not part of the
+        // documented command line interface.
+        parmError = "noise apply plan file";
+
+        if (parameters.noiseApplyPlan != "")
+        {
+            parmerror_multiple_selection();
+        }
+
+        if (!GetNextParamStr())
+        {
+            parmerror_no_value_given();
+        }
+
+        if (current_parameter.length() == 0)
+        {
+            parmerror_no_value_given();
+        }
+
+        parameters.noiseApplyPlan = current_parameter;
 
         return true;
     }
@@ -1567,6 +1650,11 @@ bool getParms()
     parameters.feedback.aclips = -99;
     parameters.feedback.alevel = -99;
     parameters.feedback.verbose = false;
+    parameters.feedback.rclips_explicit = false;
+
+    parameters.noiseMaskFile = "";
+    parameters.noisePlanFile = "";
+    parameters.noiseApplyPlan = "";
 
     parameters.output.logfilename = "";
     parameters.shaping.active = true;

@@ -461,6 +461,12 @@ extern struct parameters_type
     std::string lwcdfName;
     std::string WavInpDir;
     std::string WavOutDir;
+
+    // Spectral error-budget (--noise-mask) mode and its plan CSV.
+    std::string noiseMaskFile;     // path to the 33-number mask file ("" = disabled)
+    std::string noisePlanFile;     // user-requested --noise-plan CSV path ("" = none)
+    std::string noiseApplyPlan;    // internal re-exec marker: CSV of final block bits
+
     bool forcing;
     bool correction;
     bool checking;
@@ -518,6 +524,7 @@ extern struct parameters_type
         double  alevel;
         int32_t aclips;
         bool    verbose;
+        bool    rclips_explicit; // true when --maxclips was given on the command line
     } feedback;
 
     struct

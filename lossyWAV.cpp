@@ -40,6 +40,7 @@
 #include "units/nShiftBlocks.h"
 #include "units/nSpreading.h"
 #include "units/nWav.h"
+#include "units/noisePlan.h"
 
 class Init
 {
@@ -90,6 +91,32 @@ int main(int argc, char* argv[])
         nParameter_Init((uint32_t)argc, argv);
 
         nCheck_Switches();
+
+        // --noise-plan is only meaningful inside the spectral mask mode.
+        if ((parameters.noisePlanFile != "") &&
+            (parameters.noiseMaskFile == "") &&
+            (parameters.noiseApplyPlan == ""))
+        {
+            lossyWAVError("--noise-plan can only be used together with --noise-mask.", 0x31);
+        }
+
+        // Spectral error-budget mode: plan globally, then re-execute the
+        // ordinary pipeline in apply mode with the selected block bits.
+        if (parameters.noiseMaskFile != "")
+        {
+            return NoisePlan_RunMaskMode(argc, argv);
+        }
+
+        // Internal re-execution carrying the final planned block bits.
+        if (parameters.noiseApplyPlan != "")
+        {
+            std::string planError;
+            if (!NoisePlan_InstallApplyCsv(parameters.noiseApplyPlan, planError))
+            {
+                std::cerr << "%noise-mask Error%: " << planError << std::endl;
+                return 1;
+            }
+        }
 
         if (parameters.merging)
         {

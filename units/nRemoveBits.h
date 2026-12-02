@@ -34,6 +34,13 @@
 
 void Remove_Bits();
 
+// Run exactly one upstream removal pass at the supplied bit count (no retry
+// decrement). Used by the spectral error-budget planner to render a candidate
+// and by the mask-mode final pass to render the selected plan.
+// Returns the Incidence.retry flag that the normal Remove_Bits() loop would
+// act on (true means this bit count is protected and the candidate is unusable).
+bool Remove_Bits_SinglePass(int32_t bits);
+
 void nRemoveBits_Init();
 
 #endif // nRemoveBits_h_

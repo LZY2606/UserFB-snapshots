@@ -35,6 +35,7 @@
 #include "nOutput.h"
 
 #include "nProcess.h"
+#include "noisePlan.h"
 
 void Fill_Last_from_SGNS()
 {
@@ -189,16 +190,189 @@ void Process_Data_to_LongDist(FFT_Proc_Rec* this_FFT_plan)
 }
 
 
+// Run the complete upstream input analysis for one channel of the current
+// This codec block: all configured FFT analyses, spreading / bit-to-remove
+// calculation and (for adaptive shaping) generation of the block's original
+// filter coefficients. Sets process.Channel_Data[channel].calc_bits_to_remove
+// and bits_to_remove. This is the exact analysis used by the normal pipeline
+// and is shared by the spectral noise-mask candidate planner so that candidate
+// trials start from the same coefficients and initialisation state.
+void Analyze_Codec_Block_Channel(int32_t this_channel)
+{
+    int32_t this_analysis_number;
+    int32_t this_analysis_block_number;
+    double Spreading_result;
+    int32_t Spreading_Used;
+
+    Global.Channel = this_channel;
+    process.Channel_Data[Global.Channel].maximum_bits_to_remove = settings.static_maximum_bits_to_remove;
+    process.Channel_Data[Global.Channel].min_FFT_result.btr = settings.static_maximum_bits_to_remove;
+    process.Channel_Data[Global.Channel].min_FFT_result.analysis = 7;
+
+    process.dynamic_maximum_bits_to_remove = int(std::max(0.0, floor(AudioData.Channel_Log2_RMS[Global.Channel] - settings.dynamic_minimum_bits_to_keep)));
+
+    if (process.dynamic_maximum_bits_to_remove < process.Channel_Data[Global.Channel].maximum_bits_to_remove)
+    {
+        process.Channel_Data[Global.Channel].maximum_bits_to_remove = process.dynamic_maximum_bits_to_remove;
+        process.Channel_Data[Global.Channel].min_FFT_result.btr = process.dynamic_maximum_bits_to_remove;
+        process.Channel_Data[Global.Channel].min_FFT_result.analysis = 8;
+    }
+
+    for (this_analysis_number = 1; this_analysis_number <= PRECALC_ANALYSES; ++this_analysis_number)
+    {
+        Global.analysis.number = this_analysis_number;
+        Global.FFT = FFT_PreCalc_Data_Rec[Global.analysis.bits[Global.analysis.number]];
+
+        FFT_Proc_Rec this_FFT_plan;
+        this_FFT_plan.NumberOfBitsNeeded = Global.analysis.bits[Global.analysis.number];
+        this_FFT_plan.FFT = &FFT_PreCalc_Data_Rec[this_FFT_plan.NumberOfBitsNeeded];
+        this_FFT_plan.FFT_Array = &FFT_Array;
+
+        results.this_FFT_result.btr = 99;
+        results.this_FFT_result.spreading = Max_dB;
+        results.this_FFT_result.analysis = Global.analysis.number;
+
+        if (((settings.FFT_analysis_switches & Global.FFT.length) > 0) && (Global.FFT.length <= (Global.Codec_Block.Size << 1)))
+        {
+            Zero_FFT_unity_results();
+            this_FFT_plan.Task.analyses_performed = 0;
+
+            for (this_analysis_block_number = 0; this_analysis_block_number <= process.analysis_blocks[Global.FFT.bit_length]; ++this_analysis_block_number)
+            {
+                int32_t this_block_start = floor(process.actual_analysis_blocks_start[this_FFT_plan.FFT->bit_length] + this_analysis_block_number * process.FFT_underlap_length[this_FFT_plan.FFT->bit_length]);
+                this_FFT_plan.Task.block_start = std::min(std::max(this_block_start, process.limits.minstart),process.limits.maxend-this_FFT_plan.FFT->length);
+
+                if ((this_analysis_block_number == 0) && (this_FFT_plan.Task.block_start == results.saved_FFT_results[Global.Channel][Global.analysis.number].start))
+                {
+                    if ((Global.FFT.length & settings.raw_result_short) > 0)
+                        Fill_Last_from_History();
+
+                    if ((Global.FFT.length & settings.raw_result_sgns) > 0)
+                        Fill_Last_from_SGNS();
+
+                    spreading.old_minimum = process.FFT_spreading[Global.analysis.number][Global.Channel].old_minimum;
+                    spreading.new_minimum = process.FFT_spreading[Global.analysis.number][Global.Channel].new_minimum;
+                    spreading.alt_average = process.FFT_spreading[Global.analysis.number][Global.Channel].alt_average;
+                }
+                else
+                    if (FillFFT_Input_From_WAVE(&this_FFT_plan) == 0)
+                    {
+                        if ((Global.FFT.length & (settings.raw_result_short | settings.raw_result_sgns)) > 0)
+                            Fill_Last_with_Zero();
+
+                        spreading.old_minimum = Max_dB;
+                        spreading.new_minimum = Max_dB;
+                        spreading.alt_average = Max_dB;
+                    }
+                    else
+                    {
+                        if (FFTW_Initialised())
+                            FFTW.Execute_R2C_New_Array(FFTW.Plans[this_FFT_plan.FFT->bit_length],&this_FFT_plan.DReal[0],&this_FFT_plan.DReal[0]);
+                        else
+                            FFT_DIT_Real(&this_FFT_plan);
+
+                        process.Post_Analysis[Global.analysis.number](&this_FFT_plan);
+
+                        Spreading_Function();
+                    }
+
+                this_FFT_plan.Task.analyses_performed++;
+                Spreading_result = spreading.alt_average;
+
+                Spreading_Used = 1;
+
+                if (spreading.new_minimum < Spreading_result)
+                {
+                    Spreading_result = spreading.new_minimum;
+                    Spreading_Used = 2;
+                }
+
+                if (spreading.old_minimum < Spreading_result)
+                {
+                    Spreading_result = spreading.old_minimum;
+                    Spreading_Used = 3;
+                }
+
+                Spreading_result -= HannWindowRMS;
+                Spreading_result -= Spreading_result * (Spreading_result < 0);
+                results.this_FFT_result.spreading = Spreading_result;
+                int32_t this_spreading_index = int(std::min((THRESHOLD_INDEX_SPREAD_RANGE - 1.0), Spreading_result) * THRESHOLD_INDEX_SPREAD);
+                results.this_FFT_result.btr = spreading.threshold_index[this_spreading_index];
+                results.this_FFT_result.start = this_FFT_plan.Task.block_start - Global.Codec_Block.Size;
+                results.this_FFT_result.analysis = Global.analysis.number;
+
+                if (parameters.output.spread != -1)
+                {
+                    switch (Spreading_Used)
+                    {
+                        case 1:
+                            ++ process.Alt_Ave_Used[Global.analysis.number];
+                            break;
+
+                        case 2:
+                            ++ process.New_Min_Used_History[Global.analysis.number][process.new_min_bin];
+                            ++ process.New_Min_Used[Global.analysis.number];
+                            break;
+
+                        case 3:
+                            ++ process.Old_Min_Used_History[Global.analysis.number][process.old_min_bin];
+                            ++ process.Old_Min_Used[Global.analysis.number];
+                            break;
+
+                        default:
+                            lossyWAVError("Invalid spreading result",0x99);
+                    }
+
+                    if (results.this_FFT_result.btr > settings.static_maximum_bits_to_remove)
+                        ++ process.Over_Static[Global.analysis.number];
+
+                    if (results.this_FFT_result.btr > process.dynamic_maximum_bits_to_remove)
+                        ++ process.Over_Dynamic[Global.analysis.number];
+                }
+
+                if ((results.this_FFT_result.btr < process.Channel_Data[Global.Channel].min_FFT_result.btr) || (process.Channel_Data[Global.Channel].min_FFT_result.btr == -1))
+                    process.Channel_Data[Global.Channel].min_FFT_result = results.this_FFT_result;
+            }
+
+            process.Analyses_Completed[Global.analysis.number] += this_FFT_plan.Task.analyses_performed;
+
+            if ((Global.FFT.length & settings.raw_result_short) > 0)
+                Fill_History_from_Last(&this_FFT_plan);
+
+            if ((Global.FFT.length & settings.raw_result_sgns) > 0)
+                Fill_SGNSFFT_from_Last(&this_FFT_plan);
+
+            results.saved_FFT_results[Global.Channel][Global.analysis.number] = results.this_FFT_result;
+            process.FFT_spreading[Global.analysis.number][Global.Channel].old_minimum = spreading.old_minimum;
+            process.FFT_spreading[Global.analysis.number][Global.Channel].new_minimum = spreading.new_minimum;
+            process.FFT_spreading[Global.analysis.number][Global.Channel].alt_average = spreading.alt_average;
+        }
+    }
+
+
+    if ((parameters.shaping.active) && (!parameters.shaping.fixed))
+    {
+        Make_Filter(Global.Channel);
+    }
+
+
+    if (process.Channel_Data[Global.Channel].min_FFT_result.btr < 0)
+    {
+        process.Channel_Data[Global.Channel].min_FFT_result.btr = 0;
+    }
+
+
+    process.Channel_Data[Global.Channel].calc_bits_to_remove = process.Channel_Data[Global.Channel].min_FFT_result.btr;
+    process.Channel_Data[Global.Channel].bits_to_remove = process.Channel_Data[Global.Channel].calc_bits_to_remove;
+}
+
+
 void Process_This_Codec_Block()
 {
     int32_t this_channel;
-    int32_t this_analysis_number;
-    int32_t this_analysis_block_number;
     int32_t codec_block_dependent_bits_to_remove;
     int32_t local_channels;
-    double Spreading_result;
     double bits_removed_this_codec_block;
-    int32_t Spreading_Used;
 
     process.limits.minstart = -(AudioData.Size.Prev+AudioData.Size.Last);
     process.limits.maxend = (AudioData.Size.This+AudioData.Size.Next);
@@ -213,170 +387,24 @@ void Process_This_Codec_Block()
 
     for (this_channel = 0; this_channel < local_channels; this_channel++)
     {
-        Global.Channel = this_channel;
-        process.Channel_Data[Global.Channel].maximum_bits_to_remove = settings.static_maximum_bits_to_remove;
-        process.Channel_Data[Global.Channel].min_FFT_result.btr = settings.static_maximum_bits_to_remove;
-        process.Channel_Data[Global.Channel].min_FFT_result.analysis = 7;
-
-        process.dynamic_maximum_bits_to_remove = int(std::max(0.0, floor(AudioData.Channel_Log2_RMS[Global.Channel] - settings.dynamic_minimum_bits_to_keep)));
-
-        if (process.dynamic_maximum_bits_to_remove < process.Channel_Data[Global.Channel].maximum_bits_to_remove)
-        {
-            process.Channel_Data[Global.Channel].maximum_bits_to_remove = process.dynamic_maximum_bits_to_remove;
-            process.Channel_Data[Global.Channel].min_FFT_result.btr = process.dynamic_maximum_bits_to_remove;
-            process.Channel_Data[Global.Channel].min_FFT_result.analysis = 8;
-        }
-
-        for (this_analysis_number = 1; this_analysis_number <= PRECALC_ANALYSES; ++this_analysis_number)
-        {
-            Global.analysis.number = this_analysis_number;
-            Global.FFT = FFT_PreCalc_Data_Rec[Global.analysis.bits[Global.analysis.number]];
-
-            FFT_Proc_Rec this_FFT_plan;
-            this_FFT_plan.NumberOfBitsNeeded = Global.analysis.bits[Global.analysis.number];
-            this_FFT_plan.FFT = &FFT_PreCalc_Data_Rec[this_FFT_plan.NumberOfBitsNeeded];
-            this_FFT_plan.FFT_Array = &FFT_Array;
-
-            results.this_FFT_result.btr = 99;
-            results.this_FFT_result.spreading = Max_dB;
-            results.this_FFT_result.analysis = Global.analysis.number;
-
-            if (((settings.FFT_analysis_switches & Global.FFT.length) > 0) && (Global.FFT.length <= (Global.Codec_Block.Size << 1)))
-            {
-                Zero_FFT_unity_results();
-                this_FFT_plan.Task.analyses_performed = 0;
-
-                for (this_analysis_block_number = 0; this_analysis_block_number <= process.analysis_blocks[Global.FFT.bit_length]; ++this_analysis_block_number)
-                {
-                    int32_t this_block_start = floor(process.actual_analysis_blocks_start[this_FFT_plan.FFT->bit_length] + this_analysis_block_number * process.FFT_underlap_length[this_FFT_plan.FFT->bit_length]);
-                    this_FFT_plan.Task.block_start = std::min(std::max(this_block_start, process.limits.minstart),process.limits.maxend-this_FFT_plan.FFT->length);
-
-                    if ((this_analysis_block_number == 0) && (this_FFT_plan.Task.block_start == results.saved_FFT_results[Global.Channel][Global.analysis.number].start))
-                    {
-                        if ((Global.FFT.length & settings.raw_result_short) > 0)
-                            Fill_Last_from_History();
-
-                        if ((Global.FFT.length & settings.raw_result_sgns) > 0)
-                            Fill_Last_from_SGNS();
-
-                        spreading.old_minimum = process.FFT_spreading[Global.analysis.number][Global.Channel].old_minimum;
-                        spreading.new_minimum = process.FFT_spreading[Global.analysis.number][Global.Channel].new_minimum;
-                        spreading.alt_average = process.FFT_spreading[Global.analysis.number][Global.Channel].alt_average;
-                    }
-                    else
-                        if (FillFFT_Input_From_WAVE(&this_FFT_plan) == 0)
-                        {
-                            if ((Global.FFT.length & (settings.raw_result_short | settings.raw_result_sgns)) > 0)
-                                Fill_Last_with_Zero();
-
-                            spreading.old_minimum = Max_dB;
-                            spreading.new_minimum = Max_dB;
-                            spreading.alt_average = Max_dB;
-                        }
-                        else
-                        {
-                            if (FFTW_Initialised())
-                                FFTW.Execute_R2C_New_Array(FFTW.Plans[this_FFT_plan.FFT->bit_length],&this_FFT_plan.DReal[0],&this_FFT_plan.DReal[0]);
-                            else
-                                FFT_DIT_Real(&this_FFT_plan);
-
-                            process.Post_Analysis[Global.analysis.number](&this_FFT_plan);
-
-                            Spreading_Function();
-                        }
-
-                    this_FFT_plan.Task.analyses_performed++;
-                    Spreading_result = spreading.alt_average;
-
-                    Spreading_Used = 1;
-
-                    if (spreading.new_minimum < Spreading_result)
-                    {
-                        Spreading_result = spreading.new_minimum;
-                        Spreading_Used = 2;
-                    }
-
-                    if (spreading.old_minimum < Spreading_result)
-                    {
-                        Spreading_result = spreading.old_minimum;
-                        Spreading_Used = 3;
-                    }
-
-                    Spreading_result -= HannWindowRMS;
-                    Spreading_result -= Spreading_result * (Spreading_result < 0);
-                    results.this_FFT_result.spreading = Spreading_result;
-                    int32_t this_spreading_index = int(std::min((THRESHOLD_INDEX_SPREAD_RANGE - 1.0), Spreading_result) * THRESHOLD_INDEX_SPREAD);
-                    results.this_FFT_result.btr = spreading.threshold_index[this_spreading_index];
-                    results.this_FFT_result.start = this_FFT_plan.Task.block_start - Global.Codec_Block.Size;
-                    results.this_FFT_result.analysis = Global.analysis.number;
-
-                    if (parameters.output.spread != -1)
-                    {
-                        switch (Spreading_Used)
-                        {
-                            case 1:
-                                ++ process.Alt_Ave_Used[Global.analysis.number];
-                                break;
-
-                            case 2:
-                                ++ process.New_Min_Used_History[Global.analysis.number][process.new_min_bin];
-                                ++ process.New_Min_Used[Global.analysis.number];
-                                break;
-
-                            case 3:
-                                ++ process.Old_Min_Used_History[Global.analysis.number][process.old_min_bin];
-                                ++ process.Old_Min_Used[Global.analysis.number];
-                                break;
-
-                            default:
-                                lossyWAVError("Invalid spreading result",0x99);
-                        }
-
-                        if (results.this_FFT_result.btr > settings.static_maximum_bits_to_remove)
-                            ++ process.Over_Static[Global.analysis.number];
-
-                        if (results.this_FFT_result.btr > process.dynamic_maximum_bits_to_remove)
-                            ++ process.Over_Dynamic[Global.analysis.number];
-                    }
-
-                    if ((results.this_FFT_result.btr < process.Channel_Data[Global.Channel].min_FFT_result.btr) || (process.Channel_Data[Global.Channel].min_FFT_result.btr == -1))
-                        process.Channel_Data[Global.Channel].min_FFT_result = results.this_FFT_result;
-                }
-
-                process.Analyses_Completed[Global.analysis.number] += this_FFT_plan.Task.analyses_performed;
-
-                if ((Global.FFT.length & settings.raw_result_short) > 0)
-                    Fill_History_from_Last(&this_FFT_plan);
-
-                if ((Global.FFT.length & settings.raw_result_sgns) > 0)
-                    Fill_SGNSFFT_from_Last(&this_FFT_plan);
-
-                results.saved_FFT_results[Global.Channel][Global.analysis.number] = results.this_FFT_result;
-                process.FFT_spreading[Global.analysis.number][Global.Channel].old_minimum = spreading.old_minimum;
-                process.FFT_spreading[Global.analysis.number][Global.Channel].new_minimum = spreading.new_minimum;
-                process.FFT_spreading[Global.analysis.number][Global.Channel].alt_average = spreading.alt_average;
-            }
-        }
-
-
-        if ((parameters.shaping.active) && (!parameters.shaping.fixed))
-        {
-            Make_Filter(Global.Channel);
-        }
-
-
-        if (process.Channel_Data[Global.Channel].min_FFT_result.btr < 0)
-        {
-            process.Channel_Data[Global.Channel].min_FFT_result.btr = 0;
-        }
-
-
-        process.Channel_Data[Global.Channel].calc_bits_to_remove = process.Channel_Data[Global.Channel].min_FFT_result.btr;
-        process.Channel_Data[Global.Channel].bits_to_remove = process.Channel_Data[Global.Channel].calc_bits_to_remove;
+        Analyze_Codec_Block_Channel(this_channel);
 
         if (Global.Channel < Global.Channels)
         {
-            Remove_Bits();
+            // Spectral noise-mask final pass: render the globally planned bit
+            // count for this block through the same single-pass protection
+            // path the planner validated. Every other run uses the upstream
+            // adaptive retry loop unchanged.
+            int32_t noise_plan_bits = NoisePlan_ApplyBits((int32_t)(Global.blocks_processed - 1));
+
+            if (noise_plan_bits >= 0)
+            {
+                Remove_Bits_SinglePass(noise_plan_bits);
+            }
+            else
+            {
+                Remove_Bits();
+            }
 
             codec_block_dependent_bits_to_remove = std::min(codec_block_dependent_bits_to_remove, process.Channel_Data[Global.Channel].calc_bits_to_remove);
         }
