@@ -46,6 +46,21 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef L3_CONTRACT_PROBES
+/* Read-only observation points implemented by the independent test model
+ * (tests/l3_model.c). They only snapshot decoder state; no production branch
+ * or value depends on them, and a normal build compiles no probe code. */
+void l3m_probe_frame_begin(void);
+void l3m_probe_set_context(int gran, int ch);
+void l3m_probe_field_bounds(int start, int end);
+void l3m_probe_part(int idx, int count, int size, int reused, int zero_width,
+                    int start, int end_pos);
+void l3m_probe_scales(int nbands, const int *ist, const int *iscf,
+                      const double *gain);
+void l3m_probe_spectrum(const float *left, const float *right,
+                        int after_stereo);
+#endif
+
 #define MAX_FREE_FORMAT_FRAME_SIZE  2304    /* more than ISO spec's */
 #ifndef MAX_FRAME_SYNC_MATCHES
 #define MAX_FRAME_SYNC_MATCHES      10
@@ -624,9 +639,17 @@ static int L3_read_side_info(bs_t *bs, L3_gr_info_t *gr, const uint8_t *hdr)
 static void L3_read_scalefactors(uint8_t *scf, uint8_t *ist_pos, const uint8_t *scf_size, const uint8_t *scf_count, bs_t *bitbuf, int scfsi)
 {
     int i, k;
+#ifdef L3_CONTRACT_PROBES
+    int probe_field_start = bitbuf->pos;
+#endif
     for (i = 0; i < 4 && scf_count[i]; i++, scfsi *= 2)
     {
         int cnt = scf_count[i];
+#ifdef L3_CONTRACT_PROBES
+        int probe_part_start = bitbuf->pos;
+        int probe_reused = !!(scfsi & 8);
+        int probe_zero_width = !scf_size[i];
+#endif
         if (scfsi & 8)
         {
             memcpy(scf, ist_pos, cnt);
@@ -648,10 +671,17 @@ static void L3_read_scalefactors(uint8_t *scf, uint8_t *ist_pos, const uint8_t *
                 }
             }
         }
+#ifdef L3_CONTRACT_PROBES
+        l3m_probe_part(i, cnt, scf_size[i], probe_reused, probe_zero_width,
+                       probe_part_start, bitbuf->pos);
+#endif
         ist_pos += cnt;
         scf += cnt;
     }
     scf[0] = scf[1] = scf[2] = 0;
+#ifdef L3_CONTRACT_PROBES
+    l3m_probe_field_bounds(probe_field_start, bitbuf->pos);
+#endif
 }
 
 static float L3_ldexp_q2(float y, int exp_q2)
@@ -735,6 +765,21 @@ static void L3_decode_scalefactors(const uint8_t *hdr, uint8_t *ist_pos, bs_t *b
     {
         scf[i] = L3_ldexp_q2(gain, iscf[i] << scf_shift);
     }
+#ifdef L3_CONTRACT_PROBES
+    {
+        int probe_nbands = (int)(gr->n_long_sfb + gr->n_short_sfb);
+        int probe_ist[40], probe_iscf[40];
+        double probe_gain[40];
+        for (i = 0; i < probe_nbands; i++)
+        {
+            /* uint8_t stores the reserved identity as 255; report it as -1. */
+            probe_ist[i] = (ist_pos[i] == 255) ? -1 : (int)ist_pos[i];
+            probe_iscf[i] = (int)iscf[i];
+            probe_gain[i] = (double)scf[i];
+        }
+        l3m_probe_scales(probe_nbands, probe_ist, probe_iscf, probe_gain);
+    }
+#endif
 }
 
 static const float g_pow43[129 + 16] = {
@@ -1263,13 +1308,25 @@ static int L3_restore_reservoir(mp3dec_t *h, bs_t *bs, mp3dec_scratch_t *s, int 
 static void L3_decode(mp3dec_t *h, mp3dec_scratch_t *s, L3_gr_info_t *gr_info, int nch)
 {
     int ch;
+#ifdef L3_CONTRACT_PROBES
+    int probe_gran = (int)(gr_info - s->gr_info)/nch;
+#endif
 
     for (ch = 0; ch < nch; ch++)
     {
         int layer3gr_limit = s->bs.pos + gr_info[ch].part_23_length;
+#ifdef L3_CONTRACT_PROBES
+        l3m_probe_set_context(probe_gran, ch);
+#endif
         L3_decode_scalefactors(h->header, s->ist_pos[ch], &s->bs, gr_info + ch, s->scf, ch);
         L3_huffman(s->grbuf[ch], &s->bs, gr_info + ch, s->scf, layer3gr_limit);
     }
+
+#ifdef L3_CONTRACT_PROBES
+    /* Read-only snapshot: dequantized spectra before joint stereo. */
+    l3m_probe_set_context(probe_gran, 0);
+    l3m_probe_spectrum(s->grbuf[0], s->grbuf[1], 0);
+#endif
 
     if (HDR_TEST_I_STEREO(h->header))
     {
@@ -1278,6 +1335,12 @@ static void L3_decode(mp3dec_t *h, mp3dec_scratch_t *s, L3_gr_info_t *gr_info, i
     {
         L3_midside_stereo(s->grbuf[0], 576);
     }
+
+#ifdef L3_CONTRACT_PROBES
+    /* Read-only snapshot: spectra after joint stereo, before reorder. */
+    l3m_probe_set_context(probe_gran, 0);
+    l3m_probe_spectrum(s->grbuf[0], s->grbuf[1], 1);
+#endif
 
     for (ch = 0; ch < nch; ch++, gr_info++)
     {
@@ -1854,6 +1917,9 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
             mp3dec_init(dec);
             return 0;
         }
+#ifdef L3_CONTRACT_PROBES
+        l3m_probe_frame_begin();
+#endif
         success = L3_restore_reservoir(dec, bs_frame, &scratch, main_data_begin);
         if (success)
         {
