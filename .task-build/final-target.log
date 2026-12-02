@@ -1,0 +1,109 @@
+----
+Generator:  Unix Makefiles
+Compiler:   AppleClang
+Build Type: Release
+LTO:        ON
+Tests:      ON
+Flags:          -Dd_m3HasTracer -Wall -Wextra -Wparentheses -Wundef -Wpointer-arith -Wstrict-aliasing=2 -Werror=implicit-function-declaration -Wno-unused-function -Wno-unused-parameter -Wno-missing-field-initializers
+Debug flags:   -g -DDEBUG=1 -ggdb -O0
+Release flags: -O3 -Wfatal-errors -fomit-frame-pointer -fno-stack-check -fno-stack-protector -fno-asynchronous-unwind-tables -mcpu=native
+----
+-- Configuring done (0.6s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/X3014/attempts/20261202T173102146712Z/repo/.task-build/wasm3
+[  5%] Building C object source/CMakeFiles/m3.dir/m3_env.c.o
+[ 10%] Linking C static library libm3.a
+[100%] Built target m3
+TARGET_BUILD standard
+CONTRACT case=memory.declared_max_boundary ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=0 tab_quota_elems=0
+CONTRACT case=memory.declared_max_boundary step=1 request=memory.grow(delta=1; module_max_pages=4) cap=0 obs_category=grow_return observed=1 expected=1
+CONTRACT case=memory.declared_max_boundary step=2 request=memory.grow(delta=1; module_max_pages=4) cap=0 obs_category=grow_return observed=2 expected=2
+CONTRACT case=memory.declared_max_boundary step=3 request=memory.grow(delta=1; module_max_pages=4) cap=0 obs_category=grow_return observed=3 expected=3
+CONTRACT case=memory.declared_max_boundary step=4 request=memory.grow(delta=0; at_module_max) cap=0 obs_category=grow_return observed=4 expected=4
+CONTRACT case=memory.declared_max_boundary step=5 request=memory.grow(delta=1; request_past_module_max) cap=4 obs_category=grow_failure_result observed=-1 expected=-1
+CASE memory memory_declared_max_boundary checks=46
+CONTRACT case=memory.shared_quota_exact_top_and_zero ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=196608 tab_quota_elems=0
+CONTRACT case=memory.shared_quota_exact_top_and_zero step=1 request=m3_SetResourceLimit(MemoryBytes) cap=196608 obs_category=set_result observed=0 expected=0
+CONTRACT case=memory.shared_quota_exact_top_and_zero step=2 request=memory.grow(delta=1) cap=196608 obs_category=grow_return observed=1 expected=1
+CONTRACT case=memory.shared_quota_exact_top_and_zero step=3 request=memory.grow(delta=0; at_shared_cap) cap=196608 obs_category=grow_return observed=2 expected=2
+CONTRACT case=memory.shared_quota_exact_top_and_zero step=4 request=memory.grow(delta=1; shared_quota_full) cap=196608 obs_category=grow_failure_result observed=-1 expected=-1
+CASE memory memory_shared_quota_exact_top checks=29
+GROUP memory cases=2 checks=75 COMPLETE
+CONTRACT case=table.declared_max_boundary ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=0 tab_quota_elems=0
+CONTRACT case=table.declared_max_boundary step=1 request=table.grow(delta=2; module_max_elements=8) cap=0 obs_category=grow_return observed=2 expected=2
+CONTRACT case=table.declared_max_boundary step=2 request=table.grow(delta=4; reach_module_max) cap=0 obs_category=grow_return observed=4 expected=4
+CONTRACT case=table.declared_max_boundary step=3 request=table.grow(delta=0; at_module_max) cap=0 obs_category=grow_return observed=8 expected=8
+CONTRACT case=table.declared_max_boundary step=4 request=table.grow(delta=1; request_past_module_max) cap=8 obs_category=grow_failure_result observed=-1 expected=-1
+CASE table table_declared_max_boundary checks=53
+CONTRACT case=table.shared_quota_exact_top_and_zero ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=0 tab_quota_elems=6
+CONTRACT case=table.shared_quota_exact_top_and_zero step=1 request=m3_SetResourceLimit(TableElements) cap=6 obs_category=set_result observed=0 expected=0
+CONTRACT case=table.shared_quota_exact_top_and_zero step=2 request=table.grow(delta=2) cap=6 obs_category=grow_return observed=2 expected=2
+CONTRACT case=table.shared_quota_exact_top_and_zero step=3 request=table.grow(delta=0; at_shared_cap) cap=6 obs_category=grow_return observed=4 expected=4
+CONTRACT case=table.shared_quota_exact_top_and_zero step=4 request=table.grow(delta=1; shared_quota_full) cap=6 obs_category=grow_failure_result observed=-1 expected=-1
+CASE table table_shared_quota_exact_top checks=32
+GROUP table cases=2 checks=85 COMPLETE
+CONTRACT case=rejection.memory_quota_refusal_then_other_grows ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=196608 tab_quota_elems=0
+CONTRACT case=rejection.memory_quota_refusal_then_other_grows step=1 request=memory.grow(delta=2; module_max=4) cap=196608 obs_category=grow_failure_result observed=-1 expected=-1
+CONTRACT case=rejection.memory_quota_refusal_then_other_grows step=2 request=memory.grow(delta=1; other_module_B) cap=196608 obs_category=grow_return observed=1 expected=1
+CASE rejection memory_quota_refusal_cross_object checks=20
+CONTRACT case=rejection.table_quota_refusal_then_other_grows ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=0 tab_quota_elems=5
+CONTRACT case=rejection.table_quota_refusal_then_other_grows step=1 request=table.grow(delta=2; module_max=8) cap=5 obs_category=grow_failure_result observed=-1 expected=-1
+CONTRACT case=rejection.table_quota_refusal_then_other_grows step=2 request=table.grow(delta=1; other_module_B) cap=5 obs_category=grow_return observed=2 expected=2
+CASE rejection table_quota_refusal_cross_object checks=34
+CONTRACT case=rejection.set_limit_below_current_usage ledger page_bytes=65536 elem_unit=1 elem_slot_bytes=8 mem_init_pages=1 mem_max_pages=4 tab_init_elems=2 tab_max_elems=8 mem_quota_bytes=0 tab_quota_elems=0
+CONTRACT case=rejection.set_limit_below_current_usage step=1 request=m3_SetResourceLimit(MemoryBytes=used-1) cap=131071 obs_category=set_result observed=0 expected=0
+CONTRACT case=rejection.set_limit_below_current_usage step=2 request=memory.grow(delta=1; cap==usage) cap=131072 obs_category=grow_failure_result observed=-1 expected=-1
+CONTRACT case=rejection.set_limit_below_current_usage step=3 request=m3_SetResourceLimit(TableElements=3<used4) cap=3 obs_category=set_result observed=0 expected=0
+CONTRACT case=rejection.set_limit_below_current_usage step=4 request=table.grow(delta=1; cap==usage) cap=4 obs_category=grow_failure_result observed=-1 expected=-1
+CASE rejection limit_setter_below_usage checks=30
+GROUP rejection cases=3 checks=84 COMPLETE
+TARGET_COMPLETE cases=7
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+----
+Generator:  Unix Makefiles
+Compiler:   AppleClang
+Build Type: Release
+LTO:        ON
+Flags:          -Dd_m3HasTracer -Wall -Wextra -Wparentheses -Wundef -Wpointer-arith -Wstrict-aliasing=2 -Werror=implicit-function-declaration -Wno-unused-function -Wno-unused-parameter -Wno-missing-field-initializers
+Debug flags:   -g -DDEBUG=1 -ggdb -O0
+Release flags: -O3 -Wfatal-errors -fomit-frame-pointer -fno-stack-check -fno-stack-protector -fno-asynchronous-unwind-tables -mcpu=native
+----
+-- Configuring done (0.9s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/task-baseline.acOWzm/build
+[  9%] Building C object source/CMakeFiles/m3.dir/m3_api_wasi.c.o
+[  9%] Building C object source/CMakeFiles/m3.dir/m3_api_libc.c.o
+[ 13%] Building C object source/CMakeFiles/m3.dir/m3_api_uvwasi.c.o
+[ 18%] Building C object source/CMakeFiles/m3.dir/m3_api_meta_wasi.c.o
+[ 22%] Building C object source/CMakeFiles/m3.dir/m3_api_tracer.c.o
+[ 27%] Building C object source/CMakeFiles/m3.dir/m3_bind.c.o
+[ 31%] Building C object source/CMakeFiles/m3.dir/m3_code.c.o
+[ 36%] Building C object source/CMakeFiles/m3.dir/m3_compile.c.o
+[ 40%] Building C object source/CMakeFiles/m3.dir/m3_core.c.o
+[ 45%] Building C object source/CMakeFiles/m3.dir/m3_deterministic.c.o
+[ 50%] Building C object source/CMakeFiles/m3.dir/m3_env.c.o
+[ 54%] Building C object source/CMakeFiles/m3.dir/m3_exec.c.o
+[ 59%] Building C object source/CMakeFiles/m3.dir/m3_function.c.o
+[ 63%] Building C object source/CMakeFiles/m3.dir/m3_info.c.o
+[ 68%] Building C object source/CMakeFiles/m3.dir/m3_module.c.o
+[ 72%] Building C object source/CMakeFiles/m3.dir/m3_parse.c.o
+[ 77%] Building C object source/CMakeFiles/m3.dir/m3_snapshot.c.o
+[ 81%] Building C object source/CMakeFiles/m3.dir/m3_validate.c.o
+[ 86%] Building C object source/CMakeFiles/m3.dir/m3_xxh64.c.o
+[ 90%] Linking C static library libm3.a
+[ 90%] Built target m3
+[ 95%] Building C object CMakeFiles/wasm3.dir/platforms/app/main.c.o
+[100%] Linking C executable wasm3
+[100%] Built target wasm3
+Result: 21

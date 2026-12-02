@@ -1,0 +1,14 @@
+#!/bin/sh
+# Sandbox-only compatibility shim for task_support/run.sh.
+#
+# In this session the Seatbelt profile makes the macOS user temp directory
+# (/var/folders/.../T, which a *bare* `mktemp` resolves via the Darwin user
+# temp path instead of $TMPDIR) unwritable, while the session TMPDIR
+# (/tmp/claude-501) is writable. run.sh uses bare `mktemp` for its output
+# log; redirect that one case to an explicit template under $TMPDIR.
+# Every call carrying an explicit template (production-baseline.sh's
+# `mktemp -d "${TMPDIR:-/tmp}/..."`) is passed through unchanged.
+if [ "$#" -eq 0 ]; then
+    exec /usr/bin/mktemp "${TMPDIR:-/tmp}/ogc-run.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
