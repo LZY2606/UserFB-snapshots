@@ -510,6 +510,113 @@ void nvgStroke(NVGcontext* ctx);
 
 
 //
+// Path nearest-point query (snap)
+//
+// These entry points answer editor-style snapping queries against the path
+// commands recorded by the current nvgBeginPath() batch. The result is
+// derived from the original command stream (moves/lines/quadratics/cubics and
+// explicit closes), never from the tessellated vertices produced for fill or
+// stroke, so the returned t is the parameter of the original curve.
+//
+// Coordinate convention (read before using the results):
+//   * Query point (x,y), radius and all returned coordinates are in NanoVG
+//     frame coordinates: the same space as the geometry stored in the command
+//     stream after the current transform (CTM) that was active when each
+//     command was issued. This is the logical/window pixel space established by
+//     nvgBeginFrame(windowWidth, windowHeight, devicePixelRatio) and the space
+//     of the NVGpath vertices handed to the render callbacks.
+//   * The device pixel ratio does NOT scale path or query coordinates. NanoVG
+//     bakes only the user transform into path commands and uses the ratio only
+//     for tessellation tolerance, fringe width and (in the GL backend) the
+//     framebuffer viewport set by the host. Pointer coordinates reported in
+//     physical device pixels must be converted by the caller:
+//         frameX = deviceX / nvgDevicePixelRatio(ctx);
+//         radiusFrame = radiusDevice / nvgDevicePixelRatio(ctx);
+//     nvgDevicePixelRatio() returns the ratio passed to the latest
+//     nvgBeginFrame() (1.0 before the first frame).
+//   * Each segment keeps the device geometry captured at command-add time under
+//     the transform active then. Calling nvgTranslate/nvgScale/... or
+//     nvgResetTransform() afterwards (or nvgSave/nvgRestore) does not move the
+//     already recorded segments.
+//
+// Numbering (all reset by nvgBeginPath()):
+//   * path is the 0-based sub-path id, one per nvgMoveTo() in command order.
+//   * segment is the 0-based segment id inside that path, assigned in command
+//     order among the segment-producing commands. An explicit nvgClosePath()
+//     creates its own straight closure-edge segment (the edge from the current
+//     point back to the sub-path start) and keeps a distinct segment id; the
+//     implicit closure that NanoVG adds only while tessellating fill/stroke is
+//     not represented here.
+//   * command is the 0-based ordinal of the source command in the whole batch
+//     (every recorded command counts, including MOVETO and WINDING), which is
+//     the stable "command order" key.
+//   * For nvgQuadTo() the returned t is the parameter of the original
+//     quadratic Bezier (NanoVG elevates it to a cubic internally; degree
+//     elevation preserves the parameter). For nvgBezierTo() it is the cubic
+//     Bezier parameter. t is clamped to [0,1].
+//   * The returned unit tangent (dx,dy) points in the direction of increasing t
+//     in frame/device coordinates, so a reflected captured transform (negative
+//     scale) is reflected correctly.
+//
+// Selection: among segments whose conservative control-point bounding box is
+// within the radius, every local nearest candidate (interior minima,
+// endpoints, zero-derivative/cusp parameters) is solved for. The winner is the
+// candidate with the smallest distance; distances that tie within floating
+// point tolerance are ordered by (path, command, t) with the smaller t first.
+// A zero-length segment (all control points coincident) has no unit tangent;
+// the call then returns NVG_SNAP_DEGENERATE with tangentValid == 0 and
+// dx == dy == 0.
+
+enum NVGPathSnapStatus {
+	NVG_SNAP_NONE = 0,		// no queryable segment within the radius (or empty batch)
+	NVG_SNAP_OK = 1,		// nearest point found and the unit tangent is valid
+	NVG_SNAP_DEGENERATE = 2,// winner is a fully zero-length segment (all controls coincide); no unit tangent
+	NVG_SNAP_BADARGS = -1	// NULL context/result or negative/non-finite radius
+};
+
+enum NVGPathSnapKind {
+	NVG_SNAP_LINE = 0,		// nvgLineTo() segment or an explicit nvgClosePath() closure edge
+	NVG_SNAP_QUAD = 1,		// nvgQuadTo() quadratic segment (t is the quadratic parameter)
+	NVG_SNAP_CUBIC = 2		// nvgBezierTo() cubic segment
+};
+
+typedef struct NVGPathSnap {
+	int status;				// one of NVGPathSnapStatus
+	int path;				// 0-based sub-path id in the current beginPath batch (-1 when none)
+	int segment;			// 0-based segment id within path, command order (-1 when none)
+	int command;			// 0-based source command ordinal in the batch (-1 when none)
+	int kind;				// one of NVGPathSnapKind (-1 when none)
+	int closeEdge;			// 1 when the segment is the explicit nvgClosePath() closure edge
+	int tangentValid;		// 0 for NVG_SNAP_DEGENERATE (dx/dy are zero)
+	float t;				// parameter on the segment's original curve, in [0,1]
+	float x, y;				// nearest point in NanoVG frame coordinates
+	float dx, dy;			// unit tangent along increasing t in frame coordinates
+	float distance;			// distance from the query point to (x,y)
+	float radius;			// echoed query radius
+} NVGPathSnap;
+
+// Queries the current path batch for the nearest point to (x,y) within radius
+// (both in NanoVG frame/pixel units; see the convention above). Fills *snap
+// and returns the same NVGPathSnapStatus value. Returns NVG_SNAP_BADARGS for
+// invalid arguments. The acceleration index (per-segment conservative bounds
+// plus solved candidates) is cached on the context and reused across repeated
+// queries while the command batch is unchanged; nvgBeginPath() invalidates it
+// so ids from a previous batch can never be returned.
+int nvgPathNearest(NVGcontext* ctx, float x, float y, float radius, NVGPathSnap* snap);
+
+// Returns the device pixel ratio most recently passed to nvgBeginFrame()
+// (1.0f for a freshly created context). See the coordinate convention above.
+float nvgDevicePixelRatio(NVGcontext* ctx);
+
+// Inspection of the cached query index. buildCount is the number of times the
+// segment index was (re)built (increments after nvgBeginPath() or when new
+// commands were appended since the last query); segmentCount is the number of
+// indexed segments in the current batch. Either pointer may be NULL.
+// Returns 1 when ctx is valid, 0 otherwise.
+int nvgPathSnapInfo(NVGcontext* ctx, int* buildCount, int* segmentCount);
+
+
+//
 // Text
 //
 // NanoVG allows you to load .ttf files and use the font to render text.

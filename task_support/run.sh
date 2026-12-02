@@ -7,7 +7,7 @@ mkdir -p .task-build
 if [[ $mode == target ]]; then
   cc -std=c99 -O2 -Isrc -I. -c task_support/driver.c -o .task-build/driver.o
 cc -std=c99 -O2 -Isrc -I. tests/regression.c .task-build/driver.o src/*.c -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

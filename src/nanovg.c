@@ -115,6 +115,29 @@ struct NVGpathCache {
 };
 typedef struct NVGpathCache NVGpathCache;
 
+// Nearest-point query index. One entry per segment-producing command in the
+// current beginPath batch, in original command order. Control points are the
+// device-space geometry captured when the command was appended (the CTM was
+// already baked into ctx->commands by nvg__appendCommands).
+typedef struct NVGSnapSeg {
+	int path;			// sub-path id (one per MOVETO)
+	int seg;			// segment id within the sub-path, command order
+	int cmdOrd;			// ordinal of the source command in the whole batch
+	int kind;			// NVGPathSnapKind
+	int closeEdge;		// explicit NVG_CLOSE closure edge
+	int degenerate;		// all control points coincide (zero-length segment)
+	float p[4][2];		// control/end points; degree+1 entries are valid
+	float bbox[4];		// conservative AABB [minx,miny,maxx,maxy] of controls
+} NVGSnapSeg;
+
+typedef struct NVGSnapIndex {
+	NVGSnapSeg* seg;
+	int nseg;
+	int cseg;
+	int batchCommands;	// ctx->ncommands the index was built from (-1 if invalid)
+	int buildCount;		// number of (re)builds, for cache-reuse observability
+} NVGSnapIndex;
+
 struct NVGcontext {
 	NVGparams params;
 	float* commands;
@@ -124,6 +147,10 @@ struct NVGcontext {
 	NVGstate states[NVG_MAX_STATES];
 	int nstates;
 	NVGpathCache* cache;
+	NVGSnapIndex* snap;		// lazy path nearest-point acceleration index
+	int* quadMarks;			// command-stream float offsets of BEZIERTOs from nvgQuadTo
+	int nquadMarks;
+	int cquadMarks;
 	float tessTol;
 	float distTol;
 	float fringeWidth;
@@ -352,6 +379,11 @@ void nvgDeleteInternal(NVGcontext* ctx)
 	if (ctx == NULL) return;
 	if (ctx->commands != NULL) free(ctx->commands);
 	if (ctx->cache != NULL) nvg__deletePathCache(ctx->cache);
+	if (ctx->snap != NULL) {
+		if (ctx->snap->seg != NULL) free(ctx->snap->seg);
+		free(ctx->snap);
+	}
+	if (ctx->quadMarks != NULL) free(ctx->quadMarks);
 
 	if (ctx->fs)
 		fonsDeleteInternal(ctx->fs);
@@ -1427,6 +1459,641 @@ static void nvg__flattenPaths(NVGcontext* ctx)
 	}
 }
 
+// ============================================================================
+// Path nearest-point query (snap)
+//
+// The acceleration index is built from the original command stream
+// (ctx->commands) only -- never from the tessellated fill/stroke vertices.
+// Each segment stores the device-space control points captured when its
+// command was appended; nvg__appendCommands() already baked the active CTM
+// into those floats, so later transform changes cannot move indexed segments.
+// ============================================================================
+
+static void nvg__snapInvalidate(NVGcontext* ctx)
+{
+	// Drop all ids and geometry of the previous beginPath batch while keeping
+	// the allocated index storage for the next build.
+	if (ctx->snap != NULL) {
+		ctx->snap->nseg = 0;
+		ctx->snap->batchCommands = -1;
+	}
+	ctx->nquadMarks = 0;
+}
+
+static void nvg__snapMarkQuad(NVGcontext* ctx, int floatOffset)
+{
+	if (ctx->nquadMarks + 1 > ctx->cquadMarks) {
+		int c = ctx->nquadMarks + 1 + ctx->cquadMarks/2;
+		int* m = (int*)realloc(ctx->quadMarks, sizeof(int)*c);
+		if (m == NULL) return;
+		ctx->quadMarks = m;
+		ctx->cquadMarks = c;
+	}
+	ctx->quadMarks[ctx->nquadMarks++] = floatOffset;
+}
+
+static int nvg__snapIsQuad(const NVGcontext* ctx, int floatOffset)
+{
+	int i;
+	for (i = 0; i < ctx->nquadMarks; ++i) {
+		if (ctx->quadMarks[i] == floatOffset) return 1;
+	}
+	return 0;
+}
+
+static NVGSnapIndex* nvg__snapGetIndex(NVGcontext* ctx)
+{
+	if (ctx->snap == NULL) {
+		ctx->snap = (NVGSnapIndex*)calloc(1, sizeof(NVGSnapIndex));
+		if (ctx->snap == NULL) return NULL;
+	}
+	return ctx->snap;
+}
+
+static NVGSnapSeg* nvg__snapAddSeg(NVGcontext* ctx)
+{
+	NVGSnapIndex* ix = ctx->snap;
+	if (ix->nseg + 1 > ix->cseg) {
+		int c = ix->nseg + 1 + ix->cseg/2;
+		NVGSnapSeg* s = (NVGSnapSeg*)realloc(ix->seg, sizeof(NVGSnapSeg)*c);
+		if (s == NULL) return NULL;
+		ix->seg = s;
+		ix->cseg = c;
+	}
+	return &ix->seg[ix->nseg++];
+}
+
+static void nvg__snapSetBBox(NVGSnapSeg* s, int npts)
+{
+	int k;
+	float minx = s->p[0][0], miny = s->p[0][1];
+	float maxx = minx, maxy = miny;
+	for (k = 1; k < npts; ++k) {
+		if (s->p[k][0] < minx) minx = s->p[k][0];
+		if (s->p[k][1] < miny) miny = s->p[k][1];
+		if (s->p[k][0] > maxx) maxx = s->p[k][0];
+		if (s->p[k][1] > maxy) maxy = s->p[k][1];
+	}
+	// The Bezier curve stays inside the convex hull of its controls, hence
+	// inside this control-point AABB: the box is a conservative culling bound.
+	s->bbox[0] = minx; s->bbox[1] = miny;
+	s->bbox[2] = maxx; s->bbox[3] = maxy;
+	s->degenerate = (maxx == minx && maxy == miny) ? 1 : 0;
+}
+
+// Rebuild the segment index from the current command batch, numbering paths
+// and segments in original command order.
+static void nvg__snapBuild(NVGcontext* ctx)
+{
+	NVGSnapIndex* ix = nvg__snapGetIndex(ctx);
+	int i = 0;
+	int cmdOrd = 0;
+	int pathId = -1;
+	int segInPath = 0;
+	float sx = 0, sy = 0;	// sub-path start (MOVETO point) in device space
+	float cx = 0, cy = 0;	// current point (end of last indexed segment)
+
+	if (ix == NULL) return;
+	ix->nseg = 0;
+
+	while (i < ctx->ncommands) {
+		int cmd = (int)ctx->commands[i];
+		switch (cmd) {
+		case NVG_MOVETO:
+			++pathId;
+			segInPath = 0;
+			sx = cx = ctx->commands[i+1];
+			sy = cy = ctx->commands[i+2];
+			i += 3;
+			++cmdOrd;
+			break;
+		case NVG_LINETO: {
+			float ex = ctx->commands[i+1], ey = ctx->commands[i+2];
+			if (pathId >= 0) {
+				NVGSnapSeg* s = nvg__snapAddSeg(ctx);
+				if (s != NULL) {
+					memset(s, 0, sizeof(*s));
+					s->path = pathId;
+					s->seg = segInPath++;
+					s->cmdOrd = cmdOrd;
+					s->kind = NVG_SNAP_LINE;
+					s->p[0][0] = cx; s->p[0][1] = cy;
+					s->p[1][0] = ex; s->p[1][1] = ey;
+					nvg__snapSetBBox(s, 2);
+				}
+			}
+			cx = ex; cy = ey;
+			i += 3;
+			++cmdOrd;
+			break;
+		}
+		case NVG_BEZIERTO: {
+			float c1x = ctx->commands[i+1], c1y = ctx->commands[i+2];
+			float c2x = ctx->commands[i+3], c2y = ctx->commands[i+4];
+			float ex = ctx->commands[i+5], ey = ctx->commands[i+6];
+			if (pathId >= 0) {
+				NVGSnapSeg* s = nvg__snapAddSeg(ctx);
+				if (s != NULL) {
+					memset(s, 0, sizeof(*s));
+					s->path = pathId;
+					s->seg = segInPath++;
+					s->cmdOrd = cmdOrd;
+					s->p[0][0] = cx; s->p[0][1] = cy;
+					if (nvg__snapIsQuad(ctx, i)) {
+						// nvgQuadTo elevated the quadratic with
+						//   c1 = P0 + 2/3*(C - P0)
+						// Recover the original quadratic control so the solver
+						// works in the quad's own parameterization. Degree
+						// elevation preserves t anyway.
+						s->kind = NVG_SNAP_QUAD;
+						s->p[1][0] = cx + 1.5f*(c1x - cx);
+						s->p[1][1] = cy + 1.5f*(c1y - cy);
+						s->p[2][0] = ex; s->p[2][1] = ey;
+						nvg__snapSetBBox(s, 3);
+					} else {
+						s->kind = NVG_SNAP_CUBIC;
+						s->p[1][0] = c1x; s->p[1][1] = c1y;
+						s->p[2][0] = c2x; s->p[2][1] = c2y;
+						s->p[3][0] = ex; s->p[3][1] = ey;
+						nvg__snapSetBBox(s, 4);
+					}
+				}
+			}
+			cx = ex; cy = ey;
+			i += 7;
+			++cmdOrd;
+			break;
+		}
+		case NVG_CLOSE: {
+			// Explicit ClosePath has its own identity: a straight edge from
+			// the current point back to the sub-path start.
+			if (pathId >= 0) {
+				NVGSnapSeg* s = nvg__snapAddSeg(ctx);
+				if (s != NULL) {
+					memset(s, 0, sizeof(*s));
+					s->path = pathId;
+					s->seg = segInPath++;
+					s->cmdOrd = cmdOrd;
+					s->kind = NVG_SNAP_LINE;
+					s->closeEdge = 1;
+					s->p[0][0] = cx; s->p[0][1] = cy;
+					s->p[1][0] = sx; s->p[1][1] = sy;
+					nvg__snapSetBBox(s, 2);
+				}
+			}
+			cx = sx; cy = sy;
+			i += 1;
+			++cmdOrd;
+			break;
+		}
+		case NVG_WINDING:
+			i += 2;
+			++cmdOrd;
+			break;
+		default:
+			i += 1;
+			++cmdOrd;
+			break;
+		}
+	}
+
+	ix->batchCommands = ctx->ncommands;
+	++ix->buildCount;
+}
+
+typedef struct NVGSnapCand {
+	int valid;
+	int path;
+	int cmdOrd;
+	int seg;
+	int kind;
+	int closeEdge;
+	int tangentValid;
+	double t;
+	double x, y;
+	double tx, ty;
+	double dist;
+} NVGSnapCand;
+
+static double nvg__snapBinom(int n, int k)
+{
+	double r = 1.0;
+	int i;
+	if (k < 0 || k > n) return 0.0;
+	if (k > n - k) k = n - k;
+	for (i = 1; i <= k; ++i)
+		r = r * (double)(n - k + i) / (double)i;
+	return r;
+}
+
+static double nvg__snapHorner(const double* a, int deg, double t)
+{
+	double v = a[deg];
+	int i;
+	for (i = deg - 1; i >= 0; --i)
+		v = v*t + a[i];
+	return v;
+}
+
+// Evaluate a degree-n Bezier (n == 2 or 3) and its first derivative at t
+// using de Casteljau; the derivative is the degree-(n-1) curve of scaled
+// control differences.
+static void nvg__snapBezEval(const double p[][2], int n, double t,
+							double* vx, double* vy, double* dx, double* dy)
+{
+	double q[4][2];
+	double qd[3][2];
+	int i, r, nd;
+	for (i = 0; i <= n; ++i) {
+		q[i][0] = p[i][0];
+		q[i][1] = p[i][1];
+	}
+	for (r = 1; r <= n; ++r) {
+		for (i = 0; i <= n - r; ++i) {
+			q[i][0] = (1.0 - t)*q[i][0] + t*q[i+1][0];
+			q[i][1] = (1.0 - t)*q[i][1] + t*q[i+1][1];
+		}
+	}
+	*vx = q[0][0];
+	*vy = q[0][1];
+
+	nd = n - 1;
+	for (i = 0; i < n; ++i) {
+		qd[i][0] = (double)n * (p[i+1][0] - p[i][0]);
+		qd[i][1] = (double)n * (p[i+1][1] - p[i][1]);
+	}
+	for (r = 1; r <= nd; ++r) {
+		for (i = 0; i <= nd - r; ++i) {
+			qd[i][0] = (1.0 - t)*qd[i][0] + t*qd[i+1][0];
+			qd[i][1] = (1.0 - t)*qd[i][1] + t*qd[i+1][1];
+		}
+	}
+	*dx = qd[0][0];
+	*dy = qd[0][1];
+}
+
+// Isolate all real roots of a degree-m polynomial given in Bernstein form on
+// the interval [lo, hi]. Uses the variation-diminishing property: an interval
+// whose non-zero coefficients all share one sign has no root in its open
+// interval; a zero end coefficient is an exact root at that interval boundary
+// (this is how roots landing exactly on a subdivision midpoint are caught).
+// Intervals with sign changes are split with de Casteljau until fine enough;
+// leaf midpoints are polished by the caller.
+static void nvg__snapRoots(const double* b, int m, double lo, double hi, int depth,
+							double* roots, int* nroots)
+{
+	double q[7][7];
+	double left[7], right[7];
+	int i, r;
+	int prevSign = 0, variations = 0, allZero = 1;
+
+	if (*nroots >= 16 || depth > 48) return;
+
+	for (i = 0; i <= m; ++i) {
+		int s = b[i] > 0.0 ? 1 : (b[i] < 0.0 ? -1 : 0);
+		if (b[i] != 0.0) allZero = 0;
+		if (s != 0) {
+			if (prevSign != 0 && s != prevSign) ++variations;
+			prevSign = s;
+		}
+	}
+	if (allZero) return;		// h(t) == 0 everywhere; endpoints cover t=0
+
+	if (variations == 0) {
+		// All non-zero Bernstein coefficients have the same sign, and the
+		// Bernstein basis is strictly positive inside (lo,hi): no interior
+		// root. End coefficients equal h(lo) and h(hi) exactly.
+		if (b[0] == 0.0 && *nroots < 16) roots[(*nroots)++] = lo;
+		if (b[m] == 0.0 && *nroots < 16) roots[(*nroots)++] = hi;
+		return;
+	}
+
+	if (hi - lo < 1e-12) {
+		if (*nroots < 16) roots[(*nroots)++] = (lo + hi)*0.5;
+		return;
+	}
+
+	// De Casteljau table at the midpoint of the current interval.
+	for (i = 0; i <= m; ++i) q[0][i] = b[i];
+	for (r = 1; r <= m; ++r) {
+		for (i = 0; i <= m - r; ++i)
+			q[r][i] = 0.5*q[r-1][i] + 0.5*q[r-1][i+1];
+	}
+	// Left sub-curve controls: q^i_0. Right sub-curve controls: q^{m-i}_i.
+	for (i = 0; i <= m; ++i) {
+		left[i] = q[i][0];
+		right[i] = q[m-i][i];
+	}
+
+	{
+		double mid = (lo + hi)*0.5;
+		nvg__snapRoots(left, m, lo, mid, depth+1, roots, nroots);
+		nvg__snapRoots(right, m, mid, hi, depth+1, roots, nroots);
+	}
+}
+
+static int nvg__snapDegree(const NVGSnapSeg* s)
+{
+	if (s->kind == NVG_SNAP_LINE) return 1;
+	if (s->kind == NVG_SNAP_QUAD) return 2;
+	return 3;
+}
+
+static void nvg__snapConsider(NVGSnapCand* best, const NVGSnapSeg* s, double t,
+							 double qx, double qy)
+{
+	double p[4][2];
+	double x, y, dx, dy, ex, ey, dist, den;
+	NVGSnapCand c;
+	int n = nvg__snapDegree(s);
+	int k;
+
+	for (k = 0; k <= n; ++k) {
+		p[k][0] = (double)s->p[k][0];
+		p[k][1] = (double)s->p[k][1];
+	}
+	if (t < 0.0) t = 0.0;
+	if (t > 1.0) t = 1.0;
+
+	nvg__snapBezEval(p, n, t, &x, &y, &dx, &dy);
+	ex = x - qx;
+	ey = y - qy;
+	dist = sqrt(ex*ex + ey*ey);
+	den = sqrt(dx*dx + dy*dy);
+
+	c.valid = 1;
+	c.path = s->path;
+	c.cmdOrd = s->cmdOrd;
+	c.seg = s->seg;
+	c.kind = s->kind;
+	c.closeEdge = s->closeEdge;
+	c.t = t;
+	c.x = x;
+	c.y = y;
+	c.dist = dist;
+	if (s->degenerate) {
+		// All control points coincide: the segment has no geometry and no
+		// unit tangent. Report the explicit degenerate state upstream.
+		c.tangentValid = 0;
+		c.tx = 0.0;
+		c.ty = 0.0;
+	} else if (den > 1e-12) {
+		c.tangentValid = 1;
+		c.tx = dx/den;
+		c.ty = dy/den;
+	} else {
+		// Zero derivative at this parameter (cusp / zero handle): use the
+		// one-sided limiting tangent along increasing t.
+		double t2, x2, y2, ddx, ddy, d2;
+		if (t < 1.0 - 1e-4) t2 = t + 1e-4;
+		else t2 = t - 1e-4;
+		nvg__snapBezEval(p, n, t2, &x2, &y2, &dx, &dy);
+		ddx = x2 - x;
+		ddy = y2 - y;
+		if (t2 < t) { ddx = -ddx; ddy = -ddy; }
+		d2 = sqrt(ddx*ddx + ddy*ddy);
+		if (d2 > 1e-15) {
+			c.tangentValid = 1;
+			c.tx = ddx/d2;
+			c.ty = ddy/d2;
+		} else {
+			c.tangentValid = 0;
+			c.tx = 0.0;
+			c.ty = 0.0;
+		}
+	}
+
+	if (!best->valid) {
+		*best = c;
+		return;
+	}
+	{
+		// Tie rule for (near-)equal distances: path, then command order,
+		// then the smaller t.
+		double tol = 1e-12*(1.0 + fabs(c.dist) + fabs(best->dist));
+		int better = 0;
+		if (c.dist < best->dist - tol) better = 1;
+		else if (c.dist <= best->dist + tol) {
+			if (c.path != best->path) better = c.path < best->path;
+			else if (c.cmdOrd != best->cmdOrd) better = c.cmdOrd < best->cmdOrd;
+			else if (c.t != best->t) better = c.t < best->t;
+		}
+		if (better) *best = c;
+	}
+}
+
+// Collect every candidate nearest parameter for one segment: endpoints, all
+// roots of the stationarity equation (B(t)-Q) . B'(t) == 0 (which includes
+// interior minima and maxima and cusp roots), plus explicit roots of the
+// curve derivative components (zero-derivative places).
+static void nvg__snapQuerySeg(const NVGSnapSeg* s, double qx, double qy,
+							 NVGSnapCand* best)
+{
+	double p[4][2];
+	double ax[4], ay[4], H[7], hb[7], roots[16];
+	double tv[28];
+	int nt = 0;
+	int n = nvg__snapDegree(s);
+	int m = 2*n - 1;
+	int j, k, l, nroots = 0, it;
+
+	for (k = 0; k <= n; ++k) {
+		p[k][0] = (double)s->p[k][0];
+		p[k][1] = (double)s->p[k][1];
+	}
+
+	tv[nt++] = 0.0;
+	tv[nt++] = 1.0;
+
+	// Power-basis coefficients of B(t):
+	//   a_k = C(n,k) * sum_{i=0..k} (-1)^(k-i) C(k,i) P_i
+	for (k = 0; k <= n; ++k) {
+		double cx = 0.0, cy = 0.0;
+		for (l = 0; l <= k; ++l) {
+			double coef = nvg__snapBinom(k, l);
+			if ((k - l) & 1) coef = -coef;
+			cx += coef*p[l][0];
+			cy += coef*p[l][1];
+		}
+		ax[k] = nvg__snapBinom(n, k)*cx;
+		ay[k] = nvg__snapBinom(n, k)*cy;
+	}
+
+	// h(t) = (B(t)-Q) . B'(t), power coefficients H[0..m].
+	memset(H, 0, sizeof(H));
+	for (k = 0; k <= n; ++k) {
+		double ckx = ax[k] - (k == 0 ? qx : 0.0);
+		double cky = ay[k] - (k == 0 ? qy : 0.0);
+		for (l = 0; l <= n-1; ++l) {
+			double dlx = (double)(l+1)*ax[l+1];	// coeff of t^l in B'(t)
+			double dly = (double)(l+1)*ay[l+1];
+			H[k+l] += ckx*dlx + cky*dly;
+		}
+	}
+
+	// Convert h from power basis to degree-m Bernstein coefficients:
+	//   b_j = sum_{k=0..j} C(j,k) H_k / C(m,k)
+	for (j = 0; j <= m; ++j) {
+		double b = 0.0;
+		for (k = 0; k <= j; ++k)
+			b += nvg__snapBinom(j, k)*H[k]/nvg__snapBinom(m, k);
+		hb[j] = b;
+	}
+
+	nvg__snapRoots(hb, m, 0.0, 1.0, 0, roots, &nroots);
+	for (j = 0; j < nroots; ++j) {
+		double t = roots[j];
+		// Light Newton polish on the power polynomial.
+		for (it = 0; it < 24; ++it) {
+			double h = nvg__snapHorner(H, m, t);
+			double hp = 0.0;
+			for (k = 1; k <= m; ++k) hp += (double)k*H[k]*pow(t, k-1);
+			if (fabs(hp) < 1e-30) break;
+			{
+				double tn = t - h/hp;
+				if (tn != tn) break;	// NaN
+				if (tn < 0.0) tn = 0.0;
+				if (tn > 1.0) tn = 1.0;
+				if (fabs(tn - t) < 1e-14) { t = tn; break; }
+				t = tn;
+			}
+		}
+		if (nt < (int)(sizeof(tv)/sizeof(tv[0]))) tv[nt++] = t;
+	}
+
+	// Explicit zero-derivative candidates: roots of each component of B'(t).
+	// Lines (n == 1) have constant nonzero derivative unless degenerate.
+	if (n == 2) {
+		// B'(t) = d0 + (d1-d0) t, d_i = 2*(P_{i+1}-P_i).
+		for (k = 0; k < 2; ++k) {
+			double d0 = 2.0*(p[1][k] - p[0][k]);
+			double d1 = 2.0*(p[2][k] - p[1][k]);
+			double den = d1 - d0;
+			if (fabs(den) > 1e-30) {
+				double t = -d0/den;
+				if (t >= -1e-12 && t <= 1.0 + 1e-12 && nt < 28)
+					tv[nt++] = nvg__clampf((float)t, 0.0f, 1.0f);
+			}
+		}
+	} else if (n == 3) {
+		// B'(t) power coefficients A0 + A1 t + A2 t^2 with
+		//   e_i = 3*(P_{i+1}-P_i).
+		for (k = 0; k < 2; ++k) {
+			double e0 = 3.0*(p[1][k] - p[0][k]);
+			double e1 = 3.0*(p[2][k] - p[1][k]);
+			double e2 = 3.0*(p[3][k] - p[2][k]);
+			double A0 = e0;
+			double A1 = 2.0*(e1 - e0);
+			double A2 = e0 - 2.0*e1 + e2;
+			double disc = A1*A1 - 4.0*A2*A0;
+			if (fabs(A2) > 1e-30 && disc >= 0.0) {
+				double sq = sqrt(disc);
+				double ta = (-A1 - sq)/(2.0*A2);
+				double tb = (-A1 + sq)/(2.0*A2);
+				if (ta >= -1e-10 && ta <= 1.0 + 1e-10 && nt < 28)
+					tv[nt++] = nvg__clampf((float)ta, 0.0f, 1.0f);
+				if (tb >= -1e-10 && tb <= 1.0 + 1e-10 && nt < 28)
+					tv[nt++] = nvg__clampf((float)tb, 0.0f, 1.0f);
+			} else if (fabs(A1) > 1e-30) {
+				double t = -A0/A1;
+				if (t >= -1e-10 && t <= 1.0 + 1e-10 && nt < 28)
+					tv[nt++] = nvg__clampf((float)t, 0.0f, 1.0f);
+			}
+		}
+	}
+
+	for (j = 0; j < nt; ++j)
+		nvg__snapConsider(best, s, tv[j], qx, qy);
+}
+
+float nvgDevicePixelRatio(NVGcontext* ctx)
+{
+	if (ctx == NULL) return 1.0f;
+	return ctx->devicePxRatio;
+}
+
+int nvgPathSnapInfo(NVGcontext* ctx, int* buildCount, int* segmentCount)
+{
+	if (ctx == NULL) return 0;
+	if (buildCount != NULL)
+		*buildCount = (ctx->snap != NULL) ? ctx->snap->buildCount : 0;
+	if (segmentCount != NULL)
+		*segmentCount = (ctx->snap != NULL) ? ctx->snap->nseg : 0;
+	return 1;
+}
+
+int nvgPathNearest(NVGcontext* ctx, float qxf, float qyf, float radiusf,
+				   NVGPathSnap* out)
+{
+	NVGSnapIndex* ix;
+	NVGSnapCand best;
+	double qx = (double)qxf, qy = (double)qyf, R = (double)radiusf;
+	double rTol;
+	int i;
+
+	if (ctx == NULL || out == NULL) return NVG_SNAP_BADARGS;
+	memset(out, 0, sizeof(*out));
+	out->status = NVG_SNAP_BADARGS;
+	out->path = -1;
+	out->segment = -1;
+	out->command = -1;
+	out->kind = -1;
+	out->radius = radiusf;
+	if (!(radiusf >= 0.0f)) return NVG_SNAP_BADARGS;	// rejects NaN and negatives
+
+	ix = nvg__snapGetIndex(ctx);
+	if (ix == NULL) {
+		out->status = NVG_SNAP_NONE;
+		return NVG_SNAP_NONE;
+	}
+	if (ix->batchCommands != ctx->ncommands)
+		nvg__snapBuild(ctx);
+
+	memset(&best, 0, sizeof(best));
+	best.valid = 0;
+	rTol = 1e-7*(R > 1.0 ? R : 1.0) + 1e-9;
+
+	for (i = 0; i < ix->nseg; ++i) {
+		const NVGSnapSeg* s = &ix->seg[i];
+		double dx = 0.0, dy = 0.0;
+		// Conservative per-segment bbox cull: the curve is inside the box,
+		// so a query farther than R from the box cannot touch the segment.
+		if (qx < s->bbox[0]) dx = (double)s->bbox[0] - qx;
+		else if (qx > s->bbox[2]) dx = qx - (double)s->bbox[2];
+		if (qy < s->bbox[1]) dy = (double)s->bbox[1] - qy;
+		else if (qy > s->bbox[3]) dy = qy - (double)s->bbox[3];
+		if (sqrt(dx*dx + dy*dy) > R + rTol) continue;
+		nvg__snapQuerySeg(s, qx, qy, &best);
+	}
+
+	if (!best.valid || best.dist > R + rTol) {
+		out->status = NVG_SNAP_NONE;
+		return NVG_SNAP_NONE;
+	}
+
+	out->path = best.path;
+	out->segment = best.seg;
+	out->command = best.cmdOrd;
+	out->kind = best.kind;
+	out->closeEdge = best.closeEdge;
+	out->t = (float)best.t;
+	out->x = (float)best.x;
+	out->y = (float)best.y;
+	out->distance = (float)best.dist;
+	if (!best.tangentValid) {
+		out->status = NVG_SNAP_DEGENERATE;
+		out->tangentValid = 0;
+		out->dx = 0.0f;
+		out->dy = 0.0f;
+	} else {
+		out->status = NVG_SNAP_OK;
+		out->tangentValid = 1;
+		out->dx = (float)best.tx;
+		out->dy = (float)best.ty;
+	}
+	return out->status;
+}
+
 static int nvg__curveDivs(float r, float arc, float tol)
 {
 	float da = acosf(r / (r + tol)) * 2.0f;
@@ -1977,6 +2644,7 @@ void nvgBeginPath(NVGcontext* ctx)
 {
 	ctx->ncommands = 0;
 	nvg__clearPathCache(ctx);
+	nvg__snapInvalidate(ctx);
 }
 
 void nvgMoveTo(NVGcontext* ctx, float x, float y)
@@ -2006,6 +2674,10 @@ void nvgQuadTo(NVGcontext* ctx, float cx, float cy, float x, float y)
         x + 2.0f/3.0f*(cx - x), y + 2.0f/3.0f*(cy - y),
         x, y };
     nvg__appendCommands(ctx, vals, NVG_COUNTOF(vals));
+    // Record provenance: this BEZIERTO is the degree elevation of the original
+    // quadratic, so the query can report the quad's own parameter/control.
+    if (ctx->ncommands >= 7 && (int)ctx->commands[ctx->ncommands-7] == NVG_BEZIERTO)
+        nvg__snapMarkQuad(ctx, ctx->ncommands - 7);
 }
 
 void nvgArcTo(NVGcontext* ctx, float x1, float y1, float x2, float y2, float radius)
