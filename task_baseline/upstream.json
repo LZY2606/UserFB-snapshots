@@ -1,0 +1,18 @@
+{
+  "repo": "erich666/GraphicsGems",
+  "commit": "bc3bc545fd5545027fc2d050b797226d3a1123a2",
+  "license": "Graphics Gems historical EULA（保留原 LICENSE.md）",
+  "archived_paths": [
+    "LICENSE.md",
+    "gemsiii/quatspin.c",
+    "gemsiv/euler_angle"
+  ],
+  "archive_sha256": "2317216ab173c54ad04380c4f023ccbc435a8dcef36a5b17b40a8cb76618c61e",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.c"
+  ]
+}
