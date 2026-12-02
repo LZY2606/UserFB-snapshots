@@ -1,0 +1,13 @@
+#!/bin/sh
+# Sandbox-only mktemp shim: macOS /usr/bin/mktemp defaults to the per-user
+# /var/folders temp dir which the Seatbelt sandbox denies. This creates the
+# requested empty temporary file inside the sandbox-writable build directory.
+dir="${TASK_MKTEMP_DIR:-$TMPDIR}"
+if [ -z "$dir" ]; then
+  dir="$(pwd)/.task-build"
+fi
+mkdir -p "$dir" 2>/dev/null || dir="$(pwd)/.task-build"
+mkdir -p "$dir"
+f="$dir/task-run-$$-$RANDOM-$$.log"
+: > "$f"
+printf '%s\n' "$f"

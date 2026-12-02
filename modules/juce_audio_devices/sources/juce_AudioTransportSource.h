@@ -82,6 +82,58 @@ public:
                     int maxNumChannels = 2);
 
     //==============================================================================
+    /** Notifies the transport that a range of the currently selected source's PCM
+        has been overwritten in place.
+
+        Use this after editing the sample data of the source that was passed to
+        setSource() while playback is running. Unlike calling setSource() again,
+        this does not reset the playback position, does not call
+        prepareToPlay()/releaseResources() on the source, does not pause or
+        restart playback, and is not a seek: the resampler's fractional phase and
+        filter history are preserved, so the output continues without skipping or
+        replaying any frames.
+
+        The range is expressed in **original source sample frames** - i.e. in the
+        coordinate system of the PositionableAudioSource that was passed to
+        setSource() (the same coordinates used by
+        PositionableAudioSource::setNextReadPosition() on that source). It is not
+        in device/output frames and the material length and sample rates are
+        unchanged. When sample-rate correction is active, the same source-frame
+        range is propagated through the BufferingAudioSource read-ahead cache and
+        the ResamplingAudioSource input buffer; no scaling of the range is
+        performed.
+
+        The caller is responsible for synchronising the rewrite with its own
+        source data so that each read observes either a complete old or a complete
+        new snapshot; this class does not synchronise the source's data itself.
+
+        The edited range is expected to lie ahead of the point that has already
+        been delivered: if @c q is the source position of the next output sample
+        (the last located source start plus the device frames delivered since
+        that locate, multiplied by sourceRate/deviceRate), the start of the
+        changed range should be at least @c ceil(q) + 2 and the whole range must
+        stay within the material. Already delivered audio is left untouched.
+        Repeated notifications for the same not-yet-played range simply make the
+        newest content win.
+
+        Any cached read-ahead data or resampler input samples that still hold the
+        old contents for the range are refreshed before the next audio block is
+        produced. A background read that is already in flight when this is called
+        is quiesced and its stale result can no longer be published as valid
+        cache after this function returns.
+
+        An empty range (or one that does not intersect the material) is a no-op.
+
+        This should be called between audio callbacks (for example from the
+        thread that drives getNextAudioBlock(), or from an editor thread while the
+        audio callback is not concurrently running).
+
+        @param sourceFrames  the half-open range @c [start, end) of rewritten
+                             source frames
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
+    //==============================================================================
     /** Changes the current playback position in the source stream.
 
         The next time the getNextAudioBlock() method is called, this

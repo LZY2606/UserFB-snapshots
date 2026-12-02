@@ -321,6 +321,108 @@ void BufferingAudioSource::readBufferSection (int64 start, int length, int buffe
     source->getNextAudioBlock (info);
 }
 
+void BufferingAudioSource::rereadRangeIntoRing (int64 start, int64 end)
+{
+    const int bufferSize = buffer.getNumSamples();
+
+    if (bufferSize <= 0 || end <= start)
+        return;
+
+    int64 pos = start;
+
+    while (pos < end)
+    {
+        const int bufferIndex = (int) (pos % bufferSize);
+        const int chunkLength = (int) jmin<int64> (end - pos, (int64) bufferSize - bufferIndex);
+
+        // The ring maps source frame f to slot f % bufferSize. Each piece stays
+        // inside the linear part of the ring starting at bufferIndex, so no
+        // wrap splitting is needed here (readBufferSection writes exactly the
+        // requested number of samples at bufferOffset).
+        readBufferSection (pos, chunkLength, bufferIndex);
+
+        pos += chunkLength;
+    }
+}
+
+void BufferingAudioSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    if (sourceFrames.isEmpty() || source == nullptr || ! isPrepared)
+        return;
+
+    const auto totalLength = source->getTotalLength();
+
+    if (totalLength <= 0 || buffer.getNumSamples() <= 0)
+        return;
+
+    // Normalise against the material (an out-of-range/disjoint notification is a
+    // no-op; getIntersectionWith() alone can return an inverted range).
+    const int64 changedStart = jmax<int64> (sourceFrames.getStart(), 0);
+    const int64 changedEnd = jmin<int64> (sourceFrames.getEnd(), totalLength);
+
+    if (changedEnd <= changedStart)
+        return;
+
+    const Range<int64> changed (changedStart, changedEnd);
+
+    // Remove this client from the background thread. removeTimeSliceClient()
+    // makes sure any useTimeSlice()/readNextBufferChunk() call that is currently
+    // executing (including a source read blocked on the caller's own synchronisation)
+    // has completely finished before it returns. That in-flight read may have
+    // captured the old contents and published them as the valid range; by waiting
+    // for it here, the refresh below overwrites that result and no stale chunk can
+    // be published afterwards. While the client is removed no new background chunk
+    // can race the refresh.
+    backgroundThread.removeTimeSliceClient (this);
+
+    {
+        int64 validStart = 0, validEnd = 0;
+
+        {
+            const ScopedLock sl (bufferRangeLock);
+            validStart = bufferValidStart;
+            validEnd = bufferValidEnd;
+        }
+
+        // Overwrite the ring slots that already cache the changed frames with the
+        // new source contents. Frames outside the current valid window are either
+        // already delivered or not read yet, and are handled by the pumped /
+        // background reads below. Clamp explicitly because
+        // Range::getIntersectionWith() can yield an inverted range when disjoint.
+        const int64 overlapStart = jmax<int64> (changed.getStart(), validStart);
+        const int64 overlapEnd = jmin<int64> (changed.getEnd(), validEnd);
+
+        if (overlapEnd > overlapStart)
+            rereadRangeIntoRing (overlapStart, overlapEnd);
+
+        // Run the normal chunk-reading step synchronously until the window is up
+        // to date, so the whole read-ahead region (including the edited range)
+        // holds fresh data before the next callback. This moves no playback
+        // position and performs no seek/prepare/release.
+        while (readNextBufferChunk())
+        {
+        }
+    }
+
+    backgroundThread.addTimeSliceClient (this);
+    backgroundThread.moveToFrontOfQueue (this);
+}
+
+void BufferingAudioSource::readSourceRangeForRefresh (int64 startFrame, int numSamples,
+                                                     AudioBuffer<float>& destination, int destStartSample)
+{
+    if (source == nullptr || numSamples <= 0)
+        return;
+
+    const ScopedLock sl (callbackLock);
+
+    if (source->getNextReadPosition() != startFrame)
+        source->setNextReadPosition (startFrame);
+
+    AudioSourceChannelInfo info (&destination, destStartSample, numSamples);
+    source->getNextAudioBlock (info);
+}
+
 int BufferingAudioSource::useTimeSlice()
 {
     return readNextBufferChunk() ? 1 : 100;

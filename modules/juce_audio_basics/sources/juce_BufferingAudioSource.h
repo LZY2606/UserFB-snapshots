@@ -97,11 +97,43 @@ public:
     */
     bool waitForNextAudioBlockReady (const AudioSourceChannelInfo& info, uint32 timeout);
 
+    //==============================================================================
+    /** Tells the buffer that a range of the wrapped source's PCM was overwritten
+        in place.
+
+        The range is in the wrapped source's frame coordinates (the same
+        coordinates used by setNextReadPosition()/getNextReadPosition()). Any
+        already-cached samples covering the range are refreshed from the source,
+        and a background read that is in flight when this is called is quiesced so
+        that its old result cannot be published as valid cache afterwards. The
+        playback position and the valid window outside the changed range are
+        preserved; this is not a seek and does not call prepareToPlay() or
+        releaseResources() on the wrapped source.
+
+        An empty or out-of-material range is ignored. This is normally called by
+        AudioTransportSource::notifySourceChanged(), but may also be called
+        directly when using this class standalone.
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
+    /** Reads an absolute range directly from the wrapped source into a
+        caller-provided buffer, bypassing the read-ahead ring and without changing
+        this source's playback position.
+
+        This is used by upstream layers (e.g. ResamplingAudioSource) that need to
+        rebuild a small pending window after a source edit. Access to the wrapped
+        source is serialised with the background reader and with block reads via
+        the internal callback lock.
+    */
+    void readSourceRangeForRefresh (int64 startFrame, int numSamples,
+                                    AudioBuffer<float>& destination, int destStartSample);
+
 private:
     //==============================================================================
     Range<int> getValidBufferRange (int numSamples) const;
     bool readNextBufferChunk();
     void readBufferSection (int64 start, int length, int bufferOffset);
+    void rereadRangeIntoRing (int64 start, int64 end);
     int useTimeSlice() override;
 
     //==============================================================================

@@ -68,6 +68,25 @@ public:
     /** Clears any buffers and filters that the resampler is using. */
     void flushBuffers();
 
+    /** Refreshes the resampler's small input window after the source's PCM was
+        overwritten in place for the half-open source-frame range
+        @c [sourceFrames.getStart(), sourceFrames.getEnd()).
+
+        The range is in the input source's frame coordinates (the same frames the
+        resampler interpolates from). Samples already held in the internal ring
+        that overlap the range are re-read and, for down-sampling ratios where the
+        low-pass is applied to the input, the input filter history is rebuilt over
+        the affected segment. The fractional interpolation phase
+        (subSampleOffset), the ring read position and the output-side filter state
+        are all preserved: this is a cache refresh, not a seek, and it never calls
+        flushBuffers(), prepareToPlay() or releaseResources().
+
+        An empty range or one that does not overlap the currently buffered input
+        window is a no-op (the next fill will simply read the new contents). This
+        is normally driven by AudioTransportSource::notifySourceChanged().
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
     //==============================================================================
     void prepareToPlay (int samplesPerBlockExpected, double sampleRate) override;
     void releaseResources() override;
@@ -76,6 +95,7 @@ public:
 private:
     //==============================================================================
     OptionalScopedPointer<AudioSource> input;
+    PositionableAudioSource* positionableInput = nullptr;
     double ratio = 1.0, lastRatio = 1.0;
     AudioBuffer<float> buffer;
     int bufferPos = 0, sampsInBuffer = 0;
@@ -86,6 +106,16 @@ private:
     const int numChannels;
     HeapBlock<float*> destBuffers;
     HeapBlock<const float*> srcBuffers;
+
+    // Absolute source frame corresponding to the sample currently at ring slot
+    // bufferPos (the left endpoint of the next interpolation). It advances by
+    // one for every source sample consumed by the interpolation loop, so source
+    // frames can be mapped onto the circular ring without touching the phase.
+    int64 anchorSourceFrame = 0;
+    bool anchorFrameKnown = false;
+    // Source frame where the current (post-flush) continuous stream starts; the
+    // filter state was zeroed there, so it is the fallback replay origin.
+    int64 sessionStartFrame = 0;
 
     void setFilterCoefficients (double c1, double c2, double c3, double c4, double c5, double c6);
     void createLowPass (double proportionalRate);
@@ -99,6 +129,21 @@ private:
     void resetFilters();
 
     void applyFilter (float* samples, int num, FilterState& fs);
+
+    // Snapshot of the input low-pass state immediately before a filter chunk is
+    // processed, together with the absolute source frame of that chunk's first
+    // sample. Used to rebuild filter history after an in-place edit without
+    // resetting the filter or the interpolation phase.
+    struct InputFilterCheckpoint
+    {
+        int64 startFrame = 0;
+        std::vector<FilterState> state;
+    };
+
+    std::vector<InputFilterCheckpoint> inputFilterCheckpoints;
+
+    void readRawSourceRange (int64 startFrame, int numSamples, AudioBuffer<float>& destination);
+    void refreshBufferedRange (Range<int64> changed, double currentRatio);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResamplingAudioSource)
 };

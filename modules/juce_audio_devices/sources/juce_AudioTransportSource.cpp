@@ -104,6 +104,49 @@ void AudioTransportSource::setSource (PositionableAudioSource* const newSource,
         oldMasterSource->releaseResources();
 }
 
+void AudioTransportSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    // An empty notification has nothing to invalidate.
+    if (sourceFrames.isEmpty() || masterSource == nullptr)
+        return;
+
+    // Clamp to the finite, addressable material. The range is in the original
+    // source frame coordinates, which is the coordinate system shared by the
+    // buffering layer and the resampler's input. Normalise explicitly:
+    // Range::getIntersectionWith() can yield an inverted range when disjoint.
+    int64 rangeStart = sourceFrames.getStart();
+    int64 rangeEnd = sourceFrames.getEnd();
+
+    if (positionableSource != nullptr)
+    {
+        const auto totalLength = positionableSource->getTotalLength();
+
+        if (totalLength > 0)
+        {
+            rangeStart = jmax<int64> (rangeStart, 0);
+            rangeEnd = jmin<int64> (rangeEnd, totalLength);
+        }
+    }
+
+    if (rangeEnd <= rangeStart)
+        return;
+
+    const Range<int64> changedRange (rangeStart, rangeEnd);
+
+    const ScopedLock sl (callbackLock);
+
+    // Refresh the background read-ahead cache first: it owns the ring buffer
+    // that may contain stale copies and can have a read in flight. The
+    // resampler sits above it and holds its own small input window plus filter
+    // state, so it is updated afterwards (and may pull fresh raw samples from
+    // the buffering layer / source while repairing its pending window).
+    if (bufferingSource != nullptr)
+        bufferingSource->notifySourceChanged (changedRange);
+
+    if (resamplerSource != nullptr)
+        resamplerSource->notifySourceChanged (changedRange);
+}
+
 void AudioTransportSource::start()
 {
     if ((! playing) && masterSource != nullptr)

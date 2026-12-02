@@ -1,0 +1,26 @@
+INFO prefetch_refresh_mid_cache max_error=0.000e+00
+CASE prefetch refresh_mid_cache checks=6
+INFO prefetch_barrier_race max_error=0.000e+00 old_content_leak=1.403e+00
+CASE prefetch barrier_inflight_read checks=13
+INFO prefetch_direct_vs_prefetch errors direct=0.000e+00 buffered=0.000e+00 paths=0.000e+00
+CASE prefetch direct_vs_prefetch checks=6
+GROUP prefetch cases=3 checks=25 COMPLETE
+INFO resample_3_2_prefilter ratio=1.500000 edit=[194,450) wraps=192 phase=0.000000 prefix_err=0.000e+00 post_err=0.000e+00 post_vs_old=1.393e+00
+CASE resampling ratio_3_over_2_prefilter checks=7
+INFO resample_3_2_direct_input ratio=1.500000 edit=[194,450) wraps=192 phase=0.000000 prefix_err=0.000e+00 post_err=0.000e+00 post_vs_old=1.393e+00
+CASE resampling ratio_3_over_2_direct checks=7
+INFO resample_2_3_postfilter ratio=0.666667 edit=[130,386) wraps=127 phase=1.000000 prefix_err=0.000e+00 post_err=0.000e+00 post_vs_old=1.421e+00
+CASE resampling ratio_2_over_3_postfilter checks=7
+GROUP resampling cases=3 checks=21 COMPLETE
+INFO continuity_chunks direct_ratio_1 max_error=0.000e+00 frames=4096
+INFO continuity_chunks resample_3_2 max_error=0.000e+00 frames=4096
+INFO continuity_chunks resample_2_3_stereo max_error=0.000e+00 frames=4096
+INFO continuity_chunks buffered_no_notify max_error=0.000e+00
+CASE continuity chunk_sizes_and_no_notify checks=4
+INFO continuity_pause_resume resume_error=0.000e+00
+INFO continuity_explicit_seek_3_2 error=0.000e+00
+CASE continuity seek_pause_resume checks=8
+INFO continuity_two_edits final_error=0.000e+00 versus_first_edit=1.093e+00
+CASE continuity two_consecutive_edits checks=3
+GROUP continuity cases=3 checks=15 COMPLETE
+TARGET_COMPLETE cases=9

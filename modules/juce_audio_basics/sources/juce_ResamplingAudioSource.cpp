@@ -27,6 +27,7 @@ ResamplingAudioSource::ResamplingAudioSource (AudioSource* const inputSource,
                                               const bool deleteInputWhenDeleted,
                                               const int channels)
     : input (inputSource, deleteInputWhenDeleted),
+      positionableInput (dynamic_cast<PositionableAudioSource*> (inputSource)),
       numChannels (channels)
 {
     jassert (input != nullptr);
@@ -68,6 +69,10 @@ void ResamplingAudioSource::flushBuffers()
     bufferPos = 0;
     sampsInBuffer = 0;
     subSampleOffset = 0.0;
+    anchorSourceFrame = 0;
+    sessionStartFrame = 0;
+    anchorFrameKnown = false;
+    inputFilterCheckpoints.clear();
     resetFilters();
 }
 
@@ -110,6 +115,21 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
     int endOfBufferPos = bufferPos + sampsInBuffer;
     const int channelsToProcess = jmin (numChannels, info.buffer->getNumChannels());
 
+    // After a flush the ring is empty and the next fill starts at the input's
+    // current (located) source frame. Capture it so ring slots can be mapped to
+    // absolute source frames for source-change refresh.
+    if (! anchorFrameKnown)
+    {
+        anchorSourceFrame = positionableInput != nullptr ? positionableInput->getNextReadPosition() : 0;
+        sessionStartFrame = anchorSourceFrame;
+        anchorFrameKnown = true;
+    }
+
+    // Checkpoints only describe the chunks filled by this callback; a change
+    // notification always arrives between callbacks, so the latest set is enough
+    // to rebuild the input filter over the pending window.
+    inputFilterCheckpoints.clear();
+
     while (sampsNeeded > sampsInBuffer)
     {
         endOfBufferPos %= bufferSize;
@@ -123,6 +143,20 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
         if (localRatio > 1.0001)
         {
             // for down-sampling, pre-apply the filter..
+
+            // Snapshot the filter state at the boundary before this chunk and the
+            // absolute source frame of its first sample. If an in-place source edit
+            // later overlaps the pending window, this lets notifySourceChanged()
+            // rebuild the filtered samples and filter history exactly without
+            // resetting the phase or the filters.
+            InputFilterCheckpoint checkpoint;
+            checkpoint.startFrame = anchorSourceFrame + (int64) sampsInBuffer;
+            checkpoint.state.resize ((size_t) channelsToProcess);
+
+            for (int i = 0; i < channelsToProcess; ++i)
+                checkpoint.state[(size_t) i] = filterStates[i];
+
+            inputFilterCheckpoints.push_back (std::move (checkpoint));
 
             for (int i = channelsToProcess; --i >= 0;)
                 applyFilter (buffer.getWritePointer (i, endOfBufferPos), numToDo, filterStates[i]);
@@ -158,6 +192,7 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
                 bufferPos = 0;
 
             --sampsInBuffer;
+            ++anchorSourceFrame;
 
             nextPos = (bufferPos + 1) % bufferSize;
             subSampleOffset -= 1.0;
@@ -260,6 +295,201 @@ void ResamplingAudioSource::applyFilter (float* samples, int num, FilterState& f
 
         *samples++ = (float) out;
     }
+}
+
+void ResamplingAudioSource::readRawSourceRange (int64 startFrame, int numSamples,
+                                               AudioBuffer<float>& destination)
+{
+    if (numSamples <= 0 || destination.getNumSamples() < numSamples)
+        return;
+
+    // Prefer a non-consuming absolute read through the BufferingAudioSource so
+    // that its playback position / ring accounting are not disturbed by this
+    // repair read. For a direct PositionableAudioSource input, save and restore
+    // its read position because the normal fill path reads contiguously.
+    if (auto* buffering = dynamic_cast<BufferingAudioSource*> (input.get()))
+    {
+        buffering->readSourceRangeForRefresh (startFrame, numSamples, destination, 0);
+        return;
+    }
+
+    if (positionableInput != nullptr)
+    {
+        const auto savedPosition = positionableInput->getNextReadPosition();
+
+        positionableInput->setNextReadPosition (startFrame);
+
+        AudioSourceChannelInfo info (&destination, 0, numSamples);
+        positionableInput->getNextAudioBlock (info);
+
+        positionableInput->setNextReadPosition (savedPosition);
+        return;
+    }
+
+    destination.clear();
+}
+
+void ResamplingAudioSource::refreshBufferedRange (Range<int64> changed, double currentRatio)
+{
+    const int bufferSize = buffer.getNumSamples();
+    const int channelsToProcess = jmin (numChannels, buffer.getNumChannels());
+
+    if (bufferSize <= 0 || channelsToProcess <= 0)
+        return;
+
+    const int64 anchor = anchorSourceFrame;
+    const int64 ringEnd = anchor + (int64) sampsInBuffer; // exclusive
+
+    // The notification range was already intersected with [anchor, ringEnd), so
+    // changed covers only ring-valid frames. Repair from the first dirty frame
+    // through the ring tail: for the pre-filter path the IIR state at the tail
+    // depends causally on every edited frame, so the affected filtered segment
+    // and the filter state must be rebuilt together.
+    const int64 firstDirty = jmax (changed.getStart(), anchor);
+    const int64 repairEnd = ringEnd;
+
+    if (firstDirty >= repairEnd)
+        return;
+
+    if (currentRatio <= 1.0001)
+    {
+        // Up-sampling / passthrough: the ring stores raw source samples (the low
+        // pass, if any, runs on the output after interpolation and its state is
+        // unaffected by the not-yet-interpolated input edit). Replace the dirty
+        // ring slots with fresh raw samples and leave subSampleOffset, bufferPos
+        // and the output filter states untouched.
+        const int length = (int) (repairEnd - firstDirty);
+        AudioBuffer<float> raw (channelsToProcess, length);
+
+        readRawSourceRange (firstDirty, length, raw);
+
+        for (int channel = 0; channel < channelsToProcess; ++channel)
+        {
+            for (int k = 0; k < length; ++k)
+            {
+                const int slot = (bufferPos + (int) (firstDirty + (int64) k - anchor)) % bufferSize;
+                buffer.setSample (channel, slot, raw.getSample (channel, k));
+            }
+        }
+
+        return;
+    }
+
+    // Down-sampling (ratio > 1): the ring holds pre-filtered samples and
+    // filterStates sits at the ring tail. Replay the filter over a contiguous
+    // raw segment starting from a saved boundary state so the rebuilt ring
+    // values and the final filter state are identical to a stream that had the
+    // new contents from the locate point on.
+    int64 replayStart = firstDirty;
+    std::vector<FilterState> replayState ((size_t) channelsToProcess);
+    bool haveReplayState = false;
+
+    if (! inputFilterCheckpoints.empty())
+    {
+        const auto& checkpoint = inputFilterCheckpoints.front();
+
+        if (checkpoint.state.size() == (size_t) channelsToProcess
+            && checkpoint.startFrame <= firstDirty)
+        {
+            replayStart = checkpoint.startFrame;
+
+            for (int channel = 0; channel < channelsToProcess; ++channel)
+                replayState[(size_t) channel] = checkpoint.state[(size_t) channel];
+
+            haveReplayState = true;
+        }
+    }
+
+    if (! haveReplayState)
+    {
+        // Defensive fallback: replay from the start of the current post-flush
+        // stream, where resetFilters() zeroed the state.
+        replayStart = sessionStartFrame;
+
+        for (int channel = 0; channel < channelsToProcess; ++channel)
+            replayState[(size_t) channel] = FilterState {};
+    }
+
+    const int replayLength = (int) (repairEnd - replayStart);
+
+    if (replayLength <= 0)
+        return;
+
+    AudioBuffer<float> raw (channelsToProcess, replayLength);
+    readRawSourceRange (replayStart, replayLength, raw);
+
+    for (int channel = 0; channel < channelsToProcess; ++channel)
+    {
+        FilterState state = replayState[(size_t) channel];
+
+        for (int k = 0; k < replayLength; ++k)
+        {
+            const int64 frame = replayStart + (int64) k;
+            const double in = (double) raw.getSample (channel, k);
+
+            double out = coefficients[0] * in
+                         + coefficients[1] * state.x1
+                         + coefficients[2] * state.x2
+                         - coefficients[4] * state.y1
+                         - coefficients[5] * state.y2;
+
+           #if JUCE_INTEL
+            if (! (out < -1.0e-8 || out > 1.0e-8))
+                out = 0;
+           #endif
+
+            state.x2 = state.x1;
+            state.x1 = in;
+            state.y2 = state.y1;
+            state.y1 = out;
+
+            if (frame >= firstDirty)
+            {
+                const int slot = (bufferPos + (int) (frame - anchor)) % bufferSize;
+                buffer.setSample (channel, slot, (float) out);
+            }
+        }
+
+        filterStates[channel] = state;
+    }
+}
+
+void ResamplingAudioSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    if (sourceFrames.isEmpty() || input == nullptr)
+        return;
+
+    const ScopedLock sl (callbackLock);
+
+    double currentRatio;
+
+    {
+        const SpinLock::ScopedLockType ratioSl (ratioLock);
+        currentRatio = ratio;
+    }
+
+    // Before the first fill after a flush there is no pending input window and
+    // no phase history to protect; the next callback reads the edited source.
+    if (! anchorFrameKnown || sampsInBuffer <= 0 || buffer.getNumSamples() <= 0)
+        return;
+
+    const int64 anchor = anchorSourceFrame;
+    const int64 ringEnd = anchor + (int64) sampsInBuffer;
+
+    // Explicitly intersect the notification with the valid ring window.
+    // Range::getIntersectionWith() can return an inverted range when disjoint.
+    const int64 overlapStart = jmax<int64> (sourceFrames.getStart(), anchor);
+    const int64 overlapEnd = jmin<int64> (sourceFrames.getEnd(), ringEnd);
+
+    if (overlapEnd <= overlapStart)
+    {
+        // The edit does not touch samples currently held by the resampler. The
+        // buffering layer has already been refreshed by the transport, so the
+        // next fill pulls the new contents with the phase and filters untouched.
+        return;
+    }
+
+    refreshBufferedRange (Range<int64> (overlapStart, overlapEnd), currentRatio);
 }
 
 } // namespace juce
