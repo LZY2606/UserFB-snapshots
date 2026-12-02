@@ -120,15 +120,16 @@ func (c *spliceInsert) Data() []byte {
 
 	if c.eventCancelIndicator {
 		bytes[4] |= 0x80
+		// A canceled splice_insert consists only of the splice_event_id and
+		// the splice_event_cancel_indicator/reserved byte; the flags byte
+		// and every conditional structure below are absent on the wire.
+		return bytes[:5]
 	}
 
 	bytes[5] = 0x0F // reserved
 
 	if c.outOfNetworkIndicator {
 		bytes[5] |= 0x80
-	}
-	if c.isProgramSplice {
-		bytes[5] |= 0x40
 	}
 	if c.isProgramSplice {
 		bytes[5] |= 0x40
@@ -150,7 +151,9 @@ func (c *spliceInsert) Data() []byte {
 		for _, component := range c.components {
 			componentBytes := make([]byte, 1)
 			componentBytes[0] = component.ComponentTag()
-			if c.spliceImmediate {
+			// Per-component splice_time() structures are present when the
+			// splice is not immediate, matching parseSpliceInsert.
+			if !c.spliceImmediate {
 				componentBytes = append(componentBytes, spliceTimeBytes(component.HasPTS(), component.PTS())...)
 			}
 			componentsBytes = append(componentsBytes, componentBytes...)
