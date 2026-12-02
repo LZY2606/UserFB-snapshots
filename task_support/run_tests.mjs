@@ -1,0 +1,6 @@
+import {pathToFileURL} from 'node:url';import path from 'node:path';import fs from 'node:fs';
+const file=path.resolve(process.argv[2]||'tests/overloaded_callbacks.mjs');if(!fs.statSync(file).isFile()||fs.statSync(file).size===0)throw Error('MISSING_OR_EMPTY_TEST');
+const {cases}=await import(pathToFileURL(file));if(!Array.isArray(cases)||cases.length===0||cases.length>10000)throw Error('ZERO_OR_INVALID_CASES');
+const groups=['signatures','linkage','compat'];let total=0;const seen=new Set();
+for(const group of groups){let ran=0,all=0;for(const t of cases){if(!t||typeof t.name!=='string'||!t.name||typeof t.run!=='function'||!groups.includes(t.group))throw Error('INVALID_CASE');if(t.group!==group)continue;let key=group+':'+t.name;if(seen.has(key))throw Error('DUPLICATE_CASE');seen.add(key);let checks=0;const check=(condition,message='assertion')=>{checks++;if(!condition)throw Error(group+'/'+t.name+': '+message);};await t.run(check);if(!checks)throw Error('NO_ASSERTIONS '+key);console.log(`CASE ${group} ${t.name} checks=${checks}`);ran++;all+=checks;total++;}if(!ran||!all)throw Error('EMPTY_GROUP '+group);console.log(`GROUP ${group} cases=${ran} checks=${all} COMPLETE`);}
+if(total!==cases.length)throw Error('UNRUN_CASES');console.log(`TARGET_COMPLETE cases=${total}`);
