@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/JCash/voronoi",
+  "commit": "28bcb7b5d7c1bb0f1a74e97f233c67afb5b48179",
+  "license": "MIT",
+  "exported": [
+    "LICENSE",
+    "README.md",
+    "src/jc_voronoi.h",
+    "src/jc_voronoi_clip.h"
+  ]
+}
