@@ -1,0 +1,17 @@
+CASE inertiaFrames frameRateSplit checks=93
+CASE inertiaFrames decayShrinksSteps checks=19
+CASE inertiaFrames backwardsRejected checks=10
+CASE inertiaFrames staleSamplesNoInertia checks=6
+CASE inertiaFrames zeroGapNoInertia checks=6
+CASE inertiaFrames resizeKeepsMatrix checks=8
+GROUP inertiaFrames cases=6 checks=142 COMPLETE
+CASE inertiaAxis cameraAxisLock checks=21
+CASE inertiaAxis bodyAxisLock checks=27
+CASE inertiaAxis bodyAndCameraAxesDiffer checks=49
+GROUP inertiaAxis cases=3 checks=97 COMPLETE
+CASE inertiaInterrupt regrabFreezesPose checks=15
+CASE inertiaInterrupt interruptMidDrag checks=9
+CASE inertiaInterrupt interruptSpinStops checks=11
+CASE inertiaInterrupt constraintSwitchStopsInertia checks=15
+GROUP inertiaInterrupt cases=4 checks=50 COMPLETE
+TARGET_COMPLETE cases=13
