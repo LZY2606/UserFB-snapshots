@@ -1,0 +1,16 @@
+-- Check for working linker: /usr/bin/ld
+-- Linker identification: ld: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YPrhdbBg' (errno=Operation not permitted)
+-- Manpage generation disabled: rst2man not found
+-- HTML doc generation disabled: rst2html not found
+-- PDF doc generation disabled: rst2pdf not found
+-- Configuring done (0.4s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261129GZ1824/attempts/20261202T161418443571Z/repo/.task-build/lib
+[100%] Built target xmp_static
+TRACKER_RENDER_OK ticks=24 channels=4 energy=233662274
+TRACKER_FRAME_BUFFER_PREFIX_OK bytes=4096
+OLD_TEST_OK test_api_play_buffer
+OLD_TEST_OK test_api_inject_event
+OLD_TEST_OK test_player_nna_cont
+OLD_TEST_OK test_api_restart_module
+OLD_PLAYBACK_REGRESSIONS_OK count=4

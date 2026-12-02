@@ -169,18 +169,23 @@
 /* For "nearest" to be nearest neighbor (instead of floor), the position needs
  * to be rounded. This only needs to be done once at the start of mixing, and
  * is required for reverse samples to round the same as forward samples.
- */
+ * The segmented timed mixer applies the rounding to its persistent phase
+ * itself and sets VOICE_TM_CONT, in which case the per-call rounding is
+ * skipped so chunk boundaries do not re-round. */
 #define NEAREST_ROUND() do { \
-    frac += (1 << (SMIX_SHIFT - 1)); \
-    pos += (frac >> SMIX_SHIFT) * (chn); \
-    frac &= SMIX_MASK; \
+    if (!(vi->flags & VOICE_TM_CONT)) { \
+        frac += (1 << (SMIX_SHIFT - 1)); \
+        pos += (frac >> SMIX_SHIFT) * (chn); \
+        frac &= SMIX_MASK; \
+    } \
 } while (0)
 
 #define VAR_NORM(x) \
     REGISTER int smpl; \
     x *sptr = (x *)vi->sptr; \
-    int pos = ((int)vi->pos) * chn; \
-    int frac = (1 << SMIX_SHIFT) * (vi->pos - (int)vi->pos)
+    int pos = (vi->flags & VOICE_TM_CONT) ? vi->tm_pos : ((int)vi->pos) * chn; \
+    int frac = (vi->flags & VOICE_TM_CONT) ? vi->tm_frac : \
+	(1 << SMIX_SHIFT) * (vi->pos - (int)vi->pos)
 
 #define VAR_MONO(x) \
     const int chn = 1; \

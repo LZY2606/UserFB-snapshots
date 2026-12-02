@@ -5,7 +5,7 @@ LD = $(CC)
 LDFLAGS ?=
 LIBS = -lxmp
 
-EXAMPLE_EXES	= player-simple player-showpatterns showinfo player-getbuffer player-openal player-openal-buffer
+EXAMPLE_EXES	= player-simple player-showpatterns showinfo player-getbuffer player-openal player-openal-buffer player-timed
 EXAMPLE_EXES_SDL= player-sdl player-sdl2 player-sdl-smix player-sdl2-smix
 
 all: examples
@@ -20,6 +20,9 @@ player-showpatterns: player-showpatterns.o alsa.o
 
 showinfo: showinfo.o
 	$(LD) -o $@ $(LDFLAGS) $+ $(LIBS)
+
+player-timed: player-timed.o
+	$(LD) -o $@ $(LDFLAGS) $+ $(LIBS) -lm
 
 player-getbuffer: player-getbuffer.o alsa.o
 	$(LD) -o $@ $(LDFLAGS) $+ -lasound $(LIBS)

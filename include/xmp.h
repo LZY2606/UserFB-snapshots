@@ -380,6 +380,76 @@ LIBXMP_EXPORT int         xmp_play_buffer     (xmp_context, void *, int, int);
 LIBXMP_EXPORT void        xmp_get_frame_info  (xmp_context, struct xmp_frame_info *);
 LIBXMP_EXPORT void        xmp_end_player      (xmp_context);
 LIBXMP_EXPORT void        xmp_inject_event    (xmp_context, int, struct xmp_event *);
+
+/*
+ * Frame-scheduled timed event player
+ * ----------------------------------
+ *
+ * The timed player is a second, sample-frame accurate playback path that lets
+ * a host place note-on, key-off and key-cut events at absolute output sample
+ * frames inside tracker ticks.  The song itself keeps its original tick
+ * clock: rows are read, effects are executed and envelopes advance only at
+ * the natural tick boundaries, exactly as with xmp_start_player().  External
+ * events scheduled inside a tick take effect at the requested sample frame.
+ *
+ * Time positions are counts of delivered output *frames* (a frame is one
+ * sample per output channel; for stereo the interleaved L/R pair is one
+ * frame), starting at 0 when xmp_start_timed_player() succeeds.  They are
+ * unsigned long long so they survive long sessions.
+ *
+ * Only XM and IT modules and the ordinary C software mixer are supported,
+ * with 16-bit signed mono (format == XMP_FORMAT_MONO) or stereo
+ * (format == 0) output.  Everything else is rejected with -XMP_ERROR_INVALID
+ * or -XMP_ERROR_FORMAT.
+ *
+ * The timed APIs must not be mixed with xmp_play_frame/xmp_play_buffer/
+ * xmp_inject_event, the xmp_seek_time family, xmp_restart_module or
+ * xmp_start_smix on the same context run.  Interpolation may be changed with
+ * xmp_set_player() (XMP_PLAYER_INTERP) after xmp_start_timed_player() and
+ * before the first xmp_play_timed_buffer() call.
+ */
+
+/* Start the frame-scheduled player.  rate/format and the return/error
+ * conventions match xmp_start_player(), with the restricted formats above.
+ * Returns 0 on success or a negative XMP_ERROR_* code. */
+LIBXMP_EXPORT int         xmp_start_timed_player (xmp_context, int rate, int format);
+
+/* Schedule a copy of *event on module channel ``channel`` at output frame
+ * ``at``.  Events are executed in ascending ``at`` order; events sharing the
+ * same ``at`` run in submission order (multiple events on the same channel
+ * and time are all retained).  Out-of-order submission is allowed.
+ *
+ * ``at`` must not be smaller than the current delivered position; an event
+ * at exactly the current position is applied before the first sample of the
+ * next non-empty read.  At most 1024 pending events are kept; a full queue
+ * or an invalid event rejects the whole call without changing the queue or
+ * the sound.
+ *
+ * Accepted events have _flag and both effect groups (fxt/fxp and f2t/f2p)
+ * zero:
+ *   - note-on: note in 1..120, ins a valid nonzero instrument number,
+ *     vol in 0..65 (same meaning as the module volume column);
+ *   - key-off: note == XMP_KEY_OFF, ins == 0, vol == 0;
+ *   - key-cut: note == XMP_KEY_CUT, ins == 0, vol == 0.
+ * Returns 0 on success or a negative XMP_ERROR_* code. */
+LIBXMP_EXPORT int         xmp_schedule_event  (xmp_context, unsigned long long at,
+					       int channel, const struct xmp_event *event);
+
+/* Render up to ``frames`` output frames into ``out`` (16-bit signed,
+ * interleaved for stereo).  Returns the number of frames actually generated;
+ * a normal request fills completely.  When the song reaches its end a short
+ * return is allowed and subsequent calls return 0.  Parameter/state errors
+ * return a negative XMP_ERROR_* code and never modify ``out`` or advance the
+ * playback position.  ``frames == 0`` with ``out == NULL`` is legal and
+ * returns 0 without processing events; negative frames, a positive frame
+ * count with NULL out and frame-count conversion overflow are rejected. */
+LIBXMP_EXPORT int         xmp_play_timed_buffer (xmp_context, void *out, int frames);
+
+/* Return the number of delivered output frames since the timed player was
+ * started (or since the last (re)start).  The query does not advance
+ * playback.  Returns 0 on success or a negative XMP_ERROR_* code. */
+LIBXMP_EXPORT int         xmp_get_timed_position (xmp_context, unsigned long long *position);
+
 LIBXMP_EXPORT void        xmp_get_module_info (xmp_context, struct xmp_module_info *);
 LIBXMP_EXPORT const char *const *xmp_get_format_list (void);
 LIBXMP_EXPORT int         xmp_next_position   (xmp_context);

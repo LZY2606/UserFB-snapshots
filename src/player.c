@@ -43,6 +43,7 @@
 #include "effects.h"
 #include "player.h"
 #include "mixer.h"
+#include "timed.h"
 #ifndef LIBXMP_CORE_PLAYER
 #include "extras.h"
 #include "med_extras.h"
@@ -1731,6 +1732,86 @@ static void inject_event(struct context_data *ctx)
 }
 
 /*
+ * Frame-scheduled timed event support
+ *
+ * External events are applied between sample segments inside a natural tick,
+ * after the song tick update has run.  The song's per-tick clock (slides,
+ * vibrato/arpeggio counters, delay, envelope advancement) must not run
+ * again for the injected event, so only the immediate parameter publication
+ * tail of play_channel() is reused.
+ */
+
+/* Publish the immediate pitch/volume/pan of a note started by a timed event.
+ * The freshly reset envelope index (-1) is advanced to 0 here, so the first
+ * samples of the new note use envelope position 0; the next natural tick
+ * advances it to 1 through the normal play_channel() path. */
+void libxmp_player_timed_publish(struct context_data *ctx, int chn)
+{
+	struct player_data *p = &ctx->p;
+	struct channel_data *xc;
+	int act;
+
+	if (chn < 0 || chn >= p->virt.virt_channels || p->xc_data == NULL)
+		return;
+
+	xc = &p->xc_data[chn];
+	act = libxmp_virt_cstat(ctx, chn);
+	if (act == VIRT_INVALID) {
+		/* Match play_channel()'s idle-channel bookkeeping so global
+		 * volume slides keep being processed. */
+		update_volume(ctx, chn);
+		return;
+	}
+
+	/* A new note is not released; this also clears a stale release flag
+	 * on a voice slot reused by the new patch. */
+	libxmp_virt_release(ctx, chn, TEST_NOTE(NOTE_SAMPLE_RELEASE));
+
+	process_volume(ctx, chn, act);
+	process_frequency(ctx, chn, act);
+	process_pan(ctx, chn, act);
+}
+
+/* Apply a scheduled key-off at the exact sample position.  Release of the
+ * sample sustain loop takes effect immediately; volume-envelope release
+ * advancement and instrument fadeout decrement still happen at the next
+ * natural tick. */
+void libxmp_player_timed_keyoff(struct context_data *ctx, int chn)
+{
+	struct player_data *p = &ctx->p;
+	struct channel_data *xc;
+
+	if (chn < 0 || chn >= p->virt.virt_channels || p->xc_data == NULL)
+		return;
+
+	xc = &p->xc_data[chn];
+	libxmp_virt_release(ctx, chn,
+		TEST_FLAG(xc->note_flags, NOTE_SAMPLE_RELEASE) ||
+		TEST_FLAG(xc->note_flags, NOTE_SUSEXIT));
+}
+
+/* Apply a scheduled key-cut through the original channel reset path, which
+ * preserves the voice tail for the mixer's anti-click decay.  Returns the
+ * mapped mixer voice index before the reset, or -1. */
+int libxmp_player_timed_cut(struct context_data *ctx, int chn)
+{
+	struct player_data *p = &ctx->p;
+	struct channel_data *xc;
+	int voc;
+
+	if (chn < 0 || chn >= p->virt.virt_channels || p->xc_data == NULL)
+		return -1;
+
+	xc = &p->xc_data[chn];
+	xc->note_flags |= NOTE_END | NOTE_CUT | NOTE_KEY_CUT;
+	xc->period = 0.0;
+
+	voc = libxmp_virt_mapchannel(ctx, chn);
+	libxmp_virt_resetchannel(ctx, chn);
+	return voc;
+}
+
+/*
  * Sequencing
  */
 
@@ -2080,9 +2161,13 @@ static void check_end_of_module(struct context_data *ctx)
 	}
 }
 
-int xmp_play_frame(xmp_context opaque)
+/* Advance the song clock by one natural tick: sequencing, row read, the
+ * legacy injected-event queue and the per-channel effect/envelope updates.
+ * This is everything xmp_play_frame() does before mixing the tick.  The
+ * frame-scheduled timed path drives this once per natural tick boundary and
+ * performs the sample-accurate mixing itself. */
+int libxmp_player_tick(struct context_data *ctx)
 {
-	struct context_data *ctx = (struct context_data *)opaque;
 	struct player_data *p = &ctx->p;
 	struct module_data *m = &ctx->m;
 	struct xmp_module *mod = &m->mod;
@@ -2198,6 +2283,21 @@ int xmp_play_frame(xmp_context opaque)
 
 	p->current_time += libxmp_get_frame_time(ctx);
 
+	return 0;
+}
+
+int xmp_play_frame(xmp_context opaque)
+{
+	struct context_data *ctx = (struct context_data *)opaque;
+	int ret;
+
+	if (ctx == NULL)
+		return -XMP_ERROR_INVALID;
+
+	ret = libxmp_player_tick(ctx);
+	if (ret < 0)
+		return ret;
+
 	libxmp_mixer_softmixer(ctx);
 
 	return 0;
@@ -2274,6 +2374,10 @@ void xmp_end_player(xmp_context opaque)
 		return;
 
 	ctx->state = XMP_STATE_LOADED;
+
+	/* Tear down the frame-scheduled path's queue and segmented mixer
+	 * state.  The shared player/mixer allocations are released below. */
+	libxmp_timed_detach(ctx);
 
 #ifndef LIBXMP_CORE_PLAYER
 	/* Free channel extras */

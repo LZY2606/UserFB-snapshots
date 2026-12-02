@@ -286,6 +286,16 @@ void	libxmp_process_fx	(struct context_data *, struct channel_data *,
 void	libxmp_filter_setup	(int, int, int, int*, int*, int *);
 int	libxmp_read_event	(struct context_data *, const struct xmp_event *, int);
 
+/* One natural tracker tick of song clock update (no mixing).  Used by the
+ * frame-scheduled timed player.  Returns 0 or a negative XMP error/end. */
+int	libxmp_player_tick	(struct context_data *);
+
+/* Immediate parameter publication / event actions for externally scheduled
+ * sample-accurate events (see player.c). */
+void	libxmp_player_timed_publish	(struct context_data *, int);
+void	libxmp_player_timed_keyoff	(struct context_data *, int);
+int	libxmp_player_timed_cut		(struct context_data *, int);
+
 void	libxmp_process_pattern_loop	(struct context_data *,
 	struct flow_control *f, int, int, int);
 void	libxmp_process_pattern_jump	(struct context_data *,

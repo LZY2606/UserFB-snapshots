@@ -1,4 +1,15 @@
 
+# Frame-scheduled timed event player demo (no sound device required;
+# renders 16-bit PCM to stdout or a file).
+add_executable(xmp-player-timed
+    player-timed.c
+)
+add_dependencies(xmp-player-timed XMP_IF)
+target_link_libraries(xmp-player-timed XMP_IF)
+if(LIBM_REQUIRED)
+    target_link_libraries(xmp-player-timed ${LIBM_LIBRARY})
+endif()
+
 option(XMP_DEMO_WITH_SDL1      "Build XMP demo player using SDL-1.2" OFF)
 if(XMP_DEMO_WITH_SDL1)
     add_executable(xmpsdl

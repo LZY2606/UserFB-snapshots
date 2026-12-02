@@ -1113,3 +1113,676 @@ void libxmp_mixer_off(struct context_data *ctx)
 	s->buf32 = NULL;
 	s->buffer = NULL;
 }
+
+
+/*
+ * Frame-scheduled segmented mixer
+ *
+ * This is a chunk-capable companion of libxmp_mixer_softmixer().  It renders
+ * arbitrary contiguous frame ranges of the current natural tick for every
+ * voice, keeping the same fractional phase, loop/wraparound state, filter
+ * history, volume ramp bookkeeping and anti-click tails.  Splitting a tick at
+ * host read boundaries or at scheduled event positions therefore produces
+ * exactly the same samples as one continuous render.
+ *
+ * The standard per-tick volume ramp (ticksize/8 samples) is armed at the
+ * first chunk of each tick; events injected inside a tick arm their own
+ * ticksize/8 onset ramp or anti-click decay episode, whose remaining budget
+ * is carried across chunks and (for cut decays) across the next tick.
+ */
+
+#define TM_AC_MAX	512
+
+struct tm_ac_ep {
+	int used;
+	int stepmul;
+	int stepval;
+	int sl;
+	int sr;
+};
+
+struct timed_mixer {
+	int out_chn;
+	int maxvoc;
+	int tick_frames;
+	int rendered;			/* frames already rendered in this tick */
+
+	int *ph_pos;			/* persistent handler phase (scaled pos) */
+	int *ph_frac;
+	unsigned char *ph_seed;		/* phase seeded from vi->pos this tick/episode */
+
+	int *ramp_rem;			/* remaining AC ramp samples */
+	int *ramp_dl;
+	int *ramp_dr;
+	unsigned char *ramp_on;		/* ramp episode initialized */
+
+	struct loop_data *ld;		/* sample wraparound backup per voice */
+	unsigned char *ld_init;		/* wraparound patch active for this tick */
+
+	struct tm_ac_ep ac[TM_AC_MAX];	/* persistent cut anti-click decays */
+};
+
+static const MIXER_FP *timed_mixerset(struct mixer_data *s)
+{
+	switch (s->interp) {
+	case XMP_INTERP_NEAREST:
+		return libxmp_nearest_mixers;
+	case XMP_INTERP_SPLINE:
+		return libxmp_spline_mixers;
+	case XMP_INTERP_LINEAR:
+	default:
+		return libxmp_linear_mixers;
+	}
+}
+
+/* Replicate do_anticlick()'s quadratic decay for one chunk of a persistent
+ * cut episode, advancing the fixed-point step across read/tick boundaries. */
+static void timed_ac_emit(struct tm_ac_ep *ep, int32 *buf, int n, int out_chn)
+{
+	int i;
+
+	if (!ep->used || ep->stepmul <= 0) {
+		ep->used = 0;
+		return;
+	}
+
+	for (i = 0; i < n; i++) {
+		uint32 stepmul_sq;
+
+		ep->stepmul -= ep->stepval;
+		if (ep->stepmul <= 0) {
+			ep->used = 0;
+			break;
+		}
+
+		/* Truncate to 16 bits of precision so the product is 32-bit. */
+		stepmul_sq = (uint32)(ep->stepmul >> (ANTICLICK_FPSHIFT - 16));
+		stepmul_sq *= stepmul_sq;
+
+		if (out_chn == 2) {
+			*buf++ += (int32)((stepmul_sq * (int64)ep->sl) >> 32);
+			*buf++ += (int32)((stepmul_sq * (int64)ep->sr) >> 32);
+		} else {
+			*buf++ += (int32)((stepmul_sq * (int64)ep->sl) >> 32);
+		}
+	}
+}
+
+static int timed_ac_start(struct timed_mixer *tm, int sl, int sr, int length)
+{
+	int i;
+
+	if (length <= 0 || (sl == 0 && sr == 0))
+		return -1;
+
+	for (i = 0; i < TM_AC_MAX; i++) {
+		struct tm_ac_ep *ep = &tm->ac[i];
+		if (!ep->used) {
+			ep->used = 1;
+			ep->sl = sl;
+			ep->sr = sr;
+			ep->stepval = (1 << ANTICLICK_FPSHIFT) / length;
+			ep->stepmul = ep->stepval * length;
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void timed_voice_levels(struct context_data *ctx,
+			       struct mixer_voice *vi,
+			       int *vol_l, int *vol_r)
+{
+	struct module_data *m = &ctx->m;
+	int vol = vi->vol;
+
+	/* Mix volume (S3M and IT) */
+	if (m->mvolbase > 0 && m->mvol != m->mvolbase)
+		vol = vol * m->mvol / m->mvolbase;
+
+	if (vi->pan == PAN_SURROUND) {
+		*vol_l = vol * 0x80;
+		*vol_r = -vol * 0x80;
+	} else {
+		*vol_l = vol * (0x80 - vi->pan);
+		*vol_r = vol * (0x80 + vi->pan);
+	}
+}
+
+struct timed_mixer *libxmp_mixer_timed_new(struct context_data *ctx, int out_chn)
+{
+	struct player_data *p = &ctx->p;
+	struct timed_mixer *tm;
+	int maxvoc;
+
+	maxvoc = p->virt.maxvoc > 0 ? p->virt.maxvoc : SMIX_NUMVOC;
+
+	tm = (struct timed_mixer *)calloc(1, sizeof(struct timed_mixer));
+	if (tm == NULL)
+		return NULL;
+
+	tm->out_chn = out_chn;
+	tm->maxvoc = maxvoc;
+	tm->ph_pos = (int *)calloc((size_t)maxvoc, sizeof(int));
+	tm->ph_frac = (int *)calloc((size_t)maxvoc, sizeof(int));
+	tm->ph_seed = (unsigned char *)calloc((size_t)maxvoc, 1);
+	tm->ramp_rem = (int *)calloc((size_t)maxvoc, sizeof(int));
+	tm->ramp_dl = (int *)calloc((size_t)maxvoc, sizeof(int));
+	tm->ramp_dr = (int *)calloc((size_t)maxvoc, sizeof(int));
+	tm->ramp_on = (unsigned char *)calloc((size_t)maxvoc, 1);
+	tm->ld = (struct loop_data *)calloc((size_t)maxvoc, sizeof(struct loop_data));
+	tm->ld_init = (unsigned char *)calloc((size_t)maxvoc, 1);
+
+	if (tm->ph_pos == NULL || tm->ph_frac == NULL || tm->ph_seed == NULL ||
+	    tm->ramp_rem == NULL || tm->ramp_dl == NULL || tm->ramp_dr == NULL ||
+	    tm->ramp_on == NULL || tm->ld == NULL || tm->ld_init == NULL) {
+		libxmp_mixer_timed_free(tm);
+		return NULL;
+	}
+
+	return tm;
+}
+
+void libxmp_mixer_timed_free(struct timed_mixer *tm)
+{
+	if (tm == NULL)
+		return;
+	free(tm->ph_pos);
+	free(tm->ph_frac);
+	free(tm->ph_seed);
+	free(tm->ramp_rem);
+	free(tm->ramp_dl);
+	free(tm->ramp_dr);
+	free(tm->ramp_on);
+	free(tm->ld);
+	free(tm->ld_init);
+	free(tm);
+}
+
+void libxmp_mixer_timed_begin_tick(struct context_data *ctx, struct timed_mixer *tm)
+{
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	struct module_data *m = &ctx->m;
+	int R, voc;
+
+	/* Computes s->ticksize with the same rules and clamps as the normal
+	 * mixer prepare and clears the whole tick int32 accumulator. */
+	libxmp_mixer_prepare(ctx);
+
+	tm->tick_frames = s->ticksize;
+	tm->rendered = 0;
+
+	memset(tm->ph_seed, 0, (size_t)tm->maxvoc);
+	memset(tm->ramp_on, 0, (size_t)tm->maxvoc);
+	memset(tm->ld_init, 0, (size_t)tm->maxvoc);
+
+#ifndef LIBXMP_CORE_DISABLE_IT
+	/* OpenMPT Bidi-Loops.it: ping-pong loops are shortened by one. */
+	s->bidir_adjust = IS_PLAYER_MODE_IT() ? 1 : 0;
+#endif
+
+	R = s->ticksize >> ANTICLICK_SHIFT;
+
+	/* Consume anti-click requests produced by the song tick update
+	 * (note starts/cuts at the natural boundary), turning the preserved
+	 * tail into persistent decay episodes exactly like do_anticlick(). */
+	for (voc = 0; voc < p->virt.maxvoc && voc < tm->maxvoc; voc++) {
+		struct mixer_voice *vi = &p->virt.voice_array[voc];
+		int sl, sr;
+
+		if (~vi->flags & ANTICLICK)
+			continue;
+
+		sl = vi->sleft;
+		sr = vi->sright;
+		vi->sleft = 0;
+		vi->sright = 0;
+		vi->flags &= ~ANTICLICK;
+
+		if (s->interp > XMP_INTERP_NEAREST)
+			timed_ac_start(tm, sl, sr, R);
+	}
+}
+
+void libxmp_mixer_timed_arm_onset(struct context_data *ctx, struct timed_mixer *tm,
+				  int chn)
+{
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	struct mixer_voice *vi;
+	int voc, R, vol_l, vol_r;
+
+	voc = libxmp_virt_mapchannel(ctx, chn);
+	if (voc < 0 || voc >= p->virt.maxvoc || voc >= tm->maxvoc)
+		return;
+
+	vi = &p->virt.voice_array[voc];
+	R = tm->tick_frames >> ANTICLICK_SHIFT;
+
+	/* A new patch may reuse this slot while its previous wraparound guard
+	 * patch is still applied to the old sample: restore the original sample
+	 * bytes before the next render re-initialises wraparound for the new
+	 * patch.  (NNA migration uses a different voice, so the continuing old
+	 * voice is untouched.) */
+	if (tm->ld_init[voc]) {
+		reset_sample_wraparound(&tm->ld[voc]);
+		tm->ld_init[voc] = 0;
+	}
+
+	/* Fresh patch starts at sample phase 0: force re-seeding from
+	 * vi->pos (which mixer_setpatch/voicepos reset to 0). */
+	tm->ph_seed[voc] = 0;
+
+	timed_voice_levels(ctx, vi, &vol_l, &vol_r);
+
+	/* The new-event onset ramp has the ticksize/8 length and starts from
+	 * the anti-click zeroed level (vi->old_vl/old_vr == 0). */
+	tm->ramp_on[voc] = 1;
+	tm->ramp_rem[voc] = R;
+	tm->ramp_dl[voc] = (vol_l - vi->old_vl) / (R > 0 ? R : 1);
+	tm->ramp_dr[voc] = (vol_r - vi->old_vr) / (R > 0 ? R : 1);
+
+	/* A patch reused from a cut slot may still carry the old tail
+	 * anti-click request; render that decay at the event position now,
+	 * independently of the new note's onset ramp. */
+	if (vi->flags & ANTICLICK) {
+		int sl = vi->sleft;
+		int sr = vi->sright;
+
+		vi->sleft = 0;
+		vi->sright = 0;
+		vi->flags &= ~ANTICLICK;
+
+		if (s->interp > XMP_INTERP_NEAREST)
+			timed_ac_start(tm, sl, sr, R);
+	}
+}
+
+void libxmp_mixer_timed_cut(struct context_data *ctx, struct timed_mixer *tm, int voc)
+{
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	struct mixer_voice *vi;
+	int R, sl, sr;
+
+	if (voc < 0 || voc >= p->virt.maxvoc || voc >= tm->maxvoc)
+		return;
+
+	vi = &p->virt.voice_array[voc];
+	R = tm->tick_frames >> ANTICLICK_SHIFT;
+
+	/* The cut tears the voice down mid-tick; restore any sample guard
+	 * patch its wraparound state applied so the shared sample data is
+	 * left byte-identical for later voices/reuses. */
+	if (tm->ld_init[voc]) {
+		reset_sample_wraparound(&tm->ld[voc]);
+		tm->ld_init[voc] = 0;
+	}
+
+	/* The cut reset preserved the tail samples and the ANTICLICK flag.
+	 * Start a standalone decay episode that survives tick and read
+	 * boundaries; it is not attached to the slot's next note. */
+	if (vi->flags & ANTICLICK) {
+		sl = vi->sleft;
+		sr = vi->sright;
+		vi->sleft = 0;
+		vi->sright = 0;
+		vi->flags &= ~ANTICLICK;
+
+		if (s->interp > XMP_INTERP_NEAREST)
+			timed_ac_start(tm, sl, sr, R);
+	}
+
+	/* Drop any ramp/phase state belonging to the cut voice so a later
+	 * note reusing the slot starts clean. */
+	tm->ramp_on[voc] = 0;
+	tm->ramp_rem[voc] = 0;
+	tm->ph_seed[voc] = 0;
+	tm->ld_init[voc] = 0;
+}
+
+/* Render one voice for a chunk of n frames, carrying state across chunks. */
+static void timed_mix_voice(struct context_data *ctx, struct timed_mixer *tm,
+			     int voc, struct mixer_voice *vi,
+			     int32 *buf, int n, const MIXER_FP *mixerset,
+			     int tick_last)
+{
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	struct module_data *m = &ctx->m;
+	struct xmp_module *mod = &m->mod;
+	struct extra_sample_data *xtra;
+	struct xmp_sample *xxs;
+	struct loop_data *ld = &tm->ld[voc];
+	double step, step_dir;
+	int samples, size;
+	int vol, vol_l, vol_r;
+	int prev_l = 0, prev_r = 0;
+	int32 *buf_pos;
+	MIXER_FP mix_fn;
+	int mixer_id;
+	int c5spd;
+	int rampsize, delta_l, delta_r;
+	int sample_chn;
+	int step_int;
+	int k;
+
+	if (vi->chn < 0)
+		return;
+
+	if (vi->period < 1) {
+		libxmp_virt_resetvoice(ctx, voc, 1);
+		return;
+	}
+
+	/* Negative positions can be left over from loop edge cases. */
+	if (vi->pos < 0.0)
+		vi->pos = 0.0;
+
+	sample_chn = (vi->fidx & FLAG_STEREO) ? 2 : 1;
+
+	/* The handler reads its phase from vi->tm_* while VOICE_TM_CONT is
+	 * set.  The persistent fixed-point phase is carried across read
+	 * chunks; it is re-seeded from vi->pos at tick start, after a new
+	 * patch/episode and after every loop/sample reposition (which in the
+	 * monolithic mixer starts a fresh handler call and re-derives phase). */
+	vi->flags |= VOICE_TM_CONT;
+
+	buf_pos = buf;
+	vol = vi->vol;
+
+	/* Mix volume (S3M and IT) */
+	if (m->mvolbase > 0 && m->mvol != m->mvolbase)
+		vol = vol * m->mvol / m->mvolbase;
+
+	if (vi->pan == PAN_SURROUND) {
+		vol_l = vol * 0x80;
+		vol_r = -vol * 0x80;
+	} else {
+		vol_l = vol * (0x80 - vi->pan);
+		vol_r = vol * (0x80 + vi->pan);
+	}
+
+	/* Standard tick ramp on the first chunk of the tick, unless an
+	 * event onset already armed its own episode. */
+	if (!tm->ramp_on[voc]) {
+		rampsize = s->ticksize >> ANTICLICK_SHIFT;
+		if (rampsize < 1)
+			rampsize = 1;
+		tm->ramp_rem[voc] = rampsize;
+		tm->ramp_dl[voc] = (vol_l - vi->old_vl) / rampsize;
+		tm->ramp_dr[voc] = (vol_r - vi->old_vr) / rampsize;
+		tm->ramp_on[voc] = 1;
+	}
+
+	rampsize = tm->ramp_rem[voc];
+	delta_l = tm->ramp_dl[voc];
+	delta_r = tm->ramp_dr[voc];
+
+	/* Sample paused handling (Protracker queued swap) mirrors softmixer. */
+	if (vi->flags & SAMPLE_PAUSED) {
+		if ((~vi->flags & SAMPLE_QUEUED) || vi->queued.smp < 0) {
+			vi->flags &= ~SAMPLE_QUEUED;
+			return;
+		}
+		hotswap_sample(ctx, vi, voc, vi->queued.smp);
+		get_current_sample(ctx, vi, &xxs, &xtra, &c5spd);
+		vi->pos = vi->start;
+		tm->ph_seed[voc] = 0;
+	} else {
+		get_current_sample(ctx, vi, &xxs, &xtra, &c5spd);
+	}
+
+	step = C4_PERIOD * c5spd / s->freq / vi->period;
+	if (step < 0.001 || step > (double)SHRT_MAX)
+		return;
+
+	if (!tm->ld_init[voc]) {
+		init_sample_wraparound(s, ld, vi, xxs);
+		tm->ld_init[voc] = 1;
+	}
+
+	for (size = n; size > 0; ) {
+		int split_noloop = p->xc_data[vi->chn].split ? 1 : 0;
+
+		if (~vi->flags & VOICE_REVERSE) {
+			if (vi->pos >= vi->end) {
+				samples = 0;
+				if (size <= 1)
+					break;
+				size--;
+				continue;
+			} else {
+				double c = ceil(((double)vi->end - vi->pos) / step);
+				if (c > size)
+					c = size;
+				samples = (int)c;
+				if (samples < 1)
+					samples = 1;
+			}
+			step_dir = step;
+		} else {
+			if (vi->pos <= vi->start) {
+				samples = 0;
+				if (size <= 1)
+					break;
+				size--;
+				continue;
+			} else {
+				double c = ceil((vi->pos - (double)vi->start) / step);
+				if (c > size)
+					c = size;
+				samples = (int)c;
+				if (samples < 1)
+					samples = 1;
+			}
+			step_dir = -step;
+		}
+
+		/* Fixed-point step handed to the handler (signed for reverse). */
+		step_int = (int)(step_dir * (1 << SMIX_SHIFT));
+
+		if (vi->vol) {
+			int mix_size = samples;
+			mixer_id = vi->fidx & FIDX_FLAGMASK;
+
+			if (~s->format & XMP_FORMAT_MONO)
+				mix_size *= 2;
+
+			if (samples > 0) {
+				if (~s->format & XMP_FORMAT_MONO) {
+					prev_l = buf_pos[mix_size - 2];
+					prev_r = buf_pos[mix_size - 1];
+				} else {
+					prev_l = buf_pos[mix_size - 1];
+				}
+			} else {
+				prev_r = prev_l = 0;
+			}
+
+#ifndef LIBXMP_CORE_DISABLE_IT
+			/* See OpenMPT env-flt-max.it */
+			if (vi->filter.cutoff >= 0xfe &&
+			    vi->filter.resonance == 0)
+				mixer_id &= ~FLAG_FILTER;
+#endif
+
+			mix_fn = mixerset[mixer_id];
+
+			if (samples > 0 && vi->sptr != NULL && mix_fn != NULL) {
+				int rsize = 0;
+
+				if (rampsize > samples) {
+					rampsize -= samples;
+				} else {
+					rsize = samples - rampsize;
+					rampsize = 0;
+				}
+
+				if (delta_l == 0 && delta_r == 0)
+					rsize = samples;
+
+				/* Re-seed the handler phase from the current
+				 * (possibly loop-wrapped) vi->pos when required;
+				 * otherwise continue the carried fixed phase
+				 * across read-chunk boundaries. */
+				if (!tm->ph_seed[voc]) {
+					tm->ph_pos[voc] = ((int)vi->pos) *
+							  sample_chn;
+					tm->ph_frac[voc] = (int)((1 << SMIX_SHIFT) *
+						(vi->pos - (int)vi->pos));
+					if (s->interp == XMP_INTERP_NEAREST) {
+						tm->ph_frac[voc] +=
+							(1 << (SMIX_SHIFT - 1));
+						tm->ph_pos[voc] +=
+							(tm->ph_frac[voc] >>
+							 SMIX_SHIFT) * sample_chn;
+						tm->ph_frac[voc] &= SMIX_MASK;
+					}
+					tm->ph_seed[voc] = 1;
+				}
+				vi->tm_pos = tm->ph_pos[voc];
+				vi->tm_frac = tm->ph_frac[voc];
+
+				mix_fn(vi, buf_pos, samples,
+				       vol_l >> 8, vol_r >> 8,
+				       step_int,
+				       rsize, delta_l, delta_r);
+
+				/* Advance the persistent fixed-point phase by
+				 * exactly the handler's UPDATE_POS sequence. */
+				for (k = 0; k < samples; k++) {
+					tm->ph_frac[voc] += step_int;
+					tm->ph_pos[voc] +=
+						(tm->ph_frac[voc] >> SMIX_SHIFT) *
+						sample_chn;
+					tm->ph_frac[voc] &= SMIX_MASK;
+				}
+				vi->tm_pos = tm->ph_pos[voc];
+				vi->tm_frac = tm->ph_frac[voc];
+
+				buf_pos += mix_size;
+				vi->old_vl += samples * delta_l;
+				vi->old_vr += samples * delta_r;
+				tm->ramp_rem[voc] = rampsize;
+
+				/* Hipolito's anticlick: this voice's own
+				 * contribution at the last sample. */
+				if (~s->format & XMP_FORMAT_MONO) {
+					vi->sleft = buf_pos[-2] - prev_l;
+					vi->sright = buf_pos[-1] - prev_r;
+				} else {
+					vi->sleft = buf_pos[-1] - prev_l;
+				}
+			}
+		}
+
+		vi->pos += step_dir * samples;
+		size -= samples;
+
+		/* One-shot samples do not loop. */
+		if ((!has_active_loop(ctx, vi, xxs) || split_noloop) &&
+		    !(vi->flags & SAMPLE_QUEUED)) {
+			if (size > 0) {
+				do_anticlick(ctx, voc, buf_pos, size);
+				set_sample_end(ctx, voc, 1);
+				/* Next sample should ramp. */
+				vol_l = vol_r = 0;
+			}
+			size = 0;
+			continue;
+		}
+
+		if (size > 0 ||
+		    ((~vi->flags & VOICE_REVERSE) && vi->pos >= vi->end) ||
+		    ((vi->flags & VOICE_REVERSE) && vi->pos <= vi->start)) {
+			if (vi->flags & SAMPLE_QUEUED) {
+				do_anticlick(ctx, voc, buf_pos, size);
+				if (vi->queued.smp < 0 ||
+				    (!has_active_loop(ctx, vi, xxs) &&
+				     !(mod->xxs[vi->queued.smp].flg &
+				       XMP_SAMPLE_LOOP))) {
+					vi->flags &= ~SAMPLE_QUEUED;
+					vi->flags |= SAMPLE_PAUSED;
+					set_sample_end(ctx, voc, 1);
+					vol_l = vol_r = 0;
+					size = 0;
+					continue;
+				}
+				reset_sample_wraparound(ld);
+				hotswap_sample(ctx, vi, voc, vi->queued.smp);
+				get_current_sample(ctx, vi, &xxs, &xtra, &c5spd);
+				init_sample_wraparound(s, ld, vi, xxs);
+				tm->ld_init[voc] = 1;
+				vi->pos = vi->start;
+				tm->ph_seed[voc] = 0;
+				continue;
+			}
+			if (loop_reposition(ctx, vi, xxs, xtra)) {
+				reset_sample_wraparound(ld);
+				init_sample_wraparound(s, ld, vi, xxs);
+				tm->ld_init[voc] = 1;
+			}
+			/* Every loop wrap restarts a handler segment whose
+			 * phase is derived from the wrapped vi->pos. */
+			tm->ph_seed[voc] = 0;
+		}
+	}
+
+	/* Restore the guarded sample bytes after this voice's chunk.  Several
+	 * voices may share one sample and init_sample_wraparound() patches the
+	 * shared sample memory; restoring here (before the next voice runs in
+	 * this chunk and before the next read chunk) serializes the patch the
+	 * same way the monolithic mixer serializes init/reset per voice pass. */
+	reset_sample_wraparound(ld);
+	tm->ld_init[voc] = 0;
+
+	/* At the end of the natural tick snap the ramp target exactly like
+	 * the monolithic mixer; the next tick re-arms its own ramp. */
+	if (tick_last) {
+		vi->old_vl = vol_l;
+		vi->old_vr = vol_r;
+		tm->ramp_on[voc] = 0;
+	}
+}
+
+int libxmp_mixer_timed_render(struct context_data *ctx, struct timed_mixer *tm,
+			       int n, int16 *dst)
+{
+	struct player_data *p = &ctx->p;
+	struct mixer_data *s = &ctx->s;
+	const MIXER_FP *mixerset;
+	int32 *buf;
+	int j, voc;
+	int tick_last;
+
+	if (tm == NULL || n <= 0 || dst == NULL)
+		return 0;
+
+	if (tm->rendered + n > tm->tick_frames)
+		n = tm->tick_frames - tm->rendered;
+	if (n <= 0)
+		return 0;
+
+	mixerset = timed_mixerset(s);
+	buf = s->buf32 + (size_t)tm->rendered * (size_t)tm->out_chn;
+	tick_last = (tm->rendered + n >= tm->tick_frames);
+
+	/* Persistent cut decays sum into this chunk's accumulator slice. */
+	for (j = 0; j < TM_AC_MAX; j++) {
+		if (tm->ac[j].used)
+			timed_ac_emit(&tm->ac[j], buf, n, tm->out_chn);
+	}
+
+	for (voc = 0; voc < p->virt.maxvoc && voc < tm->maxvoc; voc++) {
+		struct mixer_voice *vi = &p->virt.voice_array[voc];
+		timed_mix_voice(ctx, tm, voc, vi, buf, n, mixerset, tick_last);
+	}
+
+	/* The timed API only emits 16-bit signed mono/stereo. */
+	downmix_int_16bit(dst, buf, n * tm->out_chn, s->amplify, 0);
+
+	tm->rendered += n;
+	return n;
+}

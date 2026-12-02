@@ -1,0 +1,19 @@
+CASE timeline onset_prefix_phase checks=19
+CASE timeline cut_decay_margin checks=9
+CASE timeline same_time_order checks=22
+CASE timeline clock_unchanged checks=16
+CASE timeline xm_events_chunk_identity checks=15
+GROUP timeline cases=5 checks=81 COMPLETE
+CASE voices it_nna_sustain_loop checks=21
+CASE voices sustain_keyoff_wait_tick checks=14
+CASE voices cut_slot_reuse checks=17
+GROUP voices cases=3 checks=52 COMPLETE
+CASE stream chunk_identity_events checks=61
+CASE stream schedule_after_read checks=30
+CASE stream noevent_matches_old checks=10
+CASE stream rejection_continues checks=1045
+CASE stream contexts_restart checks=25
+CASE stream end_short_return checks=8
+CASE stream real_files_parity checks=25
+GROUP stream cases=7 checks=1204 COMPLETE
+TARGET_COMPLETE cases=15

@@ -676,6 +676,8 @@ struct rng_state {
 	unsigned state;
 };
 
+struct timed_player;
+
 struct context_data {
 	struct player_data p;
 	struct mixer_data s;
@@ -683,6 +685,10 @@ struct context_data {
 	struct smix_data smix;
 	struct rng_state rng;
 	int state;
+
+	/* Frame-scheduled timed player state (src/timed.c), NULL unless the
+	 * timed playback path has been started. */
+	struct timed_player *timed;
 };
 
 

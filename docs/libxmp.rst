@@ -1042,6 +1042,130 @@ void xmp_inject_event(xmp_context c, int chn, struct xmp_event \*event)
         };
 
 
+Frame-scheduled timed events
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The timed player is a second, sample-frame accurate playback path for hosts
+that need to place note-on, key-off and key-cut events at exact output
+sample frames *inside* tracker ticks (for example a game engine reacting to
+user input while the mixer is being consumed in small chunks).  It is
+enabled with ``xmp_start_timed_player()`` and driven with
+``xmp_play_timed_buffer()``; events are queued with ``xmp_schedule_event()``
+and the delivered frame position is queried with
+``xmp_get_timed_position()``.
+
+The song itself keeps its original tick clock: rows are read, effects are
+executed and envelopes advance only at the natural tick boundaries, exactly
+as with ``xmp_start_player()``.  An event placed at a tick boundary is
+processed after that tick's song update and before the first sample of the
+tick; an event placed inside a tick takes effect at the requested sample
+frame.  Segmented mixing carries fractional sample phase, forward/reverse
+and bidirectional loops, filter history, volume ramps and anti-click decay
+across read boundaries, so rendering one large buffer and rendering the same
+timeline in 1/17/257-frame alternating chunks produces byte-identical PCM.
+With no scheduled events the timed path is byte-identical to the legacy
+``xmp_play_buffer()`` path under the same parameters.
+
+Only XM and IT modules and the ordinary C software mixer are supported,
+with 16-bit signed mono (``XMP_FORMAT_MONO``) or stereo (``format == 0``)
+output.  Other module formats, 8-bit/unsigned/32-bit formats and the Paula
+simulator are rejected.  Interpolation (``XMP_PLAYER_INTERP``: nearest,
+linear or spline) may be changed with ``xmp_set_player()`` after
+``xmp_start_timed_player()`` and before the first
+``xmp_play_timed_buffer()`` call.  The timed APIs must not be mixed in one
+run with ``xmp_play_frame()``/``xmp_play_buffer()``, ``xmp_inject_event()``,
+the seek/restart calls or ``xmp_start_smix()``.
+
+Time positions are counts of delivered output *frames* (one frame is one
+sample per output channel; the two interleaved samples of a stereo pair are
+one frame), starting at zero from the successful start.  They use
+``unsigned long long``.  The pending queue holds at most 1024 events, kept
+sorted by ``(at, submission order)``; out-of-order submission and several
+events on the same channel and time are all retained.  The accepted event
+subset has ``_flag`` and both effect groups (``fxt/fxp`` and ``f2t/f2p``)
+zero:
+
+- note-on: ``note`` in 1..120, ``ins`` a valid nonzero 1-based instrument
+  number, ``vol`` in 0..65 with the usual volume-column meaning;
+- key-off: ``note == XMP_KEY_OFF`` (0x81), ``ins == 0``, ``vol == 0``;
+- key-cut: ``note == XMP_KEY_CUT`` (0x82), ``ins == 0``, ``vol == 0``.
+
+A key-off immediately releases the sample sustain loop; volume-envelope
+release advancement and instrument fadeout still happen at the next natural
+tick.  A key-cut starts the original anti-click decay at the event position;
+that decay margin has the length of one eighth of the current natural tick
+in frames and may cross a read or tick boundary, but it is never attributed
+to a later note reusing the same voice slot.  IT NNA, duplicate-check and
+voice migration rules and XM/IT event handling are the same as for the
+legacy path.  The state is per context; ending the player, releasing the
+module, freeing the context or starting the timed player again clears the
+queue and resets the position to zero.  All calls are intended for a single
+thread.
+
+A complete host example is provided in ``examples/player-timed.c`` (it
+renders raw 16-bit PCM to stdout or a file without a sound device).
+
+.. _xmp_start_timed_player():
+
+int xmp_start_timed_player(xmp_context c, int rate, int format)
+``````````````````````````````````````````````````````````````````
+
+  Start the frame-scheduled timed player.  The ``rate``/``format`` validation
+  and return/error conventions match ``xmp_start_player()``; additionally the
+  module must be XM or IT and ``format`` must be ``0`` (16-bit signed
+  stereo) or ``XMP_FORMAT_MONO`` (16-bit signed mono).
+
+  **Returns:**
+    0 on success, or a negative ``XMP_ERROR_*`` code
+    (``-XMP_ERROR_INVALID`` for bad rate/format/state,
+    ``-XMP_ERROR_FORMAT`` for unsupported module formats,
+    ``-XMP_ERROR_STATE`` if no module is loaded).
+
+.. _xmp_schedule_event():
+
+int xmp_schedule_event(xmp_context c, unsigned long long at, int channel,
+                      const struct xmp_event *event)
+`````````````````````````````````````````````````````````````````````````````
+
+  Copy ``*event`` into the pending queue for module root channel
+  ``channel`` at output frame ``at``.  Events execute in ascending ``at``
+  order; equal timestamps run in submission order.  ``at`` must not be
+  smaller than the current delivered position; an event at exactly the
+  current position is applied before the first sample of the next non-empty
+  read.  A full queue (1024 events) or an invalid event rejects the whole
+  call without changing the queue or the sound.
+
+  **Returns:**
+    0 on success, or a negative ``XMP_ERROR_*`` code.
+
+.. _xmp_play_timed_buffer():
+
+int xmp_play_timed_buffer(xmp_context c, void *out, int frames)
+`````````````````````````````````````````````````````````````````
+
+  Render up to ``frames`` output frames into ``out`` as 16-bit signed
+  samples (interleaved left/right for stereo).  Returns the number of frames
+  actually generated; a normal request fills completely.  When the song
+  reaches its end a short return is allowed and subsequent calls return 0.
+  Parameter or state errors return a negative ``XMP_ERROR_*`` code and do
+  not write ``out`` or advance the position.  ``frames == 0`` with
+  ``out == NULL`` is legal and returns 0 without processing events; negative
+  ``frames``, a positive count with ``out == NULL`` and frame/channel count
+  overflow are rejected.
+
+.. _xmp_get_timed_position():
+
+int xmp_get_timed_position(xmp_context c, unsigned long long *position)
+``````````````````````````````````````````````````````````````````````
+
+  Store the number of delivered output frames since the timed player was
+  started (or last restarted) in ``*position``.  The query does not advance
+  playback.
+
+  **Returns:**
+    0 on success, or a negative ``XMP_ERROR_*`` code.
+
+
 .. raw:: pdf
 
     PageBreak

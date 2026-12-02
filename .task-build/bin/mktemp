@@ -1,0 +1,11 @@
+#!/bin/sh
+# Local verification shim: the sandbox blocks the Darwin user temp dir that
+# the system mktemp uses.  Not part of the deliverable.
+d="${TMPDIR:-}"
+if [ -z "$d" ]; then
+	d="$(dirname "$0")/../tmp"
+fi
+mkdir -p "$d" 2>/dev/null || d="."
+f="$d/runsh-$$-$RANDOM.log"
+: > "$f"
+echo "$f"
