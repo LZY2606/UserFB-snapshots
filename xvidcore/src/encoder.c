@@ -50,6 +50,9 @@
 #include "utils/mem_align.h"
 
 # include "motion/motion_smp.h"
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+#include "motion/temporal_aq.h"
+#endif
 
 
 /*****************************************************************************
@@ -148,6 +151,16 @@ enc_create(xvid_enc_create_t * create)
 
 	if (create->width<=0 || create->height<=0)
 		return XVID_ERR_FAIL;
+
+	/* global temporal AQ: reject unsupported configurations instead of
+	 * silently downgrading them */
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	if (create->global & XVID_GLOBAL_TEMPORAL_AQ) {
+		int taq_err = temporal_aq_validate_create(create);
+		if (taq_err)
+			return taq_err;
+	}
+#endif
 
 	/* allocate encoder struct */
 
@@ -511,6 +524,17 @@ enc_create(xvid_enc_create_t * create)
 		create->num_threads = 0;
 	}
 
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	if (create->global & XVID_GLOBAL_TEMPORAL_AQ) {
+		pEnc->temporal_aq =
+			temporal_aq_create(create->width, create->height);
+		if (pEnc->temporal_aq == NULL) {
+			temporal_aq_destroy(pEnc->temporal_aq);
+			goto xvid_err_memory5;
+		}
+	}
+#endif
+
 	create->handle = (void *) pEnc;
 
 	init_timer();
@@ -734,6 +758,11 @@ enc_destroy(Encoder * pEnc)
 			xvid_free(pEnc->smpData[i].complete_count_self);
 	}
 	xvid_free(pEnc->smpData);
+
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	if (pEnc->temporal_aq)
+		temporal_aq_destroy(pEnc->temporal_aq);
+#endif
 
 	xvid_free(pEnc);
 
@@ -1063,6 +1092,63 @@ enc_encode(Encoder * pEnc,
 
 	if (XVID_VERSION_MAJOR(xFrame->version) != 1 || (stats && XVID_VERSION_MAJOR(stats->version) != 1))	/* v1.x.x */
 		return XVID_ERR_VERSION;
+
+	/* Global temporal AQ: keep the bounded three-input window in front
+	 * of the production encoder.  Each picture is still encoded exactly
+	 * once by the regular code path below. */
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	if (pEnc->temporal_aq != NULL && !pEnc->taq_inside) {
+		TemporalAQ *taq = (TemporalAQ *) pEnc->temporal_aq;
+		xvid_enc_frame_t work;
+		int ret;
+
+		if (xFrame->input.csp == XVID_CSP_NULL) {
+			temporal_aq_begin_flush(taq);
+		} else {
+			int taq_err;
+
+			if (temporal_aq_flushing(taq))
+				return XVID_ERR_END;
+
+			taq_err = temporal_aq_validate_frame(taq, xFrame);
+			if (taq_err)
+				return taq_err;
+
+			taq_err = temporal_aq_accept(taq, xFrame);
+			if (taq_err)
+				return taq_err;
+		}
+
+		if (!temporal_aq_drain(taq, &work)) {
+			if (temporal_aq_flushing(taq) &&
+				temporal_aq_pending(taq) == 0)
+				return XVID_ERR_END;
+			return 0;	/* window still filling: encoder lag */
+		}
+
+		/* The emitted bitstream always goes to the buffer supplied on
+		 * this call; the copied frame only carries coding parameters. */
+		work.bitstream = xFrame->bitstream;
+		work.length = xFrame->length;
+		work.version = xFrame->version;
+
+		pEnc->taq_inside = 1;
+		ret = enc_encode(pEnc, &work, stats);
+		pEnc->taq_inside = 0;
+
+		xFrame->out_flags = work.out_flags;
+
+		if (ret >= 0) {
+			/* Feed the real reconstruction back before the next root is
+			 * planned.  Queued I-frames cannot touch this state early. */
+			temporal_aq_after_encode(taq,
+									 pEnc->current->image.y,
+									 pEnc->mbParam.edged_width,
+									 work.quant);
+		}
+		return ret;
+	}
+#endif
 
 	xFrame->out_flags = 0;
 
@@ -1662,6 +1748,11 @@ FrameCodeI(Encoder * pEnc,
 
 	call_plugins(pEnc, pEnc->current, NULL, XVID_PLG_FRAME, NULL, NULL, NULL);
 
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	/* temporal AQ: overwrite the uniform QP with the planned chain */
+	temporal_aq_apply_mb_quant(pEnc);
+#endif
+
 	SetMacroblockQuants(&pEnc->mbParam, pEnc->current);
 
 	BitstreamWriteVolHeader(bs, &pEnc->mbParam, pEnc->current, num_slices);
@@ -1963,6 +2054,11 @@ FrameCodeP(Encoder * pEnc, Bitstream * bs)
 	}
 
 	call_plugins(pEnc, pEnc->current, NULL, XVID_PLG_FRAME, NULL, NULL, NULL);
+
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	/* temporal AQ: overwrite the uniform QP with the planned chain */
+	temporal_aq_apply_mb_quant(pEnc);
+#endif
 
 	SetMacroblockQuants(&pEnc->mbParam, current);
 

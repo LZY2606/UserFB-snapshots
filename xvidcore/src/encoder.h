@@ -221,6 +221,12 @@ typedef struct
 	float fMvPrevSigma;
 
 	int num_slices;			/* number of slices to code */
+
+#ifdef XVID_FEATURE_TEMPORAL_AQ
+	/* global temporal adaptive quantization (XVID_GLOBAL_TEMPORAL_AQ) */
+	void *temporal_aq;		/* TemporalAQ* when enabled, NULL otherwise */
+	int taq_inside;			/* guard against re-entering the window path */
+#endif
 } Encoder;
 
 /*****************************************************************************

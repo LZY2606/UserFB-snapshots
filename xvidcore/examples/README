@@ -72,3 +72,32 @@ Examples :
 This is a tool to conduct unit testing and profiling of the signal 
 processing functions used internally within libxvidcore.
 
+
+** temporal_aq_demo.c
+----------------------------------------------------------------------
+This example exercises the XVID_GLOBAL_TEMPORAL_AQ feature declared in
+xvid.h. It generates a synthetic YUV 4:2:0 sequence containing moving,
+static and occluded texture and writes the encoded MPEG-4 stream to the
+path given on the command line:
+
+  ./temporal_aq_demo stream.m4v
+
+Two-frame lookahead (bounded three-input window)
+  Every non-NULL input is copied together with its frame parameters, so
+  the caller may release or reuse its buffers immediately. The encoder
+  only emits the oldest held picture once three inputs are held, so the
+  first two encode calls return zero bytes. Sending an input with
+  csp == XVID_CSP_NULL stops intake and drains the remaining one or two
+  pictures; the call after the final output returns XVID_ERR_END.
+
+Coded-error feedback
+  When a P picture is planned as the window root, its root boundary
+  term is corrected with the squared luma error between the previous
+  source picture and that picture's real encoder reconstruction,
+  sampled through the same half-pel motion field and normalized by the
+  previous base quantizer. Feedback is installed only after a frame
+  finishes encoding: queued I pictures cannot erase an older prefix's
+  feedback and window sliding never accumulates importance twice.
+  The demo prints the accepted/encoded counters, the three diagnostic
+  masses (feedback_mass, propagated_mass, projection_cost) and the
+  planned per-macroblock quantizer chain after every call.

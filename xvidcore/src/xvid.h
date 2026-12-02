@@ -642,8 +642,12 @@ XVID_IMPEXP int XVID_CALL xvid_encore(void *handle, int opt, void *param1, void 
 #define XVID_GLOBAL_VOL_AT_IVOP       (1<<3) /* write vol at every ivop: WIN32/divx compatibility */
 #define XVID_GLOBAL_FORCE_VOL         (1<<4) /* when vol-based parameters are changed, insert an ivop NOT recommended */
 #endif
-#define XVID_GLOBAL_DIVX5_USERDATA    (1<<5) /* write divx5 userdata string 
+#define XVID_GLOBAL_DIVX5_USERDATA    (1<<5) /* write divx5 userdata string
                                                 this is implied if XVID_GLOBAL_PACKED is set */
+#define XVID_GLOBAL_TEMPORAL_AQ       (1<<6) /* global temporal adaptive quantization:
+                                                bounded three-input lookahead window with
+                                                per-macroblock importance propagation;
+                                                see motion/temporal_aq.h for the restrictions */
 
 /*----------------------------------------------------------------------------
  * "VOL" flags

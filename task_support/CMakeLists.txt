@@ -50,6 +50,7 @@ set(SOURCES
 add_library(xvidcore STATIC ${SOURCES})
 if(TASK_TARGET)
  target_sources(xvidcore PRIVATE ../xvidcore/src/motion/temporal_aq.c)
+ target_compile_definitions(xvidcore PRIVATE XVID_FEATURE_TEMPORAL_AQ)
 endif()
 target_compile_definitions(xvidcore PRIVATE ARCH_IS_GENERIC ARCH_IS_64BIT HAVE_PTHREAD)
 target_include_directories(xvidcore PUBLIC ../xvidcore/src)
