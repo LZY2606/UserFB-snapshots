@@ -209,6 +209,62 @@ bool pb_decode_double_as_float(pb_istream_t *stream, float *dest);
 bool pb_make_string_substream(pb_istream_t *stream, pb_istream_t *substream);
 bool pb_close_string_substream(pb_istream_t *stream, pb_istream_t *substream);
 
+/**********************************************************
+ * Per-field full consumption policy for callback fields *
+ **********************************************************/
+
+/* Describes how length-delimited (PB_WT_STRING) callback fields are checked
+ * for full consumption of their limited substream.
+ *
+ * The legacy behaviour is kept when no policy is attached: a field callback
+ * only has to make progress and pb_close_string_substream() drains whatever
+ * is left.
+ *
+ * If 'strict' returns true for a field, the whole substream must be consumed
+ * by successful callback invocations. A single-value callback that makes no
+ * progress, a short read inside the substream, or a successful return with
+ * bytes still unconsumed are all reported as errors, and the parent stream is
+ * marked unreadable instead of treating the remaining bytes as later fields.
+ *
+ * 'allow_ignore' may return true for an individual field to explicitly permit
+ * an unconsumed tail. It is consulted once before the field callback; the
+ * ignore applies only to that field on this decode level. A nested message
+ * decode starts with its own policy scope and cannot set or clear the policy
+ * of its parent field.
+ */
+typedef struct pb_callback_consume_s pb_callback_consume_t;
+struct pb_callback_consume_s {
+    bool (*strict)(const pb_field_iter_t *field, void *arg);
+    bool (*allow_ignore)(const pb_field_iter_t *field, void *arg);
+    void *arg;
+};
+
+/* Decode context. Pass an initialized one to pb_decode_with_policy().
+ * A zero-initialized context keeps the legacy callback behaviour. */
+typedef struct pb_decode_ctx_s {
+    const pb_callback_consume_t *consume;
+} pb_decode_ctx_t;
+
+#define PB_DECODE_CTX_INIT {NULL}
+
+/* Like pb_decode_ex(), but applies the per-field consumption policy while
+ * decoding. Nested submessages inherit a fresh scope of the same policy. */
+bool pb_decode_with_policy(pb_istream_t *stream, const pb_msgdesc_t *fields,
+                           void *dest_struct, unsigned int flags,
+                           const pb_decode_ctx_t *ctx);
+
+/* Called from inside a field callback to request, for the field currently
+ * being decoded, that an unconsumed tail be ignored. Only succeeds when the
+ * active policy's allow_ignore hook has explicitly granted this field an
+ * ignore. The signal is consumed once and never reaches parent or nested
+ * levels.
+ *
+ * The signal is tracked per in-progress callback using a save/restore slot, so
+ * nested (including submessage) callbacks are handled correctly. Like the rest
+ * of nanopb, a single decode must not be driven from several threads at once.
+ */
+bool pb_ignore_callback_remainder(pb_istream_t *stream);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

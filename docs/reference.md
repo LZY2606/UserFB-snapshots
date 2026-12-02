@@ -943,6 +943,39 @@ for any pointer type fields. In this case, you have to call
 the message. On error return `pb_decode_ex` will release the memory
 itself.
 
+### pb_decode_with_policy
+
+Same as [pb_decode_ex](#pb_decode_ex), but attaches a per-field full
+consumption policy for length-delimited callback fields.
+
+    bool pb_decode_with_policy(pb_istream_t *stream, const pb_msgdesc_t *fields,
+                               void *dest_struct, unsigned int flags,
+                               const pb_decode_ctx_t *ctx);
+
+The `pb_decode_ctx_t` holds a pointer to a `pb_callback_consume_t`
+policy. A zero-initialized context, or a `NULL` policy, keeps the legacy
+behaviour in which the field callback only has to make progress and the
+remaining substream bytes are drained automatically when the substream
+closes.
+
+If the policy's `strict` hook returns true for a field, the whole field
+substream must be consumed by successful callback invocations. A
+repeated packed field may still be delivered through several callbacks
+as long as each invocation advances the substream; a single-value
+callback that makes no progress, an input short read, or a successful
+return with bytes left is an error. On such an error, or when the
+application callback returns false, the parent stream is marked
+unreadable and the original first error is retained, so the remaining
+bytes cannot be parsed as subsequent fields.
+
+The `allow_ignore` hook may grant an individual field permission to
+leave an unconsumed tail. It is consulted once before the field
+callback; the grant applies only to that field on that decode level. A
+field callback requests the granted ignore by calling
+`pb_ignore_callback_remainder()`. Nested message decodes start with
+their own ignore scope, so a nested callback cannot set or clear the
+policy of a parent field.
+
 ### pb_release
 
 Releases any dynamically allocated fields:

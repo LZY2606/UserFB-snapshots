@@ -22,23 +22,25 @@
  * Declarations internal to this file *
  **************************************/
 
+struct pb_decode_state_s;
+
 static bool checkreturn buf_read(pb_istream_t *stream, pb_byte_t *buf, size_t count);
 static bool checkreturn pb_decode_varint32_eof(pb_istream_t *stream, uint32_t *dest, bool *eof);
 static bool checkreturn read_raw_value(pb_istream_t *stream, pb_wire_type_t wire_type, pb_byte_t *buf, size_t *size);
-static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field);
-static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field);
-static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field);
-static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field);
-static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field);
-static bool checkreturn default_extension_decoder(pb_istream_t *stream, pb_extension_t *extension, uint32_t tag, pb_wire_type_t wire_type);
-static bool checkreturn decode_extension(pb_istream_t *stream, uint32_t tag, pb_wire_type_t wire_type, pb_extension_t *extension);
+static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, struct pb_decode_state_s *st);
+static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, struct pb_decode_state_s *st);
+static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, struct pb_decode_state_s *st);
+static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, struct pb_decode_state_s *st);
+static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, struct pb_decode_state_s *st);
+static bool checkreturn default_extension_decoder(pb_istream_t *stream, pb_extension_t *extension, uint32_t tag, pb_wire_type_t wire_type, struct pb_decode_state_s *st);
+static bool checkreturn decode_extension(pb_istream_t *stream, uint32_t tag, pb_wire_type_t wire_type, pb_extension_t *extension, struct pb_decode_state_s *st);
 static bool pb_field_set_to_default(pb_field_iter_t *field);
 static bool pb_message_set_to_defaults(pb_field_iter_t *iter);
 static bool checkreturn pb_dec_bool(pb_istream_t *stream, const pb_field_iter_t *field);
 static bool checkreturn pb_dec_varint(pb_istream_t *stream, const pb_field_iter_t *field);
 static bool checkreturn pb_dec_bytes(pb_istream_t *stream, const pb_field_iter_t *field);
 static bool checkreturn pb_dec_string(pb_istream_t *stream, const pb_field_iter_t *field);
-static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_iter_t *field);
+static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_iter_t *field, struct pb_decode_state_s *st);
 static bool checkreturn pb_dec_fixed_length_bytes(pb_istream_t *stream, const pb_field_iter_t *field);
 static bool checkreturn pb_skip_varint(pb_istream_t *stream);
 static bool checkreturn pb_skip_string(pb_istream_t *stream);
@@ -61,6 +63,78 @@ static void pb_release_single_field(pb_field_iter_t *field);
 typedef struct {
     uint32_t bitfield[(PB_MAX_REQUIRED_FIELDS + 31) / 32];
 } pb_fields_seen_t;
+
+/* Decode-level state, threaded through the field decoding functions.
+ *
+ * Holds the per-field full-consumption policy and the ignore signal for the
+ * field currently being decoded. Every nested message decode gets its own
+ * state with a fresh ignore scope, so a nested callback can neither set nor
+ * clear the policy of its parent field.
+ */
+typedef struct pb_decode_state_s {
+    const pb_callback_consume_t *consume;
+    uint32_t ignore_tag;  /* Tag granted an explicit ignore, 0 = none */
+    bool ignore_used;     /* The field callback accepted the ignore */
+    bool unreadable;      /* The consumption contract was violated */
+} pb_decode_state_t;
+
+/* User field callbacks keep their fixed signature, so the state for an
+ * in-progress callback is published through this save/restore slot. It is
+ * only valid while a user callback is running and is restored afterwards. */
+static pb_decode_state_t *pb_active_state = NULL;
+
+bool pb_ignore_callback_remainder(pb_istream_t *stream)
+{
+    PB_UNUSED(stream);
+    if (pb_active_state == NULL || pb_active_state->ignore_tag == 0)
+        return false;
+    pb_active_state->ignore_used = true;
+    return true;
+}
+
+static bool checkreturn pb_invoke_field_callback(pb_istream_t *substream,
+    pb_field_iter_t *field, pb_decode_state_t *st)
+{
+    pb_decode_state_t *saved = pb_active_state;
+    bool status;
+    pb_active_state = st;
+    status = field->descriptor->field_callback(substream, NULL, field);
+    pb_active_state = saved;
+    return status;
+}
+
+/* Stream read callback installed when a field callback fails the consumption
+ * contract. Any further read fails with an "io error" instead of letting the
+ * remaining bytes be parsed as subsequent fields. PB_SET_ERROR keeps the
+ * original first error in place. */
+#ifndef PB_BUFFER_ONLY
+static bool checkreturn pb_unreadable_read(pb_istream_t *stream, pb_byte_t *buf, size_t count)
+{
+    PB_UNUSED(buf);
+    PB_UNUSED(count);
+    PB_RETURN_ERROR(stream, "io error");
+}
+#endif
+
+static void pb_mark_unreadable(pb_istream_t *stream)
+{
+#ifndef PB_BUFFER_ONLY
+    stream->callback = &pb_unreadable_read;
+#else
+    /* Buffer-only streams have no callback slot; force every pb_read() to
+     * fail the end-of-stream check instead. */
+    stream->bytes_left = 0;
+#endif
+}
+
+/* Record a consumption-contract violation: forbid further reads on this
+ * stream and remember the condition so nested message decodes can propagate
+ * it to every ancestor stream. */
+static void pb_fail_unreadable(pb_istream_t *stream, pb_decode_state_t *st)
+{
+    pb_mark_unreadable(stream);
+    st->unreadable = true;
+}
 
 /*******************************
  * pb_istream_t implementation *
@@ -428,7 +502,7 @@ bool checkreturn pb_close_string_substream(pb_istream_t *stream, pb_istream_t *s
  * Decode a single field *
  *************************/
 
-static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field)
+static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, pb_decode_state_t *st)
 {
     switch (PB_LTYPE(field->type))
     {
@@ -486,7 +560,7 @@ static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t 
             if (wire_type != PB_WT_STRING)
                 PB_RETURN_ERROR(stream, "wrong wire type");
 
-            return pb_dec_submessage(stream, field);
+            return pb_dec_submessage(stream, field, st);
 
         case PB_LTYPE_FIXED_LENGTH_BYTES:
             if (wire_type != PB_WT_STRING)
@@ -499,17 +573,17 @@ static bool checkreturn decode_basic_field(pb_istream_t *stream, pb_wire_type_t 
     }
 }
 
-static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field)
+static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, pb_decode_state_t *st)
 {
     switch (PB_HTYPE(field->type))
     {
         case PB_HTYPE_REQUIRED:
-            return decode_basic_field(stream, wire_type, field);
-            
+            return decode_basic_field(stream, wire_type, field, st);
+
         case PB_HTYPE_OPTIONAL:
             if (field->pSize != NULL)
                 *(bool*)field->pSize = true;
-            return decode_basic_field(stream, wire_type, field);
+            return decode_basic_field(stream, wire_type, field, st);
     
         case PB_HTYPE_REPEATED:
             if (wire_type == PB_WT_STRING
@@ -526,7 +600,7 @@ static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t
 
                 while (substream.bytes_left > 0 && *size < field->array_size)
                 {
-                    if (!decode_basic_field(&substream, PB_WT_PACKED, field))
+                    if (!decode_basic_field(&substream, PB_WT_PACKED, field, st))
                     {
                         status = false;
                         break;
@@ -564,7 +638,7 @@ static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t
                     }
                 }
 
-                return decode_basic_field(stream, wire_type, field);
+                return decode_basic_field(stream, wire_type, field, st);
             }
 
         case PB_HTYPE_ONEOF:
@@ -595,7 +669,7 @@ static bool checkreturn decode_static_field(pb_istream_t *stream, pb_wire_type_t
             }
             *(pb_size_t*)field->pSize = field->tag;
 
-            return decode_basic_field(stream, wire_type, field);
+            return decode_basic_field(stream, wire_type, field, st);
 
         default:
             PB_RETURN_ERROR(stream, "invalid field type");
@@ -669,11 +743,12 @@ static void initialize_pointer_field(void *pItem, pb_field_iter_t *field)
 }
 #endif
 
-static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field)
+static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, pb_decode_state_t *st)
 {
 #ifndef PB_ENABLE_MALLOC
     PB_UNUSED(wire_type);
     PB_UNUSED(field);
+    PB_UNUSED(st);
     PB_RETURN_ERROR(stream, "no malloc support");
 #else
     switch (PB_HTYPE(field->type))
@@ -691,7 +766,7 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
             {
                 /* pb_dec_string and pb_dec_bytes handle allocation themselves */
                 field->pData = field->pField;
-                return decode_basic_field(stream, wire_type, field);
+                return decode_basic_field(stream, wire_type, field, st);
             }
             else if (PB_LTYPE_IS_SUBMSG(field->type) && *(void**)field->pField != NULL)
             {
@@ -700,7 +775,7 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
                  * If a different oneof member was set before, it has already
                  * been released by pb_release_union_field(). */
                 field->pData = *(void**)field->pField;
-                return decode_basic_field(stream, wire_type, field);
+                return decode_basic_field(stream, wire_type, field, st);
             }
             else
             {
@@ -723,9 +798,9 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
                     }
                 }
 
-                return decode_basic_field(stream, wire_type, field);
+                return decode_basic_field(stream, wire_type, field, st);
             }
-    
+
         case PB_HTYPE_REPEATED:
             if (wire_type == PB_WT_STRING
                 && PB_LTYPE(field->type) <= PB_LTYPE_LAST_PACKABLE)
@@ -777,7 +852,7 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
                         break;
                     }
                     initialize_pointer_field(field->pData, field);
-                    if (!decode_basic_field(&substream, PB_WT_PACKED, field))
+                    if (!decode_basic_field(&substream, PB_WT_PACKED, field, st))
                     {
                         status = false;
                         break;
@@ -824,7 +899,7 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
                 field->pData = *(char**)field->pField + field->data_size * (*size);
                 (*size)++;
                 initialize_pointer_field(field->pData, field);
-                return decode_basic_field(stream, wire_type, field);
+                return decode_basic_field(stream, wire_type, field, st);
             }
 
         default:
@@ -833,7 +908,7 @@ static bool checkreturn decode_pointer_field(pb_istream_t *stream, pb_wire_type_
 #endif
 }
 
-static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field)
+static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, pb_decode_state_t *st)
 {
     /* Clear any data that may have been decoded for another oneof field
      * that has come before this callback field.
@@ -860,7 +935,9 @@ static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type
     {
         pb_istream_t substream;
         size_t prev_bytes_left;
-        
+        bool strict = st->consume != NULL && st->consume->strict != NULL &&
+                      st->consume->strict(field, st->consume->arg);
+
         if (!pb_make_string_substream(stream, &substream))
             return false;
 
@@ -879,17 +956,77 @@ static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type
                 }
             }
         }
-        
+
+        /* The ignore signal is scoped to this field of this decode level.
+         * Only a strict field can be granted an explicit ignore, and the
+         * grant is decided before the application callback runs. */
+        st->ignore_tag = 0;
+        st->ignore_used = false;
+        if (strict && st->consume->allow_ignore != NULL &&
+            st->consume->allow_ignore(field, st->consume->arg))
+        {
+            st->ignore_tag = field->tag;
+        }
+
         do
         {
             prev_bytes_left = substream.bytes_left;
-            if (!field->descriptor->field_callback(&substream, NULL, field))
+            if (!pb_invoke_field_callback(&substream, field, st))
             {
+                /* Application callback failure. The parent stream cannot
+                 * prove byte count and read state are still aligned, so end
+                 * the decode and forbid further reads instead of presenting
+                 * the remaining bytes as subsequent fields. PB_SET_ERROR
+                 * keeps the original first error in place. */
                 PB_SET_ERROR(stream, substream.errmsg ? substream.errmsg : "callback failed");
+                st->ignore_tag = 0;
+                pb_fail_unreadable(stream, st);
                 return false;
             }
-        } while (substream.bytes_left > 0 && substream.bytes_left < prev_bytes_left);
-        
+
+            if (substream.bytes_left == prev_bytes_left)
+            {
+                /* The callback made no progress on this invocation. */
+                if (substream.bytes_left == 0)
+                    break; /* Substream fully consumed. */
+
+                if (st->ignore_used)
+                    break; /* Host explicitly allowed ignoring the tail. */
+
+                if (strict)
+                {
+                    /* A single value without progress must not be treated as
+                     * consumption of the whole field. Repeated packed fields
+                     * are allowed multiple callbacks only while each one
+                     * actually advances the substream.
+                     *
+                     * Try to drain the remainder first so that an input short
+                     * read is reported with its original IO error rather than
+                     * the consumption error. */
+                    if (!pb_read(&substream, NULL, substream.bytes_left))
+                    {
+                        PB_SET_ERROR(stream, substream.errmsg ? substream.errmsg : "io error");
+                        st->ignore_tag = 0;
+                        pb_fail_unreadable(stream, st);
+                        return false;
+                    }
+
+                    st->ignore_tag = 0;
+                    PB_SET_ERROR(stream, "callback did not consume field");
+                    pb_fail_unreadable(stream, st);
+                    return false;
+                }
+
+                /* Legacy behaviour: stop invoking and let
+                 * pb_close_string_substream() drain the remainder. */
+                break;
+            }
+        } while (substream.bytes_left > 0);
+
+        st->ignore_tag = 0;
+
+        /* Fully consumed, explicitly ignored, or legacy mode: closing
+         * realigns the parent stream and the decode continues. */
         if (!pb_close_string_substream(stream, &substream))
             return false;
 
@@ -904,16 +1041,16 @@ static bool checkreturn decode_callback_field(pb_istream_t *stream, pb_wire_type
         pb_istream_t substream;
         pb_byte_t buffer[10];
         size_t size = sizeof(buffer);
-        
+
         if (!read_raw_value(stream, wire_type, buffer, &size))
             return false;
         substream = pb_istream_from_buffer(buffer, size);
-        
-        return field->descriptor->field_callback(&substream, NULL, field);
+
+        return pb_invoke_field_callback(&substream, field, st);
     }
 }
 
-static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field)
+static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_type, pb_field_iter_t *field, pb_decode_state_t *st)
 {
 #ifdef PB_ENABLE_MALLOC
     /* When decoding an oneof field, check if there is old data that must be
@@ -928,13 +1065,13 @@ static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_t
     switch (PB_ATYPE(field->type))
     {
         case PB_ATYPE_STATIC:
-            return decode_static_field(stream, wire_type, field);
-        
+            return decode_static_field(stream, wire_type, field, st);
+
         case PB_ATYPE_POINTER:
-            return decode_pointer_field(stream, wire_type, field);
-        
+            return decode_pointer_field(stream, wire_type, field, st);
+
         case PB_ATYPE_CALLBACK:
-            return decode_callback_field(stream, wire_type, field);
+            return decode_callback_field(stream, wire_type, field, st);
         
         default:
             PB_RETURN_ERROR(stream, "invalid field type");
@@ -945,7 +1082,8 @@ static bool checkreturn decode_field(pb_istream_t *stream, pb_wire_type_t wire_t
  * pointer in the extension->type->arg field, pointing to a message with
  * only one field in it.  */
 static bool checkreturn default_extension_decoder(pb_istream_t *stream,
-    pb_extension_t *extension, uint32_t tag, pb_wire_type_t wire_type)
+    pb_extension_t *extension, uint32_t tag, pb_wire_type_t wire_type,
+    pb_decode_state_t *st)
 {
     pb_field_iter_t iter;
 
@@ -956,23 +1094,24 @@ static bool checkreturn default_extension_decoder(pb_istream_t *stream,
         return true;
 
     extension->found = true;
-    return decode_field(stream, wire_type, &iter);
+    return decode_field(stream, wire_type, &iter, st);
 }
 
 /* Try to decode an unknown field as an extension field. Tries each extension
  * decoder in turn, until one of them handles the field or loop ends. */
 static bool checkreturn decode_extension(pb_istream_t *stream,
-    uint32_t tag, pb_wire_type_t wire_type, pb_extension_t *extension)
+    uint32_t tag, pb_wire_type_t wire_type, pb_extension_t *extension,
+    pb_decode_state_t *st)
 {
     size_t pos = stream->bytes_left;
-    
+
     while (extension != NULL && pos == stream->bytes_left)
     {
         bool status;
         if (extension->type->decode)
             status = extension->type->decode(stream, extension, tag, wire_type);
         else
-            status = default_extension_decoder(stream, extension, tag, wire_type);
+            status = default_extension_decoder(stream, extension, tag, wire_type, st);
 
         if (!status)
             return false;
@@ -1109,8 +1248,11 @@ static bool pb_message_set_to_defaults(pb_field_iter_t *iter)
 
         if (tag != 0 && iter->tag == tag)
         {
+            /* Default values always use the legacy callback behaviour. */
+            pb_decode_state_t default_state = {NULL, 0, false, false};
+
             /* We have a default value for this field in the defstream */
-            if (!decode_field(&defstream, wire_type, iter))
+            if (!decode_field(&defstream, wire_type, iter, &default_state))
                 return false;
             if (!pb_decode_tag(&defstream, &wire_type, &tag, &eof))
                 return false;
@@ -1145,7 +1287,7 @@ static bool checkreturn decode_next_tag(pb_istream_t *stream, unsigned int flags
     return false;
 }
 
-static bool checkreturn pb_decode_inner(pb_istream_t *stream, const pb_msgdesc_t *fields, void *dest_struct, unsigned int flags)
+static bool checkreturn pb_decode_inner(pb_istream_t *stream, const pb_msgdesc_t *fields, void *dest_struct, unsigned int flags, pb_decode_state_t *st)
 {
     /* If the message contains extension fields, the extension handlers
      * are called when tag number is >= extension_range_start. This precheck
@@ -1219,7 +1361,7 @@ static bool checkreturn pb_decode_inner(pb_istream_t *stream, const pb_msgdesc_t
             {
                 size_t pos = stream->bytes_left;
 
-                if (!decode_extension(stream, tag, wire_type, extensions))
+                if (!decode_extension(stream, tag, wire_type, extensions, st))
                     return false;
 
                 if (pos != stream->bytes_left)
@@ -1278,7 +1420,7 @@ static bool checkreturn pb_decode_inner(pb_istream_t *stream, const pb_msgdesc_t
             fields_seen.bitfield[iter.required_field_index >> 5] |= tmp;
         }
 
-        if (!decode_field(stream, wire_type, &iter))
+        if (!decode_field(stream, wire_type, &iter, st))
             return false;
     }
 
@@ -1328,13 +1470,14 @@ static bool checkreturn pb_decode_inner(pb_istream_t *stream, const pb_msgdesc_t
     return true;
 }
 
-bool checkreturn pb_decode_ex(pb_istream_t *stream, const pb_msgdesc_t *fields, void *dest_struct, unsigned int flags)
+static bool checkreturn pb_decode_ex_with_state(pb_istream_t *stream, const pb_msgdesc_t *fields,
+    void *dest_struct, unsigned int flags, pb_decode_state_t *st)
 {
     bool status;
 
     if ((flags & PB_DECODE_DELIMITED) == 0)
     {
-      status = pb_decode_inner(stream, fields, dest_struct, flags);
+      status = pb_decode_inner(stream, fields, dest_struct, flags, st);
     }
     else
     {
@@ -1342,18 +1485,54 @@ bool checkreturn pb_decode_ex(pb_istream_t *stream, const pb_msgdesc_t *fields, 
       if (!pb_make_string_substream(stream, &substream))
         return false;
 
-      status = pb_decode_inner(&substream, fields, dest_struct, flags);
+      status = pb_decode_inner(&substream, fields, dest_struct, flags, st);
+
+      if (st->unreadable)
+      {
+          /* The failure happened inside the delimited substream: mark the
+           * caller's stream unreadable as well and keep the first error. */
+          PB_SET_ERROR(stream, substream.errmsg ? substream.errmsg : "io error");
+          pb_mark_unreadable(stream);
+      }
 
       if (!pb_close_string_substream(stream, &substream))
         status = false;
     }
-    
+
 #ifdef PB_ENABLE_MALLOC
     if (!status)
         pb_release(fields, dest_struct);
 #endif
-    
+
     return status;
+}
+
+bool checkreturn pb_decode_ex(pb_istream_t *stream, const pb_msgdesc_t *fields, void *dest_struct, unsigned int flags)
+{
+    /* No policy attached: keep the legacy callback behaviour. */
+    pb_decode_state_t legacy_state = {NULL, 0, false, false};
+    return pb_decode_ex_with_state(stream, fields, dest_struct, flags, &legacy_state);
+}
+
+bool checkreturn pb_decode_with_policy(pb_istream_t *stream, const pb_msgdesc_t *fields,
+                                       void *dest_struct, unsigned int flags,
+                                       const pb_decode_ctx_t *ctx)
+{
+    pb_decode_state_t st;
+
+    if (ctx == NULL)
+    {
+        st.consume = NULL;
+    }
+    else
+    {
+        st.consume = ctx->consume;
+    }
+    st.ignore_tag = 0;
+    st.ignore_used = false;
+    st.unreadable = false;
+
+    return pb_decode_ex_with_state(stream, fields, dest_struct, flags, &st);
 }
 
 bool checkreturn pb_decode(pb_istream_t *stream, const pb_msgdesc_t *fields, void *dest_struct)
@@ -1758,7 +1937,7 @@ static bool checkreturn pb_dec_string(pb_istream_t *stream, const pb_field_iter_
     return true;
 }
 
-static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_iter_t *field)
+static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_iter_t *field, pb_decode_state_t *st)
 {
     bool status = true;
     bool submsg_consumed = false;
@@ -1766,10 +1945,10 @@ static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_i
 
     if (!pb_make_string_substream(stream, &substream))
         return false;
-    
+
     if (field->submsg_desc == NULL)
         PB_RETURN_ERROR(stream, "invalid field descriptor");
-    
+
     /* Submessages can have a separate message-level callback that is called
      * before decoding the message. Typically it is used to set callback fields
      * inside oneofs. Required fields have no callback slot. Extension fields
@@ -1795,6 +1974,10 @@ static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_i
     {
         unsigned int flags = PB_DECODE_DELIMITED;
 
+        /* A nested level inherits the policy but starts with its own ignore
+         * scope, so a nested callback cannot affect the parent field state. */
+        pb_decode_state_t nested_st = {st->consume, 0, false, false};
+
         /* Static required/optional fields are already initialized by top-level
          * pb_decode() and repeated/oneof fields by decode_static_field(), no
          * need to initialize them again. Single pointer submessages are
@@ -1807,9 +1990,19 @@ static bool checkreturn pb_dec_submessage(pb_istream_t *stream, const pb_field_i
             flags |= PB_DECODE_NOINIT;
         }
 
-        status = pb_decode_inner(&substream, field->submsg_desc, field->pData, flags);
+        status = pb_decode_inner(&substream, field->submsg_desc, field->pData, flags, &nested_st);
+
+        if (nested_st.unreadable)
+        {
+            /* The consumption contract failed inside the nested message.
+             * Propagate the first error and the unreadable state to every
+             * ancestor stream instead of letting the remaining outer bytes be
+             * parsed as subsequent fields. */
+            PB_SET_ERROR(stream, substream.errmsg ? substream.errmsg : "io error");
+            pb_fail_unreadable(stream, st);
+        }
     }
-    
+
     if (!pb_close_string_substream(stream, &substream))
         return false;
 
