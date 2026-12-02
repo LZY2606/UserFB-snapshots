@@ -1,0 +1,5 @@
+#include "fixture.h"
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+int main(){try{auto doc=fixture();std::string why;if(!doc->validate(&why))throw std::runtime_error(why);auto gen=mx::GlslShaderGenerator::create();mx::GenContext c(gen);sourcePaths(c);auto s=gen->generate("numeric",doc->getOutput("root"),c);auto& p=s->getStage(mx::Stage::PIXEL);const auto& src=p.getSourceCode();if(src.find("void main()") == std::string::npos||src.find("m_in1") == std::string::npos||src.find("m_in2") == std::string::npos)throw std::runtime_error("missing numeric production path");std::ofstream(".task-build/baseline.frag")<<src;std::ofstream(".task-build/baseline.vert")<<s->getStage(mx::Stage::VERTEX).getSourceCode();std::cout<<"MATERIALX_NUMERIC_BASELINE outputs="<<p.getOutputBlock(mx::HW::PIXEL_OUTPUTS).size()<<" nodes="<<s->getGraph().getNodes().size()<<" bytes="<<src.size()<<"\nNUMERIC_GLSL_GENERATED inputs=m_in1,m_in2\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}
