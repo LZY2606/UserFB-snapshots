@@ -113,9 +113,9 @@ Recorder.prototype.initEncoder = function() {
   else {
     console.log('audioWorklet support not detected. Falling back to scriptProcessor');
 
-    // Skip the first buffer
-    this.encodeBuffers = () => delete this.encodeBuffers;
-
+    // Every onaudioprocess block is forwarded with its real channel frame
+    // count; the encoder worker validates equal channel lengths and drives the
+    // same streaming pipeline used by the AudioWorklet entry.
     this.encoderNode = this.audioContext.createScriptProcessor( this.config.bufferLength, this.config.numberOfChannels, this.config.numberOfChannels );
     this.encoderNode.onaudioprocess = ({ inputBuffer }) => this.encodeBuffers( inputBuffer );
     this.encoderNode.connect( this.audioContext.destination ); // Requires connection to destination to process audio
@@ -150,6 +150,9 @@ Recorder.prototype.initWorker = function(){
         case 'page':
           this.encodedSamplePosition = data['samplePosition'];
           onPage(data['page']);
+          break;
+        case 'error':
+          this.onencodererror( new Error( data['error'] || 'encoder worker error' ) );
           break;
         case 'done':
           this.encoder.removeEventListener( "message", callback );
@@ -324,6 +327,7 @@ Recorder.prototype.onpause = function(){};
 Recorder.prototype.onresume = function(){};
 Recorder.prototype.onstart = function(){};
 Recorder.prototype.onstop = function(){};
+Recorder.prototype.onencodererror = function( error ){ console.error( 'Encoder worker error:', error ); };
 
 
 module.exports = Recorder;

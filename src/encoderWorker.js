@@ -1,12 +1,51 @@
 "use strict";
 
-const OggOpusEncoder = function( config, Module ){
+/*
+ * Frame-accurate Ogg Opus encoder worker.
+ *
+ * Both capture entries feed the exact same OggOpusEncoder flow:
+ *   - AudioWorkletProcessor.process() passes inputs[0] (one Float32Array per
+ *     channel) straight into encoder.encode().
+ *   - The ScriptProcessor worker 'encode' message passes data.buffers the same
+ *     way.
+ *
+ * A message is always described by its REAL per-channel frame count
+ * (buffers[0].length). The channel length is never inferred from the first
+ * block and then reused, so devices that switch callback quantum (short tails
+ * after a long block or long blocks after short ones) cannot cross-wire
+ * samples. Every channel of a message must have the same length; a mismatch is
+ * an explicit error. Empty blocks do not advance any counter.
+ *
+ * Resampling is a streaming pipeline. Each call into speex reports the number
+ * of input frames actually consumed and output frames actually produced; the
+ * unconsumed input tail and the sub-frame output remainder are retained in
+ * fixed-size buffers. Opus is only called once a full encoding frame (20 ms at
+ * the encoder rate) has been accumulated. At finalize the last valid samples
+ * are handed to Opus with internal zero padding to complete the tail packet.
+ *
+ * Buffer capacities are fixed windows derived from the configured frame size
+ * and sample rates; nothing here grows with recording duration.
+ *
+ * Granule accounting follows the task contract:
+ *   playable48(N) = floor(N * 48000 / originalSampleRate)  (44.1k -> 48k),
+ *                   or N when input and encoder rate are the same.
+ * The OpusHead pre-skip is recorded as OPUS_HEAD_PRE_SKIP and the final (EOS)
+ * page granule is set to preSkip + playable48(N), so
+ *   lastPageGranule - OpusHeadPreSkip === playable48(N).
+ * Tail zero padding, encoder delay alignment and end trimming never count as
+ * valid sound. The rule holds for exact-packet inputs and for recordings
+ * shorter than the pre-skip.
+ */
+
+var OPUS_HEAD_PRE_SKIP = 3840; // 80 ms at 48 kHz, matches the OpusHead field below
+
+var OggOpusEncoder = function( config, Module ){
 
   if ( !Module ) {
     throw new Error('Module with exports required to initialize an encoder instance');
   }
 
-  this.config = Object.assign({ 
+  this.config = Object.assign({
     encoderApplication: 2049, // 2048 = Voice (Lower fidelity)
                               // 2049 = Full Band Audio (Highest fidelity)
                               // 2051 = Restricted Low Delay (Lowest latency)
@@ -33,52 +72,239 @@ const OggOpusEncoder = function( config, Module ){
   this.HEAPF32 = Module.HEAPF32;
 
   this.pageIndex = 0;
-  this.granulePosition = 0;
+  this.granulePosition = 0; // Cumulative 48 kHz frames represented by encoded packets
   this.segmentData = new Uint8Array( 65025 ); // Maximum length of oggOpus data
   this.segmentDataIndex = 0;
   this.segmentTable = new Uint8Array( 255 ); // Maximum data segments
   this.segmentTableIndex = 0;
   this.framesInPage = 0;
+  this.headerType = 0;
+
+  // Fixed timing windows (per channel frames).
+  this.frameMs = this.config.encoderFrameSize;
+  this.preSkip = typeof this.config.opusPreSkip === 'number' ? this.config.opusPreSkip : OPUS_HEAD_PRE_SKIP;
+  this.opusFrameSamples = Math.round( this.config.encoderSampleRate * this.frameMs / 1000 );
+  this.granuleFrameIncrement = Math.round( 48000 * this.frameMs / 1000 ); // Ogg granules are always 48 kHz
+  this.resampleInputWindow = Math.round( this.config.originalSampleRate * this.frameMs / 1000 );
+
+  // Authoritative cumulative input counter (per-channel frames across all
+  // non-empty messages).
+  this.totalInputFrames = 0;
+  // Actual 48/encoder-rate frames produced by the resampler (diagnostic +
+  // ensures the output accumulator accounting is grounded in real values).
+  this.resampledOutputFrames = 0;
+
+  // Half-full input residual: interleaved frames the resampler did not consume
+  // from the last offered window. Capacity is one fixed input window.
+  this._inputCarry = new Float32Array( this.resampleInputWindow * this.config.numberOfChannels );
+  this._inputCarryFrames = 0;
+
+  // Half-full output residual: interleaved encoder-rate frames produced by the
+  // resampler but not yet assembled into a full Opus frame. At most
+  // (opusFrameSamples - 1) frames are retained between calls; the buffer holds
+  // two windows so an appended resampler result never overruns.
+  this._outputAccumulator = new Float32Array( this.opusFrameSamples * 2 * this.config.numberOfChannels );
+  this._outputAccumulatorFrames = 0;
 
   this.initChecksumTable();
   this.initCodec();
   this.initResampler();
 
+  // Compatibility alias: the mono fast path hands back the single channel
+  // array; the stereo prototype interleaves by the message's real length.
   if ( this.config.numberOfChannels === 1 ) {
-    this.interleave = function( buffers ) { return buffers[0]; };
+    this.interleave = function( buffers ) { return buffers[ 0 ]; };
   }
 };
 
-OggOpusEncoder.prototype.encode = function( buffers ) {
+/*
+ * Validate one incoming message. Returns its real per-channel frame count and
+ * throws an explicit Error when channels are missing or have unequal lengths.
+ */
+OggOpusEncoder.prototype.validateBuffers = function( buffers ) {
+  var channels = this.config.numberOfChannels;
 
-  // Determine bufferLength dynamically
-  if ( !this.bufferLength ) {
-    this.bufferLength = buffers[0].length;
-    this.interleavedBuffers = new Float32Array( this.bufferLength * this.config.numberOfChannels );
+  if ( !buffers || typeof buffers.length !== 'number' ) {
+    throw new Error( 'encode: buffers must be an array of channel sample arrays' );
+  }
+  if ( buffers.length < channels ) {
+    throw new Error( 'encode: expected ' + channels + ' channel array(s), received ' + buffers.length );
   }
 
-  var samples = this.interleave( buffers );
-  var sampleIndex = 0;
+  var first = buffers[ 0 ];
+  if ( !first || typeof first.length !== 'number' ) {
+    throw new Error( 'encode: channel 0 is not a sample array' );
+  }
+  var frameCount = first.length;
+  if ( !Number.isInteger( frameCount ) || frameCount < 0 ) {
+    throw new Error( 'encode: invalid channel frame count ' + frameCount );
+  }
+
+  for ( var channel = 1; channel < channels; channel++ ) {
+    var current = buffers[ channel ];
+    if ( !current || typeof current.length !== 'number' ) {
+      throw new Error( 'encode: channel ' + channel + ' is not a sample array' );
+    }
+    if ( current.length !== frameCount ) {
+      throw new Error(
+        'encode: channel length mismatch in message: channel 0 has ' + frameCount +
+        ' frames but channel ' + channel + ' has ' + current.length +
+        ' frames. All channels of one message must have the same real frame count.'
+      );
+    }
+  }
+
+  return frameCount;
+};
+
+/*
+ * Feed one capture message into the shared streaming pipeline.
+ * Returns the Ogg pages generated by this call (may be empty).
+ */
+OggOpusEncoder.prototype.encode = function( buffers ) {
+
+  var frameCount = this.validateBuffers( buffers );
+
+  // Empty blocks do not advance any counter or pipeline state.
+  if ( frameCount === 0 ) {
+    return [];
+  }
+
+  this.totalInputFrames += frameCount;
+
+  var channels = this.config.numberOfChannels;
+  var messageOffset = 0;
   var exportPages = [];
 
-  while ( sampleIndex < samples.length ) {
+  // Walk the message in fixed input windows, always prepending the carried
+  // unconsumed tail so every source frame reaches the resampler exactly once
+  // and in order.
+  while ( messageOffset < frameCount || this._inputCarryFrames > 0 ) {
 
-    var lengthToCopy = Math.min( this.resampleBufferLength - this.resampleBufferIndex, samples.length - sampleIndex );
-    this.resampleBuffer.set( samples.subarray( sampleIndex, sampleIndex+lengthToCopy ), this.resampleBufferIndex );
-    sampleIndex += lengthToCopy;
-    this.resampleBufferIndex += lengthToCopy;
+    var windowFrames = 0;
 
-    if ( this.resampleBufferIndex === this.resampleBufferLength ) {
-      this._speex_resampler_process_interleaved_float( this.resampler, this.resampleBufferPointer, this.resampleSamplesPerChannelPointer, this.encoderBufferPointer, this.encoderSamplesPerChannelPointer );
-      var packetLength = this._opus_encode_float( this.encoder, this.encoderBufferPointer, this.encoderSamplesPerChannel, this.encoderOutputPointer, this.encoderOutputMaxLength );
-      exportPages = exportPages.concat(this.segmentPacket( packetLength ));
-      this.resampleBufferIndex = 0;
+    if ( this._inputCarryFrames > 0 ) {
+      this.resampleBuffer.set(
+        this._inputCarry.subarray( 0, this._inputCarryFrames * channels ), 0 );
+      windowFrames = this._inputCarryFrames;
+      this._inputCarryFrames = 0;
+    }
 
-      this.framesInPage++;
-      if ( this.framesInPage >= this.config.maxFramesPerPage ) {
-        exportPages.push( this.generatePage() );
+    var takeFromMessage = Math.min( frameCount - messageOffset, this.resampleInputWindow - windowFrames );
+    for ( var frame = 0; frame < takeFromMessage; frame++ ) {
+      var destination = ( windowFrames + frame ) * channels;
+      for ( var channel = 0; channel < channels; channel++ ) {
+        this.resampleBuffer[ destination + channel ] = buffers[ channel ][ messageOffset + frame ];
       }
     }
+    messageOffset += takeFromMessage;
+    windowFrames += takeFromMessage;
+
+    if ( windowFrames === 0 ) {
+      break;
+    }
+
+    this.processResamplerWindow( windowFrames, exportPages );
+  }
+
+  return exportPages;
+};
+
+/*
+ * Run one resampler window, advance by the ACTUAL consumed/produced counts,
+ * retain both half-full residuals and encode every complete Opus frame.
+ */
+OggOpusEncoder.prototype.processResamplerWindow = function( windowFrames, exportPages ) {
+
+  var channels = this.config.numberOfChannels;
+
+  this.HEAP32[ this.resampleSamplesPerChannelPointer >> 2 ] = windowFrames;
+  this.HEAP32[ this.resampleOutputLengthPointer >> 2 ] = this.opusFrameSamples;
+
+  var resampleResult = this._speex_resampler_process_interleaved_float(
+    this.resampler,
+    this.resampleBufferPointer,
+    this.resampleSamplesPerChannelPointer,
+    this.resampleOutputPointer,
+    this.resampleOutputLengthPointer
+  );
+
+  if ( resampleResult !== 0 ) {
+    throw new Error( 'speex_resampler_process_interleaved_float failed with code ' + resampleResult );
+  }
+
+  var consumed = this.HEAP32[ this.resampleSamplesPerChannelPointer >> 2 ] >>> 0;
+  var produced = this.HEAP32[ this.resampleOutputLengthPointer >> 2 ] >>> 0;
+
+  if ( consumed > windowFrames ) {
+    throw new Error( 'resampler reported consuming ' + consumed + ' of ' + windowFrames + ' input frames' );
+  }
+  if ( produced > this.opusFrameSamples ) {
+    throw new Error( 'resampler reported producing ' + produced + ' frames, capacity is ' + this.opusFrameSamples );
+  }
+  if ( consumed === 0 ) {
+    throw new Error( 'resampler made no progress consuming the input window' );
+  }
+
+  // Retain the unconsumed input tail (half-full input).
+  var unconsumed = windowFrames - consumed;
+  if ( unconsumed > 0 ) {
+    this._inputCarry.set(
+      this.resampleBuffer.subarray( consumed * channels, windowFrames * channels ), 0 );
+    this._inputCarryFrames = unconsumed;
+  } else {
+    this._inputCarryFrames = 0;
+  }
+
+  // Append the actually produced output to the half-full output accumulator.
+  if ( produced > 0 ) {
+    this._outputAccumulator.set(
+      this.resampleOutputBuffer.subarray( 0, produced * channels ),
+      this._outputAccumulatorFrames * channels );
+    this._outputAccumulatorFrames += produced;
+    this.resampledOutputFrames += produced;
+  }
+
+  // Only call Opus once a complete encoding frame is available.
+  while ( this._outputAccumulatorFrames >= this.opusFrameSamples ) {
+
+    this.encoderBuffer.set(
+      this._outputAccumulator.subarray( 0, this.opusFrameSamples * channels ), 0 );
+
+    var packetLength = this._opus_encode_float(
+      this.encoder,
+      this.encoderBufferPointer,
+      this.opusFrameSamples,
+      this.encoderOutputPointer,
+      this.encoderOutputMaxLength
+    );
+
+    if ( packetLength < 0 ) {
+      throw new Error( 'opus_encode_float failed with code ' + packetLength );
+    }
+
+    this.emitPacket( packetLength, exportPages );
+
+    var remainingFrames = this._outputAccumulatorFrames - this.opusFrameSamples;
+    if ( remainingFrames > 0 ) {
+      this._outputAccumulator.copyWithin(
+        0, this.opusFrameSamples * channels, this._outputAccumulatorFrames * channels );
+    }
+    this._outputAccumulatorFrames = remainingFrames;
+  }
+};
+
+/*
+ * Lace one encoded Opus packet into Ogg segments and flush a page when the
+ * configured frame count is reached.
+ */
+OggOpusEncoder.prototype.emitPacket = function( packetLength, exportPages ) {
+  exportPages = exportPages || [];
+  exportPages.push.apply( exportPages, this.segmentPacket( packetLength ) );
+
+  this.framesInPage++;
+  if ( this.framesInPage >= this.config.maxFramesPerPage ) {
+    exportPages.push( this.generatePage() );
   }
 
   return exportPages;
@@ -86,53 +312,104 @@ OggOpusEncoder.prototype.encode = function( buffers ) {
 
 OggOpusEncoder.prototype.destroy = function() {
   if ( this.encoder ) {
-    this._free(this.encoderSamplesPerChannelPointer);
+    this._free( this.encoderSamplesPerChannelPointer );
     delete this.encoderSamplesPerChannelPointer;
-    this._free(this.encoderBufferPointer);
+    this._free( this.encoderBufferPointer );
     delete this.encoderBufferPointer;
-    this._free(this.encoderOutputPointer);
+    this._free( this.encoderOutputPointer );
     delete this.encoderOutputPointer;
-    this._free(this.resampleSamplesPerChannelPointer);
+    this._free( this.resampleSamplesPerChannelPointer );
     delete this.resampleSamplesPerChannelPointer;
-    this._free(this.resampleBufferPointer);
+    this._free( this.resampleBufferPointer );
     delete this.resampleBufferPointer;
-    this._speex_resampler_destroy(this.resampler);
+    this._free( this.resampleOutputLengthPointer );
+    delete this.resampleOutputLengthPointer;
+    this._free( this.resampleOutputPointer );
+    delete this.resampleOutputPointer;
+    this._speex_resampler_destroy( this.resampler );
     delete this.resampler;
-    this._opus_encoder_destroy(this.encoder);
+    this._opus_encoder_destroy( this.encoder );
     delete this.encoder;
   }
 };
 
+/*
+ * Flush the currently buffered Ogg page (used by pause(flush)). The sample
+ * pipeline residuals are intentionally kept so a later resume continues the
+ * same stream without re-consuming or dropping samples.
+ */
 OggOpusEncoder.prototype.flush = function() {
   var exportPage;
-  if ( this.framesInPage ) {
+  if ( this.framesInPage > 0 ) {
     exportPage = this.generatePage();
   }
-  // discard any pending data in resample buffer (only a few ms worth)
-  this.resampleBufferIndex = 0;
   return exportPage;
 };
 
+/*
+ * End of recording: hand over the last valid samples, zero-pad the final
+ * partial frame into a complete Opus packet, then emit the EOS page whose
+ * granule is aligned with the OpusHead pre-skip.
+ */
 OggOpusEncoder.prototype.encodeFinalFrame = function() {
   var exportPages = [];
+  var channels = this.config.numberOfChannels;
 
-  // Encode the data remaining in the resample buffer.
-  if ( this.resampleBufferIndex > 0 ) {
-    const dataToFill = (this.resampleBufferLength - this.resampleBufferIndex) / this.config.numberOfChannels;
-    const numBuffers = Math.ceil(dataToFill / this.bufferLength);
-
-    for ( var i = 0; i < numBuffers; i++ ) { 
-      var finalFrameBuffers = [];
-      for ( var j = 0; j < this.config.numberOfChannels; j++ ) {
-        finalFrameBuffers.push( new Float32Array( this.bufferLength ));
-      }
-      exportPages = exportPages.concat(this.encode( finalFrameBuffers ));
-    }
+  // Guard: push any carried input through the resampler. With the encode()
+  // loop this is already drained, but keep finalize robust for direct use.
+  while ( this._inputCarryFrames > 0 ) {
+    var carryFrames = this._inputCarryFrames;
+    this.resampleBuffer.set( this._inputCarry.subarray( 0, carryFrames * channels ), 0 );
+    this._inputCarryFrames = 0;
+    this.processResamplerWindow( carryFrames, exportPages );
   }
 
-  this.headerType += 4;
-  exportPages.push(this.generatePage());
+  // Emit the tail packet containing the last valid samples plus internal zero
+  // padding to a full encoding frame. Padding/delay are not valid sound.
+  if ( this._outputAccumulatorFrames > 0 ) {
+    this.encoderBuffer.fill( 0 );
+    this.encoderBuffer.set(
+      this._outputAccumulator.subarray( 0, this._outputAccumulatorFrames * channels ), 0 );
+
+    var packetLength = this._opus_encode_float(
+      this.encoder,
+      this.encoderBufferPointer,
+      this.opusFrameSamples,
+      this.encoderOutputPointer,
+      this.encoderOutputMaxLength
+    );
+
+    if ( packetLength < 0 ) {
+      throw new Error( 'opus_encode_float (final frame) failed with code ' + packetLength );
+    }
+
+    this.emitPacket( packetLength, exportPages );
+    this._outputAccumulatorFrames = 0;
+  }
+
+  // The final EOS page carries the authoritative end granule: the playable
+  // 48 kHz frame count derived from cumulative input N plus the head pre-skip
+  // (encoder delay alignment / end trimming baseline).
+  this.headerType += 4; // 4 = end of stream (preserves a possible continuation bit)
+  exportPages.push( this.generatePage( this.endGranulePosition() ) );
+
   return exportPages;
+};
+
+/*
+ * Playable 48 kHz frames for cumulative input N.
+ * 44.1 kHz -> 48 kHz ratio is 48000/44100 = 160/147.
+ */
+OggOpusEncoder.prototype.playableFrameCount = function() {
+  var inputRate = this.config.originalSampleRate;
+  if ( inputRate === 48000 || inputRate === this.config.encoderSampleRate ) {
+    return this.totalInputFrames;
+  }
+  return Math.floor( this.totalInputFrames * 48000 / inputRate );
+};
+
+OggOpusEncoder.prototype.endGranulePosition = function() {
+  return this.preSkip + this.playableFrameCount();
 };
 
 OggOpusEncoder.prototype.getChecksum = function( data ){
@@ -164,7 +441,7 @@ OggOpusEncoder.prototype.generateIdPage = function(){
   segmentDataView.setUint32( 4, 1684104520, true ) // Magic Signature 'Head'
   segmentDataView.setUint8( 8, 1, true ); // Version
   segmentDataView.setUint8( 9, this.config.numberOfChannels, true ); // Channel count
-  segmentDataView.setUint16( 10, 3840, true ); // pre-skip (80ms)
+  segmentDataView.setUint16( 10, this.preSkip, true ); // pre-skip (80ms at 48kHz)
   segmentDataView.setUint32( 12, this.config.originalSampleRateOverride || this.config.originalSampleRate, true ); // original sample rate
   segmentDataView.setUint16( 16, 0, true ); // output gain
   segmentDataView.setUint8( 18, 0, true ); // channel map 0 = mono or stereo
@@ -174,8 +451,20 @@ OggOpusEncoder.prototype.generateIdPage = function(){
   return this.generatePage();
 };
 
-OggOpusEncoder.prototype.generatePage = function(){
-  var granulePosition = ( this.lastPositiveGranulePosition === this.granulePosition) ? -1 : this.granulePosition;
+/*
+ * Build one Ogg page.
+ * granuleOverride is used by the final EOS page to publish the aligned end
+ * position (pre-skip + playable frames). Ordinary pages use the cumulative
+ * packet duration granule.
+ */
+OggOpusEncoder.prototype.generatePage = function( granuleOverride ){
+  var granulePosition;
+  if ( granuleOverride !== undefined && granuleOverride !== null ) {
+    granulePosition = granuleOverride;
+  } else {
+    granulePosition = ( this.lastPositiveGranulePosition === this.granulePosition ) ? -1 : this.granulePosition;
+  }
+
   var pageBuffer = new ArrayBuffer(  27 + this.segmentTableIndex + this.segmentDataIndex );
   var pageBufferView = new DataView( pageBuffer );
   var page = new Uint8Array( pageBuffer );
@@ -185,8 +474,8 @@ OggOpusEncoder.prototype.generatePage = function(){
   pageBufferView.setUint8( 5, this.headerType, true ); // 1 = continuation, 2 = beginning of stream, 4 = end of stream
 
   // Number of samples upto and including this page at 48000Hz, into signed 64 bit Little Endian integer
-  // Javascript Number maximum value is 53 bits or 2^53 - 1 
-  pageBufferView.setUint32( 6, granulePosition, true );
+  // Javascript Number maximum value is 53 bits or 2^53 - 1
+  pageBufferView.setUint32( 6, granulePosition >>> 0, true );
   if (granulePosition < 0) {
     pageBufferView.setInt32( 10, Math.ceil(granulePosition/4294967297) - 1, true );
   }
@@ -201,7 +490,7 @@ OggOpusEncoder.prototype.generatePage = function(){
   page.set( this.segmentData.subarray(0, this.segmentDataIndex), 27 + this.segmentTableIndex ); // Segment Data
   pageBufferView.setUint32( 22, this.getChecksum( page ), true ); // Checksum
 
-  var exportPage = { message: 'page', page: page, samplePosition: this.granulePosition };
+  var exportPage = { message: 'page', page: page, samplePosition: granulePosition };
   this.segmentTableIndex = 0;
   this.segmentDataIndex = 0;
   this.framesInPage = 0;
@@ -233,7 +522,12 @@ OggOpusEncoder.prototype.setOpusControl = function( control, value ){
 OggOpusEncoder.prototype.initCodec = function() {
   var errLocation = this._malloc( 4 );
   this.encoder = this._opus_encoder_create( this.config.encoderSampleRate, this.config.numberOfChannels, this.config.encoderApplication, errLocation );
+  var encoderError = this.HEAP32[ errLocation >> 2 ];
   this._free( errLocation );
+
+  if ( !this.encoder || encoderError !== 0 ) {
+    throw new Error( 'opus_encoder_create failed with code ' + encoderError );
+  }
 
   if ( this.config.encoderBitRate ) {
     this.setOpusControl( 4002, this.config.encoderBitRate );
@@ -243,7 +537,7 @@ OggOpusEncoder.prototype.initCodec = function() {
     this.setOpusControl( 4010, this.config.encoderComplexity );
   }
 
-  this.encoderSamplesPerChannel = this.config.encoderSampleRate * this.config.encoderFrameSize / 1000;
+  this.encoderSamplesPerChannel = this.opusFrameSamples;
   this.encoderSamplesPerChannelPointer = this._malloc( 4 );
   this.HEAP32[ this.encoderSamplesPerChannelPointer >> 2 ] = this.encoderSamplesPerChannel;
 
@@ -259,26 +553,53 @@ OggOpusEncoder.prototype.initCodec = function() {
 OggOpusEncoder.prototype.initResampler = function() {
   var errLocation = this._malloc( 4 );
   this.resampler = this._speex_resampler_init( this.config.numberOfChannels, this.config.originalSampleRate, this.config.encoderSampleRate, this.config.resampleQuality, errLocation );
+  var resamplerError = this.HEAP32[ errLocation >> 2 ];
   this._free( errLocation );
 
-  this.resampleBufferIndex = 0;
-  this.resampleSamplesPerChannel = this.config.originalSampleRate * this.config.encoderFrameSize / 1000;
+  if ( !this.resampler || resamplerError !== 0 ) {
+    throw new Error( 'speex_resampler_init failed with code ' + resamplerError );
+  }
+
+  // Input window passed to the resampler (per-channel frames). The pointer is
+  // rewritten on every call with the real window size.
+  this.resampleSamplesPerChannel = this.resampleInputWindow;
   this.resampleSamplesPerChannelPointer = this._malloc( 4 );
   this.HEAP32[ this.resampleSamplesPerChannelPointer >> 2 ] = this.resampleSamplesPerChannel;
 
   this.resampleBufferLength = this.resampleSamplesPerChannel * this.config.numberOfChannels;
   this.resampleBufferPointer = this._malloc( this.resampleBufferLength * 4 ); // 4 bytes per sample
   this.resampleBuffer = this.HEAPF32.subarray( this.resampleBufferPointer >> 2, (this.resampleBufferPointer >> 2) + this.resampleBufferLength );
+
+  // Dedicated resampler output scratch, sized for one full Opus frame. The
+  // actual produced count is read back from resampleOutputLengthPointer.
+  this.resampleOutputLengthPointer = this._malloc( 4 );
+  this.HEAP32[ this.resampleOutputLengthPointer >> 2 ] = this.opusFrameSamples;
+  this.resampleOutputPointer = this._malloc( this.opusFrameSamples * this.config.numberOfChannels * 4 );
+  this.resampleOutputBuffer = this.HEAPF32.subarray(
+    this.resampleOutputPointer >> 2,
+    (this.resampleOutputPointer >> 2) + this.opusFrameSamples * this.config.numberOfChannels );
 };
 
-OggOpusEncoder.prototype.interleave = function( buffers ) {
-  for ( var i = 0; i < this.bufferLength; i++ ) {
-    for ( var channel = 0; channel < this.config.numberOfChannels; channel++ ) {
-      this.interleavedBuffers[ i * this.config.numberOfChannels + channel ] = buffers[ channel ][ i ];
+/*
+ * Stereo (and general channel count) interleaving by the message's REAL frame
+ * count. Retained for the documented encoder.interleave interface and for
+ * callers that prefer a plain interleaved buffer.
+ */
+OggOpusEncoder.prototype.interleave = function( buffers, frameCount ) {
+  var channels = this.config.numberOfChannels;
+  var n = frameCount || ( buffers[ 0 ] && buffers[ 0 ].length ) || 0;
+
+  if ( !this.interleavedBuffers || this.interleavedBuffers.length < n * channels ) {
+    this.interleavedBuffers = new Float32Array( n * channels );
+  }
+
+  for ( var i = 0; i < n; i++ ) {
+    for ( var channel = 0; channel < channels; channel++ ) {
+      this.interleavedBuffers[ i * channels + channel ] = buffers[ channel ][ i ];
     }
   }
 
-  return this.interleavedBuffers;
+  return this.interleavedBuffers.subarray( 0, n * channels );
 };
 
 OggOpusEncoder.prototype.segmentPacket = function( packetLength ) {
@@ -300,7 +621,7 @@ OggOpusEncoder.prototype.segmentPacket = function( packetLength ) {
     packetLength -= 255;
   }
 
-  this.granulePosition += ( 48 * this.config.encoderFrameSize );
+  this.granulePosition += this.granuleFrameIncrement;
   if ( this.segmentTableIndex === 255 ) {
     exportPages.push( this.generatePage() );
     this.headerType = 0;
@@ -327,10 +648,14 @@ if (typeof registerProcessor === 'function') {
               break;
 
             case 'done':
-              this.encoder.encodeFinalFrame().forEach(pageData => this.postPage(pageData));
-              this.encoder.destroy();
-              delete this.encoder;
-              this.port.postMessage( {message: 'done'} );
+              try {
+                this.encoder.encodeFinalFrame().forEach(pageData => this.postPage(pageData));
+                this.encoder.destroy();
+                delete this.encoder;
+                this.port.postMessage( {message: 'done'} );
+              } catch ( error ) {
+                this.postError( error );
+              }
               break;
 
             case 'flush':
@@ -350,8 +675,12 @@ if (typeof registerProcessor === 'function') {
             break;
 
           case 'init':
-            this.encoder = new OggOpusEncoder( data, Module );
-            this.port.postMessage( {message: 'ready'} );
+            try {
+              this.encoder = new OggOpusEncoder( data, Module );
+              this.port.postMessage( {message: 'ready'} );
+            } catch ( error ) {
+              this.postError( error );
+            }
             break;
 
           default:
@@ -361,8 +690,14 @@ if (typeof registerProcessor === 'function') {
     }
 
     process(inputs) {
-      if (this.encoder && inputs[0] && inputs[0].length && inputs[0][0] && inputs[0][0].length){
-        this.encoder.encode( inputs[0] ).forEach(pageData => this.postPage(pageData));
+      if (this.encoder && inputs && inputs[0] && inputs[0].length && inputs[0][0] && inputs[0][0].length) {
+        try {
+          // inputs[0] is the per-message channel arrays; encode() uses each
+          // array's real length and validates equal channel lengths.
+          this.encoder.encode( inputs[0] ).forEach(pageData => this.postPage(pageData));
+        } catch ( error ) {
+          this.postError( error );
+        }
       }
       return this.continueProcess;
     }
@@ -371,6 +706,11 @@ if (typeof registerProcessor === 'function') {
       if (pageData) {
         this.port.postMessage( pageData, [pageData.page.buffer] );
       }
+    }
+
+    postError(error) {
+      var message = error && error.message ? error.message : String( error );
+      this.port.postMessage( { message: 'error', error: message } );
     }
   }
 
@@ -384,14 +724,22 @@ else {
     if (pageData) {
       postMessage( pageData, [pageData.page.buffer] );
     }
-  }
+  };
+  var postWorkerError = ( error ) => {
+    var message = error && error.message ? error.message : String( error );
+    postMessage( { message: 'error', command: 'encode', error: message } );
+  };
 
   onmessage = ({ data }) => {
     if (encoder) {
       switch( data['command'] ){
 
         case 'encode':
-          encoder.encode( data['buffers'] ).forEach(pageData => postPageGlobal(pageData));
+          try {
+            encoder.encode( data['buffers'] ).forEach(pageData => postPageGlobal(pageData));
+          } catch ( error ) {
+            postWorkerError( error );
+          }
           break;
 
         case 'getHeaderPages':
@@ -400,10 +748,14 @@ else {
           break;
 
         case 'done':
-          encoder.encodeFinalFrame().forEach(pageData => postPageGlobal(pageData));
-          encoder.destroy();
-          encoder = null;
-          postMessage( {message: 'done'} );
+          try {
+            encoder.encodeFinalFrame().forEach(pageData => postPageGlobal(pageData));
+            encoder.destroy();
+            encoder = null;
+            postMessage( {message: 'done'} );
+          } catch ( error ) {
+            postWorkerError( error );
+          }
           break;
 
         case 'flush':
@@ -423,8 +775,12 @@ else {
         break;
 
       case 'init':
-        encoder = new OggOpusEncoder( data, Module );
-        postMessage( {message: 'ready'} );
+        try {
+          encoder = new OggOpusEncoder( data, Module );
+          postMessage( {message: 'ready'} );
+        } catch ( error ) {
+          postWorkerError( error );
+        }
         break;
 
       default:
