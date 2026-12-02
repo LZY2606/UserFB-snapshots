@@ -38,3 +38,8 @@ x86emu_mem_t *emu_mem_free(x86emu_mem_t *mem);
 x86emu_mem_t *emu_mem_clone(x86emu_mem_t *mem);
 void *mem_dup(const void *src, size_t n);
 
+/* history.c: drop any recorded reversible-debugging history */
+void x86emu_history_invalidate(x86emu_t *emu);
+/* history.c: release all reversible-debugging bookkeeping */
+void x86emu_history_free(x86emu_t *emu);
+

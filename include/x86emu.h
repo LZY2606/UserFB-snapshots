@@ -492,6 +492,18 @@ typedef struct {
 
 #define X86EMU_IO_PORTS		(1 << 16)
 
+/*
+ * Reversible debugging mode (x86emu_history_*) result codes.
+ * A history step executes exactly one instruction (all prefixes included,
+ * a REP prefixed string instruction counts as a single step).
+ */
+#define X86EMU_HIST_OK		0	/* instruction completed normally */
+#define X86EMU_HIST_HLT		1	/* instruction halted the CPU */
+#define X86EMU_HIST_PERM	2	/* memory permission failure; step rolled back */
+#define X86EMU_HIST_BARRIER	3	/* external side effect barrier; nothing executed */
+#define X86EMU_HIST_EMPTY	4	/* no history entry to undo */
+#define X86EMU_HIST_BUSY	5	/* operation not valid in the current state */
+
 typedef struct {
   unsigned char *attr;	// malloc'ed
   unsigned char *data;	// NOT malloc'ed
@@ -540,6 +552,7 @@ typedef struct x86emu_s {
   } log;
   unsigned timeout;
   u64 max_instr;
+  void *hist;			/* reversible debugging bookkeeping (internal) */
   union {
     void *_private;
 #ifndef	__cplusplus
@@ -587,6 +600,64 @@ void x86emu_write_word(x86emu_t *emu, unsigned addr, unsigned val);
 void x86emu_write_dword(x86emu_t *emu, unsigned addr, unsigned val);
 
 void x86emu_set_seg_register(x86emu_t *emu, sel_t *seg, u16 val);
+
+/*
+ * Reversible debugging mode.
+ *
+ * Enable at a clean instruction boundary with an empty history. While the
+ * mode is enabled the emulator is driven one instruction at a time with
+ * x86emu_history_step(); x86emu_history_back() restores the state present
+ * before any previously recorded step.
+ *
+ * Recorded state is a fixed-size CPU snapshot plus change records for only
+ * the memory bytes and access attributes actually touched; whole emulator
+ * clones and full page copies are never stored. Reads and instruction
+ * fetches only change attributes, which are recorded too. Sparse pages
+ * created by a step return to their unmaterialized state on undo; pages
+ * mapped through x86emu_set_page() are restored in place.
+ *
+ * Instructions that could observe or change the host (port I/O, external
+ * interrupts, CPUID/MSR handlers, timestamp reads) stop the step with
+ * X86EMU_HIST_BARRIER before the host-visible handler is called, leaving
+ * CPU and memory untouched. A memory permission failure rolls the whole
+ * step back and reports X86EMU_HIST_PERM.
+ *
+ * Enabling fails when a custom memio or code handler is installed.
+ * Replacing mappings, permissions or handlers through the official
+ * setters, x86emu_reset(), x86emu_run(), the public memory read/write
+ * helpers and x86emu_reset_access_stats() invalidate and release the
+ * history. While debugging, callers may only modify the general registers
+ * at instruction boundaries; direct memory or internal pointer changes
+ * are not supported. Log buffers and wall-clock time are not part of the
+ * replayable state. Floating point and SIMD instructions are outside the
+ * supported reversible subset.
+ */
+int x86emu_history_enable(x86emu_t *emu);
+int x86emu_history_disable(x86emu_t *emu);
+int x86emu_history_step(x86emu_t *emu);
+int x86emu_history_back(x86emu_t *emu);
+
+/*
+ * Copy data bytes and access attributes of a memory range into caller
+ * supplied buffers without materializing pages and without changing any
+ * access bits. Bytes of not yet materialized memory read as 0xff with the
+ * page's default attribute. Either buffer may be NULL.
+ */
+void x86emu_history_peek(x86emu_t *emu, unsigned addr, unsigned len,
+  unsigned char *data, unsigned char *attr);
+
+typedef struct {
+  unsigned enabled;		/* history mode is active */
+  unsigned depth;		/* number of recorded entries */
+  unsigned long data_bytes;	/* stored data byte preimages */
+  unsigned long attr_bytes;	/* stored attribute byte preimages */
+  unsigned long page_events;	/* page create/remap change records */
+  unsigned long steps;		/* total step attempts */
+  unsigned long perm_fails;	/* steps rolled back for permission failures */
+  unsigned long barriers;	/* steps stopped at external barriers */
+} x86emu_history_stats_t;
+
+void x86emu_history_get_stats(x86emu_t *emu, x86emu_history_stats_t *stats);
 
 #ifdef  __cplusplus
 }                       			/* End of "C" linkage for C++   	*/

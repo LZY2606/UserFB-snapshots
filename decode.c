@@ -68,6 +68,8 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
   u64 tsc_ofs;
 #endif
 
+  x86emu_history_invalidate(emu);
+
   p = &emu->log.ptr;
 
   t0 = time(NULL);
