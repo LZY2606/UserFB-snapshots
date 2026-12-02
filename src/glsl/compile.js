@@ -23,7 +23,13 @@ export const compile = function (program) {
 
 const replaced = function (signatures) {
   const out = {};
-  const s = (sig) => (out[sig.name] = true);
+  // Only bare symbol names are needed for the word-boundary rewrite; every
+  // overload sharing a name is prefixed the same way.
+  const s = (sig) => {
+    if (sig && sig.name != null) {
+      out[sig.name] = true;
+    }
+  };
 
   s(signatures.main);
 

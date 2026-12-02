@@ -139,9 +139,12 @@ export class Snippet {
       return (this.attributes[_a(def.name)] = def);
     };
     const e = (def) => {
+      // Same-named overloads are distinct externals: key by name plus the
+      // full overload shape so no callback declaration can overwrite another.
       const name = _e(def.name);
-      this.externals[name] = def;
-      return this.symbols.push(name);
+      const key = def.shape != null ? `${name}#${def.shape}` : name;
+      this.externals[key] = def;
+      return this.symbols.push(key);
     };
 
     const redef = (def) => ({

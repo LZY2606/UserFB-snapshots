@@ -79,7 +79,10 @@ decl.function = function (node) {
   const args = func.children[1];
   const body = func.children[2];
 
-  const decls = Array.from(args.children).map((child) => decl.argument(child));
+  // A zero-argument function has a placeholder where the argument list lives.
+  const argNodes =
+    args != null && args.type === "functionargs" ? args.children : [];
+  const decls = Array.from(argNodes).map((child) => decl.argument(child));
 
   return [
     {
@@ -196,7 +199,12 @@ decl.type = function (name, spec, quant, count, dir, storage) {
   storage = storages[storage];
 
   const param = decl.param(dir, storage, spec, quant, count);
-  return new Definition(name, type, spec, param, value, inout);
+  const def = new Definition(name, type, spec, param, value, inout);
+  // Keep the array length on the definition: the short `fv` type alone loses
+  // it, but array length is part of a function's identity.
+  def.quant = !!quant;
+  def.count = quant ? count : undefined;
+  return def;
 };
 
 class Definition {
@@ -208,6 +216,11 @@ class Definition {
     this.value = value;
     this.inout = inout;
     this.meta = meta;
+    this.quant = false;
+    this.count = undefined;
+    // Full overload shape (name-independent) of the function this parameter
+    // or return value belongs to; undefined for non-function declarations.
+    this.overloadShape = undefined;
   }
 
   split() {
@@ -216,7 +229,7 @@ class Definition {
     const dir = isIn ? "in" : "out";
     const inout = isIn ? decl.in : decl.out;
     const param = this.param.split(dir);
-    return new Definition(
+    const def = new Definition(
       this.name,
       this.type,
       this.spec,
@@ -224,10 +237,14 @@ class Definition {
       this.value,
       inout
     );
+    def.quant = this.quant;
+    def.count = this.count;
+    def.overloadShape = this.overloadShape;
+    return def;
   }
 
   copy(name, meta) {
-    return new Definition(
+    const def = new Definition(
       name != null ? name : this.name,
       this.type,
       this.spec,
@@ -236,5 +253,9 @@ class Definition {
       this.inout,
       meta
     );
+    def.quant = this.quant;
+    def.count = this.count;
+    def.overloadShape = this.overloadShape;
+    return def;
   }
 }

@@ -11,6 +11,7 @@
 
 import * as Graph from "../graph";
 import { Program, Layout } from "../linker";
+import { resolveCallback } from "../linker/resolve";
 
 const debug = false;
 
@@ -151,7 +152,9 @@ export class Block {
       const result = [];
       for (const key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        let outlet = this.node.get(ext.name);
+        // Resolve overloads by full declared shape; legacy single callbacks
+        // pass through unchanged. Throws on missing/mismatch/ambiguity.
+        let outlet = resolveCallback(this.node, ext);
         if (!outlet) {
           throw new OutletError(
             `External not found on ${this._info(ext.name)}`

@@ -149,13 +149,13 @@ export const assemble = function (language, namespace, calls, requires) {
       const result = [];
       for (const key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        if (isDangling(node, ext.name)) {
+        if (isDangling(node, ext)) {
           const copy = {};
           for (const k in ext) {
             const v = ext[k];
             copy[k] = v;
           }
-          copy.name = lookup(node, ext.name);
+          copy.name = lookup(node, ext);
           externals[key] = copy;
           result.push(symbols.push(key));
         } else {
@@ -165,9 +165,17 @@ export const assemble = function (language, namespace, calls, requires) {
       return result;
     })();
 
+  // Resolve a port from an external descriptor (shape-aware) or a plain name.
+  const outletOf = function (node, ref) {
+    if (ref != null && typeof ref === "object") {
+      return node.getExternal(ref);
+    }
+    return node.get(ref);
+  };
+
   // Check for dangling input/output
-  const isDangling = function (node, name) {
-    const outlet = node.get(name);
+  const isDangling = function (node, ref) {
+    const outlet = outletOf(node, ref);
 
     if (outlet.inout === Graph.IN) {
       return outlet.input === null;
@@ -177,19 +185,15 @@ export const assemble = function (language, namespace, calls, requires) {
   };
 
   // Look up unique name for outlet
-  const lookup = function (node, name) {
+  const lookup = function (node, ref) {
     // Traverse graph edge
-    let outlet = node.get(name);
+    const outlet = outletOf(node, ref);
     if (!outlet) {
       return null;
     }
 
-    if (outlet.input) {
-      outlet = outlet.input;
-    }
-    ({ name } = outlet);
-
-    return outlet.id;
+    const target = outlet.input || outlet;
+    return target.id;
   };
 
   return process();

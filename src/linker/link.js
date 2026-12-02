@@ -116,7 +116,7 @@ export const link = function (language, links, modules, exported) {
       const result = [];
       for (key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        if (isDangling(node, ext.name)) {
+        if (isDangling(node, ext)) {
           externals[key] = ext;
           result.push(symbols.push(key));
         } else {
@@ -127,9 +127,9 @@ export const link = function (language, links, modules, exported) {
     })();
   };
 
-  // Check for dangling input/output
-  const isDangling = function (node, name) {
-    const outlet = node.get(name);
+  // Check for dangling input/output, resolving same-named overloads by shape.
+  const isDangling = function (node, ext) {
+    const outlet = node.getExternal(ext);
 
     if (!outlet) {
       const module =
@@ -140,7 +140,7 @@ export const link = function (language, links, modules, exported) {
             : undefined
           : node.owner.namespace;
       throw new Error(
-        `Unable to link program. Unlinked callback \`${name}\` on \`${module}\``
+        `Unable to link program. Unlinked callback \`${ext.name}\` on \`${module}\``
       );
     }
 

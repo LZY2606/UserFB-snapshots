@@ -232,8 +232,36 @@ export function links(links) {
     bodies: [],
   };
 
+  // Group same-named overloads by their namespaced GLSL name. External keys
+  // carry a `#shape` suffix when they belong to an overload group.
+  const groups = {};
+  const order = [];
   for (const l of Array.from(links)) {
-    link(l, out);
+    const base = String(l.name).split("#")[0];
+    if (!groups[base]) {
+      groups[base] = [];
+      order.push(base);
+    }
+    groups[base].push(l);
+  }
+
+  for (const base of Array.from(order)) {
+    const group = groups[base];
+    // A member of a same-name overload group (the other member may be an
+    // internal definition) always gets a real wrapper function, never a macro
+    // alias that would also rewrite the internal overload's name.
+    const isOverloadGroup =
+      group.length > 1 || group.some((l) => l.external && l.external.overloaded);
+    if (!isOverloadGroup) {
+      // Legacy single callback: keep the original #define / wrapper behavior.
+      link({ ...group[0], name: base }, out);
+    } else {
+      // Overload group: emit a real overloaded function group, never a macro
+      // alias that would shadow every same-named function at once.
+      for (const l of Array.from(group)) {
+        linkOverload(l, base, out);
+      }
+    }
   }
 
   out.defs = lines(out.defs);
@@ -248,6 +276,61 @@ export function links(links) {
 
   return out;
 }
+
+// Forward one overload of a same-named group to its provider entry point.
+// The emitted function keeps the consumer's declared prototype, so normal GLSL
+// overload resolution binds every call site to the right implementation.
+export const linkOverload = (link, groupName, out) => {
+  const { module, external } = link;
+  const { main } = module;
+  const { entry } = module;
+
+  // Map provider argument names onto consumer argument names.
+  const ins = [];
+  const outs = [];
+  let map = {};
+  const returnVar = [module.namespace, $.RETURN_ARG].join("");
+
+  for (let arg of Array.from(external.signature)) {
+    const list = arg.inout === Graph.IN ? ins : outs;
+    list.push(arg);
+  }
+
+  for (let arg of Array.from(main.signature)) {
+    const list = arg.inout === Graph.IN ? ins : outs;
+    const other = list.shift();
+    let _name = other.name;
+
+    // Avoid 'return' keyword
+    if (_name === $.RETURN_ARG) {
+      _name = returnVar;
+    }
+
+    map[arg.name] = _name;
+  }
+
+  // Build function prototype to invoke the provider side
+  let _lookup = (name) => map[name];
+  const _dangling = () => true;
+
+  const inner = body();
+  call(_lookup, _dangling, entry, main.signature, inner);
+  inner.entry = entry;
+
+  // Avoid 'return' keyword
+  map = { return: returnVar };
+  _lookup = (name) => (map[name] != null ? map[name] : name);
+
+  // Build wrapper function carrying the consumer's declared prototype
+  const outer = body();
+  call(_lookup, _dangling, entry, external.signature, outer);
+
+  outer.calls = inner.calls;
+  outer.entry = groupName;
+
+  out.bodies.push(build(inner).code.split(" {")[0]);
+  return out.bodies.push(build(outer).code);
+};
 
 // Link a module's entry point as a callback
 export const link = (link, out) => {

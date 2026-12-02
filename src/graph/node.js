@@ -47,6 +47,38 @@ export class Node {
     return this.getIn(name) || this.getOut(name);
   }
 
+  // Shape of an overload callback port, when it belongs to an overload group.
+  static portShape(outlet) {
+    const def = outlet != null ? outlet.meta && outlet.meta.def : undefined;
+    if (def == null) {
+      return undefined;
+    }
+    // Function signature objects expose `shape`; plain Definitions expose
+    // `overloadShape` when they belong to an overload group.
+    return def.shape != null ? def.shape : def.overloadShape;
+  }
+
+  // Distinguish same-named overload ports, including overloads whose short
+  // type strings collide (e.g. arrays that differ only in length).
+  static portKey(outlet) {
+    const shape = Node.portShape(outlet);
+    return shape != null ? `${outlet.type}|${shape}` : outlet.type;
+  }
+
+  // Retrieve a callback port by GLSL name plus full overload shape, falling
+  // back to a plain name lookup for legacy single callbacks.
+  getExternal(ext) {
+    const shape = ext != null ? ext.shape : undefined;
+    if (shape == null) {
+      return this.get(ext != null ? ext.name : undefined);
+    }
+    const match = this.all.find(
+      (outlet) =>
+        outlet.name === ext.name && Node.portShape(outlet) === shape
+    );
+    return match || this.get(ext.name);
+  }
+
   // Set new outlet definition
   setOutlets(outlets) {
     if (outlets != null) {
@@ -65,8 +97,8 @@ export class Node {
 
       // Return new/old outlet matching hash key
       const hash = (
-        outlet // Match by name, direction and type.
-      ) => [outlet.name, outlet.inout, outlet.type].join("-");
+        outlet // Match by name, direction and type (overload shape included).
+      ) => [outlet.name, outlet.inout, Node.portKey(outlet)].join("-");
 
       // Build hash of new outlets
       const match = {};
@@ -143,6 +175,23 @@ export class Node {
     for (source of Array.from(sources.slice())) {
       // Match outlets by type and name
       ({ type } = source);
+
+      // Route overloaded callback ports by their exact declared shape. This
+      // stays independent of require order and keeps array-length overloads
+      // apart even when their short type strings (e.g. "fv") are identical.
+      const sourceShape = Node.portShape(source);
+      if (sourceShape != null && outlets[type]) {
+        const shapeIndex = outlets[type].findIndex(
+          (dest) => Node.portShape(dest) === sourceShape
+        );
+        if (shapeIndex >= 0) {
+          const shaped = outlets[type].splice(shapeIndex, 1)[0];
+          source.connect(shaped);
+          sources.splice(sources.indexOf(source), 1);
+          continue;
+        }
+      }
+
       hint = typeHint(source);
       dests = outlets[type];
 
@@ -188,9 +237,11 @@ export class Node {
     return this;
   }
 
-  // Return hash key for outlet
+  // Return hash key for outlet.
+  // Overloaded callbacks share a name and direction but keep distinct ports,
+  // so the full port type (and overload shape) is part of the key.
   _key(outlet) {
-    return [outlet.name, outlet.inout].join("-");
+    return [outlet.name, outlet.inout, Node.portKey(outlet)].join("-");
   }
 
   // Add outlet object to node
