@@ -1,0 +1,9 @@
+In file included from src/third-party/plyfile.c:39:
+src/third-party/ply.h:130:14: warning: a function declaration without a prototype is deprecated in all versions of C and is treated as a zero-parameter prototype in C23, conflicting with a subsequent declaration [-Wdeprecated-non-prototype]
+  130 | extern char *my_alloc();
+      |              ^
+src/third-party/plyfile.c:113:7: note: conflicting prototype is here
+  113 | char *my_alloc(int, int, char *);
+      |       ^
+1 warning generated.
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.t9sQrUsDQX: Operation not permitted

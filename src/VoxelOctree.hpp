@@ -52,6 +52,16 @@ public:
     void save(const char *path);
     bool raymarch(const Vec3 &o, const Vec3 &d, float rayScale, uint32 &normal, float &t);
 
+    // Read-only view of the compact descriptor/payload array. The new block
+    // depth-hint CPU path walks these words directly; the original raymarch
+    // path and file serialization are unchanged.
+    const uint32 *octreeWords() const {
+        return _octree.get();
+    }
+    uint64 octreeWordCount() const {
+        return _octreeSize;
+    }
+
     Vec3 center() const {
         return _center;
     }

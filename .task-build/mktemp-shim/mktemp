@@ -1,0 +1,5 @@
+#!/bin/bash
+# Sandbox-only shim: the default bare `mktemp` in task_support/run.sh resolves
+# to the per-user /var/folders temp dir, which this Seatbelt sandbox denies.
+# Force the harness-provided writable TMPDIR for the captured output log.
+exec /usr/bin/mktemp "${TMPDIR:-/tmp}/task-run-shim.XXXXXX"

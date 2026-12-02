@@ -1,0 +1,31 @@
+CASE covered_intervals policy_clip_merge_contact_cap_tie checks=24
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE covered_intervals empty_field_block_is_empty checks=196
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE covered_intervals corner_projection_and_near_touch checks=228
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE covered_intervals depth_layers_same_block_and_cap checks=581
+GROUP covered_intervals cases=4 checks=1029 COMPLETE
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE rays pinhole_mixed_depth_three_way checks=271
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE rays ortho_boundary_adjacent_leaves_lex_tie checks=672
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE rays cross_near_big_leaf_and_far_cull checks=28
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE rays zero_and_tiny_negative_directions checks=15
+Using a cache block of size 16^3, taking up 16.5 KB in memory.
+CASE rays both_cameras_bruteforce_grid checks=6072
+GROUP rays cases=5 checks=7058 COMPLETE
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+CASE compatibility legacy_raymarch_agreement checks=37
+Using a cache block of size 8^3, taking up 2.07 KB in memory.
+Octree size: 36 bytes Compressed size: 46 bytes
+Octree size: 36 bytes Compressed size: 46 bytes
+CASE compatibility octree_save_reload_roundtrip checks=269
+Using a cache block of size 32^3, taking up 132 KB in memory.
+Octree size: 146 KB Compressed size: 129 KB
+Octree size: 146 KB Compressed size: 129 KB
+CASE compatibility n32_large_offset_and_coarse_rayscale checks=43
+GROUP compatibility cases=3 checks=349 COMPLETE
+TARGET_COMPLETE cases=12
