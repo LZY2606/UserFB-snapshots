@@ -1,0 +1,15 @@
+CASE strength intra_grid_dense checks=10
+CASE strength outer_strength_rules checks=15
+CASE strength partition_shortcut_branches checks=9
+CASE strength slice_idc_gating checks=13
+GROUP strength cases=4 checks=47 COMPLETE
+CASE threshold luma_tc_strong_numbers checks=8
+CASE threshold chroma_qp_map_order checks=11
+CASE threshold alpha_beta_gate_strong checks=8
+GROUP threshold cases=3 checks=27 COMPLETE
+CASE order cross_edge_vertical_then_horizontal checks=4
+CASE order mb_raster_order_and_sentinels checks=3
+CASE order public_decode_mixed_slices checks=10
+GROUP order cases=3 checks=17 COMPLETE
+TARGET_COMPLETE cases=10
+H264BSD_BASE_OK frames=2 pixels_checked=3072 concealed=0
