@@ -1,0 +1,29 @@
+CASE topology monotone 2x2x2 yields the single birth-to-death arc from the consumer fixture checks=6
+CASE topology tree is connected acyclic with ordered arcs on every scenario checks=369
+CASE topology all rule layers on the three-way fork match the independent face-component graph checks=292
+CASE topology all rule layers on monotone and random small grids match the reference checks=1182
+CASE topology two minima meet at a saddle merge node and split apart below it checks=10
+CASE topology global sign reversal mirrors merge into split and preserves components checks=8
+CASE topology inner cavity field produces two nested closed isosurfaces at one level checks=7
+CASE topology domain-boundary branches yield open contour surfaces with boundary edges checks=8
+CASE topology three-way fork node has three branches on one side and one on the other checks=9
+CASE topology axis permutation is handled on the relaid-out grid and stays reference-consistent checks=171
+GROUP topology cases=10 checks=2062 COMPLETE
+CASE geometry every intersection is the exact linear root of the stored field checks=963
+CASE geometry position identity is the global edge pair and cells are valid non-degenerate polygons checks=309
+CASE geometry winding and vertex order match the legacy marchingTetrahedra entry checks=4
+CASE geometry cell source tetrahedron and cut-case provenance are correct checks=185
+CASE geometry adjacent cells share edge identities and opposite traversal across tetra faces checks=195
+CASE geometry non-default bounds use the dims denominator and affine-transform the default mesh checks=42
+GROUP geometry cases=6 checks=1698 COMPLETE
+CASE selection omitted arcIds selects all active arcs and empty array gives an empty mesh checks=5
+CASE selection selecting one small branch reads only its attributed working set and never other branches checks=20
+CASE selection one arc queried at several thresholds keeps the same enumerated working set checks=17
+CASE selection duplicate arc ids are deduplicated checks=4
+CASE selection two interleaved indexes keep independent results and statistics checks=6
+CASE selection construction copies input and all returned arrays are owned snapshots checks=8
+CASE selection illegal slice arguments throw RangeError and leave the last good stats intact checks=49
+CASE selection constructor validates the input contract with RangeError checks=12
+CASE selection stats() is a side-effect-free snapshot and repeated calls agree checks=4
+GROUP selection cases=9 checks=125 COMPLETE
+TARGET_COMPLETE cases=25

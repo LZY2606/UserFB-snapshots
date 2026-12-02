@@ -4,6 +4,8 @@
   "description": "3D isosurface polygonizer",
   "main": "index.js",
   "scripts": {
+    "test": "node task_support/runner.js",
+    "example": "node example/contour-index.js"
   },
   "repository": {
     "type": "git",
