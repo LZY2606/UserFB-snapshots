@@ -1,0 +1,17 @@
+{
+  "repo": "memononen/nanovg",
+  "commit": "ce3bf745eb2d2dbc14a50bf2446783f691ac4353",
+  "license": "Zlib; 内嵌 stb 与 Fontstash 许可证保留",
+  "archived_paths": [
+    "LICENSE.txt",
+    "src"
+  ],
+  "archive_sha256": "0791175d56b245c5f3175ab25ee2335a791815f156d86eea243676ee8bbcf321",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.c"
+  ]
+}
