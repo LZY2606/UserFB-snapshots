@@ -35,6 +35,34 @@ func strver(ver uint8) string {
 	return strconv.FormatUint(uint64(ver), 10)
 }
 
+// encodeDefines writes EXT-X-DEFINE tags for the variable declarations
+// of a playlist, preserving the declaration order.
+func encodeDefines(buf *bytes.Buffer, defines []*Define) {
+	for _, def := range defines {
+		if def == nil {
+			continue
+		}
+		buf.WriteString("#EXT-X-DEFINE:")
+		switch def.Kind {
+		case DefineQueryParam:
+			buf.WriteString("QUERYPARAM=\"")
+			buf.WriteString(def.Name)
+			buf.WriteRune('"')
+		case DefineImport:
+			buf.WriteString("IMPORT=\"")
+			buf.WriteString(def.Name)
+			buf.WriteRune('"')
+		default:
+			buf.WriteString("NAME=\"")
+			buf.WriteString(def.Name)
+			buf.WriteString("\",VALUE=\"")
+			buf.WriteString(def.Value)
+			buf.WriteRune('"')
+		}
+		buf.WriteRune('\n')
+	}
+}
+
 // NewMasterPlaylist creates a new empty master playlist. Master
 // playlist consists of variants.
 func NewMasterPlaylist() *MasterPlaylist {
@@ -82,6 +110,8 @@ func (p *MasterPlaylist) Encode() *bytes.Buffer {
 	if p.IndependentSegments() {
 		p.buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
 	}
+
+	encodeDefines(&p.buf, p.Defines)
 
 	// Write any custom master tags
 	if p.Custom != nil {
@@ -406,6 +436,8 @@ func (p *MediaPlaylist) Encode() *bytes.Buffer {
 	p.buf.WriteString("#EXTM3U\n#EXT-X-VERSION:")
 	p.buf.WriteString(strver(p.ver))
 	p.buf.WriteRune('\n')
+
+	encodeDefines(&p.buf, p.Defines)
 
 	// Write any custom master tags
 	if p.Custom != nil {
@@ -751,7 +783,7 @@ func (p *MediaPlaylist) SetDefaultKey(method, uri, iv, keyformat, keyformatversi
 	if keyformat != "" || keyformatversions != "" {
 		version(&p.ver, 5)
 	}
-	p.Key = &Key{method, uri, iv, keyformat, keyformatversions}
+	p.Key = &Key{Method: method, URI: uri, IV: iv, Keyformat: keyformat, Keyformatversions: keyformatversions}
 
 	return nil
 }
@@ -761,7 +793,7 @@ func (p *MediaPlaylist) SetDefaultKey(method, uri, iv, keyformat, keyformatversi
 // whole playlist.
 func (p *MediaPlaylist) SetDefaultMap(uri string, limit, offset int64) {
 	version(&p.ver, 5) // due section 4
-	p.Map = &Map{uri, limit, offset}
+	p.Map = &Map{URI: uri, Limit: limit, Offset: offset}
 }
 
 // SetIframeOnly marks medialist as consists of only I-frames (Intra
@@ -785,7 +817,7 @@ func (p *MediaPlaylist) SetKey(method, uri, iv, keyformat, keyformatversions str
 		version(&p.ver, 5)
 	}
 
-	p.Segments[p.last()].Key = &Key{method, uri, iv, keyformat, keyformatversions}
+	p.Segments[p.last()].Key = &Key{Method: method, URI: uri, IV: iv, Keyformat: keyformat, Keyformatversions: keyformatversions}
 	return nil
 }
 
@@ -796,7 +828,7 @@ func (p *MediaPlaylist) SetMap(uri string, limit, offset int64) error {
 		return errors.New("playlist is empty")
 	}
 	version(&p.ver, 5) // due section 4
-	p.Segments[p.last()].Map = &Map{uri, limit, offset}
+	p.Segments[p.last()].Map = &Map{URI: uri, Limit: limit, Offset: offset}
 	return nil
 }
 

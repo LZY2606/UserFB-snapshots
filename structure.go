@@ -78,6 +78,28 @@ const (
 	SCTE35Cue_End                        // SCTE35Cue_End indicates an in cue point
 )
 
+// DefineKind describes the kind of an EXT-X-DEFINE variable declaration.
+type DefineKind uint
+
+const (
+	// DefineValue is a NAME/VALUE pair declaration.
+	DefineValue DefineKind = iota + 1
+	// DefineQueryParam declares a variable whose value is taken from the
+	// same-named query parameter of the request URL.
+	DefineQueryParam
+	// DefineImport imports a variable defined in the master playlist.
+	DefineImport
+)
+
+// Define structure represents an EXT-X-DEFINE tag: a declaration of a
+// variable that may be referenced as {$name} in URI templates of the
+// playlist.
+type Define struct {
+	Name  string     // variable name taken from the NAME, QUERYPARAM or IMPORT attribute
+	Value string     // VALUE attribute, only used by DefineValue declarations
+	Kind  DefineKind // kind of the declaration
+}
+
 // MediaPlaylist structure represents a single bitrate playlist aka
 // media playlist. It related to both a simple media playlists and a
 // sliding window media playlists. URI lines in the Playlist point to
@@ -125,9 +147,11 @@ type MediaPlaylist struct {
 	count            uint // number of segments added to the playlist
 	buf              bytes.Buffer
 	ver              uint8
-	Key              *Key // EXT-X-KEY is optional encryption key displayed before any segments (default key for the playlist)
-	Map              *Map // EXT-X-MAP is optional tag specifies how to obtain the Media Initialization Section (default map for the playlist)
-	WV               *WV  // Widevine related tags outside of M3U8 specs
+	Key              *Key      // EXT-X-KEY is optional encryption key displayed before any segments (default key for the playlist)
+	Map              *Map      // EXT-X-MAP is optional tag specifies how to obtain the Media Initialization Section (default map for the playlist)
+	WV               *WV       // Widevine related tags outside of M3U8 specs
+	Defines          []*Define // EXT-X-DEFINE variable declarations of this playlist
+	resolvedVars     map[string]string
 	Custom           map[string]CustomTag
 	customDecoders   []CustomDecoder
 }
@@ -152,6 +176,8 @@ type MasterPlaylist struct {
 	buf                 bytes.Buffer
 	ver                 uint8
 	independentSegments bool
+	Defines             []*Define // EXT-X-DEFINE variable declarations of this playlist
+	resolvedVars        map[string]string
 	Custom              map[string]CustomTag
 	customDecoders      []CustomDecoder
 }
@@ -160,8 +186,9 @@ type MasterPlaylist struct {
 // Variants included in a master playlist and point to media
 // playlists.
 type Variant struct {
-	URI       string
-	Chunklist *MediaPlaylist
+	URI         string
+	ResolvedURI string // URI with EXT-X-DEFINE variables expanded, filled by ResolveVariables
+	Chunklist   *MediaPlaylist
 	VariantParams
 }
 
@@ -189,6 +216,7 @@ type VariantParams struct {
 type Alternative struct {
 	GroupId         string
 	URI             string
+	ResolvedURI     string // URI with EXT-X-DEFINE variables expanded, filled by ResolveVariables
 	Type            string
 	Language        string
 	Name            string
@@ -206,6 +234,7 @@ type MediaSegment struct {
 	SeqId           uint64
 	Title           string // optional second parameter for EXTINF tag
 	URI             string
+	ResolvedURI     string    // URI with EXT-X-DEFINE variables expanded, filled by ResolveVariables
 	Duration        float64   // first parameter for EXTINF tag; duration must be integers if protocol version is less than 3 but we are always keep them float
 	Limit           int64     // EXT-X-BYTERANGE <n> is length in bytes for the file under URI
 	Offset          int64     // EXT-X-BYTERANGE [@o] is offset from the start of the file under URI
@@ -233,6 +262,7 @@ type SCTE struct {
 type Key struct {
 	Method            string
 	URI               string
+	ResolvedURI       string // URI with EXT-X-DEFINE variables expanded, filled by ResolveVariables
 	IV                string
 	Keyformat         string
 	Keyformatversions string
@@ -248,9 +278,10 @@ type Key struct {
 //
 // Realizes EXT-MAP tag.
 type Map struct {
-	URI    string
-	Limit  int64 // <n> is length in bytes for the file under URI
-	Offset int64 // [@o] is offset from the start of the file under URI
+	URI         string
+	ResolvedURI string // URI with EXT-X-DEFINE variables expanded, filled by ResolveVariables
+	Limit       int64  // <n> is length in bytes for the file under URI
+	Offset      int64  // [@o] is offset from the start of the file under URI
 }
 
 // WV structure represents metadata  for Google Widevine playlists.

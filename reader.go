@@ -292,6 +292,32 @@ func decodeParamsLine(line string) map[string]string {
 	return out
 }
 
+// decodeDefine parses a single EXT-X-DEFINE tag line into a Define
+// structure. The tag may carry a NAME/VALUE pair, a QUERYPARAM or an
+// IMPORT attribute.
+func decodeDefine(line string) *Define {
+	def := new(Define)
+	for k, v := range decodeParamsLine(line[13:]) {
+		switch k {
+		case "NAME":
+			def.Name = v
+			def.Kind = DefineValue
+		case "VALUE":
+			def.Value = v
+		case "QUERYPARAM":
+			def.Name = v
+			def.Kind = DefineQueryParam
+		case "IMPORT":
+			def.Name = v
+			def.Kind = DefineImport
+		}
+	}
+	if def.Kind == 0 {
+		def.Kind = DefineValue
+	}
+	return def
+}
+
 // Parse one line of master playlist.
 func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line string, strict bool) error {
 	var err error
@@ -324,6 +350,8 @@ func decodeLineOfMasterPlaylist(p *MasterPlaylist, state *decodingState, line st
 		}
 	case line == "#EXT-X-INDEPENDENT-SEGMENTS":
 		p.SetIndependentSegments(true)
+	case strings.HasPrefix(line, "#EXT-X-DEFINE:"):
+		p.Defines = append(p.Defines, decodeDefine(line))
 	case strings.HasPrefix(line, "#EXT-X-MEDIA:"):
 		var alt Alternative
 		state.listType = MASTER
@@ -558,7 +586,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 		}
 		// If EXT-X-KEY appeared before reference to segment (EXTINF) then it linked to this segment
 		if state.tagKey {
-			p.Segments[p.last()].Key = &Key{state.xkey.Method, state.xkey.URI, state.xkey.IV, state.xkey.Keyformat, state.xkey.Keyformatversions}
+			p.Segments[p.last()].Key = &Key{Method: state.xkey.Method, URI: state.xkey.URI, IV: state.xkey.IV, Keyformat: state.xkey.Keyformat, Keyformatversions: state.xkey.Keyformatversions}
 			// First EXT-X-KEY may appeared in the header of the playlist and linked to first segment
 			// but for convenient playlist generation it also linked as default playlist key
 			if p.Key == nil {
@@ -568,7 +596,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 		}
 		// If EXT-X-MAP appeared before reference to segment (EXTINF) then it linked to this segment
 		if state.tagMap {
-			p.Segments[p.last()].Map = &Map{state.xmap.URI, state.xmap.Limit, state.xmap.Offset}
+			p.Segments[p.last()].Map = &Map{URI: state.xmap.URI, Limit: state.xmap.Limit, Offset: state.xmap.Offset}
 			// First EXT-X-MAP may appeared in the header of the playlist and linked to first segment
 			// but for convenient playlist generation it also linked as default playlist map
 			if p.Map == nil {
@@ -586,6 +614,8 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, wv *WV, state *decodingState, l
 	// start tag first
 	case line == "#EXTM3U":
 		state.m3u = true
+	case strings.HasPrefix(line, "#EXT-X-DEFINE:"):
+		p.Defines = append(p.Defines, decodeDefine(line))
 	case line == "#EXT-X-ENDLIST":
 		state.listType = MEDIA
 		p.Closed = true
