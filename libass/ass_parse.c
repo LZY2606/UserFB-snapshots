@@ -27,6 +27,7 @@
 #include "ass_library.h"
 #include "ass_render.h"
 #include "ass_parse.h"
+#include "ass_context_wrap.h"
 
 #define MAX_VALID_NARGS 7
 #define MAX_BE 127
@@ -914,6 +915,11 @@ char *ass_parse_tags(RenderContext *state, char *p, char *end, double pwr,
             else
                 val = state->style->Encoding;
             state->font_encoding = val;
+        } else if (tag("zbr") && p == name_end && nargs == 0) {
+            // Standalone, argument-free {\zbr}: optional contextual wrap
+            // breakpoint.  Any other spelling (\zbr<args>, \zbrx, ...)
+            // is left as an unknown tag exactly as in the legacy path.
+            ass_cw_note_marker(state, nested);
         }
     }
 

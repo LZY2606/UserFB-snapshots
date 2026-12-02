@@ -18,7 +18,7 @@ fi
 task_app_dir=$(mktemp -d .task-build/app.XXXXXX)
 cp task_support/libass-config.h "$task_app_dir/config.h"
 task_cflags=(-std=gnu99 -O2 -D_GNU_SOURCE -D_XPLATFORM_SOURCE -I. -Ilibass -I"$task_app_dir" -Ivendor/freetype/include -I.task-build/deps/ft/include -Ivendor/fribidi/lib -I.task-build/deps/fri -Ivendor/harfbuzz/src)
-task_sources=(libass/ass_utils.c libass/ass_string.c libass/ass_strtod.c libass/ass_filesystem.c libass/ass.c libass/ass_library.c libass/ass_cache.c libass/ass_font.c libass/ass_fontselect.c libass/ass_parse.c libass/ass_shaper.c libass/ass_outline.c libass/ass_drawing.c libass/ass_bitmap.c libass/ass_blur.c libass/ass_rasterizer.c libass/ass_render.c libass/ass_render_api.c libass/ass_bitmap_engine.c libass/ass_arabic_charmap.c libass/c/c_rasterizer.c libass/c/c_blend_bitmaps.c libass/c/c_be_blur.c libass/c/c_blur.c)
+task_sources=(libass/ass_utils.c libass/ass_string.c libass/ass_strtod.c libass/ass_filesystem.c libass/ass.c libass/ass_library.c libass/ass_cache.c libass/ass_font.c libass/ass_fontselect.c libass/ass_parse.c libass/ass_shaper.c libass/ass_outline.c libass/ass_drawing.c libass/ass_bitmap.c libass/ass_blur.c libass/ass_rasterizer.c libass/ass_render.c libass/ass_render_api.c libass/ass_context_wrap.c libass/ass_bitmap_engine.c libass/ass_arabic_charmap.c libass/c/c_rasterizer.c libass/c/c_blend_bitmaps.c libass/c/c_be_blur.c libass/c/c_blur.c)
 task_public_cflags=("${task_cflags[@]}")
 if [[ "$1" == target ]]; then
   test -s libass/ass_context_wrap.c

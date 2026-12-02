@@ -42,3 +42,6 @@ Makefile.in
 
 # Meson
 /subprojects
+
+# Task harness build directory (vendored deps, objects, test outputs)
+/.task-build/

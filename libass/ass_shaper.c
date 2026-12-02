@@ -961,11 +961,16 @@ void ass_shaper_set_whole_text_layout(ASS_Shaper *shaper, bool enable)
 }
 
 /**
- * \brief Shape an event's text. Calculates directional runs and shapes them.
+ * \brief Run FriBidi type and embedding-level analysis for a TextInfo.
+ *
+ * This is the bidi half of ass_shaper_shape(); it does not run HarfBuzz.
+ * It is used by the contextual-wrap path after it has installed the
+ * independently shaped selected lines into text_info, so that the
+ * standard reorder step sees levels matching the final line layout.
  * \param text_info event's text
- * \return success, when 0
+ * \return success, when true
  */
-bool ass_shaper_shape(ASS_Shaper *shaper, TextInfo *text_info)
+bool ass_shaper_compute_bidi(ASS_Shaper *shaper, TextInfo *text_info)
 {
     int i, ret, last_break;
     FriBidiParType dir, *pdir;
@@ -1025,13 +1030,26 @@ bool ass_shaper_shape(ASS_Shaper *shaper, TextInfo *text_info)
         }
     }
 
+    return true;
+}
+
+/**
+ * \brief Shape an event's text. Calculates directional runs and shapes them.
+ * \param text_info event's text
+ * \return success, when 0
+ */
+bool ass_shaper_shape(ASS_Shaper *shaper, TextInfo *text_info)
+{
+    if (!ass_shaper_compute_bidi(shaper, text_info))
+        return false;
+
     switch (shaper->shaping_level) {
     case ASS_SHAPING_SIMPLE:
-        shape_fribidi(shaper, glyphs, text_info->length);
+        shape_fribidi(shaper, text_info->glyphs, text_info->length);
         return true;
     case ASS_SHAPING_COMPLEX:
     default:
-        return shape_harfbuzz(shaper, glyphs, text_info->length);
+        return shape_harfbuzz(shaper, text_info->glyphs, text_info->length);
     }
 }
 

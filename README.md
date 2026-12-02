@@ -66,6 +66,101 @@ Other ASS/SSA implementations:
 - [libjass](https://github.com/Arnavion/libjass) (defunct)
 - [ASS.js](https://github.com/weizhenye/ASS)
 
+Contextual line wrapping with `{\zbr}`
+======================================
+
+libass provides an opt-in, globally optimized line-breaking mode for
+dialogue events that contain the complete standalone override tag
+`{\zbr}` (an invisible, zero-width *optional breakpoint*).  The feature is
+disabled by default on every renderer and is enabled per renderer with
+
+```c
+void ass_set_contextual_wrap_enabled(ASS_Renderer *renderer, int enabled);
+```
+
+(`enabled` non-zero turns it on; the setting is independent per
+`ASS_Renderer` and takes effect on the next `ass_render_frame` call.
+Toggling it invalidates the per-event collision layout cache; switching
+back to 0 restores the traditional output pixel-for-pixel for events that
+used the new path.)
+
+When enabled and an event contains a canonical `{\zbr}` block, the new
+planner takes over that event's automatic wrapping.  Events without the
+tag, and all events while the switch is off, use the original parsing,
+shaping, greedy wrapping and rendering path unchanged; `{\zbr}` is then
+just an unknown transparent tag.
+
+Rules implemented by `libass/ass_context_wrap.c`:
+
+- Explicit `\N` (and, under `WrapStyle=2`, `\n`) are hard segment
+  boundaries that can never be crossed.
+- Within each hard segment the legal break candidates are the `{\zbr}`
+  markers and maximal runs of ASCII spaces (`U+0020`).  A selected space
+  run is removed from both line ends; an unselected space run stays part
+  of the line with its normal advance and shaping context.  A `{\zbr}`
+  marker that is not selected has no effect: both sides stay in one
+  continuous shaping context.  Markers at segment edges, repeated markers
+  at the same position and space runs touching a segment edge do not
+  create empty lines.
+- Before choosing breaks, the whole hard segment is shaped once (markers
+  are not characters) to determine HarfBuzz clusters.  A `{\zbr}` marker
+  that falls inside an unbroken shaping cluster (a combining-mark cluster,
+  a ligature/Arabic joining cluster, ...) is removed from the candidate
+  table and can never split that cluster.
+- Every legal candidate line is shaped **independently** as its own
+  bidirectional paragraph with the line's own logical content, font
+  fallback and the style/override values evaluated for the real frame
+  time (including `\t` font-size/color animations).  Boundary-external
+  characters do not participate in joining, GSUB/GPOS, kerning or the
+  line advance; widths are the actual 26.6 fixed-point HarfBuzz advances
+  (with the per-glyph letter spacing used by the normal layout), not
+  prefix sums of a whole-segment shape.  Each distinct candidate interval
+  is shaped at most once per event layout.
+- The available width `W` is the event's existing margin/frame
+  computation, quantized to 1/64 pixel (`floor(64*w + 0.5)`).  A line is
+  feasible when its measured advance `L` satisfies `L <= W`.  An
+  over-wide interval is allowed to occupy a line by itself only when it
+  is a single indivisible cell between two adjacent legal boundaries;
+  over-wide combinations of multiple cells are rejected.  Every line
+  advances the logical position.
+- Segmentations are compared by the lexicographic tuple
+  `(number of lines, sum over all lines of (W-L)^2 including the last
+  line and negative overflows, lexicographic order of the logical
+  breakpoint sequence)`, using checked wide integer arithmetic.  The
+  selected lines' own independently shaped `GlyphInfo` chains are then
+  fed through the existing glyph retrieval, whitespace trimming,
+  measurement, bidi reorder, alignment, collision, clipping, caching and
+  pixel output pipeline.  No temporary track or `ass_render_frame`
+  scoring call is created; candidate glyph buffers have explicit
+  ownership and are released before the event finishes (only the
+  selected chains survive into `TextInfo` and are freed by the normal
+  shaper cleanup).
+
+Supported scope and automatic fallback to the legacy path (the event is
+rendered exactly as before, with `{\zbr}` transparent):
+
+- more than 256 decoded logical characters (including whitespace,
+  excluding override text), or more than 64 internal break candidates
+  before cluster filtering;
+- explicit Unicode embedding/isolate control characters
+  (`U+202A`–`U+202E`, `U+2066`–`U+2069`);
+- vector drawings (`\p`), karaoke effects (`\k`/`\kf`/`\ko`),
+  Banner/Scroll effects and vertical (`@`) fonts;
+- blank/empty hard segments (consecutive or edge `\N`), non-finite
+  geometry, shaping failures or cost/allocation overflow.
+
+The bundled certification suite is `tests/context_wrap.c` (registered
+with `task_support/check.h` as the `context_shapes`, `global_breaks` and
+`render_lifetime` groups): it decodes inputs independently, enumerates
+every legal segmentation with its own HarfBuzz/FreeType line shaping,
+cross-checks candidate widths and the global choice, and verifies real
+pictures plus reverse-frame, two-renderer, toggle and narrow/wide
+re-layout lifetime behavior.  `examples/context_wrap_preview.c` renders
+`task_support/context_fixture.ass` through the switch and writes a
+320×180 P5 PGM coverage map.  The task harness
+`task_support/run.sh target` links the production objects, runs the
+public API consumer, the preview/check programs and the test suite.
+
 Packaging status
 ================
 

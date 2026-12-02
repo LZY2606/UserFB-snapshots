@@ -34,6 +34,7 @@
 #include "ass_parse.h"
 #include "ass_priv.h"
 #include "ass_shaper.h"
+#include "ass_context_wrap.h"
 
 #define MAX_GLYPHS_INITIAL 1024
 #define MAX_LINES_INITIAL 64
@@ -194,6 +195,8 @@ void ass_renderer_done(ASS_Renderer *render_priv)
     if (render_priv->ftlibrary)
         FT_Done_FreeType(render_priv->ftlibrary);
     free(render_priv->eimg);
+
+    ass_cw_renderer_done(render_priv);
 
     free(render_priv->settings.default_font);
     free(render_priv->settings.default_family);
@@ -1159,6 +1162,7 @@ static void free_render_context(RenderContext *state)
     state->family.len = 0;
     state->clip_drawing_text.str = NULL;
     state->clip_drawing_text.len = 0;
+    ass_cw_markers_free(state);
     state->text_info.length = 0;
 }
 
@@ -2053,6 +2057,9 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
     TextInfo *text_info = &state->text_info;
     ASS_Renderer *render_priv = state->renderer;
 
+    // Start a fresh {\zbr} marker list for this event parse.
+    ass_cw_parse_begin(state);
+
     char *p = event->Text, *q;
 
     // Event parsing.
@@ -2827,17 +2834,6 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     // Find shape runs and shape text
     ass_shaper_set_base_direction(state->shaper,
             ass_resolve_base_direction(state->font_encoding));
-    ass_shaper_find_runs(state->shaper, render_priv, text_info->glyphs,
-            text_info->length);
-    if (!ass_shaper_shape(state->shaper, text_info)) {
-        ass_msg(render_priv->library, MSGL_ERR, "Failed to shape text");
-        free_render_context(state);
-        return false;
-    }
-
-    retrieve_glyphs(state);
-
-    preliminary_layout(state);
 
     int valign = state->alignment & 12;
 
@@ -2853,8 +2849,38 @@ ass_render_event(RenderContext *state, ASS_Event *event,
         x2scr_right(state, render_priv->track->PlayResX - MarginR) -
         x2scr_left(state, MarginL);
 
-    // wrap lines
-    wrap_lines_smart(state, max_text_width);
+    // Contextual {\zbr} wrapping takes over only for supported events;
+    // ass_context_wrap_apply() returns 0 for every fallback case and leaves
+    // the parsed glyph array untouched so the legacy pipeline below runs
+    // exactly as before.
+    bool contextual_wrap = false;
+    if (render_priv->contextual_wrap_enabled)
+        contextual_wrap = ass_context_wrap_apply(state, max_text_width);
+
+    if (!contextual_wrap) {
+        ass_shaper_find_runs(state->shaper, render_priv, text_info->glyphs,
+                text_info->length);
+        if (!ass_shaper_shape(state->shaper, text_info)) {
+            ass_msg(render_priv->library, MSGL_ERR, "Failed to shape text");
+            free_render_context(state);
+            return false;
+        }
+
+        retrieve_glyphs(state);
+
+        preliminary_layout(state);
+
+        // wrap lines
+        wrap_lines_smart(state, max_text_width);
+    } else {
+        // The planner already shaped every selected line independently and
+        // installed those glyphs plus the line breaks.  Finish with the same
+        // outline retrieval, whitespace trimming and metrics as the legacy
+        // wrapping path.
+        retrieve_glyphs(state);
+        trim_whitespace(state);
+        measure_text(state);
+    }
 
     // depends on glyph x coordinates being monotonous within runs, so it should be done before reorder
     ass_process_karaoke_effects(state);

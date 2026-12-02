@@ -428,6 +428,30 @@ void ass_set_storage_size(ASS_Renderer *priv, int w, int h);
 void ass_set_shaper(ASS_Renderer *priv, ASS_ShapingLevel level);
 
 /**
+ * \brief Enable or disable contextual optimal line wrapping.
+ *
+ * When enabled (non-zero), dialogue events that contain the complete
+ * standalone ``{\\zbr}`` optional-break tag use a global segmentation
+ * algorithm: every legal candidate line is shaped independently with
+ * HarfBuzz (so line-end joining, ligatures, kerning and bidi context are
+ * recomputed per line), and the break sequence minimizing
+ * (line count, sum of squared residual widths, lexicographic break
+ * sequence) is selected.  ``\\zbr`` itself is an invisible, zero-width
+ * optional breakpoint; ASCII spaces and explicit ``\\N`` hard breaks are
+ * honored as described.
+ *
+ * The setting is per renderer, defaults to disabled (0) on newly created
+ * renderers, and toggling it takes effect on the next rendered frame.
+ * Events without a canonical ``{\\zbr}`` tag and events outside the
+ * supported scope (drawing, karaoke, explicit bidi controls, over-size
+ * text, ...) keep using the traditional wrapping path unchanged.
+ *
+ * \param priv renderer handle
+ * \param enabled 0 disables (default), any non-zero value enables
+ */
+void ass_set_contextual_wrap_enabled(ASS_Renderer *priv, int enabled);
+
+/**
  * \brief Set frame margins.  These values may be negative if pan-and-scan
  * is used. The margins are in pixels. Each value specifies the distance from
  * the video rectangle to the renderer frame. If a given margin value is

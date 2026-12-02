@@ -292,6 +292,13 @@ struct render_context {
     double border_scale_y;
     double blur_scale_x;
     double blur_scale_y;
+
+    // Positions (logical glyph indices) of canonical top-level {\zbr}
+    // markers recorded while parsing the current event.  Owned by the
+    // contextual-wrap module; reset per event.
+    int *cw_markers;
+    int cw_n_markers;
+    int cw_cap_markers;
 };
 
 typedef struct render_context RenderContext;
@@ -338,6 +345,13 @@ struct ass_renderer {
     BitmapEngine engine;
 
     ASS_Style user_override_style;
+
+    // Contextual {\zbr} wrapping toggle (ass_set_contextual_wrap_enabled),
+    // default 0 for renderers created with ass_renderer_init.
+    int contextual_wrap_enabled;
+    // Plain-introspection snapshot of the last contextual layout; owned by
+    // libass/ass_context_wrap.c.
+    struct ass_cw_debug *cw_debug;
 };
 
 typedef struct render_priv {
