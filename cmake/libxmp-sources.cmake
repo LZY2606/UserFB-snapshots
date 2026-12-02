@@ -10,6 +10,7 @@ set(LIBXMP_SRC_LIST
     src/md5.c
     src/lfo.c
     src/scan.c
+    src/tempo.c
     src/control.c
     src/far_extras.c
     src/flt_extras.c

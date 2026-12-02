@@ -146,6 +146,7 @@ extern "C" {
 #define XMP_ERROR_SYSTEM	6	/* System error */
 #define XMP_ERROR_INVALID	7	/* Invalid parameter */
 #define XMP_ERROR_STATE		8	/* Invalid player state */
+#define XMP_ERROR_TICK_LIMIT	9	/* Offline table hit the caller tick cap */
 
 struct xmp_channel {
 	int pan;			/* Channel pan (0x80 is center) */
@@ -408,6 +409,55 @@ LIBXMP_EXPORT int         xmp_smix_play_sample (xmp_context, int, int, int, int)
 LIBXMP_EXPORT int         xmp_smix_channel_pan (xmp_context, int, int);
 LIBXMP_EXPORT int         xmp_smix_load_sample (xmp_context, int, const char *);
 LIBXMP_EXPORT int         xmp_smix_release_sample (xmp_context, int);
+
+/* Offline tempo/beat table
+ *
+ * xmp_tempo_table() walks one sequence of a loaded module with the same
+ * tick-accurate flow and clock as the default player, without opening an
+ * audio device or mixing samples.  There is one entry per actual replay tick,
+ * in execution order, starting at the first tick of the selected sequence.
+ * The walk stops at the same boundary the player reports: the first tick at
+ * which the sequence would end or loop_count would become greater than zero
+ * (the rollover tick that triggers the loop is not included).  Finite pattern
+ * loops, row-delay repeated ticks, order jumps and inline speed/BPM changes
+ * are all followed exactly as the player executes them; revisiting the same
+ * order/pattern/row never stops the walk.
+ *
+ * frame_start/frame_end are integer output PCM frame ranges for the tick at
+ * the requested sample rate, computed from the tempo and speed in effect at
+ * that tick with the same truncating calculation as the mixer tick buffer.
+ * frame_end of one entry is frame_start of the next.
+ *
+ * Query the required number of entries first by passing table = NULL (the
+ * capacity argument is ignored); *count receives the number of entries.  Then
+ * allocate and call again with a buffer of capacity entries.  If capacity is
+ * too small, or any argument/index is invalid, the caller buffer is not
+ * modified and *count still receives the required number of entries; the
+ * function returns a negative XMP_ERROR_* code.  max_ticks is a caller
+ * supplied guard against pathological modules: if the walk reaches max_ticks
+ * before the natural sequence boundary, the available prefix is copied (when
+ * the buffer fits), *count is set to its length and the function returns
+ * -XMP_ERROR_TICK_LIMIT.
+ *
+ * The export uses private simulation state and never moves, resets or
+ * retunes the context passed in, so a context that is currently playing is
+ * unaffected.
+ */
+struct xmp_tempo_tick {
+	int order;		/* Output order index (index into xmp_module.xxo) */
+	int pattern;		/* Pattern number referenced by the order */
+	int row;		/* Row inside the pattern */
+	int access;		/* 1-based visit count of this (order, row) cell */
+	int tick;		/* 0-based tick index within this row visit */
+	int speed;		/* Ticks per row in effect for this tick */
+	int bpm;		/* Tempo in BPM used for this tick's frame size */
+	int frame_start;	/* First output PCM frame of the tick (inclusive) */
+	int frame_end;		/* First output PCM frame after the tick (exclusive) */
+};
+
+LIBXMP_EXPORT int xmp_tempo_table(xmp_context ctx, int rate, int sequence,
+	struct xmp_tempo_tick *table, int capacity,
+	int max_ticks, int *count);
 
 #ifdef __cplusplus
 }
