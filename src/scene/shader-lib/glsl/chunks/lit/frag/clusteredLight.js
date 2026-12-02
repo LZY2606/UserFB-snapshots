@@ -378,12 +378,32 @@ void evaluateLight(
                         // omni shadow
                         vec3 dir = normalOffsetPointShadow(shadowParams, light.position, lightDirW, lightDirNormW, shadowNormal);  // normalBias adjusted for distance
 
-                        #if defined(CLUSTER_SHADOW_TYPE_PCF1)
-                            float shadow = getShadowOmniClusteredPCF1(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
-                        #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
-                            float shadow = getShadowOmniClusteredPCF3(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
-                        #elif defined(CLUSTER_SHADOW_TYPE_PCF5)
-                            float shadow = getShadowOmniClusteredPCF5(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                        #ifdef CLUSTER_SHADOW_FACE_ATLAS
+
+                            // per-face allocation path: read the six independently addressable
+                            // rectangles (x, y, size, 0 in atlas pixels) for this light
+                            vec4 faceAtlasRects[6];
+                            for (int faceRectIndex = 0; faceRectIndex < 6; faceRectIndex++) {
+                                faceAtlasRects[faceRectIndex] = sampleLightTextureF(light.lightIndex, {CLUSTER_TEXTURE_FACE_RECT_0} + faceRectIndex);
+                            }
+
+                            #if defined(CLUSTER_SHADOW_TYPE_PCF1)
+                                float shadow = getShadowOmniFaceAtlasPCF1(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, faceAtlasRects, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
+                                float shadow = getShadowOmniFaceAtlasPCF3(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, faceAtlasRects, shadowEdgePixels, dir);
+                            #endif
+
+                        #else
+
+                            // legacy 3x3 slot addressing
+                            #if defined(CLUSTER_SHADOW_TYPE_PCF1)
+                                float shadow = getShadowOmniClusteredPCF1(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
+                                float shadow = getShadowOmniClusteredPCF3(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF5)
+                                float shadow = getShadowOmniClusteredPCF5(SHADOWMAP_PASS(shadowAtlasTexture), shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #endif
+
                         #endif
                         falloffAttenuation *= mix(1.0, shadow, light.shadowIntensity);
 

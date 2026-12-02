@@ -53,6 +53,7 @@ class LitMaterialOptionsBuilder {
             litOptions.clusteredLightingCookiesEnabled = scene.lighting.cookiesEnabled;
             litOptions.clusteredLightingShadowsEnabled = scene.lighting.shadowsEnabled;
             litOptions.clusteredLightingShadowType = scene.lighting.shadowType;
+            litOptions.clusteredLightingShadowFaceAtlas = !!scene.lighting.shadowFaceAtlas;
             // area light shapes the shaders support, none when area lights are disabled
             const areaLightShapes = scene.lighting.areaLightShapes;
             litOptions.clusteredLightingAreaLightsEnabled = areaLightShapes !== 0;
@@ -61,6 +62,7 @@ class LitMaterialOptionsBuilder {
             litOptions.clusteredLightingEnabled = false;
             litOptions.clusteredLightingCookiesEnabled = false;
             litOptions.clusteredLightingShadowsEnabled = false;
+            litOptions.clusteredLightingShadowFaceAtlas = false;
             litOptions.clusteredLightingAreaLightsEnabled = false;
             litOptions.clusteredLightingAreaLightShapes = 0;
         }

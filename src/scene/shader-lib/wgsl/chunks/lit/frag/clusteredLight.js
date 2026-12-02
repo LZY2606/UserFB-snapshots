@@ -382,12 +382,32 @@ fn evaluateLight(
                         // omni shadow
                         let dir: vec3f = normalOffsetPointShadow(shadowParams, light.position, lightDirW, lightDirNormW, shadowNormal);  // normalBias adjusted for distance
 
-                        #if defined(CLUSTER_SHADOW_TYPE_PCF1)
-                            let shadow: f32 = getShadowOmniClusteredPCF1(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
-                        #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
-                            let shadow: f32 = getShadowOmniClusteredPCF3(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
-                        #elif defined(CLUSTER_SHADOW_TYPE_PCF5)
-                            let shadow: f32 = getShadowOmniClusteredPCF5(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                        #ifdef CLUSTER_SHADOW_FACE_ATLAS
+
+                            // per-face allocation path: read the six independently addressable
+                            // rectangles (x, y, size, 0 in atlas pixels) for this light
+                            var faceAtlasRects: array<vec4f, 6>;
+                            for (var faceRectIndex: i32 = 0; faceRectIndex < 6; faceRectIndex = faceRectIndex + 1) {
+                                faceAtlasRects[faceRectIndex] = sampleLightTextureF(light.lightIndex, {CLUSTER_TEXTURE_FACE_RECT_0} + faceRectIndex);
+                            }
+
+                            #if defined(CLUSTER_SHADOW_TYPE_PCF1)
+                                let shadow: f32 = getShadowOmniFaceAtlasPCF1(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, faceAtlasRects, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
+                                let shadow: f32 = getShadowOmniFaceAtlasPCF3(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, faceAtlasRects, shadowEdgePixels, dir);
+                            #endif
+
+                        #else
+
+                            // legacy 3x3 slot addressing
+                            #if defined(CLUSTER_SHADOW_TYPE_PCF1)
+                                let shadow: f32 = getShadowOmniClusteredPCF1(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF3)
+                                let shadow: f32 = getShadowOmniClusteredPCF3(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #elif defined(CLUSTER_SHADOW_TYPE_PCF5)
+                                let shadow: f32 = getShadowOmniClusteredPCF5(shadowAtlasTexture, shadowAtlasTextureSampler, shadowParams, omniAtlasViewport, shadowEdgePixels, dir);
+                            #endif
+
                         #endif
                         falloffAttenuation = falloffAttenuation * mix(1.0, shadow, light.shadowIntensity);
 

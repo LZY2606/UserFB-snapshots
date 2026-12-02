@@ -81,10 +81,23 @@ class ShadowRendererLocal {
 
                 // when rendering omni shadows to an atlas, use larger fov by few pixels to allow shadow filtering to stay on a single face
                 if (isClustered) {
-                    const tileSize = this.shadowRenderer.lightTextureAtlas.shadowAtlasResolution * light.atlasViewport.z / 3;    // using 3x3 for cubemap
-                    const texelSize = 2 / tileSize;
-                    const filterSize = texelSize * this.shadowRenderer.lightTextureAtlas.shadowEdgePixels;
-                    shadowCam.fov = Math.atan(1 + filterSize) * math.RAD_TO_DEG * 2;
+                    const atlas = this.shadowRenderer.lightTextureAtlas;
+                    const faceRects = light._shadowFaceRects;
+                    if (atlas.faceAtlasEnabled && faceRects && faceRects[face]) {
+
+                        // independent per-face rectangle of side s (atlas pixels) with
+                        // shadowEdgePixels e: the captured half-angle has tan = s / (s - 2e),
+                        // matching the shader remap e/s + (1 - 2e/s) * uv into the rect
+                        const faceSize = faceRects[face][2];
+                        const edgePixels = atlas.shadowEdgePixels;
+                        const halfTan = faceSize / (faceSize - 2 * edgePixels);
+                        shadowCam.fov = Math.atan(halfTan) * math.RAD_TO_DEG * 2;
+                    } else {
+                        const tileSize = atlas.shadowAtlasResolution * light.atlasViewport.z / 3;    // using 3x3 for cubemap
+                        const texelSize = 2 / tileSize;
+                        const filterSize = texelSize * atlas.shadowEdgePixels;
+                        shadowCam.fov = Math.atan(1 + filterSize) * math.RAD_TO_DEG * 2;
+                    }
                 } else {
                     shadowCam.fov = 90;
                 }

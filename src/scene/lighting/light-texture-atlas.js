@@ -7,6 +7,7 @@ import { Texture } from '../../platform/graphics/texture.js';
 
 import { LIGHTTYPE_OMNI, LIGHTTYPE_SPOT, SHADOW_PCF3_32F, shadowTypeInfo } from '../constants.js';
 import { ShadowMap } from '../renderer/shadow-map.js';
+import { ShadowFaceAtlas, SHADOW_FACE_ATLAS_MIN_SIZE } from './shadow-face-atlas.js';
 
 const _tempArray = [];
 const _tempArray2 = [];
@@ -31,6 +32,14 @@ class LightTextureAtlas {
 
         this.shadowAtlasResolution = 2048;
         this.shadowAtlas = null;
+
+        // per-face quadtree allocator used when LightingParams.shadowFaceAtlas is enabled;
+        // null on the legacy 3x3 slot path
+        this.shadowFaceAtlasPool = null;
+
+        // whether the most recent update used the per-face allocation path (consumed by the
+        // local shadow renderer to pick the matching omni face camera fov math)
+        this.faceAtlasEnabled = false;
 
         // number of additional pixels to render past the required shadow camera angle (90deg for omni, outer for spot) of the shadow camera for clustered lights.
         // This needs to be a pixel more than a shadow filter needs to access.
@@ -302,6 +311,171 @@ class LightTextureAtlas {
         }
     }
 
+    // update texture atlas for a list of lights
+    update(localLights, lightingParams) {
+
+        // update texture resolutions
+        this.shadowAtlasResolution = lightingParams.shadowAtlasResolution;
+        this.cookieAtlasResolution = lightingParams.cookieAtlasResolution;
+
+        this.faceAtlasEnabled = !!lightingParams.shadowFaceAtlas;
+
+        if (this.faceAtlasEnabled) {
+            this.updateFaceAtlas(localLights, lightingParams);
+        } else {
+            // the legacy path does not use per-face rectangles; drop any rects left by a
+            // previous face-atlas session so no stale state can be read
+            for (let i = 0; i < localLights.length; i++) {
+                localLights[i]._shadowFaceRects = null;
+            }
+            this.updateLegacyAtlas(localLights, lightingParams);
+        }
+
+        this.updateUniforms();
+    }
+
+    // Validate the combination required by the per-face allocation path. Throws RangeError
+    // before the atlas texture or any light state is modified.
+    _validateFaceAtlasParams(lightingParams) {
+
+        if (lightingParams.cookiesEnabled) {
+            throw new RangeError('LightingParams.shadowFaceAtlas requires cookiesEnabled to be false');
+        }
+
+        const shadowKind = shadowTypeInfo.get(lightingParams.shadowType)?.kind;
+        if (shadowKind !== 'PCF1' && shadowKind !== 'PCF3') {
+            throw new RangeError(`LightingParams.shadowFaceAtlas only supports PCF1/PCF3 shadows, got shadowType ${lightingParams.shadowType}`);
+        }
+    }
+
+    // Per-face allocation path: the quadtree buddy pool assigns an independent pixel
+    // rectangle to every shadow face of spot/omni lights, driving the per-face viewport,
+    // scissor and static-shadow redraw flags. Lights the pool rejects get no viewport and
+    // therefore neither render nor sample old shadows, while their color still participates
+    // in clustered lighting through LightsBuffer.
+    updateFaceAtlas(localLights, lightingParams) {
+
+        // reject unsupported combinations and invalid request inputs before any mutation
+        this._validateFaceAtlasParams(lightingParams);
+
+        const resolution = this.shadowAtlasResolution;
+
+        // collect the visible lights that request shadow faces
+        const lights = [];
+        for (let i = 0; i < localLights.length; i++) {
+            const light = localLights[i];
+            if (light.visibleThisFrame && lightingParams.shadowsEnabled && light.castShadows) {
+                lights.push(light);
+            }
+        }
+
+        // request mapping per the task contract: stable light id, type from the light,
+        // face size from the light's shadow resolution, priority from screen size
+        const requests = new Array(lights.length);
+        for (let i = 0; i < lights.length; i++) {
+            const light = lights[i];
+            requests[i] = {
+                id: light.id,
+                type: light._type === LIGHTTYPE_SPOT ? 'spot' : 'omni',
+                faceSize: light.shadowResolution,
+                priority: light.maxScreenSize
+            };
+        }
+
+        // a resolution change rebuilds the pool; the fresh pool reports every winner as
+        // moved, which forces a full static shadow redraw
+        const resolutionChanged = !this.shadowFaceAtlasPool || this.shadowFaceAtlasPool.resolution !== resolution;
+        let pool = this.shadowFaceAtlasPool;
+        if (resolutionChanged) {
+            pool = new ShadowFaceAtlas(resolution, SHADOW_FACE_ATLAS_MIN_SIZE);
+        }
+
+        // the allocator validates the whole batch atomically and only then mutates its
+        // pool; a RangeError here leaves all light/atlas state untouched
+        const result = pool.update(requests);
+        this.shadowFaceAtlasPool = pool;
+
+        // (re)create the atlas texture at the requested resolution and shadow format;
+        // this increments `version` when the texture is actually recreated
+        this.allocateShadowAtlas(resolution, lightingParams.shadowType);
+
+        const lightsById = new Map();
+        for (let i = 0; i < localLights.length; i++) {
+            lightsById.set(localLights[i].id, localLights[i]);
+        }
+
+        // clear per-frame allocation state for every local light first, so rejected and
+        // absent lights cannot keep rendering or sampling their previous rectangles
+        for (let i = 0; i < localLights.length; i++) {
+            const light = localLights[i];
+            light.atlasViewportAllocated = false;
+            light._shadowFaceRects = null;
+        }
+
+        const movedIds = new Set(result.moved);
+
+        for (let i = 0; i < result.allocations.length; i++) {
+            const allocation = result.allocations[i];
+            const light = lightsById.get(allocation.id);
+            if (!light) {
+                continue;
+            }
+
+            light.atlasViewportAllocated = true;
+            light._shadowMap = this.shadowAtlas;
+
+            // owned pixel rectangles in the engine's fixed face order
+            const rects = allocation.faces.map(face => [face[0], face[1], face[2]]);
+            light._shadowFaceRects = rects;
+
+            // drive every face's shadow viewport and scissor from its own rectangle
+            const faceCount = light.numShadowFaces;
+            const edgePixels = this.shadowEdgePixels;
+            for (let face = 0; face < faceCount; face++) {
+                const rect = rects[face];
+                let vx = rect[0];
+                let vy = rect[1];
+                let vs = rect[2];
+
+                if (light._type === LIGHTTYPE_SPOT) {
+                    // Spot keeps the actual shadowMatrix path (no axis face remap). Its
+                    // cone edge maps to the rectangle border, so inset the viewport by the
+                    // edge margin (mirroring the legacy slot guard) to keep PCF taps inside
+                    // this block and away from neighboring allocations. The scissor stays
+                    // on the full allocated rectangle.
+                    if (vs > 2 * edgePixels + 2) {
+                        vx += edgePixels;
+                        vy += edgePixels;
+                        vs -= 2 * edgePixels;
+                    }
+                }
+
+                const lightRenderData = light.getRenderData(null, face);
+                lightRenderData.shadowViewport.set(vx / resolution, vy / resolution, vs / resolution, vs / resolution);
+                lightRenderData.shadowScissor.set(rect[0] / resolution, rect[1] / resolution, rect[2] / resolution, rect[2] / resolution);
+            }
+
+            // static shadow redraw decision: new/moved/resized allocation or atlas resize.
+            // Unchanged keepers are not flagged even if the request array order differs.
+            if (resolutionChanged || movedIds.has(allocation.id)) {
+                light.atlasSlotUpdated = true;
+                light.atlasVersion = this.version;
+            } else {
+                light.atlasSlotUpdated = false;
+            }
+        }
+
+        // rejected lights stay unallocated (the clear above already removed their rects)
+        for (let i = 0; i < result.rejected.length; i++) {
+            const light = lightsById.get(result.rejected[i]);
+            if (light) {
+                light.atlasViewportAllocated = false;
+                light._shadowFaceRects = null;
+                light.atlasSlotUpdated = false;
+            }
+        }
+    }
+
     // assign a slot to the light
     assignSlot(light, slotIndex, slotReassigned) {
 
@@ -319,8 +493,9 @@ class LightTextureAtlas {
         }
     }
 
-    // update texture atlas for a list of lights
-    update(localLights, lightingParams) {
+    // legacy fixed 3x3 slot subdivision path, used when LightingParams.shadowFaceAtlas
+    // is false and for all non-clustered-adjacent original behavior
+    updateLegacyAtlas(localLights, lightingParams) {
 
         // update texture resolutions
         this.shadowAtlasResolution = lightingParams.shadowAtlasResolution;

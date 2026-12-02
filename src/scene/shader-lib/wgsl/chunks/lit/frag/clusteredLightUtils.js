@@ -67,4 +67,66 @@ fn getCubemapAtlasCoordinates(omniAtlasViewport: vec3f, shadowEdgePixels: f32, s
 
     return uv;
 }
+
+#ifdef CLUSTER_SHADOW_FACE_ATLAS
+
+struct FaceAtlasFaceCoords {
+    uv: vec2f,          // nominal face [0,1] coordinates
+    faceIndex: i32,     // engine face order 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z
+}
+
+// Selects the cubemap face by the dominant axis and returns the nominal face [0,1]
+// coordinates (the standard 90-degree face mapping).
+fn getFaceAtlasFaceCoordinates(dir: vec3f) -> FaceAtlasFaceCoords {
+    var faceIndex: i32;
+    var uv: vec2f;
+    let vAbs: vec3f = abs(dir);
+    var ma: f32;
+
+    if (vAbs.z >= vAbs.x && vAbs.z >= vAbs.y) {   // front / back
+        let is_neg_z = dir.z < 0.0;
+        faceIndex = select(4, 5, is_neg_z);
+        ma = 0.5 / vAbs.z;
+        uv = vec2f(select(dir.x, -dir.x, is_neg_z), -dir.y);
+    } else if (vAbs.y >= vAbs.x) {  // top index 2, bottom index 3
+        let is_neg_y = dir.y < 0.0;
+        faceIndex = select(2, 3, is_neg_y);
+        ma = 0.5 / vAbs.y;
+        uv = vec2f(dir.x, select(dir.z, -dir.z, is_neg_y));
+    } else {    // left / right
+        let is_neg_x = dir.x < 0.0;
+        faceIndex = select(0, 1, is_neg_x);
+        ma = 0.5 / vAbs.x;
+        uv = vec2f(select(-dir.z, dir.z, is_neg_x), -dir.y);
+    }
+
+    uv = uv * ma + 0.5;
+    return FaceAtlasFaceCoords(uv, faceIndex);
+}
+
+// Maps a direction to a texture coordinate inside the independently allocated rectangle
+// of its selected face. faceRects[face] is vec4f(x, y, size, 0) in atlas pixels;
+// shadowTextureResolution is the atlas side length R and shadowEdgePixels is e.
+// The captured face uses half-angle tan = s / (s - 2e), so the nominal [0,1] face
+// coordinate is first inset to e/s + (1 - 2e/s) * uv and then placed into the rect.
+// The e-pixel margin keeps PCF taps inside the face rectangle, away from neighbor blocks.
+fn getFaceAtlasCoordinates(faceRects: array<vec4f, 6>, shadowEdgePixels: f32, shadowTextureResolution: f32, dir: vec3f) -> vec2f {
+    let faceData: FaceAtlasFaceCoords = getFaceAtlasFaceCoordinates(dir);
+    var uv: vec2f = faceData.uv;
+    let faceIndex: i32 = faceData.faceIndex;
+
+    let faceRect: vec4f = faceRects[faceIndex];
+    let faceSize: f32 = faceRect.z;
+    let edge: f32 = shadowEdgePixels;
+
+    // inset the nominal face coordinates into the captured (wider) face area
+    uv = edge / faceSize + (1.0 - 2.0 * edge / faceSize) * uv;
+
+    // place the face-local coordinate into its independent atlas rectangle
+    let rectOrigin: vec2f = faceRect.xy / vec2f(shadowTextureResolution);
+    let rectSize: vec2f = vec2f(faceSize) / vec2f(shadowTextureResolution);
+    return rectOrigin + uv * rectSize;
+}
+
+#endif
 `;

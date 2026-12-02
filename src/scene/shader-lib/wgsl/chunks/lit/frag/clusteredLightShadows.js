@@ -60,6 +60,40 @@ fn normalOffsetPointShadow(shadowParams: vec4f, lightPos: vec3f, lightDir: vec3f
 
 #endif
 
+// Per-face independent rectangle path (LightingParams.shadowFaceAtlas): the face is
+// selected by the dominant axis and its own uploaded rectangle is addressed directly,
+// with no 3x3 tile offset assumption. Only PCF1 and PCF3 are supported by this path.
+#ifdef CLUSTER_SHADOW_FACE_ATLAS
+
+#if defined(CLUSTER_SHADOW_TYPE_PCF1)
+
+    fn getShadowOmniFaceAtlasPCF1(shadowMap: texture_depth_2d, shadowMapSampler: sampler_comparison, shadowParams: vec4f, faceRects: array<vec4f, 6>, shadowEdgePixels: f32, lightDir: vec3f) -> f32 {
+
+        let shadowTextureResolution: f32 = shadowParams.x;
+        let uv: vec2f = getFaceAtlasCoordinates(faceRects, shadowEdgePixels, shadowTextureResolution, lightDir);
+
+        let shadowZ: f32 = length(lightDir) * shadowParams.w + shadowParams.z;
+        return textureSampleCompareLevel(shadowMap, shadowMapSampler, uv, shadowZ);
+    }
+
+#endif
+
+#if defined(CLUSTER_SHADOW_TYPE_PCF3)
+
+    fn getShadowOmniFaceAtlasPCF3(shadowMap: texture_depth_2d, shadowMapSampler: sampler_comparison, shadowParams: vec4f, faceRects: array<vec4f, 6>, shadowEdgePixels: f32, lightDir: vec3f) -> f32 {
+
+        let shadowTextureResolution: f32 = shadowParams.x;
+        let uv: vec2f = getFaceAtlasCoordinates(faceRects, shadowEdgePixels, shadowTextureResolution, lightDir);
+
+        let shadowZ: f32 = length(lightDir) * shadowParams.w + shadowParams.z;
+        let shadowCoord: vec3f = vec3f(uv, shadowZ);
+        return getShadowPCF3x3(shadowMap, shadowMapSampler, shadowCoord, shadowParams);
+    }
+
+#endif
+
+#endif
+
 // Clustered Spot Sampling using atlas
 
 #if defined(CLUSTER_SHADOW_TYPE_PCF1)

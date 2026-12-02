@@ -465,6 +465,11 @@ class LitShader {
                 fDefines.set('CLUSTER_SHADOWS', true);
                 fDefines.set(`SHADOW_KIND_${clusteredShadowInfo.kind}`, true);
                 fDefines.set(`CLUSTER_SHADOW_TYPE_${clusteredShadowInfo.kind}`, true);
+
+                // per-face independent rectangle atlas addressing (shadowFaceAtlas path)
+                if (options.clusteredLightingShadowFaceAtlas) {
+                    fDefines.set('CLUSTER_SHADOW_FACE_ATLAS', true);
+                }
             }
         }
 

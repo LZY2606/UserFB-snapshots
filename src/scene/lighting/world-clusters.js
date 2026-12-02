@@ -176,6 +176,7 @@ class WorldClusters {
 
             this.lightsBuffer.cookiesEnabled = lightingParams.cookiesEnabled;
             this.lightsBuffer.shadowsEnabled = lightingParams.shadowsEnabled;
+            this.lightsBuffer.faceAtlasEnabled = !!lightingParams.shadowFaceAtlas;
 
             this.lightsBuffer.areaLightShapes = lightingParams.areaLightShapes;
         }

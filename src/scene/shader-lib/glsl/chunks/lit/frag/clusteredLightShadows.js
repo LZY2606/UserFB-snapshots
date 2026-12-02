@@ -61,6 +61,40 @@ float getShadowOmniClusteredPCF5(SHADOWMAP_ACCEPT(shadowMap), vec4 shadowParams,
 
 #endif
 
+// Per-face independent rectangle path (LightingParams.shadowFaceAtlas): the face is
+// selected by the dominant axis and its own uploaded rectangle is addressed directly,
+// with no 3x3 tile offset assumption. Only PCF1 and PCF3 are supported by this path.
+#ifdef CLUSTER_SHADOW_FACE_ATLAS
+
+#if defined(CLUSTER_SHADOW_TYPE_PCF1)
+
+float getShadowOmniFaceAtlasPCF1(SHADOWMAP_ACCEPT(shadowMap), vec4 shadowParams, vec4 faceRects[6], float shadowEdgePixels, vec3 lightDir) {
+
+    float shadowTextureResolution = shadowParams.x;
+    vec2 uv = getFaceAtlasCoordinates(faceRects, shadowEdgePixels, shadowTextureResolution, lightDir);
+
+    float shadowZ = length(lightDir) * shadowParams.w + shadowParams.z;
+    return textureShadow(shadowMap, vec3(uv, shadowZ));
+}
+
+#endif
+
+#if defined(CLUSTER_SHADOW_TYPE_PCF3)
+
+float getShadowOmniFaceAtlasPCF3(SHADOWMAP_ACCEPT(shadowMap), vec4 shadowParams, vec4 faceRects[6], float shadowEdgePixels, vec3 lightDir) {
+
+    float shadowTextureResolution = shadowParams.x;
+    vec2 uv = getFaceAtlasCoordinates(faceRects, shadowEdgePixels, shadowTextureResolution, lightDir);
+
+    float shadowZ = length(lightDir) * shadowParams.w + shadowParams.z;
+    vec3 shadowCoord = vec3(uv, shadowZ);
+    return getShadowPCF3x3(SHADOWMAP_PASS(shadowMap), shadowCoord, shadowParams);
+}
+
+#endif
+
+#endif
+
 // Clustered Spot Sampling using atlas
 
 #if defined(CLUSTER_SHADOW_TYPE_PCF1)

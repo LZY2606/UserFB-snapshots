@@ -27,8 +27,18 @@ const TextureIndexFloat = {
     AREA_DATA_WIDTH: 7,             // area light half-width.xyz, -
     AREA_DATA_HEIGHT: 8,            // area light half-height.xyz, -
 
+    // six independently addressable shadow face rectangles used by the
+    // LightingParams.shadowFaceAtlas path; each texel stores (x, y, size, 0) in atlas pixels,
+    // in the engine face order (see LightTextureAtlas cubeSlotsOffsets)
+    FACE_RECT_0: 9,
+    FACE_RECT_1: 10,
+    FACE_RECT_2: 11,
+    FACE_RECT_3: 12,
+    FACE_RECT_4: 13,
+    FACE_RECT_5: 14,
+
     // leave last
-    COUNT: 9
+    COUNT: 15
 };
 
 // enums supplied to the shader as inject-defines
@@ -84,6 +94,7 @@ class LightsBuffer {
         // features
         this.cookiesEnabled = false;
         this.shadowsEnabled = false;
+        this.faceAtlasEnabled = false;
         this.areaLightShapes = 0;
 
         this._lightsTextureId = this.device.scope.resolve('lightsTexture');
@@ -276,6 +287,20 @@ class LightsBuffer {
             dataFloat[dataFloatStart + 4 * TextureIndexFloat.ATLAS_VIEWPORT + 0] = atlasViewport.x;
             dataFloat[dataFloatStart + 4 * TextureIndexFloat.ATLAS_VIEWPORT + 1] = atlasViewport.y;
             dataFloat[dataFloatStart + 4 * TextureIndexFloat.ATLAS_VIEWPORT + 2] = atlasViewport.z / 3; // size of a face slot (3x3 grid)
+        }
+
+        // per-face shadow atlas rectangles (shadowFaceAtlas path): one independently
+        // addressable pixel rect per cubemap face, in engine face order
+        if (this.faceAtlasEnabled) {
+            const faceRects = light._shadowFaceRects;
+            for (let face = 0; face < 6; face++) {
+                const rect = faceRects?.[face];
+                const rectStart = dataFloatStart + 4 * (TextureIndexFloat.FACE_RECT_0 + face);
+                dataFloat[rectStart + 0] = rect ? rect[0] : 0;
+                dataFloat[rectStart + 1] = rect ? rect[1] : 0;
+                dataFloat[rectStart + 2] = rect ? rect[2] : 0;
+                dataFloat[rectStart + 3] = 0;
+            }
         }
 
         // area light sizes

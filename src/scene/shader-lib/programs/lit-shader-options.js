@@ -81,6 +81,15 @@ class LitShaderOptions {
 
     clusteredLightingShadowType = 0;
 
+    /**
+     * Use the per-face independent rectangle shadow atlas addressing
+     * (LightingParams.shadowFaceAtlas) instead of the legacy 3x3 cube tile offsets.
+     * Only valid with PCF1/PCF3 shadows and no cookies.
+     *
+     * @type {boolean}
+     */
+    clusteredLightingShadowFaceAtlas = false;
+
     clusteredLightingAreaLightsEnabled = false;
 
     /**

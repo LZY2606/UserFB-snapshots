@@ -46,6 +46,9 @@ class LightingParams {
     /** @private */
     _cookieAtlasResolution = 2048;
 
+    /** @private */
+    _shadowFaceAtlas = false;
+
     /**
      * Atlas textures split description, which applies to both the shadow and cookie texture atlas.
      * Defaults to null, which enables to automatic split mode. For details see [Configuring Atlas
@@ -231,6 +234,38 @@ class LightingParams {
      */
     get cookiesEnabled() {
         return this._cookiesEnabled;
+    }
+
+    /**
+     * Sets whether the six shadow faces of local lights are allocated as independent
+     * rectangles in the shadow atlas by the quadtree face allocator
+     * ({@link ShadowFaceAtlas}), instead of the legacy fixed 3x3 slot subdivision.
+     * Defaults to false, which keeps the original atlas layout and shader addressing.
+     *
+     * Enabling this path is only supported with {@link LightingParams#cookiesEnabled}
+     * set to false and PCF1/PCF3 shadow types ({@link SHADOW_PCF1_32F},
+     * {@link SHADOW_PCF3_32F}, {@link SHADOW_PCF1_16F}, {@link SHADOW_PCF3_16F});
+     * any other combination makes the atlas update throw a RangeError before the atlas
+     * or the lights are modified.
+     *
+     * @type {boolean}
+     */
+    set shadowFaceAtlas(value) {
+        if (this._shadowFaceAtlas !== value) {
+            this._shadowFaceAtlas = value;
+
+            // lit shaders need to be rebuilt to select the per-face addressing variant
+            this._dirtyLightsFnc();
+        }
+    }
+
+    /**
+     * Gets whether the per-face shadow atlas allocation path is enabled.
+     *
+     * @type {boolean}
+     */
+    get shadowFaceAtlas() {
+        return this._shadowFaceAtlas;
     }
 
     /**
