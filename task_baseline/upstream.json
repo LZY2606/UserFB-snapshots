@@ -1,0 +1,17 @@
+{
+  "repo": "jpaver/opengametools",
+  "commit": "17b41f906392dba8636a70554f0b21d3739ca514",
+  "license": "MIT",
+  "archived_paths": [
+    "LICENSE.md",
+    "src"
+  ],
+  "archive_sha256": "ea0a7306176dec61e544893e54e2415fdb27705b423525f9b9daa41f8086b231",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
