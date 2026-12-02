@@ -53,6 +53,13 @@
 
 #include "monocypher.h"
 
+#ifdef TASK_WIPE_TEST
+// Test-only wipe observation probes (see task_support/wipe_probe.h).
+// Compiled out of production builds; no probe code exists without the
+// observation switch.
+#include "task_support/wipe_probe.h"
+#endif
+
 #ifdef MONOCYPHER_CPP_NAMESPACE
 namespace MONOCYPHER_CPP_NAMESPACE {
 #endif
@@ -165,6 +172,10 @@ void crypto_wipe(void *secret, size_t size)
 {
 	volatile u8 *v_secret = (u8*)secret;
 	ZERO(v_secret, size);
+#ifdef TASK_WIPE_TEST
+	// Observe the effective range the moment the real wipe completes.
+	task_wipe_wiped(secret, size);
+#endif
 }
 
 /////////////////
@@ -2961,6 +2972,12 @@ void crypto_aead_write(crypto_aead_ctx *ctx, u8 *cipher_text, u8 mac[16],
 	                    ctx->key, ctx->nonce, ctx->counter + 1);
 	lock_auth(mac, auth_key, ad, ad_size, cipher_text, text_size);
 	COPY(ctx->key, auth_key + 32, 32);
+#ifdef TASK_WIPE_TEST
+	// Last uses of auth_key and ctx are done; both must still be live.
+	task_wipe_live(TASK_REGION_AUTH_KEY  , auth_key, sizeof(auth_key));
+	task_wipe_live(TASK_REGION_STREAM_CTX, ctx     , sizeof(*ctx));
+	task_wipe_expect(TASK_REGION_AUTH_KEY, auth_key, sizeof(auth_key));
+#endif
 	WIPE_BUFFER(auth_key);
 }
 
@@ -2978,7 +2995,18 @@ int crypto_aead_read(crypto_aead_ctx *ctx, u8 *plain_text, const u8 mac[16],
 		                    ctx->key, ctx->nonce, ctx->counter + 1);
 		COPY(ctx->key, auth_key + 32, 32);
 	}
+#ifdef TASK_WIPE_TEST
+	// Last uses of auth_key, real_mac and ctx are done (real_mac's last
+	// use is the verification above); all must still be live here.
+	task_wipe_live(TASK_REGION_AUTH_KEY  , auth_key, sizeof(auth_key));
+	task_wipe_live(TASK_REGION_REAL_MAC  , real_mac, sizeof(real_mac));
+	task_wipe_live(TASK_REGION_STREAM_CTX, ctx      , sizeof(*ctx));
+	task_wipe_expect(TASK_REGION_AUTH_KEY, auth_key, sizeof(auth_key));
+#endif
 	WIPE_BUFFER(auth_key);
+#ifdef TASK_WIPE_TEST
+	task_wipe_expect(TASK_REGION_REAL_MAC, real_mac, sizeof(real_mac));
+#endif
 	WIPE_BUFFER(real_mac);
 	return mismatch;
 }
@@ -2991,6 +3019,12 @@ void crypto_aead_lock(u8 *cipher_text, u8 mac[16], const u8 key[32],
 	crypto_aead_init_x(&ctx, key, nonce);
 	crypto_aead_write(&ctx, cipher_text, mac, ad, ad_size,
 	                  plain_text, text_size);
+#ifdef TASK_WIPE_TEST
+	// The one-shot stack context's last use is done; it must still be
+	// live here, and the wipe below must erase exactly this object.
+	task_wipe_live(TASK_REGION_ONESHOT_CTX, &ctx, sizeof(ctx));
+	task_wipe_expect(TASK_REGION_ONESHOT_CTX, &ctx, sizeof(ctx));
+#endif
 	crypto_wipe(&ctx, sizeof(ctx));
 }
 
@@ -3002,6 +3036,10 @@ int crypto_aead_unlock(u8 *plain_text, const u8  mac[16], const u8 key[32],
 	crypto_aead_init_x(&ctx, key, nonce);
 	int mismatch = crypto_aead_read(&ctx, plain_text, mac, ad, ad_size,
 	                                cipher_text, text_size);
+#ifdef TASK_WIPE_TEST
+	task_wipe_live(TASK_REGION_ONESHOT_CTX, &ctx, sizeof(ctx));
+	task_wipe_expect(TASK_REGION_ONESHOT_CTX, &ctx, sizeof(ctx));
+#endif
 	crypto_wipe(&ctx, sizeof(ctx));
 	return mismatch;
 }
