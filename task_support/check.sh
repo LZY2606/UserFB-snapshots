@@ -4,9 +4,11 @@ cd "$(dirname "$0")/.."
 export NODE_PATH=vendor
 node task_support/fixed_probe.mjs
 test -s task_support/regression.test.mjs
-out=$(mktemp)
+out=$(mktemp "${TMPDIR:-/tmp}/task-support-check.XXXXXX")
 trap 'rm -f "$out"' EXIT
-node --test task_support/regression.test.mjs >"$out" 2>&1 || { cat "$out"; exit 1; }
+# Node 24/26 default to the spec reporter even when stdout is redirected; the
+# summary greps below target TAP's "# tests/pass/fail" lines, so request TAP.
+node --test --test-reporter=tap task_support/regression.test.mjs >"$out" 2>&1 || { cat "$out"; exit 1; }
 cat "$out"
 grep -Eq '^# (pass|tests) [1-9][0-9]*$' "$out"
 grep -Eq '^# fail 0$' "$out"

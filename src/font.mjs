@@ -13,6 +13,7 @@ import { VariationManager } from './variation.mjs';
 import HintingTrueType from './hintingtt.mjs';
 import Bidi from './bidi.mjs';
 import { applyPaintType } from './tables/cff.mjs';
+import { createDrawColorContext } from './tables/cpal.mjs';
 
 function createDefaultNamesInfo(options) {
     return {
@@ -345,6 +346,8 @@ Font.prototype.getKerningValue = function(leftGlyph, rightGlyph) {
  *                                 See https://www.microsoft.com/typography/otspec/featuretags.htm
  * @property {boolean} [hinting=false] - whether to apply font hinting to the outlines
  * @property {integer} [usePalette=0] For COLR/CPAL fonts, the zero-based index of the color palette to use. (Use `Font.palettes.get()` to get the available palettes)
+ * @property {Object<string,string>} [paletteOverrides] Per-draw overrides for CPAL slots, keyed by zero-based slot index (e.g. `{0: '#0000FFFF'}`). Values must be `#RRGGBB` or `#RRGGBBAA`; slots not listed keep the selected palette's colors. Only affects the current draw.
+ * @property {string} [foreground] Per-draw foreground color (`#RRGGBB` or `#RRGGBBAA`) used for COLR v0 layer records with paletteIndex `0xFFFF`. Only affects the current draw.
  * @property {boolean} [drawLayers=true] For COLR/CPAL fonts, this can be turned to false in order to draw the fallback glyphs instead
  * @property {boolean} [drawSVG=true] For SVG fonts, this can be turned to false in order to draw the fallback glyphs instead
  */
@@ -497,6 +500,10 @@ Font.prototype.getAdvanceWidth = function(text, fontSize, options) {
  * @param  {GlyphRenderOptions=} options
  */
 Font.prototype.draw = function(ctx, text, x, y, fontSize, options) {
+    // Validate the per-call palette selection/overrides/foreground before any
+    // glyph path is built or the context is written to, so an invalid call fails
+    // atomically even when the first glyph of the text is a plain outline.
+    createDrawColorContext(options, this);
     const path = this.getPath(text, x, y, fontSize, options);
     path.draw(ctx);
 };

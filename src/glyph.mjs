@@ -3,7 +3,7 @@
 import check from './check.mjs';
 import draw from './draw.mjs';
 import Path from './path.mjs';
-import { getPaletteColor, formatColor } from './tables/cpal.mjs';
+import { createDrawColorContext, resolveLayerFill } from './tables/cpal.mjs';
 // import glyf from './tables/glyf' Can't be imported here, because it's a circular dependency
 
 function getPathDefinition(glyph, path) {
@@ -200,15 +200,12 @@ Glyph.prototype.getPath = function(x, y, fontSize, options, font) {
         const layers = this.getLayers(font);
         if ( layers && layers.length ) {
             p._layers = [];
+            // Per-call palette/foreground overrides are validated and resolved into
+            // an ephemeral context; font tables and glyph paths are never modified.
+            const colorContext = createDrawColorContext(options, font);
             for ( let i = 0; i < layers.length; i += 1 ) {
                 const layer = layers[i];
-                let color = getPaletteColor(font, layer.paletteIndex, options.usePalette);
-                
-                if ( color === 'currentColor' ) {
-                    color = options.fill || 'black'; 
-                } else {
-                    color = formatColor(color, options.colorFormat || 'rgba');
-                }
+                const color = resolveLayerFill(font, layer.paletteIndex, options, colorContext);
                 options = Object.assign({}, options, {fill: color});
                 p._layers.push(this.getPath.call(layer.glyph, x, y, fontSize, options, font));
             }
@@ -357,6 +354,10 @@ Glyph.prototype.getMetrics = function() {
  * @param  {opentype.Font} font - if hinting is to be used, or CPAL/COLR / variation needs to be rendered, the font
  */
 Glyph.prototype.draw = function(ctx, x, y, fontSize, options, font) {
+    // Validate per-draw palette options before building the path or touching the
+    // context, so an invalid call never produces a partial canvas drawing even
+    // when this glyph (or the first glyph of a text) is a plain outline.
+    createDrawColorContext(options, font);
     options = Object.assign({}, font && font.defaultRenderOptions, options);
     const path = this.getPath(x, y, fontSize, options, font);
     path.draw(ctx);

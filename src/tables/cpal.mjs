@@ -93,6 +93,125 @@ function getPaletteColor(font, index, palette = 0, colorFormat = 'hexa') {
     return formatColor(color, colorFormat);
 }
 
+// COLR v0 reserves paletteIndex 0xFFFF as the foreground/current-color sentinel.
+const FOREGROUND_PALETTE_INDEX = 0xFFFF;
+
+// Per-draw custom colors only accept the strict #RRGGBB / #RRGGBBAA forms
+// (unlike the general-purpose parseColor() used for font tables). In particular
+// #RRGGBBAA with alpha 0, e.g. #FF000000, is an explicit transparent color.
+const STRICT_DRAW_COLOR_RE = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+
+function parseStrictDrawColor(color, optionName) {
+    if (typeof color !== 'string' || !STRICT_DRAW_COLOR_RE.test(color)) {
+        throw new Error(`Invalid ${optionName}: ${JSON.stringify(color)} must be a #RRGGBB or #RRGGBBAA color string`);
+    }
+    const hex = color.slice(1);
+    return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1
+    };
+}
+
+function isZeroBasedInteger(value) {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Validate the per-draw CPAL render options and build an ephemeral color context.
+ *
+ * `usePalette` selects an existing CPAL palette (zero-based). `paletteOverrides`
+ * is an object keyed by existing zero-based slot indices; every other slot keeps
+ * the selected palette's color. `foreground` supplies the color for COLR v0's
+ * 0xFFFF foreground sentinel. The returned context is local to one draw call and
+ * never writes to font.tables, so a shared Font can be redrawn with different
+ * themes alternately without leaking colors between calls.
+ *
+ * All validation happens before any canvas write; callers should invoke this at
+ * the very start of their draw entry point.
+ *
+ * @param {Object} [options] Render options (caller-supplied or merged)
+ * @param {opentype.Font} [font] The font whose CPAL table defines the valid indices
+ * @returns {{paletteIndex:number, overrides:Map<number, {r:number,g:number,b:number,a:number}>, foreground:({r:number,g:number,b:number,a:number}|null)}}
+ */
+function createDrawColorContext(options, font) {
+    options = options || {};
+    const cpalTable = font && font.tables && font.tables.cpal;
+    const paletteCount = cpalTable ? cpalTable.colorRecordIndices.length : 0;
+    const slotCount = cpalTable ? cpalTable.numPaletteEntries : 0;
+
+    let paletteIndex = 0;
+    if (options.usePalette !== undefined) {
+        if (!isZeroBasedInteger(options.usePalette)) {
+            throw new Error(`Invalid usePalette: ${JSON.stringify(options.usePalette)} must be an existing zero-based integer palette number`);
+        }
+        if (cpalTable && options.usePalette >= paletteCount) {
+            throw new Error(`Palette number ${options.usePalette} does not exist: the CPAL table has ${paletteCount} palette(s), valid numbers are 0..${paletteCount - 1}`);
+        }
+        paletteIndex = options.usePalette;
+    }
+
+    const overrides = new Map();
+    if (options.paletteOverrides !== undefined) {
+        const paletteOverrides = options.paletteOverrides;
+        if (typeof paletteOverrides !== 'object' || paletteOverrides === null) {
+            throw new Error('Invalid paletteOverrides: expected an object keyed by zero-based palette slot numbers');
+        }
+        for (const key of Object.keys(paletteOverrides)) {
+            if (!/^\d+$/.test(key)) {
+                throw new Error(`Invalid paletteOverrides slot key ${JSON.stringify(key)}: slot numbers must be zero-based integers`);
+            }
+            const slotIndex = Number(key);
+            if (!Number.isSafeInteger(slotIndex)) {
+                throw new Error(`Invalid paletteOverrides slot key ${JSON.stringify(key)}: slot numbers must be zero-based integers`);
+            }
+            if (cpalTable && slotIndex >= slotCount) {
+                throw new Error(`Palette slot number ${slotIndex} does not exist in palette ${paletteIndex}: it has ${slotCount} slot(s), valid numbers are 0..${slotCount - 1}`);
+            }
+            overrides.set(slotIndex, parseStrictDrawColor(paletteOverrides[key], `paletteOverrides[${key}]`));
+        }
+    }
+
+    let foreground = null;
+    if (options.foreground !== undefined) {
+        foreground = parseStrictDrawColor(options.foreground, 'foreground');
+    }
+
+    return { paletteIndex, overrides, foreground };
+}
+
+/**
+ * Resolve the canvas fill color of one COLR v0 layer for a single draw call.
+ * @param {opentype.Font} font
+ * @param {number} layerPaletteIndex the layer record's paletteIndex (may be 0xFFFF)
+ * @param {Object} options the (loop-local) render options, used for the legacy fill fallback
+ * @param {Object} colorContext the ephemeral context from createDrawColorContext()
+ * @returns {string} a CSS color string suitable for Path.fill / ctx.fillStyle
+ */
+function resolveLayerFill(font, layerPaletteIndex, options, colorContext) {
+    const colorFormat = options.colorFormat || 'rgba';
+
+    if (layerPaletteIndex === FOREGROUND_PALETTE_INDEX) {
+        if (colorContext.foreground) {
+            return formatColor(colorContext.foreground, colorFormat);
+        }
+        // Without a per-call foreground, keep the historical currentColor fallback
+        // (the active options.fill handed down by the glyph rendering loop).
+        return options.fill || 'black';
+    }
+
+    if (colorContext.overrides.has(layerPaletteIndex)) {
+        return formatColor(colorContext.overrides.get(layerPaletteIndex), colorFormat);
+    }
+
+    const paletteColor = getPaletteColor(font, layerPaletteIndex, colorContext.paletteIndex);
+    if (paletteColor === 'currentColor') {
+        return options.fill || 'black';
+    }
+    return formatColor(paletteColor, colorFormat);
+}
+
 function toHex(d) {
     return ('0' + parseInt(d).toString(16)).slice(-2);
 }
@@ -307,6 +426,6 @@ function formatColor(bgra, format = 'hexa') {
     }
 }
 
-export default { parse: parseCpalTable, make: makeCpalTable, getPaletteColor, parseColor, formatColor };
-export { parseCpalTable, makeCpalTable, getPaletteColor, parseColor, formatColor };
+export default { parse: parseCpalTable, make: makeCpalTable, getPaletteColor, parseColor, formatColor, createDrawColorContext, resolveLayerFill, parseStrictDrawColor };
+export { parseCpalTable, makeCpalTable, getPaletteColor, parseColor, formatColor, createDrawColorContext, resolveLayerFill, parseStrictDrawColor };
 
