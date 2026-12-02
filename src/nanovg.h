@@ -19,6 +19,8 @@
 #ifndef NANOVG_H
 #define NANOVG_H
 
+#include "nvg_transformed_clip.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -441,6 +443,31 @@ void nvgIntersectScissor(NVGcontext* ctx, float x, float y, float w, float h);
 // Reset and disables scissoring.
 void nvgResetScissor(NVGcontext* ctx);
 
+// Enables or disables the explicit precise transformed-intersection scissor
+// mode.  It is disabled by default, in which case nvgScissor() /
+// nvgIntersectScissor() keep the historical rectangle representation and the
+// axis-aligned merge approximation, and render backends receive the same
+// NVGscissor callback data as before.
+//
+// When enabled, every scissor call first maps its rectangle through the
+// transform in effect at call time into the frame/device coordinate space,
+// producing the exact quadrilateral.  nvgIntersectScissor() then intersects
+// the accumulated convex region with the new quad using real convex polygon
+// clipping (multiple layers accumulate the same way).  Mirrored windows
+// (negative scale), zero/thin degenerate rectangles and completely disjoint
+// windows are handled: a degenerate/empty intersection marks the clip empty
+// and the whole draw is swallowed by backends that consume NVGscissor.tclip.
+// Fill, stroke and text/triangle rendering all share the same clip, and the
+// clip edges carry a one-device-pixel antialiased transition
+// (NVGTClip.edgeAA == 1/devicePixelRatio).
+//
+// The legacy xform/extent fields are still maintained in precise mode so old
+// backends and the existing callback invocation style keep working.
+void nvgSetTransformedClipEnabled(NVGcontext* ctx, int enabled);
+
+// Returns the current precise transformed-clip mode flag (0/1).
+int nvgTransformedClipEnabled(NVGcontext* ctx);
+
 //
 // Paths
 //
@@ -635,6 +662,14 @@ enum NVGtexture {
 struct NVGscissor {
 	float xform[6];
 	float extent[2];
+	/* Precise transformed convex clip.  Populated only while the explicit
+	   precise-intersection mode is enabled (nvgSetTransformedClipEnabled)
+	   and a scissor is active; otherwise it stays inactive (n == 0).
+	   The value is owned by the state and copied into per-draw backend
+	   records, so queued clip data keeps its own lifetime across
+	   save/restore and later scissor changes.  Backends that only know the
+	   historical xform/extent fields keep working unchanged. */
+	NVGTClip tclip;
 };
 typedef struct NVGscissor NVGscissor;
 

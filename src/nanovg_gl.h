@@ -179,6 +179,16 @@ struct GLNVGcall {
 };
 typedef struct GLNVGcall GLNVGcall;
 
+/* Maximum number of convex clip edge planes packed into the fragment
+ * uniforms.  Must cover NVG_TCLIP_MAX_VERTS from nvg_transformed_clip.h. */
+#define NVG_GL_CLIP_MAX_EDGES 48
+
+/* Uniform row layout (non-UBO path): rows 0..10 are the historical
+ * scissor/paint/color block; row 11 is clipInfo (x=edge count, y=empty,
+ * z=edge AA width in frame units); rows 12..12+NVG_GL_CLIP_MAX_EDGES-1 are
+ * the outward edge planes (nx, ny, c, 0) with nx*x + ny*y + c >= 0 outside. */
+#define NANOVG_GL_UNIFORMARRAY_SIZE (11 + 1 + NVG_GL_CLIP_MAX_EDGES)
+
 struct GLNVGpath {
 	int fillOffset;
 	int fillCount;
@@ -202,10 +212,11 @@ struct GLNVGfragUniforms {
 		float strokeThr;
 		int texType;
 		int type;
+		float clipInfo[4];		// (edgeCount, emptyFlag, edgeAA, reserved)
+		float clipPlane[NVG_GL_CLIP_MAX_EDGES][4];
 	#else
 		// note: after modifying layout or size of uniform array,
 		// don't forget to also update the fragment shader source!
-		#define NANOVG_GL_UNIFORMARRAY_SIZE 11
 		union {
 			struct {
 				float scissorMat[12]; // matrices are actually 3 vec4s
@@ -221,6 +232,8 @@ struct GLNVGfragUniforms {
 				float strokeThr;
 				float texType;
 				float type;
+				float clipInfo[4];
+				float clipPlane[NVG_GL_CLIP_MAX_EDGES][4];
 			};
 			float uniformArray[NANOVG_GL_UNIFORMARRAY_SIZE][4];
 		};
@@ -528,8 +541,9 @@ static int glnvg__renderCreate(void* uptr)
 #if NANOVG_GL_USE_UNIFORMBUFFER
 	"#define USE_UNIFORMBUFFER 1\n"
 #else
-	"#define UNIFORMARRAY_SIZE 11\n"
+	"#define UNIFORMARRAY_SIZE 60\n"
 #endif
+	"#define NVG_GL_CLIP_MAX_EDGES 48\n"
 	"\n";
 
 	static const char* fillVertShader =
@@ -576,6 +590,8 @@ static int glnvg__renderCreate(void* uptr)
 		"		float strokeThr;\n"
 		"		int texType;\n"
 		"		int type;\n"
+		"		vec4 clipInfo;\n"
+		"		vec4 clipPlane[NVG_GL_CLIP_MAX_EDGES];\n"
 		"	};\n"
 		"#else\n" // NANOVG_GL3 && !USE_UNIFORMBUFFER
 		"	uniform vec4 frag[UNIFORMARRAY_SIZE];\n"
@@ -604,6 +620,8 @@ static int glnvg__renderCreate(void* uptr)
 		"	#define strokeThr frag[10].y\n"
 		"	#define texType int(frag[10].z)\n"
 		"	#define type int(frag[10].w)\n"
+		"	#define clipInfo frag[11]\n"
+		"	#define clipPlane(i) frag[12 + (i)]\n"
 		"#endif\n"
 		"\n"
 		"float sdroundrect(vec2 pt, vec2 ext, float rad) {\n"
@@ -612,8 +630,30 @@ static int glnvg__renderCreate(void* uptr)
 		"	return min(max(d.x,d.y),0.0) + length(max(d,0.0)) - rad;\n"
 		"}\n"
 		"\n"
-		"// Scissoring\n"
+		"// Scissoring.  When the precise transformed-clip mode is active the\n"
+		"// host packs the exact convex intersection as outward edge planes in\n"
+		"// clipPlane[]; clipInfo.x is the edge count (0 falls back to the\n"
+		"// historical transformed rectangle) and clipInfo.y marks an empty\n"
+		"// region that swallows the whole draw.  The edge ramp width\n"
+		"// clipInfo.z is one device pixel in frame units.\n"
 		"float scissorMask(vec2 p) {\n"
+		"	int clipCount = int(clipInfo.x + 0.5);\n"
+		"	if (clipInfo.y > 0.5) return 0.0;\n"
+		"	if (clipCount > 0) {\n"
+		"		float mask = 1.0;\n"
+		"		for (int i = 0; i < NVG_GL_CLIP_MAX_EDGES; ++i) {\n"
+		"			if (i >= clipCount) break;\n"
+		"#ifdef USE_UNIFORMBUFFER\n"
+		"			vec4 plane = clipPlane[i];\n"
+		"#else\n"
+		"			vec4 plane = clipPlane(i);\n"
+		"#endif\n"
+		"			float sd = dot(plane.xy, p) + plane.z;\n"
+		"			float cov = clamp(0.5 - sd / clipInfo.z, 0.0, 1.0);\n"
+		"			mask = min(mask, cov);\n"
+		"		}\n"
+		"		return mask;\n"
+		"	}\n"
 		"	vec2 sc = (abs((scissorMat * vec3(p,1.0)).xy) - scissorExt);\n"
 		"	sc = vec2(0.5,0.5) - sc * scissorScale;\n"
 		"	return clamp(sc.x,0.0,1.0) * clamp(sc.y,0.0,1.0);\n"
@@ -917,7 +957,37 @@ static int glnvg__convertPaint(GLNVGcontext* gl, GLNVGfragUniforms* frag, NVGpai
 	frag->innerCol = glnvg__premulColor(paint->innerColor);
 	frag->outerCol = glnvg__premulColor(paint->outerColor);
 
-	if (scissor->extent[0] < -0.5f || scissor->extent[1] < -0.5f) {
+	if (scissor != NULL && scissor->tclip.empty) {
+		/* Empty precise intersection: the shader returns a zero mask and the
+		 * whole draw is swallowed. */
+		frag->clipInfo[0] = 0.0f;	/* edge count */
+		frag->clipInfo[1] = 1.0f;	/* empty flag */
+		frag->clipInfo[2] = fringe > 0.0f ? fringe : 1.0f;
+		frag->clipInfo[3] = 0.0f;
+	} else if (scissor != NULL && nvgTClipVisible(&scissor->tclip)) {
+		const NVGTClip* tc = &scissor->tclip;
+		int i;
+		/* Exact convex intersection as outward edge planes. */
+		frag->clipInfo[0] = (float)tc->n;
+		frag->clipInfo[1] = 0.0f;
+		frag->clipInfo[2] = tc->edgeAA > 1e-6f ? tc->edgeAA : (fringe > 0.0f ? fringe : 1.0f);
+		frag->clipInfo[3] = 0.0f;
+		for (i = 0; i < NVG_GL_CLIP_MAX_EDGES; ++i) {
+			float plane[4] = { 0.0f, 0.0f, -1.0e6f, 0.0f };
+			if (i < tc->n)
+				nvgTClipEdgePlane(tc, i, plane);
+			memcpy(frag->clipPlane[i], plane, sizeof(plane));
+		}
+		/* Keep the historical rectangle uniforms populated too: the callback
+		 * signature and the old scissor encoding are unchanged for backends
+		 * (and shader layouts) that do not consume the polygon planes. */
+		nvgTransformInverse(invxform, scissor->xform);
+		glnvg__xformToMat3x4(frag->scissorMat, invxform);
+		frag->scissorExt[0] = scissor->extent[0];
+		frag->scissorExt[1] = scissor->extent[1];
+		frag->scissorScale[0] = sqrtf(scissor->xform[0]*scissor->xform[0] + scissor->xform[2]*scissor->xform[2]) / fringe;
+		frag->scissorScale[1] = sqrtf(scissor->xform[1]*scissor->xform[1] + scissor->xform[3]*scissor->xform[3]) / fringe;
+	} else if (scissor->extent[0] < -0.5f || scissor->extent[1] < -0.5f) {
 		memset(frag->scissorMat, 0, sizeof(frag->scissorMat));
 		frag->scissorExt[0] = 1.0f;
 		frag->scissorExt[1] = 1.0f;

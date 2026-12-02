@@ -12,6 +12,9 @@ case "$mode" in
 esac
 sources=("$driver")
 if [[ "$mode" == target ]]; then sources+=('src/nvg_transformed_clip.c'); fi
+# The shared NanoVG core references the reusable transformed-clip module;
+# link it for the baseline entry too when the production implementation exists.
+if [[ "$mode" == baseline && -s src/nvg_transformed_clip.c ]]; then sources+=('src/nvg_transformed_clip.c'); fi
 build=$(mktemp -d "${TMPDIR:-/tmp}/task-build.XXXXXX")
 trap 'rm -rf "$build"' EXIT
 cc "${sources[@]}" -std=c11 -O2 -DNVG_NO_STB -Isrc src/nanovg.c -lm -o "$build/check"

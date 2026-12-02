@@ -128,6 +128,7 @@ struct NVGcontext {
 	float distTol;
 	float fringeWidth;
 	float devicePxRatio;
+	int preciseClip;		// explicit exact convex transformed-scissor mode
 	struct FONScontext* fs;
 	int fontImages[NVG_MAX_FONTIMAGES];
 	int fontImageIdx;
@@ -964,10 +965,12 @@ NVGpaint nvgImagePattern(NVGcontext* ctx,
 }
 
 // Scissoring
-void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
-{
-	NVGstate* state = nvg__getState(ctx);
 
+// Updates only the historical NVGscissor rectangle representation.  This is
+// the exact legacy encoding (transformed centre + half extents) and is kept
+// for old backends and for the default (non-precise) scissor path.
+static void nvg__applyLegacyScissor(NVGstate* state, float x, float y, float w, float h)
+{
 	w = nvg__maxf(0.0f, w);
 	h = nvg__maxf(0.0f, h);
 
@@ -978,6 +981,40 @@ void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
 
 	state->scissor.extent[0] = w*0.5f;
 	state->scissor.extent[1] = h*0.5f;
+}
+
+void nvgSetTransformedClipEnabled(NVGcontext* ctx, int enabled)
+{
+	ctx->preciseClip = enabled ? 1 : 0;
+	// Switching the mode does not rewrite an already active clip; the next
+	// scissor call (or intersect) populates/clears NVGscissor.tclip.  Drop any
+	// precise polygon so a stale region can never be consumed by a backend
+	// while the mode is off.
+	if (!ctx->preciseClip) {
+		NVGstate* state = nvg__getState(ctx);
+		nvgTClipReset(&state->scissor.tclip);
+	}
+}
+
+int nvgTransformedClipEnabled(NVGcontext* ctx)
+{
+	return ctx->preciseClip;
+}
+
+void nvgScissor(NVGcontext* ctx, float x, float y, float w, float h)
+{
+	NVGstate* state = nvg__getState(ctx);
+
+	nvg__applyLegacyScissor(state, x, y, w, h);
+
+	if (ctx->preciseClip) {
+		// Capture the call-time transform and build the exact device/frame
+		// space quadrilateral of this window.
+		nvgTClipSetRect(&state->scissor.tclip, state->xform,
+						x, y, w, h, ctx->devicePxRatio);
+	} else {
+		nvgTClipReset(&state->scissor.tclip);
+	}
 }
 
 static void nvg__isectRects(float* dst,
@@ -1017,10 +1054,22 @@ void nvgIntersectScissor(NVGcontext* ctx, float x, float y, float w, float h)
 	tex = ex*nvg__absf(pxform[0]) + ey*nvg__absf(pxform[2]);
 	tey = ex*nvg__absf(pxform[1]) + ey*nvg__absf(pxform[3]);
 
-	// Intersect rects.
+	// Intersect rects (legacy axis-aligned approximation, kept for the
+	// historical backend callback representation).
 	nvg__isectRects(rect, pxform[4]-tex,pxform[5]-tey,tex*2,tey*2, x,y,w,h);
 
-	nvgScissor(ctx, rect[0], rect[1], rect[2], rect[3]);
+	nvg__applyLegacyScissor(state, rect[0], rect[1], rect[2], rect[3]);
+
+	if (ctx->preciseClip) {
+		// Exact convex intersection of the accumulated device-space region
+		// with the new window's call-time quadrilateral.  This replaces the
+		// bounding-box merge above for backends that consume tclip; the
+		// legacy fields still describe the approximate merged rectangle.
+		NVGTClip next;
+		nvgTClipIntersectRect(&next, &state->scissor.tclip, state->xform,
+							  x, y, w, h, ctx->devicePxRatio);
+		state->scissor.tclip = next;
+	}
 }
 
 void nvgResetScissor(NVGcontext* ctx)
@@ -1029,6 +1078,7 @@ void nvgResetScissor(NVGcontext* ctx)
 	memset(state->scissor.xform, 0, sizeof(state->scissor.xform));
 	state->scissor.extent[0] = -1.0f;
 	state->scissor.extent[1] = -1.0f;
+	nvgTClipReset(&state->scissor.tclip);
 }
 
 // Global composite operation.
