@@ -488,6 +488,61 @@ typedef MD_PARSER MD_RENDERER;
 int md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userdata);
 
 
+/* What kind of a production work limit was exceeded. */
+typedef enum MD_BUDGET_KIND_tag {
+    MD_BUDGET_NONE = 0,           /* No limit was exceeded. */
+    MD_BUDGET_BLOCK_RECORDS,      /* MD_BLOCK / MD_LINE / MD_VERBATIMLINE records. */
+    MD_BUDGET_CONTAINER_DEPTH,    /* Nested list and block quote containers. */
+    MD_BUDGET_MARK_WORK           /* Inline mark collection and analysis steps. */
+} MD_BUDGET_KIND;
+
+/* Limits enforced by md_parse_budget(). A zero limit means the corresponding
+ * production work is not limited.
+ */
+typedef struct MD_BUDGET_tag {
+    unsigned block_records;       /* Max. records appended into the block record area. */
+    unsigned container_depth;     /* Max. nesting depth of list and quote containers. */
+    unsigned mark_work;           /* Max. inline mark collection/analysis steps. */
+} MD_BUDGET;
+
+/* Outcome of a budget-limited parse. When the parse is not rejected, 'kind'
+ * is zero. On rejection, 'kind' identifies the first limit exceeded, 'used'
+ * is the amount of that work already consumed before the rejected step was
+ * attempted, and 'offset' is the original input position attributed to that
+ * step.
+ */
+typedef struct MD_BUDGET_REPORT_tag {
+    MD_BUDGET_KIND kind;
+    unsigned used;
+    MD_OFFSET offset;
+} MD_BUDGET_REPORT;
+
+/* Budget-limited parsing entry point intended for sandboxed previewers.
+ *
+ * The input is first parsed in an isolated pre-check with all the caller's
+ * block, span and text callbacks disabled but with the same parser flags and
+ * the same read-only input. If the pre-check completes within the given
+ * budget, a second, ordinary parse delivers the normal events to the
+ * callbacks. No business callback is ever invoked during the pre-check, and
+ * if the pre-check is rejected, no business callback has been invoked at all.
+ *
+ * A limit only triggers on the first step which would exceed it: reaching
+ * the limit exactly is still allowed. If a single step would cross two
+ * limits, the container depth limit is reported. The accounting reports the
+ * pre-check pass only; the ordinary second pass is not metered again.
+ *
+ * The return value is zero on success. On a budget rejection, -2 is returned
+ * and 'report' (if not NULL) describes the rejection. Ordinary memory errors
+ * still return -1, and a non-zero return from a callback during the second
+ * pass is propagated just like with md_parse(). A NULL 'report' is allowed.
+ *
+ * The budget only bounds the listed production work; the report is not a
+ * time estimate.
+ */
+int md_parse_budget(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser,
+                    void* userdata, const MD_BUDGET* budget, MD_BUDGET_REPORT* report);
+
+
 #ifdef __cplusplus
     }  /* extern "C" { */
 #endif

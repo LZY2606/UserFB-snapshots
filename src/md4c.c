@@ -285,6 +285,16 @@ struct MD_CTX_tag {
     int consecutive_blank_lines;
     int last_n_implicit_parents_beg;
     int last_n_implicit_parents_end;
+
+    /* Work budget for md_parse_budget(). All limits are zero when the
+     * budget is not in use (i.e. for md_parse()). The counters only account
+     * the isolated pre-check pass, never the ordinary event-delivering pass. */
+    const MD_BUDGET* budget;            /* NULL = no limit enforcement. */
+    MD_BUDGET_REPORT budget_report;     /* First rejection, if any. */
+    OFF cur_line_beg;                   /* Start of the line being analyzed. */
+    unsigned n_block_records;           /* Records appended into block_bytes. */
+    unsigned n_mark_work;               /* Mark collection/analysis steps. */
+    int budget_aborted;                 /* Nonzero once a limit was exceeded. */
 };
 
 enum MD_LINETYPE_tag {
@@ -524,6 +534,101 @@ md_text_with_null_replacement(MD_CTX* ctx, MD_TEXTTYPE type, const CHAR* str, SZ
             }                                                               \
         }                                                                   \
     } while(0)
+
+
+/**************************
+ ***  Work Budget Hooks  ***
+ **************************/
+
+/* Return code used to unwind the parse once a budget limit is exceeded. */
+#define MD_BUDGET_RET   (-2)
+
+/* Record the first budget rejection. 'used' is the amount already consumed
+ * before the rejected step was attempted. */
+static void
+md_budget_reject(MD_CTX* ctx, MD_BUDGET_KIND kind, unsigned used, OFF off)
+{
+    if(!ctx->budget_aborted) {
+        ctx->budget_aborted = 1;
+        ctx->budget_report.kind = kind;
+        ctx->budget_report.used = used;
+        ctx->budget_report.offset = off;
+    }
+}
+
+/* Charge one record (MD_BLOCK, MD_LINE or MD_VERBATIMLINE) about to be
+ * appended into the block record area. Reaching the limit exactly is still
+ * allowed; only the step which would exceed it is rejected. */
+static inline int
+md_budget_record(MD_CTX* ctx, OFF off)
+{
+    unsigned limit;
+    unsigned used;
+
+    if(ctx->budget == NULL)
+        return 0;
+
+    limit = ctx->budget->block_records;
+    if(limit == 0)
+        return 0;
+
+    used = ctx->n_block_records;
+    if(used >= limit) {
+        md_budget_reject(ctx, MD_BUDGET_BLOCK_RECORDS, used, off);
+        return -1;
+    }
+    ctx->n_block_records = used + 1;
+    return 0;
+}
+
+/* Check the list/quote container nesting depth before a new parent-child
+ * relationship is joined. This runs before the corresponding container is
+ * pushed, so that depth checks take precedence over any other limit the same
+ * action would cross. */
+static inline int
+md_budget_depth_check(MD_CTX* ctx, unsigned depth, OFF off)
+{
+    unsigned limit;
+
+    if(ctx->budget == NULL)
+        return 0;
+
+    limit = ctx->budget->container_depth;
+    if(limit == 0)
+        return 0;
+
+    if(depth >= limit) {
+        md_budget_reject(ctx, MD_BUDGET_CONTAINER_DEPTH, depth, off);
+        return -1;
+    }
+    return 0;
+}
+
+/* Charge one inline mark work step: either the collector registering one
+ * candidate mark, or md_analyze_marks() inspecting one recorded mark. The
+ * same record is charged again whenever it is revisited in another analysis
+ * pass or during table probing. */
+static inline int
+md_budget_mark(MD_CTX* ctx, OFF off)
+{
+    unsigned limit;
+    unsigned used;
+
+    if(ctx->budget == NULL)
+        return 0;
+
+    limit = ctx->budget->mark_work;
+    if(limit == 0)
+        return 0;
+
+    used = ctx->n_mark_work;
+    if(used >= limit) {
+        md_budget_reject(ctx, MD_BUDGET_MARK_WORK, used, off);
+        return -1;
+    }
+    ctx->n_mark_work = used + 1;
+    return 0;
+}
 
 
 /* If the offset falls into a gap between line, we return the following
@@ -2901,6 +3006,10 @@ md_add_mark(MD_CTX* ctx)
 
 #define ADD_MARK(ch_, beg_, end_, flags_)                               \
         do {                                                            \
+            if(md_budget_mark(ctx, (OFF)(beg_)) != 0) {                 \
+                ret = MD_BUDGET_RET;                                    \
+                goto abort;                                             \
+            }                                                           \
             ADD_MARK_();                                                \
             mark->beg = (beg_);                                         \
             mark->end = (end_);                                         \
@@ -3761,7 +3870,7 @@ md_bracket_opener(MD_CTX* ctx, int opener_index)
 }
 
 /* Forward declaration. */
-static void md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
+static int md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
                                      int mark_beg, int mark_end);
 
 /* Try to resolve a bracket pair as a wiki link '[[destination]]' or
@@ -3843,8 +3952,12 @@ md_resolve_bracket_wikilink(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
     *last_link_beg = opener->beg;
     *last_link_end = closer->end;
 
-    if(delim != NULL)
-        md_analyze_link_contents(ctx, lines, n_lines, delim_index+1, closer_index);
+    if(delim != NULL) {
+        int inner_ret = md_analyze_link_contents(ctx, lines, n_lines,
+                                                 delim_index+1, closer_index);
+        if(inner_ret != 0)
+            return inner_ret;
+    }
 
     *p_closer_index = next_closer->next;
     return true;
@@ -4023,7 +4136,12 @@ md_resolve_bracket_link(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
             *last_img_end = closer->end;
         }
 
-        md_analyze_link_contents(ctx, lines, n_lines, opener_index+1, closer_index);
+        {
+            int inner_ret = md_analyze_link_contents(ctx, lines, n_lines,
+                                                     opener_index+1, closer_index);
+            if(inner_ret != 0)
+                return inner_ret;
+        }
 
         /* If the link text is formed by nothing but permissive autolink,
          * suppress the autolink.
@@ -4120,7 +4238,7 @@ md_resolve_brackets(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
         ret = md_resolve_bracket_footnote(ctx, opener, closer,
                         &last_link_beg, &last_link_end, &closer_index);
         if(ret < 0)
-            return -1;
+            return ret;     /* -1 = memory error, MD_BUDGET_RET = budget rejection. */
         if(ret > 0)
             continue;
 
@@ -4128,7 +4246,7 @@ md_resolve_brackets(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                         opener, closer, next_opener, next_closer,
                         &last_link_beg, &last_link_end, &closer_index);
         if(ret < 0)
-            return -1;
+            return ret;
         if(ret > 0)
             continue;
 
@@ -4136,7 +4254,7 @@ md_resolve_brackets(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                         opener, closer, next_opener, next_closer, &next_index,
                         &last_link_beg, &last_link_end, &last_img_beg, &last_img_end);
         if(ret < 0)
-            return -1;
+            return ret;
 
         closer_index = next_index;
     }
@@ -4635,7 +4753,7 @@ md_analyze_permissive_autolink(MD_CTX* ctx, int mark_index)
 
 #define MD_ANALYZE_NOSKIP_EMPH  0x01
 
-static inline void
+static inline int
 md_analyze_marks(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
                  int mark_beg, int mark_end, const CHAR* mark_chars, const CHAR* noskip_mark_chars)
 {
@@ -4647,6 +4765,12 @@ md_analyze_marks(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
 
     while(i < mark_end) {
         MD_MARK* mark = &ctx->marks[i];
+
+        /* Every recorded mark is charged whenever this analysis looks at it,
+         * including records skipped below and records revisited in another
+         * analysis pass or during table probing. */
+        if(md_budget_mark(ctx, mark->beg) != 0)
+            return MD_BUDGET_RET;
 
         /* Skip resolved spans. */
         if(mark->flags & MD_MARK_RESOLVED) {
@@ -4706,6 +4830,8 @@ md_analyze_marks(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
 
         i++;
     }
+
+    return 0;
 }
 
 /* Analyze marks (build ctx->marks). */
@@ -4713,7 +4839,7 @@ static int
 md_analyze_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines, int table_mode)
 {
     int i;
-    int ret;
+    int ret = 0;
 
     /* Reset the previously collected stack of marks. */
     ctx->n_marks = 0;
@@ -4722,7 +4848,7 @@ md_analyze_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines, int table
     MD_CHECK(md_collect_marks(ctx, lines, n_lines, table_mode));
 
     /* (1) Bracket spans: links, wiki links, footnotes. */
-    md_analyze_marks(ctx, lines, n_lines, 0, ctx->n_marks, _T("[]!"), NULL);
+    MD_CHECK(md_analyze_marks(ctx, lines, n_lines, 0, ctx->n_marks, _T("[]!"), NULL));
     MD_CHECK(md_resolve_brackets(ctx, lines, n_lines));
     BRACKET_OPENERS.top = -1;
     ctx->unresolved_link_head = -1;
@@ -4736,21 +4862,22 @@ md_analyze_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines, int table
             if(!(ctx->marks[i].flags & MD_MARK_RESOLVED)  &&  ctx->marks[i].ch == '|')
                 md_analyze_table_cell_boundary(ctx, i);
         }
-        return ret;
+        return 0;
     }
 
     /* (3) Emphasis and strong emphasis; permissive autolinks. */
-    md_analyze_link_contents(ctx, lines, n_lines, 0, ctx->n_marks);
+    MD_CHECK(md_analyze_link_contents(ctx, lines, n_lines, 0, ctx->n_marks));
 
 abort:
     return ret;
 }
 
-static void
+static int
 md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
                          int mark_beg, int mark_end)
 {
     int i;
+    int ret = 0;
     CHAR emph_mark_types[16];
     SZ n_emph_mark_types = 0;
 
@@ -4770,7 +4897,7 @@ md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
     if((ctx->parser.flags & MD_FLAG_STRIKETHROUGH) || (ctx->parser.flags & MD_FLAG_SUBSCRIPTS))
         emph_mark_types[n_emph_mark_types++] = _T('~');
     emph_mark_types[n_emph_mark_types] = _T('\0');
-    md_analyze_marks(ctx, lines, n_lines, mark_beg, mark_end, emph_mark_types, NULL);
+    MD_CHECK(md_analyze_marks(ctx, lines, n_lines, mark_beg, mark_end, emph_mark_types, NULL));
 
     if(ctx->parser.flags & MD_FLAG_PERMISSIVEAUTOLINKS) {
         /* These have to be processed last, as they may be greedy and expand
@@ -4786,11 +4913,14 @@ md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
         if(ctx->parser.flags & MD_FLAG_PERMISSIVEWWWAUTOLINKS)
             autolink_mark_types[n_autolink_mark_types++] = _T('.');
         autolink_mark_types[n_autolink_mark_types] = _T('\0');
-        md_analyze_marks(ctx, lines, n_lines, mark_beg, mark_end, autolink_mark_types, emph_mark_types);
+        MD_CHECK(md_analyze_marks(ctx, lines, n_lines, mark_beg, mark_end, autolink_mark_types, emph_mark_types));
     }
 
     for(i = 0; i < (int) SIZEOF_ARRAY(ctx->opener_stacks); i++)
         ctx->opener_stacks[i].top = -1;
+
+abort:
+    return ret;
 }
 
 static int
@@ -5763,10 +5893,19 @@ abort:
  ***  Grouping Lines into Blocks  ***
  ************************************/
 
+/* Translate a failed md_push_block_bytes() into the right unwind code.
+ * A budget rejection leaves ctx->budget_aborted set; anything else is an
+ * ordinary memory allocation failure. */
+#define MD_PUSH_BLOCK_FAILED(ctx)   ((ctx)->budget_aborted ? MD_BUDGET_RET : -1)
+
 static void*
-md_push_block_bytes(MD_CTX* ctx, int n_bytes)
+md_push_block_bytes(MD_CTX* ctx, int n_bytes, OFF budget_off)
 {
     void* ptr;
+
+    /* Account the record before it is appended into the block record area. */
+    if(md_budget_record(ctx, budget_off) != 0)
+        return NULL;
 
     if(ctx->n_block_bytes + n_bytes > ctx->alloc_block_bytes) {
         void* new_block_bytes;
@@ -5801,9 +5940,9 @@ md_start_new_block(MD_CTX* ctx, const MD_LINE_ANALYSIS* line)
 
     MD_ASSERT(ctx->current_block == NULL);
 
-    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK));
+    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK), line->beg);
     if(block == NULL)
-        return -1;
+        return MD_PUSH_BLOCK_FAILED(ctx);
 
     switch(line->type) {
         case MD_LINE_HR:
@@ -5915,9 +6054,9 @@ md_consume_link_reference_definitions(MD_CTX* ctx)
     if(inject_hr) {
         MD_BLOCK* hr_block;
 
-        hr_block = md_push_block_bytes(ctx, sizeof(MD_BLOCK));
+        hr_block = md_push_block_bytes(ctx, sizeof(MD_BLOCK), lines[n].beg);
         if(hr_block == NULL)
-            return -1;
+            return MD_PUSH_BLOCK_FAILED(ctx);
 
         if(ctx->current_block != NULL) {
             memmove(ctx->current_block + 1, ctx->current_block,
@@ -5985,9 +6124,9 @@ md_add_line_into_current_block(MD_CTX* ctx, const MD_LINE_ANALYSIS* analysis)
     if(ctx->current_block->type == MD_BLOCK_CODE || ctx->current_block->type == MD_BLOCK_HTML) {
         MD_VERBATIMLINE* line;
 
-        line = (MD_VERBATIMLINE*) md_push_block_bytes(ctx, sizeof(MD_VERBATIMLINE));
+        line = (MD_VERBATIMLINE*) md_push_block_bytes(ctx, sizeof(MD_VERBATIMLINE), analysis->beg);
         if(line == NULL)
-            return -1;
+            return MD_PUSH_BLOCK_FAILED(ctx);
 
         line->indent = analysis->indent;
         line->beg = analysis->beg;
@@ -5995,9 +6134,9 @@ md_add_line_into_current_block(MD_CTX* ctx, const MD_LINE_ANALYSIS* analysis)
     } else {
         MD_LINE* line;
 
-        line = (MD_LINE*) md_push_block_bytes(ctx, sizeof(MD_LINE));
+        line = (MD_LINE*) md_push_block_bytes(ctx, sizeof(MD_LINE), analysis->beg);
         if(line == NULL)
-            return -1;
+            return MD_PUSH_BLOCK_FAILED(ctx);
 
         line->beg = analysis->beg;
         line->end = analysis->end;
@@ -6016,9 +6155,9 @@ md_flush_blank_lines(MD_CTX* ctx)
     if(ctx->n_blank_lines == 0)
         return 0;
 
-    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK));
+    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK), ctx->cur_line_beg);
     if(block == NULL)
-        return -1;
+        return MD_PUSH_BLOCK_FAILED(ctx);
 
     block->type = MD_BLOCK_BLANK;
     block->flags = 0;
@@ -6039,9 +6178,9 @@ md_push_container_bytes(MD_CTX* ctx, MD_BLOCKTYPE type, unsigned start,
     MD_CHECK(md_flush_blank_lines(ctx));
     MD_CHECK(md_end_current_block(ctx));
 
-    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK));
+    block = (MD_BLOCK*) md_push_block_bytes(ctx, sizeof(MD_BLOCK), ctx->cur_line_beg);
     if(block == NULL)
-        return -1;
+        return MD_PUSH_BLOCK_FAILED(ctx);
 
     block->type = type;
     block->flags = flags;
@@ -6691,6 +6830,10 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
     int n_implicit_parents_end = 0;
     int ret = 0;
 
+    /* Origin of the line being analyzed, used to attribute delayed block
+     * records (blocks, lines and container openers) to the original line. */
+    ctx->cur_line_beg = beg;
+
     line->indent = md_line_indentation(ctx, total_indent, off, &off);
     total_indent += line->indent;
     line->beg = off;
@@ -6949,6 +7092,15 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
 
                 if(n_children == 0)
                     MD_CHECK(md_leave_child_containers(ctx, n_parents + n_brothers));
+
+                /* Enforce the nesting limit before this parent-child
+                 * relationship is joined. It runs before any block record the
+                 * entering containers would append, so a step crossing both
+                 * limits is reported as a depth rejection. */
+                if(md_budget_depth_check(ctx, (unsigned) ctx->n_containers, beg) != 0) {
+                    ret = MD_BUDGET_RET;
+                    goto abort;
+                }
 
                 n_children++;
                 MD_CHECK(md_push_container(ctx, &container));
@@ -7415,8 +7567,41 @@ abort:
  ***  Public API  ***
  ********************/
 
-int
-md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userdata)
+/* No-op rendering callbacks used during the isolated budget pre-check. They
+ * stand in for every business callback so that the pre-check never delivers
+ * a single block, span or text event to the caller. They intentionally do
+ * not touch userdata and always allow the parse to continue. */
+static int
+md_budget_stub_block(MD_BLOCKTYPE type, void* detail, void* userdata)
+{
+    MD_UNUSED(type);
+    MD_UNUSED(detail);
+    MD_UNUSED(userdata);
+    return 0;
+}
+
+static int
+md_budget_stub_span(MD_SPANTYPE type, void* detail, void* userdata)
+{
+    MD_UNUSED(type);
+    MD_UNUSED(detail);
+    MD_UNUSED(userdata);
+    return 0;
+}
+
+static int
+md_budget_stub_text(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata)
+{
+    MD_UNUSED(type);
+    MD_UNUSED(text);
+    MD_UNUSED(size);
+    MD_UNUSED(userdata);
+    return 0;
+}
+
+static int
+md_parse_internal(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser,
+                  void* userdata, const MD_BUDGET* budget, MD_BUDGET_REPORT* report_out)
 {
     MD_CTX ctx;
     int i;
@@ -7440,6 +7625,10 @@ md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userd
     ctx.max_ref_def_output = 16 * MIN(size, (MD_SIZE)(1024 * 1024 / 16));
     ctx.footnote_hashtable.def_size = sizeof(MD_FOOTNOTE_DEF);
 
+    /* Attach the work budget. NULL means no limit is enforced (the ordinary
+     * md_parse() path and the event-delivering second pass). */
+    ctx.budget = budget;
+
     /* Reset all mark stacks and lists. */
     for(i = 0; i < (int) SIZEOF_ARRAY(ctx.opener_stacks); i++)
         ctx.opener_stacks[i].top = -1;
@@ -7452,6 +7641,17 @@ md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userd
     /* All the work. */
     ret = md_process_doc(&ctx);
 
+    /* Surface the accounting of the metered pass before cleaning up. */
+    if(report_out != NULL) {
+        if(ret == MD_BUDGET_RET)
+            *report_out = ctx.budget_report;
+        else {
+            report_out->kind = MD_BUDGET_NONE;
+            report_out->used = 0;
+            report_out->offset = 0;
+        }
+    }
+
     /* Clean-up. */
     md_free_ref_defs(&ctx);
     md_free_footnote_defs(&ctx);
@@ -7462,3 +7662,50 @@ md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userd
 
     return ret;
 }
+
+int
+md_parse(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser, void* userdata)
+{
+    return md_parse_internal(text, size, parser, userdata, NULL, NULL);
+}
+
+int
+md_parse_budget(const MD_CHAR* text, MD_SIZE size, const MD_PARSER* parser,
+                void* userdata, const MD_BUDGET* budget, MD_BUDGET_REPORT* report)
+{
+    MD_PARSER isolated;
+    int ret;
+
+    if(parser->abi_version != 0) {
+        if(parser->debug_log != NULL)
+            parser->debug_log("Unsupported abi_version.", userdata);
+        return -1;
+    }
+
+    if(report != NULL) {
+        report->kind = MD_BUDGET_NONE;
+        report->used = 0;
+        report->offset = 0;
+    }
+
+    /* First pass: a complete pre-check with every business callback isolated
+     * behind no-op stubs. It runs with the same flags over the same read-only
+     * input and is the only pass accounted in the report. */
+    memcpy(&isolated, parser, sizeof(MD_PARSER));
+    isolated.enter_block = md_budget_stub_block;
+    isolated.leave_block = md_budget_stub_block;
+    isolated.enter_span = md_budget_stub_span;
+    isolated.leave_span = md_budget_stub_span;
+    isolated.text = md_budget_stub_text;
+    isolated.debug_log = NULL;
+
+    ret = md_parse_internal(text, size, &isolated, userdata, budget, report);
+    if(ret != 0)
+        return ret;     /* Budget rejection (-2, report filled) or OOM (-1). */
+
+    /* Second pass: ordinary event delivery through the original callbacks,
+     * keeping their own early-stop return values. It is not metered, so a
+     * callback's non-zero return stays distinct from a budget rejection. */
+    return md_parse_internal(text, size, parser, userdata, NULL, NULL);
+}
+
