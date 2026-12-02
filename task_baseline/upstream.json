@@ -1,0 +1,18 @@
+{
+  "repo": "tinyobjloader/tinyobjloader",
+  "commit": "bbcf7570374b1aac2e646e9ad09625bbb41caa3f",
+  "license": "MIT",
+  "archived_paths": [
+    "LICENSE",
+    "tiny_obj_loader.h",
+    "tiny_obj_loader.cc"
+  ],
+  "archive_sha256": "f5f34112732c87994875fcb51a786695de3a9b0bb3e78de92697c924dd8b43da",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
