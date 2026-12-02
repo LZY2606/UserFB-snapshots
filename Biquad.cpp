@@ -91,24 +91,49 @@ BiquadChain::BiquadChain(int count){
 }
 
 
+BiquadChain::~BiquadChain(){
+    // The section vectors release their own storage; this definition completes
+    // the destructor declared in the header so applications can delete a chain.
+}
+
+
 void BiquadChain::resize(int count){
     allocate(count);
 }
 
 
 void BiquadChain::reset(){
-    
+
     _xn1 = 0;
     _xn2 = 0;
-    
+
     for(int i = 0; i < numFilters; i++){
         _yn[i] = 0;
         _yn1[i] = 0;
         _yn2[i] = 0;
-        
+
         // Fourth order sections
         _yn3[i] = 0;
         _yn4[i] = 0;
+    }
+}
+
+
+void BiquadChain::copyStateFrom(const BiquadChain & other){
+
+    _xn1 = other._xn1;
+    _xn2 = other._xn2;
+    xn3  = other.xn3;
+    xn4  = other.xn4;
+
+    for(int i = 0; i < numFilters; i++){
+        _yn[i]  = other._yn[i];
+        _yn1[i] = other._yn1[i];
+        _yn2[i] = other._yn2[i];
+
+        // Fourth order sections
+        _yn3[i] = other._yn3[i];
+        _yn4[i] = other._yn4[i];
     }
 }
 
@@ -140,7 +165,45 @@ void BiquadChain::processBiquad(const float * input, float * output, const int s
         
         // Store result and stride
         *output = yn[numFilters - 1];
-        
+
+        input += stride;
+        output += stride;
+    }
+}
+
+
+void BiquadChain::processBiquadSections(const float * input, float * output, const int stride,
+                                        const int count, const Biquad * coeffs, const int sectionCount){
+
+    // sectionCount <= numFilters is the caller's contract; the preallocated
+    // delay-line vectors below are indexed only up to sectionCount.
+    const int sections = sectionCount;
+    double * yn = &_yn[0];
+    double * yn1 = &_yn1[0];
+    double * yn2 = &_yn2[0];
+
+    for(int n = 0; n < count; n++){
+        double xn = *input;
+
+        yn[0] = coeffs[0].b0 * xn + coeffs[0].b1 * _xn1 + coeffs[0].b2 * _xn2
+        + coeffs[0].a1 * yn1[0] + coeffs[0].a2 * yn2[0];
+
+        for(int i = 1; i < sections; i++){
+            yn[i] = coeffs[i].b0 * yn[i - 1] + coeffs[i].b1 * yn1[i - 1] + coeffs[i].b2 * yn2[i - 1]
+            + coeffs[i].a1 * yn1[i] + coeffs[i].a2 * yn2[i];
+        }
+
+        // Shift delay line elements.
+        for(int i = 0; i < sections; i++){
+            yn2[i] = yn1[i];
+            yn1[i] = yn[i];
+        }
+        _xn2 = _xn1;
+        _xn1 = xn;
+
+        // Store result and stride
+        *output = yn[sections - 1];
+
         input += stride;
         output += stride;
     }
@@ -148,7 +211,7 @@ void BiquadChain::processBiquad(const float * input, float * output, const int s
 
 
 void BiquadChain::processFourthOrderSections(const float * input, float * output, const int stride, const int count, const Biquad * coeffs){
-    
+
     double * yn = &_yn[0];
     double * yn1 = &_yn1[0];
     double * yn2 = &_yn2[0];

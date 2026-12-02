@@ -28,6 +28,9 @@
  */
 
 
+#ifndef BIQUAD_H
+#define BIQUAD_H
+
 #include <vector>
 #include <complex>
 
@@ -73,10 +76,22 @@ public:
     
     void resize(int count);
     void reset();
+
+    // Adopt another chain's internal delay-line state. Both chains are
+    // preallocated to the same section count, so no allocation occurs; used to
+    // hand a warmed-up branch over as the active branch after a transition.
+    void copyStateFrom(const BiquadChain & other);
     
     // Process the biquad filter chain on the input buffer, write to output buffer
     // buffers arrays contain count elements with a single stride separating successive elements.
     void processBiquad(const float * input, float * output, const int stride, const int count, const Biquad * coeffs);
+
+    // As processBiquad above, but cascade an explicitly supplied number of
+    // sections (must not exceed the count given at construction/resize time),
+    // instead of the chain's fixed numFilters. Allows one preallocated chain
+    // to serve filters of different even orders without reallocating.
+    void processBiquadSections(const float * input, float * output, const int stride,
+                               const int count, const Biquad * coeffs, const int sectionCount);
     
     // Extension for fourth order sections
     void processFourthOrderSections(const float * input, float * output, int stride, int count, const Biquad * coeffs);
@@ -90,6 +105,8 @@ private:
     // Fourth order section variables
     double xn3, xn4;
     vector <double> _yn3, _yn4;
-    
+
     void allocate(int count);
 };
+
+#endif // BIQUAD_H
