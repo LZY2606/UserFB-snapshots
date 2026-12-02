@@ -495,6 +495,115 @@ int mad_frame_decode(struct mad_frame *frame, struct mad_stream *stream)
 }
 
 /*
+ * NAME:	frame->decode_adu()
+ * DESCRIPTION:
+ *	decode a single frame carried in an RFC 5219 Audio Data Unit.
+ *	The ADU buffer is its own complete boundary; no guard bytes or
+ *	following frame are required.  The Layer III main data is fed
+ *	directly to the decoding core and is never reassembled into a
+ *	physical MP3 frame.  The caller's buffer is treated as read-only.
+ */
+int mad_frame_decode_adu(struct mad_frame *frame, struct mad_stream *stream,
+			 unsigned char const *adu, unsigned long length)
+{
+  unsigned int descriptor_begin, nch, si_len, crc_len, body_len;
+  unsigned char const *body;
+
+  frame->options = stream->options;
+  stream->error  = MAD_ERROR_NONE;
+
+  /* ADU descriptor: MBZ(1) | main_data_begin(9) | reserved(6) */
+
+  if (adu == 0) {
+    stream->error = MAD_ERROR_BUFPTR;
+    goto fail;
+  }
+
+  if (length < 2) {
+    stream->error = MAD_ERROR_BUFLEN;
+    goto fail;
+  }
+
+  if (adu[0] & 0x80) {			/* MBZ must be zero */
+    stream->error = MAD_ERROR_LOSTSYNC;
+    goto fail;
+  }
+
+  descriptor_begin = ((unsigned int) adu[0] << 2) | (adu[1] >> 6);
+
+  /* present the ADU as a private, self-contained stream window */
+
+  stream->buffer     = adu;
+  stream->bufend     = adu + length;
+  stream->this_frame = adu + 2;
+  stream->next_frame = adu + length;
+  stream->sync       = 1;
+  stream->freerate   = 0;
+  stream->anc_bitlen = 0;
+  stream->md_len     = 0;
+
+  mad_bit_init(&stream->ptr, stream->this_frame);
+
+  /* header() and error_check(); the physical frame length is irrelevant
+     because the ADU itself supplies the main-data boundary */
+
+  if (decode_header(&frame->header, stream) == -1)
+    goto fail;
+
+  if (frame->header.layer != MAD_LAYER_III) {
+    stream->error = MAD_ERROR_BADLAYER;
+    goto fail;
+  }
+
+  if (frame->header.flags &
+      (MAD_FLAG_FREEFORMAT | MAD_FLAG_MPEG_2_5_EXT)) {
+    stream->error = MAD_ERROR_LOSTSYNC;
+    goto fail;
+  }
+
+  if (frame->header.bitrate == 0) {
+    stream->error = MAD_ERROR_BADBITRATE;
+    goto fail;
+  }
+
+  /* calculate frame duration, as mad_header_decode() would */
+
+  mad_timer_set(&frame->header.duration, 0,
+		32 * MAD_NSBSAMPLES(&frame->header),
+		frame->header.samplerate);
+
+  nch = MAD_NCHANNELS(&frame->header);
+  si_len = (frame->header.flags & MAD_FLAG_LSF_EXT) ?
+    (nch == 1 ? 9 : 17) : (nch == 1 ? 17 : 32);
+  crc_len = (frame->header.flags & MAD_FLAG_PROTECTION) ? 2 : 0;
+
+  if (length < 2UL + 4 + crc_len + si_len) {
+    stream->error = MAD_ERROR_BADFRAMELEN;
+    goto fail;
+  }
+
+  body = adu + 2 + 4 + crc_len + si_len;
+  body_len = (unsigned int) (length - (2UL + 4 + crc_len + si_len));
+
+  /* audio_data(): the complete ADU body goes straight to the Layer III
+     decoding core without a physical-frame detour */
+
+  if (mad_layer_III_adu(stream, frame, descriptor_begin,
+			body, body_len) == -1) {
+    if (!MAD_RECOVERABLE(stream->error))
+      stream->next_frame = stream->this_frame;
+
+    goto fail;
+  }
+
+  return 0;
+
+ fail:
+  stream->anc_bitlen = 0;
+  return -1;
+}
+
+/*
  * NAME:	frame->mute()
  * DESCRIPTION:	zero all subband values so the frame becomes silent
  */

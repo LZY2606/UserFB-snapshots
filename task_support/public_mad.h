@@ -9,6 +9,7 @@ extern "C" {
 #include "timer.h"
 #include "stream.h"
 #include "frame.h"
+#include "adu.h"
 #include "synth.h"
 #include "decoder.h"
 #ifdef __cplusplus

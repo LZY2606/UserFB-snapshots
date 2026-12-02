@@ -8,6 +8,7 @@ _mad_bit_skip
 _mad_f_abs
 _mad_f_div
 _mad_frame_decode
+_mad_frame_decode_adu
 _mad_frame_finish
 _mad_frame_init
 _mad_frame_mute
@@ -40,3 +41,7 @@ _mad_decoder_finish
 _mad_decoder_init
 _mad_decoder_message
 _mad_decoder_run
+_mad_adu_packer_new
+_mad_adu_packer_feed
+_mad_adu_packer_finish
+_mad_adu_packer_free

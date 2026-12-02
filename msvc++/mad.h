@@ -880,6 +880,9 @@ void mad_frame_finish(struct mad_frame *);
 
 int mad_frame_decode(struct mad_frame *, struct mad_stream *);
 
+int mad_frame_decode_adu(struct mad_frame *, struct mad_stream *,
+			 unsigned char const *adu, unsigned long length);
+
 void mad_frame_mute(struct mad_frame *);
 
 # endif
@@ -1000,6 +1003,26 @@ int mad_decoder_finish(struct mad_decoder *);
 
 int mad_decoder_run(struct mad_decoder *, enum mad_decoder_mode);
 int mad_decoder_message(struct mad_decoder *, void *, unsigned int *);
+
+# endif
+
+/* Id: adu.h */
+
+# ifndef LIBMAD_ADU_H
+# define LIBMAD_ADU_H
+
+struct mad_adu_packer;
+
+typedef int (*mad_adu_emit_func)(void *user,
+				 unsigned char const *adu,
+				 unsigned long length);
+
+struct mad_adu_packer *mad_adu_packer_new(mad_adu_emit_func emit,
+					 void *user);
+int mad_adu_packer_feed(struct mad_adu_packer *,
+			unsigned char const *, unsigned long);
+int mad_adu_packer_finish(struct mad_adu_packer *);
+void mad_adu_packer_free(struct mad_adu_packer *);
 
 # endif
 

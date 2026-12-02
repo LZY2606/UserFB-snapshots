@@ -113,6 +113,16 @@ void mad_frame_finish(struct mad_frame *);
 
 int mad_frame_decode(struct mad_frame *, struct mad_stream *);
 
+/*
+ * Decode one frame from an RFC 5219 Audio Data Unit.  The ADU buffer is
+ * its own complete boundary and must not be followed by guard bytes or
+ * another frame.  Returns 0 on success or -1 with stream->error set,
+ * following the same convention and CRC option handling as
+ * mad_frame_decode().
+ */
+int mad_frame_decode_adu(struct mad_frame *, struct mad_stream *,
+			 unsigned char const *adu, unsigned long length);
+
 void mad_frame_mute(struct mad_frame *);
 
 # endif

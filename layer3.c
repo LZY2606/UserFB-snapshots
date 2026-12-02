@@ -2784,3 +2784,116 @@ int mad_layer_III(struct mad_stream *stream, struct mad_frame *frame)
 
   return result;
 }
+
+/*
+ * NAME:	layer->III_adu()
+ * DESCRIPTION:
+ *	decode a single Layer III frame carried in an RFC 5219 ADU.
+ *	stream->ptr must be positioned at the side information; the
+ *	ADU main-data body runs from the byte following the side
+ *	information up to stream->bufend and is complete on its own.
+ */
+int mad_layer_III_adu(struct mad_stream *stream, struct mad_frame *frame,
+		      unsigned int descriptor_begin,
+		      unsigned char const *body, unsigned int body_len)
+{
+  struct mad_header *header = &frame->header;
+  unsigned int nch, priv_bitlen, si_len, data_bitlen, md_len;
+  struct mad_bitptr ptr;
+  struct sideinfo si;
+  enum mad_error error;
+  int result = 0;
+
+  /* allocate Layer III dynamic structures */
+
+  if (frame->overlap == 0) {
+    frame->overlap = calloc(2 * 32 * 18, sizeof(mad_fixed_t));
+    if (frame->overlap == 0) {
+      stream->error = MAD_ERROR_NOMEM;
+      return -1;
+    }
+  }
+
+  nch = MAD_NCHANNELS(header);
+  si_len = (header->flags & MAD_FLAG_LSF_EXT) ?
+    (nch == 1 ? 9 : 17) : (nch == 1 ? 17 : 32);
+
+  /* check frame sanity */
+
+  if (stream->bufend - mad_bit_nextbyte(&stream->ptr) <
+      (signed int) si_len) {
+    stream->error = MAD_ERROR_BADFRAMELEN;
+    stream->md_len = 0;
+    return -1;
+  }
+
+  /* check CRC word */
+
+  if (header->flags & MAD_FLAG_PROTECTION) {
+    header->crc_check =
+      mad_bit_crc(stream->ptr, si_len * CHAR_BIT, header->crc_check);
+
+    if (header->crc_check != header->crc_target &&
+	!(frame->options & MAD_OPTION_IGNORECRC)) {
+      stream->error = MAD_ERROR_BADCRC;
+      result = -1;
+    }
+  }
+
+  /* decode frame side information */
+
+  error = III_sideinfo(&stream->ptr, nch, header->flags & MAD_FLAG_LSF_EXT,
+			       &si, &data_bitlen, &priv_bitlen);
+  if (error && result == 0) {
+    stream->error = error;
+    result = -1;
+  }
+
+  header->flags        |= priv_bitlen;
+  header->private_bits |= si.private_bits;
+
+  /* the ADU body is the exact, complete main-data boundary; nothing is
+     borrowed from a compressed reservoir kept by the caller */
+
+  md_len = body_len;
+
+  if (md_len + MAD_BUFFER_GUARD > MAD_BUFFER_MDLEN) {
+    stream->error = MAD_ERROR_LOSTSYNC;
+    stream->sync = 0;
+    return -1;
+  }
+
+  if (data_bitlen > md_len * CHAR_BIT) {
+    stream->error = MAD_ERROR_BADPART3LEN;
+    stream->md_len = 0;
+    return -1;
+  }
+
+  /* the descriptor pointer documents reservoir usage of the original
+     physical stream but must not pull in earlier packets */
+
+  (void) descriptor_begin;
+
+  mad_bit_init(&ptr, body);
+
+  /* decode main_data directly out of the ADU body */
+
+  if (result == 0) {
+    error = III_decode(&ptr, frame, &si, nch, md_len);
+    if (error) {
+      stream->error = error;
+      result = -1;
+    }
+
+    /* designate ancillary bits */
+
+    stream->anc_ptr    = ptr;
+    stream->anc_bitlen = md_len * CHAR_BIT - data_bitlen;
+  }
+
+  /* ADU packets never preload reservoir data for a later packet */
+
+  stream->md_len = 0;
+
+  return result;
+}

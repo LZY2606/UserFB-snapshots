@@ -87,6 +87,10 @@ LIB32=link.exe -lib
 # PROP Default_Filter "c"
 # Begin Source File
 
+SOURCE=..\adu.c
+# End Source File
+# Begin Source File
+
 SOURCE=..\bit.c
 # End Source File
 # Begin Source File
@@ -136,6 +140,10 @@ SOURCE=..\version.c
 # Begin Source File
 
 SOURCE=..\bit.h
+# End Source File
+# Begin Source File
+
+SOURCE=..\adu.h
 # End Source File
 # Begin Source File
 

@@ -224,6 +224,96 @@ Experimenting and Developing
 
 ===============================================================================
 
+AUDIO DATA UNITS (RFC 5219)
+
+  This distribution can repacketize ordinary MPEG-1/2 Layer III data into
+  Audio Data Units (ADUs) as defined by section 4.1 of RFC 5219, and can
+  decode those ADUs one packet at a time.  The RTP transport described in
+  that RFC is not part of this library.
+
+  An ADU is laid out as follows:
+
+    - A two-byte ADU descriptor: a one-bit must-be-zero field, the
+      nine-bit main_data_begin value from the source frame's side
+      information, and six reserved zero bits.
+    - The source frame's four-byte header, its optional two-byte CRC
+      word and its side information, copied byte-for-byte; the sync word
+      is left untouched.
+    - The frame's reorganized main data.  Stripping the header, CRC and
+      side information from every physical frame leaves one continuous
+      main-data byte axis; frame i owns the interval
+      [C_i - B_i, C_{i+1} - B_{i+1}), where C_i is the start of frame
+      i's physical main-data slot on that axis and B_i is its
+      main_data_begin.  The last frame runs to the end of the last
+      slot.  Ancillary bytes inside the interval are retained.
+
+  The packetizer is a streaming object:
+
+      struct mad_adu_packer *
+      mad_adu_packer_new(int (*emit)(void *, unsigned char const *,
+				     unsigned long), void *user);
+      int mad_adu_packer_feed(struct mad_adu_packer *,
+			      unsigned char const *, unsigned long);
+      int mad_adu_packer_finish(struct mad_adu_packer *);
+      void mad_adu_packer_free(struct mad_adu_packer *);
+
+  mad_adu_packer_new() returns a null pointer when memory cannot be
+  allocated.  feed() and finish() return 0 on success and -1 on failure.
+  feed() accepts arbitrary byte fragments; zero-length fragments do not
+  advance the stream.  Each complete ADU is delivered to the emit
+  callback, and the callback's buffer is valid only for the duration of
+  that call.  A non-zero callback return, or any invalid or truncated
+  input, permanently stops the instance; no half frame is ever reported
+  as a success and delivered packets are not retracted.  An empty stream
+  finishes successfully without any callback.  finish() delivers the
+  final packet and is idempotent; a finished packer accepts no new data.
+  Memory use is bounded independently of the recording length.
+
+  ADUs are decoded directly, without being reassembled into physical
+  MP3 frames:
+
+      int mad_frame_decode_adu(struct mad_frame *, struct mad_stream *,
+			       unsigned char const *adu,
+			       unsigned long length);
+
+  length is the complete packet boundary; no guard bytes or following
+  frame are required.  The return convention and stream->error handling
+  match mad_frame_decode().  CRC validation and MAD_OPTION_IGNORECRC
+  behave as on the ordinary path, and the caller's ADU buffer is never
+  modified.  A packet that carries a non-zero main_data_begin decodes
+  even when no earlier compressed reservoir was supplied, because the
+  ADU body already contains the complete main-data boundary.  Reusing
+  one mad_frame across successive calls preserves the Layer III overlap
+  history, so a stream of packets yields exactly the same fixed-point
+  PCM as continuously decoding the original MP3.  The ordinary
+  mad_frame_decode() path and all existing options are unchanged.
+
+  examples/mad_adu.c demonstrates both directions:
+
+      mad_adu pack   <input.mp3> <output.adu>
+      mad_adu decode <input.adu> <output.pcm>
+
+  pack writes a sequence of records consisting of a big-endian 32-bit
+  ADU byte length immediately followed by the ADU.  decode reads those
+  records and writes 16-bit signed, little-endian PCM with the channels
+  interleaved.
+
+  MAD represents PCM samples as signed Q28 fixed-point values
+  (MAD_F_FRACBITS == 28), i.e. one unit is 2^-28 and full scale is
+  MAD_F_ONE == 2^28.  The example converts each value to 16 bits with
+  the same rule as minimad:
+
+    1. round by adding 2^(MAD_F_FRACBITS - 16) = 2^12 = 4096;
+    2. clip (saturate) so the value lies in [-MAD_F_ONE, MAD_F_ONE),
+       i.e. values at or above 2^28 become 2^28 - 1 and values below
+       -2^28 become -2^28;
+    3. arithmetically right-shift the result by
+       MAD_F_FRACBITS + 1 - 16 = 13 bits.
+
+  No dithering or noise shaping is applied.
+
+===============================================================================
+
 COPYRIGHT
 
   Please read the `COPYRIGHT' file for copyright and warranty information.
