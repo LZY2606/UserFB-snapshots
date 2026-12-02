@@ -155,6 +155,7 @@ void
 ubpf_destroy(struct ubpf_vm* vm)
 {
     ubpf_unload_code(vm);
+    ubpf_destroy_safe_helper_effects(vm);
     free(vm->int_funcs);
     free(vm->ext_funcs);
     free(vm->ext_func_names);
@@ -208,6 +209,16 @@ int
 ubpf_register_safe_helper(struct ubpf_vm* vm, const struct ubpf_safe_helper_descriptor* descriptor)
 {
     return ubpf_register_safe_helper_impl(vm, descriptor);
+}
+
+int
+ubpf_register_safe_helper_effects(
+    struct ubpf_vm* vm,
+    unsigned int helper_index,
+    const struct ubpf_safe_helper_effect* effects,
+    size_t effect_count)
+{
+    return ubpf_register_safe_helper_effects_impl(vm, helper_index, effects, effect_count);
 }
 
 int

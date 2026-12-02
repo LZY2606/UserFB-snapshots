@@ -332,6 +332,95 @@ extern "C"
     ubpf_register_safe_helper(struct ubpf_vm* vm, const struct ubpf_safe_helper_descriptor* descriptor);
 
     /**
+     * @brief Access contract for one helper argument span in the safe profile.
+     *
+     * A helper effect describes a contiguous memory range that a helper is
+     * trusted to access through one of its pointer arguments. The span base is
+     * the pointer held in argument register r1..r5; its length is either taken
+     * from another argument register (a scalar length in r1..r5) or from a
+     * fixed unsigned length.
+     */
+    enum ubpf_safe_helper_access
+    {
+        /** The helper only reads the span. */
+        UBPF_SAFE_HELPER_ACCESS_READ = 0,
+        /** The helper only writes the span. */
+        UBPF_SAFE_HELPER_ACCESS_WRITE = 1,
+        /** The helper reads the span before writing it; the range must be readable on entry. */
+        UBPF_SAFE_HELPER_ACCESS_READ_WRITE = 2,
+    };
+
+    /**
+     * @brief How a helper commits the bytes it was allowed to write.
+     */
+    enum ubpf_safe_helper_write_commit
+    {
+        /** The whole declared write span is defined once the helper returns. */
+        UBPF_SAFE_HELPER_WRITE_FULL = 0,
+        /**
+         * The helper's int64_t return value is a prefix length: a negative
+         * value means no newly defined bytes, 0..declared length is the number
+         * of defined prefix bytes, and a value above the declared length is a
+         * runtime failure. Only one writable span is allowed.
+         */
+        UBPF_SAFE_HELPER_WRITE_RETURN_PREFIX = 1,
+    };
+
+    /**
+     * @brief Descriptor for one memory span touched by a safe-profile helper.
+     *
+     * Argument and length register indices use the 1..5 numbering of r1..r5;
+     * 0 means "not a register". The length is taken from length_arg_index
+     * when it is non-zero, otherwise from fixed_length (which may itself be
+     * zero). A zero-length span never dereferences its pointer and does not
+     * require the pointer argument to carry provenance.
+     */
+    struct ubpf_safe_helper_effect
+    {
+        /** Pointer argument register index, 1..5 (r1..r5). Ignored for zero-length spans. */
+        uint8_t pointer_arg_index;
+        /** Length argument register index, 1..5 (r1..r5), or 0 when a fixed length is used. */
+        uint8_t length_arg_index;
+        /** Fixed unsigned span length; used when length_arg_index is 0. */
+        uint64_t fixed_length;
+        /** Required entry access, see #ubpf_safe_helper_access. */
+        enum ubpf_safe_helper_access access;
+        /** How written bytes become defined, see #ubpf_safe_helper_write_commit. */
+        enum ubpf_safe_helper_write_commit write_commit;
+    };
+
+    /**
+     * @brief Register the memory-access effects contract of a safe-profile helper.
+     *
+     * Effects are an optional layer on top of \ref ubpf_register_safe_helper:
+     * the helper must already be registered through that API at the same
+     * index, and the existing region metadata, return-value description, and
+     * default dispatch path are all preserved. Helpers without registered
+     * effects keep running exactly as before; they are not considered covered
+     * by the effects contract.
+     *
+     * The span array is copied, so the caller may release it after this call.
+     * Registering an empty array clears any previously registered effects for
+     * that helper index. Re-registering the helper itself through
+     * \ref ubpf_register_safe_helper also clears its effects. Effects for
+     * other helper indices are untouched. A failed registration leaves all
+     * existing metadata intact.
+     *
+     * @param[in] vm The VM to register the effects on.
+     * @param[in] helper_index Helper index previously passed to \ref ubpf_register_safe_helper.
+     * @param[in] effects Array of span descriptors, may be NULL when effect_count is 0.
+     * @param[in] effect_count Number of entries in \p effects.
+     * @retval 0 Success.
+     * @retval -1 Failure (unknown helper, invalid descriptor, or allocation failure).
+     */
+    int
+    ubpf_register_safe_helper_effects(
+        struct ubpf_vm* vm,
+        unsigned int helper_index,
+        const struct ubpf_safe_helper_effect* effects,
+        size_t effect_count);
+
+    /**
      * @brief The type of an external helper dispatcher function.
      */
     typedef uint64_t (*external_function_dispatcher_t)(

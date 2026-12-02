@@ -75,12 +75,23 @@ struct ubpf_safe_region_internal
     uint32_t permissions;
 };
 
+struct ubpf_safe_helper_effect_internal
+{
+    uint8_t pointer_arg_index;
+    uint8_t length_arg_index;
+    uint64_t fixed_length;
+    enum ubpf_safe_helper_access access;
+    enum ubpf_safe_helper_write_commit write_commit;
+};
+
 struct ubpf_safe_helper_metadata
 {
     bool in_use;
     enum ubpf_safe_helper_result_kind result_kind;
     uint32_t region_id;
     uint64_t region_size;
+    struct ubpf_safe_helper_effect_internal* effects;
+    size_t effect_count;
 };
 
 struct ubpf_vm
@@ -245,6 +256,16 @@ ubpf_set_execution_profile_impl(struct ubpf_vm* vm, enum ubpf_execution_profile 
 
 int
 ubpf_register_safe_helper_impl(struct ubpf_vm* vm, const struct ubpf_safe_helper_descriptor* descriptor);
+
+int
+ubpf_register_safe_helper_effects_impl(
+    struct ubpf_vm* vm,
+    unsigned int helper_index,
+    const struct ubpf_safe_helper_effect* effects,
+    size_t effect_count);
+
+void
+ubpf_destroy_safe_helper_effects(struct ubpf_vm* vm);
 
 int
 ubpf_register_safe_region_impl(struct ubpf_vm* vm, const struct ubpf_safe_region* region);

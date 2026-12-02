@@ -46,6 +46,34 @@ If the program uses helpers that return pointers or opaque handles, register the
 `ubpf_register_safe_helper()`. If the program needs additional dereferenceable regions
 beyond the input buffer and stack, register them with `ubpf_register_safe_region()`.
 
+### Helper effects contracts
+
+The helper descriptor classifies a helper's return value, but it does not describe
+the memory a helper reads through its arguments or writes into stack slots. An
+optional effects contract fills that gap. After registering a helper with
+`ubpf_register_safe_helper()`, attach one or more spans with
+`ubpf_register_safe_helper_effects()`:
+
+- each span names a pointer argument (r1..r5), a length taken from another scalar
+  argument register or a fixed unsigned length, and a `READ`, `WRITE`, or
+  `READ_WRITE` access mode;
+- `FULL` commits mean the whole declared write region is defined once the helper
+  returns;
+- `RETURN_PREFIX` commits interpret the helper's `int64_t` return value as the
+  number of defined prefix bytes (negative: nothing newly defined, above the
+  declared length: runtime failure) and require exactly one writable span.
+
+Before the helper or an external dispatcher is entered, every span is checked
+against the saved argument values, their provenance tags, and definedness. A
+rejected call never enters the helper and leaves `bpf_return_value` untouched.
+After the call, the stack definedness bitmap and pointer spill tags are updated
+to reflect the contract; helpers without registered effects keep running through
+the original compatibility path and are not considered covered by the contract.
+Effects are safe-profile only; the legacy profile ignores them, and safe-profile
+JIT compilation remains unavailable. See
+[`examples/helper_effects_example.c`](examples/helper_effects_example.c) for a
+complete example.
+
 ## Using Verified Programs
 
 If you're using external eBPF verifiers like [PREVAIL](https://github.com/vbpf/ebpf-verifier) with uBPF, please read [Using Verified eBPF Programs with uBPF](docs/VerifiedPrograms.md) for important information about context pointer requirements and how to avoid runtime crashes.

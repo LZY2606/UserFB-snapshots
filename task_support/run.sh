@@ -7,7 +7,7 @@ cmake -S . -B .task-build/cmake -DUBPF_SKIP_EXTERNAL=ON -DUBPF_ENABLE_TESTS=OFF 
 cmake --build .task-build/cmake --target ubpf -j 2
 if [[ $mode == target ]]; then
   cc -std=c11 -I. -Ivm/inc -I.task-build/cmake/vm task_support/driver.c tests/helper_effects.c .task-build/cmake/lib/libubpf.a -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/ubpf-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

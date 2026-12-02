@@ -1297,6 +1297,25 @@ Until uBPF has a JIT implementation that preserves the approved safe-profile pro
   - AC-2: Legacy VMs retain existing JIT availability rules.
   - AC-3: No backend-specific JIT document claims safe-profile support until equivalent semantics are specified and implemented.
 
+#### REQ-SAFE-009: Helper Memory-Effects Contracts
+
+The safe profile MUST support an optional per-helper memory-access contract, registered through `ubpf_register_safe_helper_effects()`, that describes the spans a trusted helper reads or writes through its r1..r5 arguments. The contract is additive to the existing helper descriptors: region metadata, return-value classification, and the default dispatch path are preserved, and helpers without a registered contract MUST continue to run through the original path without being described as contract-protected.
+
+Each span names a pointer argument index (1..5), either a length argument index (1..5) naming a scalar register or a fixed unsigned length, an access mode of `READ`, `WRITE`, or `READ_WRITE`, and a write commit mode of `FULL` or `RETURN_PREFIX`. `RETURN_PREFIX` is only valid when the helper has exactly one writable span; its `int64_t` return value means: negative, no newly defined bytes; zero to the declared length, that many defined prefix bytes; greater than the declared length, runtime failure.
+
+- **Source:** Helper effects contract design; `vm/inc/ubpf.h`, `vm/ubpf_safe.c`, `tests/helper_effects.c`
+- **Confidence:** **High** — implemented with regression coverage
+- **Acceptance Criteria:**
+  - AC-1: Effects can only be attached to an index already registered via `ubpf_register_safe_helper()`; invalid registrations fail without altering existing metadata, an empty span array clears existing effects, re-registering the helper at the same index clears its effects, and other helper indices remain independent.
+  - AC-2: On a covered `CALL`, r1..r5 values, provenance tags, and definedness are snapshotted before any span check; if any span is invalid, neither the helper nor the external dispatcher is invoked and `bpf_return_value` is unchanged. Diagnostics identify the CALL slot, helper index, span index, and rejection reason.
+  - AC-3: Span lengths must come from defined scalar registers (when undefined-behavior checks are enabled) or fixed unsigned lengths; pointer or handle values are never accepted as lengths. Zero-length spans do not dereference and do not require pointer provenance.
+  - AC-4: Non-zero spans require a dereferenceable pointer whose own region window and permissions cover the whole non-wrapping interval with the required read/write access; matching an address inside a different region, or passing an opaque handle, is rejected.
+  - AC-5: With undefined-behavior checks enabled, every stack byte a span reads must be defined before the call; a writable span in the same call cannot satisfy another span's read definedness.
+  - AC-6: After the call, `FULL` writes define the whole declared region and `RETURN_PREFIX` writes define only the returned prefix; other bytes retain their pre-call definedness, an over-long prefix commits no new defined bits and fails the execution, and negative returns do not roll back physical bytes.
+  - AC-7: Every 8-byte pointer spill slot intersecting a declared may-write range loses its provenance tag regardless of the number of bytes actually written, including identical-value rewrites and negative returns; read-only spans preserve tags.
+  - AC-8: Direct helper calls and external-dispatcher calls enforce the same contract with the existing cookie and index conventions; both `ubpf_exec` and `ubpf_exec_ex` are covered, shadow state never crosses executions, and turning off undefined-behavior checks disables only definedness checks while provenance, permission, and spill-invalidation handling remain active.
+  - AC-9: The legacy profile ignores effects, normal bytecode stores, atomics, and local calls keep their existing checks, and the safe-profile JIT boundary is unchanged.
+
 ---
 
 ## 5. Dependencies

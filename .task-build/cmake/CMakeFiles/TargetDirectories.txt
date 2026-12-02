@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm/CMakeFiles/ubpf.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm/compat/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm/compat/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/examples/CMakeFiles/ubpf_helper_effects_example.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/examples/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/examples/CMakeFiles/rebuild_cache.dir

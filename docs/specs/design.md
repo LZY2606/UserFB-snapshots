@@ -782,6 +782,41 @@ The same principle applies to external memory:
 
 This allows safe-profile helper returns and relocated root pointers to participate in the same provenance rules as `mem` and `stack`.
 
+#### Helper Effects Contracts
+
+Helper descriptors classify return values but say nothing about the memory a helper reads through its arguments or rewrites in stack slots. The helper effects contract is an optional, additive layer registered through `ubpf_register_safe_helper_effects()`:
+
+```c
+enum ubpf_safe_helper_access {
+    UBPF_SAFE_HELPER_ACCESS_READ,
+    UBPF_SAFE_HELPER_ACCESS_WRITE,
+    UBPF_SAFE_HELPER_ACCESS_READ_WRITE,
+};
+
+enum ubpf_safe_helper_write_commit {
+    UBPF_SAFE_HELPER_WRITE_FULL,
+    UBPF_SAFE_HELPER_WRITE_RETURN_PREFIX,
+};
+
+struct ubpf_safe_helper_effect {
+    uint8_t pointer_arg_index;   // r1..r5
+    uint8_t length_arg_index;    // r1..r5, or 0 for fixed_length
+    uint64_t fixed_length;       // unsigned fixed length
+    enum ubpf_safe_helper_access access;
+    enum ubpf_safe_helper_write_commit write_commit;
+};
+```
+
+Contract semantics:
+
+1. Effects may only be attached to an index already registered through `ubpf_register_safe_helper()`. The span array is copied; an empty array clears the contract, and re-registering the helper at the same index also clears it. A failed registration never mutates existing metadata.
+2. Helpers without effects keep the original dispatch and classification path; they are not treated as covered by the new contract.
+3. On `CALL`, the interpreter snapshots the incoming r1..r5 values together with their provenance tags and definedness, then validates every span before entering the helper or the external dispatcher.
+4. Lengths must come from defined scalar registers or fixed unsigned lengths; pointers are rejected as lengths. Zero-length spans never dereference and impose no provenance requirement. Non-zero spans require a dereferenceable pointer whose own region window and permissions cover the full, non-wrapping interval; an address landing inside a different region does not authorize the access, and opaque handles are not pointers.
+5. With undefined-behavior checks enabled, every stack byte read on entry must already be defined; a writable span in the same call cannot satisfy a read span's definedness.
+6. After the call, `FULL` writes define the whole declared region while `RETURN_PREFIX` defines only the prefix named by the `int64_t` return value (negative: no new defined bytes; above the declared length: runtime failure with no new defined bits). Every 8-byte spill slot intersecting a declared may-write range loses its pointer tag regardless of how many bytes were actually written, so a helper cannot re-derive pointer permission by writing identical bytes back. Read-only spans never invalidate tags. Physical bytes written by the helper are not rolled back on failure.
+7. Direct helper registration and the external dispatcher go through the same contract; the dispatcher cookie and helper index conventions are unchanged. Result processing runs before both normal continuation and the unwind early return, and before the existing returned-pointer window validation. Disabling undefined-behavior checks only disables definedness checks; provenance, permission, and spill-invalidation handling stay active. The legacy profile ignores effects, and the safe profile remains interpreter-only.
+
 #### Spill Tracking and Local Calls
 
 Because valid eBPF programs spill pointer values to the stack and later reload them, the safe profile tracks provenance for stack slots that contain spilled pointers. Any overlapping write invalidates the saved provenance. Local call frames also preserve callee-saved provenance alongside the raw R6–R9 register values so interpreter-managed state transitions do not silently strip safety metadata. On return from a local call, caller-saved registers R1–R5 are reclassified as SCALAR to match the calling convention and prevent stale provenance leakage.

@@ -601,6 +601,347 @@ ubpf_safe_apply_alu(
     }
 }
 
+struct ubpf_safe_call_saved_arg
+{
+    uint64_t value;
+    struct ubpf_safe_tag tag;
+    bool defined;
+};
+
+struct ubpf_safe_effects_plan
+{
+    uint64_t length;
+    bool writable;
+    bool readable;
+    enum ubpf_safe_helper_write_commit commit;
+    bool is_stack;
+    uint64_t stack_offset;
+};
+
+static bool
+ubpf_safe_effects_require_read(const struct ubpf_safe_helper_effect_internal* span)
+{
+    return span->access == UBPF_SAFE_HELPER_ACCESS_READ || span->access == UBPF_SAFE_HELPER_ACCESS_READ_WRITE;
+}
+
+static bool
+ubpf_safe_effects_require_write(const struct ubpf_safe_helper_effect_internal* span)
+{
+    return span->access == UBPF_SAFE_HELPER_ACCESS_WRITE || span->access == UBPF_SAFE_HELPER_ACCESS_READ_WRITE;
+}
+
+/*
+ * Validate every declared span of a helper call before the helper or the
+ * dispatcher is entered. On success the resolved spans are written into plan
+ * for the post-call effect application.
+ */
+static bool
+ubpf_safe_effects_preflight(
+    const struct ubpf_vm* vm,
+    unsigned int helper_index,
+    const struct ubpf_safe_call_saved_arg* saved_args,
+    uint8_t* stack_start,
+    size_t stack_length,
+    const uint8_t* shadow_stack,
+    const struct ubpf_safe_helper_effect_internal* effects,
+    size_t effect_count,
+    struct ubpf_safe_effects_plan* plan,
+    uint16_t cur_pc)
+{
+    for (size_t span_index = 0; span_index < effect_count; span_index++) {
+        const struct ubpf_safe_helper_effect_internal* span = &effects[span_index];
+        struct ubpf_safe_effects_plan* entry = &plan[span_index];
+        uint64_t length = 0;
+        uint64_t address = 0;
+        const struct ubpf_safe_tag* pointer_tag;
+        uint32_t required_permissions = 0;
+        bool on_stack = false;
+        uint64_t stack_offset = 0;
+        bool readable = ubpf_safe_effects_require_read(span);
+        bool writable = ubpf_safe_effects_require_write(span);
+
+        memset(entry, 0, sizeof(*entry));
+        if (span->length_arg_index != 0) {
+            const struct ubpf_safe_call_saved_arg* length_arg = &saved_args[span->length_arg_index - 1];
+            /* Register definedness is an undefined-behavior check. */
+            if (vm->undefined_behavior_check_enabled && !length_arg->defined) {
+                vm->error_printf(
+                    stderr,
+                    "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: length register r%u is not defined\n",
+                    cur_pc,
+                    helper_index,
+                    span_index,
+                    span->length_arg_index);
+                return false;
+            }
+            /* Scalar provenance is enforced regardless of the UB check setting. */
+            if (length_arg->tag.kind != UBPF_SAFE_VALUE_SCALAR) {
+                vm->error_printf(
+                    stderr,
+                    "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: length register r%u is not a scalar\n",
+                    cur_pc,
+                    helper_index,
+                    span_index,
+                    span->length_arg_index);
+                return false;
+            }
+            length = length_arg->value;
+        } else {
+            length = span->fixed_length;
+        }
+
+        pointer_tag = &saved_args[span->pointer_arg_index - 1].tag;
+        address = saved_args[span->pointer_arg_index - 1].value;
+
+        if (length == 0) {
+            /*
+             * Zero-length spans never dereference the pointer: no provenance,
+             * permission, or definedness requirement applies.
+             */
+            entry->length = 0;
+            entry->writable = writable;
+            entry->readable = readable;
+            entry->commit = span->write_commit;
+            continue;
+        }
+
+        if (pointer_tag->kind != UBPF_SAFE_VALUE_POINTER) {
+            vm->error_printf(
+                stderr,
+                "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: argument r%u is not a dereferenceable pointer (kind %d)\n",
+                cur_pc,
+                helper_index,
+                span_index,
+                span->pointer_arg_index,
+                (int)pointer_tag->kind);
+            return false;
+        }
+
+        /* Reject address+length wrapping before any window arithmetic. */
+        if (address > UINT64_MAX - length) {
+            vm->error_printf(
+                stderr,
+                "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: address plus length wraps\n",
+                cur_pc,
+                helper_index,
+                span_index);
+            return false;
+        }
+
+        required_permissions |= readable ? UBPF_SAFE_REGION_READ : 0;
+        required_permissions |= writable ? UBPF_SAFE_REGION_WRITE : 0;
+        if ((pointer_tag->permissions & required_permissions) != required_permissions) {
+            vm->error_printf(
+                stderr,
+                "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: pointer r%u lacks required permissions\n",
+                cur_pc,
+                helper_index,
+                span_index,
+                span->pointer_arg_index);
+            return false;
+        }
+
+        /* The whole interval must stay inside the pointer's own window. */
+        if (pointer_tag->base > UINT64_MAX - pointer_tag->size || address < pointer_tag->base ||
+            address > pointer_tag->base + pointer_tag->size) {
+            vm->error_printf(
+                stderr,
+                "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: pointer r%u escaped its region window\n",
+                cur_pc,
+                helper_index,
+                span_index,
+                span->pointer_arg_index);
+            return false;
+        }
+        if (length > pointer_tag->size || address > pointer_tag->base + pointer_tag->size - length) {
+            vm->error_printf(
+                stderr,
+                "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: span overruns the region window\n",
+                cur_pc,
+                helper_index,
+                span_index);
+            return false;
+        }
+
+        /*
+         * The numeric address must not be accepted just because it lands in
+         * another registered region: the pointer's own region identity has to
+         * back the access. The window check above already enforces this, but
+         * assert the interval is fully covered by that region descriptor.
+         */
+        if (pointer_tag->region_id != UBPF_SAFE_REGION_ID_STACK &&
+            pointer_tag->region_id != UBPF_SAFE_REGION_ID_INPUT) {
+            const struct ubpf_safe_region_internal* backing =
+                ubpf_safe_find_region_by_id(vm, pointer_tag->region_id);
+            if (backing == NULL || backing->kind != UBPF_SAFE_REGION_POINTER) {
+                vm->error_printf(
+                    stderr,
+                    "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: region %u is not a dereferenceable region\n",
+                    cur_pc,
+                    helper_index,
+                    span_index,
+                    pointer_tag->region_id);
+                return false;
+            }
+            if (address < backing->base || address + length > backing->end) {
+                vm->error_printf(
+                    stderr,
+                    "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: span falls outside its declared region\n",
+                    cur_pc,
+                    helper_index,
+                    span_index);
+                return false;
+            }
+        }
+
+        on_stack = (pointer_tag->region_id == UBPF_SAFE_REGION_ID_STACK);
+        if (on_stack) {
+            uint64_t stack_base = (uint64_t)(uintptr_t)stack_start;
+            if (address < stack_base || address + length > stack_base + stack_length) {
+                vm->error_printf(
+                    stderr,
+                    "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: stack span is outside the call stack\n",
+                    cur_pc,
+                    helper_index,
+                    span_index);
+                return false;
+            }
+            stack_offset = address - stack_base;
+        }
+
+        /*
+         * With undefined-behavior checks enabled, every byte read on entry
+         * must already be defined. A writable span in the same call cannot
+         * satisfy this; definedness is evaluated purely against pre-call state.
+         */
+        if (readable && vm->undefined_behavior_check_enabled && shadow_stack != NULL && on_stack) {
+            for (uint64_t byte_index = 0; byte_index < length; byte_index++) {
+                uint64_t bit = stack_offset + byte_index;
+                size_t bit_offset = bit / 8;
+                uint8_t bit_mask = (uint8_t)(1u << (bit % 8));
+                if ((shadow_stack[bit_offset] & bit_mask) == 0) {
+                    vm->error_printf(
+                        stderr,
+                        "uBPF safe mode error: CALL at PC %u helper %u span %zu rejected: reads undefined stack byte at offset %llu\n",
+                        cur_pc,
+                        helper_index,
+                        span_index,
+                        (unsigned long long)(stack_offset + byte_index));
+                    return false;
+                }
+            }
+        }
+
+        entry->length = length;
+        entry->writable = writable;
+        entry->readable = readable;
+        entry->commit = span->write_commit;
+        entry->is_stack = on_stack;
+        entry->stack_offset = stack_offset;
+    }
+
+    return true;
+}
+
+/*
+ * Apply the resolved contract after a helper returned. Definedness updates and
+ * spill-tag invalidation always run, even when UB checks are disabled. Returns
+ * false when a RETURN_PREFIX return value exceeds the declared length.
+ */
+static bool
+ubpf_safe_effects_apply(
+    const struct ubpf_vm* vm,
+    unsigned int helper_index,
+    int64_t helper_return,
+    size_t stack_length,
+    uint8_t* shadow_stack,
+    struct ubpf_safe_spill_slot* safe_spill_slots,
+    const struct ubpf_safe_effects_plan* plan,
+    size_t effect_count,
+    uint16_t cur_pc)
+{
+    size_t spill_slot_count = (stack_length + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+    bool prefix_too_long = false;
+
+    /*
+     * First pass: every intersecting 8-byte spill slot in the declared
+     * may-write range loses provenance, regardless of how many bytes were
+     * actually written. Writing identical bytes back must not restore pointer
+     * permission from a stale spill tag.
+     */
+    for (size_t span_index = 0; span_index < effect_count; span_index++) {
+        const struct ubpf_safe_effects_plan* entry = &plan[span_index];
+        uint64_t write_end;
+        uint64_t first_slot;
+        uint64_t last_slot;
+
+        if (!entry->writable || entry->length == 0) {
+            continue;
+        }
+        if (!entry->is_stack) {
+            continue;
+        }
+
+        write_end = entry->stack_offset + entry->length;
+        first_slot = entry->stack_offset / sizeof(uint64_t);
+        last_slot = (write_end - 1) / sizeof(uint64_t);
+        if (last_slot >= spill_slot_count) {
+            last_slot = spill_slot_count - 1;
+        }
+        for (uint64_t slot = first_slot; slot <= last_slot; slot++) {
+            safe_spill_slots[slot].valid = false;
+        }
+    }
+
+    /*
+     * Second pass: definedness. FULL defines the whole declared write region.
+     * RETURN_PREFIX defines only the returned prefix; a negative return
+     * defines nothing and an over-long return is a runtime failure that
+     * commits no new defined bits. Prefix range validation applies even to
+     * zero-length or non-stack spans, since it constrains the return value
+     * itself; only the definedness bookkeeping is stack-specific.
+     */
+    for (size_t span_index = 0; span_index < effect_count; span_index++) {
+        const struct ubpf_safe_effects_plan* entry = &plan[span_index];
+        uint64_t defined_bytes = entry->length;
+
+        if (!entry->writable) {
+            continue;
+        }
+
+        if (entry->commit == UBPF_SAFE_HELPER_WRITE_RETURN_PREFIX) {
+            if (helper_return < 0) {
+                defined_bytes = 0;
+            } else if ((uint64_t)helper_return > entry->length) {
+                prefix_too_long = true;
+                defined_bytes = 0;
+            } else {
+                defined_bytes = (uint64_t)helper_return;
+            }
+        }
+
+        if (!entry->is_stack || defined_bytes == 0 || !vm->undefined_behavior_check_enabled ||
+            shadow_stack == NULL) {
+            continue;
+        }
+
+        for (uint64_t byte_index = 0; byte_index < defined_bytes; byte_index++) {
+            uint64_t bit = entry->stack_offset + byte_index;
+            shadow_stack[bit / 8] |= (uint8_t)(1u << (bit % 8));
+        }
+    }
+
+    if (prefix_too_long) {
+        vm->error_printf(
+            stderr,
+            "uBPF safe mode error: CALL at PC %u helper %u rejected: RETURN_PREFIX return %lld exceeds declared write length\n",
+            cur_pc,
+            helper_index,
+            (long long)helper_return);
+    }
+    return !prefix_too_long;
+}
+
 int
 ubpf_set_execution_profile_impl(struct ubpf_vm* vm, enum ubpf_execution_profile profile)
 {
@@ -645,10 +986,100 @@ ubpf_register_safe_helper_impl(struct ubpf_vm* vm, const struct ubpf_safe_helper
         return -1;
     }
 
+    /* Re-registering a helper at the same index drops its old effects contract. */
+    free(vm->safe_helpers[descriptor->index].effects);
+    vm->safe_helpers[descriptor->index].effects = NULL;
+    vm->safe_helpers[descriptor->index].effect_count = 0;
+
     vm->safe_helpers[descriptor->index].in_use = true;
     vm->safe_helpers[descriptor->index].result_kind = descriptor->result_kind;
     vm->safe_helpers[descriptor->index].region_id = descriptor->region_id;
     vm->safe_helpers[descriptor->index].region_size = descriptor->region_size;
+    return 0;
+}
+
+void
+ubpf_destroy_safe_helper_effects(struct ubpf_vm* vm)
+{
+    for (size_t i = 0; i < MAX_EXT_FUNCS; i++) {
+        free(vm->safe_helpers[i].effects);
+        vm->safe_helpers[i].effects = NULL;
+        vm->safe_helpers[i].effect_count = 0;
+    }
+}
+
+int
+ubpf_register_safe_helper_effects_impl(
+    struct ubpf_vm* vm,
+    unsigned int helper_index,
+    const struct ubpf_safe_helper_effect* effects,
+    size_t effect_count)
+{
+    struct ubpf_safe_helper_effect_internal* copied = NULL;
+    size_t writable_span_count = 0;
+
+    if (vm == NULL || helper_index >= MAX_EXT_FUNCS || !vm->safe_helpers[helper_index].in_use) {
+        return -1;
+    }
+
+    if (effect_count > 0 && effects == NULL) {
+        return -1;
+    }
+
+    for (size_t i = 0; i < effect_count; i++) {
+        const struct ubpf_safe_helper_effect* span = &effects[i];
+
+        if (span->pointer_arg_index < 1 || span->pointer_arg_index > 5) {
+            return -1;
+        }
+        if (span->length_arg_index > 5) {
+            return -1;
+        }
+        if (span->length_arg_index != 0 && span->length_arg_index == span->pointer_arg_index) {
+            return -1;
+        }
+        if (span->access != UBPF_SAFE_HELPER_ACCESS_READ && span->access != UBPF_SAFE_HELPER_ACCESS_WRITE &&
+            span->access != UBPF_SAFE_HELPER_ACCESS_READ_WRITE) {
+            return -1;
+        }
+        if (span->write_commit != UBPF_SAFE_HELPER_WRITE_FULL &&
+            span->write_commit != UBPF_SAFE_HELPER_WRITE_RETURN_PREFIX) {
+            return -1;
+        }
+        if (span->access == UBPF_SAFE_HELPER_ACCESS_READ &&
+            span->write_commit != UBPF_SAFE_HELPER_WRITE_FULL) {
+            return -1;
+        }
+        if (span->access != UBPF_SAFE_HELPER_ACCESS_READ) {
+            writable_span_count++;
+        }
+    }
+
+    /* RETURN_PREFIX commits a single prefix, so at most one writable span may use it. */
+    for (size_t i = 0; i < effect_count; i++) {
+        if (effects[i].write_commit == UBPF_SAFE_HELPER_WRITE_RETURN_PREFIX && writable_span_count != 1) {
+            return -1;
+        }
+    }
+
+    if (effect_count > 0) {
+        copied = calloc(effect_count, sizeof(*copied));
+        if (copied == NULL) {
+            return -1;
+        }
+        for (size_t i = 0; i < effect_count; i++) {
+            copied[i].pointer_arg_index = effects[i].pointer_arg_index;
+            copied[i].length_arg_index = effects[i].length_arg_index;
+            copied[i].fixed_length = effects[i].fixed_length;
+            copied[i].access = effects[i].access;
+            copied[i].write_commit = effects[i].write_commit;
+        }
+    }
+
+    /* Only replace the live contract once the replacement is fully built. */
+    free(vm->safe_helpers[helper_index].effects);
+    vm->safe_helpers[helper_index].effects = copied;
+    vm->safe_helpers[helper_index].effect_count = effect_count;
     return 0;
 }
 
@@ -872,6 +1303,13 @@ ubpf_exec_ex_safe(
         safe_src_before = safe_tags[inst.src];
         safe_apply_alu_tag = ((inst.opcode & EBPF_CLS_MASK) == EBPF_CLS_ALU) ||
                              ((inst.opcode & EBPF_CLS_MASK) == EBPF_CLS_ALU64);
+
+        /*
+         * Snapshot definedness before the shadow validator runs: for CALL it
+         * already clears the caller-saved r1..r5 bits, but helper effects must
+         * judge the arguments as they were on entry.
+         */
+        uint16_t shadow_registers_on_entry = shadow_registers;
 
         if (!ubpf_validate_shadow_register(vm, cur_pc, &shadow_registers, inst)) {
             vm->error_printf(stderr, "Error: Invalid register state at pc %d.\n", cur_pc);
@@ -1435,6 +1873,8 @@ ubpf_exec_ex_safe(
             if (inst.src == 0) {
                 const struct ubpf_safe_helper_metadata* helper = NULL;
                 const struct ubpf_safe_region_internal* region = NULL;
+                struct ubpf_safe_call_saved_arg saved_args[5];
+                struct ubpf_safe_effects_plan* effects_plan = NULL;
 
                 if (inst.imm < 0 || inst.imm >= MAX_EXT_FUNCS || !vm->safe_helpers[inst.imm].in_use) {
                     vm->error_printf(
@@ -1458,11 +1898,71 @@ ubpf_exec_ex_safe(
                     }
                 }
 
+                /*
+                 * Snapshot the incoming r1..r5 values together with their
+                 * provenance tags and definedness. Every effects check is
+                 * evaluated against this snapshot, never against registers
+                 * mutated by the helper itself.
+                 */
+                for (size_t arg_index = 0; arg_index < 5; arg_index++) {
+                    unsigned int reg_index = BPF_REG_1 + arg_index;
+                    saved_args[arg_index].value = reg[reg_index];
+                    saved_args[arg_index].tag = safe_tags[reg_index];
+                    saved_args[arg_index].defined =
+                        (shadow_registers_on_entry & REGISTER_TO_SHADOW_MASK(reg_index)) != 0;
+                }
+
+                if (helper->effect_count > 0) {
+                    effects_plan = calloc(helper->effect_count, sizeof(*effects_plan));
+                    if (effects_plan == NULL) {
+                        return_value = -1;
+                        goto cleanup;
+                    }
+                    if (!ubpf_safe_effects_preflight(
+                            vm,
+                            (unsigned int)inst.imm,
+                            saved_args,
+                            stack_start,
+                            stack_length,
+                            shadow_stack,
+                            helper->effects,
+                            helper->effect_count,
+                            effects_plan,
+                            cur_pc)) {
+                        /* The helper and the dispatcher were not entered. */
+                        free(effects_plan);
+                        return_value = -1;
+                        goto cleanup;
+                    }
+                }
+
+                /* Direct registration and the external dispatcher share one contract. */
                 if (vm->dispatcher != NULL) {
                     reg[0] = vm->dispatcher(reg[1], reg[2], reg[3], reg[4], reg[5], inst.imm, external_dispatcher_cookie);
                 } else {
                     reg[0] = vm->ext_funcs[inst.imm](reg[1], reg[2], reg[3], reg[4], reg[5], external_dispatcher_cookie);
                 }
+
+                if (effects_plan != NULL) {
+                    bool effects_ok = ubpf_safe_effects_apply(
+                        vm,
+                        (unsigned int)inst.imm,
+                        (int64_t)reg[0],
+                        stack_length,
+                        shadow_stack,
+                        safe_spill_slots,
+                        effects_plan,
+                        helper->effect_count,
+                        cur_pc);
+                    free(effects_plan);
+                    effects_plan = NULL;
+                    if (!effects_ok) {
+                        return_value = -1;
+                        goto cleanup;
+                    }
+                }
+
+                /* Effect processing precedes the unwind early return. */
                 if (inst.imm == vm->unwind_stack_extension_index && reg[0] == 0) {
                     *bpf_return_value = reg[0];
                     return_value = 0;

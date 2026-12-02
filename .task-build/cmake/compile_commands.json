@@ -1,0 +1,56 @@
+[
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_instruction_valid.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_instruction_valid.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_instruction_valid.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_instruction_valid.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_jit_arm64.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_arm64.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_arm64.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_jit_arm64.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_jit.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_jit.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_jit_support.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_support.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_support.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_jit_support.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_jit_x86_64.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_x86_64.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_jit_x86_64.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_jit_x86_64.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_safe.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_safe.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_safe.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_safe.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_loader.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_loader.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_loader.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_loader.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm",
+  "command": "/usr/bin/cc -DDEBUG -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/compat/macos -g -Wall -Werror -Iinc -O2 -Wunused-parameter -fPIC -O0 -g -o CMakeFiles/ubpf.dir/ubpf_vm.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_vm.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/ubpf_vm.c",
+  "output": "vm/CMakeFiles/ubpf.dir/ubpf_vm.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/examples",
+  "command": "/usr/bin/cc  -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/vm/inc -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/.task-build/cmake/vm -I/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/compat/macOS -g -o CMakeFiles/ubpf_helper_effects_example.dir/helper_effects_example.c.o -c /Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/examples/helper_effects_example.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/W3002/attempts/20261202T173053248450Z/repo/examples/helper_effects_example.c",
+  "output": "examples/CMakeFiles/ubpf_helper_effects_example.dir/helper_effects_example.c.o"
+}
+]

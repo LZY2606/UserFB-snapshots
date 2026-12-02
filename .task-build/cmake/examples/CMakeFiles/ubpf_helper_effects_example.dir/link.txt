@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/ubpf_helper_effects_example.dir/helper_effects_example.c.o -o ../bin/ubpf_helper_effects_example  ../lib/libubpf.a
