@@ -1,0 +1,35 @@
+{
+  "repo": "richgel999/bc7enc_rdo",
+  "commit": "b9438627eef73a1157e84201b6fa6eb2ffd6d9f0",
+  "license": "MIT OR Unlicense；LodePNG zlib 风格许可和 miniz 随文件保留",
+  "archived_paths": [
+    "LICENSE",
+    "bc7decomp.cpp",
+    "bc7decomp.h",
+    "bc7decomp_ref.cpp",
+    "bc7enc.cpp",
+    "bc7enc.h",
+    "dds_defs.h",
+    "ert.cpp",
+    "ert.h",
+    "lodepng.cpp",
+    "lodepng.h",
+    "miniz.h",
+    "rdo_bc_encoder.cpp",
+    "rdo_bc_encoder.h",
+    "rgbcx.cpp",
+    "rgbcx.h",
+    "rgbcx_table4.h",
+    "rgbcx_table4_small.h",
+    "utils.cpp",
+    "utils.h"
+  ],
+  "archive_sha256": "b6bae22ad3fed62af6759fd6599121aabee05f658c935d39236f1b459b02b15d",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
