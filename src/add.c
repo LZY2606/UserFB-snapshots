@@ -35,7 +35,7 @@ word gsm_sub P2((a,b), word a, word b)
 word gsm_mult P2((a,b), word a, word b)
 {
 	if (a == MIN_WORD && b == MIN_WORD) return MAX_WORD;
-	else return SASR( (longword)a * (longword)b, 15 );
+	return (word)gsm_sar32( (longword)a * (longword)b, 15 );
 }
 
 word gsm_mult_r P2((a,b), word a, word b)
@@ -43,8 +43,7 @@ word gsm_mult_r P2((a,b), word a, word b)
 	if (b == MIN_WORD && a == MIN_WORD) return MAX_WORD;
 	else {
 		longword prod = (longword)a * (longword)b + 16384;
-		prod >>= 15;
-		return prod & 0xFFFF;
+		return (word)( gsm_sar32(prod, 15) & 0xFFFF );
 	}
 }
 
@@ -56,7 +55,7 @@ word gsm_abs P1((a), word a)
 longword gsm_L_mult P2((a,b),word a, word b)
 {
 	assert( a != MIN_WORD || b != MIN_WORD );
-	return ((longword)a * (longword)b) << 1;
+	return gsm_shl32( (longword)a * (longword)b, 1 );
 }
 
 longword gsm_L_add P2((a,b), longword a, longword b)
@@ -155,7 +154,7 @@ longword gsm_L_asl P2((a,n), longword a, int n)
 	if (n >= 32) return 0;
 	if (n <= -32) return -(a < 0);
 	if (n < 0) return gsm_L_asr(a, -n);
-	return a << n;
+	return gsm_shl32(a, n);
 }
 
 word gsm_asl P2((a,n), word a, int n)
@@ -163,35 +162,23 @@ word gsm_asl P2((a,n), word a, int n)
 	if (n >= 16) return 0;
 	if (n <= -16) return -(a < 0);
 	if (n < 0) return gsm_asr(a, -n);
-	return a << n;
+	return gsm_shl16(a, n);
 }
 
 longword gsm_L_asr P2((a,n), longword a, int n)
 {
 	if (n >= 32) return -(a < 0);
 	if (n <= -32) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(longword)( -(ulongword)a >> n );
-#	endif
+	if (n < 0) return gsm_shl32(a, -n);
+	return gsm_sar32(a, n);
 }
 
 word gsm_asr P2((a,n), word a, int n)
 {
 	if (n >= 16) return -(a < 0);
 	if (n <= -16) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(word)( -(uword)a >> n );
-#	endif
+	if (n < 0) return gsm_shl16(a, -n);
+	return gsm_sar16(a, n);
 }
 
 /* 
@@ -222,8 +209,8 @@ word gsm_div P2((num,denum), word num, word denum)
 	    return 0;
 
 	while (k--) {
-		div   <<= 1;
-		L_num <<= 1;
+		div   = gsm_shl16(div, 1);
+		L_num = gsm_shl32(L_num, 1);
 
 		if (L_num >= L_denum) {
 			L_num -= L_denum;

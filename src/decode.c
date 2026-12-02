@@ -28,7 +28,9 @@ static void Postprocessing P2((S,s),
 	for (k = 160; k--; s++) {
 		tmp = GSM_MULT_R( msr, 28180 );
 		msr = GSM_ADD(*s, tmp);  	   /* Deemphasis 	     */
-		*s  = GSM_ADD(msr, msr) & 0xFFF8;  /* Truncation & Upscaling */
+		/* Intentional low-3-bit truncation of the doubled word,
+		 * then stored back as a 16-bit sample (upscaling). */
+		*s  = (word)( (uword)GSM_ADD(msr, msr) & (uword)0xFFF8 );
 	}
 	S->msr = msr;
 }

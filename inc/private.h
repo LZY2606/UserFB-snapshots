@@ -9,11 +9,13 @@
 #ifndef	PRIVATE_H
 #define	PRIVATE_H
 
-typedef short			word;		/* 16 bit signed int	*/
-typedef long			longword;	/* 32 bit signed int	*/
+#include "portable_fixed.h"
 
-typedef unsigned short		uword;		/* unsigned word	*/
-typedef unsigned long		ulongword;	/* unsigned longword	*/
+typedef gsm_word16		word;		/* 16 bit signed GSM word	*/
+typedef gsm_long32		longword;	/* 32 bit signed GSM longword	*/
+
+typedef gsm_uword16		uword;		/* unsigned word		*/
+typedef gsm_ulong32		ulongword;	/* unsigned longword		*/
 
 struct gsm_state {
 
@@ -48,12 +50,16 @@ struct gsm_state {
 #define	MIN_LONGWORD	(-2147483647 - 1)
 #define	MAX_LONGWORD	  2147483647
 
-#ifdef	SASR		/* flag: >> is a signed arithmetic shift right */
-#undef	SASR
-#define	SASR(x, by)	((x) >> (by))
-#else
-#define	SASR(x, by)	((x) >= 0 ? (x) >> (by) : (~(-((x) + 1) >> (by))))
-#endif	/* SASR */
+/*
+ * The old SASR switch selected between a native signed right shift
+ * (implementation-defined for negatives) and a portable hand-rolled
+ * arithmetic shift.  The integer chain now always uses the defined
+ * width-exact floor shifts gsm_sar16/gsm_sar32 (see
+ * portable_fixed.h); the -DSASR build flag is still accepted by the
+ * development matrix but no longer changes code generation.  All call
+ * sites spell their width explicitly (gsm_sar16 for word quantities,
+ * gsm_sar32 for longword quantities).
+ */
 
 #include "proto.h"
 
@@ -86,18 +92,18 @@ extern word	gsm_asr  	P((word a, int n));
  *  Inlined functions from add.h 
  */
 
-/* 
+/*
  * #define GSM_MULT_R(a, b) (* word a, word b, !(a == b == MIN_WORD) *)	\
- *	(0x0FFFF & SASR(((longword)(a) * (longword)(b) + 16384), 15))
+ *	(0x0FFFF & gsm_sar32(((longword)(a) * (longword)(b) + 16384), 15))
  */
 #define GSM_MULT_R(a, b) /* word a, word b, !(a == b == MIN_WORD) */	\
-	(SASR( ((longword)(a) * (longword)(b) + 16384), 15 ))
+	gsm_sar32( ((longword)(a) * (longword)(b) + 16384), 15 )
 
 # define GSM_MULT(a,b)	 /* word a, word b, !(a == b == MIN_WORD) */	\
-	(SASR( ((longword)(a) * (longword)(b)), 15 ))
+	gsm_sar32( ((longword)(a) * (longword)(b)), 15 )
 
 # define GSM_L_MULT(a, b) /* word a, word b */	\
-	(((longword)(a) * (longword)(b)) << 1)
+	gsm_shl32( ((longword)(a) * (longword)(b)), 1 )
 
 # define GSM_L_ADD(a, b)	\
 	( (a) <  0 ? ( (b) >= 0 ? (a) + (b)	\

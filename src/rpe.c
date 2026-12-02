@@ -105,10 +105,9 @@ static void Weighting_filter P2((e, x),
 		 * those we lost when replacing L_MULT by '*'.
 		 */
 
-		L_result = SASR( L_result, 13 );
+		L_result = gsm_sar32( L_result, 13 );
 		x[k] =  (  L_result < MIN_WORD ? MIN_WORD
-			: (L_result > MAX_WORD ? MAX_WORD : L_result ));
-	}
+			: (L_result > MAX_WORD ? MAX_WORD : (word)L_result ));	}
 }
 
 /* 4.2.14 */
@@ -156,7 +155,7 @@ static void RPE_grid_selection P3((x,xM,Mc_out),
 	 */
 
 #undef	STEP
-#define	STEP( m, i )		L_temp = SASR( x[m + 3 * i], 2 );	\
+#define	STEP( m, i )		L_temp = gsm_sar16( x[m + 3 * i], 2 );	\
 				L_result += L_temp * L_temp;
 
 	/* common part of 0 and 3 */
@@ -170,7 +169,7 @@ static void RPE_grid_selection P3((x,xM,Mc_out),
 	/* i = 0 */
 
 	STEP( 0, 0 );
-	L_result <<= 1;	/* implicit in L_MULT */
+	L_result = gsm_shl32( L_result, 1 );	/* implicit in L_MULT */
 	EM = L_result;
 
 	/* i = 1 */
@@ -180,7 +179,7 @@ static void RPE_grid_selection P3((x,xM,Mc_out),
 	STEP( 1, 1 ); STEP( 1, 2 ); STEP( 1, 3 ); STEP( 1, 4 );
 	STEP( 1, 5 ); STEP( 1, 6 ); STEP( 1, 7 ); STEP( 1, 8 );
 	STEP( 1, 9 ); STEP( 1, 10); STEP( 1, 11); STEP( 1, 12);
-	L_result <<= 1;
+	L_result = gsm_shl32( L_result, 1 );
 	if (L_result > EM) {
 		Mc = 1;
 	 	EM = L_result;
@@ -193,7 +192,7 @@ static void RPE_grid_selection P3((x,xM,Mc_out),
 	STEP( 2, 1 ); STEP( 2, 2 ); STEP( 2, 3 ); STEP( 2, 4 );
 	STEP( 2, 5 ); STEP( 2, 6 ); STEP( 2, 7 ); STEP( 2, 8 );
 	STEP( 2, 9 ); STEP( 2, 10); STEP( 2, 11); STEP( 2, 12);
-	L_result <<= 1;
+	L_result = gsm_shl32( L_result, 1 );
 	if (L_result > EM) {
 		Mc = 2;
 	 	EM = L_result;
@@ -203,7 +202,7 @@ static void RPE_grid_selection P3((x,xM,Mc_out),
 
 	L_result = L_common_0_3;
 	STEP( 3, 12 );
-	L_result <<= 1;
+	L_result = gsm_shl32( L_result, 1 );
 	if (L_result > EM) {
 		Mc = 3;
 	 	EM = L_result;
@@ -231,8 +230,8 @@ static void APCM_quantization_xmaxc_to_exp_mant P3((xmaxc,exp_out,mant_out),
 	 */
 
 	exp = 0;
-	if (xmaxc > 15) exp = SASR(xmaxc, 3) - 1;
-	mant = xmaxc - (exp << 3);
+	if (xmaxc > 15) exp = gsm_sar16(xmaxc, 3) - 1;
+	mant = xmaxc - gsm_shl16(exp, 3);
 
 	if (mant == 0) {
 		exp  = -4;
@@ -240,7 +239,7 @@ static void APCM_quantization_xmaxc_to_exp_mant P3((xmaxc,exp_out,mant_out),
 	}
 	else {
 		while (mant <= 7) {
-			mant = mant << 1 | 1;
+			mant = (word)( gsm_shl16(mant, 1) | 1 );
 			exp--;
 		}
 		mant -= 8;
@@ -282,13 +281,13 @@ static void APCM_quantization P5((xM,xMc,mant_out,exp_out,xmaxc_out),
 	 */
 
 	exp   = 0;
-	temp  = SASR( xmax, 9 );
+	temp  = gsm_sar16( xmax, 9 );
 	itest = 0;
 
 	for (i = 0; i <= 5; i++) {
 
 		itest |= (temp <= 0);
-		temp = SASR( temp, 1 );
+		temp = gsm_sar16( temp, 1 );
 
 		assert(exp <= 5);
 		if (itest == 0) exp++;		/* exp = add (exp, 1) */
@@ -298,7 +297,7 @@ static void APCM_quantization P5((xM,xMc,mant_out,exp_out,xmaxc_out),
 	temp = exp + 5;
 
 	assert(temp <= 11 && temp >= 0);
-	xmaxc = gsm_add( SASR(xmax, temp), exp << 3 );
+	xmaxc = gsm_add( gsm_sar16(xmax, temp), gsm_shl16( exp, 3 ) );
 
 	/*   Quantizing and coding of the xM[0..12] RPE sequence
 	 *   to get the xMc[0..12]
@@ -330,9 +329,9 @@ static void APCM_quantization P5((xM,xMc,mant_out,exp_out,xmaxc_out),
 
 		assert(temp1 >= 0 && temp1 < 16);
 
-		temp = xM[i] << temp1;
+		temp = gsm_shl16( xM[i], temp1 );
 		temp = GSM_MULT( temp, temp2 );
-		temp = SASR(temp, 12);
+		temp = gsm_sar16(temp, 12);
 		xMc[i] = temp + 4;		/* see note below */
 	}
 
@@ -372,10 +371,10 @@ static void APCM_inverse_quantization P4((xMc,mant,exp,xMp),
 		assert( *xMc <= 7 && *xMc >= 0 ); 	/* 3 bit unsigned */
 
 		/* temp = gsm_sub( *xMc++ << 1, 7 ); */
-		temp = (*xMc++ << 1) - 7;	        /* restore sign   */
+		temp = gsm_shl16( *xMc++, 1 ) - 7;	        /* restore sign   */
 		assert( temp <= 7 && temp >= -7 ); 	/* 4 bit signed   */
 
-		temp <<= 12;				/* 16 bit signed  */
+		temp = gsm_shl16( temp, 12 );			/* 16 bit signed  */
 		temp = GSM_MULT_R( temp1, temp );
 		temp = GSM_ADD( temp, temp3 );
 		*xMp++ = gsm_asr( temp, temp2 );

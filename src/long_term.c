@@ -182,7 +182,7 @@ static void Calculation_of_the_LTP_parameters P4((d,dp,bc_out,Nc_out),
 	if (dmax == 0) scal = 0;
 	else {
 		assert(dmax > 0);
-		temp = gsm_norm( (longword)dmax << 16 );
+		temp = gsm_norm( gsm_shl32( (longword)dmax, 16 ) );
 	}
 
 	if (temp > 6) scal = 0;
@@ -193,7 +193,7 @@ static void Calculation_of_the_LTP_parameters P4((d,dp,bc_out,Nc_out),
 	/*  Initialization of a working array wt
 	 */
 
-	for (k = 0; k <= 39; k++) wt[k] = SASR( d[k], scal );
+	for (k = 0; k <= 39; k++) wt[k] = gsm_sar16( d[k], scal );
 
 	/* Search for the maximum cross-correlation and coding of the LTP lag
 	 */
@@ -237,12 +237,12 @@ static void Calculation_of_the_LTP_parameters P4((d,dp,bc_out,Nc_out),
 
 	*Nc_out = Nc;
 
-	L_max <<= 1;
+	L_max = gsm_shl32( L_max, 1 );
 
 	/*  Rescaling of L_max
 	 */
 	assert(scal <= 100 && scal >=  -100);
-	L_max = L_max >> (6 - scal);	/* sub(6, scal) */
+	L_max = gsm_sar32( L_max, 6 - scal );	/* sub(6, scal) */
 
 	assert( Nc <= 120 && Nc >= 40);
 
@@ -254,10 +254,10 @@ static void Calculation_of_the_LTP_parameters P4((d,dp,bc_out,Nc_out),
 
 		register longword L_temp;
 
-		L_temp   = SASR( dp[k - Nc], 3 );
+		L_temp   = gsm_sar16( dp[k - Nc], 3 );
 		L_power += L_temp * L_temp;
 	}
-	L_power <<= 1;	/* from L_MULT */
+	L_power = gsm_shl32( L_power, 1 );	/* from L_MULT */
 
 	/*  Normalization of L_max and L_power
 	 */
@@ -273,8 +273,8 @@ static void Calculation_of_the_LTP_parameters P4((d,dp,bc_out,Nc_out),
 
 	temp = gsm_norm( L_power );
 
-	R = SASR( L_max   << temp, 16 );
-	S = SASR( L_power << temp, 16 );
+	R = (word)gsm_sar32( gsm_shl32( L_max, temp ), 16 );
+	S = (word)gsm_sar32( gsm_shl32( L_power, temp ), 16 );
 
 	/*  Coding of the LTP gain
 	 */

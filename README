@@ -35,3 +35,157 @@ Fax: +49.30.31425156, Phone: +49.30.31424315
 Copyright 1992 by Jutta Degener and Carsten Bormann, Technische
 Universitaet Berlin.  See the accompanying file "COPYRIGHT" for
 details.  THERE IS ABSOLUTELY NO WARRANTY FOR THIS SOFTWARE.
+
+
+================================================================
+Portable fixed-point chain and UndefinedBehaviorSanitizer
+================================================================
+
+The integer codec chain now uses explicit 16/32-bit two's-complement
+word widths (``word`` is ``short`` and ``longword`` is ``int`` on the
+supported target: 8-bit bytes, 16-bit short, 32-bit int, long of 32
+or 64 bits) and a single width-exact shift core in
+``inc/portable_fixed.h``:
+
+  * ``gsm_shl16/gsm_shl32`` perform a left shift and keep the low bits
+    of the word width (the same low-bit truncation the old
+    ``(word)(a << n)`` assignments relied on);
+  * ``gsm_sar16/gsm_sar32`` perform the GSM arithmetic right shift as
+    floor(a / 2^n), so negative odd values round toward minus infinity
+    (``-5 >> 1 == -3``, ``-5 >> 2 == -2``).  They never use a C signed
+    right shift (whose arithmetic behavior is implementation-defined)
+    and never replace it with truncating division toward zero.
+
+The public API in ``inc/gsm.h``, the ``gsm_signal`` (signed 16-bit)
+type, the 33-byte native frame and the opaque ``gsm`` state are
+unchanged; the state layout is internal to the library.  The
+saturating add/subtract rules and the Q15 rounding of
+``GSM_MULT``/``GSM_MULT_R``/``gsm_mult``/``gsm_mult_r`` are the
+original GSM rules, and all scaling positions (product accumulation,
+LAR decoding, normalized correlations, RPE dequantization) stay where
+they were.  The ``FAST``/``USE_FLOAT_MUL`` and ``LTP_CUT``
+approximation branches were not modified.  The old ``-DSASR`` switch
+is still accepted by the development build matrix but no longer
+changes semantics: both modes compile the same defined shift core.
+
+The following operation classes were made defined (the original code
+relied on compiler behavior that UBSan flags, including on legal
+silence and full-scale PCM):
+
+  * negative left shifts in the LAR rebuild ``STEP`` macros
+    (``short_term.c``), the preprocessing downscale/recursive
+    ``L_s2 <<= 15`` and ``(msp << 15)`` (``preprocess.c``),
+    autocorrelation doubling and rescaling and the normalized
+    ``L_ACF[i] << temp`` (``lpc.c``);
+  * the LTP correlation doubling/rescale and normalized
+    ``L_max/L_power << temp`` quantities (``long_term.c``);
+  * the RPE weighting-filter accumulation shift, grid-selection
+    doubling, the APCM exponent/mantissa shifts, the encoder
+    ``xM[i] << temp1`` and the decoder ``temp <<= 12`` chain
+    (``rpe.c``);
+  * the inline rounded Q15 multiplies with explicit low-16 masking in
+    the short-term synthesis filter (``short_term.c``) and the
+    intentional ``& 0xFFF8`` low-bit truncation in postprocessing
+    (``decode.c``);
+  * the ``gsm_asl/gsm_L_asl/gsm_asr/gsm_L_asr`` helpers now implement
+    their documented 16/32-bit low-bit truncation and out-of-width /
+    reversed-count return rules with defined operations.
+
+Compatibility evidence
+----------------------
+
+``devcheck/baseline.c`` exercises the original 12-frame signal
+(silence, alternating +/-32768, deterministic LCG noise) and still
+prints the fixed fingerprints
+
+    GSM_BASELINE_OK frames=12 encoded=1727e7c8 pcm=7fc5a90a nonzero=1918
+
+with the repaired library.  ``tests/portable_fixed.c`` adds three C
+test groups (``case_arithmetic``, ``case_stream``,
+``case_parameters``) that return the number of completed assertions:
+
+  * arithmetic: ~2600 checks whose expectations are computed with
+    independent int64 quotient/remainder and modular-wrap rules --
+    negative odd shifts, 16/32-bit width edges, minimum negative
+    values, out-of-width and reversed shift counts, Q15 rounding
+    corners, MIN*MIN, 16/32-bit saturation boundaries, normalization
+    counts and the restoring divider;
+  * stream: the baseline fingerprints, continuous silence, positive/
+    negative extremes, pulses, deterministic noise on two instances
+    with different histories, and native-vs-WAV49 packing comparison
+    (pinned PCM hashes for both packings, frame-0 sample identity,
+    WAV49 determinism, and a 76-parameter native/WAV49 round trip);
+  * parameters: independently bit-packed legal frames with edge LAR
+    fields, RPE pulses, all four grid positions (including the exact
+    grid-shift sample relation), 40/120 lag edges and the 39/121
+    fallback, and a two-decode lag-reuse sequence whose second output
+    and fresh-state output differ in exactly the pinned 139 samples.
+
+Two short crafted-frame examples pin exact leading PCM samples where a
+shift or rounding placement error changes the output (the K3 edge-LAR
+RPE-pulse frame and the K8 repeated lag-reuse frame).  A single total
+hash is NOT claimed to cover every fixed-point boundary: the
+arithmetic group tests each boundary directly with an independent
+reference, and the parameter group checks actual samples and state
+evolution rather than process exit alone.
+
+Run the complete gate (O0/O2 x SASR-defined/undefined, full UBSan with
+``-fno-sanitize-recover=undefined`` for the new tests plus the plain
+baseline build) with:
+
+    bash devcheck/target.sh
+
+The test and library are C99 and use only the compiler and the
+standard C library; no external voice files or audio programs are
+needed.
+
+C call snippet
+---------------
+
+    #include <stdio.h>
+    #include "gsm.h"
+
+    int main(void)
+    {
+        gsm      enc = gsm_create();
+        gsm      dec = gsm_create();
+        gsm_signal pcm[160];      /* 160 signed 16-bit samples, 8 kHz */
+        gsm_byte  frame[33];       /* one native 33-byte GSM frame    */
+        int      i;
+
+        if (!enc || !dec) return 1;
+
+        for (i = 0; i < 160; i++) pcm[i] = 0;   /* your samples here */
+
+        gsm_encode(enc, pcm, frame);            /* 160 samples -> 33 bytes */
+        if (gsm_decode(dec, frame, pcm) != 0) {
+            fprintf(stderr, "bad GSM frame\n");
+            gsm_destroy(enc); gsm_destroy(dec);
+            return 2;
+        }
+
+        /* Optional WAV #49 alternating packing for both handles: */
+        {
+            int on = 1;
+            gsm_option(enc, GSM_OPT_WAV49, &on);
+            gsm_option(dec, GSM_OPT_WAV49, &on);
+        }
+        /* Then call gsm_encode/gsm_decode in frame order as usual;
+         * the library keeps the WAV frame-index/chain state per
+         * handle.  The integer codec itself is identical. */
+
+        gsm_destroy(enc);
+        gsm_destroy(dec);
+        return 0;
+    }
+
+Build the snippet together with the library sources, e.g.:
+
+    cc -std=c99 -O2 -Iinc -DWAV49 -DNeedFunctionPrototypes=1 \
+       src/add.c src/code.c src/debug.c src/decode.c src/long_term.c \
+       src/lpc.c src/preprocess.c src/rpe.c src/gsm_destroy.c \
+       src/gsm_decode.c src/gsm_encode.c src/gsm_explode.c \
+       src/gsm_implode.c src/gsm_create.c src/gsm_print.c \
+       src/gsm_option.c src/short_term.c src/table.c \
+       snippet.c -o snippet
+
