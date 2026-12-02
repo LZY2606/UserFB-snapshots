@@ -82,7 +82,7 @@ sketch has necessarily called `Serial.begin()`.
 - **`warn()`**: a recognized-but-intentionally-unimplemented stream
   feature (`DecodeStatus::kUnsupported` - CABAC, B/SP/SI slices,
   interlaced content, FMO, weighted prediction, adaptive/MMCO reference
-  marking, explicit reference list reordering, High-profile scaling
+  marking, long-term reference list modification, High-profile scaling
   lists - see [Scope](scope.md) for the full, authoritative list) and
   the ESP32-P4 hardware encoder falling back to the software path after
   a real hardware failure - both are "didn't do what was asked, but not

@@ -14,23 +14,31 @@ Supported:
   (bilinear)
 - The deblocking filter, including per-block boundary-strength derivation
   for both intra and inter macroblocks, and reference-picture-differs
-  detection for multi-reference streams
+  detection for multi-reference streams (comparing the true referenced
+  `Frame` identity, so per-slice list reordering across slice boundaries
+  is handled correctly)
 - Up to `H264_MAX_REF_FRAMES` reference pictures (default 3, matching
   `ffmpeg`'s own default `-preset medium` - see
   [Memory budget](memory-budget.md) and
   [Decoding](decoding.md#accessing-pixel-data) for the runtime
   `setMaxRefFrames()` knob), using the *default* reference picture list
-  (clause 8.2.4.2) and *sliding window* marking (clause 8.2.5.3) - explicit
-  reference list reordering (`ref_pic_list_modification()`) and adaptive
+  (clause 8.2.4.2), the *short-term* explicit list reordering
+  `ref_pic_list_modification()` with `modification_of_pic_nums_idc` 0/1
+  (clause 8.2.4.3.1: `picNumPred` advanced against the active SPS
+  `MaxFrameNum`, move-to-position with identity duplicate removal, built
+  per slice so each slice's P_Skip / `ref_idx_l0` / motion compensation
+  and the deblocker read that slice's own list without changing DPB
+  storage order; frame_num wrap included), and *sliding window* marking
+  (clause 8.2.5.3). Long-term list modification (idc 2) and adaptive
   (MMCO-based) reference marking are parsed but rejected as unsupported
-  rather than implemented, since real Baseline encoders overwhelmingly use
-  the default/sliding-window behavior this decoder does implement
+  rather than implemented
 
 Not supported (by design, for this decoder's target: small, single-camera-
 style Baseline streams on constrained MCUs):
-- CABAC, B-slices, weighted prediction, explicit reference list reordering,
-  adaptive (MMCO) reference marking, FMO/ASO slice groups, interlaced/MBAFF
-  content, High-profile-and-above features (8x8 transform, scaling lists)
+- CABAC, B-slices, weighted prediction, long-term reference list
+  modification / long-term reference pictures, adaptive (MMCO) reference
+  marking, FMO/ASO slice groups, interlaced/MBAFF content, and
+  High-profile-and-above features (8x8 transform, scaling lists)
 
 Streams using any of the above are detected and rejected
 (`DecodeStatus::kUnsupported`) rather than mis-decoded.

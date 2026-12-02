@@ -10,13 +10,14 @@
  * Header-only: slice_header() parsing, spec clause 7.3.3. Only I and P
  * slices are supported (B/SP/SI are flagged unsupported). Up to
  * H264_MAX_REF_FRAMES reference pictures are supported (see
- * h264_config.h/Decoder::setMaxRefFrames()), but only the *default*
- * reference picture list construction (clause 8.2.4.2) and *sliding
- * window* reference marking (clause 8.2.5.3) - ref_pic_list_modification()
- * (explicit reordering) and adaptive_ref_pic_marking_mode (MMCO-based
- * marking) are both fully parsed (to keep the bitstream in sync for the
- * fields that follow) but flagged unsupported if actually present, rather
- * than implementing their full semantics.
+ * h264_config.h/Decoder::setMaxRefFrames()), with the *default* reference
+ * picture list construction (clause 8.2.4.2), the *short-term*
+ * ref_pic_list_modification() reordering (clause 8.2.4.3.1, modification
+ * idc 0/1) and *sliding window* reference marking (clause 8.2.5.3).
+ * Long-term list modification (idc 2) and adaptive_ref_pic_marking_mode
+ * (MMCO-based marking) are both fully parsed (to keep the bitstream in sync
+ * for the fields that follow) but flagged unsupported if actually present,
+ * rather than implementing their full semantics.
  */
 
 namespace tinyh264 {
@@ -36,6 +37,26 @@ enum SliceTypeBase {
   kSliceSP = 3,
   kSliceSI = 4,
 };
+
+/**
+ * One ref_pic_list_modification() operation for list 0 (clause 7.3.3.1).
+ * `idc` is modification_of_pic_nums_idc: 0/1 = short-term picture-number
+ * delta (diffPicNumMinus1 carries abs_diff_pic_num_minus1), 2 = long-term
+ * (longTermPicNum carries long_term_pic_num), 3 = end of the loop (never
+ * stored). The decoder applies idc 0/1 per clause 8.2.4.3.1 when building the
+ * slice's per-slice RefPicList0; idc 2 is parsed and then flags the whole
+ * slice unsupported (long-term references are out of scope).
+ */
+struct RefPicListModOp {
+  uint32_t idc = 3;
+  uint32_t diffPicNumMinus1 = 0;  ///< abs_diff_pic_num_minus1 (idc 0/1)
+  uint32_t longTermPicNum = 0;     ///< long_term_pic_num (idc 2)
+};
+
+/// Max modification operations recorded from one slice header (the parser's
+/// runaway guard is the same bound; real streams emit at most the active
+/// reference count + a couple of ops).
+static constexpr int kMaxRefListModOps = 64;
 
 /**
  * Parsed slice_header() (clause 7.3.3) plus the fields it computes with
@@ -64,6 +85,13 @@ struct SliceHeader {
   uint32_t numRefIdxL0ActiveMinus1 = 0;  // effective value filled below
 
   bool refPicListModificationFlagL0 = false;
+  /// Parsed L0 modification operations in wire order (excludes the idc==3
+  /// terminator); applied per slice by Decoder::buildModifiedRefListL0().
+  RefPicListModOp refL0Mods[kMaxRefListModOps] = {};
+  int refL0ModCount = 0;
+  /// Set when an L0 modification uses idc 2 (long-term) or an unknown idc -
+  /// the syntax is consumed but the slice is reported unsupported.
+  bool refL0ModUsesLongTerm = false;
 
   bool noOutputOfPriorPicsFlag = false;
   bool longTermReferenceFlag = false;
@@ -80,13 +108,12 @@ struct SliceHeader {
 
 /**
  * Consumes ref_pic_list_modification() (clause 7.3.3.1) for list 0 only
- * (no B-slice list 1, since B-slices are unsupported). The parsed
- * modification operations themselves are discarded - explicit reference
- * list reordering isn't implemented (see parseSliceHeader(), which flags
- * `refPicListModificationFlagL0 == true` as unsupported) - but the syntax
- * must still be consumed to keep the bit reader in sync with what
- * follows even in that unsupported case. Returns false on a bitstream
- * error.
+ * (no B-slice list 1, since B-slices are unsupported). Every operation is
+ * recorded into `sh->refL0Mods` so Decoder::buildModifiedRefListL0() can
+ * apply the supported idc 0/1 short-term reordering (clause 8.2.4.3.1).
+ * idc 2 (long_term_pic_num) is parsed and recorded but flags
+ * `refL0ModUsesLongTerm`; idc 3 ends the loop. Returns false on a
+ * bitstream error or a runaway/overlong loop.
  */
 inline bool parseRefPicListModificationL0(BitReader& br, SliceHeader* sh) {
   sh->refPicListModificationFlagL0 = br.flag();
@@ -95,16 +122,33 @@ inline bool parseRefPicListModificationL0(BitReader& br, SliceHeader* sh) {
     int guard = 0;
     do {
       idc = br.ue();
+      RefPicListModOp op;
+      op.idc = idc;
       if (idc == 0 || idc == 1) {
-        br.ue();  // abs_diff_pic_num_minus1
+        op.diffPicNumMinus1 = br.ue();  // abs_diff_pic_num_minus1
       } else if (idc == 2) {
-        br.ue();  // long_term_pic_num
+        op.longTermPicNum = br.ue();  // long_term_pic_num
+        sh->refL0ModUsesLongTerm = true;
+      } else if (idc == 3) {
+        break;  // end of modification loop
+      } else {
+        /*
+         * Reserved/illegal idc: the syntax table defines no payload for
+         * it, and a conformant stream never emits one. Record it so the
+         * caller reports the slice unsupported rather than mis-applying it.
+         */
+        sh->refL0ModUsesLongTerm = true;
       }
-      if (br.error() || ++guard > 64) {
+      if (sh->refL0ModCount >= kMaxRefListModOps) {
+        H264LOG.error("parseRefPicListModificationL0: too many modification operations");
+        return false;
+      }
+      sh->refL0Mods[sh->refL0ModCount++] = op;
+      if (br.error() || ++guard > kMaxRefListModOps) {
         H264LOG.error("parseRefPicListModificationL0: bitstream error or runaway loop");
         return false;
       }
-    } while (idc != 3);
+    } while (true);
   }
   return true;
 }
@@ -159,12 +203,14 @@ inline bool parseDecRefPicMarking(BitReader& br, SliceHeader* sh) {
  * slice's own ppsId is re-read here for completeness but not used to
  * look anything up). Sets `sh->unsupported` (returning true, not false)
  * for any recognized-but-unimplemented feature (B/SP/SI slice types,
- * weighted prediction, explicit reference list reordering, adaptive
+ * weighted prediction, long-term ref list modification, adaptive
  * reference marking, etc.) so the caller can skip the picture cleanly;
- * returns false only on an actual bitstream/syntax error (ran out of
- * data mid-parse). The active reference count is validated by the caller
- * against the runtime-configurable maxRefFrames (Decoder::decodeSlice()),
- * not here - this function only parses the bitstream.
+ * short-term ref_pic_list_modification() (idc 0/1) is parsed into
+ * sh->refL0Mods and applied by the decoder. Returns false only on an
+ * actual bitstream/syntax error (ran out of data mid-parse). The active
+ * reference count is validated by the caller against the runtime-
+ * configurable maxRefFrames (Decoder::decodeSlice()), not here - this
+ * function only parses the bitstream.
  */
 inline bool parseSliceHeader(BitReader& br, const NalUnit& nal, const Sps& sps,
                               const Pps& pps, SliceHeader* sh) {
@@ -219,13 +265,17 @@ inline bool parseSliceHeader(BitReader& br, const NalUnit& nal, const Sps& sps,
       sh->unsupported = true;
       return true;
     }
-    if (sh->refPicListModificationFlagL0) {
+    if (sh->refPicListModificationFlagL0 && sh->refL0ModUsesLongTerm) {
       /*
-       * Explicit reference list reordering: parsed above (to stay in sync
-       * with the bitstream) but not implemented - see
-       * parseRefPicListModificationL0()'s comment.
+       * Long-term list modification (idc 2) or a reserved idc: the
+       * syntax above was consumed (and the ops recorded) to stay in sync
+       * with the bitstream, but long-term references aren't implemented -
+       * the slice is rejected as unsupported. The supported idc 0/1
+       * short-term reordering is applied per slice by
+       * Decoder::buildModifiedRefListL0() (clause 8.2.4.3.1).
        */
-      H264LOG.warn("parseSliceHeader: explicit reference list reordering not supported");
+      H264LOG.warn(
+          "parseSliceHeader: long-term/unsupported ref list modification idc present");
       sh->unsupported = true;
       return true;
     }

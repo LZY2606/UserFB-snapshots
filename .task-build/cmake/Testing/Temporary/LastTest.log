@@ -1,0 +1,751 @@
+Start testing: Dec 03 03:29 JST
+----------------------------------------------------------
+1/32 Testing: test_alloc_failure
+1/32 Test: test_alloc_failure
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_alloc_failure"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_alloc_failure" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_alloc_failure: failures=0
+<end of output>
+Test time =   0.28 sec
+----------------------------------------------------------
+Test Passed.
+"test_alloc_failure" end time: Dec 03 03:29 JST
+"test_alloc_failure" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/32 Testing: test_bitreader
+2/32 Test: test_bitreader
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_bitreader"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_bitreader" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_bitreader: all tests passed
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_bitreader" end time: Dec 03 03:29 JST
+"test_bitreader" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/32 Testing: test_cavlc_tables
+3/32 Test: test_cavlc_tables
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_cavlc_tables"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_cavlc_tables" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+coeff_token[table 0]         entries=62 kraft=0.999969 
+coeff_token[table 0]: kraft sum 0.999969 < 1 (incomplete code - missing entries?)
+coeff_token[table 1]         entries=62 kraft=0.999878 
+coeff_token[table 1]: kraft sum 0.999878 < 1 (incomplete code - missing entries?)
+coeff_token[table 2]         entries=62 kraft=0.999023 
+coeff_token[table 2]: kraft sum 0.999023 < 1 (incomplete code - missing entries?)
+coeff_token[table 3]         entries=62 kraft=0.968750 
+chroma_dc_coeff_token        entries=14 kraft=1.000000 
+total_zeros[TotalCoeff=1]    entries=16 kraft=0.998047 
+total_zeros[TotalCoeff=1]: kraft sum 0.998047 < 1 (incomplete code - missing entries?)
+total_zeros[TotalCoeff=2]    entries=15 kraft=1.000000 
+total_zeros[TotalCoeff=3]    entries=14 kraft=1.000000 
+total_zeros[TotalCoeff=4]    entries=13 kraft=1.000000 
+total_zeros[TotalCoeff=5]    entries=12 kraft=1.000000 
+total_zeros[TotalCoeff=6]    entries=11 kraft=1.000000 
+total_zeros[TotalCoeff=7]    entries=10 kraft=1.000000 
+total_zeros[TotalCoeff=8]    entries= 9 kraft=1.000000 
+total_zeros[TotalCoeff=9]    entries= 8 kraft=1.000000 
+total_zeros[TotalCoeff=10]   entries= 7 kraft=1.000000 
+total_zeros[TotalCoeff=11]   entries= 6 kraft=1.000000 
+total_zeros[TotalCoeff=12]   entries= 5 kraft=1.000000 
+total_zeros[TotalCoeff=13]   entries= 4 kraft=1.000000 
+total_zeros[TotalCoeff=14]   entries= 3 kraft=1.000000 
+total_zeros[TotalCoeff=15]   entries= 2 kraft=1.000000 
+chroma_dc_total_zeros[TC=1]  entries= 4 kraft=1.000000 
+chroma_dc_total_zeros[TC=2]  entries= 3 kraft=1.000000 
+chroma_dc_total_zeros[TC=3]  entries= 2 kraft=1.000000 
+run_before[row 0]            entries= 2 kraft=1.000000 
+run_before[row 1]            entries= 3 kraft=1.000000 
+run_before[row 2]            entries= 4 kraft=1.000000 
+run_before[row 3]            entries= 5 kraft=1.000000 
+run_before[row 4]            entries= 6 kraft=1.000000 
+run_before[row 5]            entries= 7 kraft=1.000000 
+run_before[row 6]            entries=15 kraft=0.999512 
+run_before[row 6]: kraft sum 0.999512 < 1 (incomplete code - missing entries?)
+test_cavlc_tables: all tables are valid prefix codes
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_cavlc_tables" end time: Dec 03 03:29 JST
+"test_cavlc_tables" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/32 Testing: test_decode_debug
+4/32 Test: test_decode_debug
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_debug"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_debug" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+decoded first picture after 4 NAL(s)
+frame: 176x144 stride=176/88
+Y: exact match (25344 pixels)
+U: exact match (6336 pixels)
+V: exact match (6336 pixels)
+test_decode_iframe: PIXEL-EXACT MATCH vs ffmpeg
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_debug" end time: Dec 03 03:29 JST
+"test_decode_debug" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/32 Testing: test_decode_flat
+5/32 Test: test_decode_flat
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_flat"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_flat" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+decoded first picture after 4 NAL(s)
+frame: 176x144 stride=176/88
+Y: exact match (25344 pixels)
+U: exact match (6336 pixels)
+V: exact match (6336 pixels)
+test_decode_iframe: PIXEL-EXACT MATCH vs ffmpeg
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_flat" end time: Dec 03 03:29 JST
+"test_decode_flat" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/32 Testing: test_decode_flat_multi
+6/32 Test: test_decode_flat_multi
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_flat_multi"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_flat_multi" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 0: PIXEL-EXACT MATCH
+frame 1: PIXEL-EXACT MATCH
+frame 2: PIXEL-EXACT MATCH
+=== 3/3 frames pixel-exact, total mismatched pixels=0 ===
+<end of output>
+Test time =   0.27 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_flat_multi" end time: Dec 03 03:29 JST
+"test_decode_flat_multi" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/32 Testing: test_decode_iframe
+7/32 Test: test_decode_iframe
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_iframe"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_iframe" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+decoded first picture after 4 NAL(s)
+frame: 176x144 stride=176/88
+Y: exact match (25344 pixels)
+U: exact match (6336 pixels)
+V: exact match (6336 pixels)
+test_decode_iframe: PIXEL-EXACT MATCH vs ffmpeg
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_iframe" end time: Dec 03 03:29 JST
+"test_decode_iframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/32 Testing: test_decode_multiframe
+8/32 Test: test_decode_multiframe
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_multiframe"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_multiframe" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 0: PIXEL-EXACT MATCH
+frame 1: PIXEL-EXACT MATCH
+frame 2: PIXEL-EXACT MATCH
+frame 3: PIXEL-EXACT MATCH
+frame 4: PIXEL-EXACT MATCH
+frame 5: PIXEL-EXACT MATCH
+frame 6: PIXEL-EXACT MATCH
+frame 7: PIXEL-EXACT MATCH
+frame 8: PIXEL-EXACT MATCH
+frame 9: PIXEL-EXACT MATCH
+=== 10/10 frames pixel-exact, total mismatched pixels=0 ===
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_multiframe" end time: Dec 03 03:29 JST
+"test_decode_multiframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/32 Testing: test_decode_multiframe_nodbf
+9/32 Test: test_decode_multiframe_nodbf
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_multiframe_nodbf"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_multiframe_nodbf" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 0: PIXEL-EXACT MATCH
+frame 1: PIXEL-EXACT MATCH
+frame 2: PIXEL-EXACT MATCH
+frame 3: PIXEL-EXACT MATCH
+frame 4: PIXEL-EXACT MATCH
+frame 5: PIXEL-EXACT MATCH
+frame 6: PIXEL-EXACT MATCH
+frame 7: PIXEL-EXACT MATCH
+frame 8: PIXEL-EXACT MATCH
+frame 9: PIXEL-EXACT MATCH
+=== 10/10 frames pixel-exact, total mismatched pixels=0 ===
+<end of output>
+Test time =   0.53 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_multiframe_nodbf" end time: Dec 03 03:29 JST
+"test_decode_multiframe_nodbf" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/32 Testing: test_decode_multiref
+10/32 Test: test_decode_multiref
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_decode_multiref"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_decode_multiref" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+=== 40/40 frames pixel-exact, total mismatched pixels=0 ===
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_multiref" end time: Dec 03 03:29 JST
+"test_decode_multiref" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/32 Testing: test_encode_autoframe
+11/32 Test: test_encode_autoframe
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_autoframe"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_autoframe" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+encodeFrame() produced exactly 1 IDR (picture 0) + 9 P-slices and self-decoded cleanly (14698 bytes, 10 frames)
+keyframeInterval=3 landed exactly at pictures 0, 3, 6, ... as expected
+test_encode_autoframe: all checks passed
+<end of output>
+Test time =   0.52 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_autoframe" end time: Dec 03 03:29 JST
+"test_encode_autoframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+12/32 Testing: test_encode_color_formats
+12/32 Test: test_encode_color_formats
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_color_formats"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_color_formats" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+RGB888: OK (3454 bytes, PSNR=37.93dB)
+RGB565: OK (3486 bytes, PSNR=37.60dB)
+RGB666: OK (3455 bytes, PSNR=37.79dB)
+YUV422: OK (3512 bytes, PSNR=38.38dB)
+test_encode_color_formats: all formats passed
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_color_formats" end time: Dec 03 03:29 JST
+"test_encode_color_formats" time elapsed: 00:00:00
+----------------------------------------------------------
+
+13/32 Testing: test_encode_i4x4
+13/32 Test: test_encode_i4x4
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_i4x4"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_i4x4" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+qp= 0: OK (mixed=11269 bytes, I16x16-only=13276 bytes, saved 15.1%, self-decode bit-exact)
+qp=10: OK (mixed=7787 bytes, I16x16-only=9231 bytes, saved 15.6%, self-decode bit-exact)
+qp=18: OK (mixed=4985 bytes, I16x16-only=6068 bytes, saved 17.8%, self-decode bit-exact)
+qp=26: OK (mixed=3512 bytes, I16x16-only=4160 bytes, saved 15.6%, self-decode bit-exact)
+qp=32: OK (mixed=2784 bytes, I16x16-only=3157 bytes, saved 11.8%, self-decode bit-exact)
+qp=40: OK (mixed=2009 bytes, I16x16-only=2241 bytes, saved 10.4%, self-decode bit-exact)
+qp=48: OK (mixed=1498 bytes, I16x16-only=1519 bytes, saved 1.4%, self-decode bit-exact)
+qp=51: OK (mixed=1422 bytes, I16x16-only=1427 bytes, saved 0.4%, self-decode bit-exact)
+test_encode_i4x4: all QPs passed
+<end of output>
+Test time =   0.30 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_i4x4" end time: Dec 03 03:29 JST
+"test_encode_i4x4" time elapsed: 00:00:00
+----------------------------------------------------------
+
+14/32 Testing: test_encode_iframe
+14/32 Test: test_encode_iframe
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_iframe"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_iframe" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+qp= 0: OK (11269 bytes, PSNR=39.24dB, self-decode bit-exact)
+qp=10: OK (7787 bytes, PSNR=39.19dB, self-decode bit-exact)
+qp=18: OK (4985 bytes, PSNR=39.10dB, self-decode bit-exact)
+qp=26: OK (3512 bytes, PSNR=38.38dB, self-decode bit-exact)
+qp=32: OK (2784 bytes, PSNR=37.23dB, self-decode bit-exact)
+qp=40: OK (2009 bytes, PSNR=33.50dB, self-decode bit-exact)
+qp=48: OK (1498 bytes, PSNR=26.74dB, self-decode bit-exact)
+qp=51: OK (1422 bytes, PSNR=24.66dB, self-decode bit-exact)
+test_encode_iframe: all QPs passed
+<end of output>
+Test time =   0.26 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_iframe" end time: Dec 03 03:29 JST
+"test_encode_iframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+15/32 Testing: test_encode_pframe
+15/32 Test: test_encode_pframe
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_pframe"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_pframe" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_encode_pframe: OK (10 frames [1 I + 9 P], 14698 bytes, PSNR=43.15dB)
+<end of output>
+Test time =   0.34 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_pframe" end time: Dec 03 03:29 JST
+"test_encode_pframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+16/32 Testing: test_encode_pslice_intra_fallback
+16/32 Test: test_encode_pslice_intra_fallback
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_pslice_intra_fallback"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_pslice_intra_fallback" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+with fallback:    P-frame 356 bytes, PSNR=48.13dB
+without fallback: P-frame 8571 bytes, PSNR=33.99dB
+test_encode_pslice_intra_fallback: passed
+<end of output>
+Test time =   0.35 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_pslice_intra_fallback" end time: Dec 03 03:29 JST
+"test_encode_pslice_intra_fallback" time elapsed: 00:00:00
+----------------------------------------------------------
+
+17/32 Testing: test_encode_ratecontrol
+17/32 Test: test_encode_ratecontrol
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_ratecontrol"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_ratecontrol" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+target=150000: qp 26->32, 230180 bps
+target=300000: qp 26->23, 315620 bps
+target=600000: qp 26->16, 468320 bps
+test_encode_ratecontrol: all checks passed
+<end of output>
+Test time =   0.64 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_ratecontrol" end time: Dec 03 03:29 JST
+"test_encode_ratecontrol" time elapsed: 00:00:00
+----------------------------------------------------------
+
+18/32 Testing: test_encode_setters
+18/32 Test: test_encode_setters
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_encode_setters"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_encode_setters" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+setSize() takes effect identically before or after begin() (14698 bytes, 10 frames)
+setPackedStride() override correctly reads a padded RGB888 source buffer (3454 bytes, matches unpadded reference)
+setStride() override correctly reads a padded source buffer (3512 bytes, matches unpadded reference)
+Encoder(width, height, keyframeInterval) constructor matches setSize()+setKeyframeInterval() byte-for-byte (23909 bytes, 10 frames)
+test_encode_setters: all checks passed
+<end of output>
+Test time =   0.70 sec
+----------------------------------------------------------
+Test Passed.
+"test_encode_setters" end time: Dec 03 03:29 JST
+"test_encode_setters" time elapsed: 00:00:00
+----------------------------------------------------------
+
+19/32 Testing: test_lifecycle
+19/32 Test: test_lifecycle
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_lifecycle"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_lifecycle" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+Encoder::begin() eagerly allocates and doesn't change output (14698 bytes, 10 frames)
+Encoder::end() frees memory and end()+begin() resets stream state to a fresh encoder's behavior
+Decoder::begin() eagerly allocates and doesn't change decode behavior (10 frames)
+Decoder::end() frees memory and end()+begin() resets decode state so the same stream decodes again from scratch
+test_lifecycle: all checks passed
+<end of output>
+Test time =   0.75 sec
+----------------------------------------------------------
+Test Passed.
+"test_lifecycle" end time: Dec 03 03:29 JST
+"test_lifecycle" time elapsed: 00:00:00
+----------------------------------------------------------
+
+20/32 Testing: test_logger_wiring
+20/32 Test: test_logger_wiring
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_logger_wiring"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_logger_wiring" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+-- encodeFrame() before setSize() --
+ERROR: encodeFrame: no valid size configured (call setSize() first)
+-- rate control requested but never configured --
+ERROR: resolveQp: qp=-1 (rate control) requested but setTargetBitrate() was never called
+-- too-small dst buffer (encoder) --
+ERROR: encodeIFrame: dst too small for the SPS NAL (dstCapacity=4)
+-- too-small dst buffer (decoder toRGB888) --
+ERROR: toRGB888: dst too small (4 < 76032 needed)
+-- slice NAL with no SPS/PPS yet (decoder) --
+ERROR: decodeSlice: slice NAL arrived before SPS/PPS (haveSps=0, havePps=0)
+test_logger_wiring: all checks passed
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_logger_wiring" end time: Dec 03 03:29 JST
+"test_logger_wiring" time elapsed: 00:00:00
+----------------------------------------------------------
+
+21/32 Testing: test_max_dimension
+21/32 Test: test_max_dimension
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_max_dimension"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_max_dimension" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_max_dimension: failures=0
+<end of output>
+Test time =   0.36 sec
+----------------------------------------------------------
+Test Passed.
+"test_max_dimension" end time: Dec 03 03:29 JST
+"test_max_dimension" time elapsed: 00:00:00
+----------------------------------------------------------
+
+22/32 Testing: test_motion_search_fast
+22/32 Test: test_motion_search_fast
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_motion_search_fast"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_motion_search_fast" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+Exhaustive P-frame: 337 bytes, Fast P-frame: 336 bytes
+test_motion_search_fast: failures=0
+<end of output>
+Test time =   0.30 sec
+----------------------------------------------------------
+Test Passed.
+"test_motion_search_fast" end time: Dec 03 03:29 JST
+"test_motion_search_fast" time elapsed: 00:00:00
+----------------------------------------------------------
+
+23/32 Testing: test_motion_search_range
+23/32 Test: test_motion_search_range
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_motion_search_range"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_motion_search_range" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+range=4 P-frame: 454 bytes, range=16 P-frame: 396 bytes
+test_motion_search_range: failures=0
+<end of output>
+Test time =   0.27 sec
+----------------------------------------------------------
+Test Passed.
+"test_motion_search_range" end time: Dec 03 03:29 JST
+"test_motion_search_range" time elapsed: 00:00:00
+----------------------------------------------------------
+
+24/32 Testing: test_nal
+24/32 Test: test_nal
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_nal"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_nal" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+NAL #1: type=7 refIdc=3 rbspSize=20
+NAL #2: type=8 refIdc=3 rbspSize=4
+NAL #3: type=6 refIdc=0 rbspSize=622
+NAL #4: type=5 refIdc=3 rbspSize=2976
+NAL #5: type=1 refIdc=2 rbspSize=393
+NAL #6: type=1 refIdc=2 rbspSize=334
+NAL #7: type=1 refIdc=2 rbspSize=344
+NAL #8: type=1 refIdc=2 rbspSize=317
+NAL #9: type=1 refIdc=2 rbspSize=313
+NAL #10: type=1 refIdc=2 rbspSize=296
+NAL #11: type=1 refIdc=2 rbspSize=303
+NAL #12: type=1 refIdc=2 rbspSize=265
+NAL #13: type=1 refIdc=2 rbspSize=233
+sps=1 pps=1 idr=1 p=9 sei=1 total=13
+test_nal: all tests passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_nal" end time: Dec 03 03:29 JST
+"test_nal" time elapsed: 00:00:00
+----------------------------------------------------------
+
+25/32 Testing: test_public_api
+25/32 Test: test_public_api
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_public_api"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_public_api" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 0: 176x144 strideY=176 strideUV=88
+  luma exact: yes
+frame 1: 176x144 strideY=176 strideUV=88
+  luma exact: yes
+frame 2: 176x144 strideY=176 strideUV=88
+  luma exact: yes
+test_public_api: all 3 frames decoded correctly via TinyH264Decoder facade
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_public_api" end time: Dec 03 03:29 JST
+"test_public_api" time elapsed: 00:00:00
+----------------------------------------------------------
+
+26/32 Testing: test_rgb565
+26/32 Test: test_rgb565
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_rgb565"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_rgb565" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_rgb565: 21202 exact, 4142 within +/-1 LSB tolerance, 0 too far off (of 25344 pixels); worst diff=1 at (8,0) got=0xf000 want=0xf800
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_rgb565" end time: Dec 03 03:29 JST
+"test_rgb565" time elapsed: 00:00:00
+----------------------------------------------------------
+
+27/32 Testing: test_rgb666
+27/32 Test: test_rgb666
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_rgb666"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_rgb666" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_rgb666: 76032 bytes checked, 0 mismatches, 0 with bottom 2 bits set (should be 0)
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_rgb666" end time: Dec 03 03:29 JST
+"test_rgb666" time elapsed: 00:00:00
+----------------------------------------------------------
+
+28/32 Testing: test_rgb888
+28/32 Test: test_rgb888
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_rgb888"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_rgb888" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+test_rgb888: 37733 exact, 38299 within +/-3 tolerance, 0 too far off (of 76032 bytes); worst diff=3 at byte 739 (pixel 246, channel 1) got=251 want=248
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_rgb888" end time: Dec 03 03:29 JST
+"test_rgb888" time elapsed: 00:00:00
+----------------------------------------------------------
+
+29/32 Testing: test_scale
+29/32 Test: test_scale
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_scale"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_scale" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+frame 176x144 checked (scale 1.0/2.0/0.5/1.5)
+test_scale: failures=0
+<end of output>
+Test time =   0.61 sec
+----------------------------------------------------------
+Test Passed.
+"test_scale" end time: Dec 03 03:29 JST
+"test_scale" time elapsed: 00:00:00
+----------------------------------------------------------
+
+30/32 Testing: test_slice_header
+30/32 Test: test_slice_header
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_slice_header"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_slice_header" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+slice: idr=1 firstMb=0 type=2 frameNum=0 qp=8 bitsUsed=28 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=1 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=2 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=3 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=4 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=5 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=6 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=7 qp=8 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=8 qp=9 bitsUsed=26 unsupported=0
+slice: idr=0 firstMb=0 type=0 frameNum=9 qp=10 bitsUsed=26 unsupported=0
+idrSlices=1 pSlices=9
+test_slice_header: all tests passed
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"test_slice_header" end time: Dec 03 03:29 JST
+"test_slice_header" time elapsed: 00:00:00
+----------------------------------------------------------
+
+31/32 Testing: test_sps_pps
+31/32 Test: test_sps_pps
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_sps_pps"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_sps_pps" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+SPS: profile=66 level=10 id=0 valid=1 unsupported=0
+     picWidthInMbs=11 picHeightInMbs=9 coded=176x144 display=176x144
+     frameMbsOnly=1 log2MaxFrameNumMinus4=0 picOrderCntType=2
+PPS: id=0 spsId=0 entropyCabac=0 valid=1 unsupported=0
+     initQp=23 chromaQpOffset=-2 constrainedIntra=0
+test_sps_pps: all tests passed
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_sps_pps" end time: Dec 03 03:29 JST
+"test_sps_pps" time elapsed: 00:00:00
+----------------------------------------------------------
+
+32/32 Testing: test_yuv420
+32/32 Test: test_yuv420
+Command: "/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/.task-build/cmake/test/native/test_yuv420"
+Directory: /Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo/test/native
+"test_yuv420" start time: Dec 03 03:29 JST
+Output:
+----------------------------------------------------------
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+frame 176x144 checked
+test_yuv420: failures=0
+<end of output>
+Test time =   0.24 sec
+----------------------------------------------------------
+Test Passed.
+"test_yuv420" end time: Dec 03 03:29 JST
+"test_yuv420" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 03 03:29 JST

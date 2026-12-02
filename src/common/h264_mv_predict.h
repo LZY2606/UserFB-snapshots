@@ -212,21 +212,27 @@ inline void predictMvGeneral(const CtxT& ctx, int bx, int by, int pw, int ph,
 }
 
 /**
- * Fills mb.mv[]/mb.refIdx[] for the 4x4 cells covered by a partition at
- * (bx,by) sized pw x ph (4x4 units), so later neighbor lookups (this MB's
- * own remaining partitions, and subsequent macroblocks) see a uniform
- * per-4x4-block MV/refIdx regardless of the actual partition shape (16x16
- * down to 4x4).
+ * Fills mb.mv[]/mb.refIdx[]/mb.refPic[] for the 4x4 cells covered by a
+ * partition at (bx,by) sized pw x ph (4x4 units), so later neighbor
+ * lookups (this MB's own remaining partitions, and subsequent
+ * macroblocks) see a uniform per-4x4-block MV/refIdx regardless of the
+ * actual partition shape (16x16 down to 4x4). `refPic` is the actual
+ * reference Frame the partition motion-compensated from (the resolved
+ * ctx.refList[refIdx] entry after per-slice list reordering); it is
+ * recorded for the deblocking filter's identity-based reference comparison
+ * across slice boundaries. The encoder passes nullptr (its single default
+ * list), leaving refPic[] unset so deblock falls back to refIdx compare.
  */
 inline void fillPartitionMv(MacroblockInfo& mb, int bx, int by, int pw,
                              int ph, int16_t mvX, int16_t mvY,
-                             int8_t refIdx) {
+                             int8_t refIdx, const Frame* refPic = nullptr) {
   for (int y = by; y < by + ph; y++) {
     for (int x = bx; x < bx + pw; x++) {
       int idx = kInvBlk4x4[y][x];
       mb.mv[idx][0] = mvX;
       mb.mv[idx][1] = mvY;
       mb.refIdx[idx] = refIdx;
+      mb.refPic[idx] = refPic;
     }
   }
 }

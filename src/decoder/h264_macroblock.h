@@ -53,12 +53,15 @@ struct MbDecodeContext {
   Frame* frame;
   /*
    * RefPicList0 for the current slice (clause 8.2.4): refList[0] is the
-   * most recently decoded reference picture, refList[numActiveRefs-1] the
-   * oldest - this decoder only implements the *default* list construction
-   * (no ref_pic_list_modification() reordering, which is flagged
-   * unsupported in h264_slice_header.h if present), so this is simply a
-   * window into Decoder::refFrames_. Unused (numActiveRefs == 0) for
-   * I-slices.
+   * first list entry (the picture P_Skip/ref_idx 0 uses), and
+   * refList[numActiveRefs-1] the last. For an unmodified stream this is
+   * simply a window into Decoder::refFrames_ (most-recent-first); when the
+   * slice carries short-term ref_pic_list_modification() ops,
+   * Decoder::buildModifiedRefListL0() fills this array with the reordered
+   * per-slice Frame pointers (the DPB itself is not reordered). Every
+   * inter/skip block records the resolved pointer in
+   * MacroblockInfo::refPic[] for the deblocker's identity comparison.
+   * Unused (numActiveRefs == 0) for I-slices.
    */
   const Frame* refList[H264_MAX_REF_FRAMES] = {nullptr};
   int numActiveRefs = 0;

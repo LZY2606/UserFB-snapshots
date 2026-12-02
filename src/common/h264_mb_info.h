@@ -20,6 +20,8 @@
 
 namespace tinyh264 {
 
+struct Frame;  // full definition in h264_frame.h; only pointers are held here
+
 /**
  * Macroblock coding type, collapsed from the many mb_type codeNums used
  * on the wire (clause 7.4.5, Tables 7-11/7-13/7-14) down to the handful
@@ -74,11 +76,27 @@ struct MacroblockInfo {
   int16_t mv[16][2] = {{0, 0}};
   /*
    * ref_idx_l0 into the current slice's reference picture list (index into
-   * Decoder::refFrames_, 0 = most recently decoded reference), one per
-   * 4x4 block, same expand-to-fill-16 convention as mv[]. Valid only for
-   * kMbPSkip/kMbInter (always 0 for P_Skip, clause 8.4.1.1).
+   * the slice's RefPicList0, 0 = first list entry), one per 4x4 block,
+   * same expand-to-fill-16 convention as mv[]. Valid only for
+   * kMbPSkip/kMbInter (always 0 for P_Skip, clause 8.4.1.1). NOTE: this is
+   * a per-slice list index - two slices of one picture may each code
+   * refIdx 0 while their lists were reordered differently, so refIdx values
+   * alone do not identify the referenced picture across slice boundaries.
    */
   int8_t refIdx[16] = {0};
+  /*
+   * The ACTUAL decoded reference picture each 4x4 block's motion
+   * compensation read from (the Frame* behind ctx.refList[refIdx], i.e.
+   * the post-reordering per-slice list), one per 4x4 block with the same
+   * fill convention. This is the true image identity the deblocking
+   * filter's reference-differs boundary-strength test compares across
+   * macroblock/slice edges (clause 8.7.2.1): equal refIdx values in two
+   * different slices do not imply the same Frame. nullptr for Intra
+   * blocks and for the encoder's MbInfo (which only ever builds the
+   * default list and leaves this unset; boundaryStrength() then falls
+   * back to comparing refIdx).
+   */
+  const Frame* refPic[16] = {nullptr};
 
   /**
    * True for any of the three Intra macroblock types (as opposed to

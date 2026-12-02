@@ -281,10 +281,9 @@ effort to any of them.
 ### Feature gaps
 
 Not supported by design, tracked authoritatively in [Scope](scope.md):
-CABAC, B-slices, weighted prediction, explicit reference list
-reordering, adaptive (MMCO) reference marking, FMO/ASO slice groups,
+CABAC, B-slices, weighted prediction, long-term reference list
+modification, adaptive (MMCO) reference marking, FMO/ASO slice groups,
 interlaced/MBAFF content, and High-profile-and-above features (8x8
-transform, scaling lists). Deliberate scope choices for this decoder's
-target (small, single-camera-style Baseline streams on constrained
-MCUs), not gaps anyone has evaluated implementing - listed only for
-completeness, not as a prioritized roadmap.
+transform, scaling lists). Short-term `ref_pic_list_modification()`
+reordering (idc 0/1) is already implemented; the list above lists only
+features that are not.

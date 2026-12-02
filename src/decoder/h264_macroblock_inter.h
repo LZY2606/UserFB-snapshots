@@ -90,7 +90,7 @@ inline void decodePSkipMacroblock(MbDecodeContext& ctx, int qpY) {
     predictMvGeneral(ctx, 0, 0, 4, 4, 0, -1, mv);
   }
 
-  fillPartitionMv(mb, 0, 0, 4, 4, mv[0], mv[1], 0);
+  fillPartitionMv(mb, 0, 0, 4, 4, mv[0], mv[1], 0, ctx.refList[0]);
   motionCompensatePartition(ctx, 0, 0, 4, 4, mv[0], mv[1], 0);
 }
 
@@ -284,7 +284,8 @@ inline bool decodeMacroblockInter(BitReader& br, MbDecodeContext& ctx,
             pred[0], pred[1], mvd[0], mvd[1], mv[0], mv[1]);
 #endif
     fillPartitionMv(mb, parts[i].bx, parts[i].by, parts[i].pw, parts[i].ph,
-                     mv[0], mv[1], parts[i].refIdx);
+                     mv[0], mv[1], parts[i].refIdx,
+                     ctx.refList[parts[i].refIdx]);
     motionCompensatePartition(ctx, parts[i].bx, parts[i].by, parts[i].pw,
                                parts[i].ph, mv[0], mv[1], parts[i].refIdx);
   }

@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_alloc_failure.dir/test_alloc_failure.cpp.o -o test_alloc_failure

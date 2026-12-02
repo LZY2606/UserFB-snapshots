@@ -1,0 +1,9 @@
+[ 50%] Building CXX object test/native/CMakeFiles/test_nal.dir/test_nal.cpp.o
+[100%] Linking CXX executable test_nal
+[100%] Built target test_nal
+[ 50%] Building CXX object test/native/CMakeFiles/test_decode_multiref.dir/test_decode_multiref.cpp.o
+[100%] Linking CXX executable test_decode_multiref
+[100%] Built target test_decode_multiref
+[ 50%] Building CXX object test/native/CMakeFiles/test_decode_multiframe.dir/test_decode_multiframe.cpp.o
+[100%] Linking CXX executable test_decode_multiframe
+[100%] Built target test_decode_multiframe

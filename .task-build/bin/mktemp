@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Local verification shim for this sandbox only (not part of the repo
+# deliverable): macOS mktemp with no explicit template resolves to the
+# Darwin user temp directory under /var/folders, which the command
+# sandbox denies. Redirect bare `mktemp` (file) and bare `mktemp -d`
+# (directory) into the repo-local .task-build/tmp; pass every other
+# invocation (explicit templates/flags) through to the real mktemp.
+repo=/Users/lzy/pro/UserFB/workspace/X3027/attempts/20261202T173057961906Z/repo
+mkdir -p "$repo/.task-build/tmp"
+if [[ $# -eq 0 ]]; then
+  exec /usr/bin/mktemp "$repo/.task-build/tmp/tmp.XXXXXX"
+fi
+if [[ "$1" == "-d" && $# -eq 1 ]]; then
+  exec /usr/bin/mktemp -d "$repo/.task-build/tmp/dir.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

@@ -20,11 +20,13 @@
  * profile: CAVLC), with up to H264_MAX_REF_FRAMES stored reference
  * pictures (runtime-adjustable via setMaxRefFrames(), see h264_config.h
  * for the compile-time upper bound and rationale for its default).
- * Reference picture management implements only the *default* reference
- * list (clause 8.2.4.2) and *sliding window* marking (clause 8.2.5.3) -
- * explicit list reordering and adaptive (MMCO) marking are rejected as
- * unsupported by parseSliceHeader() (h264_slice_header.h) rather than
- * implemented.
+ * Reference picture management implements the *default* reference list
+ * (clause 8.2.4.2), the *short-term* ref_pic_list_modification()
+ * reordering for idc 0/1 (clause 8.2.4.3.1, built per slice into a local
+ * list of Frame pointers - DPB storage order is unchanged), and *sliding
+ * window* marking (clause 8.2.5.3). Long-term list modification (idc 2)
+ * and adaptive (MMCO) marking are parsed but rejected as unsupported by
+ * parseSliceHeader() (h264_slice_header.h) rather than implemented.
  *
  * Nothing here is templated - SoftwareDecoder holds plain Frame/
  * MbInfoTable members, both non-templated types backed by a
@@ -375,13 +377,30 @@ class SoftwareDecoder {
     ctx.frame = &curFrame_;
     if (sh.sliceType == kSliceP) {
       /*
-       * Default reference picture list (clause 8.2.4.2): refFrames_ is
-       * already maintained most-recent-first (see the sliding-window
-       * insert below), so the active list is just its first numActiveRefs
-       * entries, as-is - no separate construction/sort needed.
+       * Reference picture list for THIS slice (clause 8.2.4): refFrames_
+       * is maintained most-recent-first by the sliding-window insert
+       * below, so the *default* list is just its first numActiveRefs
+       * entries, as-is. When the slice carries short-term
+       * ref_pic_list_modification() operations (idc 0/1), build the
+       * per-slice reordered list with buildModifiedRefListL0() instead -
+       * a local array of Frame pointers; refFrames_'s storage order is
+       * never touched (list modification only changes how this slice
+       * fetches pictures). Every consumer below (P_Skip's implicit
+       * refIdx 0, explicit ref_idx_l0, motion compensation, and the
+       * deblocker's identity comparison via MacroblockInfo::refPic) reads
+       * this same ctx.refList.
        */
       ctx.numActiveRefs = numActiveRefs;
-      for (int i = 0; i < numActiveRefs; i++) ctx.refList[i] = &refFrames_[i];
+      if (sh.refPicListModificationFlagL0 && sh.refL0ModCount > 0) {
+        if (!buildModifiedRefListL0(sps, sh, numActiveRefs, ctx.refList)) {
+          H264LOG.error("decodeSlice: failed to build modified L0 list for slice "
+                        "(firstMb=%u frame_num=%u)",
+                        sh.firstMbInSlice, sh.frameNum);
+          return DecodeStatus::kError;
+        }
+      } else {
+        for (int i = 0; i < numActiveRefs; i++) ctx.refList[i] = &refFrames_[i];
+      }
     }
     ctx.mbInfo = &mbInfo_;
     ctx.sps = &sps;
@@ -477,6 +496,107 @@ class SoftwareDecoder {
       return DecodeStatus::kOk;
     }
     return DecodeStatus::kNeedMoreData;  // more slices still to come
+  }
+
+  /**
+   * Builds this P-slice's RefPicList0 after applying its parsed
+   * ref_pic_list_modification() operations (clause 8.2.4.3.1, short-term
+   * idc 0/1 only). The starting default list is refFrames_[0..n-1]
+   * (most-recent-first, clause 8.2.4.2). `picNumPred` starts at the
+   * current slice's frame_num (CurrFrameNum) and is advanced per operation
+   * modulo MaxFrameNum = 2^(log2_max_frame_num_minus4 + 4) from the active
+   * SPS: idc 0 subtracts (abs_diff_pic_num_minus1 + 1), idc 1 adds it.
+   * Each operation k moves the stored short-term reference whose wire
+   * frame_num equals the resulting PicNum to list position k, shifting the
+   * entries in [k, oldPosition) right and dropping the picture's previous
+   * occurrence (identity compared as Frame* - "clear subsequent duplicates
+   * by actual image identity"). This is the same move/insert-deduplicate
+   * process FFmpeg's ff_h264_build_ref_list() performs. The resolved Frame
+   * must exist in the DPB (refFrames_[0..refFrameCount_)): a missing
+   * target is a hard error - the caller returns kError; the builder never
+   * substitutes the frame sitting at some list index, and slices of the
+   * same picture each resolve independently against the shared DPB
+   * snapshot. The DPB array order is not modified. Writes the n
+   * resulting pointers into `outList` (which is MbDecodeContext::refList).
+   * Returns false (and logs) on an unsupported op index overflow or a
+   * missing reference.
+   */
+  bool buildModifiedRefListL0(const Sps& sps, const SliceHeader& sh,
+                               int numActiveRefs,
+                               const Frame** outList) {
+    const uint32_t maxFrameNum = 1u << (sps.log2MaxFrameNumMinus4 + 4);
+    uint32_t picNumPred = sh.frameNum % maxFrameNum;
+
+    const Frame* work[H264_MAX_REF_FRAMES];
+    for (int i = 0; i < numActiveRefs; i++) work[i] = &refFrames_[i];
+
+    for (int k = 0; k < sh.refL0ModCount; k++) {
+      const RefPicListModOp& op = sh.refL0Mods[k];
+      if (op.idc != 0 && op.idc != 1) {
+        H264LOG.error("buildModifiedRefListL0: unsupported modification idc=%u",
+                       op.idc);
+        return false;
+      }
+      if (k >= numActiveRefs) {
+        H264LOG.error(
+            "buildModifiedRefListL0: modification op %d targets list position beyond "
+            "numActiveRefs=%d (non-conformant stream)",
+            k, numActiveRefs);
+        return false;
+      }
+
+      const uint32_t diff = op.diffPicNumMinus1 + 1;
+      if (op.idc == 0) {
+        picNumPred = (picNumPred + maxFrameNum - (diff % maxFrameNum)) % maxFrameNum;
+      } else {
+        picNumPred = (picNumPred + (diff % maxFrameNum)) % maxFrameNum;
+      }
+
+      /*
+       * Resolve picNumPred to the ACTUAL stored reference picture by its
+       * frame_num identity. Every refFrames_ entry here is a short-term
+       * reference (this decoder implements no long-term marking), so the
+       * first matching slot is the picture the syntax names. Search the
+       * whole DPB, not just the active prefix: a modification may name a
+       * stored reference outside numActiveRefs (the move then evicts the
+       * tail of the active list, per the spec process).
+       */
+      const Frame* ref = nullptr;
+      for (int i = 0; i < refFrameCount_; i++) {
+        if (refFrames_[i].isReference && refFrames_[i].frameNum == picNumPred) {
+          ref = &refFrames_[i];
+          break;
+        }
+      }
+      if (ref == nullptr) {
+        H264LOG.error(
+            "buildModifiedRefListL0: modification op %d (idc=%u, "
+            "diff_minus1=%u) names PicNum=%u but no short-term reference with "
+            "frame_num=%u is stored (DPB holds %d reference(s), frame_nums "
+            "must be checked against the active SPS MaxFrameNum=%u)",
+            k, op.idc, op.diffPicNumMinus1, picNumPred, picNumPred,
+            refFrameCount_, maxFrameNum);
+        return false;
+      }
+
+      /*
+       * Move `ref` to position k with duplicate removal (clause
+       * 8.2.4.3.1): scan from k for the same Frame identity; the scan
+       * stops at its old slot (or at the last list slot if it isn't in
+       * the active list yet), shift [k, pos) one slot right (overwriting
+       * the duplicate/tail), then place ref at k. Pointer identity is the
+       * "actual image identity" - equal frame_num values across a wrap
+       * cannot alias here because the DPB cap is far below MaxFrameNum,
+       * and the pointer is what motion compensation/deblock compare.
+       */
+      int pos = k;
+      while (pos + 1 < numActiveRefs && work[pos] != ref) ++pos;
+      for (int i = pos; i > k; --i) work[i] = work[i - 1];
+      work[k] = ref;
+    }
+
+    for (int i = 0; i < numActiveRefs; i++) outList[i] = work[i];
+    return true;
   }
 
   /**

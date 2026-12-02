@@ -1,0 +1,90 @@
+[  4%] Building CXX object test/native/CMakeFiles/test_cavlc_tables.dir/test_cavlc_tables.cpp.o
+[  4%] Building CXX object test/native/CMakeFiles/test_alloc_failure.dir/test_alloc_failure.cpp.o
+[  4%] Building CXX object test/native/CMakeFiles/test_bitreader.dir/test_bitreader.cpp.o
+[  7%] Linking CXX executable test_cavlc_tables
+[  7%] Linking CXX executable test_bitreader
+[  7%] Built target test_cavlc_tables
+[  7%] Built target test_bitreader
+[ 10%] Building CXX object test/native/CMakeFiles/test_decode_flat.dir/test_decode_flat.cpp.o
+[ 10%] Building CXX object test/native/CMakeFiles/test_decode_debug.dir/test_decode_debug.cpp.o
+[ 12%] Linking CXX executable test_alloc_failure
+[ 15%] Linking CXX executable test_decode_flat
+[ 15%] Linking CXX executable test_decode_debug
+[ 15%] Built target test_decode_flat
+[ 15%] Built target test_alloc_failure
+[ 15%] Built target test_decode_debug
+[ 18%] Building CXX object test/native/CMakeFiles/test_decode_flat_multi.dir/test_decode_flat_multi.cpp.o
+[ 18%] Building CXX object test/native/CMakeFiles/test_decode_iframe.dir/test_decode_iframe.cpp.o
+[ 21%] Built target test_decode_multiframe
+[ 23%] Building CXX object test/native/CMakeFiles/test_decode_multiframe_nodbf.dir/test_decode_multiframe_nodbf.cpp.o
+[ 26%] Linking CXX executable test_decode_iframe
+[ 26%] Linking CXX executable test_decode_flat_multi
+[ 28%] Linking CXX executable test_decode_multiframe_nodbf
+[ 28%] Built target test_decode_iframe
+[ 28%] Built target test_decode_flat_multi
+[ 29%] Building CXX object test/native/CMakeFiles/test_encode_autoframe.dir/test_encode_autoframe.cpp.o
+[ 29%] Built target test_decode_multiframe_nodbf
+[ 32%] Built target test_decode_multiref
+[ 34%] Building CXX object test/native/CMakeFiles/test_encode_color_formats.dir/test_encode_color_formats.cpp.o
+[ 35%] Building CXX object test/native/CMakeFiles/test_encode_i4x4.dir/test_encode_i4x4.cpp.o
+[ 37%] Linking CXX executable test_encode_autoframe
+[ 39%] Linking CXX executable test_encode_color_formats
+[ 39%] Built target test_encode_autoframe
+[ 40%] Building CXX object test/native/CMakeFiles/test_encode_iframe.dir/test_encode_iframe.cpp.o
+[ 40%] Built target test_encode_color_formats
+[ 42%] Building CXX object test/native/CMakeFiles/test_encode_pframe.dir/test_encode_pframe.cpp.o
+[ 43%] Linking CXX executable test_encode_i4x4
+[ 43%] Built target test_encode_i4x4
+[ 45%] Building CXX object test/native/CMakeFiles/test_encode_pslice_intra_fallback.dir/test_encode_pslice_intra_fallback.cpp.o
+[ 46%] Linking CXX executable test_encode_iframe
+[ 48%] Linking CXX executable test_encode_pframe
+[ 48%] Built target test_encode_iframe
+[ 50%] Building CXX object test/native/CMakeFiles/test_encode_ratecontrol.dir/test_encode_ratecontrol.cpp.o
+[ 50%] Built target test_encode_pframe
+[ 51%] Building CXX object test/native/CMakeFiles/test_encode_setters.dir/test_encode_setters.cpp.o
+[ 53%] Linking CXX executable test_encode_pslice_intra_fallback
+[ 53%] Built target test_encode_pslice_intra_fallback
+[ 54%] Building CXX object test/native/CMakeFiles/test_lifecycle.dir/test_lifecycle.cpp.o
+[ 56%] Linking CXX executable test_encode_ratecontrol
+[ 57%] Linking CXX executable test_encode_setters
+[ 57%] Built target test_encode_ratecontrol
+[ 57%] Built target test_encode_setters
+[ 60%] Building CXX object test/native/CMakeFiles/test_max_dimension.dir/test_max_dimension.cpp.o
+[ 60%] Building CXX object test/native/CMakeFiles/test_logger_wiring.dir/test_logger_wiring.cpp.o
+[ 62%] Linking CXX executable test_lifecycle
+[ 62%] Built target test_lifecycle
+[ 64%] Building CXX object test/native/CMakeFiles/test_motion_search_fast.dir/test_motion_search_fast.cpp.o
+[ 65%] Linking CXX executable test_max_dimension
+[ 67%] Linking CXX executable test_logger_wiring
+[ 67%] Built target test_max_dimension
+[ 67%] Built target test_logger_wiring
+[ 68%] Building CXX object test/native/CMakeFiles/test_motion_search_range.dir/test_motion_search_range.cpp.o
+[ 71%] Built target test_nal
+[ 73%] Building CXX object test/native/CMakeFiles/test_public_api.dir/test_public_api.cpp.o
+[ 75%] Linking CXX executable test_motion_search_fast
+[ 75%] Built target test_motion_search_fast
+[ 76%] Building CXX object test/native/CMakeFiles/test_rgb565.dir/test_rgb565.cpp.o
+[ 78%] Linking CXX executable test_motion_search_range
+[ 79%] Linking CXX executable test_public_api
+[ 81%] Linking CXX executable test_rgb565
+[ 81%] Built target test_motion_search_range
+[ 81%] Built target test_public_api
+[ 84%] Building CXX object test/native/CMakeFiles/test_rgb888.dir/test_rgb888.cpp.o
+[ 84%] Building CXX object test/native/CMakeFiles/test_rgb666.dir/test_rgb666.cpp.o
+[ 84%] Built target test_rgb565
+[ 85%] Building CXX object test/native/CMakeFiles/test_scale.dir/test_scale.cpp.o
+[ 89%] Linking CXX executable test_rgb888
+[ 89%] Linking CXX executable test_rgb666
+[ 89%] Built target test_rgb888
+[ 89%] Built target test_rgb666
+[ 92%] Building CXX object test/native/CMakeFiles/test_sps_pps.dir/test_sps_pps.cpp.o
+[ 92%] Building CXX object test/native/CMakeFiles/test_slice_header.dir/test_slice_header.cpp.o
+[ 93%] Linking CXX executable test_scale
+[ 93%] Built target test_scale
+[ 95%] Building CXX object test/native/CMakeFiles/test_yuv420.dir/test_yuv420.cpp.o
+[ 98%] Linking CXX executable test_sps_pps
+[ 98%] Linking CXX executable test_slice_header
+[ 98%] Built target test_sps_pps
+[ 98%] Built target test_slice_header
+[100%] Linking CXX executable test_yuv420
+[100%] Built target test_yuv420

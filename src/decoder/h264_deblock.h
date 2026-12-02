@@ -167,7 +167,18 @@ inline int boundaryStrength(const MacroblockInfo& p, int pBlk,
                              bool isMbEdge) {
   if (p.isIntra() || q.isIntra()) return isMbEdge ? 4 : 3;
   if (p.nnz[pBlk] > 0 || q.nnz[qBlk] > 0) return 2;
-  if (p.refIdx[pBlk] != q.refIdx[qBlk]) return 1;
+  /*
+   * Compare the blocks' TRUE referenced-picture identity (refPic[] is the
+   * Frame motion compensation actually read, post per-slice reordering),
+   * not the raw ref_idx values: two slices of one picture may both code
+   * ref_idx 0 while their reordered lists point at different Frames.
+   * Fall back to refIdx when identity pointers are unset (the encoder's
+   * default-list MbInfo), where refIdx is exact for the shared list.
+   */
+  bool differentRef = (p.refPic[pBlk] != nullptr && q.refPic[qBlk] != nullptr)
+                          ? (p.refPic[pBlk] != q.refPic[qBlk])
+                          : (p.refIdx[pBlk] != q.refIdx[qBlk]);
+  if (differentRef) return 1;
   int dx = p.mv[pBlk][0] - q.mv[qBlk][0];
   int dy = p.mv[pBlk][1] - q.mv[qBlk][1];
   if (dx < 0) dx = -dx;
