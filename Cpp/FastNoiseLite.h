@@ -52,6 +52,8 @@
 
 #include <cmath>
 
+class FastNoiseFlow;
+
 class FastNoiseLite
 {
 public:
@@ -144,6 +146,7 @@ public:
     /// Default: 1337
     /// </remarks>
     void SetSeed(int seed) { mSeed = seed; }
+    int GetSeed() const { return mSeed; }
 
     /// <summary>
     /// Sets frequency for all noise types
@@ -394,6 +397,8 @@ public:
     }
 
 private:
+    friend class FastNoiseFlow;
+
     template <typename T>
     struct Arguments_must_be_floating_point_values;
 
@@ -457,6 +462,17 @@ private:
     static float InterpHermite(float t) { return t * t * (3 - 2 * t); }
 
     static float InterpQuintic(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+
+    // Derivative of InterpQuintic: 30t^2(1 - t)^2
+    static float InterpQuinticDeriv(float t) { return 30.0f * t * t * (1.0f - t) * (1.0f - t); }
+
+    // Euclidean modulo, result in [0, period) for a positive period
+    template <typename FNint>
+    static FNint ModPositive(FNint value, FNint period)
+    {
+        FNint result = value % period;
+        return result < 0 ? result + period : result;
+    }
 
     static float CubicLerp(float a, float b, float c, float d, float t)
     {
@@ -1789,6 +1805,107 @@ private:
         float xf1 = Lerp(GradCoord(seed, x0, y1, xd0, yd1), GradCoord(seed, x1, y1, xd1, yd1), xs);
 
         return Lerp(xf0, xf1, ys) * 1.4247691104677813f;
+    }
+
+    // Periodic 2D Perlin lattice with analytic first and second derivatives.
+    // Uses the same seed hashing, 2D gradient table and quintic interpolation
+    // as SinglePerlin; the only difference is that the integer lattice wraps at
+    // periodX/periodY, so the field repeats with that physical period.
+    // Returns the Perlin value. dOut* receive first derivatives, d2Out*
+    // second derivatives, all with respect to the (already frequency-scaled)
+    // input coordinates.
+    float SinglePerlinPeriodicDeriv2(int seed, float x, float y,
+        int periodX, int periodY,
+        float& dOutX, float& dOutY,
+        float& d2OutXX, float& d2OutXY, float& d2OutYY) const
+    {
+        int ix = FastFloor(x);
+        int iy = FastFloor(y);
+
+        float u = x - (float)ix;
+        float v = y - (float)iy;
+        float um = u - 1.0f;
+        float vm = v - 1.0f;
+
+        float qu = InterpQuintic(u);
+        float qv = InterpQuintic(v);
+        float dqu = InterpQuinticDeriv(u);
+        float dqv = InterpQuinticDeriv(v);
+        float ddqu = 60.0f * u * (1.0f - u) * (1.0f - 2.0f * u);
+        float ddqv = 60.0f * v * (1.0f - v) * (1.0f - 2.0f * v);
+
+        // Wrapped lattice coordinates; ix/iy may be negative or span many seams.
+        int lx0 = ModPositive(ix, periodX);
+        int ly0 = ModPositive(iy, periodY);
+        int lx1 = (lx0 + 1 == periodX) ? 0 : lx0 + 1;
+        int ly1 = (ly0 + 1 == periodY) ? 0 : ly0 + 1;
+
+        int px0 = (int)((long long)lx0 * PrimeX);
+        int py0 = (int)((long long)ly0 * PrimeY);
+        int px1 = (int)((long long)lx1 * PrimeX);
+        int py1 = (int)((long long)ly1 * PrimeY);
+
+        // Hash folding must match GradCoord() exactly.
+        int hashes[4];
+        const int cx[4] = { px0, px1, px0, px1 };
+        const int cy[4] = { py0, py0, py1, py1 };
+        for (int k = 0; k < 4; k++)
+        {
+            int h = Hash(seed, cx[k], cy[k]);
+            h ^= h >> 15;
+            h &= 127 << 1;
+            hashes[k] = h;
+        }
+
+        const float xd[4] = { u, um, u, um };
+        const float yd[4] = { v, v, vm, vm };
+
+        float cval[4], gx[4], gy[4];
+        for (int k = 0; k < 4; k++)
+        {
+            int h = hashes[k];
+            gx[k] = Lookup<float>::Gradients2D[h];
+            gy[k] = Lookup<float>::Gradients2D[h | 1];
+            cval[k] = xd[k] * gx[k] + yd[k] * gy[k];
+        }
+
+        // Bilinear quintic weights w(u,v), indexed like the corners above.
+        float w[4]  = { (1 - qu) * (1 - qv), qu * (1 - qv), (1 - qu) * qv, qu * qv };
+        float wu[4] = { -dqu * (1 - qv), dqu * (1 - qv), -dqu * qv, dqu * qv };
+        float wv[4] = { -(1 - qu) * dqv, -qu * dqv, (1 - qu) * dqv, qu * dqv };
+        float wuu[4] = { -ddqu * (1 - qv), ddqu * (1 - qv), -ddqu * qv, ddqu * qv };
+        float wvv[4] = { -(1 - qu) * ddqv, -qu * ddqv, (1 - qu) * ddqv, qu * ddqv };
+        float wuv[4] = { dqu * dqv, -dqu * dqv, -dqu * dqv, dqu * dqv };
+
+        float value = 0, dx = 0, dy = 0, dxx = 0, dxy = 0, dyy = 0;
+        for (int k = 0; k < 4; k++)
+        {
+            value += w[k] * cval[k];
+            // d/du: w,u * c + w * gx ; d/dv: w,v * c + w * gy
+            dx += wu[k] * cval[k] + w[k] * gx[k];
+            dy += wv[k] * cval[k] + w[k] * gy[k];
+            // Chain rule on the bilinear-quintic interpolant
+            dxx += wuu[k] * cval[k] + 2.0f * wu[k] * gx[k];
+            dyy += wvv[k] * cval[k] + 2.0f * wv[k] * gy[k];
+            dxy += wuv[k] * cval[k] + wu[k] * gy[k] + wv[k] * gx[k];
+        }
+
+        const float norm = 1.4247691104677813f;
+        dOutX = dx * norm;
+        dOutY = dy * norm;
+        d2OutXX = dxx * norm;
+        d2OutXY = dxy * norm;
+        d2OutYY = dyy * norm;
+        return value * norm;
+    }
+
+    // Gradient-only convenience wrapper around SinglePerlinPeriodicDeriv2.
+    float SinglePerlinPeriodicDeriv(int seed, float x, float y,
+        int periodX, int periodY, float& dOutX, float& dOutY) const
+    {
+        float dxx, dxy, dyy;
+        return SinglePerlinPeriodicDeriv2(seed, x, y, periodX, periodY,
+            dOutX, dOutY, dxx, dxy, dyy);
     }
 
     template <typename FNfloat>
