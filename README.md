@@ -38,6 +38,17 @@ Features:
  * Vec: a templated C++ class for constant-length vectors, with support for the usual arithmetic operations and XForm: a class for rigid-body transformations.
  * An OpenGL trackball/arcball implementation, with automatic selection of rotation center.
  * Algorithms for subdivision, smoothing, curvature estimation, triangle stripping, and various other simple mesh manipulations.
+ * Gradient-domain deformation transfer (`include/DeformationTransfer.h`): transfers per-frame deformation from a source triangle mesh onto a differently-tessellated target mesh through face correspondences, with exact anchor constraints.
+
+### Deformation transfer
+
+`trimesh::DeformationTransfer` (header `include/DeformationTransfer.h`, source `libsrc/DeformationTransfer.cc`) migrates an animation from a source mesh to a target mesh of different topology without copying vertex indices and without cracking the surface along per-face seams. The existing `apply_xform`, ICP and mesh editing entry points are unaffected.
+
+ * **Correspondence direction.** Each correspondence maps a *source* rest face onto a *target* rest face (`source_face` -> `target_face`) with a positive `double` weight. The mapping may be many-to-one: several source faces (or several weighted correspondences) can drive the same target face, and every target face must be covered at least once. Correspondences and the anchor vertex set are fixed at construction time.
+ * **Gradient convention.** For a triangle with vertices `p0, p1, p2`, let `e1 = p1 - p0`, `e2 = p2 - p0`, `a = e1 x e2`. The triangle frame is `F = [e1, e2, a / sqrt(|a|)]` — note the normal column uses the *square root of the area* scale, not a unit normal. The per-face source deformation gradient is `S = F_current * F_rest^-1`. A global translation of the source never enters `S`; global rigid motion and uniform scaling are reproduced on the target only through the corresponding anchors.
+ * **Energy.** With `g_i` the 3D barycentric basis gradients of a target rest face, `P` the projector onto its tangent plane and `A` its area, each `solve()` computes the exact constrained minimizer of `E = sum_correspondences A_target * weight * || sum_i x_i g_i^T - S_source * P_target ||_F^2` over the free target vertices, with the anchors held exactly at the positions given for the frame.
+ * **Cost model.** Assembly, anchor elimination and the sparse (never vertex-count-squared) factorization happen once, in the constructor; changing the source pose or the anchor positions only rebuilds the right-hand side. The object owns copies of its rest data, so the input meshes may be modified or destroyed after construction. Open boundaries and multiple connected components are allowed, as long as every component has at least one anchor.
+
 
 The following utility programs are included:
 
