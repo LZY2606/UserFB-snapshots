@@ -1,0 +1,636 @@
+.\" This file is dual-licensed.  Choose whichever you want.
+.\"
+.\" The first licence is a regular 2-clause BSD licence.  The second licence
+.\" is the CC-0 from Creative Commons. It is intended to release Monocypher
+.\" to the public domain.  The BSD licence serves as a fallback option.
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+.\"
+.\" ----------------------------------------------------------------------------
+.\"
+.\" Copyright (c) 2017-2019, 2023 Loup Vaillant
+.\" Copyright (c) 2018 Michael Savage
+.\" Copyright (c) 2017, 2019-2021, 2023 Fabio Scotoni
+.\" All rights reserved.
+.\"
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions are
+.\" met:
+.\"
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\"
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the
+.\"    distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+.\" "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+.\" LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+.\" A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+.\" HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+.\" SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+.\" LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+.\" DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+.\" THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+.\" (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+.\" OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+.\"
+.\" ----------------------------------------------------------------------------
+.\"
+.\" Written in 2017-2021, 2023 by Loup Vaillant, Michael Savage and Fabio Scotoni
+.\"
+.\" To the extent possible under law, the author(s) have dedicated all copyright
+.\" and related neighboring rights to this software to the public domain
+.\" worldwide.  This software is distributed without any warranty.
+.\"
+.\" You should have received a copy of the CC0 Public Domain Dedication along
+.\" with this software.  If not, see
+.\" <https://creativecommons.org/publicdomain/zero/1.0/>
+.\"
+.Dd October 16, 2026
+.Dt CRYPTO_ARGON2 3MONOCYPHER
+.Os
+.Sh NAME
+.Nm crypto_argon2 ,
+.Nm crypto_argon2_init ,
+.Nm crypto_argon2_segment ,
+.Nm crypto_argon2_final
+.Nd password-based key derivation
+.Sh SYNOPSIS
+.In monocypher.h
+.Ft void
+.Fo crypto_argon2
+.Fa "uint8_t *hash"
+.Fa "uint32_t hash_size"
+.Fa "void *work_area"
+.Fa "crypto_argon2_config config"
+.Fa "crypto_argon2_inputs inputs"
+.Fa "crypto_argon2_extras extras"
+.Fc
+.Ft void
+.Fo crypto_argon2_init
+.Fa "crypto_argon2_ctx *ctx"
+.Fa "uint32_t hash_size"
+.Fa "void *work_area"
+.Fa "crypto_argon2_config config"
+.Fa "crypto_argon2_inputs inputs"
+.Fa "crypto_argon2_extras extras"
+.Fc
+.Ft void
+.Fo crypto_argon2_segment
+.Fa "const crypto_argon2_ctx *ctx"
+.Fa "uint32_t pass"
+.Fa "uint32_t slice"
+.Fa "uint32_t lane"
+.Fc
+.Ft void
+.Fo crypto_argon2_final
+.Fa "const crypto_argon2_ctx *ctx"
+.Fa "uint8_t *hash"
+.Fc
+.Pp
+.Fa "extern const crypto_argon2_extras crypto_argon2_no_extras;"
+.Sh DESCRIPTION
+Argon2 is a resource intensive password-based key derivation scheme
+optimised for the typical x86-like processor.
+It runs in constant time with respect to the contents of the password.
+.Pp
+Typical applications are password checking (for online services) and
+key derivation (for encryption).
+Derived keys can be used to encrypt, for example, private keys or
+password databases.
+.Pp
+.Fn crypto_argon2
+computes the hash in the calling thread.
+The parallel interface described below can compute lanes in separate
+threads instead.
+.Pp
+The arguments to
+.Fn crypto_argon2
+are:
+.Bl -tag -width Ds
+.It Fa hash
+The output hash.
+If all parameters to
+.Fn crypto_argon2
+are identical between two calls,
+then the output
+.Fa hash
+is also identical.
+In other words, all input parameters passed to the function influence
+the output value.
+.It Fa hash_size
+Length of
+.Fa hash ,
+in bytes.
+This argument should be set to 32 or 64 for compatibility with the
+.Xr crypto_verify32 3monocypher
+or
+.Xr crypto_verify64 3monocypher
+constant time comparison functions.
+.It Fa work_area
+Temporary buffer for the algorithm, allocated by the caller.
+It must be
+.Fa config.nb_blocks
+× 1024 bytes big and suitably aligned for 64-bit integers.
+If you are not sure how to allocate that buffer, just use
+.Xr malloc 3 .
+.Pp
+The work area is automatically wiped by
+.Fn crypto_argon2 .
+.It Fa config
+A struct of type
+.Vt crypto_argon2_config
+that determines the base parameters of this particular
+instance of Argon2.
+These are domain parameters and remain constant between
+multiple invocations of
+.Fn crypto_argon2 .
+.It Fa inputs
+A struct of type
+.Vt crypto_argon2_inputs
+that contains the actual input parameters.
+.It Fa extras
+A struct of type
+.Vt crypto_argon2_extras
+that contains optional extra input parameters,
+which are not commonly used.
+.El
+.Pp
+The
+.Vt crypto_argon2_config
+struct is defined as follows:
+.Bd -literal -offset indent
+typedef struct {
+    uint32_t algorithm;
+    uint32_t nb_blocks;
+    uint32_t nb_passes;
+    uint32_t nb_lanes;
+} crypto_argon2_config;
+.Ed
+.Pp
+Its members are:
+.Bl -tag -width Ds
+.It Fa algorithm
+This value determines which variant of Argon2 should be used.
+.Dv CRYPTO_ARGON2_D
+indicates Argon2d,
+.Dv CRYPTO_ARGON2_I
+indicates Argon2i,
+.Dv CRYPTO_ARGON2_ID
+indicates Argon2id.
+.It Fa nb_blocks
+The number of blocks for the work area.
+Must be at least 8 ×
+.Fa nb_lanes .
+A value of 100000 (one hundred megabytes) is a good starting point.
+If the computation takes too long, reduce this number.
+If it is too fast, increase it.
+If it is still too fast with all available memory, increase
+.Fa nb_passes .
+.It Fa nb_passes
+The number of passes.
+Must be at least 1.
+A value of 3 is
+.Em strongly
+recommended when using Argon2i;
+any value lower than 3 enables significantly more efficient attacks.
+.It Fa nb_lanes
+The number of lanes, or level of parallelism.
+Must be at least 1.
+With the parallel interface, each lane can be computed in its own
+thread.
+.Fn crypto_argon2
+computes them one after the other.
+.Fa nb_lanes
+is part of the hash:
+changing it changes the output,
+regardless of how many threads compute it.
+.Fa nb_blocks
+must be at least 8 ×
+.Fa nb_lanes .
+.El
+.Pp
+The
+.Vt crypto_argon2_inputs
+struct is defined as follows:
+.Bd -literal -offset indent
+typedef struct {
+    const uint8_t *pass;
+    const uint8_t *salt;
+    uint32_t pass_size;
+    uint32_t salt_size;
+} crypto_argon2_inputs;
+.Ed
+.Pp
+Its members are:
+.Bl -tag -width Ds
+.It Fa pass
+The password to hash.
+It should be wiped with
+.Xr crypto_wipe 3monocypher
+after being hashed.
+.It Fa pass_size
+Length of
+.Fa pass ,
+in bytes.
+.It Fa salt
+A password salt.
+This should be filled with random bytes, generated separately for each
+password to be hashed.
+See
+.Xr intro 3monocypher
+for advice about generating random bytes (use the operating system's
+random number generator).
+.It Fa salt_size
+Length of
+.Fa salt ,
+in bytes.
+Must be at least 8.
+16 is recommended.
+.El
+.Pp
+The
+.Vt crypto_argon2_extras
+struct is defined as follows:
+.Bd -literal -offset indent
+typedef struct {
+    const uint8_t *key;
+    const uint8_t *ad;
+    uint32_t key_size;
+    uint32_t ad_size;
+} crypto_argon2_extras;
+.Ed
+.Pp
+Its members are:
+.Bl -tag -width Ds
+.It Fa key
+A key to use in the hash.
+May be
+.Dv NULL
+if
+.Fa key_size
+is zero.
+The key is generally not needed, but it does have some uses.
+In the context of password derivation, it would be stored separately
+from the password database and would remain secret even if an
+attacker were to steal the database.
+Note that changing the key requires rehashing the user's password,
+which can only be done when the user logs in.
+.It Fa key_size
+Length of
+.Fa key ,
+in bytes.
+Must be zero if there is no key.
+.It Fa ad
+Additional data.
+May be
+.Dv NULL
+if
+.Fa ad_size
+is zero.
+This is additional data that goes into the hash, similar to the
+authenticated encryption construction in
+.Xr crypto_aead_lock 3monocypher .
+.It Fa ad_size
+Length of
+.Fa ad ,
+in bytes.
+Must be zero if there is no additional data.
+.El
+.Pp
+The arguments in the
+.Fa config
+and
+.Fa extras
+structs may overlap or point at the same buffer.
+.Pp
+Use
+.Xr crypto_verify16 3monocypher ,
+.Xr crypto_verify32 3monocypher ,
+or
+.Xr crypto_verify64 3monocypher
+to compare password hashes to prevent timing attacks.
+.Pp
+To select the
+.Fa nb_blocks
+and
+.Fa nb_passes
+parameters, it should first be decided how long the computation should
+take.
+For user authentication, values somewhere between half a second
+(convenient) and several seconds (paranoid) are recommended.
+The computation should use as much memory as can be spared.
+.Pp
+Since parameter selection depends on your hardware, some trial and error
+will be required in order to determine the ideal settings.
+Argon2i with three iterations and 100000 blocks
+(one hundred megabytes of memory)
+is a good starting point.
+So is Argon2id with one iteration and 300000 blocks.
+Adjust
+.Fa nb_blocks
+first.
+If using all available memory is not slow enough, increase
+.Fa nb_passes .
+.Ss Parallel interface
+A parallel interface is provided.
+It splits the work of
+.Fn crypto_argon2
+into segments that can be computed in separate threads.
+Monocypher creates no threads:
+the caller decides which thread computes what.
+This interface uses three steps:
+.Bl -bullet
+.It
+Initialisation with
+.Fn crypto_argon2_init ,
+called once.
+It takes the same arguments as
+.Fn crypto_argon2 ,
+except for
+.Fa hash ,
+initialises the work area,
+and sets up a
+.Ft crypto_argon2_ctx .
+The
+.Fa inputs
+and
+.Fa extras
+are no longer needed once it returns.
+.It
+Computation with
+.Fn crypto_argon2_segment .
+For each pass from 0 to
+.Fa config.nb_passes
+\- 1, then for each slice from 0 to 3,
+call
+.Fn crypto_argon2_segment
+on every lane from 0 to
+.Fa config.nb_lanes
+\- 1.
+The lanes of a slice can be computed in any order, in any thread.
+All lanes must finish a slice before any lane starts the next one.
+The context is only read, and can be shared by all threads.
+.It
+Finalisation with
+.Fn crypto_argon2_final ,
+called once after the last slice of the last pass.
+It writes the hash and wipes the work area.
+.El
+.Pp
+Calling
+.Fn crypto_argon2
+is the same as calling
+.Fn crypto_argon2_init ,
+then
+.Fn crypto_argon2_segment
+on every pass, slice, and lane in order,
+then
+.Fn crypto_argon2_final .
+Both produce the same hash from the same parameters.
+.Sh RETURN VALUES
+These functions return nothing.
+.Sh EXAMPLES
+The following example assumes the existence of
+.Fn arc4random_buf ,
+which fills the given buffer with cryptographically secure random bytes.
+If
+.Fn arc4random_buf
+does not exist on your system, see
+.Xr intro 3monocypher
+for advice about how to generate cryptographically secure random bytes.
+.Pp
+This example shows how to hash a password with the recommended baseline
+parameters:
+.Bd -literal -offset indent
+uint8_t              hash[32];               /* Output hash     */
+uint8_t              salt[16];               /* Random salt     */
+crypto_argon2_config config = {
+    .algorithm = CRYPTO_ARGON2_I,            /* Argon2i         */
+    .nb_blocks = 100000,                     /* 100 megabytes   */
+    .nb_passes = 3,                          /* 3 iterations    */
+    .nb_lanes  = 1                           /* Single-threaded */
+};
+uint8_t password[] = "Okay Password!";
+crypto_argon2_inputs inputs = {
+    .pass      = password,                   /* User password */
+    .salt      = salt,                 /* Salt for the password */
+    .pass_size = sizeof(password) - 1,       /* Password length */
+    .salt_size = 16
+};
+crypto_argon2_extras extras = {0};   /* Extra parameters unused */
+
+/* Allocate work area.
+ * Note the conversion to size_t.
+ * Without it we cannot allocate more than 4GiB.
+ */
+void *work_area = malloc((size_t)config.nb_blocks * 1024);
+if (work_area == NULL) {
+    /* Handle malloc() failure */
+    /* Wipe secrets if they are no longer needed */
+    crypto_wipe(password, sizeof(password));
+} else {
+    arc4random_buf(salt, 16);
+    crypto_argon2(hash, 32, work_area,
+                  config, inputs, extras);
+    /* Wipe secrets if they are no longer needed */
+    crypto_wipe(password, sizeof(password));
+    free(work_area);
+}
+.Ed
+.Pp
+This example hashes a password with 4 lanes,
+using the parallel interface.
+Each call to
+.Fn crypto_argon2_segment
+in the inner loop may run in its own thread:
+.Bd -literal -offset indent
+uint8_t              hash[32];               /* Output hash     */
+uint8_t              salt[16];               /* Random salt     */
+crypto_argon2_config config = {
+    .algorithm = CRYPTO_ARGON2_I,            /* Argon2i         */
+    .nb_blocks = 100000,                     /* 100 megabytes   */
+    .nb_passes = 3,                          /* 3 iterations    */
+    .nb_lanes  = 4                           /* 4 lanes         */
+};
+uint8_t password[] = "Okay Password!";
+crypto_argon2_inputs inputs = {
+    .pass      = password,                   /* User password */
+    .salt      = salt,                 /* Salt for the password */
+    .pass_size = sizeof(password) - 1,       /* Password length */
+    .salt_size = 16
+};
+crypto_argon2_ctx ctx;
+uint32_t pass, slice, lane;
+
+void *work_area = malloc((size_t)config.nb_blocks * 1024);
+if (work_area == NULL) {
+    /* Handle malloc() failure */
+    /* Wipe secrets if they are no longer needed */
+    crypto_wipe(password, sizeof(password));
+} else {
+    arc4random_buf(salt, 16);
+    crypto_argon2_init(&ctx, 32, work_area,
+                       config, inputs, crypto_argon2_no_extras);
+    /* Inputs are no longer needed after init: wipe secrets */
+    crypto_wipe(password, sizeof(password));
+    for (pass = 0; pass < config.nb_passes; pass++) {
+        for (slice = 0; slice < 4; slice++) {
+            /* Each lane may run in its own thread */
+            for (lane = 0; lane < config.nb_lanes; lane++) {
+                crypto_argon2_segment(&ctx, pass, slice, lane);
+            }
+            /* Sync point: wait for all lanes to finish */
+        }
+    }
+    crypto_argon2_final(&ctx, hash);  /* Also wipes work_area */
+    free(work_area);
+}
+.Ed
+.Pp
+This example shows how one might implement Argon2 using pthreads.
+Because of the dependencies,
+it cannot be included in Monocypher itself.
+.Bd -literal -offset indent
+#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+
+typedef struct {
+    pthread_t          thread;
+    pthread_barrier_t *barrier;
+    crypto_argon2_ctx *ctx;
+    uint32_t           lane;
+} thread_data;
+
+static void *argon2_lane(void *ptr)
+{
+    thread_data *data      = ptr;
+    uint32_t     lane      = data->lane;
+    uint32_t     nb_passes = data->ctx->config.nb_passes;
+    for (uint32_t pass = 0; pass < nb_passes; pass++) {
+        for (uint32_t slice = 0; slice < 4; slice++) {
+            /* Compute current segment */
+            crypto_argon2_segment(data->ctx, pass, slice, lane);
+
+            /* Wait for other threads to do their own segment */
+            int code = pthread_barrier_wait(data->barrier);
+            assert(code == 0 ||
+                   code == PTHREAD_BARRIER_SERIAL_THREAD);
+        }
+    }
+    return NULL;
+}
+
+/* Argon2, truly parallel.
+ *
+ * May fail allocation or pthreads calls.
+ * Possible return values are:
+ * - 0: success
+ * - 1: failure: malloc()
+ * - 2: failure: pthread_barrier_init()
+ * - 3: failure: pthread_create()
+*/
+int argon2_phtreads(uint8_t *hash, uint32_t hash_size,
+                    crypto_argon2_config config,
+                    crypto_argon2_inputs inputs,
+                    crypto_argon2_extras extras)
+{
+    /* Allocate memory (work area and thread context) */
+    int          error     = 0;
+    size_t       work_size = config.nb_blocks * 1024;
+    size_t       data_size = config.nb_lanes  * sizeof(thread_data);
+    void        *work_area = malloc(work_size);
+    thread_data *lane_data = malloc(data_size);
+    if (work_area == NULL || lane_data == NULL) {
+        error = 1;
+        goto free;
+    }
+
+    /* Init synchronisation barrier */
+    pthread_barrier_t barrier;
+    if (pthread_barrier_init(&barrier, NULL, config.nb_lanes)) {
+        errno = error;
+        error = 2;
+        goto free;
+    }
+
+    /* Init Argon 2 */
+    crypto_argon2_ctx ctx;
+    crypto_argon2_init(&ctx, hash_size, work_area,
+                       config, inputs, extras);
+
+    /* Launch worker threads */
+    for (size_t lane = 0; lane < config.nb_lanes; lane++) {
+        lane_data[lane].barrier = &barrier;
+        lane_data[lane].ctx     = &ctx;
+        lane_data[lane].lane    = lane;
+        if (pthread_create(&lane_data[lane].thread, NULL,
+                           argon2_lane, lane_data + lane)) {
+            /* Could not create thread, stop the others */
+            for (size_t i = 0; i < lane; i++) {
+                int err = pthread_cancel(lane_data[i].thread);
+                assert(err != 0);
+            }
+            for (size_t i = 0; i < lane; i++) {
+                int err = pthread_join(lane_data[i].thread, NULL);
+                assert(err != 0);
+            }
+            errno = error;
+            error = 3;
+            goto barrier;
+        }
+    }
+
+    /* Wait for worker threads */
+    for (size_t lane = 0; lane < config.nb_lanes; lane++) {
+        int err = pthread_join(lane_data[lane].thread, NULL);
+        assert(err != 0);
+    }
+
+    crypto_argon2_final(&ctx, hash);
+
+barrier:
+    pthread_barrier_destroy(&barrier);
+free:
+    free(work_area);
+    free(lane_data);
+    return error;
+}
+.Ed
+.Sh SEE ALSO
+.Xr crypto_aead_lock 3monocypher ,
+.Xr crypto_verify16 3monocypher ,
+.Xr crypto_wipe 3monocypher ,
+.Xr intro 3monocypher
+.Sh STANDARDS
+These functions implement Argon2 as described in RFC 9106.
+.Sh HISTORY
+In Monocypher 0.1,
+.Fn crypto_argon2i
+implemented Argon2i and had all extra parameters as input.
+It was then split into a
+.Fn crypto_argon2i_general
+and a simplified
+.Fn crypto_argon2i
+function in Monocypher 1.1.0.
+Both were replaced by
+.Fn crypto_argon2
+in Monocypher 4.0.0.
+The
+.Fn crypto_argon2_init ,
+.Fn crypto_argon2_segment ,
+and
+.Fn crypto_argon2_final
+functions first appeared in Monocypher 4.1.0.
+.Sh CAVEATS
+Monocypher does not perform any input validation.
+Any deviation from the algorithm constants,
+specified input and output length ranges results
+in
+.Sy undefined behaviour .
+Make sure your inputs are correct.
