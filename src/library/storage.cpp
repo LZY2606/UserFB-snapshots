@@ -302,6 +302,94 @@ namespace Cubiquity
 		return mNodeVector.size() - 1; // Return position of new node
 	}
 
+	namespace
+	{
+		// Compacts the union of several history roots into a fresh node vector while
+		// hash-consing identical nodes. Unlike the single-root merge() this does not
+		// scribble visited markers into the source store, so the source remains valid
+		// until the caller chooses to replace it (and compactInto() can leave it
+		// untouched entirely).
+		class MultiRootCompactor
+		{
+		public:
+			MultiRootCompactor(const NodeVector& source, NodeVector& destination)
+				: mSource(source)
+				, mDestination(destination)
+				, mRemap(source.size(), InvalidNodeIndex)
+			{
+				// 'destination' already contains the MaterialCount identity nodes.
+				mCanonical.reserve(source.size());
+			}
+
+			u32 compact(u32 oldIndex)
+			{
+				// Material nodes are shared identity entries in every store.
+				if (oldIndex < MaterialCount) {
+					return oldIndex;
+				}
+
+				assert(oldIndex < mSource.size() && "History root points outside NodeStore");
+				u32& cached = mRemap[oldIndex];
+				if (cached != InvalidNodeIndex) {
+					return cached;
+				}
+
+				// Rebuild the node with its children already remapped into the
+				// destination coordinate space.
+				Node rebuilt;
+				for (int childId = 0; childId < 8; childId++) {
+					rebuilt[childId] = compact(mSource[oldIndex][childId]);
+				}
+
+				// A node whose eight children are the same material is just that
+				// material's identity node.
+				if (isMaterialNode(rebuilt)) {
+					return cached = rebuilt[0];
+				}
+
+				// Hash-cons: reuse an existing destination node with identical content.
+				auto it = mCanonical.find(rebuilt);
+				if (it != mCanonical.end()) {
+					return cached = it->second;
+				}
+
+				u32 newIndex = static_cast<u32>(mDestination.size());
+				mDestination.push_back(rebuilt);
+				mCanonical.emplace(rebuilt, newIndex);
+				return cached = newIndex;
+			}
+
+		private:
+			const NodeVector& mSource;
+			NodeVector& mDestination;
+			std::vector<u32> mRemap; // Old source index -> compacted destination index
+			std::unordered_map<Node, u32, NodeHasher> mCanonical;
+		};
+	}
+
+	void NodeStore::compactInto(NodeStore& destination, const std::vector<u32>& roots,
+		std::vector<u32>& remappedRoots) const
+	{
+		MultiRootCompactor compactor(mNodeVector, destination.mNodeVector);
+
+		remappedRoots.resize(roots.size());
+		for (size_t i = 0; i < roots.size(); i++) {
+			remappedRoots[i] = compactor.compact(roots[i]);
+		}
+
+		// Every node in the compacted destination is a canonical shared node.
+		destination.mSharedNodesEnd = static_cast<u32>(destination.mNodeVector.size());
+	}
+
+	void NodeStore::compactRoots(const std::vector<u32>& roots, std::vector<u32>& remappedRoots)
+	{
+		NodeStore destination; // Fresh store with just the material identity nodes.
+		compactInto(destination, roots, remappedRoots);
+
+		mNodeVector = std::move(destination.mNodeVector);
+		mSharedNodesEnd = mNodeVector.size(); // Everything is now potentially shared
+	}
+
 	void NodeStore::print(std::ostream& os)
 	{
 		for (u32 i = 0; i < mNodeVector.size(); i++)
@@ -342,7 +430,7 @@ namespace Cubiquity
 
 	void Volume::fill(MaterialId matId)
 	{
-		setRootNodeIndex(matId);
+		setRootNodeIndex(matId); // Advances the revision via the root setter.
 	}
 
 	u32 Volume::rootNodeIndex() const
@@ -353,6 +441,12 @@ namespace Cubiquity
 	void Volume::setRootNodeIndex(u32 newRootNodeIndex)
 	{
 		mRootNodeIndices[mCurrentRoot] = newRootNodeIndex;
+
+		// Every root assignment is treated as an editing epoch. This is deliberately
+		// unconditional: an edit can mutate nodes in place (or a compaction can remap
+		// a root to the same number), so comparing root integers alone would miss the
+		// change. RaycastContext caches key off this revision.
+		++mRevision;
 	}
 
 	void Volume::checkpoint()
@@ -368,12 +462,17 @@ namespace Cubiquity
 		// Store it
 		mRootNodeIndices.push_back(newRoot);
 		mCurrentRoot++;
+
+		// The new root is a freshly appended node (with its own number), so any
+		// cached SubDAGs which referenced the previous root must be rebuilt.
+		++mRevision;
 	}
 
 	void Volume::undo()
 	{
 		if (mCurrentRoot > 0) {
 			mCurrentRoot--;
+			++mRevision; // The current root (and hence the visible graph) changed.
 		}
 	}
 
@@ -381,14 +480,27 @@ namespace Cubiquity
 	{
 		if (mCurrentRoot < mRootNodeIndices.size() - 1)	{
 			mCurrentRoot++;
+			++mRevision; // The current root (and hence the visible graph) changed.
 		}
 	}
 
 	void Volume::bake()
 	{
 		Cubiquity::Timer timer;
-		u32 newRootIndex = mNodeStore.merge(rootNodeIndex());
-		setRootNodeIndex(newRootIndex);
+
+		// Compact the *union* of every history position - past, current and any
+		// redo future - so that undo/redo keep working after compression. Each
+		// root is remapped into the single shared, hash-consed NodeStore, and
+		// nodes reachable from no retained root are released. The current
+		// history cursor is untouched (the vector length is unchanged).
+		std::vector<u32> remappedRoots;
+		mNodeStore.compactRoots(mRootNodeIndices, remappedRoots);
+		mRootNodeIndices.swap(remappedRoots);
+
+		// Compaction renumbers nodes (and may leave the current root number
+		// coincidentally unchanged), so caches keyed on node indices must refresh.
+		++mRevision;
+
 		log_debug("Baked %u nodes in %.3f seconds",
 			mNodeStore.unsharedNodesEnd(), timer.elapsed_seconds());
 	}
@@ -401,7 +513,7 @@ namespace Cubiquity
 
 		const int rootHeight = log_base_2(VolumeSideLength);
 		u32 newRootNodeIndex = setVoxel(ux, uy, uz, matId, rootNodeIndex(), rootHeight);
-		setRootNodeIndex(newRootNodeIndex);
+		setRootNodeIndex(newRootNodeIndex); // Bumps the revision even if the root number is unchanged.
 	}
 
 	// I previously had iterative versions of ths function which do perform
@@ -440,7 +552,7 @@ namespace Cubiquity
 	void Volume::combine(const Volume& rhsVolume, const MaterialCombiner& combiner)
 	{
 		u32 newRootNodeIndex = combine(rhsVolume, rhsVolume.rootNodeIndex(), rootNodeIndex(), combiner);
-		setRootNodeIndex(newRootNodeIndex);
+		setRootNodeIndex(newRootNodeIndex); // Advances the revision via the root setter.
 	}
 
 	// Fixme - This function can prbably be more efficient. Firstly through better early out when whole nodes are full/empty, and also
@@ -506,38 +618,58 @@ namespace Cubiquity
 	{
 		std::ifstream file(filename, std::ios::binary);
 
-		// FIXME - What should we do for error handling in this function? Return codes or exceptions?
+		// A file which cannot be opened must leave the current scene and its
+		// undo/redo history completely untouched.
 		if(!file.is_open())
 		{
 			return false;
 		}
 
-		u32 rootNodeIndex;
-		file.read(reinterpret_cast<char*>(&rootNodeIndex), sizeof(rootNodeIndex));
+		u32 fileRootNodeIndex;
+		file.read(reinterpret_cast<char*>(&fileRootNodeIndex), sizeof(fileRootNodeIndex));
+		if (!file)
+		{
+			return false; // Truncated/unreadable header: keep the existing scene.
+		}
 
 		mNodeStore.read(file);
 
+		u32 rootNodeIndex = fileRootNodeIndex;
 		if (rootNodeIndex >= MaterialCount)
 		{
 			rootNodeIndex += mNodeStore.sharedNodesBegin() - MaterialCount;
 		}
 
-		setRootNodeIndex(rootNodeIndex);
+		// A successful load replaces the history with a brand-new single-scene
+		// history. In particular, old versions from the previous scene must no
+		// longer be reachable through undo/redo.
+		mRootNodeIndices.clear();
+		mRootNodeIndices.push_back(rootNodeIndex);
+		mCurrentRoot = 0;
+
+		// The node store has been replaced and root numbers may differ, so any
+		// cached raycast SubDAGs must be rebuilt on the next query.
+		++mRevision;
 
 		return true;
 	}
 
 	void Volume::save(const std::string& filename)
 	{
-		bake(); // Possibly should be here, not part of saving?
+		// Serialise only the *current* scene, in the original file layout
+		// (root index followed by the shared node array). The compression needed
+		// to produce a compact file is performed on a throw-away snapshot of the
+		// current root: the live NodeStore and the whole undo/redo history (and
+		// any raycast caches referencing its node numbers) are left untouched.
+		NodeStore snapshot;
+		std::vector<u32> snapshotRoots;
+		const u32 currentRoot = rootNodeIndex();
+		mNodeStore.compactInto(snapshot, std::vector<u32>{ currentRoot }, snapshotRoots);
+		const u32 fileRoot = snapshotRoots.front();
 
-		u32 root = rootNodeIndex();
-		const Node& data = mNodeStore[mNodeStore.sharedNodesBegin()];
-
-		std::ofstream file;
-		file = std::ofstream(filename, std::ios::out | std::ios::binary);
-		file.write(reinterpret_cast<const char*>(&root), sizeof(root));
-		mNodeStore.write(file);
+		std::ofstream file(filename, std::ios::out | std::ios::binary);
+		file.write(reinterpret_cast<const char*>(&fileRoot), sizeof(fileRoot));
+		snapshot.write(file);
 		file.close();
 	}
 
@@ -573,6 +705,11 @@ namespace Cubiquity
 		const u32 getRootNodeIndex(const Volume& volume)
 		{
 			return volume.rootNodeIndex();
+		}
+
+		const std::vector<u32>& getHistoryRoots(const Volume& volume)
+		{
+			return volume.mRootNodeIndices;
 		}
 	}
 }

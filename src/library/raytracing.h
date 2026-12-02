@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 
 namespace Cubiquity
@@ -74,6 +75,64 @@ namespace Cubiquity
 		float ray_dir_x, float ray_dir_y, float ray_dir_z,
 		bool computeSurfaceProperties, float maxFootprint = MAX_FOOTPRINT_DISABLED);
 	RayVolumeIntersection intersectVolume(const Volume& volume, const SubDAGArray& subDAGs, Ray3f ray, bool computeSurfaceProperties, float maxFootprint = MAX_FOOTPRINT_DISABLED);
+
+	// Owns a cached SubDAGArray for one Volume and drives the epoch-based cache
+	// invalidation used by the intersectVolume() overloads below.
+	//
+	// The caller keeps the context alive (and the Volume must outlive its last
+	// use of it). It is default-constructible and starts unbound: the first
+	// query prepares the cache, and it is prepared again only when the context
+	// is rebound to a different Volume or that Volume's revision has advanced
+	// (see Volume::revision()). Consecutive queries against an unchanged Volume
+	// reuse the cached SubDAGArray, so a steady render/pick loop pays the
+	// findSubDAGs() cost once per editing epoch rather than once per ray.
+	//
+	// Node indices alone are not a sufficient change marker: edits can modify
+	// nodes in place and compaction can remap a root to the same number it had
+	// before. The revision is therefore advanced conservatively by every public
+	// editing operation; multiple edits followed by a single query still prepare
+	// exactly once.
+	class RaycastContext
+	{
+	public:
+		RaycastContext() = default;
+
+		// Returns the cached SubDAGArray, rebuilding it when necessary.
+		const SubDAGArray& ensurePrepared(const Volume& volume)
+		{
+			if (mVolume != &volume || mRevision != volume.revision())
+			{
+				mSubDAGs = findSubDAGs(Internals::getNodes(volume), Internals::getRootNodeIndex(volume));
+				mVolume = &volume;
+				mRevision = volume.revision();
+				++mPreparationCount;
+			}
+			return mSubDAGs;
+		}
+
+		// Number of times the cache has actually been (re)built.
+		u64 preparationCount() const { return mPreparationCount; }
+
+		// The Volume currently bound to this context (nullptr before first use).
+		const Volume* boundVolume() const { return mVolume; }
+
+	private:
+		const Volume* mVolume = nullptr;
+		u64 mRevision = std::numeric_limits<u64>::max(); // Force preparation on first query.
+		SubDAGArray mSubDAGs{};
+		u64 mPreparationCount = 0;
+	};
+
+	// Convenience overloads which obtain the SubDAGArray from a caller-owned
+	// RaycastContext instead of requiring the caller to run findSubDAGs(). The
+	// parameter lists match the manual SubDAGArray overloads apart from the
+	// cache argument; both the six-float and Ray3f entry points are provided.
+	RayVolumeIntersection intersectVolume(const Volume& volume, RaycastContext& context,
+		float ray_orig_x, float ray_orig_y, float ray_orig_z,
+		float ray_dir_x, float ray_dir_y, float ray_dir_z,
+		bool computeSurfaceProperties, float maxFootprint = MAX_FOOTPRINT_DISABLED);
+	RayVolumeIntersection intersectVolume(const Volume& volume, RaycastContext& context, Ray3f ray,
+		bool computeSurfaceProperties, float maxFootprint = MAX_FOOTPRINT_DISABLED);
 
 	RayVolumeIntersection traceRayRef(Volume& volume,
 		float ray_orig_x, float ray_orig_y, float ray_orig_z,

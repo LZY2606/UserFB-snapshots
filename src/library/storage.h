@@ -98,6 +98,23 @@ namespace Cubiquity
 			u32 merge(u32 index);
 			u32 merge_node(u32 nodeIndex, NodeVector& merged_node_vector);
 
+			// Compact the union of all the given history roots into one canonical
+			// (hash-consed) store. Every root index is remapped to its position in
+			// the resulting store and returned in 'remappedRoots'. Nodes which are
+			// not reachable from any of the roots are released. Identical subgraphs
+			// (including those shared between different history versions) are merged
+			// so the versions keep sharing a single NodeStore instead of each getting
+			// a private copy of the volume. Material nodes (indices < MaterialCount)
+			// are identity entries and pass through unchanged.
+			void compactRoots(const std::vector<u32>& roots, std::vector<u32>& remappedRoots);
+
+			// Like compactRoots() but builds the compacted graph inside the supplied
+			// (fresh, material-initialised) 'destination' store without modifying this
+			// one. Used by save() to serialise only the current scene while leaving
+			// the live history and its node indices untouched.
+			void compactInto(NodeStore& destination, const std::vector<u32>& roots,
+				std::vector<u32>& remappedRoots) const;
+
 			const void* rawBytesPtr() const { return mNodeVector.data(); }
 			u32 rawBytesCount() const { return mNodeVector.size() * sizeof(mNodeVector[0]); }
 
@@ -128,6 +145,11 @@ namespace Cubiquity
 		const NodeStore& getNodes(const Volume& volume);
 		//u32& getRootNodeIndex(Volume& volume);
 		const u32 getRootNodeIndex(const Volume& volume);
+
+		/// All root indices which make up the undo/redo history (past, current and
+		/// future positions). Advanced/validation use only; compaction remaps these
+		/// in place so every retained version keeps pointing at a valid node graph.
+		const std::vector<u32>& getHistoryRoots(const Volume& volume);
 	}
 
 	typedef std::function<MaterialId(MaterialId, MaterialId)> MaterialCombiner;
@@ -174,7 +196,15 @@ namespace Cubiquity
 
 		void bake();
 
-		u32 countNodes() const { return mNodeStore.countNodes(rootNodeIndex()); };
+		// Monotonic generation counter. It is advanced (conservatively) by every
+		// public operation which can change the voxel graph or the history cursor
+		// (setVoxel, fill, checkpoint, undo, redo, combine, bake and a successful
+		// load). Raycast caches use it together with the Volume identity to decide
+		// when SubDAGs must be rebuilt; node indices alone are not sufficient because
+		// an edit can mutate nodes in place and compaction can reuse root numbers.
+		u64 revision() const { return mRevision; }
+
+		u32 countNodes() const { return mNodeStore.countNodes(rootNodeIndex()); }
 
 		bool load(const std::string& filename);
 		void save(const std::string& filename);
@@ -187,13 +217,15 @@ namespace Cubiquity
 		friend const Internals::NodeStore& Internals::getNodes(const Volume& volume);
 		//friend u32& Internals::getRootNodeIndex(Volume& volume);
 		friend const u32 Internals::getRootNodeIndex(const Volume& volume);
-		
+		friend const std::vector<u32>& Internals::getHistoryRoots(const Volume& volume);
+
 	public:
 		Internals::NodeStore mNodeStore;
 
 	private:
 		std::vector<u32> mRootNodeIndices;
 		int mCurrentRoot = 0;
+		u64 mRevision = 0;
 	};
 
 	// Implementation of templatised accessors

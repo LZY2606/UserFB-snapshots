@@ -477,6 +477,26 @@ namespace Cubiquity
 		return intersection;
 	}
 
+	RayVolumeIntersection intersectVolume(const Volume& volume, RaycastContext& context,
+		float ray_orig_x, float ray_orig_y, float ray_orig_z,
+		float ray_dir_x, float ray_dir_y, float ray_dir_z,
+		bool computeSurfaceProperties, float maxFootprint)
+	{
+		return intersectVolume(volume, context,
+			Ray3f(vec3(ray_orig_x, ray_orig_y, ray_orig_z), vec3(ray_dir_x, ray_dir_y, ray_dir_z)),
+			computeSurfaceProperties, maxFootprint);
+	}
+
+	RayVolumeIntersection intersectVolume(const Volume& volume, RaycastContext& context, Ray3f ray,
+		bool computeSurfaceProperties, float maxFootprint)
+	{
+		// Refresh the cached SubDAGArray only on the first query, after a Volume
+		// edit/compaction/load advanced the revision, or when rebound to another
+		// Volume. Stable scenes take the cached path.
+		const SubDAGArray& subDAGs = context.ensurePrepared(volume);
+		return intersectVolume(volume, subDAGs, ray, computeSurfaceProperties, maxFootprint);
+	}
+
 	class IntersectionFinder
 	{
 	public:
