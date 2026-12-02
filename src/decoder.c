@@ -200,6 +200,9 @@ static void parse_ltc(LTCDecoder *d, unsigned char bit, ltc_off_t offset, ltc_of
 			d->queue[d->queue_write_off].sample_min = d->snd_to_biphase_min;
 			d->queue[d->queue_write_off].sample_max = d->snd_to_biphase_max;
 
+			/* Pair the measured grid with this exact queue slot. */
+			ltc_clock_attach(d, d->queue_write_off, 0);
+
 			d->queue_write_off++;
 
 		}
@@ -256,6 +259,10 @@ static void parse_ltc(LTCDecoder *d, unsigned char bit, ltc_off_t offset, ltc_of
 			d->queue[d->queue_write_off].sample_min = d->snd_to_biphase_min;
 			d->queue[d->queue_write_off].sample_max = d->snd_to_biphase_max;
 
+			/* Pair the reversed-label grid (recording time order)
+			 * with this exact queue slot. */
+			ltc_clock_attach(d, d->queue_write_off, 1);
+
 			d->queue_write_off++;
 		}
 		d->bit_cnt = 0;
@@ -305,6 +312,12 @@ void decode_ltc(LTCDecoder *d, ltcsnd_sample_t *sound, size_t size, ltc_off_t po
 			   (  d->snd_to_biphase_state && (sound[i] > max_threshold) )
 			|| ( !d->snd_to_biphase_state && (sound[i] < min_threshold) )
 		   ) {
+
+			/* Exact measured transition coordinate for the clocked-grid
+			 * path: the raw detector edge (first sample of the new
+			 * level), not the smoothed period estimate. */
+			ltc_clock_note_edge(d, posinfo + (ltc_off_t)i,
+					(sound[i] >= SAMPLE_CENTER) ? 1 : 0);
 
 			/* If the sample count has risen above the biphase length limit */
 			if (d->snd_to_biphase_cnt > d->snd_to_biphase_lmt) {

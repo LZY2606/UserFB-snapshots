@@ -313,6 +313,48 @@ struct LTCFrameExt {
 typedef struct LTCFrameExt LTCFrameExt;
 
 /**
+ * Measured bit-grid of one captured LTC frame, taken from the actual
+ * sample-axis transition positions found while decoding the recording.
+ *
+ * Unlike \ref LTCFrameExt.biphase_tics (a smoothed tracker estimate of the
+ * inter-bit period), every entry in \a edge is an exact sample coordinate
+ * observed in the input stream.  The coordinates are absolute on the same
+ * axis as the \c posinfo argument passed to \ref ltc_decoder_write (they may
+ * be larger than 2^32).
+ *
+ * \a edge holds 81 boundaries for the 80 complete bit periods of the
+ * frame, in recording (time) order:
+ *   - edge[0] is the start of bit 0 (the first sample of the frame's grid),
+ *   - edge[k] is the start of bit k for 0 <= k < 80,
+ *   - edge[80] is the exclusive end of bit 79, i.e. the start of the next
+ *     bit boundary.
+ * All entries are strictly increasing and every bit spans at least two
+ * samples (edge[k+1] - edge[k] >= 2).
+ *
+ * \a start_high is the logic level of the sample at edge[0]: 1 if that
+ * sample is the high level, 0 if it is the low level.  It records the
+ * polarity of the recording as-is (an overall inverted recording yields
+ * the opposite value).
+ *
+ * When a frame is queued but the decoder has not yet accumulated enough
+ * observed transitions to anchor the exact grid (e.g. the very first frame
+ * of a stream that starts mid-cell), \a valid is 0 and all other fields are
+ * zeroed.  Such frames are still returned normally by
+ * \ref ltc_decoder_read_clocked.  A \a valid == 1 clock always carries the
+ * precise grid for the frame returned alongside it.
+ */
+struct LTCFrameClock {
+	ltc_off_t edge[LTC_FRAME_BIT_COUNT + 1]; /**< exact bit boundaries, 81 entries */
+	int valid;                                /**< 1 if edge[]/start_high hold a measured grid */
+	unsigned char start_high;                 /**< level (1=high, 0=low) of the sample at edge[0] */
+};
+
+/**
+ * see \ref LTCFrameClock
+ */
+typedef struct LTCFrameClock LTCFrameClock;
+
+/**
  * Human readable time representation, decimal values.
  */
 struct SMPTETimecode {
@@ -496,6 +538,36 @@ void ltc_decoder_write_u16(LTCDecoder *d, unsigned short *buf, size_t size, ltc_
  * @return 1 on success or 0 when no frames queued.
  */
 int ltc_decoder_read(LTCDecoder *d, LTCFrameExt *frame);
+
+/**
+ * Retrieve the next decoded frame together with its measured bit-grid.
+ *
+ * This consumes the exact same internal queue as \ref ltc_decoder_read:
+ * each successful call removes one queued entry and returns the frame and
+ * the \ref LTCFrameClock captured for that same entry.  The two read
+ * functions may be used alternately; queue wrap-around keeps frame and
+ * clock paired because both are stored in the same ring slot.
+ *
+ * When the queue is empty the function returns 0 and leaves \a frame and
+ * \a clock untouched.  A queued frame without enough observed history is
+ * returned with \a clock->valid == 0 and the rest of \a clock zeroed; the
+ * frame itself is delivered exactly as with \ref ltc_decoder_read.
+ *
+ * The grid is measured from the raw transition positions observed in the
+ * input; it is never reconstructed from the nominal frame rate or from
+ * the smoothed \ref LTCFrameExt.biphase_tics estimates, and no complete
+ * recording is buffered.
+ *
+ * Reverse-played frames are matched back to the 80 bit cells of the label
+ * they occupy in recording order; cells belonging to adjacent frames are
+ * never mixed into the grid.
+ *
+ * @param d decoder handle
+ * @param frame the decoded LTC frame is copied there (may not be NULL)
+ * @param clock the measured grid for the frame is copied there (may not be NULL)
+ * @return 1 on success, 0 when no frame is queued, -1 on invalid arguments
+ */
+int ltc_decoder_read_clocked(LTCDecoder *d, LTCFrameExt *frame, LTCFrameClock *clock);
 
 /**
  * Remove all LTC frames from the internal queue.
@@ -893,6 +965,69 @@ void ltc_encoder_encode_reversed_frame(LTCEncoder *e);
  * @param standard If 1 (aka LTC_TV_625_50) , the 25fps mode (bit 59 - aka binary_group_flag_bit2) is used, otherwise the 30fps, 24fps mode (bit 27 -- biphase_mark_phase_correction) is set or cleared.
  */
 void ltc_frame_set_parity(LTCFrame *frame, enum LTC_TV_STANDARD standard);
+
+/**
+ * Render a new LTC label onto a measured, uneven bit-grid.
+ *
+ * Unlike the regular encoder (which synthesizes a nominal, smoothed clock),
+ * this writes an unfiltered two-level 8-bit PCM waveform whose bit starts
+ * stay exactly on the boundaries of \a clock.  It is intended for replacing
+ * the LTC label of a re-cut recording while preserving the original sample
+ * axis grid (and hence the speed variation of the recording).
+ *
+ * Waveform rules:
+ *  - The output covers the clock span: \a length must equal
+ *    (clock->edge[80] - clock->edge[0]).  Exactly \a length samples are
+ *    written to \a output; no bit start is moved.
+ *  - The first sample (at edge[0]) is \a high when clock->start_high is 1
+ *    and \a low when it is 0.
+ *  - At every bit start the level toggles.  For a bit whose value is 1 an
+ *    additional toggle happens at offset floor(width/2) inside that bit
+ *    (width = edge[k+1]-edge[k]).  The result is a perfect square
+ *    bi-phase-mark waveform without filtering.
+ *  - For \a reverse == 0 the label's bits 0..79 are sent in order; for
+ *    \a reverse == 1 bits 79..0 are sent (matching a reverse recording's
+ *    grid).  The first 64 bits are taken from the LTCFrame fields in the
+ *    order defined by this header; the fixed forward sync word send order
+ *    for bits 64..79 is 0011111111111101.  The label's sync_word field may
+ *    be either 0xBFFC (the little-endian/forward-initialized
+ *    representation used by ltc_frame_reset) or 0xFCBF (the representation
+ *    produced by reverse decoding); both are normalized to the canonical
+ *    forward sync bit order before the optional reverse send.
+ *  - A private copy of \a label is made and its parity bit is corrected for
+ *    \a standard with \ref ltc_frame_set_parity; all other label and user
+ *    bits are preserved.  The caller's LTCFrame is never modified.
+ *  - Because the grid and the corrected parity preserve the word phase, the
+ *    level at the frame boundaries stays continuous with the untouched
+ *    adjacent frames of the recording.
+ *
+ * Parameter rules (any violation returns -1 and leaves \a output untouched):
+ *  - \a label, \a clock and \a output must be non-NULL.
+ *  - clock->valid must be 1; clock->start_high must be 0 or 1.
+ *  - clock->edge[] must be strictly increasing and every bit width
+ *    (edge[k+1]-edge[k]) must be at least 2 samples.  All span arithmetic
+ *    is overflow-checked; absolute positions may exceed 2^32.
+ *  - \a standard must be one of the four \ref LTC_TV_STANDARD values.
+ *  - \a reverse must be 0 or 1.
+ *  - \a low and \a high are 8-bit sample levels with low < 128 < high.
+ *  - label->sync_word must be 0xBFFC or 0xFCBF.
+ *  - \a length must match the (overflow-checked) clock span exactly.
+ *
+ * @param label the new timecode/user-bit label (not modified)
+ * @param clock measured grid, typically from ltc_decoder_read_clocked()
+ * @param standard TV standard selecting the parity bit position
+ * @param reverse 0 for forward send order, 1 for reversed send order
+ * @param low low 8-bit sample level (< 128)
+ * @param high high 8-bit sample level (> 128)
+ * @param output destination buffer of at least \a length bytes
+ * @param length number of samples to render, must equal the clock span
+ * @return 0 on success, -1 on invalid arguments, mismatched length or
+ *         span overflow (output is then left unchanged)
+ */
+int ltc_encoder_render_clocked(const LTCFrame *label, const LTCFrameClock *clock,
+		enum LTC_TV_STANDARD standard, int reverse,
+		ltcsnd_sample_t low, ltcsnd_sample_t high,
+		ltcsnd_sample_t *output, size_t length);
 
 /**
  * Parse Binary Coded Group Flags into standard independent format:

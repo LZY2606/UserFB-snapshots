@@ -52,6 +52,12 @@ LTCDecoder* ltc_decoder_create(int apv, int queue_len) {
 		free(d);
 		return NULL;
 	}
+	d->clock_queue = (LTCFrameClock*) calloc(d->queue_len, sizeof(LTCFrameClock));
+	if (!d->clock_queue) {
+		free(d->queue);
+		free(d);
+		return NULL;
+	}
 	d->biphase_state = 1;
 	d->snd_to_biphase_period = apv / 80;
 	d->snd_to_biphase_lmt = (d->snd_to_biphase_period * 3) / 4;
@@ -67,6 +73,7 @@ LTCDecoder* ltc_decoder_create(int apv, int queue_len) {
 int ltc_decoder_free(LTCDecoder *d) {
 	if (!d) return 1;
 	if (d->queue) free(d->queue);
+	if (d->clock_queue) free(d->clock_queue);
 	free(d);
 
 	return 0;
