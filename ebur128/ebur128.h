@@ -415,6 +415,107 @@ int ebur128_prev_true_peak(ebur128_state* st,
  */
 int ebur128_relative_threshold(ebur128_state* st, double* out);
 
+/** \struct ebur128_overrun_event
+ *  \brief A finished true-peak threshold overrun event.
+ *
+ *  All positions are quarter-frame phase coordinates: input frame `n`,
+ *  interpolation phase `f` (0..3) maps to coordinate `4 * n + f`. The
+ *  coordinates are relative to the first input frame (frame 0) and have
+ *  the group delay of the interpolation filter already subtracted, so they
+ *  line up with the input timeline. The event covers the half-open
+ *  interval [start, end): the phase at `end` is the first phase at or
+ *  below the low threshold and no longer belongs to the event.
+ */
+typedef struct {
+  unsigned int channel;             /**< zero based channel index */
+  unsigned long long start;         /**< first phase of the event */
+  unsigned long long end;           /**< one past the last phase (half-open) */
+  unsigned long long peak_position; /**< phase of the peak (earliest on ties) */
+  double peak;                      /**< peak amplitude (linear, 1.0 = 0 dBFS) */
+} ebur128_overrun_event;
+
+/** \brief Enable true-peak overrun event tracking.
+ *
+ *  While enabled, every interpolated true-peak phase of every channel is
+ *  checked against two thresholds: when the absolute value rises strictly
+ *  above `high_threshold` an event is opened, and it stays open until a
+ *  phase value is lower than or equal to `low_threshold` (half-open
+ *  interval). Finished events are stored in a FIFO with room for
+ *  `event_capacity` events; when it is full, the oldest finished event is
+ *  dropped and counted (see ebur128_overrun_events_dropped()). Events are
+ *  ordered by end phase, ties broken by channel number.
+ *
+ *  Currently only the 48 kHz true-peak mode (4x oversampling) is
+ *  supported, so the state must have been initialized with a sample rate
+ *  of 48000 Hz and EBUR128_MODE_TRUE_PEAK. While enabled, the sample rate
+ *  and channel count of this state are fixed: ebur128_change_parameters()
+ *  requests that would change either of them are rejected and the current
+ *  state is preserved.
+ *
+ *  Enabling this feature does not change any of the classic measurements
+ *  (integrated loudness, sample peak, true peak).
+ *
+ *  @param st library state.
+ *  @param high_threshold event opens above this absolute value.
+ *  @param low_threshold event closes at or below this absolute value.
+ *  @param event_capacity FIFO capacity for finished events.
+ *  @return
+ *    - EBUR128_SUCCESS on success.
+ *    - EBUR128_ERROR_NOMEM on memory allocation error.
+ *    - EBUR128_ERROR_INVALID_MODE if the mode/sample rate is unsupported,
+ *      the thresholds are invalid, or events are already enabled.
+ */
+int ebur128_enable_overrun_events(ebur128_state* st,
+                                  double high_threshold,
+                                  double low_threshold,
+                                  size_t event_capacity);
+
+/** \brief Finish overrun event tracking for this measurement.
+ *
+ *  Completes the not yet available quarter-frame phases at the end of the
+ *  input (by flushing the interpolation filter with zeros, without feeding
+ *  anything into the classic measurements) and closes all still open
+ *  events at the end of the input. Calling this function more than once
+ *  has no effect. Adding zero frames or querying measurements does not
+ *  finish the tracking.
+ *
+ *  @param st library state.
+ *  @return
+ *    - EBUR128_SUCCESS on success.
+ *    - EBUR128_ERROR_NOMEM on memory allocation error.
+ *    - EBUR128_ERROR_INVALID_MODE if events are not enabled.
+ */
+int ebur128_finish_overrun_events(ebur128_state* st);
+
+/** \brief Get the number of finished events waiting to be consumed.
+ *
+ *  @param st library state.
+ *  @return number of pending events (0 if events are not enabled).
+ */
+size_t ebur128_overrun_events_pending(ebur128_state* st);
+
+/** \brief Get the number of finished events dropped because the FIFO was
+ *  full.
+ *
+ *  @param st library state.
+ *  @return number of dropped events (0 if events are not enabled).
+ */
+size_t ebur128_overrun_events_dropped(ebur128_state* st);
+
+/** \brief Consume finished events, oldest first.
+ *
+ *  Events are returned in FIFO order (by end phase, ties by channel).
+ *  Consuming events does not affect events that are still open.
+ *
+ *  @param st library state.
+ *  @param events output array, may be NULL if max_events is 0.
+ *  @param max_events maximum number of events to consume.
+ *  @return number of events actually consumed.
+ */
+size_t ebur128_overrun_events_consume(ebur128_state* st,
+                                      ebur128_overrun_event* events,
+                                      size_t max_events);
+
 #ifdef __cplusplus
 }
 #endif

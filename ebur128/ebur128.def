@@ -24,3 +24,8 @@ EXPORTS
 	ebur128_true_peak
 	ebur128_prev_true_peak
 	ebur128_relative_threshold
+	ebur128_enable_overrun_events
+	ebur128_finish_overrun_events
+	ebur128_overrun_events_pending
+	ebur128_overrun_events_dropped
+	ebur128_overrun_events_consume

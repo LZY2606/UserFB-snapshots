@@ -175,6 +175,47 @@ struct ebur128_block_energy {
   unsigned char dirty;
 };
 
+/** Per-channel hysteresis state of the overrun event tracker. */
+struct ebur128_overrun_channel {
+  /** Whether an event is currently open. */
+  int active;
+  /** Quarter-frame phase where the current event started. */
+  unsigned long long start;
+  /** Quarter-frame phase of the current peak (earliest on ties). */
+  unsigned long long peak_pos;
+  /** Highest absolute amplitude of the current event. */
+  double peak;
+};
+
+/** True-peak threshold overrun event tracker (optional feature). */
+struct ebur128_overrun_tracker {
+  double high_threshold;
+  double low_threshold;
+  /** Set once ebur128_finish_overrun_events() was called. */
+  int finished;
+  /** Own interpolator instance, so that flushing the filter tail at finish
+   *  time cannot disturb the classic true peak measurement. */
+  interpolator* interp;
+  /** Group delay of the interpolation filter in quarter-frame phases. */
+  unsigned long long delay_phases;
+  /** Input frames fed to the tracker interpolator (including zero padding
+   *  at finish time). */
+  unsigned long long frames_fed;
+  /** Real input frames seen since the tracker was enabled. */
+  unsigned long long input_frames;
+  /** Per-channel hysteresis state. */
+  struct ebur128_overrun_channel* channels;
+  /** FIFO of finished events, ordered by (end phase, channel). */
+  ebur128_overrun_event* fifo;
+  size_t fifo_capacity;
+  size_t fifo_head;
+  size_t fifo_size;
+  /** Number of finished events dropped because the FIFO was full. */
+  size_t dropped;
+};
+
+static void ebur128_overrun_destroy(struct ebur128_overrun_tracker* tr);
+
 typedef void (*ebur128_energy_chunk_fn)(ebur128_state* st,
                                         void* context,
                                         size_t position,
@@ -233,6 +274,8 @@ struct ebur128_state_internal {
   struct ebur128_block_energy* block_energy_cache;
   /** Number of 100 ms blocks in audio_data. */
   size_t block_energy_cache_size;
+  /** Optional overrun event tracker, NULL when disabled. */
+  struct ebur128_overrun_tracker* overrun;
 };
 
 static const double relative_gate = -10.0;
@@ -709,6 +752,7 @@ ebur128_init(unsigned int channels, unsigned long samplerate, int mode) {
 
   st->d->use_histogram = mode & EBUR128_MODE_HISTOGRAM ? 1 : 0;
   st->d->history = ULONG_MAX;
+  st->d->overrun = NULL;
   st->samplerate = samplerate;
   st->d->frames_in_100ms = (st->samplerate + 5) / 10;
   st->mode = mode;
@@ -815,6 +859,7 @@ void ebur128_destroy(ebur128_state** st) {
     free(entry);
   }
   ebur128_destroy_resampler(*st);
+  ebur128_overrun_destroy((*st)->d->overrun);
   free((*st)->d);
   free(*st);
   *st = NULL;
@@ -836,6 +881,143 @@ static EBUR128_FORCE_INLINE double ebur128_true_peak_sample(
 static void ebur128_check_true_peak(ebur128_state* st, size_t frames) {
   interp_process(st->d->interp, frames, st->d->resampler_buffer_input,
                  st->d->prev_true_peak, ebur128_true_peak_sample, NULL);
+}
+
+/*
+ * Overrun event tracking.
+ *
+ * The tracker runs its own instance of the existing polyphase FIR
+ * interpolator (49 taps, factor 4, i.e. the 48 kHz true peak
+ * configuration) over the same scaled float input as the classic true
+ * peak measurement. The causal output coordinate `m` (input frame times
+ * four plus phase) is shifted by the filter group delay, giving
+ * quarter-frame phase coordinates `p = m - delay` on the input timeline.
+ * Only coordinates in [0, input_frames * 4) are considered; the phases
+ * left of the input (p < 0) never enter the hysteresis.
+ *
+ * Phases are evaluated in (frame, phase, channel) order, so finished
+ * events are generated in (end phase, channel) order and can be appended
+ * to the FIFO directly.
+ */
+
+static void ebur128_overrun_emit(struct ebur128_overrun_tracker* tr,
+                                 unsigned int channel,
+                                 unsigned long long start,
+                                 unsigned long long end,
+                                 unsigned long long peak_pos,
+                                 double peak) {
+  ebur128_overrun_event* slot;
+
+  if (tr->fifo_size == tr->fifo_capacity) {
+    /* FIFO full: drop the oldest finished event. */
+    ++tr->dropped;
+    if (tr->fifo_capacity == 0) {
+      return;
+    }
+    tr->fifo_head = (tr->fifo_head + 1) % tr->fifo_capacity;
+    --tr->fifo_size;
+  }
+  slot = &tr->fifo[(tr->fifo_head + tr->fifo_size) % tr->fifo_capacity];
+  slot->channel = channel;
+  slot->start = start;
+  slot->end = end;
+  slot->peak_position = peak_pos;
+  slot->peak = peak;
+  ++tr->fifo_size;
+}
+
+static void ebur128_overrun_phase(struct ebur128_overrun_tracker* tr,
+                                  unsigned int channel,
+                                  unsigned long long p,
+                                  double absolute) {
+  struct ebur128_overrun_channel* cs = &tr->channels[channel];
+
+  if (cs->active) {
+    if (absolute <= tr->low_threshold) {
+      /* Half-open interval: this phase no longer belongs to the event. */
+      ebur128_overrun_emit(tr, channel, cs->start, p, cs->peak_pos, cs->peak);
+      cs->active = 0;
+    } else if (absolute > cs->peak) {
+      cs->peak = absolute;
+      cs->peak_pos = p;
+    }
+  } else if (absolute > tr->high_threshold) {
+    cs->active = 1;
+    cs->start = p;
+    cs->peak = absolute;
+    cs->peak_pos = p;
+  }
+}
+
+static void ebur128_overrun_process(ebur128_state* st,
+                                    const float* in,
+                                    size_t frames) {
+  struct ebur128_overrun_tracker* tr = st->d->overrun;
+  interpolator* interp = tr->interp;
+  const unsigned int factor = interp->factor;
+  const unsigned int channels = interp->channels;
+  const unsigned int delay = interp->delay;
+  const unsigned long long valid_phases = tr->input_frames * factor;
+  size_t frame;
+  unsigned int chan, f, t;
+
+  for (frame = 0; frame < frames; ++frame) {
+    const unsigned int zi = interp->zi;
+    for (chan = 0; chan < channels; ++chan) {
+      interp->z[chan][zi] = in[frame * channels + chan];
+    }
+    for (f = 0; f < factor; ++f) {
+      const interp_filter* filter = &interp->filter[f];
+      const unsigned long long m =
+          (tr->frames_fed + frame) * factor + f;
+      if (m < tr->delay_phases) {
+        continue; /* left of the input: does not enter the hysteresis */
+      }
+      if (m - tr->delay_phases >= valid_phases) {
+        continue; /* zero padding past the end of the input */
+      }
+      for (chan = 0; chan < channels; ++chan) {
+        const float* z = interp->z[chan];
+        double acc = 0.0;
+        for (t = 0; t < filter->count; ++t) {
+          int i = (int) zi - (int) filter->index[t];
+          if (i < 0) {
+            i += (int) delay;
+          }
+          acc += (double) z[i] * filter->coeff[t];
+        }
+        ebur128_overrun_phase(tr, chan, m - tr->delay_phases,
+                              fabs((double) (float) acc));
+      }
+    }
+    ++interp->zi;
+    if (interp->zi == delay) {
+      interp->zi = 0;
+    }
+  }
+  tr->frames_fed += frames;
+}
+
+/* Feeds one chunk of the (already scaled) resampler input buffer to the
+ * overrun event tracker, if enabled and not yet finished. */
+static void ebur128_overrun_feed(ebur128_state* st, size_t frames) {
+  struct ebur128_overrun_tracker* tr = st->d->overrun;
+
+  if (!tr || tr->finished) {
+    return;
+  }
+  tr->input_frames += frames;
+  ebur128_overrun_process(st, st->d->resampler_buffer_input, frames);
+}
+
+static void ebur128_overrun_destroy(struct ebur128_overrun_tracker* tr) {
+  if (!tr) {
+    return;
+  }
+  interp_destroy(tr->interp);
+  free(tr->channels);
+  free(tr->fifo);
+  free(tr);
 }
 
 #if (defined(__aarch64__) || defined(__arm64__)) && !defined(_MSC_VER)
@@ -980,6 +1162,7 @@ static EBUR128_FORCE_INLINE void ebur128_filter_impl(ebur128_state* st,
       }
     }
     ebur128_check_true_peak(st, frames);
+    ebur128_overrun_feed(st, frames);
   }
 
   {
@@ -1211,6 +1394,14 @@ int ebur128_change_parameters(ebur128_state* st,
                               unsigned int channels,
                               unsigned long samplerate) {
   int errcode = EBUR128_SUCCESS;
+
+  /* While overrun event tracking is enabled, the sample rate and the
+   * channel count of this measurement are fixed. Reject the request and
+   * keep the current state. */
+  if (st->d->overrun &&
+      (channels != st->channels || samplerate != st->samplerate)) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
 
 #if __has_builtin(__builtin_unreachable)
   if (st->channels == 0) {   /* LCOV_EXCL_BR_LINE */
@@ -1891,4 +2082,137 @@ int ebur128_prev_true_peak(ebur128_state* st,
   *out = EBUR128_MAX(st->d->prev_true_peak[channel_number],
                      st->d->prev_sample_peak[channel_number]);
   return EBUR128_SUCCESS;
+}
+
+int ebur128_enable_overrun_events(ebur128_state* st,
+                                  double high_threshold,
+                                  double low_threshold,
+                                  size_t event_capacity) {
+  struct ebur128_overrun_tracker* tr;
+
+  if ((st->mode & EBUR128_MODE_TRUE_PEAK) != EBUR128_MODE_TRUE_PEAK) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  /* Only the 48 kHz true peak mode (4x oversampling) is supported. */
+  if (st->samplerate != 48000 || !st->d->interp) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  if (st->d->overrun) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  if (!(high_threshold > 0.0) || !(low_threshold >= 0.0) ||
+      !(high_threshold >= low_threshold)) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+
+  tr = (struct ebur128_overrun_tracker*) calloc(
+      1, sizeof(struct ebur128_overrun_tracker));
+  if (!tr) {
+    return EBUR128_ERROR_NOMEM;
+  }
+  tr->high_threshold = high_threshold;
+  tr->low_threshold = low_threshold;
+  tr->interp = interp_create(49, 4, st->channels);
+  if (!tr->interp) {
+    free(tr);
+    return EBUR128_ERROR_NOMEM;
+  }
+  /* Group delay of the symmetric FIR in quarter-frame phases. */
+  tr->delay_phases = (tr->interp->taps - 1) / 2;
+  tr->channels = (struct ebur128_overrun_channel*) calloc(
+      st->channels, sizeof(struct ebur128_overrun_channel));
+  if (!tr->channels) {
+    ebur128_overrun_destroy(tr);
+    return EBUR128_ERROR_NOMEM;
+  }
+  tr->fifo_capacity = event_capacity;
+  if (event_capacity > 0) {
+    tr->fifo = (ebur128_overrun_event*) malloc(event_capacity *
+                                               sizeof(ebur128_overrun_event));
+    if (!tr->fifo) {
+      ebur128_overrun_destroy(tr);
+      return EBUR128_ERROR_NOMEM;
+    }
+  }
+
+  st->d->overrun = tr;
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_finish_overrun_events(ebur128_state* st) {
+  struct ebur128_overrun_tracker* tr = st->d->overrun;
+  unsigned int channels;
+  unsigned int chan;
+
+  if (!tr) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  if (tr->finished) {
+    /* Finishing is idempotent. */
+    return EBUR128_SUCCESS;
+  }
+  tr->finished = 1;
+  channels = st->channels;
+
+  /* Flush the filter tail with zeros to obtain the remaining valid
+   * quarter-frame phases. This only touches the tracker's own
+   * interpolator, never the classic measurements. */
+  {
+    const size_t pad_frames =
+        (size_t) ((tr->delay_phases + tr->interp->factor - 1) /
+                  tr->interp->factor);
+    float* zeros =
+        (float*) calloc(pad_frames * channels, sizeof(float));
+    if (!zeros) {
+      return EBUR128_ERROR_NOMEM;
+    }
+    ebur128_overrun_process(st, zeros, pad_frames);
+    free(zeros);
+  }
+
+  /* Close all still open events at the end of the input. */
+  for (chan = 0; chan < channels; ++chan) {
+    struct ebur128_overrun_channel* cs = &tr->channels[chan];
+    if (cs->active) {
+      ebur128_overrun_emit(tr, chan, cs->start, tr->input_frames * 4,
+                           cs->peak_pos, cs->peak);
+      cs->active = 0;
+    }
+  }
+  return EBUR128_SUCCESS;
+}
+
+size_t ebur128_overrun_events_pending(ebur128_state* st) {
+  if (!st->d->overrun) {
+    return 0;
+  }
+  return st->d->overrun->fifo_size;
+}
+
+size_t ebur128_overrun_events_dropped(ebur128_state* st) {
+  if (!st->d->overrun) {
+    return 0;
+  }
+  return st->d->overrun->dropped;
+}
+
+size_t ebur128_overrun_events_consume(ebur128_state* st,
+                                      ebur128_overrun_event* events,
+                                      size_t max_events) {
+  struct ebur128_overrun_tracker* tr = st->d->overrun;
+  size_t n;
+  size_t i;
+
+  if (!tr || (!events && max_events > 0)) {
+    return 0;
+  }
+  n = tr->fifo_size < max_events ? tr->fifo_size : max_events;
+  for (i = 0; i < n; ++i) {
+    events[i] = tr->fifo[(tr->fifo_head + i) % tr->fifo_capacity];
+  }
+  if (tr->fifo_capacity > 0) {
+    tr->fifo_head = (tr->fifo_head + n) % tr->fifo_capacity;
+  }
+  tr->fifo_size -= n;
+  return n;
 }
