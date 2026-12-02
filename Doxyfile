@@ -1,0 +1,55 @@
+# DSPark - Doxygen configuration (API reference for GitHub Pages)
+
+PROJECT_NAME           = "DSPark"
+PROJECT_BRIEF          = "Header-only C++20 DSP for real-time and offline audio"
+PROJECT_NUMBER         = 1.8.1
+
+INPUT                  = README.md CHANGELOG.md CONTRIBUTING.md \
+                         DSPark.h Core Effects Analysis IO Music plugin \
+                           docs/cookbook.md docs/metrics.md docs/offline-processing.md docs/interval-analysis.md \
+                         docs/migration-v1.7.0.md docs/migration-v1.8.0.md \
+                         docs/plugins.md \
+                         docs/threading.md examples/README.md \
+                         examples/plugin_ducker/README.md \
+                         examples/plugin_saturator/README.md \
+                         examples/plugin_webview_editor/README.md \
+                         examples/plugin_webview_files/README.md
+USE_MDFILE_AS_MAINPAGE = ./README.md
+EXCLUDE_PATTERNS       = */plugin/clap/clap/* \
+                         */plugin/vst3/vst3_c_api.h \
+                         */plugin/webview/webview/* \
+                         */docs/api/*
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.md
+
+OUTPUT_DIRECTORY       = docs/api
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HTML_OUTPUT            = .
+
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = YES
+SOURCE_BROWSER         = YES
+SHOW_FILES             = NO
+FULL_PATH_NAMES        = NO
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = YES
+WARN_AS_ERROR          = YES
+
+# Document the complete API, including worker jobs gated by compiler exceptions.
+PREDEFINED             = DSPARK_FFT_SSE=0 DSPARK_HAS_OFFLINE=1
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+
+ALIASES                =
+MARKDOWN_SUPPORT       = YES
+TOC_INCLUDE_HEADINGS   = 3

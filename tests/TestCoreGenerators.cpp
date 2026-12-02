@@ -1,0 +1,3089 @@
+// DSPark Tests -- Core Generators
+// Oscillator, Phasor, WavetableOscillator, WavetableBank, EnvelopeGenerator, AnalogRandom
+
+#include "dspark_test.h"
+#include "TestSignals.h"
+
+#include "../Core/Oscillator.h"
+#include "../Core/Phasor.h"
+#include "../Core/WavetableOscillator.h"
+#include "../Core/WavetableBank.h"
+#include "../Core/EnvelopeGenerator.h"
+#include "../Core/ModulationRouter.h"
+#include "../Core/Sampler.h"
+#include "../Core/AnalogRandom.h"
+#include "../Core/FFT.h"
+#include "../Core/WindowFunctions.h"
+#include "../Core/SimdOps.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <span>
+#include <thread>
+#include <vector>
+
+using namespace dspark;
+using namespace dspark::test;
+
+// ============================================================================
+// Phasor
+// ============================================================================
+
+DSPARK_TEST(Phasor_range_0_to_1)
+{
+    Phasor<float> p;
+    p.prepare(44100.0);
+    p.setFrequency(440.0f);
+
+    for (int i = 0; i < 44100; ++i)
+    {
+        float phase = p.advance();
+        EXPECT_TRUE(phase >= 0.0f);
+        EXPECT_TRUE(phase < 1.0f);
+    }
+}
+
+DSPARK_TEST(Phasor_frequency_accuracy)
+{
+    Phasor<float> p;
+    p.prepare(44100.0);
+    p.setFrequency(100.0f);
+
+    // 100 Hz = 441 samples per cycle at 44100 Hz
+    // Count zero-crossings (phase wraps)
+    int wraps = 0;
+    float prev = 0.0f;
+    for (int i = 0; i < 44100; ++i)
+    {
+        float phase = p.advance();
+        if (phase < prev) ++wraps; // Wrapped around
+        prev = phase;
+    }
+    // Should have ~100 wraps in 1 second
+    EXPECT_NEAR(wraps, 100, 1);
+}
+
+DSPARK_TEST(Phasor_hardSync)
+{
+    Phasor<float> p;
+    p.prepare(44100.0);
+    p.setFrequency(440.0f);
+
+    for (int i = 0; i < 100; ++i)
+        (void)p.advance();
+
+    p.hardSync();
+    EXPECT_NEAR(p.getPhase(), 0.0f, 1e-6f);
+}
+
+DSPARK_TEST(Phasor_reset)
+{
+    Phasor<float> p;
+    p.prepare(44100.0);
+    p.setFrequency(440.0f);
+
+    for (int i = 0; i < 1000; ++i) (void)p.advance();
+    p.reset(0.5f);
+    EXPECT_NEAR(p.getPhase(), 0.5f, 1e-6f);
+}
+
+DSPARK_TEST(Phasor_slow_lfo_neither_stalls_nor_drifts)
+{
+    // Ultra-slow LFO rates must keep moving at the exact requested rate.
+    // With a float accumulator, 0.002 Hz at 96 kHz freezes completely (the
+    // per-sample increment rounds to zero against the phase's ulp) and
+    // 0.02 Hz runs ~8% slow; the double accumulator is exact.
+    auto measure = [](double freq, double fs, double seconds)
+    {
+        Phasor<float> p;
+        p.prepare(fs);
+        p.setFrequency(static_cast<float>(freq));
+        p.reset(0.6f); // upper half of the cycle, where float ulp is largest
+
+        const long long n = static_cast<long long>(seconds * fs);
+        float first = p.getPhase(), last = first, prev = first;
+        long long wraps = 0;
+        for (long long i = 0; i < n; ++i)
+        {
+            last = p.advance();
+            if (last < prev) ++wraps;
+            prev = last;
+        }
+        const double moved = static_cast<double>(wraps)
+                           + static_cast<double>(last) - static_cast<double>(first);
+        const double expected = static_cast<double>(n - 1) * (freq / fs);
+        return moved / expected;
+    };
+
+    EXPECT_NEAR(measure(0.002, 96000.0, 60.0), 1.0, 0.01); // frozen -> 0.0 before
+    EXPECT_NEAR(measure(0.02, 96000.0, 60.0), 1.0, 0.01);  // ~0.92 before
+}
+
+DSPARK_TEST(Phasor_advanceWithFM_matches_advance_and_wraps)
+{
+    // Zero FM must be bit-identical to the unmodulated path.
+    Phasor<float> a, b;
+    a.prepare(48000.0);
+    b.prepare(48000.0);
+    a.setFrequency(440.0f);
+    b.setFrequency(440.0f);
+    for (int i = 0; i < 1000; ++i)
+        EXPECT_TRUE(a.advanceWithFM(0.0f) == b.advance());
+
+    // Through-zero FM produces a descending ramp.
+    Phasor<float> tz;
+    tz.prepare(48000.0);
+    tz.setFrequency(100.0f);
+    (void)tz.advance();
+    float p0 = tz.getPhase();
+    (void)tz.advanceWithFM(-300.0f); // net -200 Hz
+    float p1 = tz.getPhase();
+    EXPECT_TRUE(p1 < p0 || p1 > 0.9f); // moved backwards (or wrapped below 0)
+
+    // Wild FM excursions (way beyond the sample rate, both signs) never
+    // leave [0, 1) and never hang.
+    Phasor<float> wild;
+    wild.prepare(48000.0);
+    wild.setFrequency(440.0f);
+    for (int i = 0; i < 2000; ++i)
+    {
+        const float fm = ((i & 1) ? 1.0f : -1.0f) * 3.7f * 48000.0f
+                       + ((i % 100 == 0) ? 1.0e9f : 0.0f);
+        float ph = wild.advanceWithFM(fm);
+        EXPECT_TRUE(ph >= 0.0f && ph < 1.0f);
+    }
+}
+
+DSPARK_TEST(Phasor_nan_inputs_do_not_poison_the_phase)
+{
+    // setFrequency(NaN) is ignored: frequency and motion stay intact.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Phasor<float> p, twin;
+    p.prepare(48000.0);
+    twin.prepare(48000.0);
+    p.setFrequency(440.0f);
+    twin.setFrequency(440.0f);
+    p.setFrequency(nan);
+    EXPECT_NEAR(p.getFrequency(), 440.0f, 1e-6f);
+    for (int i = 0; i < 100; ++i)
+        EXPECT_TRUE(p.advance() == twin.advance());
+
+    // prepare with invalid rates (NaN / 0 / negative) is ignored too.
+    p.prepare(std::numeric_limits<double>::quiet_NaN());
+    p.prepare(0.0);
+    p.prepare(-48000.0);
+    for (int i = 0; i < 100; ++i)
+        EXPECT_TRUE(p.advance() == twin.advance());
+
+    // setPhase(NaN) resets to 0 instead of sticking.
+    p.setPhase(nan);
+    EXPECT_TRUE(p.getPhase() == 0.0f);
+
+    // A single NaN FM excursion cannot poison the accumulator: the phase is
+    // back in [0, 1) immediately and keeps advancing afterwards.
+    Phasor<float> fm;
+    fm.prepare(48000.0);
+    fm.setFrequency(440.0f);
+    (void)fm.advanceWithFM(nan);
+    float ph = fm.getPhase();
+    EXPECT_TRUE(ph >= 0.0f && ph < 1.0f);
+    float before = fm.getPhase();
+    (void)fm.advance();
+    (void)fm.advance();
+    EXPECT_TRUE(fm.getPhase() != before); // moving again
+}
+
+DSPARK_TEST(Phasor_sync_getters_and_range_contract)
+{
+    Phasor<float> p;
+    p.prepare(48000.0);
+    p.setFrequency(480.0f);
+
+    // getIncrement reports freq / fs.
+    EXPECT_NEAR(p.getIncrement(), 0.01f, 1e-9f);
+
+    // softSync only fires at/above the threshold.
+    p.setPhase(0.7f);
+    p.softSync(0.5f);
+    EXPECT_TRUE(p.getPhase() == 0.0f);
+    p.setPhase(0.3f);
+    p.softSync(0.5f);
+    EXPECT_NEAR(p.getPhase(), 0.3f, 1e-7f);
+
+    // hardSync and reset wrap their argument into [0, 1).
+    p.hardSync(1.3f);
+    EXPECT_NEAR(p.getPhase(), 0.3f, 1e-6f);
+    p.reset(-0.25f);
+    EXPECT_NEAR(p.getPhase(), 0.75f, 1e-6f);
+
+    // Half-open contract at the wrap seam: crawl through the zone just below
+    // 1.0 with a tiny increment; the T-rounded phase must never reach 1.0
+    // (the double accumulator can round UP to exactly 1.0f without the guard).
+    Phasor<float> seam;
+    seam.prepare(96000.0);
+    seam.setFrequency(1.04e-3f); // increment ~1.08e-8, well below float ulp at 1.0
+    seam.setPhase(0.99999994f);  // largest float below 1.0
+    for (int i = 0; i < 20; ++i)
+    {
+        float ph = seam.advance();
+        EXPECT_TRUE(ph >= 0.0f && ph < 1.0f);
+    }
+}
+
+// ============================================================================
+// Oscillator
+// ============================================================================
+
+DSPARK_TEST(Oscillator_Sine_frequency)
+{
+    Oscillator<float> osc;
+    osc.prepare(44100.0);
+    osc.setFrequency(440.0f);
+    osc.setWaveform(Oscillator<float>::Waveform::Sine);
+
+    // Generate 1 second
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = osc.getNextSample();
+
+    // Measure fundamental using DFT
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    float mag880 = measureFrequencyMagnitude(buf.data(), N, 880.0f, 44100.0f);
+
+    // Fundamental should be strong, second harmonic should be negligible for sine
+    EXPECT_GT(mag440, 0.9f);
+    EXPECT_LT(mag880, 0.01f);
+}
+
+DSPARK_TEST(Oscillator_Sine_amplitude)
+{
+    Oscillator<float> osc;
+    osc.prepare(44100.0);
+    osc.setFrequency(440.0f);
+    osc.setWaveform(Oscillator<float>::Waveform::Sine);
+
+    float peak = 0.0f;
+    for (int i = 0; i < 44100; ++i)
+    {
+        float s = osc.getNextSample();
+        float a = std::abs(s);
+        if (a > peak) peak = a;
+    }
+    EXPECT_NEAR(peak, 1.0f, 0.01f);
+}
+
+DSPARK_TEST(Oscillator_Saw_fundamental)
+{
+    Oscillator<float> osc;
+    osc.prepare(44100.0);
+    osc.setFrequency(440.0f);
+    osc.setWaveform(Oscillator<float>::Waveform::Saw);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = osc.getNextSample();
+
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    EXPECT_GT(mag440, 0.5f);
+}
+
+DSPARK_TEST(Oscillator_Square_fundamental)
+{
+    Oscillator<float> osc;
+    osc.prepare(44100.0);
+    osc.setFrequency(440.0f);
+    osc.setWaveform(Oscillator<float>::Waveform::Square);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = osc.getNextSample();
+
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    EXPECT_GT(mag440, 0.5f);
+}
+
+DSPARK_TEST(Oscillator_no_NaN)
+{
+    Oscillator<float> osc;
+    osc.prepare(44100.0);
+    osc.setFrequency(440.0f);
+
+    for (auto wf : { Oscillator<float>::Waveform::Sine,
+                     Oscillator<float>::Waveform::Saw,
+                     Oscillator<float>::Waveform::Square,
+                     Oscillator<float>::Waveform::Triangle })
+    {
+        osc.setWaveform(wf);
+        osc.reset();
+        for (int i = 0; i < 4096; ++i)
+        {
+            float s = osc.getNextSample();
+            EXPECT_FALSE(std::isnan(s));
+            EXPECT_FALSE(std::isinf(s));
+        }
+    }
+}
+
+DSPARK_TEST(Oscillator_double_template)
+{
+    Oscillator<double> osc;
+    osc.prepare(48000.0);
+    osc.setFrequency(1000.0);
+    osc.setWaveform(Oscillator<double>::Waveform::Sine);
+
+    double s = osc.getNextSample();
+    EXPECT_FALSE(std::isnan(s));
+}
+
+// ============================================================================
+// WavetableOscillator
+// ============================================================================
+
+DSPARK_TEST(WavetableOsc_Sine_fundamental)
+{
+    WavetableOscillator<float> wt;
+    wt.prepare(44100.0);
+    wt.buildSine();
+    wt.setFrequency(440.0f);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = wt.getSample();
+
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    EXPECT_GT(mag440, 0.85f);
+}
+
+DSPARK_TEST(WavetableOsc_Saw_has_harmonics)
+{
+    WavetableOscillator<float> wt;
+    wt.prepare(44100.0);
+    wt.buildSaw();
+    wt.setFrequency(440.0f);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = wt.getSample();
+
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    float mag880 = measureFrequencyMagnitude(buf.data(), N, 880.0f, 44100.0f);
+
+    // Saw has harmonics at multiples
+    EXPECT_GT(mag440, 0.3f);
+    EXPECT_GT(mag880, 0.1f);
+}
+
+DSPARK_TEST(WavetableOsc_reset)
+{
+    WavetableOscillator<float> wt;
+    wt.prepare(44100.0);
+    wt.buildSine();
+    wt.setFrequency(440.0f);
+
+    float s1 = wt.getSample();
+    wt.reset();
+    float s2 = wt.getSample();
+    EXPECT_NEAR(s1, s2, 1e-5f);
+}
+
+DSPARK_TEST(WavetableOsc_rate_change_after_build_keeps_antialiasing)
+{
+    // Build the tables at 96 kHz, then prepare at 44.1 kHz. prepare() must
+    // re-derive the mip cutoffs; with the old fixed cutoffs the oscillator
+    // picked levels designed for the higher rate and a 5 kHz saw aliased
+    // loudly (harmonic 5 at 25 kHz folds to 19.1 kHz).
+    WavetableOscillator<float> wt;
+    wt.prepare(96000.0);
+    wt.buildSaw();
+    wt.prepare(44100.0);
+    wt.setFrequency(5000.0f);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = wt.getSample();
+
+    float fund = measureFrequencyMagnitude(buf.data(), N, 5000.0f, 44100.0f);
+    float alias = measureFrequencyMagnitude(buf.data(), N, 19100.0f, 44100.0f);
+    EXPECT_GT(fund, 0.2f);
+    EXPECT_LT(alias / fund, 0.03f); // < -30 dB (old header: ~-15 dB, fails)
+}
+
+DSPARK_TEST(WavetableOsc_build_before_prepare_works)
+{
+    // Table content is rate-independent; building before prepare() and then
+    // preparing at a different rate must produce the requested pitch cleanly.
+    WavetableOscillator<float> wt;
+    wt.buildSaw(); // built with the default 48 kHz state
+    wt.prepare(44100.0);
+    wt.setFrequency(440.0f);
+
+    constexpr int N = 44100;
+    std::vector<float> buf(N);
+    for (int i = 0; i < N; ++i)
+        buf[i] = wt.getSample();
+
+    float mag440 = measureFrequencyMagnitude(buf.data(), N, 440.0f, 44100.0f);
+    EXPECT_GT(mag440, 0.3f);
+}
+
+DSPARK_TEST(WavetableOsc_loadWavetable_reconstructs_harmonics)
+{
+    // A custom cycle with known harmonic ratios (1st = 1.0, 3rd = 0.5) must
+    // reproduce those ratios; DC content is discarded by design.
+    constexpr int cycleN = 512;
+    std::vector<float> cycle(cycleN);
+    for (int i = 0; i < cycleN; ++i)
+    {
+        const double ph = 2.0 * 3.14159265358979323846 * i / cycleN;
+        cycle[static_cast<size_t>(i)] =
+            static_cast<float>(0.5 + std::sin(ph) + 0.5 * std::sin(3.0 * ph));
+    }
+
+    WavetableOscillator<float> wt;
+    wt.prepare(48000.0);
+    wt.loadWavetable(cycle.data(), cycleN);
+    wt.setFrequency(200.0f);
+
+    constexpr int N = 48000;
+    std::vector<float> buf(N);
+    double mean = 0.0;
+    for (int i = 0; i < N; ++i)
+    {
+        buf[static_cast<size_t>(i)] = wt.getSample();
+        mean += buf[static_cast<size_t>(i)];
+    }
+    mean /= N;
+
+    float m1 = measureFrequencyMagnitude(buf.data(), N, 200.0f, 48000.0f);
+    float m3 = measureFrequencyMagnitude(buf.data(), N, 600.0f, 48000.0f);
+    EXPECT_GT(m1, 0.1f);
+    EXPECT_NEAR(m1 / m3, 2.0f, 0.15f);      // 1.0 : 0.5 harmonic ratio kept
+    EXPECT_NEAR(static_cast<float>(mean), 0.0f, 0.01f); // DC discarded
+
+    // Degenerate sizes are safe no-ops.
+    wt.loadWavetable(cycle.data(), 2);
+    wt.loadWavetable(nullptr, 100);
+    EXPECT_TRUE(std::isfinite(wt.getSample()));
+}
+
+DSPARK_TEST(WavetableOsc_saw_is_alias_free_and_bright)
+{
+    // Regression: the octave mipmaps crossfaded into the next BRIGHTER level,
+    // whose top harmonics fold below 20 kHz: worst in-band alias of a 48 kHz
+    // saw was -39 dB at 440 Hz, -22 dB at 3.52 kHz and -16 dB at 7.04 kHz.
+    // Half-octave levels, blended only while audibly alias-free, measure
+    // -98 dB or better while keeping the spectrum complete to ~18 kHz.
+    constexpr double fs = 48000.0;
+    constexpr size_t kN = 1 << 16;
+    std::vector<double> win(kN), t(kN), f(kN + 2);
+    WindowFunctions<double>::blackmanHarris(win.data(), (int)kN, false);
+    FFTReal<double> fft(kN);
+
+    WavetableOscillator<double> wt;
+    wt.prepare(fs);
+    wt.buildSaw();
+    for (double f0 : { 440.0, 3520.0, 7040.0 })
+    {
+        wt.setFrequency(f0);
+        wt.reset();
+        for (size_t i = 0; i < kN; ++i)
+            t[i] = wt.getSample() * win[i];
+        fft.forward(t.data(), f.data());
+        const double binHz = fs / static_cast<double>(kN);
+        auto mag = [&](size_t k) { return std::hypot(f[2 * k], f[2 * k + 1]); };
+        double fund = 0.0, worst = 0.0;
+        for (size_t k = 8; k <= static_cast<size_t>(20000.0 / binHz); ++k)
+        {
+            const double h = static_cast<double>(k) * binHz / f0;
+            if (std::abs(h - std::round(h)) * f0 / binHz <= 10.0)
+            {
+                if (std::round(h) == 1.0) fund = std::max(fund, mag(k));
+            }
+            else
+            {
+                worst = std::max(worst, mag(k));
+            }
+        }
+        EXPECT_LT(20.0 * std::log10(worst / fund), -90.0);
+
+        if (f0 == 440.0)
+        {
+            // Harmonic 32 (14.08 kHz) sits on the ideal 1/h saw spectrum.
+            double h32 = 0.0;
+            const auto k32 = static_cast<size_t>(std::lround(32.0 * f0 / binHz));
+            for (size_t k = k32 - 3; k <= k32 + 3; ++k) h32 = std::max(h32, mag(k));
+            EXPECT_NEAR(20.0 * std::log10(h32 / fund), 20.0 * std::log10(1.0 / 32.0), 1.0);
+        }
+    }
+}
+
+DSPARK_TEST(WavetableOsc_generateBlock_fills_all_channels)
+{
+    WavetableOscillator<float> wt;
+    wt.prepare(48000.0);
+    wt.buildSine();
+    wt.setFrequency(1000.0f);
+
+    AudioBuffer<float> buf;
+    buf.resize(2, 512);
+    wt.generateBlock(buf.toView());
+
+    const float* l = buf.toView().getChannel(0);
+    const float* r = buf.toView().getChannel(1);
+    double rms = 0.0;
+    for (int i = 0; i < 512; ++i)
+    {
+        EXPECT_TRUE(l[i] == r[i]); // mono source, all channels identical
+        rms += static_cast<double>(l[i]) * static_cast<double>(l[i]);
+    }
+    EXPECT_GT(std::sqrt(rms / 512.0), 0.3); // not silence
+}
+
+// ============================================================================
+// EnvelopeGenerator (ADSR)
+// ============================================================================
+
+DSPARK_TEST(ADSR_idle_state)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(10.0f);
+    env.setDecay(50.0f);
+    env.setSustain(0.7f);
+    env.setRelease(100.0f);
+
+    EXPECT_NEAR(env.getNextValue(), 0.0f, 1e-6f);
+    EXPECT_TRUE(env.getState() == ADSREnvelope<float>::State::Idle);
+}
+
+DSPARK_TEST(ADSR_attack_rises)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(10.0f);
+    env.setDecay(50.0f);
+    env.setSustain(0.7f);
+    env.setRelease(100.0f);
+
+    env.noteOn();
+
+    // After attack phase, should reach near 1.0
+    float maxVal = 0.0f;
+    int attackSamples = static_cast<int>(44100.0 * 0.010); // 10 ms
+    for (int i = 0; i < attackSamples + 100; ++i)
+    {
+        float v = env.getNextValue();
+        if (v > maxVal) maxVal = v;
+    }
+    EXPECT_GT(maxVal, 0.95f);
+}
+
+DSPARK_TEST(ADSR_sustain_holds)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(5.0f);
+    env.setDecay(20.0f);
+    env.setSustain(0.5f);
+    env.setRelease(100.0f);
+
+    env.noteOn();
+
+    // Run through attack + decay
+    for (int i = 0; i < 4410; ++i) // ~100ms
+        (void)env.getNextValue();
+
+    // Should be near sustain level
+    float v = env.getNextValue();
+    EXPECT_NEAR(v, 0.5f, 0.05f);
+}
+
+DSPARK_TEST(ADSR_release_to_zero)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(5.0f);
+    env.setDecay(20.0f);
+    env.setSustain(0.5f);
+    env.setRelease(50.0f);
+
+    env.noteOn();
+    for (int i = 0; i < 4410; ++i) (void)env.getNextValue();
+
+    env.noteOff();
+    for (int i = 0; i < 4410; ++i) (void)env.getNextValue();
+
+    float v = env.getNextValue();
+    EXPECT_LT(v, 0.01f);
+}
+
+DSPARK_TEST(ADSR_reset)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(10.0f);
+    env.setDecay(50.0f);
+    env.setSustain(0.7f);
+    env.setRelease(100.0f);
+
+    env.noteOn();
+    for (int i = 0; i < 1000; ++i) (void)env.getNextValue();
+
+    env.reset();
+    EXPECT_TRUE(env.getState() == ADSREnvelope<float>::State::Idle);
+    EXPECT_NEAR(env.getNextValue(), 0.0f, 1e-6f);
+}
+
+namespace {
+
+// Samples until the envelope leaves `from` (cap = safety limit).
+template <typename Env>
+long long adsrSamplesUntilLeave(Env& env, typename Env::State from, long long cap)
+{
+    long long n = 0;
+    while (env.getState() == from && n < cap)
+    {
+        (void)env.getNextValue();
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+// The stage parameters are hard time contracts: attack = 0 -> 1 in attackMs,
+// decay = 1 -> sustain in decayMs (any sustain), release = full scale ->
+// silence in releaseMs. The asymptotic targets must be the exact-completion
+// overshoots: a first-order approximation runs ~7x long at curvature 0.1 and
+// makes decay duration drift with the sustain level.
+DSPARK_TEST(ADSR_stage_timings_are_exact)
+{
+    const double fs = 48000.0;
+    for (float curve : { 0.5f, 3.0f })
+    {
+        for (float sus : { 0.3f, 0.7f })
+        {
+            const float aMs = 50.0f, dMs = 80.0f, rMs = 120.0f;
+            const double aN = fs * 0.001 * aMs;
+            const double dN = fs * 0.001 * dMs;
+            const double rN = fs * 0.001 * rMs;
+
+            ADSREnvelope<float> env;
+            env.prepare(fs);
+            env.setParameters(aMs, dMs, sus, rMs);
+            env.setCurvature(curve);
+
+            env.noteOn();
+            const auto na = adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Attack,
+                                                  static_cast<long long>(20 * aN));
+            const auto nd = adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Decay,
+                                                  static_cast<long long>(20 * dN));
+            EXPECT_NEAR(na / aN, 1.0, 0.02);
+            EXPECT_NEAR(nd / dN, 1.0, 0.02);
+
+            // Release calibrated from full scale: retrigger to 1.0 first.
+            env.noteOn();
+            (void)adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Attack,
+                                        static_cast<long long>(20 * aN));
+            env.noteOff();
+            const auto nr = adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Release,
+                                                  static_cast<long long>(20 * rN));
+            EXPECT_NEAR(nr / rN, 1.0, 0.02);
+        }
+    }
+}
+
+// Recursive state must be double regardless of T: in float, a 60 s attack at
+// 96 kHz freezes short of 1.0 when the per-sample increment rounds to zero
+// (the same stall class fixed in Smoothers).
+DSPARK_TEST(ADSR_long_attack_completes_in_float)
+{
+    ADSREnvelope<float> env;
+    env.prepare(96000.0);
+    env.setParameters(60000.0f, 100.0f, 0.7f, 200.0f);
+    env.noteOn();
+
+    const double expected = 96000.0 * 60.0;
+    const auto n = adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Attack,
+                                         static_cast<long long>(1.1 * expected));
+    EXPECT_NEAR(n / expected, 1.0, 0.02);
+    EXPECT_TRUE(env.getState() == ADSREnvelope<float>::State::Decay);
+}
+
+// processBlock is the same arithmetic as getNextValue, sample-exact, with
+// block boundaries landing mid-stage and across every state transition.
+DSPARK_TEST(ADSR_processBlock_matches_getNextValue)
+{
+    ADSREnvelope<float> a, b;
+    for (auto* e : { &a, &b })
+    {
+        e->prepare(48000.0);
+        e->setParameters(3.0f, 10.0f, 0.55f, 25.0f);
+        e->setCurvature(0.8f, 3.0f, 5.0f);
+        e->noteOn();
+    }
+
+    float block[301];
+    float maxDiff = 0.0f;
+    bool released = false;
+    for (int chunk = 0; chunk < 30; ++chunk)
+    {
+        if (chunk == 15 && !released) // mid-run noteOff on both
+        {
+            a.noteOff();
+            b.noteOff();
+            released = true;
+        }
+        a.processBlock(block, 301);
+        for (int i = 0; i < 301; ++i)
+            maxDiff = std::max(maxDiff, std::abs(block[i] - b.getNextValue()));
+    }
+    EXPECT_TRUE(maxDiff == 0.0f);
+    EXPECT_TRUE(a.getState() == b.getState());
+}
+
+// Output stays in [0, 1] for every configuration (including sustain 0, where
+// the decay target is negative), and a retrigger from mid-release continues
+// from the current value (legato, rate-bounded steps, no jump).
+DSPARK_TEST(ADSR_bounds_and_legato_retrigger)
+{
+    for (float curve : { 0.1f, 3.0f, 10.0f })
+    {
+        for (float sus : { 0.0f, 0.5f, 1.0f })
+        {
+            ADSREnvelope<float> env;
+            env.prepare(48000.0);
+            env.setParameters(2.0f, 5.0f, sus, 8.0f);
+            env.setCurvature(curve);
+            env.noteOn();
+            for (int i = 0; i < 2000; ++i)
+            {
+                const float v = env.getNextValue();
+                EXPECT_TRUE(v >= 0.0f && v <= 1.0f);
+            }
+            env.noteOff();
+            for (int i = 0; i < 4000; ++i)
+            {
+                const float v = env.getNextValue();
+                EXPECT_TRUE(v >= 0.0f && v <= 1.0f);
+            }
+        }
+    }
+
+    // Legato retrigger: release half-way, then noteOn must resume from the
+    // current level with rate-bounded steps (no discontinuity toward 0 or 1).
+    ADSREnvelope<float> env;
+    env.prepare(48000.0);
+    env.setParameters(10.0f, 30.0f, 0.6f, 100.0f);
+    env.noteOn();
+    for (int i = 0; i < 4000; ++i) (void)env.getNextValue();
+    env.noteOff();
+    for (int i = 0; i < 2000; ++i) (void)env.getNextValue();
+
+    float prev = env.getCurrentValue();
+    EXPECT_GT(prev, 0.05f); // still audibly releasing
+    env.noteOn();
+    float maxStep = 0.0f;
+    for (int i = 0; i < 2000; ++i)
+    {
+        const float v = env.getNextValue();
+        maxStep = std::max(maxStep, std::abs(v - prev));
+        prev = v;
+    }
+    EXPECT_LT(maxStep, 0.01f);
+}
+
+// A default-constructed envelope (no prepare) must be functional at the
+// documented 48 kHz default -- the rates are computed in the constructor.
+DSPARK_TEST(ADSR_default_constructed_is_functional)
+{
+    ADSREnvelope<float> env; // no prepare(), no setters: pure defaults
+    env.noteOn();
+
+    const double aN = 48000.0 * 0.001 * 10.0; // default attack = 10 ms
+    const auto na = adsrSamplesUntilLeave(env, ADSREnvelope<float>::State::Attack,
+                                          static_cast<long long>(20 * aN));
+    EXPECT_NEAR(na / aN, 1.0, 0.02);
+    EXPECT_NEAR(env.getCurrentValue(), 1.0f, 1e-6f);
+}
+
+DSPARK_TEST(ADSR_no_NaN)
+{
+    ADSREnvelope<float> env;
+    env.prepare(44100.0);
+    env.setAttack(1.0f);
+    env.setDecay(10.0f);
+    env.setSustain(0.5f);
+    env.setRelease(50.0f);
+
+    env.noteOn();
+    for (int i = 0; i < 10000; ++i)
+    {
+        float v = env.getNextValue();
+        EXPECT_FALSE(std::isnan(v));
+        EXPECT_FALSE(std::isinf(v));
+    }
+    env.noteOff();
+    for (int i = 0; i < 10000; ++i)
+    {
+        float v = env.getNextValue();
+        EXPECT_FALSE(std::isnan(v));
+    }
+}
+
+// ============================================================================
+// AnalogRandom
+// ============================================================================
+
+DSPARK_TEST(AnalogRandom_seeded_stream_is_deterministic_and_bounded)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    Generator<float> a(42), b(42);
+    for (Generator<float>* g : { &a, &b })
+    {
+        g->prepare(48000.0);
+        g->setNoiseType(NoiseType::White);
+        g->setRateHz(1000.0f);
+        g->setRange(-0.25f, 0.25f);
+    }
+
+    int mismatches = 0, outOfRange = 0;
+    for (int i = 0; i < 4800; ++i)
+    {
+        const float va = a.getNextSample();
+        const float vb = b.getNextSample();
+        if (va != vb) ++mismatches;
+        if (va < -0.2501f || va > 0.2501f) ++outOfRange;
+    }
+    EXPECT_EQ(mismatches, 0);
+    EXPECT_EQ(outOfRange, 0);
+}
+
+DSPARK_TEST(AnalogRandom_sample_hold_rate_and_quantization)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    Generator<float> g(7);
+    g.prepare(48000.0);
+    g.setNoiseType(NoiseType::White);
+    g.setRateHz(100.0f);        // new target every 480 samples
+    g.setRange(0.5f, 1.0f);     // strictly positive: keeps the denormal
+    g.setQuantization(0.1f);    // flip below float resolution of the value
+
+    // Without smoothing the output is piecewise constant on the 0.1 grid,
+    // stepping at the S&H rate.
+    float prev = g.getNextSample();
+    int steps = 0, offGrid = 0;
+    for (int i = 1; i < 48000; ++i)
+    {
+        const float v = g.getNextSample();
+        if (v != prev) ++steps;
+        const float snapped = std::round(v / 0.1f) * 0.1f;
+        if (std::abs(v - snapped) > 1e-5f) ++offGrid;
+        prev = v;
+    }
+    EXPECT_GT(steps, 60);   // ~100 retargets, minus same-level repeats
+    EXPECT_LT(steps, 110);
+    EXPECT_EQ(offGrid, 0);
+}
+
+DSPARK_TEST(AnalogRandom_smoothing_bounds_slew_and_zero_time_is_instant)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    Generator<float> g(3);
+    g.prepare(48000.0);
+    g.setNoiseType(NoiseType::White);
+    g.setRateHz(2.0f);
+    g.setRange(-1.0f, 1.0f);
+    g.setSmoothing(true, 50.0f);
+
+    float prev = g.getNextSample();
+    float maxDelta = 0.0f;
+    for (int i = 1; i < 48000; ++i)
+    {
+        const float v = g.getNextSample();
+        maxDelta = std::max(maxDelta, std::abs(v - prev));
+        prev = v;
+    }
+    // One-pole with tau 50 ms: per-sample move <= range * (1 - exp(-1/(fs*tau)))
+    EXPECT_LT(maxDelta, 2.0f * 4.2e-4f + 1e-6f);
+
+    // Regression: zero smoothing time means instantaneous. It used to keep
+    // the previous coefficient (initially 0), silently freezing the output
+    // short of every new target while smoothing was enabled.
+    Generator<float> z(9);
+    z.prepare(48000.0);
+    z.setNoiseType(NoiseType::White);
+    z.setRateHz(4800.0f);        // retarget every 10 samples
+    z.setRange(0.5f, 1.0f);
+    z.setSmoothing(true, 0.0f);
+    float p = z.getNextSample();
+    int moves = 0;
+    for (int i = 1; i < 1000; ++i)
+    {
+        const float v = z.getNextSample();
+        if (std::abs(v - p) > 1e-3f) ++moves;
+        p = v;
+    }
+    EXPECT_GT(moves, 50);   // frozen output would report 0
+}
+
+DSPARK_TEST(AnalogRandom_discrete_mapping_stays_in_bounds)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    Generator<float> g(11);
+    g.prepare(48000.0);
+    g.setNoiseType(NoiseType::White);
+    g.setRateHz(4800.0f);
+    g.setRange(-1.0f, 1.0f);
+
+    int histo[5] = {};
+    int outOfBounds = 0;
+    for (int i = 0; i < 5000; ++i)
+    {
+        const int v = g.getNextDiscreteInt(2, 6);
+        if (v < 2 || v > 6) { ++outOfBounds; continue; }
+        ++histo[v - 2];
+    }
+    EXPECT_EQ(outOfBounds, 0);
+    for (int k = 0; k < 5; ++k)
+        EXPECT_GT(histo[k], 100);   // every bucket reachable
+}
+
+DSPARK_TEST(AnalogRandom_reseed_is_deterministic_across_move)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    // Two generators with different histories, reseeded to the same value,
+    // must produce identical streams; the pending seed and every setting
+    // must survive a move (NoiseGenerator stores these in std::vector).
+    Generator<float> g(5), h(999);
+    for (Generator<float>* p : { &g, &h })
+    {
+        p->prepare(48000.0);
+        p->setNoiseType(NoiseType::White);
+        p->setRateHz(48000.0f);  // new value every sample
+        p->setRange(-1.0f, 1.0f);
+        (void)p->getNextSample();  // diverge the histories
+    }
+
+    g.reseed(1234);
+    h.reseed(1234);
+    Generator<float> moved(std::move(h));  // pending seed rides along
+
+    int mismatches = 0;
+    for (int i = 0; i < 64; ++i)
+        if (g.getNextSample() != moved.getNextSample()) ++mismatches;
+    EXPECT_EQ(mismatches, 0);
+}
+
+
+DSPARK_TEST(AnalogRandom_colored_targets_drift_and_smoothing_survives_prepare)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    // The pink/brown filters used to run once per audio sample while the
+    // targets were sampled at the LFO rate, so successive targets were
+    // uncorrelated for every noise type (measured at 2 Hz: lag-1
+    // autocorrelation -0.03 white, -0.02 pink, 0.01 brown) and Brown never
+    // drifted. The filters now advance once per target.
+    auto lag1 = [](NoiseType type) {
+        Generator<double> g(5);
+        g.prepare(48000.0);
+        g.setRange(-1.0, 1.0);
+        g.setRateHz(240.0);    // a new target every 200 samples
+        g.setNoiseType(type);
+        std::vector<double> targets;
+        double prev = 1e9;
+        for (int i = 0; i < 200 * 4000; ++i)
+        {
+            const double v = g.getNextSample();
+            if (std::abs(v - prev) > 1e-12) { targets.push_back(v); prev = v; }
+        }
+        double mean = 0.0;
+        for (double v : targets) mean += v;
+        mean /= static_cast<double>(targets.size());
+        double c0 = 0.0, c1 = 0.0;
+        for (size_t i = 0; i < targets.size(); ++i)
+        {
+            c0 += (targets[i] - mean) * (targets[i] - mean);
+            if (i > 0) c1 += (targets[i] - mean) * (targets[i - 1] - mean);
+        }
+        return c1 / c0;
+    };
+    EXPECT_LT(std::abs(lag1(NoiseType::White)), 0.1);
+    EXPECT_GT(lag1(NoiseType::Pink), 0.5);
+    EXPECT_GT(lag1(NoiseType::Brown), 0.9);
+
+    // setSmoothing() stores a time: set before prepare() (as setAnalogDefault()
+    // callers do), the coefficient used to stay at its 44.1 kHz value.
+    Generator<double> s(3);
+    s.setNoiseType(NoiseType::White);
+    s.setRange(-1.0, 1.0);
+    s.setRateHz(0.5);
+    s.setSmoothing(true, 50.0);
+    s.prepare(96000.0);
+    const double v0 = s.getNextSample();
+    const double v1 = s.getNextSample();
+    const double v2 = s.getNextSample();
+    EXPECT_NEAR((v2 - v1) / (v1 - v0), std::exp(-1.0 / (96000.0 * 0.05)), 1e-6);
+}
+
+// ============================================================================
+// Oscillator hard sync (table minBLEP corrected)
+// ============================================================================
+
+namespace {
+
+double syncAliasFloorDb(Oscillator<float>::Waveform wf, float ratio)
+{
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(wf);
+    osc.setFrequency(440.0f);
+    osc.setSyncRatio(ratio);
+    osc.reset();
+
+    constexpr size_t kN = 1 << 16;   // long window: keeps harmonic leakage
+    std::vector<float> x(kN);        // out of the non-harmonic measurement
+    for (size_t i = 0; i < kN; ++i)
+        x[i] = osc.getNextSample();
+
+    // Blackman-Harris analysis window: its -92 dB sidelobes (vs -57 dB of
+    // Hann leakage at the tolerance edge) keep the metric floor below the
+    // minBLEP's own alias floor, so we measure the kernel and not the window.
+    std::vector<double> win(kN);
+    WindowFunctions<double>::blackmanHarris(win.data(), (int)kN, false);
+
+    FFTReal<double> fft(kN);
+    std::vector<double> t(kN), f(kN + 2);
+    for (size_t i = 0; i < kN; ++i)
+        t[i] = static_cast<double>(x[i]) * win[i];
+    fft.forward(t.data(), f.data());
+
+    const double binHz = 48000.0 / static_cast<double>(kN);
+    const auto maxBin = static_cast<size_t>(20000.0 / binHz);
+    double fund = 0, worst = 0;
+    for (size_t k = 16; k <= maxBin; ++k)
+    {
+        const double p = f[2 * k] * f[2 * k] + f[2 * k + 1] * f[2 * k + 1];
+        const double harm = static_cast<double>(k) * binHz / 440.0;
+        if (std::abs(harm - std::round(harm)) * 440.0 / binHz <= 10.0)
+            fund = std::max(fund, p);
+        else
+            worst = std::max(worst, p);
+    }
+    return 10.0 * std::log10((worst + 1e-300) / (fund + 1e-300));
+}
+
+} // namespace
+
+DSPARK_TEST(Oscillator_hard_sync_is_band_limited)
+{
+    using WF = Oscillator<float>::Waveform;
+    // Table-minBLEP alias rejection (measured -98..-108 dB; the old 2-point
+    // PolyBLEP kernel sat at -35..-44 dB on the same metric).
+    EXPECT_LT(syncAliasFloorDb(WF::Saw, 1.5f), -90.0);
+    EXPECT_LT(syncAliasFloorDb(WF::Saw, 2.7f), -90.0);
+    EXPECT_LT(syncAliasFloorDb(WF::Square, 2.3f), -90.0);
+    EXPECT_LT(syncAliasFloorDb(WF::Triangle, 3.1f), -90.0);
+}
+
+namespace {
+
+double freeRunAliasFloorDb(Oscillator<float>::Waveform wf, double f0,
+                           Oscillator<float>::AntiAliasing mode)
+{
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(wf);
+    osc.setAntiAliasing(mode);
+    osc.setFrequency(static_cast<float>(f0));
+    osc.reset();
+
+    constexpr size_t kN = 1 << 17;
+    std::vector<double> win(kN);
+    WindowFunctions<double>::blackmanHarris(win.data(), (int)kN, false);
+    std::vector<double> t(kN), f(kN + 2);
+    for (size_t i = 0; i < kN; ++i)
+        t[i] = static_cast<double>(osc.getNextSample()) * win[i];
+    FFTReal<double> fft(kN);
+    fft.forward(t.data(), f.data());
+
+    const double binHz = 48000.0 / static_cast<double>(kN);
+    const auto maxBin = static_cast<size_t>(20000.0 / binHz);
+    double fund = 0, worst = 0;
+    for (size_t k = 16; k <= maxBin; ++k)
+    {
+        const double p = f[2 * k] * f[2 * k] + f[2 * k + 1] * f[2 * k + 1];
+        const double harm = static_cast<double>(k) * binHz / f0;
+        if (std::abs(harm - std::round(harm)) * f0 / binHz <= 10.0)
+            fund = std::max(fund, p);
+        else
+            worst = std::max(worst, p);
+    }
+    return 10.0 * std::log10((worst + 1e-300) / (fund + 1e-300));
+}
+
+} // namespace
+
+DSPARK_TEST(Oscillator_free_running_waveforms_are_minblep_band_limited)
+{
+    // The default correction is the table minBLEP. The previous default, a
+    // 2-point PolyBLEP, left a saw's worst in-band alias at -47 dB for 440 Hz
+    // and -23 dB for 7040 Hz (48 kHz); the minBLEP measures -94 / -97 dB.
+    using WF = Oscillator<float>::Waveform;
+    using AA = Oscillator<float>::AntiAliasing;
+    EXPECT_LT(freeRunAliasFloorDb(WF::Saw,      440.0, AA::MinBLEP), -88.0);
+    EXPECT_LT(freeRunAliasFloorDb(WF::Saw,     7040.0, AA::MinBLEP), -88.0);
+    EXPECT_LT(freeRunAliasFloorDb(WF::Square,  3520.0, AA::MinBLEP), -88.0);
+    EXPECT_LT(freeRunAliasFloorDb(WF::Triangle, 3520.0, AA::MinBLEP), -88.0);
+    // And PolyBLEP stays selectable, with its known weaker floor.
+    EXPECT_GT(freeRunAliasFloorDb(WF::Saw, 7040.0, AA::PolyBLEP), -40.0);
+}
+
+DSPARK_TEST(Oscillator_minblep_saw_is_dc_free_and_starts_in_steady_state)
+{
+    // The minimum-phase step lags the ideal one by MinBlepTable::dcDelay()
+    // (~2.17 samples); with the ramp left undelayed every wrap added area,
+    // a DC offset of 2 * dcDelay * f0 / fs (+0.49 at 5 kHz, +1.47 at 15 kHz
+    // on 44.1 kHz). And a cold start without the previous edges' tails
+    // opened a 15 kHz saw at -2.47 instead of its steady state.
+    for (double f0 : { 440.0, 5000.0, 15000.0 })
+    {
+        Oscillator<double> osc;
+        osc.prepare(44100.0);
+        osc.setWaveform(Oscillator<double>::Waveform::Saw);
+        osc.setFrequency(f0);
+        osc.reset();
+        double dc = 0.0, peak = 0.0;
+        constexpr int kN = 44100;
+        for (int i = 0; i < kN; ++i)
+        {
+            const double v = osc.getNextSample();
+            dc += v;
+            peak = std::max(peak, std::abs(v));
+        }
+        EXPECT_NEAR(dc / kN, 0.0, 2e-3);
+        EXPECT_LT(peak, 1.45);
+        if (f0 > 11025.0)
+            EXPECT_LT(peak, 0.70);  // only the fundamental is in band: 2/pi
+    }
+}
+
+DSPARK_TEST(Oscillator_polyblep_mode_stays_within_unit_range)
+{
+    // LFO duty (Chorus, Phaser) selects PolyBLEP so the waveforms never
+    // overshoot +-1; the minBLEP's band-limited step rings to ~1.09x.
+    using WF = Oscillator<float>::Waveform;
+    for (auto wf : { WF::Saw, WF::Square, WF::Triangle })
+    {
+        Oscillator<float> lfo;
+        lfo.prepare(48000.0);
+        lfo.setWaveform(wf);
+        lfo.setAntiAliasing(Oscillator<float>::AntiAliasing::PolyBLEP);
+        lfo.setFrequency(3.0f);
+        lfo.reset();
+        float peak = 0.0f;
+        for (int i = 0; i < 48000; ++i)
+            peak = std::max(peak, std::abs(lfo.getNextSample()));
+        // The leaky-integrator triangle's analytic normalisation lands within
+        // ~1.5e-4 of unity; the stepped waveforms are exact.
+        EXPECT_LT(peak, 1.0f + (wf == WF::Triangle ? 1e-3f : 1e-5f));
+    }
+}
+
+DSPARK_TEST(MinBlepTable_residual_shape)
+{
+    const auto& tab = MinBlepTable<float>::instance();
+
+    // Starts at -1: right at the event the band-limited transition has
+    // barely begun, so the correction must cancel ~the whole naive jump.
+    EXPECT_NEAR(tab.residual(0.0f), -1.0f, 1e-2f);
+
+    // Settles to exactly zero at the end (pinned during construction) and
+    // beyond the table the step is considered settled; before the event
+    // there is nothing to correct.
+    constexpr auto taps = static_cast<float>(MinBlepTable<float>::kTaps);
+    EXPECT_NEAR(tab.residual(taps - 0.001f), 0.0f, 1e-6f);
+    EXPECT_EQ(tab.residual(taps), 0.0f);
+    EXPECT_EQ(tab.residual(1000.0f), 0.0f);
+    EXPECT_EQ(tab.residual(-0.5f), 0.0f);
+
+    // Tail decay: the last quarter of the kernel is residual ripple only
+    // (measured 1.1e-5 for the 128-tap Kaiser kernel).
+    float tailMax = 0.0f;
+    for (float t = 0.75f * taps; t < taps; t += 1.0f / 64.0f)
+        tailMax = std::max(tailMax, std::abs(tab.residual(t)));
+    EXPECT_LT(tailMax, 3e-5f);
+}
+
+// The float and double tables must agree to float precision everywhere:
+// generation always runs in double internally and only the final store is
+// cast to T. A regression that let T leak into the cepstral build (float
+// FFTs, float log/exp) would show up here long before it audibly degraded
+// the sync alias floor.
+DSPARK_TEST(MinBlepTable_float_and_double_tables_agree)
+{
+    const auto& tf = MinBlepTable<float>::instance();
+    const auto& td = MinBlepTable<double>::instance();
+
+    float maxDiff = 0.0f;
+    for (int i = 0; i < MinBlepTable<float>::kTableSize; ++i)
+    {
+        const float t = static_cast<float>(i) / MinBlepTable<float>::kOversample;
+        const auto d = static_cast<float>(td.residual(static_cast<double>(t)));
+        maxDiff = std::max(maxDiff, std::abs(tf.residual(t) - d));
+    }
+    EXPECT_LT(maxDiff, 1e-6f);
+}
+
+DSPARK_TEST(Oscillator_sync_triangle_is_dc_free)
+{
+    // The synced square has inherent duty-cycle DC (the slave always restarts
+    // in its +1 half). Uncompensated, the triangle integrator turned that
+    // into a +0.45 offset at ratio 2.7; the analytic compensation in
+    // updatePhaseInc must keep the triangle centred.
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(Oscillator<float>::Waveform::Triangle);
+    osc.setFrequency(440.0f);
+    osc.setSyncRatio(2.7f);
+    osc.reset();
+
+    double dc = 0.0;
+    bool finite = true;
+    constexpr int kN = 96000;
+    for (int i = 0; i < kN; ++i)
+    {
+        const float v = osc.getNextSample();
+        if (!std::isfinite(v)) finite = false;
+        dc += v;
+    }
+    EXPECT_TRUE(finite);
+    EXPECT_LT(std::abs(dc / kN), 0.01);
+}
+
+DSPARK_TEST(Oscillator_sync_off_is_unchanged)
+{
+    // syncRatio <= 1 must leave the classic path bit-identical.
+    Oscillator<float> a, b;
+    a.prepare(48000.0); b.prepare(48000.0);
+    a.setWaveform(Oscillator<float>::Waveform::Saw);
+    b.setWaveform(Oscillator<float>::Waveform::Saw);
+    a.setFrequency(440.0f); b.setFrequency(440.0f);
+    b.setSyncRatio(0.5f);   // below 1: off
+    a.reset(); b.reset();
+    for (int i = 0; i < 4096; ++i)
+        EXPECT_EQ(a.getNextSample(), b.getNextSample());
+}
+
+DSPARK_TEST(Oscillator_prepare_reclamps_frequency_after_rate_drop)
+{
+    // A frequency legal at the old rate can exceed Nyquist at a new, lower
+    // one. prepare() must re-clamp it: with increment > 0.5 the two PolyBLEP
+    // correction branches overlap and the output is garbage.
+    Oscillator<float> osc;
+    osc.prepare(96000.0);
+    osc.setFrequency(40000.0f);          // legal at 96 kHz (Nyquist 48 kHz)
+    osc.prepare(44100.0);                // rate drops: 40 kHz is now illegal
+    EXPECT_LT(osc.getFrequency(), 22050.5f);
+
+    osc.setWaveform(Oscillator<float>::Waveform::Saw);
+    osc.reset();
+    bool bounded = true;
+    for (int i = 0; i < 4096; ++i)
+    {
+        const float v = osc.getNextSample();
+        if (!std::isfinite(v) || std::abs(v) > 1.5f) bounded = false;
+    }
+    EXPECT_TRUE(bounded);
+}
+
+DSPARK_TEST(Oscillator_setPhase_seeds_triangle_integrator)
+{
+    // A triangle LFO must land on the waveform point implied by setPhase()
+    // immediately -- Chorus re-phases its spread LFOs this way. Without
+    // seeding, the integrator eases in from its stale state over ~1/inc
+    // samples: a full second of wrong modulation depth at 1 Hz.
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(Oscillator<float>::Waveform::Triangle);
+    osc.setFrequency(1.0f);
+
+    osc.setPhase(0.5f);                  // positive peak of the triangle
+    EXPECT_GT(osc.getNextSample(), 0.9f);
+
+    osc.setPhase(0.75f);                 // falling zero crossing
+    EXPECT_LT(std::abs(osc.getNextSample()), 0.05f);
+
+    osc.setPhase(0.0f);                  // negative peak (matches reset())
+    EXPECT_LT(osc.getNextSample(), -0.9f);
+}
+
+DSPARK_TEST(Oscillator_polyblep_rephase_continues_the_free_run)
+{
+    // PolyBLEP (the LFO duty) seeds a re-phased triangle on the leaky
+    // integrator's own steady cycle, so an owner that re-phases a running
+    // LFO every sample (as the Phaser spread glide does) continues the
+    // free-running waveform. The piecewise-linear seed sat up to 12% of full
+    // scale off it mid-slope.
+    for (float rate : { 0.5f, 1.7f, 7.0f, 30.0f })
+    {
+        Oscillator<float> freeRun, rephased;
+        for (auto* o : { &freeRun, &rephased })
+        {
+            o->prepare(48000.0);
+            o->setAntiAliasing(Oscillator<float>::AntiAliasing::PolyBLEP);
+            o->setWaveform(Oscillator<float>::Waveform::Triangle);
+            o->setFrequency(rate);
+            o->reset();   // seeds the free run on its steady cycle
+        }
+        float worst = 0.0f;
+        for (int n = 0; n < 96000; ++n)
+        {
+            rephased.setPhase(freeRun.getPhase());
+            const float a = freeRun.getNextSample(), b = rephased.getNextSample();
+            worst = std::max(worst, std::abs(a - b));
+        }
+        EXPECT_LT(worst, 5e-4f);
+    }
+}
+
+DSPARK_TEST(Oscillator_triangle_free_run_amplitude)
+{
+    // The leaky-integrator triangle is normalised to +-1 by the analytic
+    // steady-state peak; verify the free-running amplitude actually lands there.
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(Oscillator<float>::Waveform::Triangle);
+    osc.setFrequency(440.0f);
+    osc.reset();
+
+    const int settle = 2 * 48000 / 440;  // skip the first two cycles
+    float peak = -1e9f, trough = 1e9f;
+    for (int i = 0; i < 48000; ++i)
+    {
+        const float v = osc.getNextSample();
+        if (i >= settle)
+        {
+            peak   = std::max(peak, v);
+            trough = std::min(trough, v);
+        }
+    }
+    EXPECT_NEAR(peak,    1.0f, 0.08f);
+    EXPECT_NEAR(trough, -1.0f, 0.08f);
+}
+
+DSPARK_TEST(Oscillator_sync_reengage_is_clean)
+{
+    // Re-engaging sync must not replay stale ring corrections nor keep an
+    // incoherent slave phase. After a sync -> off -> sync round trip the
+    // stream must equal a freshly-phased oscillator with identical
+    // parameters: both are pure functions of (master phase, increments)
+    // once the slave is re-seeded and the ring is clean. The phase runs in
+    // double whatever T and getPhase() returns T, so the double oscillator
+    // is the one whose phase round-trips exactly through the getter.
+    Oscillator<double> a;
+    a.prepare(48000.0);
+    a.setWaveform(Oscillator<double>::Waveform::Saw);
+    a.setFrequency(440.0);
+    a.setSyncRatio(2.7);
+    a.reset();
+    for (int i = 0; i < 1000; ++i) (void) a.getNextSample();  // dirty the ring
+    a.setSyncRatio(0.0);                                      // sync off
+    for (int i = 0; i < 37; ++i) (void) a.getNextSample();    // free-run a bit
+    a.setSyncRatio(2.7);                                      // re-engage
+
+    Oscillator<double> b;
+    b.prepare(48000.0);
+    b.setWaveform(Oscillator<double>::Waveform::Saw);
+    b.setFrequency(440.0);
+    b.setSyncRatio(2.7);
+    b.setPhase(a.getPhase());   // same master phase -> same slave state
+
+    int mismatches = 0;
+    for (int i = 0; i < 2048; ++i)
+        if (a.getNextSample() != b.getNextSample()) ++mismatches;
+    EXPECT_EQ(mismatches, 0);
+}
+
+// ===========================================================================
+// Regression pins for the AnalogRandom and Oscillator fixes below. They
+// exist so the CI suite goes red if any of those fixes is reverted: the
+// probes that originally found the defects were throwaway programs, so the
+// permanence lives here, in the suite.
+// ===========================================================================
+
+// Pink noise must measure ~-3 dB/oct across the audio band. The prior
+// 3-of-7-pole filter produced -5 dB/oct; this pins the full Kellett filter.
+DSPARK_TEST(AnalogRandom_pink_slope_is_minus3_dB_per_octave)
+{
+    using dspark::AnalogRandom::Generator;
+    using dspark::AnalogRandom::NoiseType;
+
+    const double fs = 48000.0; const int N = 8192; const int segs = 48;
+    Generator<float> g(12345);
+    g.prepare(fs);
+    g.setNoiseType(NoiseType::Pink);
+    g.setRateHz(static_cast<float>(fs)); // fresh sample every tick -> continuous noise
+    g.setRange(-1.0f, 1.0f);
+    g.setSmoothing(false);
+
+    std::vector<double> psd(static_cast<size_t>(N / 2 + 1), 0.0);
+    std::vector<float> win(static_cast<size_t>(N));
+    WindowFunctions<float>::hann(win.data(), N, true);
+    double wp = 0.0; for (int i = 0; i < N; ++i) wp += double(win[static_cast<size_t>(i)]) * win[static_cast<size_t>(i)];
+    FFTReal<float> fft(static_cast<size_t>(N));
+    std::vector<float> buf(static_cast<size_t>(N)), freq(static_cast<size_t>(N + 2)), mag(static_cast<size_t>(N / 2 + 1));
+    for (int s = 0; s < segs; ++s)
+    {
+        for (int i = 0; i < N; ++i) buf[static_cast<size_t>(i)] = g.getNextSample() * win[static_cast<size_t>(i)];
+        fft.forward(buf.data(), freq.data());
+        fft.computeMagnitudes(freq.data(), mag.data());
+        for (int k = 0; k <= N / 2; ++k) psd[static_cast<size_t>(k)] += double(mag[static_cast<size_t>(k)]) * double(mag[static_cast<size_t>(k)]);
+    }
+    double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
+    for (int k = 1; k <= N / 2; ++k)
+    {
+        const double f = k * fs / N; if (f < 100.0 || f > 8000.0) continue;
+        const double x = std::log2(f);
+        const double y = 10.0 * std::log10(psd[static_cast<size_t>(k)] / segs / wp + 1e-30);
+        sx += x; sy += y; sxx += x * x; sxy += x * y; ++n;
+    }
+    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    EXPECT_GT(slope, -3.75);
+    EXPECT_LT(slope, -2.25);
+}
+
+// setFrequency(NaN) must not poison the oscillator (std::clamp(NaN)
+// returns NaN); output stays finite and a valid frequency afterwards recovers.
+DSPARK_TEST(Oscillator_setFrequency_NaN_recovers_finite)
+{
+    Oscillator<float> osc; osc.prepare(48000.0);
+    osc.setWaveform(Oscillator<float>::Waveform::Sine);
+    osc.setFrequency(std::numeric_limits<float>::quiet_NaN());
+
+    bool allFinite = true;
+    for (int i = 0; i < 256; ++i) if (!std::isfinite(osc.getNextSample())) allFinite = false;
+    EXPECT_TRUE(allFinite);
+
+    osc.setFrequency(440.0f); // recovery
+    double energy = 0.0;
+    for (int i = 0; i < 512; ++i) { const float s = osc.getNextSample(); if (!std::isfinite(s)) allFinite = false; energy += double(s) * s; }
+    EXPECT_TRUE(allFinite);
+    EXPECT_GT(energy, 1.0);
+}
+
+// ============================================================================
+// Cross-thread publication pins (concurrent, with a reachability argument)
+// ============================================================================
+
+// Pin for the AnalogRandom readout fix: getCurrentValue()/getPhase() must be
+// lock-free atomic readouts, race-free while the audio thread generates and
+// the control thread reseeds and moves parameters.
+// Reachability argument: before the fix (commit 3cb669e) both readouts
+// returned PLAIN members the generator writes on every sample -- this exact
+// three-thread interleaving is a C++ data race that CI ThreadSanitizer
+// reports at the readout locators (locally proven by the DRD red run:
+// conflicting plain-word frames at AnalogRandom.h getNextSample/updatePhase
+// vs getCurrentValue/getPhase, which is exactly this interleaving).
+// The primary failure path is the oracle: CI ThreadSanitizer (and the
+// registered DRD harness, proven red pre-fix) reports the pre-fix plain-word
+// reads in this exact interleaving. The bounds assertions are a secondary
+// net scoped to targets and variants where torn or stale readouts are
+// actually producible (weakly-ordered hardware, broken publication
+// variants); on the x86 hosts running this suite an aligned float load does
+// not tear, so pre-fix they would essentially never fire locally.
+//
+// Liveness is asserted in two separate places, because the two questions
+// are different and only one of them can be answered deterministically:
+//  - Part 1 asserts that the readouts are LIVE and PUBLISHED at all, on one
+//    thread with no scheduler in the loop. That is what a dead or
+//    unpublished readout would break, and it is checked hard.
+//  - Part 2's overlap counter asserts that the two threads actually
+//    interleaved, which is a property of the SCHEDULER, not of the code
+//    under test. It used to be a hard floor (distinct > 100) and it failed
+//    at random under sanitizer instrumentation, where thread start-up can
+//    cost more than the reader's whole read budget: the reader then spins
+//    out its 200000 reads against a generator that has not run yet, the
+//    audio thread bursts past the 4096-sample gate in one scheduling slice,
+//    and the reader exits having seen one value. Nothing was wrong; the
+//    suite went red anyway, which is how people learn to stop reading CI.
+//    It is now a bounded WAIT (the reader keeps reading until it has seen
+//    the overlap, so the observation is made rather than hoped for) plus a
+//    diagnostic if even that does not achieve it. The correctness
+//    assertions above it stay hard and unchanged.
+DSPARK_TEST(AnalogRandom_concurrent_readout_is_published_and_bounded)
+{
+    // ---- Part 1: publication liveness, single-threaded and deterministic.
+    // getCurrentValue()/getPhase() must track generation. No threads, so
+    // this cannot be flaky; it is the assertion that a dead readout breaks.
+    {
+        auto solo = std::make_unique<AnalogRandom::Generator<float>>(777u);
+        solo->prepare(48000.0);
+        solo->setNoiseType(AnalogRandom::NoiseType::Pink);
+        solo->setRateHz(500.0f);
+        solo->setSmoothing(true, 2.0f);
+        solo->setRange(-1.0f, 1.0f);
+
+        int distinctSolo = 0;
+        int phaseMoves = 0;
+        float lastSolo = solo->getCurrentValue();
+        float lastPhase = solo->getPhase();
+        for (int i = 0; i < 4096; ++i)
+        {
+            (void)solo->getNextSample();
+            const float v = solo->getCurrentValue();
+            const float p = solo->getPhase();
+            EXPECT_TRUE(std::isfinite(v) && std::abs(v) <= 1.001f);
+            EXPECT_TRUE(std::isfinite(p) && p >= 0.0f && p <= 1.0f);
+            if (v != lastSolo) { ++distinctSolo; lastSolo = v; }
+            if (p != lastPhase) { ++phaseMoves; lastPhase = p; }
+        }
+        EXPECT_GT(distinctSolo, 100); // the value readout is published
+        EXPECT_GT(phaseMoves, 100);   // the phase readout is published
+    }
+
+    // ---- Part 2: the concurrent interleaving (the oracle's access pattern).
+    auto gen = std::make_unique<AnalogRandom::Generator<float>>(777u);
+    gen->prepare(48000.0);
+    gen->setNoiseType(AnalogRandom::NoiseType::Pink);
+    gen->setRateHz(500.0f);
+    gen->setSmoothing(true, 2.0f);
+    gen->setRange(-1.0f, 1.0f);
+
+    std::atomic<bool> stop{ false };
+    std::atomic<long long> generated{ 0 };
+
+    std::thread audio([&] {
+        std::array<float, 64> block{};
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            for (int i = 0; i < 64; ++i) (void)gen->getNextSample();
+            gen->getNextBlock(std::span<float>(block.data(), block.size()));
+            generated.fetch_add(128, std::memory_order_relaxed);
+        }
+    });
+    std::thread control([&] {
+        // 64-bit, and it has to be: this thread lives until the reader below
+        // stops, and that is now bounded in WALL TIME (10 s), not in reads.
+        // Measured, not predicted: this loop retires 226 M iterations/s built
+        // with ASan+UBSan at -O2 and 905 M/s optimised, so a 32-bit counter
+        // passes INT_MAX at t = 9.5 s and t = 2.4 s -- inside the deadline,
+        // both of them. That is signed overflow, i.e. undefined behaviour, and
+        // under -fno-sanitize-recover=all it aborts the whole binary instead
+        // of letting this test report its own verdict.
+        long long i = 0;
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            gen->setRange((i & 1) ? -0.5f : -1.0f, (i & 1) ? 0.5f : 1.0f);
+            gen->setQuantization((i & 2) ? 0.05f : 0.0f);
+            if ((i++ & 63) == 0) gen->reseed(static_cast<std::uint64_t>(i) + 5u);
+        }
+    });
+
+    // 64-bit for the same reason as the control counter above, and here it is
+    // the FAILURE path that needs it: a readout stuck on an out-of-range value
+    // scores 2 violations per read, this loop retires ~1e9 reads inside the
+    // deadline, and an int overflows at 9.3 s -- so the very assertion that
+    // exists to report the failure would abort the binary instead of naming
+    // it. Measured against a generator whose published words are frozen out of
+    // range: as an int it dies on UBSan; as a long long it reports 1.9e9.
+    long long violations = 0;
+    int distinct = 0;   // safe as an int: it only advances on a published
+                        // change, and whichever exit condition is keeping this
+                        // loop alive also caps it (at 100, at 4096 or at
+                        // 200000 -- see the three of them below).
+    float lastV = 0.0f;
+    long long reads = 0;
+    const int kOverlapTarget = 100;
+    // Hard cap: never hang, fail loudly -- but in WALL TIME, not in reads.
+    // A read-count cap does not bound how long this loop runs, and worse, it
+    // can expire before the other threads have even been scheduled: measured
+    // at -O2 under ASan with a 150 ms thread start-up, the reader retires
+    // 50 million reads first and then fails `generated > 4095` for a purely
+    // scheduling reason (0/20 runs survived that). A deadline cannot be
+    // outrun, so the floors below only fire when a thread is genuinely dead.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    // The liveness targets are part of the EXIT condition, not only of the
+    // verdict: the reader keeps reading (with the writer still running)
+    // until it has actually observed the interleaving, instead of stopping
+    // at a fixed budget and hoping the scheduler cooperated.
+    while (generated.load(std::memory_order_relaxed) < 4096 || reads < 200000
+           || distinct < kOverlapTarget)
+    {
+        ++reads;
+        const float v = gen->getCurrentValue();
+        const float p = gen->getPhase();
+        // Published value stays inside the widest configured range (the
+        // smoother converges within [min, max]; the denormal offset is
+        // 1e-18); the published phase is a wrapped accumulator in [0, 1].
+        if (!std::isfinite(v) || std::abs(v) > 1.001f) ++violations;
+        if (!std::isfinite(p) || p < 0.0f || p > 1.0f) ++violations;
+        if (v != lastV) { ++distinct; lastV = v; }
+
+        if ((reads & 0xFFFF) == 0)
+        {
+            if (std::chrono::steady_clock::now() >= deadline) break;
+            std::this_thread::yield(); // never outrun a thread that has
+                                       // not been given a core yet
+        }
+    }
+
+    stop.store(true, std::memory_order_relaxed);
+    audio.join();
+    control.join();
+
+    EXPECT_EQ(violations, 0);
+    EXPECT_GT(generated.load(std::memory_order_relaxed), 4095LL); // real overlap
+    // Scheduler observation, reported and not asserted: Part 1 already
+    // proved the readouts are published, so a thin interleaving here means
+    // this run exercised the concurrent pattern less than usual, not that
+    // anything regressed. Failing on it would only teach people to ignore
+    // a red suite.
+    if (distinct < kOverlapTarget)
+        std::cerr << "    NOTE: AnalogRandom concurrent overlap thin this run ("
+                  << distinct << " distinct published values in " << reads
+                  << " reads); correctness assertions unaffected.\n";
+}
+
+// ============================================================================
+// Sampler
+// ============================================================================
+
+namespace {
+
+constexpr double kSmpFs = 48000.0;
+using Smp = Sampler<double>;
+
+std::vector<double> smpTone(double f, double seconds, double amp = 0.5)
+{
+    std::vector<double> x(static_cast<size_t>(kSmpFs * seconds));
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = amp * std::sin(2.0 * pi<double> * f * static_cast<double>(i) / kSmpFs);
+    return x;
+}
+
+// Renders `seconds` of mono output after a note-on at sample 0.
+std::vector<double> smpPlay(Smp& s, int key, double seconds, int block = 512, double velocity = 1.0)
+{
+    std::vector<double> y(static_cast<size_t>(kSmpFs * seconds));
+    s.noteOn(key, velocity, 0);
+    for (size_t p = 0; p < y.size(); p += static_cast<size_t>(block))
+    {
+        double* ch[1] = { y.data() + p };
+        s.processBlock(AudioBufferView<double>(ch, 1, static_cast<int>(std::min<size_t>(block, y.size() - p))));
+    }
+    return y;
+}
+
+// Residual after a least-squares fit of a tone at f over [a, b), in dB
+// relative to the tone; `amp` receives the fitted amplitude.
+double smpResidualDb(const std::vector<double>& y, size_t a, size_t b, double f, double* amp = nullptr)
+{
+    double ss = 0, sc = 0, cc = 0, ys = 0, yc = 0;
+    for (size_t n = a; n < b; ++n)
+    {
+        const double s = std::sin(2.0 * pi<double> * f * static_cast<double>(n) / kSmpFs);
+        const double c = std::cos(2.0 * pi<double> * f * static_cast<double>(n) / kSmpFs);
+        ss += s * s; sc += s * c; cc += c * c; ys += y[n] * s; yc += y[n] * c;
+    }
+    const double det = ss * cc - sc * sc;
+    const double A = (ys * cc - yc * sc) / det, B = (yc * ss - ys * sc) / det;
+    double e = 0, sig = 0;
+    for (size_t n = a; n < b; ++n)
+    {
+        const double fit = A * std::sin(2.0 * pi<double> * f * static_cast<double>(n) / kSmpFs)
+                         + B * std::cos(2.0 * pi<double> * f * static_cast<double>(n) / kSmpFs);
+        e += (y[n] - fit) * (y[n] - fit);
+        sig += fit * fit;
+    }
+    if (amp != nullptr) *amp = std::sqrt(A * A + B * B);
+    return 10.0 * std::log10(e / sig);
+}
+
+void smpLoad(Smp& s, const std::vector<double>& x, int root, int voices = 8)
+{
+    s.prepare(AudioSpec{ kSmpFs, 512, 1 }, voices);
+    s.setVelocityRange(0.0);
+    s.setEnvelope(0.1, 1.0, 1.0, 50.0);
+    const double* p = x.data();
+    EXPECT_TRUE(s.loadSample(AudioBufferView<const double>(&p, 1, static_cast<int>(x.size())), kSmpFs, root));
+}
+
+} // namespace
+
+// Transposition is exact and clean in both directions: the played tone is at
+// the equal-tempered frequency with the recording's amplitude, and the
+// interpolation leaves less than -110 dB of error (measured -118 to -130 dB
+// from -12 to +19 semitones). Notes played down use the gather form, notes
+// played up the scatter form.
+DSPARK_TEST(Sampler_transposes_exactly_and_cleanly)
+{
+    const auto x = smpTone(1000.0, 3.0);
+    for (const int st : { -12, -5, 1, 7, 19 })
+    {
+        Smp s;
+        smpLoad(s, x, 69);
+        const auto y = smpPlay(s, 69 + st, 1.0);
+        double amp = 0.0;
+        const double r = smpResidualDb(y, 4800, 40000, 1000.0 * std::pow(2.0, st / 12.0), &amp);
+        std::cout << "  " << st << " st: THD+N " << r << " dB, amplitude " << amp << "\n";
+        EXPECT_LT(r, -110.0);
+        EXPECT_NEAR(amp, 0.5, 1e-4);
+    }
+}
+
+// Played up, whatever the recording holds above the output Nyquist frequency
+// is removed before it can fold: an 18 kHz tone an octave up (36 kHz) and a
+// 20 kHz tone a fifth up (30 kHz) leave less than -100 dB (measured -110 and
+// -115 dB) at 48 kHz.
+DSPARK_TEST(Sampler_transposing_up_does_not_alias)
+{
+    const std::pair<double, int> cases[] = { { 18000.0, 12 }, { 20000.0, 7 }, { 15000.0, 12 } };
+    for (const auto& [f0, st] : cases)
+    {
+        const auto x = smpTone(f0, 1.0);
+        Smp s;
+        smpLoad(s, x, 60);
+        const auto y = smpPlay(s, 60 + st, 0.5);
+        double e = 0.0;
+        for (size_t i = 4800; i < 20000; ++i) e += y[i] * y[i];
+        const double db = 10.0 * std::log10(e / 15200.0 / 0.125);
+        std::cout << "  " << f0 << " Hz +" << st << " st: " << db << " dB\n";
+        EXPECT_LT(db, -100.0);
+    }
+}
+
+// A loop of a whole number of periods plays as one continuous tone, untouched
+// by the jumps, whether played at its own rate or transposed. A Sustain loop
+// lets go at note-off and plays on into what follows the loop.
+DSPARK_TEST(Sampler_loops_seamlessly_and_releases_a_sustain_loop)
+{
+    auto x = smpTone(1000.0, 1.0);
+    const double* p = x.data();
+    Smp::ZoneSpec z;
+    z.audio = AudioBufferView<const double>(&p, 1, static_cast<int>(x.size()));
+    z.sampleRate = kSmpFs;
+    z.rootKey = 60;
+    z.loopMode = Smp::LoopMode::Continuous;
+    z.loopStart = 4800;
+    z.loopEnd = 9600;   // 100 periods
+    for (const int key : { 60, 67, 53 })
+    {
+        Smp s;
+        s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 4);
+        s.setVelocityRange(0.0);
+        EXPECT_TRUE(s.setZones(std::span<const Smp::ZoneSpec>(&z, 1)));
+        const auto y = smpPlay(s, key, 3.0);
+        const double r = smpResidualDb(y, 4800, y.size() - 100, 1000.0 * std::pow(2.0, (key - 60) / 12.0));
+        std::cout << "  loop at key " << key << ": THD+N " << r << " dB\n";
+        EXPECT_LT(r, -110.0);
+    }
+
+    // Sustain loop over a 1 kHz head; the recording turns to 3 kHz after it.
+    std::vector<double> w(static_cast<size_t>(kSmpFs * 1.0));
+    for (size_t i = 0; i < w.size(); ++i)
+        w[i] = 0.5 * std::sin(2.0 * pi<double> * (i < 9600 ? 1000.0 : 3000.0) * static_cast<double>(i) / kSmpFs);
+    const double* pw = w.data();
+    z.audio = AudioBufferView<const double>(&pw, 1, static_cast<int>(w.size()));
+    z.loopMode = Smp::LoopMode::Sustain;
+    Smp s;
+    s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 4);
+    s.setVelocityRange(0.0);
+    s.setEnvelope(0.1, 1.0, 1.0, 2000.0);
+    EXPECT_TRUE(s.setZones(std::span<const Smp::ZoneSpec>(&z, 1)));
+    std::vector<double> y(static_cast<size_t>(kSmpFs * 1.5));
+    s.noteOn(60, 1.0, 0);
+    for (size_t q = 0; q < y.size(); q += 512)
+    {
+        if (q == 24064) s.noteOff(60, 0);   // ~0.5 s
+        double* ch[1] = { y.data() + q };
+        s.processBlock(AudioBufferView<double>(ch, 1, static_cast<int>(std::min<size_t>(512, y.size() - q))));
+    }
+    double held = 0.0, after = 0.0;
+    (void)smpResidualDb(y, 12000, 24000, 1000.0, &held);   // looping: 1 kHz
+    (void)smpResidualDb(y, 40000, 60000, 3000.0, &after);  // released: the tail's 3 kHz
+    std::cout << "  sustain loop: 1 kHz while held " << held << ", 3 kHz after release " << after << "\n";
+    EXPECT_GT(held, 0.45);
+    EXPECT_GT(after, 0.2);
+}
+
+// Zones answer their key and velocity ranges, overlapping zones layer, and
+// velocity scales the level by the configured range.
+DSPARK_TEST(Sampler_zones_select_by_key_and_velocity_and_layer)
+{
+    const auto lo = smpTone(500.0, 1.0);
+    const auto hi = smpTone(2000.0, 1.0);
+    const double* pl = lo.data();
+    const double* ph = hi.data();
+    std::array<Smp::ZoneSpec, 2> zs;
+    zs[0].audio = AudioBufferView<const double>(&pl, 1, static_cast<int>(lo.size()));
+    zs[0].sampleRate = kSmpFs; zs[0].rootKey = 60; zs[0].keyLow = 48; zs[0].keyHigh = 72;
+    zs[0].velocityHigh = 0.5;
+    zs[1] = zs[0];
+    zs[1].audio = AudioBufferView<const double>(&ph, 1, static_cast<int>(hi.size()));
+    zs[1].velocityLow = 0.5; zs[1].velocityHigh = 1.0;
+
+    bool loaded = true;
+    auto render = [&](int key, double vel) {
+        Smp s;
+        s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 8);
+        s.setVelocityRange(20.0);
+        loaded = loaded && s.setZones(std::span<const Smp::ZoneSpec>(zs.data(), zs.size()));
+        return smpPlay(s, key, 0.5, 512, vel);
+    };
+    double a500 = 0, a2000 = 0;
+    const auto soft = render(60, 0.25);
+    (void)smpResidualDb(soft, 4800, 20000, 500.0, &a500);
+    (void)smpResidualDb(soft, 4800, 20000, 2000.0, &a2000);
+    EXPECT_NEAR(a500, 0.5 * std::pow(10.0, -15.0 / 20.0), 1e-3);   // 20 dB range, velocity 0.25
+    EXPECT_LT(a2000, 1e-3);
+    const auto loud = render(60, 1.0);
+    (void)smpResidualDb(loud, 4800, 20000, 2000.0, &a2000);
+    (void)smpResidualDb(loud, 4800, 20000, 500.0, &a500);
+    EXPECT_NEAR(a2000, 0.5, 1e-3);
+    EXPECT_LT(a500, 1e-3);   // the fit's leakage from the 2 kHz tone
+    const auto both = render(60, 0.5);   // both ranges include 0.5: layered
+    (void)smpResidualDb(both, 4800, 20000, 500.0, &a500);
+    (void)smpResidualDb(both, 4800, 20000, 2000.0, &a2000);
+    EXPECT_GT(a500, 0.1);
+    EXPECT_GT(a2000, 0.1);
+    const auto outside = render(80, 1.0);
+    EXPECT_TRUE(loaded);
+    double e = 0.0;
+    for (const double v : outside) e += v * v;
+    EXPECT_EQ(e, 0.0);
+
+    // A centred mono zone is exactly mono, and opposite pans mirror exactly.
+    auto stereo = [&](double pan) -> std::array<std::vector<double>, 2> {
+        Smp::ZoneSpec z = zs[0];
+        z.pan = pan;
+        Smp s;
+        s.prepare(AudioSpec{ kSmpFs, 512, 2 }, 2);
+        loaded = loaded && s.setZones(std::span<const Smp::ZoneSpec>(&z, 1));
+        std::array<std::vector<double>, 2> lr { std::vector<double>(512), std::vector<double>(512) };
+        double* ch[2] = { lr[0].data(), lr[1].data() };
+        s.noteOn(60, 0.25, 0);
+        s.processBlock(AudioBufferView<double>(ch, 2, 512));
+        return lr;
+    };
+    const auto centre = stereo(0.0), right = stereo(0.3), left = stereo(-0.3);
+    EXPECT_TRUE(loaded);
+    EXPECT_GT(std::abs(centre[0][300]), 0.01);
+    EXPECT_TRUE(centre[0] == centre[1]);
+    EXPECT_TRUE(right[0] == left[1] && right[1] == left[0]);
+    EXPECT_FALSE(right[0] == right[1]);
+}
+
+// Events land on the sample they name, and the output does not depend on how
+// the stream is blocked.
+DSPARK_TEST(Sampler_events_are_sample_accurate_at_any_block_size)
+{
+    const std::vector<double> dc(48000, 0.5);
+    auto render = [&](int block) {
+        Smp s;
+        smpLoad(s, dc, 60);
+        s.setEnvelope(0.01, 1.0, 1.0, 5.0);
+        std::vector<double> y(9600);
+        const int noteAt = 1000, offAt = 5000, bendAt = 3000;
+        for (int p = 0; p < 9600; p += block)
+        {
+            const int len = std::min(block, 9600 - p);
+            if (noteAt >= p && noteAt < p + len) s.noteOn(60, 1.0, noteAt - p);
+            if (bendAt >= p && bendAt < p + len) s.setPitchBend(2.0, bendAt - p);
+            if (offAt >= p && offAt < p + len) s.noteOff(60, offAt - p);
+            double* ch[1] = { y.data() + p };
+            s.processBlock(AudioBufferView<double>(ch, 1, len));
+        }
+        return y;
+    };
+    const auto a = render(512), b = render(37), c = render(9600);
+    EXPECT_TRUE(a == b);
+    EXPECT_TRUE(a == c);
+    EXPECT_EQ(a[999], 0.0);
+    EXPECT_GT(std::abs(a[1000]), 0.0);
+    EXPECT_GT(std::abs(a[4999]), 0.4);
+    EXPECT_LT(std::abs(a[5000 + 480]), 0.01);   // 5 ms release, well past it
+}
+
+// With every voice busy a new note steals one, and the stolen voice fades
+// out over 3 ms instead of being cut: the output never steps further in one
+// sample than the tones themselves do.
+DSPARK_TEST(Sampler_steals_voices_without_clicks)
+{
+    const auto x = smpTone(220.0, 3.0);
+    Smp s;
+    s.prepare(AudioSpec{ kSmpFs, 64, 1 }, 2);
+    s.setVelocityRange(0.0);
+    s.setEnvelope(5.0, 1.0, 1.0, 300.0);
+    const double* p = x.data();
+    EXPECT_TRUE(s.loadSample(AudioBufferView<const double>(&p, 1, static_cast<int>(x.size())), kSmpFs, 60));
+    const int n = static_cast<int>(kSmpFs);
+    std::vector<double> y(static_cast<size_t>(n));
+    int maxVoices = 0;
+    for (int q = 0; q < n; q += 64)
+    {
+        if (q % 2400 == 0) s.noteOn(60 + (q / 2400) % 12, 1.0, 0);
+        if (q % 2400 == 1152) s.noteOff(60 + (q / 2400) % 12, 0);
+        double* ch[1] = { y.data() + q };
+        s.processBlock(AudioBufferView<double>(ch, 1, 64));
+        maxVoices = std::max(maxVoices, s.getActiveVoiceCount());
+    }
+    double maxStep = 0.0;
+    for (int i = 1; i < n; ++i) maxStep = std::max(maxStep, std::abs(y[static_cast<size_t>(i)] - y[static_cast<size_t>(i - 1)]));
+    // Two voices of a 0.5 tone at up to 440 Hz step at most 2 * 0.5 * 2 pi 440 / fs.
+    std::cout << "  max step " << maxStep << ", voices at most " << maxVoices << "\n";
+    EXPECT_LT(maxStep, 2.0 * 0.5 * 2.0 * pi<double> * 440.0 / kSmpFs);
+    EXPECT_TRUE(maxVoices <= 2 + 2 / 4 + 2);
+}
+
+// The pedal holds released keys until it lifts; a bend of +12 semitones
+// doubles the frequency of every voice, and a voice started above its root
+// and bent below it stays clean.
+DSPARK_TEST(Sampler_pedal_and_pitch_bend)
+{
+    const auto x = smpTone(1000.0, 3.0);
+    Smp s;
+    smpLoad(s, x, 60);
+    std::vector<double> y(static_cast<size_t>(kSmpFs));
+    s.noteOn(60, 1.0, 0);
+    s.setSustainPedal(true, 0);
+    s.noteOff(60, 100);
+    for (size_t q = 0; q < y.size(); q += 512)
+    {
+        if (q == 24064) s.setPitchBend(12.0, 0);
+        double* ch[1] = { y.data() + q };
+        s.processBlock(AudioBufferView<double>(ch, 1, static_cast<int>(std::min<size_t>(512, y.size() - q))));
+    }
+    double held = 0.0, bent = 0.0;
+    (void)smpResidualDb(y, 10000, 24000, 1000.0, &held);
+    const double r = smpResidualDb(y, 30000, 47000, 2000.0, &bent);
+    EXPECT_NEAR(held, 0.5, 1e-3);
+    EXPECT_NEAR(bent, 0.5, 1e-3);
+    EXPECT_LT(r, -100.0);
+    s.setSustainPedal(false, 0);
+    for (int k = 0; k < 20; ++k)
+    {
+        double* ch[1] = { y.data() };
+        s.processBlock(AudioBufferView<double>(ch, 1, 512));
+    }
+    EXPECT_EQ(s.getActiveVoiceCount(), 0);
+
+    // Started a fifth up (scatter form), bent an octave down: 1000 * 2^(-5/12).
+    Smp t;
+    smpLoad(t, x, 60);
+    t.setPitchBend(0.0, 0);
+    std::vector<double> z(static_cast<size_t>(kSmpFs));
+    t.noteOn(67, 1.0, 0);
+    for (size_t q = 0; q < z.size(); q += 512)
+    {
+        if (q == 4608) t.setPitchBend(-12.0, 0);
+        double* ch[1] = { z.data() + q };
+        t.processBlock(AudioBufferView<double>(ch, 1, static_cast<int>(std::min<size_t>(512, z.size() - q))));
+    }
+    const double rz = smpResidualDb(z, 10000, 47000, 1000.0 * std::pow(2.0, -5.0 / 12.0));
+    std::cout << "  scatter voice bent below its root: THD+N " << rz << " dB\n";
+    EXPECT_LT(rz, -100.0);
+}
+
+// Zones can be replaced while notes sound: the sounding note finishes on the
+// set it started with, new notes use the new set, and nothing blocks.
+DSPARK_TEST(Sampler_replaces_zones_while_playing)
+{
+    const auto a = smpTone(500.0, 2.0);
+    const auto b = smpTone(1500.0, 2.0);
+    const double* pa = a.data();
+    const double* pb = b.data();
+    Smp s;
+    s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 8);
+    s.setVelocityRange(0.0);
+    EXPECT_TRUE(s.loadSample(AudioBufferView<const double>(&pa, 1, static_cast<int>(a.size())), kSmpFs, 60));
+    std::vector<double> y(static_cast<size_t>(kSmpFs));
+    s.noteOn(60, 1.0, 0);
+    for (size_t q = 0; q < y.size(); q += 512)
+    {
+        if (q == 12288)
+        {
+            EXPECT_TRUE(s.loadSample(AudioBufferView<const double>(&pb, 1, static_cast<int>(b.size())), kSmpFs, 60));
+            s.noteOn(72, 1.0, 0);   // on the new set: 3 kHz
+        }
+        double* ch[1] = { y.data() + q };
+        s.processBlock(AudioBufferView<double>(ch, 1, static_cast<int>(std::min<size_t>(512, y.size() - q))));
+    }
+    double old500 = 0.0, new3k = 0.0;
+    (void)smpResidualDb(y, 20000, 47000, 500.0, &old500);
+    (void)smpResidualDb(y, 20000, 47000, 3000.0, &new3k);
+    EXPECT_NEAR(old500, 0.5, 1e-3);
+    EXPECT_NEAR(new3k, 0.5, 1e-3);
+    // A second replacement reclaims the drained first set; clearing empties it.
+    s.clearZones();
+    EXPECT_FALSE(s.setZones(std::span<const Smp::ZoneSpec>()) == false);
+    Smp::ZoneSpec bad;
+    EXPECT_FALSE(s.setZones(std::span<const Smp::ZoneSpec>(&bad, 1)));   // no audio
+}
+
+// ============================================================================
+// Band-limited generators: measured alias floors
+// ============================================================================
+//
+// Pitches sit on an exact FFT bin (multiples of fs / 2^17), so every harmonic
+// is a single bin and the Blackman-Harris window's own leakage stays out of
+// the measurement: the floor read is the generator's, down to about -165 dB.
+
+namespace {
+
+constexpr size_t kFloorFft = 1 << 17;
+
+/** Nearest pitch to `hz` that falls on an exact bin at `fs`. */
+double binPitch(double hz, double fs)
+{
+    const double bin = fs / static_cast<double>(kFloorFft);
+    return std::round(hz / bin) * bin;
+}
+
+/** Worst inharmonic component below min(20 kHz, fs/2) relative to the
+ *  strongest harmonic, in dB, after a 4096-sample warm-up. */
+template <typename Gen>
+double inharmonicFloorDb(Gen&& gen, double f0, double fs, double guardHz = 0.0)
+{
+    std::vector<double> win(kFloorFft), t(kFloorFft), f(kFloorFft + 2);
+    WindowFunctions<double>::blackmanHarris(win.data(), static_cast<int>(kFloorFft), false);
+    for (int i = 0; i < 4096; ++i) (void)gen();
+    for (size_t i = 0; i < kFloorFft; ++i) t[i] = static_cast<double>(gen()) * win[i];
+    FFTReal<double> fft(kFloorFft);
+    fft.forward(t.data(), f.data());
+    const double bin = fs / static_cast<double>(kFloorFft);
+    const double guard = std::max(guardHz, 8.0 * bin);
+    double top = 0.0, worst = 0.0;
+    for (size_t k = 16; k <= static_cast<size_t>(std::min(20000.0, 0.5 * fs) / bin); ++k)
+    {
+        const double p = f[2 * k] * f[2 * k] + f[2 * k + 1] * f[2 * k + 1];
+        const double h = static_cast<double>(k) * bin / f0;
+        if (std::abs(h - std::round(h)) * f0 <= guard) top = std::max(top, p);
+        else worst = std::max(worst, p);
+    }
+    return 10.0 * std::log10((worst + 1e-300) / (top + 1e-300));
+}
+
+double oscillatorFloorDb(Oscillator<double>::Waveform wf, double hz, double fs,
+                         double width = 0.5, double syncRatio = 0.0)
+{
+    const double f0 = binPitch(hz, fs);
+    Oscillator<double> osc;
+    osc.prepare(fs);
+    osc.setWaveform(wf);
+    osc.setPulseWidth(width);
+    osc.setFrequency(f0);
+    osc.setSyncRatio(syncRatio);
+    osc.reset();
+    return inharmonicFloorDb([&] { return osc.getNextSample(); }, f0, fs);
+}
+
+} // namespace
+
+DSPARK_TEST(Oscillator_minblep_floor_at_both_common_rates)
+{
+    // The 128-tap Kaiser kernel ends its transition near 23.4 kHz at 44.1 kHz,
+    // below fs - 20 kHz, and 2048 sub-sample rows keep the interpolation
+    // error under it. The previous 64-tap Blackman-Harris table with 64
+    // positions measured -89 dB (14 kHz / 44.1 kHz) and -94 dB (9 kHz /
+    // 48 kHz) on this metric; this one -143 to -166 dB.
+    using WF = Oscillator<double>::Waveform;
+    double worst = -400.0;
+    for (double fs : { 44100.0, 48000.0 })
+        for (double hz : { 110.0, 440.0, 1000.0, 2500.0, 5000.0, 9000.0, 14000.0 })
+        {
+            worst = std::max(worst, oscillatorFloorDb(WF::Saw, hz, fs));
+            if (hz <= 9000.0)
+                worst = std::max(worst, oscillatorFloorDb(WF::Square, hz, fs, 0.25));
+        }
+    std::cout << "  worst saw/pulse floor " << worst << " dB\n";
+    EXPECT_LT(worst, -135.0);
+}
+
+DSPARK_TEST(Oscillator_hard_sync_floor_saw_square_triangle)
+{
+    using WF = Oscillator<double>::Waveform;
+    double worst = -400.0;
+    for (auto wf : { WF::Saw, WF::Square, WF::Triangle })
+        for (double hz : { 220.0, 880.0, 2500.0 })
+            for (double ratio : { 1.5, 2.7, 4.3 })
+                worst = std::max(worst, oscillatorFloorDb(wf, hz, 48000.0, 0.5, ratio));
+    std::cout << "  worst synced floor " << worst << " dB\n";
+    EXPECT_LT(worst, -130.0);
+}
+
+DSPARK_TEST(Oscillator_hard_synced_sine_corrects_jump_and_kink)
+{
+    // The synced sine changes value AND slope at every reset. With only the
+    // step corrected it measured -82 dB (220 Hz x 1.5), -58 dB (880 Hz x 1.5)
+    // and -36 dB (2.5 kHz x 4.3); the delayed-reference minBLAMP removes the
+    // kink's aliasing. What remains at high slave frequencies comes from the
+    // curvature and higher-order discontinuities, bounded here as measured.
+    using WF = Oscillator<double>::Waveform;
+    const double a = oscillatorFloorDb(WF::Sine, 220.0, 48000.0, 0.5, 1.5);
+    const double b = oscillatorFloorDb(WF::Sine, 220.0, 48000.0, 0.5, 2.7);
+    const double c = oscillatorFloorDb(WF::Sine, 880.0, 48000.0, 0.5, 1.5);
+    const double d = oscillatorFloorDb(WF::Sine, 2500.0, 48000.0, 0.5, 4.3);
+    std::cout << "  synced sine " << a << " / " << b << " / " << c << " / " << d << " dB\n";
+    EXPECT_LT(a, -150.0);
+    EXPECT_LT(b, -110.0);
+    EXPECT_LT(c, -105.0);
+    EXPECT_LT(d, -42.0);
+}
+
+DSPARK_TEST(MinBlepTable_delayed_ramp_settles_and_matches_the_integral)
+{
+    // The delayed-reference ramp correction must vanish at the kernel's end
+    // (it is truncated there) and equal the integral of the step residual
+    // plus dcDelay, plus the analytic early term t - dcDelay before dcDelay.
+    using Tab = MinBlepTable<double>;
+    const auto& tab = Tab::instance();
+    std::array<double, Tab::kTaps> ring {};
+    tab.addDelayedRamp(ring.data(), 0, 1.0, 0.0);
+    EXPECT_NEAR(ring[Tab::kTaps - 1], 0.0, 1e-7);
+    double integral = 0.0, prev = tab.residual(0.0);
+    const double dt = 1.0 / 4096.0;
+    for (int j = 0; j < 8; ++j)
+    {
+        if (j > 0)
+            for (int k = 1; k <= 4096; ++k)
+            {
+                const double r = tab.residual(static_cast<double>(j - 1) + k * dt);
+                integral += 0.5 * (prev + r) * dt;
+                prev = r;
+            }
+        const double t = static_cast<double>(j);
+        const double early = (t < tab.dcDelay()) ? t - tab.dcDelay() : 0.0;
+        EXPECT_NEAR(ring[static_cast<size_t>(j)], integral + tab.dcDelay() + early, 1e-5);
+    }
+}
+
+DSPARK_TEST(Oscillator_pulse_width_spectrum_follows_the_fourier_series)
+{
+    // A pulse of width w has harmonics |sin(pi n w)| / n. Bin-centred pitch,
+    // so each harmonic is one bin; the levels relative to the fundamental
+    // must match the series (the window gain cancels in the ratio).
+    const double fs = 48000.0, f0 = binPitch(750.0, fs);
+    for (double w : { 0.1, 0.25, 0.4 })
+    {
+        Oscillator<double> osc;
+        osc.prepare(fs);
+        osc.setWaveform(Oscillator<double>::Waveform::Square);
+        osc.setPulseWidth(w);
+        osc.setFrequency(f0);
+        osc.reset();
+        std::vector<double> win(kFloorFft), t(kFloorFft), f(kFloorFft + 2);
+        WindowFunctions<double>::blackmanHarris(win.data(), static_cast<int>(kFloorFft), false);
+        double dc = 0.0;
+        for (size_t i = 0; i < kFloorFft; ++i)
+        {
+            const double v = osc.getNextSample();
+            dc += v;
+            t[i] = v * win[i];
+        }
+        FFTReal<double> fft(kFloorFft);
+        fft.forward(t.data(), f.data());
+        auto mag = [&](int n) {
+            const auto k = static_cast<size_t>(std::llround(n * f0 / (fs / kFloorFft)));
+            return std::hypot(f[2 * k], f[2 * k + 1]);
+        };
+        const double ref = std::abs(std::sin(pi<double> * w));
+        double worst = 0.0;
+        for (int n = 2; n <= 12; ++n)
+        {
+            const double want = std::abs(std::sin(pi<double> * n * w)) / n / ref;
+            if (want < 1e-3) continue;
+            worst = std::max(worst, std::abs(20.0 * std::log10(mag(n) / mag(1) / want)));
+        }
+        EXPECT_LT(worst, 0.01);
+        EXPECT_NEAR(dc / static_cast<double>(kFloorFft), 0.0, 1e-4);   // AC-coupled
+    }
+}
+
+DSPARK_TEST(Oscillator_pulse_width_alias_floor)
+{
+    using WF = Oscillator<double>::Waveform;
+    double worst = -400.0;
+    for (double w : { 0.1, 0.25, 0.75, 0.9 })
+        for (double hz : { 750.0, 3000.0, 9000.0 })
+            worst = std::max(worst, oscillatorFloorDb(WF::Square, hz, 48000.0, w));
+    const double synced = oscillatorFloorDb(WF::Square, 880.0, 48000.0, 0.2, 2.7);
+    std::cout << "  worst pulse floor " << worst << " dB, synced pulse " << synced << " dB\n";
+    EXPECT_LT(worst, -125.0);
+    EXPECT_LT(synced, -125.0);
+}
+
+DSPARK_TEST(Oscillator_narrow_pulse_with_both_edges_in_one_interval_is_bounded)
+{
+    // At 12 kHz a 2% pulse puts its rising and falling edges inside one
+    // sample interval: both are corrected, the output stays finite and small.
+    for (double w : { 0.02, 0.98 })
+    {
+        Oscillator<double> osc;
+        osc.prepare(48000.0);
+        osc.setWaveform(Oscillator<double>::Waveform::Square);
+        osc.setPulseWidth(w);
+        osc.setFrequency(12000.0);
+        osc.reset();
+        double peak = 0.0;
+        bool finite = true;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const double v = osc.getNextSample();
+            finite = finite && std::isfinite(v);
+            peak = std::max(peak, std::abs(v));
+        }
+        EXPECT_TRUE(finite);
+        EXPECT_LT(peak, 0.2);
+    }
+}
+
+DSPARK_TEST(Oscillator_pulse_width_modulated_every_sample_stays_band_limited)
+{
+    // A width change that moves the falling edge across the current phase is
+    // itself a band-limited edge: a 3 Hz, +-0.2 PWM at 2.95 kHz keeps its
+    // inharmonic floor (outside the modulation sidebands) low.
+    const double fs = 48000.0, f0 = binPitch(2950.0, fs);
+    Oscillator<double> osc;
+    osc.prepare(fs);
+    osc.setWaveform(Oscillator<double>::Waveform::Square);
+    osc.setFrequency(f0);
+    osc.reset();
+    long n = 0;
+    const double floorDb = inharmonicFloorDb([&] {
+        osc.setPulseWidth(0.5 + 0.2 * std::sin(2.0 * pi<double> * 3.0 * static_cast<double>(n++) / fs));
+        return osc.getNextSample();
+    }, f0, fs, 120.0);
+    std::cout << "  modulated pulse floor " << floorDb << " dB\n";
+    EXPECT_LT(floorDb, -95.0);
+}
+
+DSPARK_TEST(Oscillator_float_phase_keeps_slow_rates_exact)
+{
+    // The phase runs in double whatever T: a float accumulator rounds every
+    // step to the ulp of the phase, which detunes slow LFO rates. Count the
+    // cycles of a 0.37 Hz float saw over 200 s through its wraps.
+    Oscillator<float> osc;
+    osc.prepare(48000.0);
+    osc.setWaveform(Oscillator<float>::Waveform::Saw);
+    osc.setAntiAliasing(Oscillator<float>::AntiAliasing::PolyBLEP);
+    osc.setFrequency(0.37f);
+    osc.reset();
+    int wraps = 0;
+    float prev = osc.getNextSample();
+    long firstWrap = -1, lastWrap = -1;
+    for (long i = 1; i < 48000L * 200; ++i)
+    {
+        const float v = osc.getNextSample();
+        if (v < prev - 1.0f)
+        {
+            if (firstWrap < 0) firstWrap = i;
+            lastWrap = i;
+            ++wraps;
+        }
+        prev = v;
+    }
+    const double period = static_cast<double>(lastWrap - firstWrap) / (wraps - 1);
+    const double expected = 48000.0 / static_cast<double>(0.37f);
+    std::cout << "  0.37 Hz float saw period error " << (period / expected - 1.0) << "\n";
+    EXPECT_NEAR(period / expected, 1.0, 2e-6);
+}
+
+// ============================================================================
+// WavetableBank
+// ============================================================================
+
+DSPARK_TEST(WavetableBank_builtins_have_their_frames)
+{
+    using B = WavetableBank;
+    EXPECT_EQ(B::builtin(B::Builtin::Basic).getNumFrames(), 6);
+    EXPECT_EQ(B::builtin(B::Builtin::Harmonic).getNumFrames(), 8);
+    EXPECT_EQ(B::builtin(B::Builtin::Formant).getNumFrames(), 9);
+    EXPECT_EQ(B::builtin(B::Builtin::Fm).getNumFrames(), 8);
+    EXPECT_EQ(B::builtin(B::Builtin::Basic).getNumHarmonics(), B::kMaxHarmonics);
+    // Per frame, in float: 57344 table samples, the copies of the two bass
+    // levels on their brighter neighbour's grid (8192 + 4096), and 6 guard
+    // samples on each of the 22 tables; 2 floats of tail after the last frame.
+    EXPECT_EQ(B::builtin(B::Builtin::Basic).getMemoryBytes(),
+              sizeof(float) * (6u * (57344u + 12288u + 22u * 6u) + 2u));
+}
+
+// The two bass pairs whose grids differ (8192 and 4096 samples, 4096 and
+// 2048) blend on one grid through a copy of the duller level, as every other
+// pair does: inside both pairs the crossfade keeps the floor of a single
+// level, and the block reader still returns read()'s values.
+// (Near a pair's top, where the duller level dominates, the flat spectrum's
+// floor is -141 dB, -136 dB before the copies.)
+DSPARK_TEST(WavetableBank_bass_crossfades_blend_on_one_grid)
+{
+    WavetableBank flat;
+    EXPECT_TRUE(flat.buildFromHarmonics(1, WavetableBank::kMaxHarmonics, [](int, int) {
+        return WavetableBank::Harmonic { 0.0, 1.0 };
+    }));
+    const auto& basic = WavetableBank::builtin(WavetableBank::Builtin::Basic);
+    const double fs = 48000.0;
+    double worstSaw = -400.0, worstFlat = -400.0, worstBlock = 0.0;
+    for (double hz : { 30.0, 33.0, 36.0, 60.0, 70.0 })
+    {
+        const double f0 = binPitch(hz, fs);
+        for (int c = 0; c < 2; ++c)
+        {
+            const WavetableBank& bank = (c == 0) ? basic : flat;
+            const auto mip = bank.selectMip(f0, fs);
+            EXPECT_TRUE(mip.next == mip.level + 1 && mip.weight > 0.0f && mip.weight < 1.0f);
+            const double pos = (c == 0) ? 2.0 : 0.0;
+            double ph = 0.0;
+            const double db = inharmonicFloorDb([&] {
+                const double v = bank.read<double>(ph, pos, mip);
+                ph += f0 / fs;
+                if (ph >= 1.0) ph -= 1.0;
+                return v;
+            }, f0, fs);
+            (c == 0 ? worstSaw : worstFlat) = std::max(c == 0 ? worstSaw : worstFlat, db);
+
+            std::vector<double> phases(256);
+            std::vector<float> block(256);
+            double q = 0.37;
+            for (auto& p : phases) { p = q; q += f0 / fs; if (q >= 1.0) q -= 1.0; }
+            bank.readBlock<float>(phases.data(), pos, mip, block.data(), 256);
+            for (size_t i = 0; i < phases.size(); ++i)
+                worstBlock = std::max(worstBlock, std::abs(static_cast<double>(block[i])
+                                      - static_cast<double>(bank.read<float>(phases[i], pos, mip))));
+        }
+    }
+    std::cout << "  bass crossfades: saw " << worstSaw << " dB, flat spectrum " << worstFlat << " dB\n";
+    EXPECT_LT(worstSaw, -160.0);
+    EXPECT_LT(worstFlat, -147.0);
+    EXPECT_LT(worstBlock, 1e-6);   // bit for bit unless read() is contracted into FMAs
+}
+
+DSPARK_TEST(WavetableBank_floor_holds_from_lowest_to_highest_pitch)
+{
+    // The 4-point Hermite reader over 2048-sample levels measured -72 dB at
+    // 27.5 Hz (1/h spectrum) and -74 dB with every harmonic at full scale:
+    // its interpolation images, not the mip levels, set that floor. The
+    // optimal 6-point interpolator over levels with four samples per period
+    // of their top harmonic measures -151 dB or better for the flat spectrum
+    // and about -165 dB (float storage) for 1/h.
+    WavetableBank flat;
+    EXPECT_TRUE(flat.buildFromHarmonics(1, WavetableBank::kMaxHarmonics, [](int, int) {
+        return WavetableBank::Harmonic { 0.0, 1.0 };
+    }));
+    const auto& basic = WavetableBank::builtin(WavetableBank::Builtin::Basic);
+    double worstSaw = -400.0, worstFlat = -400.0;
+    for (double hz : { 27.5, 110.0, 440.0, 2500.0, 9000.0 })
+    {
+        const double fs = 48000.0, f0 = binPitch(hz, fs);
+        for (int c = 0; c < 2; ++c)
+        {
+            const WavetableBank& bank = (c == 0) ? basic : flat;
+            const auto mip = bank.selectMip(f0, fs);
+            const double pos = (c == 0) ? 2.0 : 0.0;   // Basic frame 2 is the saw
+            double ph = 0.0;
+            const double db = inharmonicFloorDb([&] {
+                const double v = bank.read<double>(ph, pos, mip);
+                ph += f0 / fs;
+                if (ph >= 1.0) ph -= 1.0;
+                return v;
+            }, f0, fs);
+            (c == 0 ? worstSaw : worstFlat) = std::max(c == 0 ? worstSaw : worstFlat, db);
+        }
+    }
+    std::cout << "  worst floor: saw " << worstSaw << " dB, flat spectrum " << worstFlat << " dB\n";
+    EXPECT_LT(worstSaw, -150.0);
+    EXPECT_LT(worstFlat, -140.0);
+}
+
+DSPARK_TEST(WavetableBank_pre_emphasis_restores_exact_harmonic_levels)
+{
+    // The interpolator droops up to 0.4 dB at the top of a level's band; the
+    // build divides each harmonic by the interpolator's response there, so
+    // the played saw keeps 1/h exactly on the harmonics both levels share.
+    const auto& basic = WavetableBank::builtin(WavetableBank::Builtin::Basic);
+    EXPECT_NEAR(WavetableBank::interpolatorResponse(0.0), 1.0, 1e-8);
+    EXPECT_LT(WavetableBank::interpolatorResponse(0.125), 0.999);   // the droop is real
+    // At 55 Hz the pair is the 362- and 256-harmonic levels: harmonics above
+    // 256 fade with the crossfade by design, those below are in both levels
+    // (the 256-harmonic one read from its copy on the 4096-sample grid). At
+    // 90 Hz it is the 256- and 181-harmonic levels, the first at the 0.125
+    // cycles/sample band edge of its 2048-sample table.
+    double worst = 0.0;
+    for (const double hz : { 55.0, 90.0 })
+    {
+        const double fs = 48000.0, f0 = binPitch(hz, fs);
+        const auto mip = basic.selectMip(f0, fs);
+        std::vector<double> win(kFloorFft), t(kFloorFft), f(kFloorFft + 2);
+        WindowFunctions<double>::blackmanHarris(win.data(), static_cast<int>(kFloorFft), false);
+        double ph = 0.0;
+        for (size_t i = 0; i < kFloorFft; ++i)
+        {
+            t[i] = basic.read<double>(ph, 2.0, mip) * win[i];
+            ph += f0 / fs;
+            if (ph >= 1.0) ph -= 1.0;
+        }
+        FFTReal<double> fft(kFloorFft);
+        fft.forward(t.data(), f.data());
+        auto mag = [&](int n) {
+            const auto k = static_cast<size_t>(std::llround(n * f0 / (fs / kFloorFft)));
+            return std::hypot(f[2 * k], f[2 * k + 1]);
+        };
+        const int top = (hz < 60.0) ? 256 : 181;
+        for (int n = 2; n <= top; ++n)
+            worst = std::max(worst, std::abs(20.0 * std::log10(mag(n) * n / mag(1))));
+    }
+    std::cout << "  worst harmonic error " << worst << " dB\n";
+    EXPECT_LT(worst, 0.002);
+}
+
+DSPARK_TEST(WavetableBank_loadFrames_round_trips_power_of_two_and_odd_sizes)
+{
+    for (int size : { 2048, 600 })
+    {
+        std::vector<float> cycle(static_cast<size_t>(2 * size));
+        for (int i = 0; i < size; ++i)
+        {
+            const double x = 2.0 * pi<double> * i / size;
+            cycle[static_cast<size_t>(i)] = static_cast<float>(0.3 + std::sin(x) + 0.5 * std::cos(3.0 * x));
+            cycle[static_cast<size_t>(size + i)] = static_cast<float>(std::sin(2.0 * x));
+        }
+        WavetableBank bank;
+        EXPECT_TRUE(bank.loadFrames(cycle.data(), size, 2));
+        EXPECT_EQ(bank.getNumFrames(), 2);
+        EXPECT_EQ(bank.getNumHarmonics(), std::min((size - 1) / 2, WavetableBank::kMaxHarmonics));
+        // Bank normalisation keeps the frames' relative levels: frame 1 is a
+        // plain unit sine, frame 0 peaks above 1 before scaling.
+        const double fs = 48000.0, f0 = binPitch(375.0, fs);
+        const auto mip = bank.selectMip(f0, fs);
+        double ph = 0.0, peak0 = 0.0, peak1 = 0.0, mean = 0.0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const double a = bank.read<double>(ph, 0.0, mip);
+            const double b = bank.read<double>(ph, 1.0, mip);
+            peak0 = std::max(peak0, std::abs(a));
+            peak1 = std::max(peak1, std::abs(b));
+            mean += a;
+            ph += f0 / fs;
+            if (ph >= 1.0) ph -= 1.0;
+        }
+        EXPECT_NEAR(peak0, 1.0, 1e-3);
+        EXPECT_GT(peak0 / peak1, 1.2);
+        EXPECT_NEAR(mean / 48000.0, 0.0, 1e-3);   // DC discarded
+    }
+}
+
+DSPARK_TEST(WavetableBank_rejects_invalid_builds_and_keeps_the_previous_bank)
+{
+    WavetableBank bank;
+    EXPECT_FALSE(bank.loadFrames(static_cast<const float*>(nullptr), 64, 1));
+    EXPECT_EQ(bank.getNumFrames(), 0);
+    EXPECT_EQ(bank.read<float>(0.3, 0.0, {}), 0.0f);
+    std::vector<float> silent(256, 0.0f);
+    EXPECT_FALSE(bank.loadFrames(silent.data(), 256, 1));
+    std::vector<float> sine(256);
+    for (int i = 0; i < 256; ++i) sine[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * pi<double> * i / 256));
+    EXPECT_TRUE(bank.loadFrames(sine.data(), 256, 1));
+    EXPECT_FALSE(bank.buildFromHarmonics(1, 4, [](int, int) {
+        return WavetableBank::Harmonic { std::numeric_limits<double>::quiet_NaN(), 0.0 };
+    }));
+    EXPECT_FALSE(bank.loadFrames(sine.data(), 2, 1));
+    EXPECT_FALSE(bank.loadFrames(sine.data(), 256, 0));
+    EXPECT_EQ(bank.getNumFrames(), 1);   // the sine survived every refusal
+    // Non-finite and out-of-range reads are clamped, never out of bounds.
+    const auto mip = bank.selectMip(440.0, 48000.0);
+    EXPECT_TRUE(std::isfinite(bank.read<double>(std::numeric_limits<double>::quiet_NaN(), 5.0, mip)));
+    EXPECT_TRUE(std::isfinite(bank.read<double>(-3.25, -1.0, WavetableBank::Mip { 99, -4, 7.0f })));
+}
+
+DSPARK_TEST(WavetableBank_morph_is_continuous)
+{
+    // Sweeping the position across all six Basic frames at 220 Hz never
+    // steps further than the static saw's own largest sample step.
+    const auto& basic = WavetableBank::builtin(WavetableBank::Builtin::Basic);
+    const auto mip = basic.selectMip(220.0, 48000.0);
+    double ph = 0.0, prev = 0.0, sweepStep = 0.0, staticStep = 0.0;
+    for (int i = 0; i < 480000; ++i)
+    {
+        const double v = basic.read<double>(ph, 5.0 * i / 480000.0, mip);
+        if (i) sweepStep = std::max(sweepStep, std::abs(v - prev));
+        prev = v;
+        ph += 220.0 / 48000.0;
+        if (ph >= 1.0) ph -= 1.0;
+    }
+    ph = 0.0;
+    for (int i = 0; i < 48000; ++i)
+    {
+        const double v = basic.read<double>(ph, 2.0, mip);
+        if (i) staticStep = std::max(staticStep, std::abs(v - prev));
+        prev = v;
+        ph += 220.0 / 48000.0;
+        if (ph >= 1.0) ph -= 1.0;
+    }
+    EXPECT_LT(sweepStep, staticStep * 1.01);
+}
+
+namespace {
+
+/// readBlock() against read() sample by sample, over random pitches, frame
+/// positions (fixed and per sample, in and out of range) and phases (a few
+/// outside [0, 1) and NaN), with both level layouts and the weight extremes.
+/// Returns the largest difference relative to max(1, |read()|).
+template <typename T>
+double wavetableBlockError(const WavetableBank& bank)
+{
+    uint64_t state = 0x9E3779B97F4A7C15ull;
+    const auto uniform = [&state] {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return static_cast<double>(state >> 11) * 0x1.0p-53;
+    };
+    std::vector<double> phases(67), positions(67);
+    std::vector<T> fixedOut(67), movingOut(67);
+    const double frames = static_cast<double>(bank.getNumFrames() - 1);
+    double worst = 0.0;
+    for (int rep = 0; rep < 600; ++rep)
+    {
+        const double hz = 20.0 * std::pow(1000.0, uniform());
+        WavetableBank::Mip mip = bank.selectMip(hz, 48000.0);
+        if (rep % 11 == 0) mip.weight = 1.0f;
+        if (rep % 13 == 0) mip.weight = 0.0f;
+        const int n = 1 + static_cast<int>(uniform() * 66.0);
+        const double fixedPos = (rep % 3 == 0) ? std::floor(uniform() * (frames + 1.0)) : uniform() * frames;
+        const double p0 = uniform() * frames * 1.4 - 0.2, step = (uniform() - 0.5) * 0.3;
+        double ph = uniform();
+        for (int j = 0; j < n; ++j)
+        {
+            phases[static_cast<size_t>(j)] = ph;
+            ph += hz / 48000.0;
+            if (ph >= 1.0) ph -= 1.0;
+            positions[static_cast<size_t>(j)] = p0 + step * j;
+        }
+        if (rep % 7 == 0 && n > 3) phases[3] = 1.25;
+        if (rep % 9 == 0 && n > 2) phases[2] = std::numeric_limits<double>::quiet_NaN();
+        if (rep % 17 == 0) positions[0] = std::numeric_limits<double>::quiet_NaN();
+        bank.readBlock<T>(phases.data(), fixedPos, mip, fixedOut.data(), n);
+        bank.readBlock<T>(phases.data(), positions.data(), mip, movingOut.data(), n);
+        for (int j = 0; j < n; ++j)
+        {
+            const auto i = static_cast<size_t>(j);
+            const T a = bank.read<T>(phases[i], fixedPos, mip);
+            const T b = bank.read<T>(phases[i], positions[i], mip);
+            worst = std::max(worst, std::abs(static_cast<double>(fixedOut[i] - a)) / std::max(1.0, std::abs(static_cast<double>(a))));
+            worst = std::max(worst, std::abs(static_cast<double>(movingOut[i] - b)) / std::max(1.0, std::abs(static_cast<double>(b))));
+            if (!std::isfinite(static_cast<double>(fixedOut[i])) || !std::isfinite(static_cast<double>(movingOut[i])))
+                worst = 1e9;
+        }
+    }
+    return worst;
+}
+
+} // namespace
+
+// readBlock() interpolates four or eight samples at a time instead of one call
+// per sample, each group's table indices derived while the previous group is
+// interpolated: 1.8 instead of 14 ns per float sample on AVX2 (2.4 on SSE2),
+// operation for operation the same arithmetic. It matches read() exactly
+// where the compiler does not fuse the scalar multiply-adds; a contracting
+// build moves the last bit (1.8e-7 float, 3.3e-16 double measured).
+DSPARK_TEST(WavetableBank_readBlock_matches_read)
+{
+    const auto& basic = WavetableBank::builtin(WavetableBank::Builtin::Basic);
+    WavetableBank one;   // a single frame, few harmonics: the one-level layout
+    EXPECT_TRUE(one.buildFromHarmonics(1, 40, [](int, int h) {
+        return WavetableBank::Harmonic { 0.0, 1.0 / h };
+    }));
+    const bool dispatch = simd::isRuntimeDispatchActive();
+    for (const bool vectorWide : { true, false })
+    {
+        simd::setRuntimeDispatch(vectorWide && dispatch);
+        EXPECT_LT(wavetableBlockError<float>(basic), 1e-6);
+        EXPECT_LT(wavetableBlockError<float>(one), 1e-6);
+        EXPECT_LT(wavetableBlockError<double>(basic), 1e-13);
+        EXPECT_LT(wavetableBlockError<double>(one), 1e-13);
+    }
+    simd::setRuntimeDispatch(dispatch);
+
+    // An empty bank writes zeros; n <= 0 writes nothing.
+    WavetableBank empty;
+    std::vector<double> ph(5, 0.25);
+    std::vector<float> out(5, 9.0f);
+    empty.readBlock<float>(ph.data(), 0.0, WavetableBank::Mip {}, out.data(), 5);
+    for (float v : out) EXPECT_EQ(v, 0.0f);
+    out.assign(5, 9.0f);
+    basic.readBlock<float>(ph.data(), 0.0, basic.selectMip(440.0, 48000.0), out.data(), 0);
+    for (float v : out) EXPECT_EQ(v, 9.0f);
+}
+
+// The block kernels hand a group holding an out-of-range phase to read() and
+// carry on with the vector kernels after it, on long blocks, wide and narrow,
+// with per-sample positions that land on whole frames (a frame blend of 0)
+// and run past both ends.
+DSPARK_TEST(WavetableBank_readBlock_resumes_after_out_of_range_phases)
+{
+    const auto& bank = WavetableBank::builtin(WavetableBank::Builtin::Harmonic);
+    const bool dispatch = simd::isRuntimeDispatchActive();
+    std::vector<double> phases(300), positions(300);
+    std::vector<float> outF(300);
+    std::vector<double> outD(300);
+    uint32_t s = 3u;
+    for (const bool vectorWide : { true, false })
+    {
+        simd::setRuntimeDispatch(vectorWide && dispatch);
+        double worst = 0.0;
+        for (int rep = 0; rep < 200; ++rep)
+        {
+            const double hz = 30.0 + 25.0 * rep;
+            const auto mip = bank.selectMip(hz, 48000.0);
+            double ph = 0.37;
+            for (size_t j = 0; j < phases.size(); ++j)
+            {
+                phases[j] = ph;
+                ph += hz / 48000.0;
+                if (ph >= 1.0) ph -= 1.0;
+                s = s * 1664525u + 1013904223u;
+                positions[j] = (s >> 29) == 0 ? std::floor(static_cast<double>(s >> 20) / 4096.0 * 9.0) - 1.0
+                                              : static_cast<double>(s >> 8) / 16777216.0 * 7.0;
+                if ((s & 63u) == 5u) phases[j] = (s & 64u) ? 1.0 : -0.25;
+            }
+            const int n = 1 + rep % 300;
+            bank.readBlock<float>(phases.data(), positions.data(), mip, outF.data(), n);
+            bank.readBlock<double>(phases.data(), 3.0, mip, outD.data(), n);
+            for (int j = 0; j < n; ++j)
+            {
+                const auto i = static_cast<size_t>(j);
+                const double a = bank.read<float>(phases[i], positions[i], mip);
+                const double b = bank.read<double>(phases[i], 3.0, mip);
+                worst = std::max({ worst, std::abs(outF[i] - a) / std::max(1.0, std::abs(a)),
+                                   1e7 * std::abs(outD[i] - b) / std::max(1.0, std::abs(b)) });
+            }
+        }
+        EXPECT_LT(worst, 1e-6);
+    }
+    simd::setRuntimeDispatch(dispatch);
+}
+
+namespace {
+
+/// The unit-scale gather from its definition: the two polyphase rows blended
+/// at the read fraction, and eight partial sums of weight times sample, met
+/// as ((s0 + s4) + (s1 + s5)) + ((s2 + s6) + (s3 + s7)).
+template <typename T>
+double gatherReference(const T* chan, double pos)
+{
+    using R = detail::SampleReader<T>;
+    const auto& rows = R::polyphaseTable();
+    const double fl = std::floor(pos);
+    const double qf = (pos - fl) * R::kPhases;
+    const int q = std::min(static_cast<int>(qf), R::kPhases - 1);
+    const T g = static_cast<T>(qf - q);
+    const T* r0 = rows.data() + static_cast<size_t>(q) * R::kTaps;
+    const T* x = chan + static_cast<int64_t>(fl) - R::kHalfTaps + 1;
+    T lane[8] = {};
+    for (int t = 0; t < R::kTaps; ++t)
+        lane[t % 8] += (r0[t] + g * (r0[t + R::kTaps] - r0[t])) * x[t];
+    return static_cast<double>(((lane[0] + lane[4]) + (lane[1] + lane[5]))
+                             + ((lane[2] + lane[6]) + (lane[3] + lane[7])));
+}
+
+template <typename T>
+double gatherError(int channels, int outChannels, double ratio)
+{
+    const int length = 20000;
+    std::vector<T> audio(static_cast<size_t>(2 * length));
+    uint32_t state = 1234567u;
+    for (auto& v : audio)
+    {
+        state = state * 1664525u + 1013904223u;
+        v = static_cast<T>(static_cast<double>(state >> 8) / 16777216.0 - 0.5);
+    }
+    const T* ch[2] = { audio.data(), audio.data() + length };
+    SampleZoneSpec<T> spec;
+    spec.audio = AudioBufferView<const T>(ch, channels, length);
+    spec.startOffset = 100;
+    detail::SampleZoneData<T> zone;
+    if (!detail::buildSampleZone(spec, zone)) return 1e9;
+    using R = detail::SampleReader<T>;
+    R reader;
+    reader.allocate();
+    reader.start(zone, ratio);
+    std::vector<T> weights(R::kWeightsLength);
+    double pos = 100.0, worst = 0.0;
+    for (int i = 0; i < 4000; ++i, pos += ratio)
+    {
+        double a0 = 0.0, a1 = 0.0;
+        if (reader.next(ratio, outChannels, weights.data(), a0, a1) != R::Frame::Produced) return 1e9;
+        const double s0 = gatherReference(zone.audio.data(), pos);
+        const double s1 = channels > 1 ? gatherReference(zone.audio.data() + length, pos) : s0;
+        const double e0 = outChannels == 1 ? (channels > 1 ? s0 / 2 + s1 / 2 : s0) : s0;
+        worst = std::max(worst, std::abs(a0 - e0) / std::max(1.0, std::abs(e0)));
+        if (outChannels > 1 && channels > 1)
+            worst = std::max(worst, std::abs(a1 - s1) / std::max(1.0, std::abs(s1)));
+    }
+    return worst;
+}
+
+} // namespace
+
+// At or below the recording's rate the reader blends two polyphase rows and
+// takes the dot product with both channels in one vector pass: 13.3 instead
+// of 37.7 ns per stereo float frame on AVX2 (17.4 on SSE2), the same sums
+// formed in the same order as the reference here (exact where the compiler
+// does not fuse multiply-adds).
+DSPARK_TEST(SampleReader_unit_gather_matches_its_kernel)
+{
+    const bool dispatch = simd::isRuntimeDispatchActive();
+    for (const bool vectorWide : { true, false })
+    {
+        simd::setRuntimeDispatch(vectorWide && dispatch);
+        for (const double ratio : { 0.5, 0.7491535, 1.0 })
+        {
+            EXPECT_LT(gatherError<float>(2, 2, ratio), 1e-6);
+            EXPECT_LT(gatherError<float>(1, 2, ratio), 1e-6);
+            EXPECT_LT(gatherError<float>(2, 1, ratio), 1e-6);
+            EXPECT_LT(gatherError<double>(2, 2, ratio), 1e-13);
+            EXPECT_LT(gatherError<double>(1, 1, ratio), 1e-13);
+        }
+    }
+    simd::setRuntimeDispatch(dispatch);
+}
+
+DSPARK_TEST(WavetableOsc_low_pitch_floor_and_external_bank_morph)
+{
+    // The oscillator plays WavetableBank levels: the 27.5 Hz saw that measured
+    // -72 dB with the previous reader now sits at the float storage floor.
+    WavetableOscillator<double> wt;
+    wt.prepare(48000.0);
+    wt.buildSaw();
+    const double f0 = binPitch(27.5, 48000.0);
+    wt.setFrequency(f0);
+    wt.reset();
+    const double db = inharmonicFloorDb([&] { return wt.getSample(); }, f0, 48000.0);
+    std::cout << "  27.5 Hz saw floor " << db << " dB\n";
+    EXPECT_LT(db, -150.0);
+
+    // An external bank and a position: frame 0 of Basic is a sine.
+    wt.setBank(&WavetableBank::builtin(WavetableBank::Builtin::Basic));
+    wt.setPosition(0.0);
+    wt.setFrequency(1000.0);
+    wt.reset();
+    std::vector<double> buf(48000);
+    for (auto& v : buf) v = wt.getSample();
+    double peak = 0.0;
+    for (double v : buf) peak = std::max(peak, std::abs(v));
+    EXPECT_NEAR(peak, 1.0, 1e-3);
+    wt.setBank(nullptr);   // back to the own saw
+    EXPECT_TRUE(std::isfinite(wt.getSample()));
+}
+
+// ============================================================================
+// Sampler and generators: regressions from the voice generator audit
+// ============================================================================
+
+namespace {
+
+// Largest fourth difference: a low tone has almost none, a cut has plenty.
+double smpClick(const std::vector<double>& x, size_t a, size_t b)
+{
+    double peak = 0.0;
+    for (size_t i = std::max<size_t>(a, 4); i < b; ++i)
+        peak = std::max(peak, std::abs(x[i] - 4.0 * x[i - 1] + 6.0 * x[i - 2] - 4.0 * x[i - 3] + x[i - 4]));
+    return peak;
+}
+
+// Amplitude of a tone at f over [a, b).
+double smpToneAmp(const std::vector<double>& y, size_t a, size_t b, double f)
+{
+    double amp = 0.0;
+    (void)smpResidualDb(y, a, b, f, &amp);
+    return amp;
+}
+
+} // namespace
+
+// A gather read just after a loop wrap reaches behind the loop start, and those
+// taps must continue the loop's end. They read the audio before the loop, or
+// zeros for a loop from sample 0, so the note ticked at the loop rate: -77 dB
+// for a whole-file loop and -45 dB after a noisy pre-roll (-243 dB expected).
+DSPARK_TEST(Sampler_loop_reads_through_its_start)
+{
+    const auto cycle = smpTone(1000.0, 0.1);        // 100 periods
+    auto preRoll = smpTone(1000.0, 0.3);
+    uint32_t noise = 12345u;
+    for (size_t i = 0; i < 4800; ++i)
+    {
+        noise = noise * 1664525u + 1013904223u;
+        preRoll[i] = (static_cast<double>(noise >> 8) / 8388608.0 - 1.0) * 0.3;
+    }
+    struct Case { const std::vector<double>* audio; int64_t start, end; };
+    const Case cases[] = { { &cycle, 0, 4800 }, { &preRoll, 4800, 9600 } };
+    for (const Case& c : cases)
+        for (const int key : { 60, 53 })
+        {
+            const double* p = c.audio->data();
+            Smp::ZoneSpec z;
+            z.audio = AudioBufferView<const double>(&p, 1, static_cast<int>(c.audio->size()));
+            z.sampleRate = kSmpFs;
+            z.rootKey = 60;
+            z.loopMode = Smp::LoopMode::Continuous;
+            z.loopStart = c.start;
+            z.loopEnd = c.end;
+            Smp s;
+            s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 4);
+            s.setVelocityRange(0.0);
+            EXPECT_TRUE(s.setZones(std::span<const Smp::ZoneSpec>(&z, 1)));
+            const auto y = smpPlay(s, key, 0.5);
+            const double f = 1000.0 * std::pow(2.0, (key - 60) / 12.0);
+            EXPECT_LT(smpResidualDb(y, 12000, y.size() - 100, f), -110.0);
+        }
+}
+
+// The 1/8 rate floor belongs to the scatter form. Applied to every voice, it
+// held a note at -36 semitones: 249.8 Hz for the 62.5 Hz wanted at -60, so the
+// fit at the wanted pitch left +45 dB of residual.
+DSPARK_TEST(Sampler_stays_in_tune_far_below_the_root)
+{
+    const auto x = smpTone(2000.0, 1.0);
+    for (const int st : { -48, -60 })
+    {
+        Smp s;
+        smpLoad(s, x, 84);
+        const auto y = smpPlay(s, 84 + st, 0.5);
+        double amp = 0.0;
+        const double r = smpResidualDb(y, 2400, 23000, 2000.0 * std::pow(2.0, st / 12.0), &amp);
+        EXPECT_LT(r, -90.0);
+        EXPECT_NEAR(amp, 0.5, 1e-3);
+    }
+}
+
+// A host flush with no samples dropped the queued events: the note-off below
+// was lost and 1 voice kept sounding.
+DSPARK_TEST(Sampler_zero_sample_block_keeps_its_events)
+{
+    const auto x = smpTone(1000.0, 1.0);
+    Smp s;
+    smpLoad(s, x, 60);
+    std::vector<double> y(512);
+    double* ch[1] = { y.data() };
+    s.noteOn(60, 1.0, 0);
+    s.processBlock(AudioBufferView<double>(ch, 1, 512));
+    s.noteOff(60, 0);
+    s.processBlock(AudioBufferView<double>(ch, 1, 0));
+    for (int b = 0; b < 20; ++b) s.processBlock(AudioBufferView<double>(ch, 1, 512));
+    EXPECT_EQ(s.getActiveVoiceCount(), 0);
+}
+
+// A view with no channels reached channel 0 of an empty view: a segfault
+// (exit 139) as soon as a voice sounded. The voice must run on silently.
+DSPARK_TEST(Sampler_view_with_no_channels_is_safe)
+{
+    const auto x = smpTone(1000.0, 1.0);
+    Smp s;
+    smpLoad(s, x, 60);
+    s.noteOn(60, 1.0, 0);
+    double* ch[1] = { nullptr };
+    s.processBlock(AudioBufferView<double>(ch, 0, 64));
+    EXPECT_EQ(s.getActiveVoiceCount(), 1);
+}
+
+// Replacing every voice at one sample ran out of spare voices and cut the
+// rest at full level: 4 of 4 stolen measured a click of 1.33, against the
+// 0.006 of a 3 ms fade.
+DSPARK_TEST(Sampler_replacing_every_voice_still_fades)
+{
+    const auto x = smpTone(55.0, 2.0);
+    const double* p = x.data();
+    Smp s;
+    s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 4);
+    s.setVelocityRange(0.0);
+    s.setEnvelope(20.0, 1.0, 1.0, 50.0);
+    EXPECT_TRUE(s.loadSample(AudioBufferView<const double>(&p, 1, static_cast<int>(x.size())), kSmpFs, 60));
+    std::vector<double> y(12288);
+    for (int k = 0; k < 4; ++k) s.noteOn(60 + 2 * k, 1.0, 0);
+    for (size_t q = 0; q < y.size(); q += 512)
+    {
+        if (q == 9216)
+            for (int k = 0; k < 4; ++k) s.noteOn(72 + 2 * k, 1.0, 100);
+        double* ch[1] = { y.data() + q };
+        s.processBlock(AudioBufferView<double>(ch, 1, 512));
+    }
+    EXPECT_LT(smpClick(y, 9316, 9600), 0.05);
+}
+
+// A released Sustain loop waited for a position with the kernel clear of the
+// crossfade, and a crossfade as long as the loop, or a loop shorter than the
+// kernel, has none: the tail played at 0.0001 instead of 0.17.
+DSPARK_TEST(Sampler_sustain_loop_always_lets_go)
+{
+    std::vector<double> w(72000);
+    for (size_t i = 0; i < w.size(); ++i)
+        w[i] = 0.5 * std::sin(2.0 * pi<double> * (i < 19200 ? 1000.0 : 3000.0) * static_cast<double>(i) / kSmpFs);
+    const double* p = w.data();
+    struct Case { int64_t length, crossfade; int key; };
+    const Case cases[] = { { 4800, 4800, 60 }, { 4800, 4800, 67 }, { 24, 0, 60 } };
+    for (const Case& c : cases)
+    {
+        Smp::ZoneSpec z;
+        z.audio = AudioBufferView<const double>(&p, 1, static_cast<int>(w.size()));
+        z.sampleRate = kSmpFs;
+        z.rootKey = 60;
+        z.loopMode = Smp::LoopMode::Sustain;
+        z.loopStart = 9600;
+        z.loopEnd = 9600 + c.length;
+        z.loopCrossfade = c.crossfade;
+        Smp s;
+        s.prepare(AudioSpec{ kSmpFs, 512, 1 }, 4);
+        s.setVelocityRange(0.0);
+        s.setEnvelope(0.1, 1.0, 1.0, 3000.0);
+        EXPECT_TRUE(s.setZones(std::span<const Smp::ZoneSpec>(&z, 1)));
+        std::vector<double> y(40960);
+        s.noteOn(c.key, 1.0, 0);
+        for (size_t q = 0; q < y.size(); q += 512)
+        {
+            if (q == 12288) s.noteOff(c.key, 0);
+            double* ch[1] = { y.data() + q };
+            s.processBlock(AudioBufferView<double>(ch, 1, 512));
+        }
+        const double f = 3000.0 * std::pow(2.0, (c.key - 60) / 12.0);
+        EXPECT_GT(smpToneAmp(y, 28000, 40000, f), 0.1);
+    }
+}
+
+// setGain stepped at the block edge: 0.27 on a tone moving 0.0065 per sample.
+// It now moves per sample, and so the same whatever the block size.
+DSPARK_TEST(Sampler_gain_change_is_smooth_at_any_block_size)
+{
+    const auto x = smpTone(100.0, 1.0);
+    auto render = [&](int block) {
+        Smp s;
+        smpLoad(s, x, 60);
+        std::vector<double> y(14400);
+        s.noteOn(60, 1.0, 0);
+        for (size_t q = 0; q < y.size(); q += static_cast<size_t>(block))
+        {
+            if (q == 4608) s.setGain(-24.0);
+            double* ch[1] = { y.data() + q };
+            s.processBlock(AudioBufferView<double>(ch, 1, std::min<int>(block, static_cast<int>(y.size() - q))));
+        }
+        return y;
+    };
+    const auto a = render(512);
+    const auto b = render(64);
+    double step = 0.0, different = 0.0;
+    for (size_t i = 4600; i < 4900; ++i) step = std::max(step, std::abs(a[i] - a[i - 1]));
+    for (size_t i = 0; i < a.size(); ++i) different = std::max(different, std::abs(a[i] - b[i]));
+    EXPECT_LT(step, 0.02);
+    EXPECT_EQ(different, 0.0);
+    EXPECT_NEAR(smpToneAmp(a, 9600, 14300, 100.0), 0.5 * std::pow(10.0, -24.0 / 20.0), 1e-4);
+}
+
+// One NaN reached the envelope's recursive stages and held the output at NaN
+// until reset(): 48000 of 48000 samples.
+DSPARK_TEST(ADSREnvelope_ignores_nonfinite_parameters)
+{
+    const double bad = std::numeric_limits<double>::quiet_NaN();
+    const std::function<void(ADSREnvelope<double>&)> poisons[] = {
+        [&](ADSREnvelope<double>& e) { e.setAttack(bad); },
+        [&](ADSREnvelope<double>& e) { e.setDecay(bad); },
+        [&](ADSREnvelope<double>& e) { e.setSustain(bad); },
+        [&](ADSREnvelope<double>& e) { e.setRelease(bad); },
+        [&](ADSREnvelope<double>& e) { e.setParameters(10.0, bad, 0.5, 10.0); },
+        [&](ADSREnvelope<double>& e) { e.setCurvature(bad); },
+        [&](ADSREnvelope<double>& e) { e.setCurvature(bad, 3.0, 3.0); },
+        [&](ADSREnvelope<double>& e) { e.prepare(bad); },
+    };
+    for (const auto& poison : poisons)
+    {
+        ADSREnvelope<double> e;
+        e.prepare(48000.0);
+        e.noteOn();
+        for (int i = 0; i < 100; ++i) (void)e.getNextValue();
+        poison(e);
+        int nonFinite = 0;
+        for (int i = 0; i < 4800; ++i) nonFinite += std::isfinite(e.getNextValue()) ? 0 : 1;
+        e.noteOff();
+        for (int i = 0; i < 48000; ++i) nonFinite += std::isfinite(e.getNextValue()) ? 0 : 1;
+        EXPECT_EQ(nonFinite, 0);
+    }
+}
+
+// setPhase(NaN) stuck in the phase accumulator: 4800 of 4800 samples NaN.
+DSPARK_TEST(Oscillator_ignores_nonfinite_phase)
+{
+    Oscillator<double> o;
+    o.setWaveform(Oscillator<double>::Waveform::Saw);
+    o.prepare(48000.0);
+    o.setFrequency(440.0);
+    o.setPhase(std::numeric_limits<double>::quiet_NaN());
+    o.setPhase(std::numeric_limits<double>::infinity());
+    int nonFinite = 0;
+    for (int i = 0; i < 4800; ++i) nonFinite += std::isfinite(o.getNextSample()) ? 0 : 1;
+    EXPECT_EQ(nonFinite, 0);
+}
+
+// An infinite increment wrapped to NaN on every other sample (500 of 1000).
+DSPARK_TEST(Phasor_wraps_infinity_into_its_range)
+{
+    Phasor<double> p;
+    p.prepare(48000.0);
+    p.setFrequency(std::numeric_limits<double>::infinity());
+    int outside = 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        const double v = p.advance();
+        outside += (v >= 0.0 && v < 1.0) ? 0 : 1;
+    }
+    EXPECT_EQ(outside, 0);
+    p.setPhase(std::numeric_limits<double>::infinity());
+    EXPECT_EQ(p.getPhase(), 0.0);
+}
+
+// A NaN smoothing time or sample rate stuck in the route's one-pole, and a
+// float state stalled 0.229 short of 1000 after 60 time constants.
+DSPARK_TEST(ModulationRouter_settles_and_survives_nonfinite_timing)
+{
+    float value = 0.0f, source = 0.0f;
+    ModulationRouter<float> settling;
+    settling.addRoute([&] { return source; }, [&](float v) { value = v; }, 1.0f, 0.0f, 5000.0f);
+    settling.update(32, 48000.0);
+    source = 1000.0f;
+    for (int i = 0; i < 450000; ++i) settling.update(32, 48000.0);
+    EXPECT_NEAR(value, 1000.0f, 1e-3f);
+
+    ModulationRouter<float> nanTime;
+    nanTime.addRoute([] { return 1.0f; }, [&](float v) { value = v; }, 1.0f, 0.0f,
+                     std::numeric_limits<float>::quiet_NaN());
+    for (int i = 0; i < 3; ++i) nanTime.update(32, 48000.0);
+    EXPECT_EQ(value, 1.0f);
+
+    ModulationRouter<float> nanRate;
+    nanRate.addRoute([] { return 1.0f; }, [&](float v) { value = v; }, 1.0f, 0.0f, 20.0f);
+    nanRate.update(32, 48000.0);
+    nanRate.update(32, std::numeric_limits<double>::quiet_NaN());
+    nanRate.update(32, 48000.0);
+    EXPECT_EQ(value, 1.0f);
+}
