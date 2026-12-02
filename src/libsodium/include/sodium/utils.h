@@ -165,6 +165,97 @@ int sodium_mprotect_readonly(void *ptr) __attribute__((nonnull));
 SODIUM_EXPORT
 int sodium_mprotect_readwrite(void *ptr) __attribute__((nonnull));
 
+/*
+ * Optional managed buffer built on top of the secure memory API.
+ *
+ * A managed buffer is a fixed-capacity region allocated with sodium_malloc().
+ * The only content ever exposed to callers is a logical, read-only view of
+ * the sealed (committed) content; the raw writable pointer is never handed
+ * out.
+ *
+ * States:
+ * - SODIUM_MANAGED_STATE_WRITABLE: appends (including zero-length commits)
+ *   are allowed. The capacity check happens before any append, and a failed
+ *   append never grows the valid region.
+ * - SODIUM_MANAGED_STATE_SEALED: the region was successfully switched to
+ *   read-only. Read-only views may be borrowed and must be returned with
+ *   sodium_managed_view_release(). Appends are disabled.
+ * - SODIUM_MANAGED_STATE_SEAL_FAILED: the read-only switch failed (for
+ *   example on platforms without page protection, where physical sealing is
+ *   never reported as successful). The caller still owns the object, views
+ *   previously borrowed are invalid, and appends stay disabled. The host can
+ *   retry reaching an erasable (writable) state with the explicit
+ *   sodium_managed_unseal() interface.
+ *
+ * Ownership and cleanup rules:
+ * - The object returned by sodium_managed_alloc() is owned by the caller.
+ * - sodium_managed_reset() and sodium_managed_free() are explicitly refused
+ *   (and return -1) while a read-only borrow has not been returned by the
+ *   caller.
+ * - Reset and destroy first confirm that the read-only protection has been
+ *   lifted, and only then erase the whole usable content area. If lifting
+ *   the protection fails, no erase, no release and no "cleanup done" claim
+ *   happens; the caller still owns the object and may retry.
+ * - sodium_managed_free() returns 0 only after the content has been erased
+ *   and the whole object released; the pointer must not be used afterwards.
+ *
+ * sodium_managed_set_ops() replaces the protection/erase/release primitives
+ * (deterministic stand-ins for tests, for example). Passing NULL restores
+ * the default operations backed by sodium_mprotect_*() and sodium_memzero().
+ */
+
+#define SODIUM_MANAGED_STATE_WRITABLE    0
+#define SODIUM_MANAGED_STATE_SEALED      1
+#define SODIUM_MANAGED_STATE_SEAL_FAILED 2
+
+typedef struct sodium_managed_buf sodium_managed_buf;
+
+struct sodium_managed_ops {
+    int  (*seal)(void *ptr, size_t len);    /* switch to read-only, 0 on success   */
+    int  (*unseal)(void *ptr, size_t len);  /* lift read-only, 0 on success        */
+    void (*erase)(void *ptr, size_t len);   /* wipe the usable content area        */
+    void (*release)(void *ptr);             /* release the underlying allocation   */
+};
+
+SODIUM_EXPORT
+sodium_managed_buf *sodium_managed_alloc(size_t capacity) __attribute__((malloc));
+
+SODIUM_EXPORT
+void sodium_managed_set_ops(sodium_managed_buf *buf, const struct sodium_managed_ops *ops);
+
+SODIUM_EXPORT
+size_t sodium_managed_capacity(const sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+size_t sodium_managed_length(const sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+int sodium_managed_state(const sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+size_t sodium_managed_outstanding(const sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+int sodium_managed_append(sodium_managed_buf *buf, const void *data, size_t len);
+
+SODIUM_EXPORT
+int sodium_managed_seal(sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+const unsigned char *sodium_managed_view(sodium_managed_buf *buf, size_t *len_p);
+
+SODIUM_EXPORT
+int sodium_managed_view_release(sodium_managed_buf *buf, const unsigned char *view);
+
+SODIUM_EXPORT
+int sodium_managed_unseal(sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+int sodium_managed_reset(sodium_managed_buf *buf);
+
+SODIUM_EXPORT
+int sodium_managed_free(sodium_managed_buf *buf);
+
 SODIUM_EXPORT
 int sodium_pad(size_t *padded_buflen_p, unsigned char *buf, size_t unpadded_buflen,
                size_t blocksize, size_t max_buflen) __attribute__((nonnull(2)));

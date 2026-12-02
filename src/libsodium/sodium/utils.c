@@ -751,6 +751,259 @@ sodium_mprotect_readwrite(void *ptr)
     return _sodium_mprotect(ptr, _mprotect_readwrite);
 }
 
+/* -------- Managed buffers -------- */
+
+struct sodium_managed_buf {
+    unsigned char            *base;
+    size_t                    capacity;
+    size_t                    length;
+    size_t                    borrows;
+    int                       state;
+    struct sodium_managed_ops ops;
+};
+
+static int
+_managed_seal_default(void *ptr, size_t len)
+{
+    (void) len;
+    return sodium_mprotect_readonly(ptr);
+}
+
+static int
+_managed_unseal_default(void *ptr, size_t len)
+{
+    (void) len;
+    if (sodium_mprotect_readwrite(ptr) != 0 && errno != ENOSYS) {
+        return -1;
+    }
+    /* Platforms without page protection are trivially writable: lifting a
+     * read-only protection they cannot enforce is a no-op, so cleanup stays
+     * possible. Sealing, on the other hand, is never reported as successful
+     * there. */
+    return 0;
+}
+
+static void
+_managed_erase_default(void *ptr, size_t len)
+{
+    sodium_memzero(ptr, len);
+}
+
+static void
+_managed_release_default(void *ptr)
+{
+    sodium_free(ptr);
+}
+
+static void
+_managed_default_ops(struct sodium_managed_ops *ops)
+{
+    ops->seal    = _managed_seal_default;
+    ops->unseal  = _managed_unseal_default;
+    ops->erase   = _managed_erase_default;
+    ops->release = _managed_release_default;
+}
+
+__attribute__((malloc)) sodium_managed_buf *
+sodium_managed_alloc(size_t capacity)
+{
+    sodium_managed_buf *buf;
+
+    if ((buf = (sodium_managed_buf *) malloc(sizeof *buf)) == NULL) {
+        return NULL; /* LCOV_EXCL_LINE */
+    }
+    if ((buf->base = (unsigned char *) sodium_malloc(capacity)) == NULL) {
+        free(buf); /* LCOV_EXCL_LINE */
+        return NULL; /* LCOV_EXCL_LINE */
+    }
+    buf->capacity = capacity;
+    buf->length   = 0U;
+    buf->borrows  = 0U;
+    buf->state    = SODIUM_MANAGED_STATE_WRITABLE;
+    _managed_default_ops(&buf->ops);
+
+    return buf;
+}
+
+void
+sodium_managed_set_ops(sodium_managed_buf *buf, const struct sodium_managed_ops *ops)
+{
+    struct sodium_managed_ops defaults;
+
+    if (buf == NULL) {
+        return;
+    }
+    if (ops == NULL) {
+        _managed_default_ops(&buf->ops);
+        return;
+    }
+    _managed_default_ops(&defaults);
+    buf->ops.seal    = ops->seal != NULL ? ops->seal : defaults.seal;
+    buf->ops.unseal  = ops->unseal != NULL ? ops->unseal : defaults.unseal;
+    buf->ops.erase   = ops->erase != NULL ? ops->erase : defaults.erase;
+    buf->ops.release = ops->release != NULL ? ops->release : defaults.release;
+}
+
+size_t
+sodium_managed_capacity(const sodium_managed_buf *buf)
+{
+    return buf == NULL ? 0U : buf->capacity;
+}
+
+size_t
+sodium_managed_length(const sodium_managed_buf *buf)
+{
+    return buf == NULL ? 0U : buf->length;
+}
+
+int
+sodium_managed_state(const sodium_managed_buf *buf)
+{
+    return buf == NULL ? -1 : buf->state;
+}
+
+size_t
+sodium_managed_outstanding(const sodium_managed_buf *buf)
+{
+    return buf == NULL ? 0U : buf->borrows;
+}
+
+int
+sodium_managed_append(sodium_managed_buf *buf, const void *data, size_t len)
+{
+    if (buf == NULL || buf->state != SODIUM_MANAGED_STATE_WRITABLE) {
+        return -1;
+    }
+    if (len > buf->capacity - buf->length) {
+        return -1; /* capacity check first: the valid region is left alone */
+    }
+    if (len == 0U) {
+        return 0; /* zero-length commit */
+    }
+    if (data == NULL) {
+        return -1;
+    }
+    memcpy(buf->base + buf->length, data, len);
+    buf->length += len;
+
+    return 0;
+}
+
+int
+sodium_managed_seal(sodium_managed_buf *buf)
+{
+    if (buf == NULL || buf->state == SODIUM_MANAGED_STATE_SEALED) {
+        return -1;
+    }
+    if (buf->ops.seal(buf->base, buf->capacity) != 0) {
+        /* The caller still owns the object; previous borrows are invalid and
+         * appends stay disabled until an explicit unseal succeeds. */
+        buf->state   = SODIUM_MANAGED_STATE_SEAL_FAILED;
+        buf->borrows = 0U;
+        return -1;
+    }
+    buf->state   = SODIUM_MANAGED_STATE_SEALED;
+    buf->borrows = 0U;
+
+    return 0;
+}
+
+const unsigned char *
+sodium_managed_view(sodium_managed_buf *buf, size_t *len_p)
+{
+    if (len_p != NULL) {
+        *len_p = 0U;
+    }
+    if (buf == NULL || buf->state != SODIUM_MANAGED_STATE_SEALED ||
+        buf->borrows == SIZE_MAX) {
+        return NULL;
+    }
+    buf->borrows++;
+    if (len_p != NULL) {
+        *len_p = buf->length;
+    }
+    return buf->base;
+}
+
+int
+sodium_managed_view_release(sodium_managed_buf *buf, const unsigned char *view)
+{
+    if (buf == NULL || view != buf->base || buf->borrows == 0U) {
+        return -1;
+    }
+    buf->borrows--;
+
+    return 0;
+}
+
+int
+sodium_managed_unseal(sodium_managed_buf *buf)
+{
+    if (buf == NULL || buf->borrows != 0U) {
+        return -1; /* outstanding read-only borrows: refused */
+    }
+    if (buf->state == SODIUM_MANAGED_STATE_WRITABLE) {
+        return 0;
+    }
+    if (buf->ops.unseal(buf->base, buf->capacity) != 0) {
+        return -1; /* still protected; the caller keeps ownership */
+    }
+    buf->state = SODIUM_MANAGED_STATE_WRITABLE;
+
+    return 0;
+}
+
+static int
+_managed_make_writable(sodium_managed_buf *buf)
+{
+    if (buf->state == SODIUM_MANAGED_STATE_WRITABLE) {
+        return 0;
+    }
+    if (buf->ops.unseal(buf->base, buf->capacity) != 0) {
+        /* The read-only protection could not be confirmed as lifted: nothing
+         * is erased or released, and cleanup is not claimed to be done. */
+        buf->state = SODIUM_MANAGED_STATE_SEAL_FAILED;
+        return -1;
+    }
+    buf->state = SODIUM_MANAGED_STATE_WRITABLE;
+
+    return 0;
+}
+
+int
+sodium_managed_reset(sodium_managed_buf *buf)
+{
+    if (buf == NULL || buf->borrows != 0U) {
+        return -1; /* outstanding read-only borrows: refused */
+    }
+    if (_managed_make_writable(buf) != 0) {
+        return -1;
+    }
+    buf->ops.erase(buf->base, buf->capacity);
+    buf->length = 0U;
+
+    return 0;
+}
+
+int
+sodium_managed_free(sodium_managed_buf *buf)
+{
+    if (buf == NULL) {
+        return 0;
+    }
+    if (buf->borrows != 0U) {
+        return -1; /* outstanding read-only borrows: refused */
+    }
+    if (_managed_make_writable(buf) != 0) {
+        return -1; /* no erase, no release: the caller still owns the object */
+    }
+    buf->ops.erase(buf->base, buf->capacity);
+    buf->ops.release(buf->base);
+    free(buf);
+
+    return 0;
+}
+
 int
 sodium_pad(size_t *padded_buflen_p, unsigned char *buf,
            size_t unpadded_buflen, size_t blocksize, size_t max_buflen)
