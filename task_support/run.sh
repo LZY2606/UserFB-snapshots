@@ -6,7 +6,7 @@ if [[ $mode == target ]]; then test -s task_tests/light_field_cases.cpp; fi
 bash task_support/build.sh
 if [[ $mode == target ]]; then
   c++ -std=c++17 -O2 -Isrc/core -Isrc/third_party -I. task_support/driver.c task_tests/light_field_cases.cpp .task-build/*.o -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/scimesh_run.XXXXXX" 2>/dev/null || mktemp)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

@@ -13,3 +13,4 @@ for src in src/core/*.cpp; do
   fi
 done
 c++ "${flags[@]}" task_support/baseline.cpp "${objects[@]}" -o .task-build/baseline
+c++ "${flags[@]}" examples/light_field.cpp "${objects[@]}" -o .task-build/light_field_example

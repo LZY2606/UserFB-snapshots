@@ -11,6 +11,7 @@
 #include <scimesh/camera.h>
 #include <scimesh/render_options.h>
 #include <scimesh/image.h>
+#include <scimesh/light_field.h>
 
 namespace scimesh {
 
@@ -104,6 +105,52 @@ public:
     ///
     /// @see render_mesh(), Scene
     Image render_scene(const Scene &scene, const Camera &camera, const RenderOptions &options);
+
+    /// @brief Render a light field: one sub-view per aperture-grid cell plus
+    ///        the byte-wise mean image and real work counters.
+    ///
+    /// The camera (`LightFieldCamera`) is described entirely in world
+    /// coordinates: aperture centers `A = E + sR + tT` on the aperture
+    /// rectangle and a possibly non-parallel focal plane `O + aU + bV` with
+    /// physical size `fw × fh`.  Each pixel of sub-view `(i, j)` follows the
+    /// exact ray `A + lambda * (B - A)` through its focal-plane point `B`;
+    /// the per-aperture projection is a custom homogeneous mapping whose
+    /// `w` is the ray parameter `lambda`, so the original triangle clipper,
+    /// perspective attribute flow, texture sampling and diffuse rasterizer
+    /// are reused unchanged (no per-pixel ray caster, no per-aperture scene
+    /// re-scan through an ordinary camera).
+    ///
+    /// All instance world geometry (positions and inverse-transpose
+    /// normals) is prepared once; a rectangular hierarchy over the aperture
+    /// grid then drives conservative triangle/block candidate tests, and only
+    /// candidate leaf apertures submit clipped triangles to the shared
+    /// rasterizer path.  The returned @ref LightFieldResult owns all view
+    /// images independently.
+    ///
+    /// The channel supports opaque double-sided triangles with face/vertex
+    /// colors, textures, smooth/flat normals, directional diffuse and
+    /// ambient.  Text/line layers, transparent geometry, fog, SSAO,
+    /// specular, contrast != 1, wireframe, supersampling and user clip planes
+    /// are not enabled; requesting a non-default unsupported setting (or a
+    /// scene containing those layers/geometry) throws `std::invalid_argument`.
+    /// The ordinary `render_scene()` path is unaffected.
+    ///
+    /// @param scene   The scene whose meshes and instance transforms supply
+    ///                the geometry (line/text layers are rejected).
+    /// @param camera  The world-space light-field camera description.
+    /// @param options Shading/lighting/background settings (size and
+    ///                near/far of the ordinary camera are ignored; the sub-view
+    ///                size and `lambda` range come from `camera`).
+    /// @return The views in `j * Ns + i` order, the rounded mean image and
+    ///         the `transformed_triangles` / `aperture_tests` /
+    ///         `raster_submissions` counters.
+    /// @throws std::invalid_argument if the camera or options are invalid or
+    ///         use an unsupported feature.
+    ///
+    /// @see LightFieldCamera, LightFieldResult, LightFieldStats
+    LightFieldResult render_light_field(const Scene &scene,
+                                        const LightFieldCamera &camera,
+                                        const RenderOptions &options);
 
     /// @brief Render raw triangles (no Mesh wrapper) to an image.
     ///
