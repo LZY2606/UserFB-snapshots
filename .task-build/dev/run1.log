@@ -1,0 +1,2 @@
+CASE adjoints/mixed exception: XML parse error (Start-end tags mismatch at character 909)
+FAIL tests/sensitivity.cpp:1352 false

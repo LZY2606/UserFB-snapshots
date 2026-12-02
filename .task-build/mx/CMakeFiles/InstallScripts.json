@@ -1,0 +1,14 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXCore/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXFormat/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXFormat/External/PugiXML/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXGenShader/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXGenHw/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/source/MaterialXGenGlsl/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/mx/libraries/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

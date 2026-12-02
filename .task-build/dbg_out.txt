@@ -1,0 +1,211 @@
+root type=float nodename=r output attr=
+---- PUBLIC UNIFORMS ----
+  U port name='c1_a' var='c1_a' type=float path='c1/a' value='1'
+  U port name='c1_b' var='c1_b' type=float path='c1/b' value='2'
+  U port name='c2_a' var='c2_a' type=float path='c2/a' value='3'
+  U port name='c2_b' var='c2_b' type=float path='c2/b' value='4'
+---- PIXEL OUTPUTS ----
+  O port name='root' var='root' type=color4 path='root'
+=== GRAPH 'dbg' ptr=0x7904778218 ===
+input sockets (6):
+  IN-SOCK port name='in1' var='in1' type=float path='r/in1'
+    downstream conns: 0
+  IN-SOCK port name='in2' var='in2' type=float path='r/in2'
+    downstream conns: 0
+  IN-SOCK port name='c1_a' var='c1_a' type=float path='c1/a' value='1'
+    downstream conns: 1
+  IN-SOCK port name='c1_b' var='c1_b' type=float path='c1/b' value='2'
+    downstream conns: 1
+  IN-SOCK port name='c2_a' var='c2_a' type=float path='c2/a' value='3'
+    downstream conns: 1
+  IN-SOCK port name='c2_b' var='c2_b' type=float path='c2/b' value='4'
+    downstream conns: 1
+output sockets (1):
+  OUT-SOCK port name='root' var='root' type=float path='root'
+    <- node 'r' out 'out' var=r_out
+NODE 'c1' uid='c1' impl='NG_pair' isGraph=0
+  IN port name='a' var='c1_a1' type=float path='c1/a' value='1'
+      conn -> 'dbg'.c1_a var=c1_a (nodeParentGraph=0)
+  IN port name='b' var='c1_b1' type=float path='c1/b' value='2'
+      conn -> 'dbg'.c1_b var=c1_b (nodeParentGraph=0)
+  OUT port name='o1' var='c1_o1' type=float path=''
+      downstream inputs: 1
+  OUT port name='o2' var='c1_o2' type=float path=''
+      downstream inputs: 1
+  === GRAPH 'NG_pair' ptr=0x1051e9ff8 ===
+  input sockets (2):
+    IN-SOCK port name='a' var='a' type=float path='ND_pair/a' value='0'
+      downstream conns: 2
+    IN-SOCK port name='b' var='b' type=float path='ND_pair/b' value='0'
+      downstream conns: 2
+  output sockets (2):
+    OUT-SOCK port name='o1' var='o1' type=float path=''
+      <- node 's' out 'out' var=s_out
+    OUT-SOCK port name='o2' var='o2' type=float path=''
+      <- node 'p' out 'out' var=p_out
+  NODE 's' uid='NG_pair/s' impl='IM_add_float_genglsl' isGraph=0
+    IN port name='in1' var='s_in1' type=float path='NG_pair/s/in1' value='0'
+        conn -> 'NG_pair'.a var=a (nodeParentGraph=0)
+    IN port name='in2' var='s_in2' type=float path='NG_pair/s/in2' value='0'
+        conn -> 'NG_pair'.b var=b (nodeParentGraph=0)
+    OUT port name='out' var='s_out' type=float path=''
+        downstream inputs: 1
+  NODE 'p' uid='NG_pair/p' impl='IM_multiply_float_genglsl' isGraph=0
+    IN port name='in1' var='p_in1' type=float path='NG_pair/p/in1' value='0'
+        conn -> 'NG_pair'.a var=a (nodeParentGraph=0)
+    IN port name='in2' var='p_in2' type=float path='NG_pair/p/in2' value='1'
+        conn -> 'NG_pair'.b var=b (nodeParentGraph=0)
+    OUT port name='out' var='p_out' type=float path=''
+        downstream inputs: 1
+NODE 'c2' uid='c2' impl='NG_pair' isGraph=0
+  IN port name='a' var='c2_a1' type=float path='c2/a' value='3'
+      conn -> 'dbg'.c2_a var=c2_a (nodeParentGraph=0)
+  IN port name='b' var='c2_b1' type=float path='c2/b' value='4'
+      conn -> 'dbg'.c2_b var=c2_b (nodeParentGraph=0)
+  OUT port name='o1' var='c2_o1' type=float path=''
+      downstream inputs: 1
+  OUT port name='o2' var='c2_o2' type=float path=''
+      downstream inputs: 1
+  === GRAPH 'NG_pair' ptr=0x1051e9ff8 ===
+  input sockets (2):
+    IN-SOCK port name='a' var='a' type=float path='ND_pair/a' value='0'
+      downstream conns: 2
+    IN-SOCK port name='b' var='b' type=float path='ND_pair/b' value='0'
+      downstream conns: 2
+  output sockets (2):
+    OUT-SOCK port name='o1' var='o1' type=float path=''
+      <- node 's' out 'out' var=s_out
+    OUT-SOCK port name='o2' var='o2' type=float path=''
+      <- node 'p' out 'out' var=p_out
+  NODE 's' uid='NG_pair/s' impl='IM_add_float_genglsl' isGraph=0
+    IN port name='in1' var='s_in1' type=float path='NG_pair/s/in1' value='0'
+        conn -> 'NG_pair'.a var=a (nodeParentGraph=0)
+    IN port name='in2' var='s_in2' type=float path='NG_pair/s/in2' value='0'
+        conn -> 'NG_pair'.b var=b (nodeParentGraph=0)
+    OUT port name='out' var='s_out' type=float path=''
+        downstream inputs: 1
+  NODE 'p' uid='NG_pair/p' impl='IM_multiply_float_genglsl' isGraph=0
+    IN port name='in1' var='p_in1' type=float path='NG_pair/p/in1' value='0'
+        conn -> 'NG_pair'.a var=a (nodeParentGraph=0)
+    IN port name='in2' var='p_in2' type=float path='NG_pair/p/in2' value='1'
+        conn -> 'NG_pair'.b var=b (nodeParentGraph=0)
+    OUT port name='out' var='p_out' type=float path=''
+        downstream inputs: 1
+NODE 'u1' uid='u1' impl='IM_add_float_genglsl' isGraph=0
+  IN port name='in1' var='u1_in1' type=float path='u1/in1' value='0'
+      conn -> 'c1'.o1 var=c1_o1 (nodeParentGraph=1)
+  IN port name='in2' var='u1_in2' type=float path='u1/in2' value='0'
+      conn -> 'c1'.o2 var=c1_o2 (nodeParentGraph=1)
+  OUT port name='out' var='u1_out' type=float path=''
+      downstream inputs: 1
+NODE 'u2' uid='u2' impl='IM_add_float_genglsl' isGraph=0
+  IN port name='in1' var='u2_in1' type=float path='u2/in1' value='0'
+      conn -> 'c2'.o1 var=c2_o1 (nodeParentGraph=1)
+  IN port name='in2' var='u2_in2' type=float path='u2/in2' value='0'
+      conn -> 'c2'.o2 var=c2_o2 (nodeParentGraph=1)
+  OUT port name='out' var='u2_out' type=float path=''
+      downstream inputs: 1
+NODE 'r' uid='r' impl='IM_add_float_genglsl' isGraph=0
+  IN port name='in1' var='r_in1' type=float path='r/in1' value='0'
+      conn -> 'u1'.out var=u1_out (nodeParentGraph=1)
+  IN port name='in2' var='r_in2' type=float path='r/in2' value='0'
+      conn -> 'u2'.out var=u2_out (nodeParentGraph=1)
+  OUT port name='out' var='r_out' type=float path=''
+      downstream inputs: 1
+---- PIXEL SOURCE ----
+#version 400
+
+
+struct BSDF { vec3 response; vec3 throughput; };
+#define EDF vec3
+struct VDF { vec3 response; vec3 throughput; };
+struct surfaceshader { vec3 color; vec3 transparency; };
+struct volumeshader { vec3 color; vec3 transparency; };
+struct displacementshader { vec3 offset; float scale; };
+struct lightshader { vec3 intensity; vec3 direction; };
+#define material surfaceshader
+
+// Uniform block: PublicUniforms
+uniform float c1_a = 1.000000;
+uniform float c1_b = 2.000000;
+uniform float c2_a = 3.000000;
+uniform float c2_b = 4.000000;
+
+// Pixel shader outputs
+out vec4 root;
+
+#define M_FLOAT_EPS 1e-8
+#define M_PI 3.1415926535897932
+
+#define mx_mod mod
+#define mx_inverse inverse
+#define mx_inversesqrt inversesqrt
+#define mx_sin sin
+#define mx_cos cos
+#define mx_tan tan
+#define mx_asin asin
+#define mx_acos acos
+#define mx_atan atan
+#define mx_radians radians
+#define mx_float_bits_to_int floatBitsToInt
+
+bool mx_isinf(float x) { return isinf(x); }
+
+vec2 mx_matrix_mul(vec2 v, mat2 m) { return v * m; }
+vec3 mx_matrix_mul(vec3 v, mat3 m) { return v * m; }
+vec4 mx_matrix_mul(vec4 v, mat4 m) { return v * m; }
+vec2 mx_matrix_mul(mat2 m, vec2 v) { return m * v; }
+vec3 mx_matrix_mul(mat3 m, vec3 v) { return m * v; }
+vec4 mx_matrix_mul(mat4 m, vec4 v) { return m * v; }
+mat2 mx_matrix_mul(mat2 m1, mat2 m2) { return m1 * m2; }
+mat3 mx_matrix_mul(mat3 m1, mat3 m2) { return m1 * m2; }
+mat4 mx_matrix_mul(mat4 m1, mat4 m2) { return m1 * m2; }
+
+float mx_square(float x)
+{
+    return x*x;
+}
+
+vec2 mx_square(vec2 x)
+{
+    return x*x;
+}
+
+vec3 mx_square(vec3 x)
+{
+    return x*x;
+}
+
+vec3 mx_srgb_encode(vec3 color)
+{
+    bvec3 isAbove = greaterThan(color, vec3(0.0031308));
+    vec3 linSeg = color * 12.92;
+    vec3 powSeg = 1.055 * pow(max(color, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(linSeg, powSeg, isAbove);
+}
+
+#define AIRY_FRESNEL_ITERATIONS 2
+
+void NG_pair(float a, float b, out float o1, out float o2)
+{
+    float s_out = a + b;
+    float p_out = a * b;
+    o1 = s_out;
+    o2 = p_out;
+}
+
+void main()
+{
+    float c1_o1 = 0.0;
+    float c1_o2 = 0.0;
+    NG_pair(c1_a, c1_b, c1_o1, c1_o2);
+    float c2_o1 = 0.0;
+    float c2_o2 = 0.0;
+    NG_pair(c2_a, c2_b, c2_o1, c2_o2);
+    float u1_out = c1_o1 + c1_o2;
+    float u2_out = c2_o1 + c2_o2;
+    float r_out = u1_out + u2_out;
+    root = vec4(r_out, r_out, r_out, 1.0);
+}
+
+

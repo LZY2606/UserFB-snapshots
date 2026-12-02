@@ -1,0 +1,9 @@
+CASE adjoints mixed_chain checks=48
+CASE adjoints shared_diamond_dual_edge checks=45
+CASE adjoints vector_broadcast_reduce checks=46
+CASE adjoints ifgreater_both_sides checks=61
+CASE adjoints single_parameter_zero_channels checks=34
+GROUP adjoints cases=5 checks=234 COMPLETE
+CASE compounds double_output_compound_twice checks=50
+CASE compounds/nested_reuse exception: GlslSensitivityGenerator at 'NG_inner/ay/in2': Input has no upstream connection while generating sensitivity code
+FAIL tests/sensitivity.cpp:1613 false

@@ -1,0 +1,61 @@
+<materialx version="1.39">
+  <nodedef name="ND_inner" node="inner">
+    <input name="x" type="float" value="0.0"/>
+    <input name="y" type="float" value="0.0"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodegraph name="NG_inner" nodedef="ND_inner">
+    <multiply name="mi" type="float">
+      <input name="in1" type="float" interfacename="x"/>
+      <input name="in2" type="float" value="2.0"/>
+    </multiply>
+    <add name="ai" type="float">
+      <input name="in1" type="float" nodename="mi"/>
+      <input name="in2" type="float" interfacename="y"/>
+    </add>
+    <output name="out" type="float" nodename="ai"/>
+  </nodegraph>
+  <implementation name="IM_inner_genglsl" nodedef="ND_inner" target="genglsl" nodegraph="NG_inner"/>
+
+  <nodedef name="ND_pair" node="pair">
+    <input name="a" type="float" value="0.0"/>
+    <input name="b" type="float" value="0.0"/>
+    <output name="o1" type="float"/>
+    <output name="o2" type="float"/>
+  </nodedef>
+  <nodegraph name="NG_pair" nodedef="ND_pair">
+    <add name="s" type="float">
+      <input name="in1" type="float" interfacename="a"/>
+      <input name="in2" type="float" interfacename="b"/>
+    </add>
+    <multiply name="p" type="float">
+      <input name="in1" type="float" interfacename="a"/>
+      <input name="in2" type="float" interfacename="b"/>
+    </multiply>
+    <output name="o1" type="float" nodename="s"/>
+    <output name="o2" type="float" nodename="p"/>
+  </nodegraph>
+  <implementation name="IM_pair_genglsl" nodedef="ND_pair" target="genglsl" nodegraph="NG_pair"/>
+
+  <pair name="c1" type="multioutput">
+    <input name="a" type="float" value="1.0"/>
+    <input name="b" type="float" value="2.0"/>
+  </pair>
+  <pair name="c2" type="multioutput">
+    <input name="a" type="float" value="3.0"/>
+    <input name="b" type="float" value="4.0"/>
+  </pair>
+  <add name="u1" type="float">
+    <input name="in1" type="float" nodename="c1" output="o1"/>
+    <input name="in2" type="float" nodename="c1" output="o2"/>
+  </add>
+  <add name="u2" type="float">
+    <input name="in1" type="float" nodename="c2" output="o1"/>
+    <input name="in2" type="float" nodename="c2" output="o2"/>
+  </add>
+  <add name="r" type="float">
+    <input name="in1" type="float" nodename="u1"/>
+    <input name="in2" type="float" nodename="u2"/>
+  </add>
+  <output name="root" type="float" nodename="r"/>
+</materialx>

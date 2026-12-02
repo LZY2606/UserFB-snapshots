@@ -1,0 +1,2 @@
+MATERIALX_NUMERIC_BASELINE outputs=1 nodes=1 bytes=1900
+NUMERIC_GLSL_GENERATED inputs=m_in1,m_in2

@@ -1,0 +1,4 @@
+CASE adjoints mixed_chain checks=48
+CASE adjoints shared_diamond_dual_edge checks=45
+CASE adjoints/broadcast exception: bridge: expected ')' but got ';'
+FAIL tests/sensitivity.cpp:1424 false

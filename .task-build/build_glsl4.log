@@ -1,0 +1,7 @@
+[ 21%] Built target MaterialXCore
+[ 28%] Built target MaterialXFormat
+[ 55%] Built target MaterialXGenShader
+[ 83%] Built target MaterialXGenHw
+[ 85%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/Sensitivity.cpp.o
+[ 86%] Linking CXX static library ../../lib/libMaterialXGenGlsl.a
+[100%] Built target MaterialXGenGlsl

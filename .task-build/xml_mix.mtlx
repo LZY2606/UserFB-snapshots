@@ -1,0 +1,30 @@
+
+<materialx version="1.39">
+  <add name="px" type="float">
+    <input name="in1" type="float" value="1.0"/>
+    <input name="in2" type="float" value="0.25"/>
+  </add>
+  <multiply name="py" type="float">
+    <input name="in1" type="float" value="2.0"/>
+    <input name="in2" type="float" value="0.5"/>
+  </multiply>
+  <add name="pz" type="float">
+    <input name="in1" type="float" value="1.0"/>
+    <input name="in2" type="float" value="0.5"/>
+  </add>
+  <sin name="sx" type="float"><input name="in" type="float" nodename="px"/></sin>
+  <cos name="cy" type="float"><input name="in" type="float" nodename="py"/></cos>
+  <multiply name="m1" type="float">
+    <input name="in1" type="float" nodename="sx"/>
+    <input name="in2" type="float" nodename="cy"/>
+  </multiply>
+  <divide name="dv" type="float">
+    <input name="in1" type="float" nodename="m1"/>
+    <input name="in2" type="float" nodename="pz"/>
+  </div>
+  <add name="fin" type="float">
+    <input name="in1" type="float" nodename="dv"/>
+    <input name="in2" type="float" value="3.0"/>
+  </add>
+  <output name="root" type="float" nodename="fin"/>
+</materialx>

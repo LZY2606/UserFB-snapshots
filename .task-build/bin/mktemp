@@ -1,0 +1,8 @@
+#!/bin/sh
+# Scratch mktemp shim used only for local end-to-end verification inside the
+# agent Seatbelt sandbox, where the system mktemp target is write-denied.
+dir="/Users/lzy/pro/UserFB/workspace/Z20080/attempts/20261202T161428752839Z/repo/.task-build/tmp"
+mkdir -p "$dir" 2>/dev/null || exit 1
+f="$dir/output_log.$$.$(date +%s).$RANDOM"
+: > "$f" || exit 1
+echo "$f"

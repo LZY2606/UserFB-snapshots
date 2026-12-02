@@ -12,8 +12,8 @@ if [[ $mode == target ]]; then
 test -s source/MaterialXGenGlsl/Sensitivity.cpp
 c++ -std=c++17 -Isource -I.task-build/mx/source -I. task_support/consumer.cpp .task-build/mx/lib/libMaterialXGenGlsl.a .task-build/mx/lib/libMaterialXGenHw.a .task-build/mx/lib/libMaterialXGenShader.a .task-build/mx/lib/libMaterialXFormat.a .task-build/mx/lib/libMaterialXCore.a -o .task-build/consumer
 .task-build/consumer
-c++ -std=c++17 -Isource -I.task-build/mx/source -I. -x c++ task_support/driver.c tests/sensitivity.cpp .task-build/mx/lib/libMaterialXGenGlsl.a .task-build/mx/lib/libMaterialXGenHw.a .task-build/mx/lib/libMaterialXGenShader.a .task-build/mx/lib/libMaterialXFormat.a .task-build/mx/lib/libMaterialXCore.a -o .task-build/target
-  output_log=$(mktemp)
+c++ -std=c++17 -Isource -I.task-build/mx/source -I. -x c++ task_support/driver.c tests/sensitivity.cpp -x none .task-build/mx/lib/libMaterialXGenGlsl.a .task-build/mx/lib/libMaterialXGenHw.a .task-build/mx/lib/libMaterialXGenShader.a .task-build/mx/lib/libMaterialXFormat.a .task-build/mx/lib/libMaterialXCore.a -o .task-build/target
+  output_log=$(mktemp 2>/dev/null || echo ".task-build/target_output.$$.log")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

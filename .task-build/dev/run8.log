@@ -1,0 +1,13 @@
+FAIL tests/sensitivity.cpp:1718 message.find(request.expectedSubstring) != std::string::npos
+FAIL tests/sensitivity.cpp:1718 message.find(request.expectedSubstring) != std::string::npos
+FAIL tests/sensitivity.cpp:1727 bag.failures == 0
+CASE adjoints mixed_chain checks=48
+CASE adjoints shared_diamond_dual_edge checks=45
+CASE adjoints vector_broadcast_reduce checks=46
+CASE adjoints ifgreater_both_sides checks=61
+CASE adjoints single_parameter_zero_channels checks=34
+GROUP adjoints cases=5 checks=234 COMPLETE
+CASE compounds double_output_compound_twice checks=50
+CASE compounds nested_two_levels_reuse_counts checks=48
+CASE compounds three_distinct_implementations checks=9
+GROUP compounds cases=3 checks=107 COMPLETE

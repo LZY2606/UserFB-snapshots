@@ -1,0 +1,21 @@
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1322 closeDoubles(generated[i], analytic[i], 1e-6, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1330 closeDoubles(generated[i + 1], fdCoarse, 2e-4, 1e-4)
+FAIL tests/sensitivity.cpp:1331 closeDoubles(generated[i + 1], fdFine, 1e-7, 1e-6)
+FAIL tests/sensitivity.cpp:1428 bag.failures == 0
+CASE adjoints mixed_chain checks=48
+CASE adjoints shared_diamond_dual_edge checks=45

@@ -1,0 +1,1 @@
+libc++abi: terminating due to uncaught exception of type MaterialX_v1_39_6::ExceptionParseError: XML parse error in .task-build/xml_mix.mtlx (Start-end tags mismatch at character 909)
