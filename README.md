@@ -130,6 +130,34 @@ Write the audio file data directly to a vector of bytes (without writing to a fi
 
     audioFile.saveToMemory (fileData, AudioFileFormat::Aiff);
 
+### AIFF-C files
+
+AIFF-C files use an explicit compression code in the `COMM` chunk rather than
+guessing the sample format from the bit depth. Two codes are supported:
+
+- `sowt` — little-endian signed integer samples, at 16, 24 or 32 bit
+- `fl32` — big-endian IEEE 754 32-bit float samples (requires a floating point
+  sample type and a 32-bit bit depth)
+
+Select the code with `setAifcCompression` before saving with
+`AudioFileFormat::Aifc`:
+
+    // little-endian integer AIFF-C (16/24/32 bit)
+    audioFile.setAifcCompression (AifcCompression::Sowt);
+    audioFile.saveToMemory (fileData, AudioFileFormat::Aifc);
+
+    // big-endian 32-bit float AIFF-C (floating point sample type only)
+    AudioFile<float> floatFile;
+    floatFile.setBitDepth (32);
+    floatFile.setAifcCompression (AifcCompression::Fl32);
+    floatFile.saveToMemory (fileData, AudioFileFormat::Aifc);
+
+`setAifcCompression` returns `false` (and leaves the previous selection in
+place) when the code cannot represent the current bit depth and sample type.
+When reading, an unknown compression code, an invalid `FVER` version, or a bit
+depth that conflicts with the code causes the load to fail. Finite over-full
+float amplitudes are preserved without clipping.
+
 ## Examples
 
 Please see the `examples` folder for some examples on library usage.
