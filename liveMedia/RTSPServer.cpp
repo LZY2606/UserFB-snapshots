@@ -21,6 +21,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #include "RTSPServer.hh"
 #include "RTSPCommon.hh"
 #include "RTSPRegisterSender.hh"
+#include "TransportReconfiguration.hh"
 #include "Base64.hh"
 #include <GroupsockHelper.hh>
 
@@ -183,6 +184,7 @@ RTSPServer::RTSPServer(UsageEnvironment& env,
     fPendingRegisterOrDeregisterRequests(HashTable::create(ONE_WORD_HASH_KEYS)),
     fRegisterOrDeregisterRequestCounter(0), fAuthDB(authDatabase),
     fAllowStreamingRTPOverTCP(True),
+    fTransportReconfigurationEnabled(False),
     fOurConnectionsUseTLS(False), fWeServeSRTP(False) {
 }
 
@@ -1607,6 +1609,18 @@ void RTSPServer::RTSPClientSession
     // ASSERT: subsession != NULL
     
     void*& token = fStreamStates[trackNum].streamToken; // alias
+    if (token != NULL
+        && fOurRTSPServer.fTransportReconfigurationEnabled
+        && handleReconfigurationSETUP(ourClientConnection, trackNum,
+                                       subsession, fFullRequestStr)) {
+      // The repeat SETUP was handled by the opt-in in-place reconfiguration
+      // path: fResponseBuffer holds either the 200 response carrying the new
+      // Transport (same Session) or a 461 while the original transport keeps
+      // working.  A re-negotiation never implies an immediate PLAY (a switch
+      // while paused stays paused until the next PLAY).
+      fStreamAfterSETUP = False;
+      break;
+    }
     if (token != NULL) {
       // We already handled a "SETUP" for this track (to the same client),
       // so stop any existing streaming of it, before we set it up again:
@@ -1789,6 +1803,156 @@ void RTSPServer::RTSPClientSession
     }
     delete[] streamingModeString;
   } while (0);
+}
+
+Boolean RTSPServer::RTSPClientSession
+::handleReconfigurationSETUP(RTSPClientConnection* ourClientConnection,
+			    unsigned trackNum,
+			    ServerMediaSubsession* subsession,
+			    char const* fullRequestStr) {
+  // Scope gates: the opt-in swap is offered only for ordinary plaintext,
+  // unicast OnDemandServerMediaSubsession tracks on the original control
+  // connection.  Everything else falls back to the legacy repeat-SETUP path.
+  if (ourClientConnection->fOutputTLS != NULL && ourClientConnection->fOutputTLS->isNeeded) {
+    return False; // TLS/SRTP connection: keep the original behavior
+  }
+  if (ourClientConnection->fClientOutputSocket != ourClientConnection->fClientInputSocket) {
+    return False; // RTSP-over-HTTP tunneling (separate GET/POST sockets)
+  }
+
+  OnDemandServerMediaSubsession* onDemand
+    = dynamic_cast<OnDemandServerMediaSubsession*>(subsession);
+  if (onDemand == NULL) return False; // other ServerMediaSubsession subclasses
+
+  Destinations* currentDestinations = onDemand->sessionDestinations(fOurSessionId);
+  if (currentDestinations != NULL && currentDestinations->isTCP
+      && currentDestinations->tcpSocketNum != ourClientConnection->fClientOutputSocket) {
+    return False; // the existing TCP transport lives on another connection; no cross-connection migration
+  }
+
+  // Strictly validate the requested new transport.  Any invalid parameter,
+  // unknown transport token or missing complete pair is a 461; the existing
+  // stream and destination are not touched.
+  TransportReconfigParameters params;
+  memset(&params, 0, sizeof params);
+  params.tcpSocketNum = ourClientConnection->fClientOutputSocket;
+  params.tlsState = &ourClientConnection->fTLS;
+  params.clientAddress = ourClientConnection->fClientAddr;
+
+  if (!parseTransportReconfiguration(fullRequestStr, params)) {
+    ourClientConnection->handleCmd_unsupportedTransport();
+    return True;
+  }
+
+  if (params.isTCP && !fOurRTSPServer.fAllowStreamingRTPOverTCP) {
+    ourClientConnection->handleCmd_unsupportedTransport();
+    return True;
+  }
+
+  // Channel-conflict check: the new interleaved pair must not occupy channels
+  // already established by the OTHER tracks of this same control connection.
+  // The current track's own old channels are excluded (they are replaced, and
+  // re-SETUP with the same channels is idempotent).
+  if (params.isTCP) {
+    for (unsigned i = 0; i < fNumStreamStates; ++i) {
+      if (i == trackNum) continue;
+      ServerMediaSubsession* otherSubsession = fStreamStates[i].subsession;
+      if (otherSubsession == NULL) continue;
+      OnDemandServerMediaSubsession* otherOnDemand
+        = dynamic_cast<OnDemandServerMediaSubsession*>(otherSubsession);
+      if (otherOnDemand == NULL) continue;
+      Destinations* otherDests = otherOnDemand->sessionDestinations(fOurSessionId);
+      if (otherDests == NULL || !otherDests->isTCP) continue;
+      if (otherDests->tcpSocketNum != ourClientConnection->fClientOutputSocket) continue;
+      if (otherDests->rtpChannelId == params.rtpChannelId
+	  || otherDests->rtcpChannelId == params.rtpChannelId
+	  || otherDests->rtpChannelId == params.rtcpChannelId
+	  || otherDests->rtcpChannelId == params.rtcpChannelId) {
+	ourClientConnection->handleCmd_unsupportedTransport();
+	return True;
+      }
+    }
+  }
+
+  // Keep the server's TCP-streaming socket/track registry consistent.  The
+  // socket is always the original control connection in this supported path;
+  // remove the track's old record, then register the new mode after the swap.
+  int oldTcpSocketNum = fStreamStates[trackNum].tcpSocketNum;
+  fOurRTSPServer.unnoteTCPStreamingOnSocket(oldTcpSocketNum, this, trackNum);
+
+  Port serverRTPPort(0), serverRTCPPort(0);
+  Boolean swapOK
+    = onDemand->reconfigureTransport(fOurSessionId,
+				    fStreamStates[trackNum].streamToken,
+				    params,
+				    (TaskFunc*)noteClientLiveness, this,
+				    (ServerRequestAlternativeByteHandler*)
+				      RTSPServer::RTSPClientConnection::handleAlternativeRequestByte,
+				    ourClientConnection,
+				    serverRTPPort, serverRTCPPort);
+  if (!swapOK) {
+    if (oldTcpSocketNum >= 0) {
+      fOurRTSPServer.noteTCPStreamingOnSocket(oldTcpSocketNum, this, trackNum);
+    }
+    ourClientConnection->handleCmd_unsupportedTransport();
+    return True;
+  }
+
+  if (params.isTCP) {
+    fStreamStates[trackNum].tcpSocketNum = ourClientConnection->fClientOutputSocket;
+    fOurRTSPServer.noteTCPStreamingOnSocket(fStreamStates[trackNum].tcpSocketNum,
+					   this, trackNum);
+  } else {
+    fStreamStates[trackNum].tcpSocketNum = -1;
+  }
+
+  // Build the success response using exactly the ordinary unicast SETUP
+  // formats, with the NEW transport parameters and the unchanged Session id.
+  struct sockaddr_storage sourceAddr;
+  SOCKLEN_T namelen = sizeof sourceAddr;
+  getsockname(ourClientConnection->fClientInputSocket,
+	      (struct sockaddr*)&sourceAddr, &namelen);
+  AddressString destAddrStr(ourClientConnection->fClientAddr);
+  AddressString sourceAddrStr(sourceAddr);
+
+  char timeoutParameterString[100];
+  if (fOurRTSPServer.fReclamationSeconds > 0) {
+    sprintf(timeoutParameterString, ";timeout=%u", fOurRTSPServer.fReclamationSeconds);
+  } else {
+    timeoutParameterString[0] = '\0';
+  }
+  char const* avpToken = fOurRTSPServer.fWeServeSRTP ? "SAVP" : "AVP";
+
+  if (!params.isTCP) {
+    snprintf((char*)ourClientConnection->fResponseBuffer,
+	     sizeof ourClientConnection->fResponseBuffer,
+	     "RTSP/1.0 200 OK\r\n"
+	     "CSeq: %s\r\n"
+	     "%s"
+	     "Transport: RTP/%s;unicast;destination=%s;source=%s;client_port=%d-%d;server_port=%d-%d\r\n"
+	     "Session: %08X%s\r\n\r\n",
+	     ourClientConnection->fCurrentCSeq,
+	     dateHeader(),
+	     avpToken,
+	     destAddrStr.val(), sourceAddrStr.val(),
+	     (int)params.clientRTPPortNum, (int)params.clientRTCPPortNum,
+	     ntohs(serverRTPPort.num()), ntohs(serverRTCPPort.num()),
+	     fOurSessionId, timeoutParameterString);
+  } else {
+    snprintf((char*)ourClientConnection->fResponseBuffer,
+	     sizeof ourClientConnection->fResponseBuffer,
+	     "RTSP/1.0 200 OK\r\n"
+	     "CSeq: %s\r\n"
+	     "%s"
+	     "Transport: RTP/AVP/TCP;unicast;destination=%s;source=%s;interleaved=%d-%d\r\n"
+	     "Session: %08X%s\r\n\r\n",
+	     ourClientConnection->fCurrentCSeq,
+	     dateHeader(),
+	     destAddrStr.val(), sourceAddrStr.val(),
+	     (int)params.rtpChannelId, (int)params.rtcpChannelId,
+	     fOurSessionId, timeoutParameterString);
+  }
+  return True;
 }
 
 void RTSPServer::RTSPClientSession

@@ -101,6 +101,21 @@ public:
     fAllowStreamingRTPOverTCP = False;
   }
 
+  void enableTransportReconfiguration(Boolean enable) {
+    // Opt in to in-place transport re-negotiation on a repeat SETUP for an
+    // already-SETUP track (e.g. UDP <-> TCP interleaved while playing).
+    // Must be called before the server starts accepting clients; default is
+    // False, in which case every repeat SETUP keeps the historical
+    // pause/delete/recreate behavior.  When enabled, the new path applies only
+    // to plaintext, unicast OnDemandServerMediaSubsession tracks on the original
+    // RTSP control connection; TLS, RTSP-over-HTTP tunneling and other
+    // subsession types keep the original path.
+    fTransportReconfigurationEnabled = enable;
+  }
+  Boolean transportReconfigurationEnabled() const {
+    return fTransportReconfigurationEnabled;
+  }
+
   Boolean setUpTunnelingOverHTTP(Port httpPort);
       // (Attempts to) enable RTSP-over-HTTP tunneling on the specified port.
       // Returns True iff the specified port can be used in this way (i.e., it's not already being used for a separate HTTP server).
@@ -260,6 +275,18 @@ public: // should be protected, but some old compilers complain otherwise
     static void SETUPLookupCompletionFunction2(void* clientData, ServerMediaSession* smsLookedUp);
     virtual void handleCmd_SETUP_afterLookup2(RTSPClientConnection* ourClientConnection,
 					      ServerMediaSession* sms);
+    // Opt-in in-place reconfiguration for a repeat SETUP of "trackNum".
+    // Returns True if the request was fully handled: on success the 200
+    // response (with the new Transport line and the unchanged Session id) is
+    // in "ourClientConnection->fResponseBuffer"; on a validation/conflict
+    // failure a 461 response is there and the original transport keeps
+    // working.  Returns False when the request is outside the supported scope
+    // (TLS, HTTP tunneling, non-OnDemand subsessions or a cross-connection
+    // TCP move), so the caller runs the legacy pause/delete/recreate path.
+    Boolean handleReconfigurationSETUP(RTSPClientConnection* ourClientConnection,
+					   unsigned trackNum,
+					   ServerMediaSubsession* subsession,
+					   char const* fullRequestStr);
     virtual void handleCmd_withinSession(RTSPClientConnection* ourClientConnection,
 					 char const* cmdName,
 					 char const* urlPreSuffix, char const* urlSuffix,
@@ -336,6 +363,7 @@ private:
   unsigned fRegisterOrDeregisterRequestCounter;
   UserAuthenticationDatabase* fAuthDB;
   Boolean fAllowStreamingRTPOverTCP; // by default, True
+  Boolean fTransportReconfigurationEnabled; // by default, False (opt-in repeat-SETUP transport swap)
   Boolean fOurConnectionsUseTLS; // by default, False
   Boolean fWeServeSRTP; // used only if "fOurConnectionsUseTLS" is True
   Boolean fWeEncryptSRTP; // used only if "fWeServeSRTP" is True

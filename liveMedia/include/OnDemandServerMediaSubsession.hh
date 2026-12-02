@@ -35,6 +35,10 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #include "RTCP.hh"
 #endif
 
+class Destinations; // defined below
+
+struct TransportReconfigParameters; // defined in TransportReconfiguration.hh
+
 class OnDemandServerMediaSubsession: public ServerMediaSubsession {
 protected: // we're a virtual base class
   OnDemandServerMediaSubsession(UsageEnvironment& env, Boolean reuseFirstSource,
@@ -126,6 +130,29 @@ public:
     // of "name" are used.  (If "name" has fewer than 4 bytes, or is NULL,
     // then the remaining bytes are '\0'.)
 
+  //////// In-place transport reconfiguration (opt-in via RTSPServer::enableTransportReconfiguration()) ////////
+
+  Destinations* sessionDestinations(unsigned clientSessionId) const;
+      // Returns the current "Destinations" record for this client session (or NULL).
+      // Used by the RTSP server to scan the channels/ports already occupied by
+      // the other tracks of the same control connection.
+
+  Boolean reconfigureTransport(unsigned clientSessionId, void* streamToken,
+			       TransportReconfigParameters const& params,
+			       TaskFunc* rtcpRRHandler, void* rtcpRRHandlerClientData,
+			       ServerRequestAlternativeByteHandler* altByteHandler,
+			       void* altByteHandlerClientData,
+			       Port& serverRTPPort, Port& serverRTCPPort);
+      // Re-negotiates the transport destination of an already-SETUP track
+      // WITHOUT deleting and recreating the StreamState: the same media source,
+      // RTPSink and RTCPInstance keep running, so SSRC, RTP sequence/timestamp
+      // continuity and RTCP statistics are preserved.  The old destination wiring
+      // (Groupsock destinations / TCP stream sockets / specific RR handler) is
+      // removed and the new one installed immediately; if the track is paused,
+      // the sink stays stopped and the next PLAY re-wires (idempotently) and
+      // resumes.  The per-session "Destinations" hash entry is replaced.
+      // Returns False only if "streamToken" is not a usable StreamState.
+
 protected:
   void setSDPLinesFromRTPSink(RTPSink* rtpSink, FramedSource* inputSource,
 			      unsigned estBitrate);
@@ -190,6 +217,16 @@ public:
 		    TaskFunc* rtcpRRHandler, void* rtcpRRHandlerClientData,
 		    ServerRequestAlternativeByteHandler* serverRequestAlternativeByteHandler,
                     void* serverRequestAlternativeByteHandlerClientData);
+  // Swap the output destination of a live (or paused-after-PLAY) stream from
+  // "oldDests" to "newDests", preserving fRTPSink/fRTCPInstance/fMediaSource.
+  // TCP->TCP channel changes on the same control socket register the new
+  // channels before removing the old ones, so the shared SocketDescriptor is
+  // never left with a deferred-delete latch while still serving channels.
+  void reconfigureDestinations(Destinations* oldDests, Destinations* newDests,
+			       unsigned clientSessionId,
+			       TaskFunc* rtcpRRHandler, void* rtcpRRHandlerClientData,
+			       ServerRequestAlternativeByteHandler* altByteHandler,
+			       void* altByteHandlerClientData);
   void pause();
   void sendRTCPAppPacket(u_int8_t subtype, char const* name,
 			 u_int8_t* appDependentData, unsigned appDependentDataSize);

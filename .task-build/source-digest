@@ -1,0 +1,2 @@
+ec116b5cfdb5907e4056bd4f6d636dc1bb9574a34d6f0642a952951c0b00f341  - 3923d7e9693e3303e86ebcf28cafc773ddce89f1f87c1b849fa2d36e0dbaeaeb  task_support/compile-one.sh
+ec3c30d9ecce80b24635c20d48d42fcbb4dddfeca36b30e577190578ebdd146f  task_support/build.sh cc c++
