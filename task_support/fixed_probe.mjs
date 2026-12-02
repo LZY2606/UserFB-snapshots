@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';const require=createRequire(import.meta.url);require('../csg.js');const CSG=globalThis.CSG;
+const source=CSG.cube({radius:[2,3,4]});const count=source.toPolygons().length;
+const p=source.createAreaProfile([0,0,1]);
+assert.ok(Array.isArray(p.segments)&&p.segments.length>0);
+for(const [z,a] of [[-5,0],[-3,24],[0,24],[5,0]])assert.ok(Math.abs(p.area(z)-a)<1e-7);
+assert.ok(Math.abs(p.volume(-2,3)-120)<1e-6);
+assert.ok(Math.abs(p.area(-4,'below'))<1e-7);assert.ok(Math.abs(p.area(-4,'above')-24)<1e-7);
+assert.throws(()=>source.createAreaProfile([0,0,0]));assert.equal(source.toPolygons().length,count);
+const hole=source.subtract(CSG.cube({radius:[1,1,5]})).createAreaProfile([0,0,1]);assert.ok(Math.abs(hole.area(0)-20)<1e-6);
+console.log('FIXED_PROBE_OK CSG section polynomial');
