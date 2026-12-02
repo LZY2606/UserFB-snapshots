@@ -77,6 +77,9 @@ type MovDemuxer struct {
     pssh         []PsshBox
     moofOffset   int64
     dataOffset   uint32
+    // trunNextDts is the running decode time across every trun of the
+    // current traf; a new tfdt (new fragment/traf) reinitializes it.
+    trunNextDts uint64
 
 	OnRawSample func(cid MP4_CODEC_TYPE, sample []byte, subSample *SubSample) error
 }

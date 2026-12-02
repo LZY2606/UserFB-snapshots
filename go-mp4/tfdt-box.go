@@ -60,6 +60,8 @@ func decodeTfdtBox(demuxer *MovDemuxer, size uint32) error {
     _, err := tfdt.Decode(demuxer.reader, size)
     if demuxer.currentTrack != nil {
         demuxer.currentTrack.startDts = tfdt.BaseMediaDecodeTime
+        // A tfdt starts a new traf: trun DTS accumulation restarts here.
+        demuxer.trunNextDts = tfdt.BaseMediaDecodeTime
     }
     return err
 }

@@ -2,6 +2,7 @@ package mp4
 
 import (
     "encoding/binary"
+    "errors"
     "io"
 )
 
@@ -37,6 +38,14 @@ type Movmuxer struct {
     movFlag        MP4_FLAG
     onNewFragment  OnFragment
     fragDuration   uint32
+
+    // WithFragmentInterleave state; the layout itself lives in fragment-layout.go.
+    fragmentInterleave bool
+    ilFailed           bool
+    ilErr              error
+    ilTrailerDone      bool
+    ilKeyIndex         []ilKeyEntry
+    ilTailDuration     map[uint32]uint32
 }
 
 type MuxerOption func(muxer *Movmuxer)
@@ -58,6 +67,10 @@ func CreateMp4Muxer(w io.WriteSeeker, options ...MuxerOption) (*Movmuxer, error)
 
     for _, opt := range options {
         opt(muxer)
+    }
+
+    if muxer.fragmentInterleave && (!muxer.movFlag.isFragment() || muxer.movFlag.isDash()) {
+        return nil, errors.New("mp4: WithFragmentInterleave only supports MP4_FLAG_FRAGMENT and must not be combined with MP4_FLAG_DASH or plain MP4 output")
     }
 
     if !muxer.movFlag.isFragment() && !muxer.movFlag.isDash() {
@@ -162,6 +175,9 @@ func (muxer *Movmuxer) addTrack(cid MP4_CODEC_TYPE, options ...TrackOption) uint
 }
 
 func (muxer *Movmuxer) Write(track uint32, data []byte, pts uint64, dts uint64) error {
+    if muxer.fragmentInterleave {
+        return muxer.writeInterleave(track, data, pts, dts)
+    }
     mp4track := muxer.tracks[track]
     err := mp4track.writeSample(data, pts, dts)
     if err != nil {
@@ -194,6 +210,10 @@ func (muxer *Movmuxer) Write(track uint32, data []byte, pts uint64, dts uint64) 
 }
 
 func (muxer *Movmuxer) WriteTrailer() (err error) {
+
+    if muxer.fragmentInterleave {
+        return muxer.writeInterleaveTrailer()
+    }
 
     for _, track := range muxer.tracks {
         if err = track.flush(); err != nil {
@@ -337,6 +357,9 @@ func (muxer *Movmuxer) writeMfra() (err error) {
 }
 
 func (muxer *Movmuxer) FlushFragment() (err error) {
+    if muxer.fragmentInterleave {
+        return muxer.flushInterleaveFragment()
+    }
     for _, track := range muxer.tracks {
         track.flush()
     }

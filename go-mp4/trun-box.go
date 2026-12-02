@@ -170,7 +170,7 @@ func decodeTrunBox(demuxer *MovDemuxer, size uint32) (err error) {
     }
 
     dataOffset := trun.Dataoffset
-    nextDts := demuxer.currentTrack.startDts
+    nextDts := demuxer.trunNextDts
     delta := 0
     var cts int64 = 0
     for _, entry := range trun.EntryList.entrys {
@@ -195,6 +195,7 @@ func decodeTrunBox(demuxer *MovDemuxer, size uint32) (err error) {
         nextDts += uint64(delta)
         demuxer.currentTrack.samplelist = append(demuxer.currentTrack.samplelist, sample)
     }
+    demuxer.trunNextDts = nextDts
     demuxer.dataOffset = uint32(dataOffset)
     return
 }
