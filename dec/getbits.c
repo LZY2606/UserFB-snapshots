@@ -27,6 +27,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "global.h"
 #include "getbits.h"
 
@@ -45,33 +46,17 @@ static const unsigned int msk[33] =
   0xffffffff
 };
 
-int initbits_dec(FILE *infile, stream_t *str)
+void initbits_dec(stream_t *str, const unsigned char *data, uint32_t length)
 {
-  uint8_t frame_bytes_buf[4];
-  uint32_t length;
-  int ret;
-
   str->incnt = 0;
   str->rdptr = str->rdbfr + 2048;
   str->bitcnt = 0;
-  str->infile = infile;
-
-  length = 0;
-  ret = fread(frame_bytes_buf, sizeof(frame_bytes_buf), 1, infile) != 1;
-  if (!ret)
-  {
-    length = frame_bytes_buf[0] << 24 | frame_bytes_buf[1] << 16
-     | frame_bytes_buf[2] << 8 | frame_bytes_buf[3];
-  }
+  str->data = data;
   str->length = length;
-
-  return ret;
 }
 
 int fillbfr(stream_t *str)
 {
-    //int l;
-
   while (str->incnt <= 24 && (str->rdptr < str->rdbfr + 2048))
   {
     str->inbfr = (str->inbfr << 8) | *str->rdptr++;
@@ -80,14 +65,12 @@ int fillbfr(stream_t *str)
 
   if (str->rdptr >= str->rdbfr + 2048)
   {
-    int read_size;
-    read_size = str->length;
+    uint32_t read_size = str->length;
     if (read_size > 0) {
       if (read_size > 2048) read_size = 2048;
-      //l = (int)fread(str->rdbfr,sizeof(unsigned char),2048,str->infile);
       str->rdptr = str->rdbfr + 2048 - read_size;
-      if (fread(str->rdptr, sizeof(*str->rdptr), read_size, str->infile) != read_size)
-        fprintf(stderr, "Warning: short read");
+      memcpy(str->rdptr, str->data, read_size);
+      str->data += read_size;
       str->length -= read_size;
 
       while (str->incnt <= 24 && (str->rdptr < str->rdbfr + 2048))

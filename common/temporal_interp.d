@@ -1,0 +1,21 @@
+common/temporal_interp.o: \
+  /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json \
+  common/temporal_interp.c common/global.h common/types.h common/simd.h \
+  common/simd/v256_intrinsics_arm.h common/simd/v256_intrinsics_v128.h \
+  common/simd/v128_intrinsics_arm.h common/simd/v64_intrinsics_arm.h \
+  common/temporal_interp.h common/common_frame.h common/common_kernels.h \
+  common/common_block.h
+:
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json:
+common/temporal_interp.c:
+common/global.h:
+common/types.h:
+common/simd.h:
+common/simd/v256_intrinsics_arm.h:
+common/simd/v256_intrinsics_v128.h:
+common/simd/v128_intrinsics_arm.h:
+common/simd/v64_intrinsics_arm.h:
+common/temporal_interp.h:
+common/common_frame.h:
+common/common_kernels.h:
+common/common_block.h:

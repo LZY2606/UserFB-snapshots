@@ -27,20 +27,20 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #if !defined(_GETBITS_H_)
 #define _GETBITS_H_
 
-#include <stdio.h>
+#include <stdint.h>
 
 typedef struct
 {
-  FILE *infile;
+  const unsigned char *data;  /* Unconsumed bytes of the current packet payload */
+  uint32_t length;            /* Number of bytes remaining in data */
   unsigned char rdbfr[2051];
   unsigned char *rdptr;
   unsigned int inbfr;
   int incnt;
   int bitcnt;
-  uint32_t length;
 } stream_t;
 
-int initbits_dec(FILE *infile, stream_t *str);
+void initbits_dec(stream_t *str, const unsigned char *data, uint32_t length);
 int fillbfr(stream_t *str);
 unsigned int showbits(stream_t *str, int n);
 unsigned int getbits1(stream_t *str);

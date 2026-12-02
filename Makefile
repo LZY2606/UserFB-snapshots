@@ -72,6 +72,7 @@ DECODER_SOURCES = \
 	dec/getbits.c \
 	dec/getvlc.c \
 	dec/maindec.c \
+	dec/push_decoder.c \
 	dec/read_bits.c \
 	dec/decode_frame.c \
         dec/decode_block_hbd.c \
