@@ -1066,6 +1066,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, state *decodingState, line stri
 			sepIndex = len(line)
 		}
 		duration := line[8:sepIndex]
+		state.durationText = duration
 		if len(duration) > 0 {
 			if state.duration, err = strconv.ParseFloat(duration, 64); strict && err != nil {
 				return fmt.Errorf("duration parsing error: %w", err)
@@ -1079,6 +1080,8 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, state *decodingState, line stri
 			seg := GetSegment()
 			seg.URI = line
 			seg.Duration = state.duration
+			seg.DurationText = state.durationText
+			state.durationText = ""
 			seg.Title = state.title
 			if state.lastReadMap != nil && !state.lastReadMap.Equal(state.lastStoredMap) {
 				seg.Map = state.lastReadMap
@@ -1123,6 +1126,7 @@ func decodeLineOfMediaPlaylist(p *MediaPlaylist, state *decodingState, line stri
 			if err = p.SetRange(state.limit, offset); strict && err != nil {
 				return err
 			}
+			p.Segments[p.last()].OffsetExplicit = state.rangeHasOffset
 			state.prevRangeURI = line
 			state.prevRangeEnd = offset + state.limit
 			state.tagRange = false

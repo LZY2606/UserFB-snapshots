@@ -255,6 +255,8 @@ type MediaSegment struct {
 	Title            string       // EXTINF optional second parameter.
 	Limit            int64        // EXT-X-BYTERANGE <n> is length in bytes for the file under URI.
 	Offset           int64        // EXT-X-BYTERANGE [@o] is offset from the start of the file under URI.
+	OffsetExplicit   bool         // OffsetExplicit reports whether the EXT-X-BYTERANGE offset was present in the source text.
+	DurationText     string       // DurationText is the verbatim EXTINF duration text, empty when the segment was not decoded from text.
 	Keys             []Key        // EXT-X-KEY  changes the key for encryption until next EXT-X-KEY tag.
 	Map              *Map         // EXT-X-MAP changes the Media Initialization Section until next EXT-X-MAP tag.
 	Discontinuity    bool         // EXT-X-DISCONTINUITY signals a discontinuity between the surrounding segments.
@@ -383,6 +385,7 @@ type decodingState struct {
 	prevPartURI        string // URI of the previous partial segment with a byte range
 	prevPartEnd        int64  // first byte after the previous partial segment's byte range
 	duration           float64
+	durationText       string // verbatim EXTINF duration text of the pending segment
 	title              string
 	variant            *Variant
 	alternatives       []*Alternative
