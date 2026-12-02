@@ -272,6 +272,16 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
     mpack_type_t type = node->type;
     size_t total = node->len;
 
+    // Enforce the nesting depth limit before reserving any bytes for this
+    // container's children, allocating storage for them, or growing the
+    // parsing stack. The node about to be parsed sits at parser->level, so a
+    // container at this point would occupy depth (parser->level + 1). The
+    // root scalar is at level 0 and never reaches here.
+    if (parser->level >= tree->max_depth) {
+        mpack_tree_flag_error(tree, mpack_error_too_big);
+        return false;
+    }
+
     // Calculate total elements to read
     if (type == mpack_type_map) {
         if ((uint64_t)total * 2 > SIZE_MAX) {
@@ -1018,6 +1028,7 @@ static void mpack_tree_init_clear(mpack_tree_t* tree) {
     tree->missing_node.type = mpack_type_missing;
     tree->max_size = SIZE_MAX;
     tree->max_nodes = SIZE_MAX;
+    tree->max_depth = SIZE_MAX;
 }
 
 #ifdef MPACK_MALLOC
@@ -1096,6 +1107,19 @@ void mpack_tree_set_limits(mpack_tree_t* tree, size_t max_message_size, size_t m
     mpack_assert(max_message_nodes > 0);
     tree->max_size = max_message_size;
     tree->max_nodes = max_message_nodes;
+}
+
+bool mpack_tree_set_depth_limit(mpack_tree_t* tree, size_t max_depth) {
+    // The limit can only be changed between messages. A half-parsed message
+    // keeps its current limit, and an error state is permanent (there is no
+    // recovery by clearing it), so refuse in both cases without touching the
+    // existing configuration.
+    if (tree->error != mpack_ok)
+        return false;
+    if (tree->parser.state == mpack_tree_parse_state_in_progress)
+        return false;
+    tree->max_depth = max_depth;
+    return true;
 }
 
 #if MPACK_STDIO

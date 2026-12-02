@@ -10,5 +10,5 @@ if [[ ! -s "$fixture" ]]; then
   printf 'missing native fixture: %s\n' "$fixture" >&2
   exit 2
 fi
-cc -I src "$fixture" src/mpack/*.c -o "$temp/run"
+cc -I. -I src "$fixture" src/mpack/*.c -o "$temp/run"
 "$temp/run"

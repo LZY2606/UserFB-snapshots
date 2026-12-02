@@ -260,6 +260,7 @@ struct mpack_tree_t {
 
     size_t max_size;  // maximum message size
     size_t max_nodes; // maximum nodes in a message
+    size_t max_depth; // maximum nesting depth of maps and arrays
 
     mpack_tree_parser_t parser;
     mpack_node_data_t* root;
@@ -449,6 +450,42 @@ void mpack_tree_init_stdfile(mpack_tree_t* tree, FILE* stdfile, size_t max_bytes
  */
 void mpack_tree_set_limits(mpack_tree_t* tree, size_t max_message_size,
         size_t max_message_nodes);
+
+/**
+ * Sets the maximum nesting depth of maps and arrays allowed in a message.
+ *
+ * The depth is counted from the root of each message: a root scalar has a
+ * depth of zero, and a root map or array has a depth of one. Only maps and
+ * arrays count toward the depth, and an empty map or array still counts as
+ * one level. Nested map or array values at a depth greater than this limit
+ * fail the parse with @ref mpack_error_too_big before any child node storage
+ * is allocated or the parsing stack is grown for them.
+ *
+ * This is opt-in. The default is @c SIZE_MAX, meaning the nesting depth is
+ * limited only by the message size and node count limits, which are always
+ * enforced independently.
+ *
+ * A limit of zero means only a root scalar is accepted: any root map or
+ * array (even an empty one) fails with @ref mpack_error_too_big. Passing
+ * @c SIZE_MAX removes the depth limit, restoring the default behaviour.
+ *
+ * This can be called after initialization or after a complete message has
+ * been parsed. It returns false (leaving the previous limit unchanged) if a
+ * message is currently being parsed, or if the tree is already in an error
+ * state. An error flagged during parsing is not recoverable; the tree must
+ * still be destroyed with mpack_tree_destroy().
+ *
+ * The depth counter is reset for each message, so after one message has been
+ * fully parsed, the next message read from the same tree starts again at the
+ * root.
+ *
+ * @param tree The tree parser
+ * @param max_depth The maximum nesting depth of maps and arrays, or
+ *        @c SIZE_MAX for no depth limit
+ * @return true if the limit was changed, false if parsing is in progress or
+ *         the tree is already in an error state
+ */
+bool mpack_tree_set_depth_limit(mpack_tree_t* tree, size_t max_depth);
 
 /**
  * Parses a MessagePack message into a tree of immutable nodes.
