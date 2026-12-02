@@ -1,0 +1,5 @@
+# Build output produced by task_support/run.sh
+.task-build/
+
+# Raw f32 output rendered by examples/envelope_render.c
+envelope_render.f32
