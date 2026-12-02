@@ -593,3 +593,269 @@ CSG.Node.prototype = {
     }
   }
 };
+
+// # class AreaProfile
+
+// A reusable cross-section profile of a closed, oriented polygon mesh.
+// `segments` is a sorted list of `{from, to, coefficients: [c0, c1, c2]}` where
+// the cross-section area for `from <= h <= to` is
+// `c0 + c1 * (h - from) + c2 * (h - from)^2`.  The coefficients are built once
+// from the existing polygons, so repeated `area()` / `volume()` queries never
+// touch the mesh or run a boolean operation again.
+//
+// Heights are the projection of a point onto the (unit) profile normal.
+// `area(height, side)` picks the polynomial on the requested side of a vertex
+// height: `"above"` (the default) chooses the segment starting at that height,
+// `"below"` the one ending there.  Outside the mesh's projected range the area
+// is zero.  `volume(lo, hi)` integrates the same coefficients.
+
+CSG.AreaProfile = function(normal, segments) {
+  this.normal = normal;
+  this.segments = segments;
+};
+
+// Tolerance, relative to coordinate scale, used to treat an edge as parallel
+// to the slicing planes.
+CSG.AreaProfile.EPSILON = 1e-9;
+
+CSG.AreaProfile.prototype.area = function(height, side) {
+  side = side === undefined ? 'above' : side;
+  if (side !== 'above' && side !== 'below') {
+    throw new Error('CSG.AreaProfile.area: side must be "above" or "below"');
+  }
+  if (typeof height !== 'number' || !isFinite(height)) return 0;
+  for (var i = 0; i < this.segments.length; i++) {
+    var s = this.segments[i];
+    // "above" includes its start height and excludes its end height so that a
+    // vertex height resolves to the limit from the chosen side.
+    var hit = side === 'above' ?
+      (s.from <= height && height < s.to) :
+      (s.from < height && height <= s.to);
+    if (hit) {
+      var t = height - s.from;
+      var c = s.coefficients;
+      return c[0] + c[1] * t + c[2] * t * t;
+    }
+  }
+  return 0;
+};
+
+CSG.AreaProfile.prototype.volume = function(lo, hi) {
+  if (typeof lo !== 'number' || typeof hi !== 'number' ||
+      !isFinite(lo) || !isFinite(hi)) {
+    return 0;
+  }
+  var sign = 1;
+  if (lo > hi) {
+    var swap = lo;
+    lo = hi;
+    hi = swap;
+    sign = -1;
+  }
+  var total = 0;
+  for (var i = 0; i < this.segments.length; i++) {
+    var s = this.segments[i];
+    var a = s.from > lo ? s.from : lo;
+    var b = s.to < hi ? s.to : hi;
+    if (b <= a) continue;
+    var t0 = a - s.from;
+    var t1 = b - s.from;
+    var c = s.coefficients;
+    total += c[0] * (t1 - t0) +
+             c[1] * (t1 * t1 - t0 * t0) / 2 +
+             c[2] * (t1 * t1 * t1 - t0 * t0 * t0) / 3;
+  }
+  return sign * total;
+};
+
+// Build the area profile data from the closed oriented polygons. For every
+// slice height the cross-section is the (signed) boundary obtained by cutting
+// each face with the horizontal plane; its area is the shoelace sum of those
+// oriented cut segments. Within a range between two consecutive vertex heights
+// the cut segments move linearly with the height, so the area is a quadratic
+// in that height. Holes contribute negatively and disjoint solids add up
+// because the shoelace sum is signed and additive.
+CSG.buildAreaProfile = function(polygons, normal) {
+  var nx = normal.x, ny = normal.y, nz = normal.z;
+
+  // Coordinate scale and the geometric tolerance used by the library to treat
+  // points as coincident / a face as parallel to the slicing planes.
+  var scale = 1;
+  var i, j, k, v, poly, verts, pos;
+  for (i = 0; i < polygons.length; i++) {
+    verts = polygons[i].vertices;
+    for (j = 0; j < verts.length; j++) {
+      pos = verts[j].pos;
+      scale = Math.max(scale,
+        Math.abs(pos.x), Math.abs(pos.y), Math.abs(pos.z));
+    }
+  }
+  var geomTol = Math.max(CSG.Plane.EPSILON * scale, 1e-12);
+
+  // Orthonormal basis (u, v) of the slicing plane, right-handed with the unit
+  // normal: u x v = normal.
+  var ref;
+  if (Math.abs(nx) <= Math.abs(ny) && Math.abs(nx) <= Math.abs(nz)) {
+    ref = new CSG.Vector(1, 0, 0);
+  } else if (Math.abs(ny) <= Math.abs(nz)) {
+    ref = new CSG.Vector(0, 1, 0);
+  } else {
+    ref = new CSG.Vector(0, 0, 1);
+  }
+  var u = ref.cross(normal).unit();
+  var v = normal.cross(u);
+
+  // Collect and cluster all vertex heights (their projection onto the normal).
+  var rawHeights = [];
+  for (i = 0; i < polygons.length; i++) {
+    verts = polygons[i].vertices;
+    for (j = 0; j < verts.length; j++) {
+      pos = verts[j].pos;
+      rawHeights.push(pos.x * nx + pos.y * ny + pos.z * nz);
+    }
+  }
+  rawHeights.sort(function(a, b) { return a - b; });
+  var heights = [];
+  var clusterStart = 0;
+  for (i = 0; i < rawHeights.length; i++) {
+    var hv = rawHeights[i];
+    if (heights.length && hv - clusterStart <= geomTol) {
+      heights[heights.length - 1] = hv;
+    } else {
+      heights.push(hv);
+      clusterStart = hv;
+    }
+  }
+
+  var heightIndex = function(h) {
+    var lo = 0, hi = heights.length - 1;
+    if (lo === hi) return 0;
+    if (h <= heights[0]) return 0;
+    if (h >= heights[hi]) return hi;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (heights[mid] < h) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    if (lo > 0 && Math.abs(heights[lo - 1] - h) < Math.abs(heights[lo] - h)) {
+      return lo - 1;
+    }
+    return lo;
+  };
+
+  var intervalCount = heights.length > 1 ? heights.length - 1 : 0;
+  var coefficients = [];   // [d0, d1, d2] in the absolute height variable
+  var covered = [];
+  for (k = 0; k < intervalCount; k++) {
+    coefficients.push([0, 0, 0]);
+    covered.push(false);
+  }
+
+  for (i = 0; i < polygons.length; i++) {
+    poly = polygons[i];
+    verts = poly.vertices;
+    var count = verts.length;
+    if (count < 3) continue;
+
+    var hs = [], ids = [], minIdx = Infinity, maxIdx = -Infinity;
+    for (j = 0; j < count; j++) {
+      pos = verts[j].pos;
+      var h = pos.x * nx + pos.y * ny + pos.z * nz;
+      var idx = heightIndex(h);
+      hs.push(h);
+      ids.push(idx);
+      if (idx < minIdx) minIdx = idx;
+      if (idx > maxIdx) maxIdx = idx;
+    }
+    if (maxIdx - minIdx < 1) continue; // face parallel to the slices
+
+    // Precompute, for each edge that changes height, the linear intersection
+    // point as a function of the height: P(h) = A + B*h.
+    var edges = [];
+    for (j = 0; j < count; j++) {
+      var jn = (j + 1) % count;
+      if (ids[j] === ids[jn]) continue;
+      var dz = hs[jn] - hs[j];
+      var d = verts[jn].pos.minus(verts[j].pos);
+      var A = verts[j].pos.minus(d.times(hs[j] / dz));
+      var B = d.dividedBy(dz);
+      edges.push({
+        lo: Math.min(ids[j], ids[jn]),
+        hi: Math.max(ids[j], ids[jn]),
+        rising: ids[jn] > ids[j],
+        ax: A.dot(u), ay: A.dot(v),
+        bx: B.dot(u), by: B.dot(v)
+      });
+    }
+
+    for (k = minIdx; k < maxIdx; k++) {
+      var width = heights[k + 1] - heights[k];
+      if (width <= 0) continue;
+      var rise = null, fall = null;
+      for (j = 0; j < edges.length; j++) {
+        var e = edges[j];
+        if (e.lo <= k && e.hi >= k + 1) {
+          if (e.rising) rise = e; else fall = e;
+        }
+      }
+      if (!rise || !fall) continue;
+
+      // The face is oriented so that the cut segment runs from the crossing on
+      // the falling edge to the crossing on the rising edge.
+      var ax0 = fall.ax, ax1 = fall.bx, ay0 = fall.ay, ay1 = fall.by;
+      var bx0 = rise.ax, bx1 = rise.bx, by0 = rise.ay, by1 = rise.by;
+      var d0 = ax0 * by0 - ay0 * bx0;
+      var d1 = ax0 * by1 + ax1 * by0 - ay0 * bx1 - ay1 * bx0;
+      var d2 = ax1 * by1 - ay1 * bx1;
+      var c = coefficients[k];
+      c[0] += 0.5 * d0;
+      c[1] += 0.5 * d1;
+      c[2] += 0.5 * d2;
+      covered[k] = true;
+    }
+  }
+
+  // Convert each interval's quadratic from the absolute height variable to
+  // the local variable t = height - from.
+  var segments = [];
+  var signedVolume = 0;
+  for (k = 0; k < intervalCount; k++) {
+    if (!covered[k]) continue;
+    var from = heights[k];
+    var to = heights[k + 1];
+    var dd = coefficients[k];
+    var w = to - from;
+    var cc0 = dd[0] + dd[1] * from + dd[2] * from * from;
+    var cc1 = dd[1] + 2 * dd[2] * from;
+    var cc2 = dd[2];
+    segments.push({ from: from, to: to, coefficients: [cc0, cc1, cc2] });
+    signedVolume += cc0 * w + cc1 * w * w / 2 + cc2 * w * w * w / 3;
+  }
+
+  // Make the profile report positive areas regardless of the normal's sign.
+  if (signedVolume < 0) {
+    for (k = 0; k < segments.length; k++) {
+      var sc = segments[k].coefficients;
+      sc[0] = -sc[0];
+      sc[1] = -sc[1];
+      sc[2] = -sc[2];
+    }
+  }
+
+  return new CSG.AreaProfile(normal, segments);
+};
+
+CSG.prototype.createAreaProfile = function(normal) {
+  if (normal === undefined || normal === null ||
+      typeof normal === 'boolean' || typeof normal === 'number' ||
+      typeof normal === 'string') {
+    throw new Error('CSG.createAreaProfile: a normal vector is required');
+  }
+  var n = new CSG.Vector(normal);
+  var length = n.length();
+  if (!isFinite(length) || length === 0) {
+    throw new Error('CSG.createAreaProfile: normal must be non-zero');
+  }
+  return CSG.buildAreaProfile(this.polygons, n.dividedBy(length));
+};
+
