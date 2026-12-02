@@ -92,6 +92,22 @@ int ps_demuxer_destroy(struct ps_demuxer_t* demuxer);
 /// @return >=0-consume bytes, <0-error
 int ps_demuxer_input(struct ps_demuxer_t* demuxer, const uint8_t* data, size_t bytes);
 
+/// Enable DVD-Video style AC-3 audio recovery over private_stream_1(0xbd).
+/// In this mode each AC-3 substream(0x80-0x87) of a shared private_stream_1
+/// is reframed into independent AC-3 syncframes and delivered to onpacket
+/// with stream id 0xbd00|substream_id and codecid PSI_STREAM_AUDIO_AC3,
+/// other substreams are skipped; normal audio/video keeps the existing
+/// code path and callback behavior. MPEG-2 PS without PSM is supported.
+/// MUST be called before the first ps_demuxer_input().
+/// @return 0-ok(also if already enabled), <0-error(e.g. input has started)
+int ps_demuxer_enable_dvd_ac3(struct ps_demuxer_t* demuxer);
+
+/// Finish DVD AC-3 recovery: fail if a partial AC-3 frame or an incomplete
+/// PES remains. After a successful finish repeated calls return 0 and
+/// ps_demuxer_input() returns <0.
+/// @return 0-ok, <0-error(residual data, destroy the demuxer afterwards)
+int ps_demuxer_finish_dvd_ac3(struct ps_demuxer_t* demuxer);
+
 struct ps_demuxer_notify_t
 {
 	/// @param[in] param ps_demuxer_set_notify param

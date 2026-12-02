@@ -8,6 +8,7 @@
 #include "mpeg-ps-internal.h"
 #include "mpeg-pes-internal.h"
 #include "mpeg-util.h"
+#include "mpeg-dvd-ac3.h"
 #include <assert.h>
 #include <string.h>
 #include <stdbool.h>
@@ -49,6 +50,10 @@ struct ps_demuxer_t
     struct ps_demuxer_notify_t notify;
     void* notify_param;
     uint32_t ver; // psm notify version
+
+    int started; // ps_demuxer_input() has been called
+    int dvd_ac3; // 0-off, 1-enabled, 2-finished
+    struct dvd_ac3_t* dvd; // dvd ac-3 substream/clock state
 };
 
 static void ps_demuxer_notify(struct ps_demuxer_t* ps);
@@ -114,6 +119,14 @@ static int ps_demuxer_onpes(void* param, int program, int stream, int codecid, i
     struct ps_demuxer_t* ps;
     ps = (struct ps_demuxer_t*)param;
     assert(0 == program); // unused(ts demux only)
+    if (ps->dvd_ac3 && PES_SID_PRIVATE_1 == stream)
+    {
+        // dvd ac-3 mode: reframe the shared private_stream_1 payload,
+        // the PES pts applies only with an explicit PTS_DTS_flags
+        if (!(ps->pes->PTS_DTS_flags & 0x02))
+            pts = PTS_NO_VALUE;
+        return dvd_ac3_pes(ps->dvd, pts, (const uint8_t*)data, bytes);
+    }
     return ps->onpacket(ps->param, stream, codecid, flags, pts, dts, data, bytes);
 }
 
@@ -175,6 +188,8 @@ static int ps_demuxer_packet(struct ps_demuxer_t *ps, const uint8_t* data, size_
 #endif
 
     pes->flags = pes->data_alignment_indicator ? MPEG_FLAG_IDR_FRAME : 0;
+    if (ps->dvd_ac3 && PES_SID_PRIVATE_1 == pes->sid && 0 == pes->len)
+        return -EINVAL; // dvd ac-3: private_stream_1 must carry a known PES length
     r = pes_packet(&pes->pkt, pes, data, bytes, consume, ps->start, ps_demuxer_onpes, ps);
     ps->start = 0; // clear start flags
     return r;
@@ -282,6 +297,8 @@ static int ps_demuxer_header(struct ps_demuxer_t* ps, struct mpeg_bits_t* reader
 
         default:
             pes = psm_fetch(&ps->psm, v8);
+            if (!pes && ps->dvd_ac3 && PES_SID_PRIVATE_1 == v8)
+                pes = dvd_ac3_pes_slot(&ps->psm); // dvd ac-3: handle private_stream_1 without PSM
             if (pes)
             {
                 pes->sid = v8;
@@ -351,6 +368,11 @@ int ps_demuxer_input(struct ps_demuxer_t* ps, const uint8_t* data, size_t bytes)
     int r;
     size_t i, consume;
     struct mpeg_bits_t reader;
+
+    if (2 == ps->dvd_ac3)
+        return -EINVAL; // dvd ac-3 mode finished
+
+    ps->started = 1;
 
     for(i = 0; i < bytes; )
     {
@@ -488,6 +510,9 @@ int ps_demuxer_destroy(struct ps_demuxer_t* ps)
         pes->pkt.data = NULL;
     }
 
+    dvd_ac3_destroy(ps->dvd);
+    ps->dvd = NULL;
+
     if (ps->buffer.ptr != (uint8_t*)(ps + 1))
     {
         assert(ps->buffer.cap > N_BUFFER_INIT);
@@ -496,6 +521,38 @@ int ps_demuxer_destroy(struct ps_demuxer_t* ps)
     }
 	free(ps);
 	return 0;
+}
+
+int ps_demuxer_enable_dvd_ac3(struct ps_demuxer_t* ps)
+{
+    if (ps->started)
+        return -EINVAL; // must be enabled before the first input
+    if (ps->dvd_ac3)
+        return 0; // already enabled
+
+    ps->dvd = dvd_ac3_create(ps->onpacket, ps->param);
+    if (!ps->dvd)
+        return -ENOMEM;
+
+    ps->dvd_ac3 = 1;
+    return 0;
+}
+
+int ps_demuxer_finish_dvd_ac3(struct ps_demuxer_t* ps)
+{
+    if (!ps->dvd_ac3)
+        return -EINVAL; // dvd ac-3 mode not enabled
+    if (2 == ps->dvd_ac3)
+        return 0; // already finished
+
+    if (PS_DEMUXER_STATE_START != ps->state || ps->buffer.len > 0)
+        return -EINVAL; // incomplete PES packet
+
+    if (0 != dvd_ac3_finish(ps->dvd))
+        return -EINVAL; // residual partial ac-3 frame
+
+    ps->dvd_ac3 = 2;
+    return 0;
 }
 
 void ps_demuxer_set_notify(struct ps_demuxer_t* ps, struct ps_demuxer_notify_t *notify, void* param)
