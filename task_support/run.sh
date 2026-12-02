@@ -11,7 +11,7 @@ cc -std=c99 -O2 -I. -DCJSON_NESTING_LIMIT=6 -x c -c task_support/driver.c -o .ta
 cc -std=c99 -O2 -I. -DCJSON_NESTING_LIMIT=6 tests/nesting_contract.c .task-build/driver-limit6.o cJSON.c -lm -o .task-build/target-limit6
 cc -std=c99 -O2 -I. -DCJSON_NESTING_LIMIT=11 -x c -c task_support/driver.c -o .task-build/driver-limit11.o
 cc -std=c99 -O2 -I. -DCJSON_NESTING_LIMIT=11 tests/nesting_contract.c .task-build/driver-limit11.o cJSON.c -lm -o .task-build/target-limit11
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-output.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   for build in limit6 limit11; do
     printf 'TARGET_BUILD %s\n' "$build"
