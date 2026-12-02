@@ -44,6 +44,35 @@ namespace glm
 		vec<3, T, Q> const& scale, qua<T, Q> const& orientation, vec<3, T, Q> const& translation,
 		vec<3, T, Q> const& skew, vec<4, T, Q> const& perspective);
 
+	/// Decomposes a float affine matrix (last row exactly (0,0,0,1)) while
+	/// choosing the equivalent sign branch closest to a reference pose
+	/// (the previous keyframe's scale and quaternion).
+	///
+	/// Among all decompositions that recompose to modelMatrix, the branch is
+	/// selected by, in order:
+	///   1. the number of scale axes whose sign disagrees with
+	///      referenceScale (axes with a zero reference scale are skipped);
+	///   2. the largest absolute dot product between the candidate unit
+	///      quaternion and the normalized reference orientation;
+	///   3. a stable lexicographic axis-sign order (x, y, z; negative-sign
+	///      bit pattern, smaller wins).
+	/// The returned quaternion is sign-aligned with referenceOrientation so
+	/// their dot product is non-negative; an exactly zero dot uses a fixed
+	/// canonical sign rule (first non-zero w/x/y/z component positive).
+	/// Returns false (and leaves scale/orientation/translation/skew
+	/// untouched) for non-finite inputs, a zero reference quaternion, a last
+	/// row different from (0,0,0,1), or a matrix the original decompose
+	/// judges singular.
+	/// @see gtx_matrix_decompose
+	GLM_FUNC_DISCARD_DECL bool decomposeContinuous(
+		mat4 const& modelMatrix,
+		vec3 const& referenceScale,
+		quat const& referenceOrientation,
+		vec3& scale,
+		quat& orientation,
+		vec3& translation,
+		vec3& skew);
+
 	/// @}
 }//namespace glm
 

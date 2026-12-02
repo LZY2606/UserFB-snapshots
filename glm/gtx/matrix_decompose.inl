@@ -4,6 +4,8 @@
 #include "../gtc/epsilon.hpp"
 #include "../gtx/transform.hpp"
 
+#include <cmath>
+
 namespace glm{
 namespace detail
 {
@@ -230,5 +232,248 @@ namespace detail
 		m *= glm::scale(scale);
 
 		return m;
+	}
+
+	// Continuous decompose with a reference pose (the previous keyframe).
+	//
+	// The original decompose returns one canonical branch: its scale signs
+	// are all equal (all positive for a positive determinant, all negative
+	// for a mirrored matrix) and its quaternion is one fixed sign of the
+	// double cover. The same matrix has a family of equivalent decompositions
+	// obtained by flipping an even number of scale axes together with the
+	// matching 180 degree coordinate rotation and the corresponding shear
+	// sign changes. Enumerating those branches and picking the one closest to
+	// the reference pose keeps consecutive keyframes on the same branch so
+	// frame interpolation does not pass through a sign flip.
+	//
+	// Float affine matrices only; the signature matches task_support/api.md.
+	GLM_FUNC_QUALIFIER bool decomposeContinuous(
+		mat4 const& ModelMatrix,
+		vec3 const& ReferenceScale,
+		quat const& ReferenceOrientation,
+		vec3 & Scale,
+		quat & Orientation,
+		vec3 & Translation,
+		vec3 & Skew)
+	{
+		// Every matrix element and every reference component must be finite.
+		for(length_t c = 0; c < 4; ++c)
+		for(length_t r = 0; r < 4; ++r)
+		{
+			if(!std::isfinite(ModelMatrix[c][r]))
+				return false;
+		}
+		for(length_t i = 0; i < 3; ++i)
+		{
+			if(!std::isfinite(ReferenceScale[i]))
+				return false;
+		}
+		if(!std::isfinite(ReferenceOrientation.w) ||
+			!std::isfinite(ReferenceOrientation.x) ||
+			!std::isfinite(ReferenceOrientation.y) ||
+			!std::isfinite(ReferenceOrientation.z))
+			return false;
+
+		// Only pure affine matrices with the exact last row (0,0,0,1) are
+		// supported; perspective matrices are rejected.
+		if(ModelMatrix[0][3] != 0.0f ||
+			ModelMatrix[1][3] != 0.0f ||
+			ModelMatrix[2][3] != 0.0f ||
+			ModelMatrix[3][3] != 1.0f)
+			return false;
+
+		// A zero reference quaternion carries no orientation branch.
+		if(ReferenceOrientation.w == 0.0f &&
+			ReferenceOrientation.x == 0.0f &&
+			ReferenceOrientation.y == 0.0f &&
+			ReferenceOrientation.z == 0.0f)
+			return false;
+
+		// The original decomposition is the singularity gate and supplies the
+		// known-good branch from which the equivalent branches are derived.
+		// All outputs are assigned only at the very end, so any failure above
+		// (or below) leaves the caller's existing values intact.
+		vec3 BaseScale;
+		quat BaseOrientation;
+		vec3 BaseTranslation;
+		vec3 BaseSkew;
+		vec4 BasePerspective;
+		if(!decompose(ModelMatrix, BaseScale, BaseOrientation, BaseTranslation, BaseSkew, BasePerspective))
+			return false;
+
+		// Normalize the reference quaternion without overflow when its
+		// components are close to the floating-point range. Dividing by the
+		// largest absolute component first keeps every scaled component in
+		// [-1, 1] (a reciprocal multiply could overflow for tiny components).
+		float const refMax = max(
+			max(abs(ReferenceOrientation.w), abs(ReferenceOrientation.x)),
+			max(abs(ReferenceOrientation.y), abs(ReferenceOrientation.z)));
+		quat ReferenceNormalized = normalize(ReferenceOrientation / refMax);
+
+		struct Branch
+		{
+			vec3 scale;
+			quat orientation;
+			vec3 skew;
+			int mismatch;
+			float absoluteDot;
+			int signOrder;
+		};
+
+		Branch Branches[4];
+		int BranchCount = 0;
+
+		// Even-parity sign masks relative to the canonical branch. Bit i
+		// (i = 0: x, 1: y, 2: z) set means scale axis i is negated.
+		// An even number of negated axes makes the accompanying diagonal sign
+		// matrix a proper rotation (identity or a 180 degree axis rotation),
+		// which a quaternion can represent.
+		int const SignMasks[4] = {0, 3, 5, 6};
+		for(int mi = 0; mi < 4; ++mi)
+		{
+			int const mask = SignMasks[mi];
+			float const sx = (mask & 1) ? -1.0f : 1.0f;
+			float const sy = (mask & 2) ? -1.0f : 1.0f;
+			float const sz = (mask & 4) ? -1.0f : 1.0f;
+			vec3 const sigma(sx, sy, sz);
+
+			// Candidate scale signs: S' = D(sigma) * S_base.
+			vec3 candidateScale = BaseScale * sigma;
+
+			// Quaternion of D(sigma): identity or a 180 degree rotation
+			// about the axis whose sign stays positive (GLM quat ctor is
+			// (w, x, y, z) in the default data layout).
+			quat signRotation;
+			if(mask == 0)
+				signRotation = quat(1.0f, 0.0f, 0.0f, 0.0f); // identity
+			else if(mask == 3)
+				signRotation = quat(0.0f, 0.0f, 0.0f, 1.0f); // D(-1,-1,+1): pi about z
+			else if(mask == 5)
+				signRotation = quat(0.0f, 0.0f, 1.0f, 0.0f); // D(-1,+1,-1): pi about y
+			else
+				signRotation = quat(0.0f, 1.0f, 0.0f, 0.0f); // D(+1,-1,-1): pi about x
+
+			// R' = R_base * D(sigma).
+			quat candidateOrientation = normalize(BaseOrientation * signRotation);
+
+			// The recompose shear factor is the unit upper-triangular matrix
+			// H = [[1, skew.z, skew.y], [0, 1, skew.x], [0, 0, 1]].
+			// Absorbing D(sigma) on both sides gives H' = D H D, so each
+			// shear entry is multiplied by the signs of its two axes. This
+			// keeps shear direction and mirror direction consistent with the
+			// new rotation and scale.
+			vec3 candidateSkew(
+				BaseSkew.x * sy * sz,
+				BaseSkew.y * sx * sz,
+				BaseSkew.z * sx * sy);
+
+			// Keep only branches that actually recompose the input matrix.
+			mat4 rebuilt = recompose(
+				candidateScale, candidateOrientation, BaseTranslation,
+				candidateSkew, vec4(0.0f, 0.0f, 0.0f, 1.0f));
+			bool matches = true;
+			for(length_t c = 0; c < 4 && matches; ++c)
+			for(length_t r = 0; r < 4; ++r)
+			{
+				float const tolerance = 1.0e-4f * max(1.0f, abs(ModelMatrix[c][r]));
+				if(abs(rebuilt[c][r] - ModelMatrix[c][r]) > tolerance)
+				{
+					matches = false;
+					break;
+				}
+			}
+			if(!matches)
+				continue;
+
+			// Selection cost: number of non-zero reference scale axes whose
+			// candidate sign disagrees with the reference sign. Zero reference
+			// scale axes are skipped.
+			int mismatch = 0;
+			for(length_t i = 0; i < 3; ++i)
+			{
+				if(ReferenceScale[i] == 0.0f)
+					continue;
+				if((candidateScale[i] < 0.0f) != (ReferenceScale[i] < 0.0f))
+					++mismatch;
+			}
+
+			// Orientation proximity, invariant to the quaternion double cover.
+			float const absoluteDot = abs(dot(candidateOrientation, ReferenceNormalized));
+
+			// Stable residual tie-break: encode the candidate's absolute
+			// negative-sign pattern in fixed axis order x (bit 2), y (bit 1),
+			// z (bit 0); the smallest key wins (positive sign preferred on
+			// the earliest axis). This order is independent of the canonical
+			// branch returned by decompose.
+			int const signOrder =
+				(candidateScale.x < 0.0f ? 4 : 0) |
+				(candidateScale.y < 0.0f ? 2 : 0) |
+				(candidateScale.z < 0.0f ? 1 : 0);
+
+			Branches[BranchCount++] = Branch{
+				candidateScale, candidateOrientation, candidateSkew,
+				mismatch, absoluteDot, signOrder};
+		}
+
+		if(BranchCount == 0)
+			return false;
+
+		int best = 0;
+		for(int i = 1; i < BranchCount; ++i)
+		{
+			Branch const& current = Branches[i];
+			Branch const& incumbent = Branches[best];
+			if(current.mismatch != incumbent.mismatch)
+			{
+				if(current.mismatch < incumbent.mismatch)
+					best = i;
+			}
+			else if(current.absoluteDot != incumbent.absoluteDot)
+			{
+				if(current.absoluteDot > incumbent.absoluteDot)
+					best = i;
+			}
+			else if(current.signOrder < incumbent.signOrder)
+			{
+				best = i;
+			}
+		}
+
+		Branch const& chosen = Branches[best];
+
+		// Align the returned quaternion hemisphere with the reference so the
+		// dot product is non-negative. A quaternion and its negation encode
+		// the same rotation; flipping here only selects the stable hemisphere
+		// for interpolation.
+		quat chosenOrientation = chosen.orientation;
+		float const alignmentDot = dot(chosenOrientation, ReferenceNormalized);
+		if(alignmentDot < 0.0f)
+		{
+			chosenOrientation = -chosenOrientation;
+		}
+		else if(alignmentDot == 0.0f)
+		{
+			// Exactly perpendicular: no sign can make the dot positive, so
+			// apply the fixed canonical sign rule: make the first non-zero
+			// component in (w, x, y, z) order positive.
+			float const components[4] = {
+				chosenOrientation.w, chosenOrientation.x,
+				chosenOrientation.y, chosenOrientation.z};
+			for(int i = 0; i < 4; ++i)
+			{
+				if(components[i] != 0.0f)
+				{
+					if(components[i] < 0.0f)
+						chosenOrientation = -chosenOrientation;
+					break;
+				}
+			}
+		}
+
+		Scale = chosen.scale;
+		Orientation = chosenOrientation;
+		Translation = BaseTranslation;
+		Skew = chosen.skew;
+		return true;
 	}
 }//namespace glm
