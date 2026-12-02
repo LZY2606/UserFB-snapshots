@@ -6,6 +6,7 @@ package gcc
 import (
 	"container/list"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"sync"
@@ -179,6 +180,21 @@ func (p *LeakyBucketPacer) write(next *item) int {
 	next.resend.Release(err == nil)
 
 	return n
+}
+
+// WriteProbe dispatches a padding probe packet synchronously to the writer
+// registered for its SSRC, bypassing the media FIFO and leaky-bucket budget.
+// The SendSideBWE probe cluster scheduler owns probe pacing and needs the
+// real write length/error to decide whether the packet was sent.
+func (p *LeakyBucketPacer) WriteProbe(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
+	p.writerLock.RLock()
+	writer, ok := p.ssrcToWriter[header.SSRC]
+	p.writerLock.RUnlock()
+	if !ok {
+		return 0, fmt.Errorf("%w: %v", ErrUnknownStream, header.SSRC)
+	}
+
+	return writer.Write(header, payload, attributes)
 }
 
 // Close closes the LeakyBucketPacer.

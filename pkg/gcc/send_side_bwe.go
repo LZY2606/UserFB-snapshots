@@ -60,6 +60,22 @@ type SendSideBWE struct {
 	closeLock sync.RWMutex
 
 	loggerFactory logging.LoggerFactory
+
+	// Probe cluster state. probeMu guards the active cluster pointer, the
+	// latest published result and the set of transport sequences that belong
+	// to probe packets (so late probe feedback never reaches the media
+	// controllers). Cluster-internal fields have their own mutex.
+	nowFn           func() time.Time
+	manualProbeTick bool
+	probeMu         sync.Mutex
+	probeLoopOnce   sync.Once
+	probeCfg        *ProbeStreamConfig
+	probeEgress     interceptor.RTPWriter
+	activeProbe     *probeCluster
+	lastProbeResult *ProbeResult
+	probeSeqKnown   map[uint16]struct{}
+	nextProbeID     uint64
+	mediaSSRCs      map[uint32]struct{}
 }
 
 // Option configures a bandwidth estimator.
@@ -124,6 +140,9 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 		minBitrate:            minBitrate,
 		maxBitrate:            maxBitrate,
 		close:                 make(chan struct{}),
+		nowFn:                 time.Now,
+		probeSeqKnown:         make(map[uint16]struct{}),
+		mediaSSRCs:            make(map[uint32]struct{}),
 	}
 	for _, opt := range opts {
 		if err := opt(send); err != nil {
@@ -132,6 +151,15 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 	}
 	if send.loggerFactory == nil {
 		send.loggerFactory = logging.NewDefaultLoggerFactory()
+	}
+	if send.nowFn == nil {
+		send.nowFn = time.Now
+	}
+	if send.probeSeqKnown == nil {
+		send.probeSeqKnown = make(map[uint16]struct{})
+	}
+	if send.mediaSSRCs == nil {
+		send.mediaSSRCs = make(map[uint32]struct{})
 	}
 	if send.pacer == nil {
 		send.pacer = newLeakyBucketPacer(send.latestBitrate, send.loggerFactory)
@@ -146,6 +174,9 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 
 	send.delayController.onUpdate(send.onDelayUpdate)
 
+	// The default probe ticker is started lazily by StartProbe when a cluster
+	// is actually used; manual mode (SendSideBWEManualProbe) never starts it
+	// and is driven through TickProbe.
 	return send, nil
 }
 
@@ -159,6 +190,10 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 			break
 		}
 	}
+
+	e.lock.Lock()
+	e.mediaSSRCs[info.SSRC] = struct{}{}
+	e.lock.Unlock()
 
 	e.pacer.AddStream(info.SSRC, interceptor.RTPWriterFunc(
 		func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
@@ -183,7 +218,7 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 //
 //nolint:cyclop
 func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) error {
-	now := time.Now()
+	now := e.now()
 	e.closeLock.RLock()
 	defer e.closeLock.RUnlock()
 
@@ -201,6 +236,16 @@ func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) er
 			if err != nil {
 				return err
 			}
+			// Probe cluster acknowledgments drive only the cluster state;
+			// they must not enter the media loss/delay control samples.
+			mediaAcks := make([]cc.Acknowledgment, 0, len(acks))
+			for _, ack := range acks {
+				if e.routeProbeAck(ack) {
+					continue
+				}
+				mediaAcks = append(mediaAcks, ack)
+			}
+			acks = mediaAcks
 			for i, ack := range acks {
 				if i == 0 {
 					feedbackSentTime = ack.Arrival
@@ -235,6 +280,10 @@ func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) er
 		e.delayController.updateDelayEstimate(acks)
 	}
 
+	// Feedback may complete the active probe cluster (or expire it at the
+	// shared clock deadline).
+	e.evaluateActiveProbe(now)
+
 	return nil
 }
 
@@ -248,6 +297,8 @@ func (e *SendSideBWE) GetTargetBitrate() int {
 
 // GetStats returns some internal statistics of the bandwidth estimator.
 func (e *SendSideBWE) GetStats() map[string]any {
+	probeResult := e.GetProbeResult()
+
 	e.lock.Lock()
 	defer e.lock.Unlock()
 
@@ -260,6 +311,7 @@ func (e *SendSideBWE) GetStats() map[string]any {
 		"delayThreshold":     float64(e.latestStats.Threshold.Microseconds()) / 1000.0,
 		"usage":              e.latestStats.Usage.String(),
 		"state":              e.latestStats.State.String(),
+		"probe":              probeResult,
 	}
 }
 
@@ -288,6 +340,19 @@ func (e *SendSideBWE) Close() error {
 		return err
 	}
 	close(e.close)
+
+	// Release the probe tick source (the probe loop selects on e.close) and
+	// any in-flight cluster records. Calls already inside a writer are not
+	// withdrawn; their late completion is discarded because the cluster is
+	// no longer active.
+	e.probeMu.Lock()
+	if cluster := e.activeProbe; cluster != nil {
+		cluster.mu.Lock()
+		cluster.state = probeClusterFinished
+		cluster.mu.Unlock()
+		e.activeProbe = nil
+	}
+	e.probeMu.Unlock()
 
 	return e.pacer.Close()
 }

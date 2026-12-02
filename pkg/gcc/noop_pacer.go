@@ -54,6 +54,14 @@ func (p *NoOpPacer) Write(header *rtp.Header, payload []byte, attributes interce
 	return 0, fmt.Errorf("%w: %v", ErrUnknownStream, header.SSRC)
 }
 
+// WriteProbe delivers a padding probe packet immediately and synchronously
+// through the writer registered for its SSRC. Probe timing is owned by the
+// SendSideBWE cluster scheduler, so unlike the queued media path there is no
+// FIFO or budget step here.
+func (p *NoOpPacer) WriteProbe(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
+	return p.Write(header, payload, attributes)
+}
+
 // Close closes p.
 func (p *NoOpPacer) Close() error {
 	return nil
