@@ -365,6 +365,351 @@ using Verifier = SizeVerifier;
 using Verifier = VerifierTemplate</*TrackVerifierBufferSize = */ false>;
 #endif
 
+// ---------------------------------------------------------------------------
+// Bounded size-prefixed frame entry points for recording streams
+//
+// A recording stream is a contiguous, read-only view of concatenated
+// size-prefixed FlatBuffers ("frames"):
+//
+//   [ PrefixT size ][ inner FlatBuffer, PrefixT::value bytes ][ next frame ]
+//
+// The legacy VerifySizePrefixedBuffer() entry verifies a buffer using the
+// whole supplied range as its bounds. When the supplied range is the entire
+// recording and the frame starts at a nonzero offset, or when the range
+// covers several frames, verification can reach bytes that belong to adjacent
+// frames. VerifyBoundedFrame() instead derives the physical frame range from
+// the wire prefix using only the vetted remainder of the view, classifies
+// every framing failure before constructing a verifier, and then builds the
+// real Verifier over exactly the frame's inner range. All verification bounds
+// are therefore confined to the single frame.
+//
+// BorrowedFrame is a non-owning borrowed view. The caller MUST keep the
+// recording memory referenced by the handle (and by any root pointer obtained
+// from it) alive and immutable for the handle's whole lifetime.
+enum class FrameMode {
+  // The frame at the given offset must be the only physical frame in the
+  // view: its physical end must coincide with the end of the view. Any
+  // trailing byte (including another well-formed frame) is rejected.
+  StrictSingle,
+  // Verify only the frame at the given offset. Bytes after the frame's
+  // physical end, including further frames, are left untouched and the
+  // returned next_offset allows the caller to continue iteration. This
+  // verification never reads past the current frame.
+  Sequential,
+};
+
+// Distinct, reportable outcomes of VerifyBoundedFrame(). The ordering groups
+// the cheap framing checks that run before the real verifier is constructed.
+enum class FrameStatus {
+  kOk = 0,
+  // offset points exactly at the end of the view: no frame is present.
+  kExhausted,
+  // A null view with a nonzero length, or an offset beyond the view.
+  kInvalidArgument,
+  kInvalidOffset,
+  // Fewer bytes remain than the width of the size prefix.
+  kPrefixTooShort,
+  // The prefix value cannot be converted to a representable frame length
+  // (overflow of the prefix plus its own width, or of size_t).
+  kPrefixOverflow,
+  // The prefix declares a physical frame longer than the remaining view.
+  kFrameTruncated,
+  // The physical frame exceeds Options::max_size budget.
+  kSizeBudgetExceeded,
+  // StrictSingle mode: the verified frame does not consume the whole view.
+  kTrailingData,
+  // The optional file identifier did not match the frame's identifier.
+  kIdentifierMismatch,
+  // The root offset, identifier-independent structure, alignment, nesting or
+  // generated T::Verify() rejected the frame.
+  kVerificationFailed,
+  kNotRun,
+};
+
+inline const char* FrameStatusName(const FrameStatus status) {
+  switch (status) {
+    case FrameStatus::kOk: return "ok";
+    case FrameStatus::kExhausted: return "exhausted";
+    case FrameStatus::kInvalidArgument: return "invalid argument";
+    case FrameStatus::kInvalidOffset: return "offset out of range";
+    case FrameStatus::kPrefixTooShort: return "size prefix truncated";
+    case FrameStatus::kPrefixOverflow: return "size prefix length out of range";
+    case FrameStatus::kFrameTruncated: return "frame exceeds available input";
+    case FrameStatus::kSizeBudgetExceeded:
+      return "frame exceeds configured size budget";
+    case FrameStatus::kTrailingData:
+      return "strict single-frame mode rejects trailing bytes";
+    case FrameStatus::kIdentifierMismatch: return "file identifier mismatch";
+    case FrameStatus::kVerificationFailed: return "flatbuffer verification failed";
+    case FrameStatus::kNotRun: return "not run";
+  }
+  return "unknown frame status";
+}
+
+// A verified, borrowed handle to one size-prefixed frame inside a caller-owned
+// recording view. The handle exposes the frame's start offset, its physical
+// length (prefix included), the prefix width, the next frame offset, and a
+// directly usable generated root object view. It does not own or copy the
+// recording. The prefix width is carried as data so the same handle type
+// works for 32- and 64-bit-prefixed frames.
+template <typename T>
+class BorrowedFrame FLATBUFFERS_FINAL_CLASS {
+ public:
+  BorrowedFrame() = default;
+
+  // Internal construction used by VerifyBoundedFrame(); all arguments describe
+  // a frame that has already passed framing and verification.
+  BorrowedFrame(const uint8_t* recording, const size_t recording_size,
+                const size_t start_offset, const uint8_t* frame_data,
+                const size_t frame_length, const size_t prefix_size,
+                const uint8_t* buffer_data, const size_t buffer_length,
+                const size_t computed_size)
+      : recording_(recording),
+        recording_size_(recording_size),
+        start_offset_(start_offset),
+        frame_data_(frame_data),
+        frame_length_(frame_length),
+        prefix_size_(prefix_size),
+        buffer_data_(buffer_data),
+        buffer_length_(buffer_length),
+        computed_size_(computed_size),
+        valid_(true) {}
+
+  // True only for a handle produced by a successful VerifyBoundedFrame().
+  bool valid() const { return valid_; }
+
+  // The read-only recording view this frame was borrowed from. The caller
+  // owns this memory and must keep it alive and immutable while the handle
+  // (and any root pointer from root()) is in use.
+  const uint8_t* recording() const { return recording_; }
+  size_t recording_size() const { return recording_size_; }
+
+  // Offset of the frame's size prefix within the recording view.
+  size_t start() const { return start_offset_; }
+  size_t offset() const { return start_offset_; }
+
+  // Pointer to the first byte of the physical frame (the size prefix).
+  const uint8_t* frame_data() const { return frame_data_; }
+
+  // Physical frame length in bytes, including the size prefix:
+  // prefix_size() + the prefix-declared inner length. This wire-derived
+  // length is the only length used for physical framing/iteration; the
+  // verifier's access upper bound is reporting only (see computed_size()).
+  size_t frame_length() const { return frame_length_; }
+  size_t length() const { return frame_length_; }
+  size_t size() const { return frame_length_; }
+  // Width of the frame's size prefix in bytes (4 for uoffset_t, 8 for
+  // uoffset64_t).
+  size_t prefix_size() const { return prefix_size_; }
+
+  // Pointer and length of the verified inner FlatBuffer, i.e. the bytes after
+  // the size prefix. This is exactly the range the verifier was bounded to.
+  const uint8_t* buffer_data() const { return buffer_data_; }
+  size_t buffer_length() const { return buffer_length_; }
+
+  // Offset immediately after this physical frame. Use it as the `offset`
+  // argument of the next VerifyBoundedFrame() call in Sequential mode.
+  size_t next_offset() const { return start_offset_ + frame_length_; }
+
+  // Create the generated typed root object access view directly over this
+  // frame's verified inner buffer. The returned pointer is valid for as long
+  // as the caller keeps the recording alive and immutable.
+  const T* root() const { return flatbuffers::GetRoot<T>(buffer_data_); }
+  const T* operator->() const { return root(); }
+
+  // High-water mark reported by a tracking SizeVerifier run (i.e.
+  // VerifyBoundedFrame<T, PrefixT, /*TrackComputedSize=*/true>). It is 0 for
+  // entries run with the non-tracking Verifier. Reporting only; it never
+  // replaces the wire-derived physical frame length.
+  size_t computed_size() const { return computed_size_; }
+
+ private:
+  const uint8_t* recording_ = nullptr;
+  size_t recording_size_ = 0;
+  size_t start_offset_ = 0;
+  const uint8_t* frame_data_ = nullptr;
+  size_t frame_length_ = 0;
+  size_t prefix_size_ = 0;
+  const uint8_t* buffer_data_ = nullptr;
+  size_t buffer_length_ = 0;
+  size_t computed_size_ = 0;
+  bool valid_ = false;
+};
+
+// Bounded entry point for verifying one size-prefixed frame of a recording
+// stream against the generated type T.
+//
+//   recording/recording_size : read-only recording view (whole stream).
+//   offset                   : offset of the frame's size prefix in the view.
+//   out_frame                : receives the verified borrowed handle on
+//                              success only; left untouched on failure.
+//   identifier               : optional 4-byte file identifier (nullptr to
+//                              skip the identifier check).
+//   mode                     : FrameMode::Sequential (default) or
+//                              FrameMode::StrictSingle.
+//   options                  : verifier options (depth, table count,
+//                              alignment, nested buffers, size budget).
+//   out_next_offset          : receives start + physical length on success
+//                              only; left untouched on failure.
+//
+// Returns FrameStatus::kOk and commits the outputs only when the frame is
+// fully verified (and, in StrictSingle mode, consumes the whole view). On any
+// failure the function returns a distinct FrameStatus and does not modify
+// *out_frame or *out_next_offset, so a previously returned handle and output
+// offset keep describing their original frame.
+//
+// PrefixT selects the wire prefix width: uoffset_t (32-bit prefix, the
+// FlatBufferBuilder default) or uoffset64_t (64-bit prefix). The same
+// VerifierTemplate machinery backs both widths; only the prefix read and
+// length conversion differ. TrackComputedSize selects SizeVerifier so the
+// per-frame computed size is reported in the handle.
+template <typename T, typename PrefixT = uoffset_t,
+          bool TrackComputedSize = false>
+FrameStatus VerifyBoundedFrame(
+    const uint8_t* recording, const size_t recording_size,
+    const size_t offset, BorrowedFrame<T>* const out_frame,
+    const char* identifier = nullptr,
+    const FrameMode mode = FrameMode::Sequential,
+    const typename VerifierTemplate<TrackComputedSize>::Options& options =
+        typename VerifierTemplate<TrackComputedSize>::Options(),
+    size_t* const out_next_offset = nullptr) {
+  static_assert(std::is_same<PrefixT, uoffset_t>::value ||
+                    std::is_same<PrefixT, uoffset64_t>::value,
+                "VerifyBoundedFrame supports only 32-bit (uoffset_t) and "
+                "64-bit (uoffset64_t) size prefixes");
+  if (out_frame == nullptr) return FrameStatus::kInvalidArgument;
+  if (recording == nullptr && recording_size != 0)
+    return FrameStatus::kInvalidArgument;
+  if (offset > recording_size) return FrameStatus::kInvalidOffset;
+
+  // Work only from the vetted remaining range; never assume the frame reaches
+  // the end of the recording.
+  const size_t remaining = recording_size - offset;
+  if (remaining == 0) return FrameStatus::kExhausted;
+
+  constexpr size_t kPrefixWidth = sizeof(PrefixT);
+  if (remaining < kPrefixWidth) return FrameStatus::kPrefixTooShort;
+
+  const uint8_t* const frame = recording + offset;
+  const PrefixT raw_prefix = ReadScalar<PrefixT>(frame);
+
+  // Explicit, overflow-checked conversion of the wire prefix to size_t. The
+  // prefix value is the inner FlatBuffer length; the physical frame length is
+  // the prefix width plus that value.
+  const uint64_t prefix_value = static_cast<uint64_t>(raw_prefix);
+  const uint64_t prefix_width64 = static_cast<uint64_t>(kPrefixWidth);
+  if (prefix_value > std::numeric_limits<uint64_t>::max() - prefix_width64)
+    return FrameStatus::kPrefixOverflow;
+  const uint64_t physical_length64 = prefix_value + prefix_width64;
+  if (physical_length64 >
+      static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+    return FrameStatus::kPrefixOverflow;
+  const size_t inner_length = static_cast<size_t>(prefix_value);
+  const size_t frame_length = static_cast<size_t>(physical_length64);
+
+  // The declared physical frame must fit inside the remaining input.
+  if (frame_length > remaining) return FrameStatus::kFrameTruncated;
+
+  // Explicit size-budget classification before constructing the verifier
+  // (the Verifier constructor asserts that its buffer is below max_size).
+  if (frame_length > options.max_size)
+    return FrameStatus::kSizeBudgetExceeded;
+
+  const uint8_t* const inner = frame + kPrefixWidth;
+
+  // Construct the real verifier over exactly the frame's inner range. Every
+  // offset it checks is relative to `inner`/`inner_length`, so it cannot read
+  // into adjacent frames. Depth, table-count, alignment and nested-buffer
+  // options are carried verbatim from `options`. A fresh verifier per call
+  // makes each frame's depth, table count and computed-size counters
+  // independent.
+  VerifierTemplate<TrackComputedSize> verifier(inner, inner_length, options);
+  const bool verified =
+      verifier.template VerifyBufferFromStart<T>(identifier, /*start=*/0);
+
+  size_t computed_size = 0;
+  if (TrackComputedSize) {
+    // Reporting high-water mark only; physical framing remains prefix-based.
+    computed_size = verifier.GetComputedSize();
+  }
+
+  if (!verified) {
+    // Classify identifier failures separately from structural/inner errors,
+    // using only bounded reads inside this frame.
+    if (identifier != nullptr &&
+        inner_length >= sizeof(uoffset_t) + kFileIdentifierLength &&
+        !BufferHasIdentifier(inner, identifier)) {
+      return FrameStatus::kIdentifierMismatch;
+    }
+    return FrameStatus::kVerificationFailed;
+  }
+
+  // Strict single-frame mode requires the frame to end exactly at the view
+  // end; any extra tail (padding or a following benign frame) is rejected.
+  // In Sequential mode the remainder is deliberately left for the caller.
+  if (mode == FrameMode::StrictSingle && offset + frame_length != recording_size)
+    return FrameStatus::kTrailingData;
+
+  // Commit outputs only after success; failed calls leave caller-owned
+  // handles and offsets unchanged.
+  *out_frame = BorrowedFrame<T>(recording, recording_size, offset, frame,
+                                frame_length, kPrefixWidth, inner,
+                                inner_length, computed_size);
+  if (out_next_offset != nullptr) *out_next_offset = offset + frame_length;
+  return FrameStatus::kOk;
+}
+
+// Convenience stateful iterator over a recording stream. Next() verifies the
+// frame at the cursor and commits the handle and cursor offset only on
+// success; a failed Next() leaves the previous successful handle and offset
+// untouched, so callers can inspect or retry without losing the old frame.
+template <typename T, typename PrefixT = uoffset_t,
+          bool TrackComputedSize = false>
+class FrameCursor FLATBUFFERS_FINAL_CLASS {
+ public:
+  FrameCursor(
+      const uint8_t* recording, const size_t recording_size,
+      const char* identifier = nullptr,
+      const FrameMode mode = FrameMode::Sequential,
+      const typename VerifierTemplate<TrackComputedSize>::Options& options =
+          typename VerifierTemplate<TrackComputedSize>::Options())
+      : recording_(recording),
+        recording_size_(recording_size),
+        identifier_(identifier),
+        mode_(mode),
+        options_(options) {}
+
+  FrameStatus Next() {
+    BorrowedFrame<T> candidate;
+    size_t next_offset = offset_;
+    const FrameStatus status =
+        VerifyBoundedFrame<T, PrefixT, TrackComputedSize>(
+            recording_, recording_size_, offset_, &candidate, identifier_,
+            mode_, options_, &next_offset);
+    if (status == FrameStatus::kOk) {
+      frame_ = candidate;
+      offset_ = next_offset;
+    }
+    last_status_ = status;
+    return status;
+  }
+
+  const BorrowedFrame<T>& frame() const { return frame_; }
+  size_t offset() const { return offset_; }
+  FrameStatus last_status() const { return last_status_; }
+  bool at_end() const { return last_status_ == FrameStatus::kExhausted; }
+
+ private:
+  const uint8_t* recording_;
+  size_t recording_size_;
+  size_t offset_ = 0;
+  const char* identifier_;
+  FrameMode mode_;
+  typename VerifierTemplate<TrackComputedSize>::Options options_;
+  BorrowedFrame<T> frame_;
+  FrameStatus last_status_ = FrameStatus::kNotRun;
+};
+
 }  // namespace flatbuffers
 
 #endif  // FLATBUFFERS_VERIFIER_H_
