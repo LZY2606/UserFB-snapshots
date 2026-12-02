@@ -1,0 +1,3 @@
+acceptable: safe=1 reason=SAFE offset=0 instructions=23
+overrun: safe=0 reason=DATA_WINDOW offset=6 instructions=23
+SFI_DEMO_OK

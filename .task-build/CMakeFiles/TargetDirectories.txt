@@ -1,0 +1,14 @@
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/Zydis.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/CMakeFiles/install/strip.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/Zycore.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/W3012/attempts/20261202T165958830458Z/repo/.task-build/zycore/CMakeFiles/install/strip.dir
