@@ -526,12 +526,35 @@ typedef struct sshape_torus_t {
     sshape_mat4_t transform;        // default: identity matrix
 } sshape_torus_t;
 
+// one angular opening to cut out of an annular shield, given as a half-open
+// integer interval [start, start + span) on the circular unit ruler
+typedef struct sshape_annular_cutout_t {
+    uint32_t start;                 // first cut unit, must be < circle_units
+    uint32_t span;                  // number of cut units, > 0 and <= circle_units
+} sshape_annular_cutout_t;
+
+// a thick annular shield (ring segment) with integer-unit angular cutouts
+typedef struct sshape_annular_shield_t {
+    float inner_radius;             // must be > 0
+    float outer_radius;             // must be > inner_radius
+    float thickness;                // height along the Y axis, must be > 0
+    uint32_t circle_units;          // number of integer angle units in one full turn
+    uint32_t base_slices;           // uniform base subdivision (>= 4, divides circle_units)
+    const sshape_annular_cutout_t* cutouts; // openings (may be NULL when num_cutouts is 0)
+    uint32_t num_cutouts;           // number of entries in the cutouts array
+    uint32_t color;                 // default: white
+    bool random_colors;             // default: false
+    bool merge;                     // if true merge with previous shape (default: false)
+    sshape_mat4_t transform;        // default: identity matrix
+} sshape_annular_shield_t;
+
 // shape builder functions
 SOKOL_SHAPE_API_DECL void sshape_build_plane(sshape_state_t* state, const sshape_plane_t* params);
 SOKOL_SHAPE_API_DECL void sshape_build_box(sshape_state_t* state, const sshape_box_t* params);
 SOKOL_SHAPE_API_DECL void sshape_build_sphere(sshape_state_t* state, const sshape_sphere_t* params);
 SOKOL_SHAPE_API_DECL void sshape_build_cylinder(sshape_state_t* state, const sshape_cylinder_t* params);
 SOKOL_SHAPE_API_DECL void sshape_build_torus(sshape_state_t* state, const sshape_torus_t* params);
+SOKOL_SHAPE_API_DECL void sshape_build_annular_shield(sshape_state_t* state, const sshape_annular_shield_t* params);
 
 // compute size of vertex given optional components
 SOKOL_SHAPE_API_DECL size_t sshape_vertex_size(const sshape_optional_components_t* components);
@@ -542,6 +565,7 @@ SOKOL_SHAPE_API_DECL sshape_sizes_t sshape_box_sizes(uint32_t tiles, size_t vert
 SOKOL_SHAPE_API_DECL sshape_sizes_t sshape_sphere_sizes(uint32_t slices, uint32_t stacks, size_t vertex_size);
 SOKOL_SHAPE_API_DECL sshape_sizes_t sshape_cylinder_sizes(uint32_t slices, uint32_t stacks, size_t vertex_size);
 SOKOL_SHAPE_API_DECL sshape_sizes_t sshape_torus_sizes(uint32_t sides, uint32_t rings, size_t vertex_size);
+SOKOL_SHAPE_API_DECL sshape_sizes_t sshape_annular_shield_sizes(const sshape_annular_shield_t* params, size_t vertex_size);
 
 // extract sokol-gfx desc structs and primitive ranges from build state
 SOKOL_SHAPE_API_DECL sshape_element_range_t sshape_element_range(const sshape_state_t* state);
@@ -577,6 +601,7 @@ SOKOL_SHAPE_API_DECL sshape_mat4_t sshape_mat4_transpose(const float m[16]);
 
 #include <string.h> // memcpy
 #include <math.h>   // sinf, cosf
+#include <stdlib.h> // malloc, free, qsort
 
 #ifdef __clang__
 #pragma clang diagnostic push
@@ -1445,6 +1470,389 @@ SOKOL_API_IMPL void sshape_build_torus(sshape_state_t* state, const sshape_torus
             _sshape_add_triangle(state, row_a + ring, row_b + ring + 1, row_b + ring);
         }
     }
+}
+
+/*
+    Annular shield with integer-unit angular cutouts.
+
+    The circle is divided into circle_units integer angle units, each cutout
+    is a half-open interval [start, start + span). Openings are merged with
+    circular wrap-around rules (overlapping, touching and duplicate intervals
+    collapse), only the remaining connected solid angular segments produce
+    geometry, and cutting away the whole circle yields zero new elements.
+*/
+static bool _sshape_annular_validate_params(const sshape_annular_shield_t* p) {
+    if (!(p->inner_radius > 0.0f)) return false;
+    if (!(p->outer_radius > p->inner_radius)) return false;
+    if (!(p->thickness > 0.0f)) return false;
+    if (p->circle_units == 0) return false;
+    if (p->base_slices < 4) return false;
+    if (p->circle_units % p->base_slices != 0) return false;
+    if (p->num_cutouts > 0 && (p->cutouts == NULL)) return false;
+    for (uint32_t i = 0; i < p->num_cutouts; i++) {
+        if (p->cutouts[i].start >= p->circle_units) return false;
+        if ((p->cutouts[i].span == 0) || (p->cutouts[i].span > p->circle_units)) return false;
+    }
+    return true;
+}
+
+typedef struct { uint32_t start; uint32_t end; } _sshape_interval_t;
+
+static int _sshape_interval_cmp(const void* a, const void* b) {
+    const _sshape_interval_t* ia = (const _sshape_interval_t*)a;
+    const _sshape_interval_t* ib = (const _sshape_interval_t*)b;
+    if (ia->start < ib->start) return -1;
+    if (ia->start > ib->start) return 1;
+    // for identical starts, the longer interval first so it absorbs duplicates
+    if (ia->end > ib->end) return -1;
+    if (ia->end < ib->end) return 1;
+    return 0;
+}
+
+// Merge the cutout intervals on the circular ruler. Fills cut[] with sorted,
+// merged half-open intervals (values may reach 2*circle_units) and solid[]
+// with the complementary segments inside [0, circle_units). Returns true when
+// the whole circle has been cut away.
+static bool _sshape_annular_plan(uint32_t circle, uint32_t num_cutouts,
+    const sshape_annular_cutout_t* cutouts,
+    _sshape_interval_t* cut, uint32_t* out_num_cut,
+    _sshape_interval_t* solid, uint32_t* out_num_solid)
+{
+    uint32_t raw = 0;
+    for (uint32_t i = 0; i < num_cutouts; i++) {
+        const uint32_t s = cutouts[i].start;
+        const uint32_t e = s + cutouts[i].span; // always <= 2*circle
+        cut[raw].start = s;
+        cut[raw].end = e;
+        raw++;
+        if (e > circle) {
+            // wrapping opening: the part past the seam continues from zero
+            cut[raw].start = 0;
+            cut[raw].end = e - circle;
+            raw++;
+        }
+    }
+    qsort(cut, raw, sizeof(_sshape_interval_t), _sshape_interval_cmp);
+
+    // merge overlapping and touching intervals (half-open, touching joins)
+    uint32_t merged = 0;
+    for (uint32_t i = 0; i < raw; i++) {
+        if ((merged == 0) || (cut[i].start > cut[merged - 1].end)) {
+            cut[merged++] = cut[i];
+        }
+        else if (cut[i].end > cut[merged - 1].end) {
+            cut[merged - 1].end = cut[i].end;
+        }
+    }
+    *out_num_cut = merged;
+
+    // complementary solid segments inside [0, circle)
+    uint32_t num_solid = 0;
+    uint32_t cursor = 0;
+    for (uint32_t i = 0; i < merged; i++) {
+        const uint32_t s = cut[i].start;
+        const uint32_t e = (cut[i].end < circle) ? cut[i].end : circle;
+        if (s > cursor) {
+            solid[num_solid].start = cursor;
+            solid[num_solid].end = s;
+            num_solid++;
+        }
+        if (e > cursor) cursor = e;
+    }
+    if (cursor < circle) {
+        solid[num_solid].start = cursor;
+        solid[num_solid].end = circle;
+        num_solid++;
+    }
+    *out_num_solid = num_solid;
+    return num_solid == 0;
+}
+
+// Collect the angular sample points (in angle units, sorted, <= circle_units)
+// of one solid segment: every covered base subdivision point, plus the actual
+// opening endpoints.
+static uint32_t _sshape_annular_collect_points(uint32_t circle, uint32_t base_slices,
+    const _sshape_interval_t* seg, uint32_t* points)
+{
+    const uint32_t step = circle / base_slices;
+    uint32_t n = 0;
+    for (uint32_t j = 0; j <= base_slices; j++) {
+        const uint32_t p = j * step; // j == base_slices yields circle_units
+        if ((p >= seg->start) && (p <= seg->end)) {
+            points[n++] = p;
+        }
+    }
+    const uint32_t ends[2] = { seg->start, seg->end };
+    for (int e = 0; e < 2; e++) {
+        const uint32_t p = ends[e];
+        uint32_t pos = 0;
+        while ((pos < n) && (points[pos] < p)) pos++;
+        if ((pos < n) && (points[pos] == p)) continue;
+        for (uint32_t q = n; q > pos; q--) points[q] = points[q - 1];
+        points[pos] = p;
+        n++;
+    }
+    return n;
+}
+
+typedef struct {
+    uint32_t num_vertices;
+    uint32_t num_indices;
+    bool all_cut;
+    bool ok;
+} _sshape_annular_count_t;
+
+// Plan the cutouts and tally the required mesh sizes. A solid segment with P
+// sample points has 4*P surface vertices and 8*(P-1) + 2*cap triangles (each
+// triangle is 3 16-bit indices), plus 4 vertices per radial end cap that
+// faces an opening.
+static _sshape_annular_count_t _sshape_annular_compute_counts(const sshape_annular_shield_t* p) {
+    _sshape_annular_count_t res = { 0 };
+    const uint32_t n = p->num_cutouts;
+    _sshape_interval_t* cut = (_sshape_interval_t*)malloc(sizeof(_sshape_interval_t) * (n > 0 ? 2 * n : 1));
+    _sshape_interval_t* solid = (_sshape_interval_t*)malloc(sizeof(_sshape_interval_t) * (n + 1));
+    uint32_t* points = (uint32_t*)malloc(sizeof(uint32_t) * (p->base_slices + 3));
+    if (!cut || !solid || !points) {
+        free(cut); free(solid); free(points);
+        return res;
+    }
+    uint32_t num_cut = 0;
+    uint32_t num_solid = 0;
+    if (_sshape_annular_plan(p->circle_units, n, p->cutouts, cut, &num_cut, solid, &num_solid)) {
+        res.all_cut = true;
+        res.ok = true;
+        free(cut); free(solid); free(points);
+        return res;
+    }
+    // a cut interval starting at zero borders the seam end, one ending at the
+    // full circle borders the seam start; all other segment ends face openings
+    bool cut_starts_zero = false;
+    bool cut_ends_circle = false;
+    for (uint32_t i = 0; i < num_cut; i++) {
+        if (cut[i].start == 0) cut_starts_zero = true;
+        if (cut[i].end >= p->circle_units) cut_ends_circle = true;
+    }
+    uint32_t num_vertices = 0;
+    uint32_t num_indices = 0;
+    for (uint32_t s = 0; s < num_solid; s++) {
+        const uint32_t pn = _sshape_annular_collect_points(p->circle_units, p->base_slices, &solid[s], points);
+        const bool cap_start = (solid[s].start > 0) || cut_ends_circle;
+        const bool cap_end = (solid[s].end < p->circle_units) || cut_starts_zero;
+        const uint32_t caps = (cap_start ? 1u : 0u) + (cap_end ? 1u : 0u);
+        num_vertices += 4 * pn + 4 * caps;
+        num_indices += (8 * (pn - 1) + 2 * caps) * 3u;
+    }
+    res.num_vertices = num_vertices;
+    res.num_indices = num_indices;
+    res.ok = true;
+    free(cut); free(solid); free(points);
+    return res;
+}
+
+SOKOL_API_IMPL sshape_sizes_t sshape_annular_shield_sizes(const sshape_annular_shield_t* in_params, size_t vertex_size) {
+    SOKOL_ASSERT(in_params);
+    SOKOL_ASSERT((vertex_size >= SSHAPE_MIN_VERTEX_SIZE) && (vertex_size <= SSHAPE_MAX_VERTEX_SIZE));
+    sshape_sizes_t res = { { 0 } };
+    if (!_sshape_annular_validate_params(in_params)) {
+        SOKOL_ASSERT(false);
+        return res;
+    }
+    const _sshape_annular_count_t count = _sshape_annular_compute_counts(in_params);
+    if (!count.ok) {
+        return res;
+    }
+    res.vertices.num = count.num_vertices;
+    res.indices.num = count.num_indices;
+    res.vertices.size = count.num_vertices * (uint32_t)vertex_size;
+    res.indices.size = count.num_indices * (uint32_t)sizeof(uint16_t);
+    return res;
+}
+
+SOKOL_API_IMPL void sshape_build_annular_shield(sshape_state_t* state, const sshape_annular_shield_t* in_params) {
+    SOKOL_ASSERT(state && in_params);
+    if (!_sshape_annular_validate_params(in_params)) {
+        state->valid = false;
+        return;
+    }
+    sshape_annular_shield_t params = *in_params;
+    params.color = _sshape_def(params.color, _sshape_white);
+    params.transform = _sshape_mat4_isnull(&params.transform) ? _sshape_mat4_identity() : params.transform;
+
+    const _sshape_annular_count_t count = _sshape_annular_compute_counts(&params);
+    if (!count.ok) {
+        state->valid = false;
+        return;
+    }
+    // everything is cut away: succeed with zero new elements, leave all
+    // previously existing vertices, indices and element ranges untouched
+    if (count.all_cut) {
+        state->valid = true;
+        return;
+    }
+
+    // scratch space for the angular plan; allocated before any state mutation
+    // so an allocation failure cannot leave partial data behind
+    const uint32_t circle = params.circle_units;
+    const uint32_t n = params.num_cutouts;
+    _sshape_interval_t* cut = (_sshape_interval_t*)malloc(sizeof(_sshape_interval_t) * (n > 0 ? 2 * n : 1));
+    _sshape_interval_t* solid = (_sshape_interval_t*)malloc(sizeof(_sshape_interval_t) * (n + 1));
+    uint32_t* points = (uint32_t*)malloc(sizeof(uint32_t) * (params.base_slices + 3));
+    if (!cut || !solid || !points) {
+        free(cut); free(solid); free(points);
+        state->valid = false;
+        return;
+    }
+
+    // reserve all space up-front so a capacity failure never partially writes
+    if (!_sshape_validate_state(state, count.num_vertices, count.num_indices)) {
+        free(cut); free(solid); free(points);
+        state->valid = false;
+        return;
+    }
+    const size_t vertex_size = _sshape_vertex_size_from_state(state);
+    const size_t cur_vertices = state->vertices.data_size / vertex_size;
+    if (cur_vertices + count.num_vertices > 0xFFFF) {
+        free(cut); free(solid); free(points);
+        state->valid = false;
+        return;
+    }
+
+    state->valid = true;
+    const uint16_t start_index = _sshape_base_index(state);
+    if (!params.merge) {
+        _sshape_advance_offset(&state->vertices);
+        _sshape_advance_offset(&state->indices);
+    }
+
+    // validation and counting above already proved this layout fits
+    uint32_t num_cut = 0;
+    uint32_t num_solid = 0;
+    SOKOL_ASSERT(!_sshape_annular_plan(circle, n, params.cutouts, cut, &num_cut, solid, &num_solid));
+    bool cut_starts_zero = false;
+    bool cut_ends_circle = false;
+    for (uint32_t i = 0; i < num_cut; i++) {
+        if (cut[i].start == 0) cut_starts_zero = true;
+        if (cut[i].end >= circle) cut_ends_circle = true;
+    }
+
+    uint32_t rand_seed = 0x12345678;
+    const float two_pi = 2.0f * 3.14159265358979323846f;
+    const float y_bottom = -params.thickness * 0.5f;
+    const float y_top = params.thickness * 0.5f;
+    uint32_t emitted_vertices = 0;
+    uint32_t emitted_indices = 0;
+
+    for (uint32_t seg = 0; seg < num_solid; seg++) {
+        const uint32_t pn = _sshape_annular_collect_points(circle, params.base_slices, &solid[seg], points);
+        const bool cap_start = (solid[seg].start > 0) || cut_ends_circle;
+        const bool cap_end = (solid[seg].end < circle) || cut_starts_zero;
+        const uint16_t seg_base = (uint16_t)(start_index + emitted_vertices);
+
+        // 4 surface vertices per sample point:
+        //   +0 outer bottom, +1 outer top, +2 inner bottom, +3 inner top
+        for (uint32_t j = 0; j < pn; j++) {
+            const float angle = two_pi * ((float)points[j] / (float)circle);
+            const float sa = sinf(angle);
+            const float ca = cosf(angle);
+            const float u = (float)points[j] / (float)circle;
+            const _sshape_vec4_t n_outer = _sshape_vec4(sa, 0.0f, ca, 0.0f);
+            const _sshape_vec4_t n_inner = _sshape_vec4(-sa, 0.0f, -ca, 0.0f);
+            const float ox = params.outer_radius * sa;
+            const float oz = params.outer_radius * ca;
+            const float ix = params.inner_radius * sa;
+            const float iz = params.inner_radius * ca;
+
+            const _sshape_vec4_t p_ob = _sshape_vec4(ox, y_bottom, oz, 1.0f);
+            const _sshape_vec4_t p_ot = _sshape_vec4(ox, y_top, oz, 1.0f);
+            const _sshape_vec4_t p_ib = _sshape_vec4(ix, y_bottom, iz, 1.0f);
+            const _sshape_vec4_t p_it = _sshape_vec4(ix, y_top, iz, 1.0f);
+            const uint32_t color_ob = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t color_ot = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t color_ib = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t color_it = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, p_ob),
+                _sshape_vec4_norm(_sshape_mat4_mul(&params.transform, n_outer)), _sshape_vec2(u, 0.0f), color_ob);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, p_ot),
+                _sshape_vec4_norm(_sshape_mat4_mul(&params.transform, n_outer)), _sshape_vec2(u, 1.0f), color_ot);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, p_ib),
+                _sshape_vec4_norm(_sshape_mat4_mul(&params.transform, n_inner)), _sshape_vec2(u, 0.0f), color_ib);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, p_it),
+                _sshape_vec4_norm(_sshape_mat4_mul(&params.transform, n_inner)), _sshape_vec2(u, 1.0f), color_it);
+        }
+
+        // annulus surfaces and cylindrical walls between consecutive samples
+        for (uint32_t j = 0; j < (pn - 1); j++) {
+            const uint16_t ob0 = (uint16_t)(seg_base + 4 * j + 0);
+            const uint16_t ot0 = (uint16_t)(seg_base + 4 * j + 1);
+            const uint16_t ib0 = (uint16_t)(seg_base + 4 * j + 2);
+            const uint16_t it0 = (uint16_t)(seg_base + 4 * j + 3);
+            const uint16_t ob1 = (uint16_t)(seg_base + 4 * (j + 1) + 0);
+            const uint16_t ot1 = (uint16_t)(seg_base + 4 * (j + 1) + 1);
+            const uint16_t ib1 = (uint16_t)(seg_base + 4 * (j + 1) + 2);
+            const uint16_t it1 = (uint16_t)(seg_base + 4 * (j + 1) + 3);
+            // top annulus (normal +Y)
+            _sshape_add_triangle(state, ot0, ot1, it1);
+            _sshape_add_triangle(state, ot0, it1, it0);
+            // bottom annulus (normal -Y)
+            _sshape_add_triangle(state, ob0, ib1, ob1);
+            _sshape_add_triangle(state, ob0, ib0, ib1);
+            // outer cylindrical wall (normal points radially out)
+            _sshape_add_triangle(state, ob0, ob1, ot1);
+            _sshape_add_triangle(state, ob0, ot1, ot0);
+            // inner cylindrical wall (normal points radially in)
+            _sshape_add_triangle(state, ib0, it0, it1);
+            _sshape_add_triangle(state, ib0, it1, ib1);
+            emitted_indices += 24;
+        }
+        emitted_vertices += 4 * pn;
+
+        // radial end caps, only where the solid actually borders an opening.
+        // hard edges get their own vertices but at the exact cap coordinates.
+        const uint32_t cap_angles[2] = { solid[seg].start, solid[seg].end };
+        const bool cap_flags[2] = { cap_start, cap_end };
+        for (int side = 0; side < 2; side++) {
+            if (!cap_flags[side]) continue;
+            const float angle = two_pi * ((float)cap_angles[side] / (float)circle);
+            const float sa = sinf(angle);
+            const float ca = cosf(angle);
+            // tangent of increasing angle; start caps face against it
+            const _sshape_vec4_t tangent = _sshape_vec4(ca, 0.0f, -sa, 0.0f);
+            const _sshape_vec4_t n_cap = (0 == side)
+                ? _sshape_vec4(-tangent.x, 0.0f, -tangent.z, 0.0f)
+                : tangent;
+            const _sshape_vec4_t tn = _sshape_vec4_norm(_sshape_mat4_mul(&params.transform, n_cap));
+            const float ox = params.outer_radius * sa;
+            const float oz = params.outer_radius * ca;
+            const float ix = params.inner_radius * sa;
+            const float iz = params.inner_radius * ca;
+            const uint16_t cb = (uint16_t)(start_index + emitted_vertices);
+            const uint32_t c0 = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t c1 = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t c2 = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            const uint32_t c3 = params.random_colors ? _sshape_rand_color(&rand_seed) : params.color;
+            // cb+0 outer bottom, cb+1 outer top, cb+2 inner bottom, cb+3 inner top
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, _sshape_vec4(ox, y_bottom, oz, 1.0f)), tn, _sshape_vec2(0.0f, 1.0f), c0);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, _sshape_vec4(ox, y_top, oz, 1.0f)), tn, _sshape_vec2(1.0f, 1.0f), c1);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, _sshape_vec4(ix, y_bottom, iz, 1.0f)), tn, _sshape_vec2(0.0f, 0.0f), c2);
+            _sshape_add_vertex(state, _sshape_mat4_mul(&params.transform, _sshape_vec4(ix, y_top, iz, 1.0f)), tn, _sshape_vec2(1.0f, 0.0f), c3);
+            emitted_vertices += 4;
+            if (0 == side) {
+                // start cap, normal against increasing angle
+                _sshape_add_triangle(state, cb, cb + 3, cb + 2);
+                _sshape_add_triangle(state, cb, cb + 1, cb + 3);
+            }
+            else {
+                // end cap, normal along increasing angle
+                _sshape_add_triangle(state, cb, cb + 2, cb + 3);
+                _sshape_add_triangle(state, cb, cb + 3, cb + 1);
+            }
+            emitted_indices += 6;
+        }
+    }
+
+    SOKOL_ASSERT(emitted_vertices == count.num_vertices);
+    SOKOL_ASSERT(emitted_indices == count.num_indices);
+    free(cut); free(solid); free(points);
 }
 
 SOKOL_API_IMPL sg_buffer_desc sshape_vertex_buffer_desc(const sshape_state_t* state) {
