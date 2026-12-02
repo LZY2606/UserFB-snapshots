@@ -33,6 +33,7 @@ type bitReader struct {
 	limit   int  // index of the first byte not in the buffer (head <= limit)
 	current byte // byte being read, left-shifted by the # of bits read so far
 	bits    int  // number of unread bits in 'current' (0 <= bits < 8)
+	bitPos  int  // number of bits consumed through readBits/readByte since creation
 }
 
 // refill loads the next chunk from the input to the buffer, and updates 'head'
@@ -73,6 +74,7 @@ func (rd *bitReader) readBits(n int) (int, error) {
 		return 0, nil
 	}
 
+	rd.bitPos += n
 	retval, bits := 0, rd.bits
 	for {
 		if bits == 0 {
@@ -110,10 +112,64 @@ func (rd *bitReader) readByte() (int, error) {
 		}
 	}
 
+	rd.bitPos += 8
 	rd.bits = 0
 	rd.current = rd.buffer[rd.head]
 	rd.head++
 	return int(rd.current), nil
+}
+
+// bitPosition returns the number of bits consumed through readBits and
+// readByte since the bitReader was created.
+func (rd *bitReader) bitPosition() int {
+	return rd.bitPos
+}
+
+// discardBits skips the next n bits without interpreting them. It is used to
+// advance to the end of a frame after its protected syntax has been checked.
+func (rd *bitReader) discardBits(n int) error {
+	rd.bitPos += n
+
+	for n > 0 {
+		if rd.bits > 0 {
+			take := n
+			if take > rd.bits {
+				take = rd.bits
+			}
+			rd.current <<= uint(take)
+			rd.bits -= take
+			n -= take
+			continue
+		}
+
+		if rd.head == rd.limit {
+			if err := rd.refill(); err != nil {
+				return err
+			}
+		}
+
+		b := rd.buffer[rd.head]
+		rd.head++
+
+		if n >= 8 {
+			n -= 8
+		} else {
+			// Consume n bits from this byte and keep the rest in 'current'.
+			rd.current = b << uint(n)
+			rd.bits = 8 - n
+			n = 0
+		}
+	}
+
+	return nil
+}
+
+// skipToBit discards bits until the consumed bit position reaches p.
+func (rd *bitReader) skipToBit(p int) error {
+	if p <= rd.bitPos {
+		return nil
+	}
+	return rd.discardBits(p - rd.bitPos)
 }
 
 // readBytes skips to the next byte boundary, reads up to len(dst) bytes to

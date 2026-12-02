@@ -1,1 +1,91 @@
 https://pkg.go.dev/github.com/korandiz/mpa
+
+mpa is an MPEG-1 Audio decoding library for Go (Layers I, II and III).
+
+CRC protection checking
+-----------------------
+
+Decoder has a `CheckCRC bool` field. It defaults to false, which keeps the
+original behavior: the crc_check word of protected frames is skipped and its
+value is ignored, and decoding is unchanged.
+
+When `CheckCRC` is set to true, DecodeFrame verifies the CRC of every
+**protected** frame (protection_bit == 0) that uses a protection range this
+library can check exactly:
+
+  * Layer I, non-free-format frames;
+  * Layer II, non-free-format frames.
+
+The CRC is the MPEG-1 Audio CRC-16: initial value 0xffff, polynomial
+0x8005, bits processed MSB-first, no final XOR. It is computed over, in
+order:
+
+  * the last 16 bits of the 32-bit frame header (header bytes 2 and 3);
+  * the encoded bit allocation fields as actually read by the decode path,
+    using the same allocation table selected by bitrate index and sampling
+    frequency;
+  * for Layer II only, the scalefactor selection information (SCFSI) of
+    allocated subbands, counted per channel field that actually appears in
+    the syntax.
+
+For joint-stereo frames the allocation shared by the subbands at or above the
+stereo bound is covered once, while SCFSI is covered for every channel field
+the decoder reads. Scale factors, quantized samples and ancillary data are
+not part of the CRC and are never checked.
+
+On a mismatch, DecodeFrame returns a `*CRCError` with the `Stored` and
+`Computed` uint16 values (use `errors.As` to inspect it). The error is only
+returned after the whole frame has been read to its end; the rejected frame
+is not fed to the synthesis filterbank (so its filter history is not
+advanced), and the bitstream is positioned exactly at the next frame
+boundary, including when the rejected frame's ancillary data contains a
+fake sync word. The next DecodeFrame call therefore starts with the
+following frame. The PCM of the later frames is identical to decoding the
+stream with the bad frame removed.
+
+`Reader.Read` propagates the same `*CRCError` from its Decoder; the bad
+frame's PCM is never converted or emitted.
+
+Strict-mode limits
+------------------
+
+With `CheckCRC` enabled, a **protected Layer III frame** or a **protected
+free-format frame** (bitrate_index == 0) makes DecodeFrame return the
+sentinel `ErrUnsupportedCRC`. Their protected ranges depend on the Layer III
+side information / bit reservoir or on an unknown frame length, so the
+library refuses to guess the covered bits instead of producing a false CRC
+result.
+
+Unprotected frames (protection_bit == 1) are always decoded through the
+regular path, regardless of layer or bitrate.
+
+Frame truncation inside a frame still returns io.ErrUnexpectedEOF, and
+underlying I/O errors are passed on unchanged. Changing Decoder.Input
+resets the audio decoding history (as before), but the CheckCRC setting is
+preserved.
+
+Example
+-------
+
+    d := &mpa.Decoder{Input: r, CheckCRC: true}
+    for {
+        err := d.DecodeFrame()
+        if err != nil {
+            var crcErr *mpa.CRCError
+            if errors.As(err, &crcErr) {
+                log.Printf("bad frame: stored=%04x computed=%04x; skipping",
+                    crcErr.Stored, crcErr.Computed)
+                continue // next DecodeFrame starts at the next frame
+            }
+            if errors.Is(err, mpa.ErrUnsupportedCRC) {
+                log.Printf("CRC checking unsupported for this frame type")
+            }
+            break // io.EOF, io.ErrUnexpectedEOF or an I/O error
+        }
+        // d.ReadSamples(...) gives the decoded PCM for the frame.
+    }
+
+The contract tests in crc_contract_test.go generate their own non-zero
+mono, stereo and joint-stereo Layer I/II frames with a Go bit writer and an
+independent CRC reference; they do not depend on the ISO compliance vectors
+from iso11172-4.

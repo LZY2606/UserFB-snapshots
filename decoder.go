@@ -38,7 +38,25 @@ func (err MalformedStream) Error() string {
 type Decoder struct {
 	Input io.Reader
 
+	// CheckCRC enables verification of the crc_check word of protected
+	// Layer I and Layer II frames. It defaults to false, in which case the
+	// CRC field is skipped and ignored exactly as before.
+	//
+	// When CheckCRC is true, a protected frame whose CRC does not match is
+	// dropped and DecodeFrame returns a *CRCError (see errors.As). The
+	// decoder then continues with the next frame. Protected Layer III and
+	// free-format frames make DecodeFrame return ErrUnsupportedCRC instead,
+	// because their protected ranges cannot be verified without guessing.
+	// Unprotected frames (protection_bit == 1) are always decoded through
+	// the regular path.
+	//
+	// Changing Input resets the audio decoding history, but CheckCRC is
+	// preserved.
+	CheckCRC bool
+
 	// Header fields
+	header        int // raw 32-bit frame header of the last decoded frame
+	frameSize     int // frame size in bytes computed from the header (0 for free format)
 	layer         int
 	protectionBit int
 	bitrateIndex  int
@@ -49,6 +67,10 @@ type Decoder struct {
 	copyright     int
 	original      int
 	emphasis      int
+
+	// crc is the accumulator for the frame currently being CRC-checked. It
+	// is nil on the regular decode path and when CheckCRC is disabled.
+	crc *crc16
 
 	// All layers
 	stream    bitReader
@@ -215,8 +237,10 @@ func (d *Decoder) ReadSamples(ch int, dst []float32) {
 //     the decoder in an out-of-sync state.
 func (d *Decoder) DecodeFrame() error {
 	if d.stream.input != d.Input {
+		checkCRC := d.CheckCRC
 		*d = Decoder{
 			Input:     d.Input,
+			CheckCRC:  checkCRC,
 			stream:    bitReader{input: d.Input},
 			reservoir: reservoirReader{stream: &d.stream},
 		}
@@ -226,6 +250,17 @@ func (d *Decoder) DecodeFrame() error {
 
 	if err = d.decodeHeader(); err != nil {
 		return err
+	}
+
+	if d.CheckCRC && d.protectionBit == 0 {
+		// Strict CRC checking only covers protected, non-free Layer I and
+		// Layer II frames, whose protected syntax is a fixed subset of the
+		// frame. Layer III and free-format protection ranges are not known
+		// here, so refuse rather than guessing.
+		if d.layer == 3 || d.bitrateIndex == 0 {
+			return ErrUnsupportedCRC
+		}
+		return d.decodeCRCProtected()
 	}
 
 	if d.protectionBit == 0 {
@@ -261,11 +296,96 @@ func (d *Decoder) DecodeFrame() error {
 	return nil
 }
 
+// decodeCRCProtected decodes a protected, non-free Layer I or Layer II frame
+// while accumulating its CRC. The stored CRC word is read first, then the
+// regular syntax is parsed with the protected fields fed to the accumulator.
+// After the syntax has been consumed, the remainder of the frame (scale
+// factors, samples and ancillary data are not covered by the CRC, but the
+// frame is read through to its end) is discarded so that the reader is
+// positioned exactly at the next frame boundary. Only then is the CRC
+// compared, so a CRCError is reported solely for a fully read frame.
+//
+// A mismatching frame is returned as *CRCError without feeding its samples
+// to the synthesis filterbank; the caller can simply call DecodeFrame again
+// for the next frame.
+func (d *Decoder) decodeCRCProtected() error {
+	// findHeader returned with the reader positioned right after the 4
+	// header bytes; bitPosition counts the bits consumed since the reader
+	// was created, and the winning header is the last 32 bits read.
+	headerStart := d.stream.bitPosition() - 4*8
+	frameEnd := headerStart + d.frameSize*8
+
+	// Read the stored crc_check word.
+	var stored uint16
+	for i := 0; i < 2; i++ {
+		b, err := d.stream.readByte()
+		if err == io.EOF {
+			return io.ErrUnexpectedEOF
+		} else if err != nil {
+			return err
+		}
+		stored = stored<<8 | uint16(b)
+	}
+
+	crc := newCRC16()
+	// The CRC covers the last 16 bits of the frame header, i.e. header
+	// bytes 2 and 3 in stream order.
+	crc.writeBits(d.header&0xffff, 16)
+	d.crc = crc
+
+	var err error
+	switch d.layer {
+	case 1:
+		err = d.decodeFrame1()
+	case 2:
+		err = d.decodeFrame2()
+	}
+	d.crc = nil
+
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	} else if err != nil {
+		return err
+	}
+
+	// Read through the end of the frame, including the uncovered scale
+	// factors, samples and ancillary data, and land exactly on the next
+	// frame boundary.
+	if err = d.stream.skipToBit(frameEnd); err != nil {
+		if err == io.EOF {
+			return io.ErrUnexpectedEOF
+		}
+		return err
+	}
+
+	if crc.value != stored {
+		return &CRCError{Stored: stored, Computed: crc.value}
+	}
+
+	d.synthetizeOutput()
+	return nil
+}
+
+// crcWrite feeds a protected syntax field of n bits into the frame's CRC
+// accumulator. It is a no-op on the regular decode path.
+func (d *Decoder) crcWrite(v, n int) {
+	if d.crc != nil {
+		d.crc.writeBits(v, n)
+	}
+}
+
 // decodeHeader reads and parses the header of the next frame.
 func (d *Decoder) decodeHeader() error {
 	header, err := d.findHeader()
 	if err != nil {
 		return err
+	}
+
+	d.header = header
+	if valid, size := validateHeader(uint32(header)); valid {
+		d.frameSize = size
+	} else {
+		d.frameSize = 0
 	}
 
 	d.layer = 4 - (header>>17)&3
@@ -458,6 +578,10 @@ func (d *Decoder) decodeAllocation1() error {
 				return err
 			}
 
+			// The CRC covers the encoded 4-bit allocation field as read,
+			// before the value is mapped to a sample width.
+			d.crcWrite(alloc, 4)
+
 			if alloc == 15 {
 				return MalformedStream("alloc == 15")
 			}
@@ -606,6 +730,13 @@ func (d *Decoder) decodeAllocation2() error {
 			if err != nil {
 				return err
 			}
+
+			// The CRC covers the encoded allocation index, whose width and
+			// table come from the same allocation table the decode path uses.
+			// For joint-stereo subbands at or above the bound only one
+			// allocation field exists and is fed once.
+			d.crcWrite(index, aTab[sb].nbal)
+
 			d.allocation[ch][sb] = int(aTab[sb].bits[index])
 		}
 
@@ -627,6 +758,12 @@ func (d *Decoder) decodeScalefactorSelectionInformation2() error {
 				if err != nil {
 					return err
 				}
+
+				// SCFSI is covered per channel field actually present in the
+				// syntax; in joint-stereo subbands above the bound the
+				// shared allocation is duplicated for both channels here.
+				d.crcWrite(scfsi, 2)
+
 				d.scfsi2[ch][sb] = scfsi
 			}
 		}
