@@ -20,6 +20,7 @@
 .depend
 .DS_Store
 config.*
+.task-build/
 boxdumper
 muxer
 remuxer

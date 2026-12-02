@@ -29,6 +29,10 @@
 #include "write.h"
 #include "fragment.h"
 
+/* CENC passthrough hooks implemented in core/cenc.c. */
+int lsmash_cenc_prepare_initial_movie( lsmash_file_t *file );
+int lsmash_cenc_prepare_moof       ( lsmash_file_t *file );
+
 static isom_sidx_t *isom_get_sidx( lsmash_file_t *file, uint32_t reference_ID )
 {
     if( reference_ID == 0 || !file )
@@ -570,6 +574,11 @@ static int isom_finish_fragment_initial_movie( lsmash_file_t *file )
                 return ret;
         }
     }
+    /* CENC: turn configured avc1/mp4a entries into encv/enca with sinf
+     * before the moov size is established and the initialization segment
+     * is written.  No-op when CENC is not used. */
+    if( (ret = lsmash_cenc_prepare_initial_movie( file )) < 0 )
+        return ret;
     if( file->mp4_version1 == 1 && (ret = isom_setup_iods( moov )) < 0 )
         return ret;
     if( (ret = isom_create_fragment_overall_default_settings( file )) < 0
@@ -1082,6 +1091,12 @@ static int isom_finish_fragment_movie
             traf->tfhd->base_data_offset = file->size + moof->size + ISOM_BASEBOX_COMMON_SIZE;
         }
     }
+    /* CENC: attach senc/saiz/saio to protected track fragments and fold
+     * the auxiliary box size into the trun/tfhd addressing established
+     * above.  Must run after the offset branches but before the moof is
+     * sized/written; it is a no-op for plain movies. */
+    if( (ret = lsmash_cenc_prepare_moof( file )) < 0 )
+        return ret;
     /* Write Movie Fragment Box and its children. */
     moof->pos = file->size;
     if( (ret = isom_write_box( file->bs, (isom_box_t *)moof )) < 0 )

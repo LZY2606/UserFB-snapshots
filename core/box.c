@@ -1741,6 +1741,8 @@ static int64_t fake_file_seek
 }
 
 /* Public functions */
+int lsmash_cenc_destroy_root( lsmash_root_t *root ); /* core/cenc.c */
+
 lsmash_root_t *lsmash_create_root( void )
 {
     lsmash_root_t *root = ALLOCATE_BOX( root_abstract );
@@ -1752,6 +1754,7 @@ lsmash_root_t *lsmash_create_root( void )
 
 void lsmash_destroy_root( lsmash_root_t *root )
 {
+    lsmash_cenc_destroy_root( root );
     isom_remove_box_by_itself( root );
 }
 

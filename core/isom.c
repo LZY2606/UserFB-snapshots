@@ -4055,6 +4055,10 @@ int lsmash_flush_pooled_samples( lsmash_root_t *root, uint32_t track_ID, uint32_
     return lsmash_set_last_sample_delta( root, track_ID, last_sample_delta );
 }
 
+/* CENC passthrough hooks implemented in core/cenc.c. */
+int  lsmash_cenc_check_plain_append( lsmash_root_t *root, uint32_t track_ID, lsmash_sample_t *sample );
+void lsmash_cenc_note_entry_used   ( lsmash_root_t *root, uint32_t track_ID, uint32_t entry_index );
+
 int lsmash_append_sample( lsmash_root_t *root, uint32_t track_ID, lsmash_sample_t *sample )
 {
     if( isom_check_initializer_present( root ) < 0
@@ -4063,6 +4067,12 @@ int lsmash_append_sample( lsmash_root_t *root, uint32_t track_ID, lsmash_sample_
      || sample->data == NULL
      || sample->dts  == LSMASH_TIMESTAMP_UNDEFINED )
         return LSMASH_ERR_FUNCTION_PARAM;
+    uint32_t sample_description_index = sample->index;
+    /* Reject plain writes into CENC-protected descriptions and description
+     * switches inside an open track fragment before touching any state. */
+    int cenc_ret = lsmash_cenc_check_plain_append( root, track_ID, sample );
+    if( cenc_ret < 0 )
+        return cenc_ret;
     lsmash_file_t *file = root->file;
     /* We think max_chunk_duration == 0, which means all samples will be cached on memory, should be prevented.
      * This means removal of a feature that we used to have, but anyway very alone chunk does not make sense. */
@@ -4097,10 +4107,20 @@ int lsmash_append_sample( lsmash_root_t *root, uint32_t track_ID, lsmash_sample_
     if( (file->flags & LSMASH_FILE_MODE_FRAGMENTED)
      && file->fragment
      && file->fragment->pool )
-        return isom_append_fragment_sample( file, trak, sample, sample_entry );
+    {
+        int ret = isom_append_fragment_sample( file, trak, sample, sample_entry );
+        if( ret == 0 )
+            lsmash_cenc_note_entry_used( root, track_ID, sample_description_index );
+        return ret;
+    }
     if( file != file->initializer )
         return LSMASH_ERR_INVALID_DATA;
-    return isom_append_sample( file, trak, sample, sample_entry );
+    {
+        int ret = isom_append_sample( file, trak, sample, sample_entry );
+        if( ret == 0 )
+            lsmash_cenc_note_entry_used( root, track_ID, sample_description_index );
+        return ret;
+    }
 }
 
 /*---- misc functions ----*/

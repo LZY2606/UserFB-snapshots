@@ -2057,6 +2057,7 @@ struct lsmash_root_tag
 {
     ISOM_FULLBOX_COMMON;                    /* The 'file' field contains the address of the current active file. */
     lsmash_entry_list_t file_abstract_list; /* the list of all files the ROOT contains */
+    void               *cenc_private;        /* Private state of the CENC passthrough module (core/cenc.c). */
 };
 
 /** **/

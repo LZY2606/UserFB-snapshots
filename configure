@@ -344,6 +344,7 @@ SRC_CORE="        \
     box.c         \
     box_default.c \
     box_type.c    \
+    cenc.c        \
     chapter.c     \
     file.c        \
     fragment.c    \
