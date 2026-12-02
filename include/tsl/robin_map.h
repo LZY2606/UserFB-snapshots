@@ -25,6 +25,7 @@
 #define TSL_ROBIN_MAP_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -833,6 +834,38 @@ class robin_map {
     map.m_ht.deserialize(deserializer, hash_compatible);
 
     return map;
+  }
+
+  /*
+   * Checked-restore hooks used by `tsl::restore::restore_checked` in
+   * <tsl/robin_restore.h>. They are additive: the legacy serialize and
+   * deserialize entry points are unchanged.
+   */
+  using restore_growth_policy = GrowthPolicy;
+
+  static constexpr bool restore_stores_hash() noexcept {
+    return ht::restore_stores_hash();
+  }
+
+  static std::size_t restore_bucket_array_bytes(
+      std::size_t bucket_count) noexcept {
+    return ht::restore_bucket_array_bytes(bucket_count);
+  }
+
+  void restore_place_record(size_type index, std::int16_t dist_from_ideal,
+                            std::uint32_t truncated_hash,
+                            value_type&& value) {
+    m_ht.restore_place_record(index, dist_from_ideal, truncated_hash,
+                              std::move(value));
+  }
+
+  bool restore_probe_position(const Key& key, size_type& bucket_index,
+                               std::int16_t& dist_from_ideal) const {
+    return m_ht.restore_probe_position(key, bucket_index, dist_from_ideal);
+  }
+
+  std::size_t restore_verify_installed_layout() const {
+    return m_ht.restore_verify_installed_layout();
   }
 
   friend bool operator==(const robin_map& lhs, const robin_map& rhs) {

@@ -25,6 +25,7 @@ target_include_directories(robin_map INTERFACE
 list(APPEND headers "${CMAKE_CURRENT_SOURCE_DIR}/include/tsl/robin_growth_policy.h"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/tsl/robin_hash.h"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/tsl/robin_map.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/tsl/robin_restore.h"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/tsl/robin_set.h")
 target_sources(robin_map INTERFACE "$<BUILD_INTERFACE:${headers}>")
 

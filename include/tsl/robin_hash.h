@@ -1105,6 +1105,93 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
     deserialize_impl(deserializer, hash_compatible);
   }
 
+  /*
+   * Checked-restore support hooks for the recovery entry point in
+   * <tsl/robin_restore.h>. The recovery engine performs all source framing,
+   * budget accounting and record validation itself; these hooks only let it
+   * materialize a validated temporary table. They are purely additive and do
+   * not change the existing serialize/deserialize protocol path.
+   */
+  static constexpr bool restore_stores_hash() noexcept { return STORE_HASH; }
+
+  static std::size_t restore_bucket_entry_size() noexcept {
+    return sizeof(bucket_entry);
+  }
+
+  static std::size_t restore_bucket_array_bytes(
+      std::size_t bucket_count) noexcept {
+    const std::size_t entry_size = sizeof(bucket_entry);
+    if (bucket_count >
+        (std::numeric_limits<std::size_t>::max)() / entry_size) {
+      return (std::numeric_limits<std::size_t>::max)();
+    }
+
+    return bucket_count * entry_size;
+  }
+
+  /**
+   * Place one already framed and validated record at its declared bucket
+   * index with its declared probe distance and truncated hash. The table
+   * must already be sized to the declared bucket count and the target
+   * bucket must be empty.
+   */
+  void restore_place_record(std::size_t index,
+                            distance_type dist_from_ideal_bucket,
+                            truncated_hash_type truncated_hash,
+                            value_type&& value) {
+    tsl_rh_assert(index < m_bucket_count);
+    tsl_rh_assert(m_buckets[index].empty());
+
+    m_buckets[index].set_value_of_empty_bucket(
+        dist_from_ideal_bucket, truncated_hash, std::move(value));
+    ++m_nb_elements;
+  }
+
+  /**
+   * Run the table's real lookup for `key` and report the bucket index and
+   * distance the current Hash/KeyEqual/GrowthPolicy resolve it to. Returns
+   * false when the key is not reachable in the installed layout.
+   */
+  bool restore_probe_position(const key_type& key,
+                              std::size_t& bucket_index,
+                              distance_type& dist_from_ideal_bucket) const {
+    const_iterator it = find(key);
+    if (it == cend()) {
+      return false;
+    }
+
+    bucket_index = static_cast<std::size_t>(
+        it.m_bucket - static_cast<const bucket_entry*>(m_buckets));
+    dist_from_ideal_bucket = it.m_bucket->dist_from_ideal_bucket();
+    return true;
+  }
+
+  /**
+   * Verify an installed restored layout with the table's own lookup path.
+   * Returns the index of the first occupied bucket whose key does not resolve
+   * to exactly its installed bucket/distance, or `static_cast<std::size_t>(
+   * -1)` when every record is consistent.
+   */
+  std::size_t restore_verify_installed_layout() const {
+    for (std::size_t i = 0; i < m_bucket_count; ++i) {
+      const bucket_entry& bucket = m_buckets[i];
+      if (bucket.empty()) {
+        continue;
+      }
+
+      const key_type& key = KeySelect()(bucket.value());
+      std::size_t found_index = 0;
+      distance_type found_dist = 0;
+      if (!restore_probe_position(key, found_index, found_dist) ||
+          found_index != i ||
+          found_dist != bucket.dist_from_ideal_bucket()) {
+        return i;
+      }
+    }
+
+    return static_cast<std::size_t>(-1);
+  }
+
  private:
   template <class K>
   std::size_t hash_key(const K& key) const {
