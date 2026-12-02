@@ -9,4 +9,4 @@ for file in *.c; do
 done
 stripflag=-Wl,--gc-sections
 if [[ $(uname -s) == Darwin ]]; then stripflag=-Wl,-dead_strip; fi
-cc -std=gnu11 -O1 -D_GNU_SOURCE -ffunction-sections -fdata-sections -I . task_support/driver.c tests/color_cmp.c mangle.c input.c power.c fuzz.c libhfuzz/*.c libhfcommon/*.c "${extra[@]}" -pthread -lm "$stripflag" -o .task-build/target
+cc -std=gnu11 -O1 -D_GNU_SOURCE -ffunction-sections -fdata-sections -fno-optimize-sibling-calls -I . task_support/driver.c tests/color_cmp.c mangle.c input.c power.c fuzz.c libhfuzz/*.c libhfcommon/*.c "${extra[@]}" -pthread -lm "$stripflag" -o .task-build/target

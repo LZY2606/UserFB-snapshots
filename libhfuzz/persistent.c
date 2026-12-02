@@ -19,6 +19,7 @@
 #include "libhfcommon/log.h"
 #include "libhfuzz/fetch.h"
 #include "libhfuzz/instrument.h"
+#include "libhfuzz/colortrace.h"
 #include "libhfuzz/libhfuzz.h"
 #include "libhfuzz/performance.h"
 
@@ -47,6 +48,10 @@ void HF_ITER(const uint8_t** buf_ptr, size_t* len_ptr) {
 extern const char* const LIBHFUZZ_module_memorycmp;
 extern const char* const LIBHFUZZ_module_instrument;
 static void              HonggfuzzRunOneInput(const uint8_t* buf, size_t len) {
+    /* Input-round boundary for the differential color trace: each
+     * LLVMFuzzerTestOneInput() invocation is an independent comparison
+     * sequence set. No-op unless a color session armed the arena. */
+    hf_color_roundBoundary();
     instrumentResetLocalCovFeedback();
     instrumentResetStackDepth();
     int ret = LLVMFuzzerTestOneInput(buf, len);

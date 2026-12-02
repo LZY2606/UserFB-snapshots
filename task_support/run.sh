@@ -6,7 +6,9 @@ if [[ $mode == target ]]; then test -s tests/color_cmp.c; fi
 bash task_support/build.sh
 if [[ $mode == target ]]; then
   bash task_support/link-target.sh
-  output_log=$(mktemp)
+  # mktemp may be unavailable in restricted sandboxes; fall back to the
+  # build directory (build.sh has already created .task-build).
+  output_log=$(mktemp 2>/dev/null || printf '%s/target-output.%s.log' ".task-build" "$$")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

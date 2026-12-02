@@ -62,6 +62,53 @@ For advanced examples (Apache, OpenSSL, BIND, etc.), check the `examples/` direc
 
 See [USAGE.md](docs/USAGE.md) for detailed options.
 
+## Differential color-comparison attribution (`-C`, opt-in)
+
+The existing comparison dictionary and `mangle_CmpSolve()` push constant operands back into the input by guessed offsets. When the same constant value appears in several fields (e.g. an identical 32-bit value at offsets 0 and 8), they cannot tell which field actually participates in the comparison. The `color-cmp` path adds a **strictly budgeted differential coloring** route: the target really runs the original input and recursively color-changed inputs; common changes of comparison operands are mapped back to concrete byte spans; the unchanged counterpart value is encoded as a same-order replacement candidate; candidates are then claimed through the production `mangle_mangleContent()` entry. The existing dictionary and random mutation flows are untouched, and the new path runs only when explicitly enabled.
+
+### Switch
+
+* Command line (full honggfuzz build): `-C` or `--color-cmp[=N]`
+  * `-C` enables the path with a per-session budget of 64 target executions;
+  * `-C24` / `--color-cmp=24` sets the per-session cap `N` (the original execution counts). Accepted range is 1..64; values above 64 are clamped to 64 and `0` selects the default.
+  * Backing fields: `honggfuzz_t.color.enable` / `honggfuzz_t.color.maxExecs` (`cmdline.c`, `case 'C'`).
+* Embedded/offline use: `color_config_default()` + `color_session_create()`; attach the resulting queue with `color_run_attach_queue(run, q)` (`run_t.colorQueue`). At the top of `mangle_mangleContent()`, `color_mangleClaim()` claims a candidate only when `run->global->color.enable` is set and the run has a non-exhausted queue.
+* Regression gate: `bash task_support/run.sh target` builds and runs `tests/color_cmp.c` (groups `capture`, `color`, `candidates`, `integration`). `bash task_support/run.sh baseline` still exercises only the legacy mangle/cmp closure.
+
+### Protocol and budget statistics
+
+* Versioned target-library arena `hf_color_arena_t` (`libhfuzz/colortrace.h`). A mismatch in `magic`/`version`/exact `arena_size`/slot bounds makes `color_session_create()` fail with `COLOR_ERR_VERSION`; the mode is refused and the legacy path stays available. PC identity is only promised for the same build and address layout; addresses are never hashed or coerced across layouts.
+* Each input round records, per thread, a bounded sequence of `hf_color_rec_t { full 64-bit PC, width (1/2/4/8), seq (occurrence ordinal of this PC/width in the round), a, b }`. There are at most 16 stable thread slots (logical ids 0..15) and 4096 records per slot. The main thread defaults to slot 0; every other thread must first call `hf_color_bindThread(1..15)`. An unbound worker appearing during a probe, an out-of-range slot, a slot shared by two threads, or any per-slot overflow invalidates the whole round — a truncated prefix is never used to produce candidates.
+* `color_stats_t` reports the budget accounting: `budget`, `executions` (including the original run), `coloring_attempts`, `intervals_accepted`, `intervals_rejected`, `colored_bytes`, `descriptors`, `unique_candidates`, `candidates_kept`, `truncated`, `budget_exhausted`, `fatal`, `fatal_reason`. The hard cap is `HF_COLOR_SESSION_MAX_EXECS = 64`; when the budget is spent the session keeps the last accepted version and never runs extra probes.
+* Coloring transform per absolute offset: `colored[off] = original[off] ^ (1 + ((off * 131 + 0xa4) % 255))`. The recursion starts at the whole input and tries intervals left-half first; accepted colorings are retained. A coloring is accepted only when the target completes normally and every thread slot's complete sequence matches the original on PC, width, per-site occurrence ordinal and per-item left/right equality relation. Otherwise the interval is reverted and bisected; a single failing byte is not split further.
+* Attribution pairs the original and last-accepted colored sequences item by item. For a changed operand, its width value is encoded both little-endian and big-endian and all complete matches are located in the original input; at each matched position the colored input span must equal the colored operand encoding exactly, and the operand must actually change. Only when the other side is unchanged across the two rounds is that counterpart encoded (same endian order) as the replacement value. No candidate is produced when both sides change, the source value is unchanged, sequences do not correspond, or the replacement would not alter bytes. Candidates sort by `(thread slot, sequence position, left-first, LE-first, input offset)`, are deduplicated by final input bytes, and at most the first 1024 unique candidates are kept with `truncated` reported. This path does not do arithmetic inverse solving or text-number conversion.
+* Each queue holds the original seed snapshot; every claim materializes one candidate by replacing exactly one matched span from that snapshot — never by editing a previous candidate.
+
+### Source entry points
+
+| Role | Entry point |
+| --- | --- |
+| Target trace protocol, arena, thread binding, round boundaries | `libhfuzz/colortrace.h`, `libhfuzz/colortrace.c` (`hf_color_recordCmp`, `hf_color_roundBegin/End/Boundary`, `hf_color_bindThread`, `hf_color_arena_compatible`) |
+| Real comparison hooks | `hfuzz_trace_cmp1/2/4/8_internal` in `libhfuzz/instrument.c` — shared by `__sanitizer_cov_trace_cmpN`, `__sanitizer_cov_trace_const_cmpN`, the explicit-PC `hfuzz_trace_cmpN(pc, ...)` entries and the legacy `__sanitizer_cov_trace_cmp` |
+| Parent probe scheduling, bisection, attribution, candidate queue | `colorcmp.h`, `colorcmp.c` (`color_session_create/run`, `color_extract_candidates`, `color_queue_materialize`, `color_mangleClaim`) |
+| Production mangle entry | `mangle.c` `mangle_mangleContent()` calls `color_mangleClaim(run)` first; a claim returns immediately with no stacked random mutation; an exhausted/absent queue or disabled mode falls through to the existing logic |
+| Switch and structures | `honggfuzz.h` (`honggfuzz_t.color`, `run_t.colorQueue`), `cmdline.c` (`-C` / `--color-cmp`) |
+| Regression and executable examples | `tests/color_cmp.c` (check.h case table, 20 cases); `task_support/run.sh`, `task_support/build.sh`, `task_support/link-target.sh` |
+
+### Input-round delimitation
+
+* **Normal (one-shot) targets**: one target process handling one input file is one input round. In the in-process/offline link the parent session brackets every execution with `hf_color_roundBegin()` / `hf_color_roundEnd()`. In a split deployment the `color_exec_fn` adapter plugs the scheduler into the existing `subproc_Run` execution/crash/timeout path and the versioned arena is shared via the same layout. Abnormal target exit (`COLOR_EXEC_CRASH`) or probe timeout (`COLOR_EXEC_TIMEOUT`) cancels the session, discards the queue and produces no candidates.
+* **Persistent targets**: `HonggfuzzRunOneInput()` in `libhfuzz/persistent.c` calls `hf_color_roundBoundary()` before every `LLVMFuzzerTestOneInput(buf, len)`; each persistent-loop iteration is therefore an independent round, sequences are cleared per round while thread bindings persist. A color probe against a persistent target corresponds to one iteration / one boundary.
+* Thread interleaving only establishes order inside each per-slot sequence; order across slots is never compared, so interleaved worker threads cannot masquerade as a single sequential dependency.
+
+### Isolation
+
+Probe executions never enter the corpus, never trigger coverage admission, never update `mutate.stats` rewards and are never stored as crash samples. Color candidates are executed afterwards like any other mangle output and are admitted solely by the existing coverage feedback. With `-C` off (or no attached queue), `mangle_mangleContent()` behaves exactly as before; the `task_support/baseline` binary and the `mode_off_legacy_path` regression case guard this.
+
+### What the regression output demonstrates
+
+`bash task_support/run.sh target` prints `COLOR_DEMO` evidence lines for: two real hook executions on original and colored input (`hook_two_executions`); per-site occurrence numbering on a repeated site (`duplicate_site`); the same 32-bit value at offsets 0 and 8 being attributed only to offset 8 (`same_value_two_fields`); LE/BE and 1/2/4/8-bit widths (`endian`, capture group); deprecation of a 4097-record overflow (`overflow_deprecated`); a budget stop at 13/13 executions (`budget_interrupted`); independent per-candidate snapshot materialization through `mangle_mangleContent` (`candidate_independence`); the 1024-candidate truncation; thread slots; the version gate; fatal-round cancellation; the persistent round boundary; and seed-switch snapshot isolation. The build needs only a C compiler, pthread and libm — no network, accounts or extra package managers; all new tests and examples are C (no Python).
+
 ## Trophies
 
 Honggfuzz has discovered major security vulnerabilities in critical software.

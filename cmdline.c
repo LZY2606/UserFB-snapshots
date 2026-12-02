@@ -49,6 +49,7 @@
 #include "libhfcommon/files.h"
 #include "libhfcommon/log.h"
 #include "libhfcommon/util.h"
+#include "libhfuzz/colortrace.h"
 
 struct custom_option {
     struct option opt;
@@ -373,6 +374,11 @@ bool cmdlineParse(int argc, char* argv[], honggfuzz_t* hfuzz) {
                 .mutationsPerRun = 5,
                 .maxInputSz      = 0,
             },
+        .color =
+            {
+                .enable   = false,
+                .maxExecs = HF_COLOR_SESSION_MAX_EXECS,
+            },
         .display =
             {
                 .useScreen        = true,
@@ -489,6 +495,7 @@ bool cmdlineParse(int argc, char* argv[], honggfuzz_t* hfuzz) {
         { { "threads", required_argument, NULL, 'n' }, "Number of concurrent fuzzing threads (default: number of CPUs / 2)" },
         { { "stdin_input", no_argument, NULL, 's' }, "Provide fuzzing input on STDIN, instead of " _HF_FILE_PLACEHOLDER },
         { { "mutations_per_run", required_argument, NULL, 'r' }, "Maximal number of mutations per one run (default: 6)" },
+        { { "color-cmp", optional_argument, NULL, 'C' }, "Enable bounded differential color-comparison attribution and feed the attributed replacements into mangle (optional per-session probe budget 1-64, default: 64)" },
         { { "logfile", required_argument, NULL, 'l' }, "Log file" },
         { { "version", no_argument, NULL, '!' }, "Just how the version and exit" },
         { { "verbose", no_argument, NULL, 'v' }, "Disable ANSI console; use simple log output" },
@@ -574,7 +581,7 @@ bool cmdlineParse(int argc, char* argv[], honggfuzz_t* hfuzz) {
     int           opt_index = 0;
     for (;;) {
         int c = getopt_long(
-            argc, argv, "-?!hQvVsuUPxf:i:o:dqe:W:r:c:F:t:R:n:N:l:p:g:E:w:B:zMTS", opts, &opt_index);
+            argc, argv, "-?!hQvVsuUPxf:i:o:dqe:W:r:C::c:F:t:R:n:N:l:p:g:E:w:B:zMTS", opts, &opt_index);
         if (c < 0) {
             break;
         }
@@ -641,6 +648,21 @@ bool cmdlineParse(int argc, char* argv[], honggfuzz_t* hfuzz) {
             break;
         case 'r':
             hfuzz->mutate.mutationsPerRun = strtoul(optarg, NULL, 10);
+            break;
+        case 'C':
+            /* Explicit differential color-comparison path; optional budget. */
+            hfuzz->color.enable    = true;
+            hfuzz->color.maxExecs  = HF_COLOR_SESSION_MAX_EXECS;
+            if (optarg != NULL) {
+                unsigned long budget = strtoul(optarg, NULL, 10);
+                if (budget > 0U) {
+                    hfuzz->color.maxExecs =
+                        (budget > HF_COLOR_SESSION_MAX_EXECS) ? HF_COLOR_SESSION_MAX_EXECS
+                                                              : (uint32_t)budget;
+                }
+            }
+            LOG_I("Color-cmp differential attribution enabled (probe budget=%u execs)",
+                hfuzz->color.maxExecs);
             break;
         case 'c':
             hfuzz->exe.externalCommand = optarg;

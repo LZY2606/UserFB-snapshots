@@ -34,6 +34,7 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include "colorcmp.h"
 #include "input.h"
 #include "libhfcommon/common.h"
 #include "libhfcommon/log.h"
@@ -534,6 +535,12 @@ static void mangle_Magic(run_t* run, bool printable) {
 
 static inline const uint8_t* mangle_FeedbackDict(run_t* run, size_t* len) {
     fuzz_data_t* cmpf = run->global->feedback.cmpFeedbackMap;
+    if (cmpf == NULL) {
+        /* Feedback map not available (e.g. embedded/offline use): callers
+         * fall back to generic mutations. */
+        *len = 0;
+        return NULL;
+    }
     uint32_t     cnt  = ATOMIC_GET(cmpf->dictCnt);
     if (cnt > 0) {
         uint32_t max_idx = HF_MIN(cnt, ARRAYSIZE(cmpf->dict));
@@ -1787,6 +1794,17 @@ static inline void mangle_dispatch(run_t* run, mangle_t m, bool printable) {
 }
 
 void mangle_mangleContent(run_t* run) {
+    /*
+     * Explicit differential color-cmp path: when a color session has
+     * produced a candidate queue for this run and the switch is enabled,
+     * claim one independently materialized candidate. This round applies no
+     * stacked random mutation; once the queue is exhausted (or absent /
+     * mode off) execution falls through to the established logic below.
+     */
+    if (color_mangleClaim(run)) {
+        return;
+    }
+
     if (run->mutationsPerRun == 0U) {
         return;
     }

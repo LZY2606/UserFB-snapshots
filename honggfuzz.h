@@ -314,6 +314,17 @@ typedef struct {
             uint64_t successes; /* Number of times it led to new coverage */
         } stats[4];             /* 0=data, 1=arith, 2=splice, 3=other */
     } mutate;
+    /*
+     * Differential color-comparison attribution path (explicit opt-in).
+     * When enabled, a bounded probe session colors the selected seed, maps
+     * comparison-operand changes back to input spans and feeds the resulting
+     * replacement candidates through mangle_mangleContent() before the
+     * regular random mutation logic resumes.
+     */
+    struct {
+        bool     enable;
+        uint32_t maxExecs; /* Per-session execution cap, clamped to 64 */
+    } color;
     struct {
         bool    useScreen;
         char    cmdline_txt[65];
@@ -406,6 +417,9 @@ typedef enum {
     _HF_RS_SEND_DATA                 = 3,
 } runState_t;
 
+/* Opaque color-cmp candidate queue (defined in colorcmp.c). */
+struct color_queue;
+
 typedef struct {
     honggfuzz_t* global;
     pid_t        pid;
@@ -430,6 +444,15 @@ typedef struct {
     dynfile_t*   current;
     hwcnt_t      hwCnts;
     uint8_t      mutationTiers; /* Bitmap of mutation tiers used this run */
+
+    /*
+     * Per-run color-cmp candidate queue for the explicit differential
+     * coloring path. When non-NULL and armed in the global config, the
+     * next mangle_mangleContent() call claims one independently materialized
+     * candidate and skips stacked random mutation; NULL or exhausted queue
+     * falls through to the existing mutation logic.
+     */
+    struct color_queue* colorQueue;
 
     struct {
         /* For Linux code */
