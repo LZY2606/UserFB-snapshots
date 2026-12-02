@@ -1,0 +1,14 @@
+{
+  "repo": "https://github.com/daisyaudio/DaisySP",
+  "commit": "2c72eaf9eac5fc0dca1919d65d606da907832618",
+  "license": "MIT",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cpp",
+    "SOURCE.json"
+  ],
+  "exclusions": [
+    ".gitmodules",
+    "DaisySP-LGPL (optional unrelated LGPL modules not used by standalone MIT Resonator)"
+  ]
+}
