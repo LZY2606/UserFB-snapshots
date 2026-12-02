@@ -48,6 +48,104 @@ float Resonator::Process(const float in)
     //convert Hz to cycles / sample
     float out = 0.f;
 
+    float mode_f[kMaxNumModes];
+    float mode_q[kMaxNumModes];
+    ComputeModeParams(mode_f, mode_q);
+
+    float mode_a[kModeBatchSize];
+    int   batch_counter = 0;
+    int   batch_index   = 0;
+
+    for(int i = 0; i < resolution_; ++i)
+    {
+        const float mode_frequency   = mode_f[i];
+        const float mode_attenuation = 1.0f - mode_frequency * 2.0f;
+
+        mode_a[batch_counter] = mode_amplitude_[i] * mode_attenuation;
+        ++batch_counter;
+
+        if(batch_counter == kModeBatchSize)
+        {
+            batch_counter = 0;
+            mode_filters_[batch_index]
+                .Process<ResonatorSvf<kModeBatchSize>::BAND_PASS, true>(
+                    &mode_f[batch_index * kModeBatchSize],
+                    &mode_q[batch_index * kModeBatchSize],
+                    mode_a,
+                    in,
+                    &out);
+            ++batch_index;
+        }
+    }
+
+    return out;
+}
+
+void Resonator::ProcessSpatial(float  excitation,
+                               float  strike_pos,
+                               float  pickup_l_pos,
+                               float  pickup_r_pos,
+                               float* out_l,
+                               float* out_r)
+{
+    float mode_f[kMaxNumModes];
+    float mode_q[kMaxNumModes];
+    ComputeModeParams(mode_f, mode_q);
+
+    float mode_in[kModeBatchSize];
+    float mode_bp[kModeBatchSize];
+
+    float left  = 0.0f;
+    float right = 0.0f;
+
+    const int num_batches
+        = (resolution_ + kModeBatchSize - 1) / kModeBatchSize;
+    for(int batch = 0; batch < num_batches; ++batch)
+    {
+        const int first_mode = batch * kModeBatchSize;
+        int       active     = resolution_ - first_mode;
+        if(active > kModeBatchSize)
+        {
+            active = kModeBatchSize;
+        }
+
+        // The strike position scales this sample's input per mode. It only
+        // feeds the recursion; it never touches stored mode states.
+        for(int lane = 0; lane < active; ++lane)
+        {
+            const int   mode_number = first_mode + lane + 1; // 1-based
+            const float strike_weight
+                = sinf(static_cast<float>(mode_number) * PI_F * strike_pos);
+            mode_in[lane] = excitation * strike_weight;
+        }
+
+        mode_filters_[batch].ProcessBandpass(&mode_f[first_mode],
+                                             &mode_q[first_mode],
+                                             mode_in,
+                                             mode_bp,
+                                             active);
+
+        // Pickup weights are applied to the band-pass outputs, so moving a
+        // pickup changes the mix without resetting or copying mode history.
+        for(int lane = 0; lane < active; ++lane)
+        {
+            const int   mode_number = first_mode + lane + 1; // 1-based
+            const float k           = static_cast<float>(mode_number);
+            const float pickup_l
+                = sinf(k * PI_F * pickup_l_pos);
+            const float pickup_r
+                = sinf(k * PI_F * pickup_r_pos);
+            left += mode_bp[lane] * pickup_l;
+            right += mode_bp[lane] * pickup_r;
+        }
+    }
+
+    *out_l = left;
+    *out_r = right;
+}
+
+void Resonator::ComputeModeParams(float* mode_f, float* mode_q)
+{
     float stiffness  = CalcStiff(structure_);
     float f0         = frequency_ * NthHarmonicCompensation(3, stiffness);
     float brightness = brightness_;
@@ -63,13 +161,6 @@ float Resonator::Process(const float in)
     brightness *= 1.0f - damping_ * 0.3f;
     float q_loss = brightness * (2.0f - brightness) * 0.85f + 0.15f;
 
-    float mode_q[kModeBatchSize];
-    float mode_f[kModeBatchSize];
-    float mode_a[kModeBatchSize];
-    int   batch_counter = 0;
-
-    ResonatorSvf<kModeBatchSize>* batch_processor = &mode_filters_[0];
-
     for(int i = 0; i < resolution_; ++i)
     {
         float mode_frequency = harmonic * stretch_factor;
@@ -77,21 +168,9 @@ float Resonator::Process(const float in)
         {
             mode_frequency = 0.499f;
         }
-        const float mode_attenuation = 1.0f - mode_frequency * 2.0f;
 
-        mode_f[batch_counter] = mode_frequency;
-        mode_q[batch_counter] = 1.0f + mode_frequency * q;
-        mode_a[batch_counter] = mode_amplitude_[i] * mode_attenuation;
-        ++batch_counter;
-
-        if(batch_counter == kModeBatchSize)
-        {
-            batch_counter = 0;
-            batch_processor
-                ->Process<ResonatorSvf<kModeBatchSize>::BAND_PASS, true>(
-                    mode_f, mode_q, mode_a, in, &out);
-            ++batch_processor;
-        }
+        mode_f[i] = mode_frequency;
+        mode_q[i] = 1.0f + mode_frequency * q;
 
         stretch_factor += stiffness;
         if(stiffness < 0.0f)
@@ -107,8 +186,6 @@ float Resonator::Process(const float in)
         harmonic += f0;
         q *= q_loss;
     }
-
-    return out;
 }
 
 void Resonator::SetFreq(float freq)

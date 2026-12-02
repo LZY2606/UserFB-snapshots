@@ -106,6 +106,59 @@ class ResonatorSvf
         }
     }
 
+    /** Process one sample with a dedicated input per mode and expose each
+        mode's band-pass output instead of mixing them. The recursion is
+        identical to Process< BAND_PASS >, so the filter states advance by
+        exactly one sample.
+        \param f            Per-lane mode frequencies (cycles / sample).
+        \param q            Per-lane mode resonance.
+        \param in           Per-lane input samples.
+        \param bp_out       Receives the band-pass output of every lane.
+        \param active_lanes Number of valid lanes; lanes outside
+                            [0, active_lanes) are neither advanced nor read,
+                            so an incomplete final batch stays silent.
+        All storage is caller-provided; no allocation takes place.
+    */
+    void ProcessBandpass(const float* f,
+                         const float* q,
+                         const float* in,
+                         float*       bp_out,
+                         int          active_lanes)
+    {
+        float g[batch_size];
+        float r[batch_size];
+        float r_plus_g[batch_size];
+        float h[batch_size];
+        float state_1[batch_size];
+        float state_2[batch_size];
+        for(int i = 0; i < active_lanes; ++i)
+        {
+            g[i]        = fasttan(f[i]);
+            r[i]        = 1.0f / q[i];
+            h[i]        = 1.0f / (1.0f + r[i] * g[i] + g[i] * g[i]);
+            r_plus_g[i] = r[i] + g[i];
+            state_1[i]  = state_1_[i];
+            state_2[i]  = state_2_[i];
+        }
+
+        for(int i = 0; i < active_lanes; ++i)
+        {
+            const float hp
+                = (in[i] - r_plus_g[i] * state_1[i] - state_2[i]) * h[i];
+            const float bp = g[i] * hp + state_1[i];
+            state_1[i]     = g[i] * hp + bp;
+            const float lp = g[i] * bp + state_2[i];
+            state_2[i]     = g[i] * bp + lp;
+            bp_out[i]      = bp;
+        }
+
+        for(int i = 0; i < active_lanes; ++i)
+        {
+            state_1_[i] = state_1[i];
+            state_2_[i] = state_2[i];
+        }
+    }
+
   private:
     static constexpr float kPiPow3 = PI_F * PI_F * PI_F;
     static constexpr float kPiPow5 = kPiPow3 * PI_F * PI_F;
@@ -148,6 +201,35 @@ class Resonator
     */
     float Process(const float in);
 
+    /** Spatial per-sample processing entry point. Advances every active
+        mode by one sample and reads the shared mode band-pass outputs at
+        two moving virtual pickup positions.
+        \param excitation    Sample driving the resonant body (an impulse
+                             followed by silence models a single strike).
+        \param strike_pos    Position of the strike, in [0, 1]. The sample
+                             fed to mode k (1-based) is scaled by
+                             sin(k * pi * strike_pos) before the mode's
+                             frequency/damping recursion runs.
+        \param pickup_l_pos  Left pickup position in [0, 1].
+        \param pickup_r_pos  Right pickup position in [0, 1].
+        \param out_l         Receives the left channel: each mode band-pass
+                             output weighted by sin(k * pi * pickup_l_pos).
+        \param out_r         Receives the right channel, weighted by
+                             sin(k * pi * pickup_r_pos).
+        Moving either pickup only changes these output weights; the mode
+        histories are never reset or duplicated. Only the pickup/strike
+        weights above are applied - the legacy Init position coefficients
+        are not reused. If the final group is incomplete only the existing
+        modes are advanced and the empty lanes stay silent. No memory is
+        allocated per sample.
+    */
+    void ProcessSpatial(float  excitation,
+                        float  strike_pos,
+                        float  pickup_l_pos,
+                        float  pickup_r_pos,
+                        float* out_l,
+                        float* out_r);
+
     /** Resonator frequency.
         \param freq Frequency in Hz.
     */
@@ -181,6 +263,12 @@ class Resonator
     float sample_rate_;
 
     float CalcStiff(float sig);
+
+    /** Compute the per-mode frequency (cycles / sample) and resonance for
+        the current settings. Fills mode_f / mode_q for the first
+        resolution_ modes only; remaining entries are untouched.
+    */
+    void ComputeModeParams(float* mode_f, float* mode_q);
 
     float                        mode_amplitude_[kMaxNumModes];
     ResonatorSvf<kModeBatchSize> mode_filters_[kMaxNumModes / kModeBatchSize];
