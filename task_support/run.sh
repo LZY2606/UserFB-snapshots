@@ -9,7 +9,7 @@ target)
 
 cc -std=c99 -O2 -Iinclude -I.  -x c -c task_support/driver.c -o .task-build/driver-standard.o
 cc -std=c99 -O2 -Iinclude -I.  tests/ibt_audit.c .task-build/driver-standard.o src/*.c -o .task-build/target-standard
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/ibt-target-output.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   for build in standard; do
     printf 'TARGET_BUILD %s\n' "$build"

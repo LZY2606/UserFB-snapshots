@@ -279,7 +279,13 @@ extern const _WRegister _REGISTERS[];
 	I_XABORT = 1006, I_XADD = 945, I_XBEGIN = 1014, I_XCHG = 212, I_XEND = 1822,
 	I_XGETBV = 1798, I_XLAT = 399, I_XOR = 61, I_XORPD = 3113, I_XORPS = 3106,
 	I_XRSTOR = 4306, I_XRSTOR64 = 4314, I_XSAVE = 4282, I_XSAVE64 = 4289, I_XSAVEOPT = 4332,
-	I_XSAVEOPT64 = 4342, I_XSETBV = 1806, I__3DNOW = 10067
+	I_XSAVEOPT64 = 4342, I_XSETBV = 1806, I__3DNOW = 10067,
+	/*
+	 * CET indirect-branch-tracking entry instructions (F3 0F 1E FA / FB).
+	 * The values are byte offsets of the length prefix inside _MNEMONICS,
+	 * exactly like the entries above; the strings were appended after _3DNOW.
+	 */
+	I_ENDBR64 = 10075, I_ENDBR32 = 10084
 } _InstructionType;
 
 typedef enum {

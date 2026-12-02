@@ -83,6 +83,55 @@ static _DecodeType decode_get_effective_op_size(_DecodeType dt, _iflags decodedP
 	((src->field & D_COMPACT_DF) << (10 - 3)) | \
 	((src->field & D_COMPACT_OF) << (11 - 5)));
 
+/*
+ * CET Indirect Branch Tracking entry instructions.
+ * ENDBR64 is the canonical 4-byte encoding F3 0F 1E FA in 64-bit mode,
+ * ENDBR32 is F3 0F 1E FB in 32-bit mode. The opcode database shipped with
+ * this pinned diStorm release predates CET, so the generic trie drops these
+ * bytes as undecodable DB singles. Recognize the fixed encodings on the
+ * production decode path and hand back a real structured opcode identity
+ * (I_ENDBR64/I_ENDBR32) so callers check di->opcode instead of matching
+ * raw byte strings at the report layer.
+ * Returns 1 when the instruction was consumed and filled in, 0 otherwise.
+ */
+static int decode_endbr(_CodeInfo* ci, _DInst* di)
+{
+	const uint8_t* p = ci->code;
+
+	if (ci->codeLen < 4 || p[0] != 0xf3 || p[1] != 0x0f || p[2] != 0x1e)
+		return 0;
+
+	if (ci->dt == Decode64Bits && p[3] == 0xfa) {
+		memset(di, 0, sizeof(_DInst));
+		di->addr = ci->codeOffset & ci->addrMask;
+		di->opcode = I_ENDBR64;
+		di->size = 4;
+		di->base = R_NONE;
+		di->segment = R_NONE;
+		FLAG_SET_ADDRSIZE(di, Decode64Bits);
+		META_SET_ISC(di, ISC_INTEGER);
+		ci->code += 4;
+		ci->codeLen -= 4;
+		return 1;
+	}
+
+	if (ci->dt == Decode32Bits && p[3] == 0xfb) {
+		memset(di, 0, sizeof(_DInst));
+		di->addr = ci->codeOffset & ci->addrMask;
+		di->opcode = I_ENDBR32;
+		di->size = 4;
+		di->base = R_NONE;
+		di->segment = R_NONE;
+		FLAG_SET_ADDRSIZE(di, Decode32Bits);
+		META_SET_ISC(di, ISC_INTEGER);
+		ci->code += 4;
+		ci->codeLen -= 4;
+		return 1;
+	}
+
+	return 0;
+}
+
 /* If DECRES_SUCCESS is returned, CI is in sync, otherwise it loses sync. */
 /* Important note: CI is keeping track only for code and codeLen, in case of a failure caller has to restart on their own. */
 static _DecodeResult decode_inst(_CodeInfo* ci, _PrefixState* ps, const uint8_t* startCode, _DInst* di)
@@ -98,6 +147,10 @@ static _DecodeResult decode_inst(_CodeInfo* ci, _PrefixState* ps, const uint8_t*
 	/* The ModR/M byte of the current instruction. */
 	unsigned int modrm = 0;
 	int isPrefixed = 0;
+
+	/* Structured CET ENDBR identity before the legacy opcode trie. */
+	if (decode_endbr(ci, di))
+		return DECRES_SUCCESS;
 
 	ii = inst_lookup(ci, ps, &isPrefixed);
 	if (ii == NULL) goto _Undecodable;
