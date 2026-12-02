@@ -977,7 +977,14 @@ static void compute_scale_factors(const struct sbc_frame *frame,
     const int16_t (*sb_samples)[SBC_MAX_SAMPLES],
     int (*scale_factors)[SBC_MAX_SUBBANDS])
 {
-    for (int ich = 0; ich < 1 + (frame->mode != SBC_MODE_MONO); ich++)
+    /* Dual-channel channels are allocated independently : the caller invokes
+     * this routine once per channel, so only one channel is processed here,
+     * exactly like compute_nbits(). */
+    bool stereo_mode = frame->mode == SBC_MODE_STEREO ||
+                       frame->mode == SBC_MODE_JOINT_STEREO;
+    int nchannels = 1 + stereo_mode;
+
+    for (int ich = 0; ich < nchannels; ich++)
         for (int isb = 0; isb < frame->nsubbands; isb++) {
             unsigned m = 0;
 
@@ -1560,4 +1567,246 @@ int sbc_encode(struct sbc *sbc,
     put_crc(frame, data, size);
 
     return 0;
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Compressed-frame channel repacking (dual-channel <-> mono)
+ *
+ * The repacking operates on the coded scale factors and quantized sub-band
+ * samples only : no PCM decoding or re-encoding, and the bit allocation is
+ * never recomputed from audio. Headers, CRC and padding are regenerated for
+ * the target framing.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * One parsed channel payload : scale factors and, for every block/sub-band,
+ * the quantization width and the coded sample value (zero-width included).
+ */
+struct repack_channel
+{
+    int scf[SBC_MAX_SUBBANDS];
+    uint8_t nbits[SBC_MAX_SAMPLES];
+    uint16_t samples[SBC_MAX_SAMPLES];
+};
+
+/**
+ * Fully validate a frame and return its description and stored CRC
+ */
+static int repack_probe(const void *data, unsigned size,
+    struct sbc_frame *frame, int *crc)
+{
+    sbc_bits_t bits;
+
+    if (!data || size < SBC_HEADER_SIZE)
+        return -1;
+
+    sbc_setup_bits(&bits, SBC_BITS_READ, (void *)data, SBC_HEADER_SIZE);
+    if (!decode_header(&bits, frame, crc) || sbc_bits_error(&bits))
+        return -1;
+
+    if (size < sbc_get_frame_size(frame))
+        return -1;
+
+    return compute_crc(frame, data, size) != *crc;
+}
+
+/**
+ * Extract the coded payload of a validated frame, one structure per
+ * independent channel (mono : 1, dual-channel : 2). The sample widths come
+ * from the same allocation rules as the decoder, so zero-width sub-bands
+ * occupy no sample bits while still being recorded.
+ */
+static void repack_parse(const struct sbc_frame *frame, const void *data,
+    struct repack_channel channels[2])
+{
+    sbc_bits_t bits;
+
+    sbc_setup_bits(&bits, SBC_BITS_READ,
+        (void *)((uintptr_t)data + SBC_HEADER_SIZE),
+        sbc_get_frame_size(frame) - SBC_HEADER_SIZE);
+
+    SBC_WITH_BITS(&bits);
+
+    int nchannels = 1 + (frame->mode != SBC_MODE_MONO);
+    int nsubbands = frame->nsubbands;
+    int nbits[2][SBC_MAX_SUBBANDS];
+
+    for (int ich = 0; ich < nchannels; ich++)
+        for (int isb = 0; isb < nsubbands; isb++)
+            channels[ich].scf[isb] = SBC_GET_BITS("scale_factor", 4);
+
+    compute_nbits(frame, &channels[0].scf, nbits);
+    if (frame->mode == SBC_MODE_DUAL_CHANNEL)
+        compute_nbits(frame, &channels[1].scf, nbits + 1);
+
+    for (int iblk = 0; iblk < frame->nblocks; iblk++)
+        for (int ich = 0; ich < nchannels; ich++)
+            for (int isb = 0; isb < nsubbands; isb++) {
+                int idx = iblk * nsubbands + isb;
+                int nbit = nbits[ich][isb];
+
+                channels[ich].nbits[idx] = (uint8_t)nbit;
+                channels[ich].samples[idx] =
+                    (uint16_t)(nbit ? SBC_GET_BITS("audio_sample", nbit) : 0);
+            }
+
+    SBC_END_WITH_BITS();
+}
+
+/**
+ * Regenerate a frame around already coded channel payloads. The sample
+ * widths and values are emitted verbatim and the stream is byte-padded,
+ * then the header and CRC are written for the target framing.
+ */
+static int repack_write(const struct sbc_frame *frame,
+    const struct repack_channel channels[2], void *data, unsigned size)
+{
+    if (size < sbc_get_frame_size(frame))
+        return -1;
+
+    sbc_bits_t bits;
+
+    sbc_setup_bits(&bits, SBC_BITS_WRITE,
+        (void *)((uintptr_t)data + SBC_HEADER_SIZE),
+        sbc_get_frame_size(frame) - SBC_HEADER_SIZE);
+
+    SBC_WITH_BITS(&bits);
+
+    int nchannels = 1 + (frame->mode != SBC_MODE_MONO);
+    int nsubbands = frame->nsubbands;
+
+    for (int ich = 0; ich < nchannels; ich++)
+        for (int isb = 0; isb < nsubbands; isb++)
+            SBC_PUT_BITS("scale_factor", channels[ich].scf[isb], 4);
+
+    for (int iblk = 0; iblk < frame->nblocks; iblk++)
+        for (int ich = 0; ich < nchannels; ich++)
+            for (int isb = 0; isb < nsubbands; isb++) {
+                int idx = iblk * nsubbands + isb;
+                unsigned nbit = channels[ich].nbits[idx];
+
+                if (nbit)
+                    SBC_PUT_BITS("audio_sample",
+                        channels[ich].samples[idx], nbit);
+            }
+
+    int padding_nbits = 8 - (sbc_tell_bits(&bits) % 8);
+    SBC_PUT_BITS("padding_bits", 0, padding_nbits < 8 ? padding_nbits : 0);
+
+    SBC_END_WITH_BITS();
+    sbc_flush_bits(&bits);
+
+    sbc_setup_bits(&bits, SBC_BITS_WRITE, data, SBC_HEADER_SIZE);
+    encode_header(&bits, frame);
+    sbc_flush_bits(&bits);
+
+    return put_crc(frame, data, size);
+}
+
+/**
+ * Split a dual-channel frame into two mono frames
+ */
+int sbc_split_frame(const void *dual, unsigned dual_size,
+    void *left, unsigned left_cap, unsigned *left_size,
+    void *right, unsigned right_cap, unsigned *right_size)
+{
+    struct sbc_frame src, mono;
+    struct repack_channel channels[2];
+    int crc;
+
+    /* --- Validate the source frame --- */
+
+    if (repack_probe(dual, dual_size, &src, &crc))
+        return SBC_REPACK_ERR_FRAME;
+
+    if (src.msbc || src.mode != SBC_MODE_DUAL_CHANNEL)
+        return SBC_REPACK_ERR_MODE;
+
+    /* --- Check the target mono framing with the library rules, before
+     *     measuring the needed capacity --- */
+
+    mono = src;
+    mono.mode = SBC_MODE_MONO;
+
+    if (!check_frame(&mono))
+        return SBC_REPACK_ERR_PARAM;
+
+    unsigned mono_size = sbc_get_frame_size(&mono);
+
+    if (left_cap < mono_size || right_cap < mono_size)
+        return SBC_REPACK_ERR_CAPACITY;
+
+    /* --- Extract the coded payloads and regenerate both mono frames --- */
+
+    repack_parse(&src, dual, channels);
+
+    if (repack_write(&mono, channels, left, left_cap) ||
+        repack_write(&mono, channels + 1, right, right_cap))
+        return SBC_REPACK_ERR_CAPACITY;
+
+    if (left_size)
+        *left_size = mono_size;
+    if (right_size)
+        *right_size = mono_size;
+
+    return SBC_REPACK_OK;
+}
+
+/**
+ * Merge two mono frames into one dual-channel frame
+ */
+int sbc_merge_frame(const void *left, unsigned left_size,
+    const void *right, unsigned right_size,
+    void *dual, unsigned dual_cap, unsigned *dual_size)
+{
+    struct sbc_frame fl, fr, target;
+    struct repack_channel lch[2], rch[2], channels[2];
+    int crc_l, crc_r;
+
+    /* --- Validate both source frames --- */
+
+    if (repack_probe(left, left_size, &fl, &crc_l) ||
+        repack_probe(right, right_size, &fr, &crc_r))
+        return SBC_REPACK_ERR_FRAME;
+
+    if (fl.msbc || fl.mode != SBC_MODE_MONO ||
+        fr.msbc || fr.mode != SBC_MODE_MONO)
+        return SBC_REPACK_ERR_MODE;
+
+    /* --- The two tracks must share every framing parameter --- */
+
+    if (fl.freq != fr.freq || fl.nblocks != fr.nblocks ||
+        fl.nsubbands != fr.nsubbands || fl.bam != fr.bam ||
+        fl.bitpool != fr.bitpool)
+        return SBC_REPACK_ERR_MISMATCH;
+
+    /* --- Check the target dual-channel framing with the library rules --- */
+
+    target = fl;
+    target.mode = SBC_MODE_DUAL_CHANNEL;
+
+    if (!check_frame(&target))
+        return SBC_REPACK_ERR_PARAM;
+
+    unsigned out_size = sbc_get_frame_size(&target);
+
+    if (dual_cap < out_size)
+        return SBC_REPACK_ERR_CAPACITY;
+
+    /* --- Extract both coded payloads and regenerate the dual frame --- */
+
+    repack_parse(&fl, left, lch);
+    repack_parse(&fr, right, rch);
+
+    channels[0] = lch[0];
+    channels[1] = rch[0];
+
+    if (repack_write(&target, channels, dual, dual_cap))
+        return SBC_REPACK_ERR_CAPACITY;
+
+    if (dual_size)
+        *dual_size = out_size;
+
+    return SBC_REPACK_OK;
 }

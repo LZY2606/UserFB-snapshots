@@ -210,6 +210,71 @@ int sbc_encode(sbc_t *sbc,
     const struct sbc_frame *frame, void *data, unsigned size);
 
 
+/**
+ * Compressed-frame channel repacking status
+ *
+ * Repacking works directly on the coded scale factors and quantized
+ * sub-band samples, without any PCM decode / re-encode pass. Only plain
+ * SBC mono and dual-channel frames are supported.
+ */
+enum sbc_repack_status
+{
+    SBC_REPACK_OK = 0,
+
+    /* Unsupported channel mode : mSBC, stereo or joint-stereo */
+    SBC_REPACK_ERR_MODE = -1,
+
+    /* Invalid or unreadable input frame (bad header, size or CRC) */
+    SBC_REPACK_ERR_FRAME = -2,
+
+    /* Target frame parameters unsupported, e.g. the bitpool exceeds the
+     * maximum allowed once the same parameters are packed as mono /
+     * dual-channel. No parameter is lowered, no sample is reallocated. */
+    SBC_REPACK_ERR_PARAM = -3,
+
+    /* Merge : the two mono frames disagree on sampling frequency, number
+     * of blocks / sub-bands, allocation method or bitpool */
+    SBC_REPACK_ERR_MISMATCH = -4,
+
+    /* An output buffer is smaller than the regenerated frame */
+    SBC_REPACK_ERR_CAPACITY = -5,
+};
+
+/**
+ * Split a dual-channel SBC frame into two independently decodable mono
+ * frames, preserving each channel scale factors and quantized samples
+ * (including zero-width sub-bands). Header, CRC and padding of both mono
+ * frames are regenerated.
+ *
+ * On any error, neither output buffer nor the output lengths are touched.
+ *
+ * dual, dual_size     Source dual-channel frame
+ * left/right, *_cap   Output mono frame buffers and capacities
+ * left/right_size     Optional output of the written frame size (NULL ok)
+ * return              SBC_REPACK_OK, or a SBC_REPACK_ERR_* value
+ */
+int sbc_split_frame(const void *dual, unsigned dual_size,
+    void *left, unsigned left_cap, unsigned *left_size,
+    void *right, unsigned right_cap, unsigned *right_size);
+
+/**
+ * Merge two mono SBC frames into one dual-channel frame. Both inputs must
+ * share the sampling frequency, number of blocks and sub-bands, allocation
+ * method and bitpool. Coded scale factors and quantized samples are packed
+ * verbatim; the dual-channel header, CRC and padding are regenerated.
+ *
+ * On any error, the output buffer and length are not touched.
+ *
+ * left/right, *_size  Source mono frames
+ * dual, dual_cap      Output dual-channel frame buffer and capacity
+ * dual_size           Optional output of the written frame size (NULL ok)
+ * return              SBC_REPACK_OK, or a SBC_REPACK_ERR_* value
+ */
+int sbc_merge_frame(const void *left, unsigned left_size,
+    const void *right, unsigned right_size,
+    void *dual, unsigned dual_cap, unsigned *dual_size);
+
+
 #ifdef __cplusplus
 }
 #endif
