@@ -33,6 +33,7 @@ set(
   polygon.cpp
   properties.cpp
   quickhull.cpp
+  refinement_atlas.cpp
   sdf.cpp
   smoothing.cpp
   sort.cpp

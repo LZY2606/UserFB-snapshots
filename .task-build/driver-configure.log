@@ -1,0 +1,40 @@
+-- ====================================
+-- Manifold Build Configuration Summary
+-- ====================================
+--  
+-- Environment: macOS
+--  
+-- CMAKE_VERSION:                 4.3.3
+-- CMAKE_TOOLCHAIN_FILE:          
+-- CMAKE_GENERATOR:               Unix Makefiles
+-- CPACK_CMAKE_GENERATOR:         
+-- CMAKE_BUILD_TYPE:              Release
+-- CMAKE_PREFIX_PATH:             
+-- CMAKE_CXX_COMPILER_ID:         AppleClang
+-- CMAKE_CXX_COMPILER_VERSION:    21.0.0.21000401
+-- CMAKE_OSX_DEPLOYMENT_TARGET:   
+-- CMAKE_OSX_ARCHITECTURES:       
+-- BUILD_SHARED_LIBS:             OFF
+--  
+-- MANIFOLD_VERSION:              3.5.1
+-- MANIFOLD_PAR:                  OFF
+-- MANIFOLD_TEST:                 OFF
+-- MANIFOLD_DEBUG:                OFF
+-- MANIFOLD_ASSERT:               OFF
+-- MANIFOLD_CBIND:                OFF
+-- MANIFOLD_PYBIND:               OFF
+-- MANIFOLD_JSBIND:               OFF
+-- MANIFOLD_FLAGS:                -Wall;-Wno-unknown-warning-option;-Wno-unused;-Wno-shorten-64-to-32;-Wno-sign-compare;-Wno-alloc-size-larger-than;-O3;-ffp-contract=off;-fexcess-precision=standard
+-- MANIFOLD_COMPILE_OPTIONS:      -Wall;-Wno-unknown-warning-option;-Wno-unused;-Wno-shorten-64-to-32;-Wno-sign-compare;-Wno-alloc-size-larger-than;-O3;-ffp-contract=off;-fexcess-precision=standard
+-- MANIFOLD_LINK_OPTIONS:         
+-- MANIFOLD_DOWNLOADS:            ON
+-- MANIFOLD_USE_BUILTIN_TBB:      OFF
+-- MANIFOLD_USE_BUILTIN_NANOBIND: OFF
+-- MANIFOLD_FUZZ:                 OFF
+-- TRACY_ENABLE:                  OFF
+-- TRACY_MEMORY_USAGE:            OFF
+-- ASSIMP_ENABLE:                 OFF
+--  
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/Z20079/attempts/20261202T161427611831Z/repo/.task-build/target-7f426dd715e5479e15422512495cbb8efcf21a4861582b6e6957ca8654d1b5a3

@@ -421,6 +421,7 @@ Manifold Manifold::Simplify(double tolerance) const {
   if (leafImpl->status_ != Error::NoError)
     return PropagateStatus(leafImpl->status_);
   auto impl = std::make_shared<Impl>(*leafImpl);
+  impl->ClearRefinementAtlas();  // terminal boundary (Simplify)
   impl->RemoveDegenerates();
   impl->Decimate(tolerance);
   impl->SortGeometry();
@@ -651,6 +652,7 @@ Manifold Manifold::Warp(std::function<void(vec3&)> warpFunc) const {
   if (oldImpl->status_ != Error::NoError)
     return PropagateStatus(oldImpl->status_);
   auto pImpl = std::make_shared<Impl>(*oldImpl);
+  pImpl->ClearRefinementAtlas();  // terminal boundary (non-affine Warp)
   pImpl->Warp(warpFunc);
   return Manifold(std::make_shared<CsgLeafNode>(pImpl));
 }
@@ -671,6 +673,7 @@ Manifold Manifold::WarpBatch(
   if (oldImpl->status_ != Error::NoError)
     return PropagateStatus(oldImpl->status_);
   auto pImpl = std::make_shared<Impl>(*oldImpl);
+  pImpl->ClearRefinementAtlas();  // terminal boundary (non-affine WarpBatch)
   pImpl->WarpBatch(warpFunc);
   return Manifold(std::make_shared<CsgLeafNode>(pImpl));
 }
@@ -821,6 +824,7 @@ Manifold Manifold::SmoothByNormals(int normalIdx) const {
     return PropagateStatus(leafImpl->status_);
   if (normalIdx < 0) return Invalid();
   auto pImpl = std::make_shared<Impl>(*leafImpl);
+  pImpl->ClearRefinementAtlas();  // terminal boundary (SmoothByNormals)
   if (!IsEmpty()) {
     pImpl->CreateTangents(normalIdx);
   }
@@ -846,6 +850,9 @@ Manifold Manifold::Refine(int n) const {
   if (leafImpl->status_ != Error::NoError)
     return PropagateStatus(leafImpl->status_);
   auto pImpl = std::make_shared<Impl>(*leafImpl);
+  // Terminal boundary: the legacy Refine drops any refinement atlas, even when
+  // the geometry ends up unchanged (n <= 1 is a documented no-op).
+  pImpl->ClearRefinementAtlas();
   if (n > 1) {
     pImpl->Refine([n](vec3, vec4, vec4) { return n - 1; }, false, ctx.get());
   }
@@ -873,6 +880,7 @@ Manifold Manifold::RefineToLength(double length) const {
     return PropagateStatus(leafImpl->status_);
   if (!(length > 0)) return Invalid();
   auto pImpl = std::make_shared<Impl>(*leafImpl);
+  pImpl->ClearRefinementAtlas();  // terminal boundary
   pImpl->Refine(
       [length](vec3 edge, vec4, vec4) {
         return ToDivisions(la::length(edge) / length);
@@ -904,6 +912,7 @@ Manifold Manifold::RefineToTolerance(double tolerance) const {
     return PropagateStatus(leafImpl->status_);
   if (!(tolerance > 0)) return Invalid();
   auto pImpl = std::make_shared<Impl>(*leafImpl);
+  pImpl->ClearRefinementAtlas();  // terminal boundary
   if (!pImpl->halfedgeTangent_.empty()) {
     pImpl->Refine(
         [tolerance](vec3 edge, vec4 tangentStart, vec4 tangentEnd) {

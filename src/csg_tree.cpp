@@ -154,6 +154,10 @@ size_t CsgLeafNode::NumVert() const {
 }
 
 std::shared_ptr<CsgLeafNode> ImplToLeaf(Manifold::Impl&& impl) {
+  // Boolean / Compose are terminal refinement-atlas boundaries: their result
+  // is a fresh mesh that does not inherit the parametric lineage of the
+  // inputs, even on fast paths that reuse an input's Impl unchanged.
+  impl.ClearRefinementAtlas();
   return std::make_shared<CsgLeafNode>(
       std::make_shared<Manifold::Impl>(std::move(impl)));
 }

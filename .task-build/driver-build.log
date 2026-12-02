@@ -1,0 +1,6 @@
+[ 89%] Built target manifold
+[ 96%] Building CXX object CMakeFiles/task_driver.dir/Users/lzy/pro/UserFB/workspace/Z20079/attempts/20261202T161427611831Z/repo/test/refinement_atlas.cpp.o
+[ 96%] Building CXX object CMakeFiles/task_driver.dir/driver.c.o
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+[100%] Linking CXX executable task_driver
+[100%] Built target task_driver

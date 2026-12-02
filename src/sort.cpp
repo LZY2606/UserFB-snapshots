@@ -529,6 +529,9 @@ void Manifold::Impl::GatherFaces(const Vec<int>& faceNew2Old,
              ReindexFace{halfedge_, halfedgeTangent_, oldHalfedge,
                          oldHalfedgeTangent, faceNew2Old, faceOld2New});
   if (IsCancelled(ctx)) return;
+
+  // Keep the refinement atlas corner map aligned with the reordered faces.
+  ReorderRefinementFaces(faceNew2Old);
 }
 
 void Manifold::Impl::GatherFaces(const Impl& old, const Vec<int>& faceNew2Old,

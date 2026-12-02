@@ -15,15 +15,22 @@
 #pragma once
 #include <algorithm>
 #include <map>
+#include <memory>
 
 #include "collider.h"
 #include "execution_impl.h"
 #include "manifold/common.h"
 #include "manifold/manifold.h"
+#include "manifold/refinement_atlas.h"
 #include "shared.h"
 #include "vec.h"
 
 namespace manifold {
+
+// Owned parametric atlas used by RefinePreservingSurface. Defined in
+// refinement_atlas.cpp; Impl only ever holds it through a shared_ptr so the
+// complete type is not needed here.
+struct RefinementAtlas;
 
 /** @ingroup Private */
 struct Manifold::Impl {
@@ -67,6 +74,11 @@ struct Manifold::Impl {
   Vec<vec4> halfedgeTangent_;
   MeshRelationD meshRelation_;
   Collider collider_;
+  // Refinement atlas backing RefinePreservingSurface. Null when no atlas is
+  // held. Shared so forking copies (copy ctor / affine transforms) reuse the
+  // immutable root patches; the per-mesh corner map lives inside the atlas and
+  // is copied or re-mapped by refinement_atlas.cpp. Terminal ops clear it.
+  std::shared_ptr<RefinementAtlas> refinementAtlas_;
 
   static std::atomic<uint32_t> meshIDCounter_;
   static uint32_t ReserveIDs(uint32_t);
@@ -245,8 +257,19 @@ struct Manifold::Impl {
   ivec4 GetHalfedges(int tri) const;
   BaryIndices GetIndices(int halfedge) const;
   void FillRetainedVerts(Vec<Barycentric>& vertBary) const;
+  // Optional per-corner trace of a Subdivide() pass. cornerFace gives the
+  // pre-subdivision face each new triangle corner came from and cornerBary its
+  // local weights over that face's corners (3 components for a triangle, 4 for
+  // an interior-marked quad), in output triVerts corner order. Both arrays have
+  // 3 * NumTri() entries after the subdivision. Nullptrs disable tracking, so
+  // the regular Refine path is unchanged.
+  struct SubdivideTracking {
+    Vec<int> cornerFace;
+    Vec<vec4> cornerBary;
+  };
   Vec<Barycentric> Subdivide(std::function<int(vec3, vec4, vec4)>,
-                             bool = false);
+                             bool = false,
+                             SubdivideTracking* tracking = nullptr);
 
   // smoothing.cpp
   bool IsMarkedInsideQuad(int halfedge) const;
@@ -261,6 +284,22 @@ struct Manifold::Impl {
 
   void Refine(std::function<int(vec3, vec4, vec4)>, bool = false,
               ExecutionContext::Impl* ctx = nullptr);
+
+  // refinement_atlas.cpp
+  // Surface-preserving refinement entry; builds the atlas on first use and
+  // re-evaluates root patches on every later call.
+  void RefinePreservingSurface(int n, ExecutionContext::Impl* ctx = nullptr);
+  // Composes a reversible affine transform onto an existing atlas (evaluate on
+  // the original patch first, then transform). invert means the transform has a
+  // negative determinant, so triangle winding was reversed.
+  void TransformRefinementAtlas(const mat3x4& transform, bool invert);
+  // Terminal boundary: forget any atlas.
+  void ClearRefinementAtlas();
+  // Reorder the per-face atlas entries to follow a SortGeometry face gather
+  // (new face i comes from old face faceNew2Old[i]).
+  void ReorderRefinementFaces(const Vec<int>& faceNew2Old);
+  size_t RefinementSourceFaceCount() const;
+  std::vector<RefinementCorner> GetRefinementCorners() const;
 
   // quickhull.cpp
   void Hull(VecView<const vec3> vertPos, ExecutionContext::Impl* ctx = nullptr);

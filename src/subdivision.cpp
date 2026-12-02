@@ -509,7 +509,8 @@ void Manifold::Impl::FillRetainedVerts(Vec<Barycentric>& vertBary) const {
  * (smoothing).
  */
 Vec<Barycentric> Manifold::Impl::Subdivide(
-    std::function<int(vec3, vec4, vec4)> edgeDivisions, bool keepInterior) {
+    std::function<int(vec3, vec4, vec4)> edgeDivisions, bool keepInterior,
+    SubdivideTracking* tracking) {
   halfedge_.MakeUnique();
   Vec<TmpEdge> edges = CreateTmpEdges(halfedge_);
   const int numVert = NumVert();
@@ -725,6 +726,41 @@ Vec<Barycentric> Manifold::Impl::Subdivide(
       });
   meshRelation_.triRef = std::move(triRef);
   faceNormal_ = std::move(faceNormal);
+
+  if (tracking != nullptr) {
+    // Trace every output corner back to its pre-subdivision face and its local
+    // weights in that face's GetHalfedges() corner frame. The partition's own
+    // vertBary is in a canonical frame; rIdx (computed the same way as for the
+    // interior Barycentric above) maps face-frame slots onto partition slots.
+    // triVerts holds one ivec3 per output triangle, so the per-corner arrays
+    // need three times as many entries.
+    const size_t numCorner = 3 * triVerts.size();
+    tracking->cornerFace.resize_nofill(numCorner);
+    tracking->cornerBary.resize_nofill(numCorner);
+    for (int tri = 0; tri < numTri; ++tri) {
+      const ivec4 halfedges = faceHalfedges[tri];
+      if (halfedges[0] < 0) continue;  // upper half of a quad
+      const Partition& part = subTris[tri];
+      const ivec4 idx = part.idx;
+      const ivec4 vIdx = halfedges[3] >= 0 || idx[1] == Next3(idx[0])
+                             ? idx
+                             : ivec4(idx[2], idx[0], idx[1], idx[3]);
+      ivec4 rIdx;
+      for (const int i : {0, 1, 2, 3}) rIdx[vIdx[i]] = i;
+      const int nCorner = halfedges[3] >= 0 ? 4 : 3;
+      const int outBase = triOffset[tri];
+      for (int k = 0; k < static_cast<int>(part.triVert.size()); ++k) {
+        for (int j = 0; j < 3; ++j) {
+          const vec4 bary = part.vertBary[part.triVert[k][j]];
+          vec4 faceBary(0.0);
+          for (int c = 0; c < nCorner; ++c) faceBary[c] = bary[rIdx[c]];
+          const int out = 3 * (outBase + k) + j;
+          tracking->cornerFace[out] = tri;
+          tracking->cornerBary[out] = faceBary;
+        }
+      }
+    }
+  }
 
   Vec<vec3> newVertPos(vertBary.size());
   for_each_n(policy, countAt(0), vertBary.size(),

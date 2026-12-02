@@ -21,6 +21,7 @@
 
 #include "manifold/common.h"
 #include "manifold/mesh.h"
+#include "manifold/refinement_atlas.h"
 #include "manifold/vec_view.h"
 
 namespace manifold {
@@ -263,6 +264,28 @@ class Manifold {
   Manifold RefineToLength(double) const;
   Manifold RefineToTolerance(double) const;
   Manifold SmoothByNormals(int normalIdx = 0) const;
+
+  /**
+   * @name Refinement atlas
+   * Surface-preserving refinement with a parametric atlas back to the
+   * original smooth patches.
+   */
+  ///@{
+  /// Refines like Refine, but keeps an atlas of the original surface patches
+  /// so repeated calls keep evaluating the original smooth surface instead of
+  /// re-fitting tangents to the refined triangles. Reversible affine
+  /// transforms (Translate, Rotate, Scale, Mirror, Transform) compose into the
+  /// atlas; the documented terminal operations (Refine family, Warp, Booleans,
+  /// Compose, Simplify, SmoothByNormals, ...) drop it. n must be in [1, 16];
+  /// n == 1 establishes the sources without changing the geometry.
+  Manifold RefinePreservingSurface(int n) const;
+  /// Number of distinct root patches currently held by the atlas, or 0 when
+  /// this manifold holds no atlas.
+  size_t RefinementSourceFaceCount() const;
+  /// Per-corner parametric sources in GetMeshGL64() triVerts corner order
+  /// (triangles * 3 entries), or an empty vector when no atlas is held.
+  std::vector<RefinementCorner> GetRefinementCorners() const;
+  ///@}
   ///@}
 
   /** @name Convex Hull

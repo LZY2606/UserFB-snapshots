@@ -528,6 +528,7 @@ void Manifold::Impl::MakeEmpty(Error status) {
   halfedgeTangent_.clear();
   meshRelation_ = MeshRelationD();
   collider_ = {};
+  refinementAtlas_.reset();
   status_ = status;
 }
 
@@ -620,6 +621,11 @@ Manifold::Impl Manifold::Impl::Transform(const mat3x4& transform_) const {
       result.collider_.UpdateBoxes(faceBox);
     }
   }
+  // Reversible affine transforms keep the lineage: evaluate the original
+  // patch first, then apply the accumulated transform. Negative-determinant
+  // transforms also reorder the corner lineage to follow the flipped winding.
+  result.refinementAtlas_ = refinementAtlas_;
+  result.TransformRefinementAtlas(transform_, invert);
   return result;
 }
 
