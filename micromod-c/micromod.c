@@ -15,6 +15,7 @@ struct note {
 
 struct instrument {
 	unsigned char volume, fine_tune;
+	unsigned long sample_length;
 	unsigned long loop_start, loop_length;
 	signed char *sample_data;
 };
@@ -28,6 +29,9 @@ struct channel {
 	unsigned char vibrato_type, vibrato_phase, vibrato_speed, vibrato_depth;
 	unsigned char tremolo_type, tremolo_phase, tremolo_speed, tremolo_depth;
 	signed char tremolo_add, vibrato_add, arpeggio_add;
+	/* Cubic interpolation timeline state: 0 = first pass before the
+	   phase has crossed the loop end, 1 = periodic loop phase. */
+	unsigned char interp_crossed;
 };
 
 static const unsigned short fine_tuning[] = {
@@ -53,6 +57,8 @@ static struct instrument instruments[ 32 ];
 static long sample_rate, gain, c2_rate, tick_len, tick_offset;
 static long pattern, break_pattern, row, next_row, tick;
 static long speed, pl_count, pl_channel, random_seed;
+/* 0 = original nearest sample lookup (default), 1 = Catmull-Rom. */
+static long interpolation_mode = 0;
 
 static struct channel channels[ MAX_CHANNELS ];
 
@@ -163,6 +169,144 @@ static void tremolo( struct channel *chan ) {
 	chan->tremolo_add = waveform( chan->tremolo_phase, chan->tremolo_type ) * chan->tremolo_depth >> 6;
 }
 
+/*
+	Begin a new sample timeline at fixed-point position start_fp.
+	This is called by the original player's re-trigger / sample-start
+	paths, so a new note, effect 0x09 offset or effect 0x19 retrig all
+	restart the interpolation boundary state. In cubic mode a start at
+	or beyond the active loop end is folded back into the loop and the
+	channel is marked as already past the first crossing.
+*/
+static void channel_start_position( struct channel *chan, unsigned long start_fp ) {
+	struct instrument *ins;
+	chan->sample_idx = start_fp;
+	chan->interp_crossed = 0;
+	if( interpolation_mode && chan->instrument > 0 && chan->instrument < 32 ) {
+		ins = &instruments[ chan->instrument ];
+		if( ins->loop_length > FP_ONE ) {
+			unsigned long l0 = ins->loop_start;
+			unsigned long llen = ins->loop_length;
+			if( start_fp >= l0 + llen ) {
+				chan->sample_idx = l0 + ( ( start_fp - l0 ) % llen );
+				chan->interp_crossed = 1;
+			}
+		}
+	}
+}
+
+/*
+	Fetch one support sample at raw integer sample coordinate q for the
+	cubic interpolator, applying the loop boundary rules documented in
+	micromod.h. Non-looping samples and raw edges are zero extended.
+*/
+static long interp_fetch( struct channel *chan, long q ) {
+	struct instrument *ins = &instruments[ chan->instrument ];
+	long sample_count = (long) ins->sample_length;
+	long l0 = (long) ( ins->loop_start >> FP_SHIFT );
+	long llen = (long) ( ins->loop_length >> FP_SHIFT );
+	signed char *sdat = ins->sample_data;
+	if( llen > 0 ) {
+		long l1 = l0 + llen;
+		if( chan->interp_crossed ) {
+			/* Phase has wrapped: every support point is periodic. */
+			long r = q - l0;
+			r %= llen;
+			if( r < 0 ) r += llen;
+			q = l0 + r;
+		} else if( q >= l1 ) {
+			/* First pass, forward support past the loop end: continue
+			   from the loop start. The modulo guard also covers a step
+			   whose support reach lands several periods ahead. */
+			q = l0 + ( q - l1 );
+			if( q >= l1 ) {
+				long r = ( q - l0 ) % llen;
+				if( r < 0 ) r += llen;
+				q = l0 + r;
+			}
+		}
+	}
+	if( q < 0 || q >= sample_count ) return 0;
+	return (long) sdat[ q ];
+}
+
+/*
+	Evaluate the four-point Catmull-Rom formula exactly in integer fixed
+	point. With t = frac / FP_ONE (frac in [0, FP_ONE)),
+
+	  v = b + N / (2 * FP_ONE^3),
+	  N = (c-a)*frac*FP_ONE^2 + A*frac^2*FP_ONE + B*frac^3,
+	  A = 2a-5b+4c-d, B = -a+3b-3c+d.
+
+	The result is rounded to the nearest integer sample (ties away from
+	zero), matching the integer domain of the original sample lookup.
+*/
+static long catmull_rom_sample( long a, long b, long c, long d, unsigned int frac ) {
+	long long f = (long long) frac;
+	long long q = (long long) FP_ONE;
+	long long A = 2*a - 5*b + 4*c - d;
+	long long B = -a + 3*b - 3*c + d;
+	long long num = (long long) b * ( 2 * q * q * q )
+	              + ( c - a ) * f * q * q
+	              + A * f * f * q
+	              + B * f * f * f;
+	long long den = 2 * q * q * q;
+	long long result = num / den;
+	long long rem = num % den;
+	if( rem > 0 ) {
+		if( rem * 2 >= den ) result++;
+	} else if( rem < 0 ) {
+		if( ( -rem ) * 2 >= den ) result--;
+	}
+	return (long) result;
+}
+
+/*
+	Cubic interpolation equivalent of resample(). One output frame is
+	evaluated at the channel's current logical phase; the phase always
+	advances by chan->step, including silent/muted/NULL frames, so loop
+	crossing state stays synchronised with frame-by-frame playback.
+*/
+static void resample_interp( struct channel *chan, short *buf, long offset, long count ) {
+	unsigned long sidx = chan->sample_idx;
+	unsigned long step = chan->step;
+	unsigned char crossed = chan->interp_crossed;
+	unsigned long buf_idx = (unsigned long) offset << 1;
+	unsigned long buf_end = (unsigned long) ( offset + count ) << 1;
+	short ampl = buf && !chan->mute ? chan->ampl : 0;
+	short lamp = ampl * ( 127 - chan->panning ) >> 5;
+	short ramp = ampl * chan->panning >> 5;
+	struct instrument *ins = &instruments[ chan->instrument ];
+	unsigned long loop_end_fp = ins->loop_start + ins->loop_length;
+	int looping = ins->loop_length > FP_ONE;
+	while( buf_idx < buf_end ) {
+		long p = (long) ( sidx >> FP_SHIFT );
+		unsigned int frac = (unsigned int) ( sidx & FP_MASK );
+		long a = interp_fetch( chan, p - 1 );
+		long b = interp_fetch( chan, p );
+		long c = interp_fetch( chan, p + 1 );
+		long d = interp_fetch( chan, p + 2 );
+		long value = catmull_rom_sample( a, b, c, d, frac );
+		if( lamp || ramp ) {
+			if( lamp && ramp ) {
+				/* Mix both channels with the original gain path. */
+				buf[ buf_idx ]     += value * lamp >> 2;
+				buf[ buf_idx + 1 ] += value * ramp >> 2;
+			} else if( lamp ) {
+				/* Fully left-panned: original one-sided path. */
+				buf[ buf_idx ] += value * ampl;
+			} else {
+				/* Fully right-panned: original one-sided path. */
+				buf[ buf_idx + 1 ] += value * ampl;
+			}
+		}
+		buf_idx += 2;
+		sidx += step;
+		if( looping && !crossed && sidx >= loop_end_fp ) crossed = 1;
+	}
+	chan->sample_idx = sidx;
+	chan->interp_crossed = crossed;
+}
+
 static void trigger( struct channel *channel ) {
 	long period, ins;
 	ins = channel->note.instrument;
@@ -185,7 +329,7 @@ static void trigger( struct channel *channel ) {
 		if( channel->note.effect != 0x3 && channel->note.effect != 0x5 ) {
 			channel->instrument = channel->assigned;
 			channel->period = channel->porta_period;
-			channel->sample_idx = ( channel->sample_offset << FP_SHIFT );
+			channel_start_position( channel, ( channel->sample_offset << FP_SHIFT ) );
 			if( channel->vibrato_type < 4 ) channel->vibrato_phase = 0;
 			if( channel->tremolo_type < 4 ) channel->tremolo_phase = 0;
 		}
@@ -342,7 +486,7 @@ static void channel_tick( struct channel *chan ) {
 		case 0x19: /* Retrig.*/
 			if( chan->fx_count >= param ) {
 				chan->fx_count = 0;
-				chan->sample_idx = 0;
+				channel_start_position( chan, 0 );
 			}
 			break;
 		case 0x1C: /* Note Cut.*/
@@ -410,6 +554,10 @@ static long sequence_tick( void ) {
 }
 
 static void resample( struct channel *chan, short *buf, long offset, long count ) {
+	if( interpolation_mode ) {
+		resample_interp( chan, buf, offset, count );
+		return;
+	}
 	unsigned long epos;
 	unsigned long buf_idx = offset << 1;
 	unsigned long buf_end = ( offset + count ) << 1;
@@ -534,6 +682,7 @@ long micromod_initialise( signed char *data, long sampling_rate ) {
 		}
 		inst->loop_start = loop_start << FP_SHIFT;
 		inst->loop_length = loop_length << FP_SHIFT;
+		inst->sample_length = (unsigned long) sample_length;
 		inst->sample_data = module_data + sample_data_offset;
 		sample_data_offset += sample_length;
 	}
@@ -641,6 +790,19 @@ long micromod_mute_channel( long channel ) {
 */
 void micromod_set_gain( long value ) {
 	gain = value;
+}
+
+/*
+	Set the sample interpolation mode. See micromod.h for the option and
+	the loop/edge boundary semantics. Changing the mode only selects the
+	sampler; it never resets channel timelines.
+*/
+void micromod_set_interpolation( long mode ) {
+	interpolation_mode = mode ? 1 : 0;
+}
+
+long micromod_get_interpolation( void ) {
+	return interpolation_mode;
 }
 
 /*
