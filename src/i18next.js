@@ -589,6 +589,19 @@ class I18n extends EventEmitter {
     return this.translator.translate(...args);
   }
 
+  /**
+   * Structured variant of t(): returns an array of text nodes (`{ node: 'text', value }`) and
+   * slot nodes (`{ node: 'slot', slot, component, children }`), for renderers that need to place
+   * links, emphasis or other components without handing a whole sentence to innerHTML.
+   */
+  tParts(...args) {
+    if (!this.translator) {
+      this.logger.warn('tParts: called before init(); returning an empty parts array');
+      return [];
+    }
+    return this.translator.translateParts(...args);
+  }
+
   exists(...args) {
     return this.translator?.exists(...args);
   }

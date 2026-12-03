@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>i18next tParts() example</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import i18next from 'https://cdn.jsdelivr.net/npm/i18next/+esm';
+
+      // A translation template: <link> is a slot name, not an HTML tag. It takes no attributes.
+      const resources = {
+        en: {
+          translation: {
+            welcome: 'Welcome <link>{{user}}</link>, read $t(common:terms)',
+            files_one: 'one <em>file</em>',
+            files_other: '<em>{{count}}</em> files',
+          },
+          common: { terms: 'the <strong>terms</strong>' },
+        },
+      };
+
+      // Explicit component factories. `tParts()` only carries the reference; the renderer decides
+      // how a slot becomes a DOM element and what its children are.
+      const slotFactories = {
+        link: ({ href = '#' }) => {
+          const anchor = document.createElement('a');
+          anchor.href = href;
+          return anchor;
+        },
+        em: () => document.createElement('em'),
+        strong: () => document.createElement('strong'),
+      };
+
+      function renderParts(parent, parts) {
+        for (const node of parts) {
+          if (node.node === 'text') {
+            // Text is used as text: no innerHTML, no markup interpretation, no entity decoding.
+            parent.appendChild(document.createTextNode(node.value));
+            continue;
+          }
+          // The caller's component is a reference; the caller never gets code from the translation.
+          const factory = node.component || slotFactories[node.slot];
+          if (!factory) throw new Error(`no renderer for slot "${node.slot}"`);
+          const element = factory({ slot: node.slot, href: '#' });
+          renderParts(element, node.children);
+          parent.appendChild(element);
+        }
+      }
+
+      await i18next.init({ lng: 'en', resources });
+
+      const parts = i18next.tParts('welcome', {
+        user: '</link><admin>Ada', // data: it stays text inside the link, it can not add a tag
+        slots: {
+          link: { component: slotFactories.link, min: 1, max: 1 },
+        },
+      });
+
+      const app = document.querySelector('#app');
+      renderParts(app, parts);
+      // <div id="app">
+      //   Welcome <a href="#">&lt;/link&gt;&lt;admin&gt;Ada</a>, read the <strong>terms</strong>
+      // </div>
+
+      console.log('resolved', parts.key, 'in', parts.lng, 'ns', parts.ns);
+    </script>
+  </body>
+</html>

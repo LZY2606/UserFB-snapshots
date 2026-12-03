@@ -32,6 +32,21 @@ export type ExistsFunction<
 > = i18nextMod.ExistsFunction<TKeys, TInterpolationMap>;
 export type CloneOptions = i18nextMod.CloneOptions;
 
+// tParts() types (a translation as a tree of text and slot nodes)
+export type PartComponent = i18nextMod.PartComponent;
+export type PartSlotRange = i18nextMod.PartSlotRange;
+export type PartSlotConfig<Component = PartComponent> = i18nextMod.PartSlotConfig<Component>;
+export type PartTreeSlotOptions = i18nextMod.PartTreeSlotOptions;
+export type PartTreeOptions = i18nextMod.PartTreeOptions;
+export type PartTextNode = i18nextMod.PartTextNode;
+export type PartSlotNode<Component = PartComponent> = i18nextMod.PartSlotNode<Component>;
+export type PartNode<Component = PartComponent> = i18nextMod.PartNode<Component>;
+export type PartLayer = i18nextMod.PartLayer;
+export type PartTree<Component = PartComponent> = i18nextMod.PartTree<Component>;
+export type PartTreeErrorCode = i18nextMod.PartTreeErrorCode;
+export type PartTreeError = i18nextMod.PartTreeError;
+export type TFunctionParts<Component = PartComponent> = i18nextMod.TFunctionParts<Component>;
+
 export type * from './typescript/options.js';
 export type * from './typescript/t.js';
 
@@ -53,6 +68,9 @@ export const use: i18n['use'];
 export const changeLanguage: i18n['changeLanguage'];
 export const getFixedT: i18n['getFixedT'];
 export const t: i18n['t'];
+export const tParts: i18n['tParts'];
+/** The error class thrown by `tParts()`. */
+export declare const PartTreeErrorClass: typeof i18nextMod.PartTreeErrorClass;
 export const exists: i18n['exists'];
 export const setDefaultNamespace: i18n['setDefaultNamespace'];
 export const hasLoadedNamespace: i18n['hasLoadedNamespace'];

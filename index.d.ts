@@ -305,6 +305,144 @@ export interface CloneOptions extends InitOptions {
 
 export interface CustomInstanceExtensions {}
 
+// ---------------------------------------------------------------------------
+// tParts(): a translation as a tree of text and slot nodes
+//
+// The translation template may contain `<name>...</name>` markers. Those markers are slot names
+// the caller registered, not HTML tags: they take no attributes, they can not call methods and
+// they only mark where the caller's component belongs. Interpolation values and formatter
+// results are opaque text and never become slot or nesting nodes.
+// ---------------------------------------------------------------------------
+
+/**
+ * A caller-owned component reference. `tParts()` puts the reference in the tree and never calls it,
+ * so this can be a function, a class, an object or any other value the renderer understands.
+ */
+export type PartComponent = unknown;
+
+/**
+ * One occurrence range for a slot, checked on the synthesized tree after the selected plural and
+ * context branch and all nested translations have been resolved:
+ * - `min`: the slot must occur at least this often (default 0)
+ * - `max`: the slot must occur at most this often (default `Infinity`)
+ */
+export interface PartSlotRange {
+  min?: number;
+  max?: number;
+}
+
+/**
+ * A slot registration: the component itself (any reference the renderer understands, never called
+ * by tParts()), or a description `{ component?, render?, min?, max? }` with an occurrence range.
+ * `{ min, max }` alone registers a range; its component is `slotComponents[name]`.
+ * It is typed permissively because a component can be a function, class, object or any value.
+ */
+export type PartSlotConfig<Component = PartComponent> =
+  | Component
+  | { component?: Component; render?: Component; min?: number; max?: number };
+
+export interface PartTreeSlotOptions {
+  /**
+   * The slot registrations for this call: `slots: { name: Component }` or
+   * `slots: { name: { component, min, max } }`. A name that is registered here is valid in the
+   * template; a tag with an unregistered name is an `unknown-slot` error.
+   */
+  slots?: Record<string, PartSlotConfig>;
+  /** Components matched to a `slots: { name: { min, max } }` range, or declared on their own. */
+  slotComponents?: Record<string, PartComponent>;
+}
+
+/**
+ * Options for `tParts()`. All `t()` options are accepted (namespace, language and fallback,
+ * `count`, `context`, `defaultValue`, `interpolation`, `joinArrays`, ...); the tree is built from
+ * the resource the normal lookup selects, never by parsing the string `t()` returns.
+ */
+export interface PartTreeOptions extends PartTreeSlotOptions {
+  /** Any other `t()` option; only `slots`, `slotComponents` and unknown names can be slots. */
+  [option: string]: unknown;
+}
+
+/** A literal text part. Its `value` is used as text, never as HTML. */
+export interface PartTextNode {
+  node: 'text';
+  value: string;
+}
+
+/**
+ * A slot part. `children` are the parts the translation placed inside the tags; the caller's
+ * renderer decides which component to create and what to nest inside it.
+ */
+export interface PartSlotNode<Component = PartComponent> {
+  node: 'slot';
+  slot: string;
+  component: Component;
+  children: PartNode<Component>[];
+}
+
+export type PartNode<Component = PartComponent> = PartTextNode | PartSlotNode<Component>;
+
+/** One resolved layer, root first; `path` is the nesting path that reached it. */
+export interface PartLayer {
+  key: string;
+  exactKey: string;
+  lng: string | undefined;
+  ns: string | undefined;
+  path: string[];
+}
+
+/**
+ * The result of `tParts()`. The nodes are `parts.slice()`-able like an array; the named fields
+ * describe the resource that was actually used (after language fallback, plurals and context).
+ */
+export type PartTree<Component = PartComponent> = PartNode<Component>[] & {
+  /** The node array itself. */
+  readonly parts: PartNode<Component>[];
+  /** The key that resolved, without plural/context suffix. */
+  readonly key: string;
+  /** The key that resolved, with the plural/context suffix. */
+  readonly exactKey: string;
+  /** The language the resolved resource was found in. */
+  readonly lng: string | undefined;
+  /** The namespace the resolved resource was found in. */
+  readonly ns: string | undefined;
+  /** Every layer the tree was built from, root first. */
+  readonly layers: PartLayer[];
+};
+
+/** The structural errors `tParts()` reports, each with its resource and template position. */
+export type PartTreeErrorCode =
+  | 'unknown-slot'
+  | 'invalid-slot'
+  | 'unpaired-tag'
+  | 'invalid-tag'
+  | 'slot-count'
+  | 'invalid-value'
+  | 'unsupported-value'
+  | 'unsupported-feature';
+
+/** The shape thrown by `tParts()`; the runtime class is exported as `PartTreeErrorClass`. */
+export interface PartTreeError extends Error {
+  name: 'PartTreeError';
+  code: PartTreeErrorCode;
+  /** The resource key being parsed when the error was raised. */
+  key: string | undefined;
+  ns: string | undefined;
+  lng: string | undefined;
+  /** 0-based position in the resource template, for tags and placeholders. */
+  position: number | undefined;
+  /** The nesting path, the resolved keys of every layer, root first. */
+  path: string[];
+  slot: string | undefined;
+}
+
+/**
+ * `tParts()` takes similar arguments as `t()` and returns a structured tree instead of a string.
+ * The key argument is typed like `t()`'s key when the custom key types allow it, else a string.
+ */
+export interface TFunctionParts<Component = PartComponent> {
+  (key: string | readonly string[], options?: PartTreeOptions): PartTree<Component>;
+}
+
 // Used just here to exclude `DefaultNamespace` which can be both string or array from `FlatNamespace`
 // in TFunction declaration below.
 // Due to this only very special usage I'm not moving this inside helpers.
@@ -318,6 +456,14 @@ export interface i18n extends CustomInstanceExtensions {
       ...Exclude<FlatNamespace, InferArrayValuesElseReturnType<DefaultNamespace>>[],
     ]
   >;
+
+  /**
+   * Structured variant of `t()`: returns text nodes and caller-registered slot nodes instead of a
+   * single string, so a renderer can place links, emphasis and other components without parsing
+   * translated text as HTML. Resource selection is the one of `t()`; interpolation and formatter
+   * values stay opaque text. See {@link PartTree} and {@link PartTreeOptions}.
+   */
+  tParts: TFunctionParts;
 
   /**
    * The default of the i18next module is an i18next instance ready to be initialized by calling init.
@@ -721,6 +867,20 @@ export const use: i18n['use'];
 export const changeLanguage: i18n['changeLanguage'];
 export const getFixedT: i18n['getFixedT'];
 export const t: i18n['t'];
+export const tParts: i18n['tParts'];
+/** The error class thrown by `tParts()` (the same class as `PartTreeError`). */
+export declare const PartTreeErrorClass: new (
+  code: PartTreeErrorCode,
+  message: string,
+  details?: {
+    key?: string;
+    ns?: string;
+    lng?: string;
+    position?: number;
+    path?: string[];
+    slot?: string;
+  },
+) => PartTreeError;
 export const exists: i18n['exists'];
 export const setDefaultNamespace: i18n['setDefaultNamespace'];
 export const hasLoadedNamespace: i18n['hasLoadedNamespace'];

@@ -2,6 +2,7 @@ import baseLogger from './logger.js';
 import EventEmitter from './EventEmitter.js';
 import { copy as utilsCopy, looksLikeObjectPath, isString } from './utils.js';
 import keysFromSelector from './selector.js';
+import { buildPartTree } from './PartTree.js';
 
 // 0n too: a BigInt count looks up the _zero form as 0 does
 const isZeroCount = (count) => count === 0 || (typeof count === 'bigint' && !count);
@@ -403,6 +404,22 @@ class Translator extends EventEmitter {
       return resolved;
     }
     return res;
+  }
+
+  /**
+   * Returns the translation of `keys` as a structured tree of text nodes and caller-registered
+   * slot nodes instead of one HTML string. Resource selection (namespace, lookup keys, fallback
+   * languages, plurals, context, default values) is the one of translate(); interpolation and
+   * formatter values stay opaque text and are never parsed for tags or nesting.
+   */
+  translateParts(keys, o) {
+    let opt = typeof o === 'object' ? { ...o } : o;
+    if (typeof opt !== 'object' && this.options.overloadTranslationOptionHandler) {
+      opt = this.options.overloadTranslationOptionHandler(arguments);
+    }
+    if (typeof opt === 'object') opt = { ...opt };
+    if (!opt) opt = {};
+    return buildPartTree(this, keys, opt);
   }
 
   extendTranslation(res, key, opt, resolved, lastKey) {
