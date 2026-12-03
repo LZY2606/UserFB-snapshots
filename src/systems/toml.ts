@@ -1,6 +1,15 @@
 import { BackgroundAsset } from "../../core/assets";
 import { importToml } from "../../core/toml";
 import AssetStore from "./assets";
+import State from "../state";
+import {
+	TokenProject,
+	TokenProjectError,
+	normalizeTokenProject,
+	assertValidTokenProject,
+	reconcileGraphWithFlatColors,
+} from "../../core/token-project";
+import { COLOR_ROLE_KEYS } from "./token-project";
 
 export function openTomlImportPicker() {
 	if(State.isDirty()) {
@@ -16,7 +25,7 @@ export function openTomlImportPicker() {
 			const reader = new FileReader();
 			reader.onload = () => {
 				try {
-					const { newTheme, newStore } = importToml(reader.result as ArrayBuffer, true);
+					const { newTheme, newStore, tokenProjectData } = importToml(reader.result as ArrayBuffer, true);
 
 					for(const v of Object.values(newStore)) {
 						if(v[0].kind === "background") {
@@ -32,16 +41,35 @@ export function openTomlImportPicker() {
 							throw new Error("Themes with dynamic colors aren't supported for editing yet");
 						}
 					}
-					
+
+					let importedGraph: TokenProject | null = null;
+					if(tokenProjectData !== null && tokenProjectData !== undefined) {
+						// A graph-bearing ZIP is edited from the graph. Normalize
+						// colors, validate every theme and prove the graph's
+						// active resolution matches theme.txt role by role.
+						try {
+							importedGraph = normalizeTokenProject(tokenProjectData);
+							assertValidTokenProject(importedGraph, COLOR_ROLE_KEYS);
+							reconcileGraphWithFlatColors(importedGraph, newTheme.colors as Record<string, string>, COLOR_ROLE_KEYS);
+						} catch(err) {
+							if(err instanceof TokenProjectError) {
+								throw new Error("Import rejected: " + err.message);
+							}
+							throw err;
+						}
+					}
+
 					State.newProject("load", () => {
 						State.theme = newTheme;
+						(State as any).tokenProject = importedGraph;
+						(State as any).tokenResolution = null;
 
 						for(const [k, v] of Object.entries(newStore)) {
 							AssetStore.loadSaved(k, v[0], v[1], v[2]);
 						}
 					});
 
-					alert("Project imported: " + newTheme.name);
+					alert("Project imported: " + newTheme.name + (importedGraph ? " (theme inheritance graph)" : ""));
 				}catch(e) {
 					alert("Import failed. " + e);
 				}

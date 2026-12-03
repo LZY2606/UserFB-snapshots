@@ -52,6 +52,7 @@ async function saveProject() {
 		name: State.theme.name,
 		modified: now,
 		theme: State.theme,
+		tokenProject: (State as any).tokenProject ?? null,
 		assets: [] as Array<SavedAsset>
 	};
 
@@ -131,6 +132,8 @@ async function loadProject(uid: string) {
 	State.newProject("load", () => {
 		State.theme = newTheme;
 		(State as any).projectUid = uid;
+		(State as any).tokenProject = (project as any).tokenProject ?? null;
+		(State as any).tokenResolution = null;
 
 		for(const asset of (project.assets as Array<SavedAsset>)) {
 			const {assetName, meta, data} = asset;

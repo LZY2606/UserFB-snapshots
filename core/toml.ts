@@ -3,6 +3,23 @@ import { DEFAULT_THEME, Theme } from "./keyboard/types/Theme";
 import { UZIP } from "./vendor/UZIP";
 import * as TOML from 'smol-toml';
 import { AssetMeta, BackgroundAsset, DefaultAssets, genUniqueName, getFileType, IconAsset, OtherAsset } from "./assets";
+import { TOKEN_PROJECT_FILE_NAME } from "./token-project";
+
+/**
+ * Extract and parse theme-project.json from a parsed ZIP, if present.
+ * Returns null for old packages without the graph member. A present but
+ * unreadable graph throws so callers never silently drop the graph.
+ */
+export function readTokenProjectFile(fdata: Record<string, Uint8Array>): unknown | null {
+	const member = fdata[TOKEN_PROJECT_FILE_NAME] ?? fdata["theme-project.json"];
+	if(!member) return null;
+	const text = (new TextDecoder("utf-8")).decode(member);
+	try {
+		return JSON.parse(text);
+	} catch(e) {
+		throw new Error(`${TOKEN_PROJECT_FILE_NAME} is present but is not valid JSON: ${(e as Error).message}`);
+	}
+}
 
 export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 	if(file === undefined) throw new Error("Undefined file!");
@@ -12,6 +29,8 @@ export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 	if(!allowErrors && fdata["errors.txt"]) {
 		throw new Error("Theme export had errors and cannot be used. Please resolve the errors and re-export.")
 	}
+
+	const tokenProjectData = readTokenProjectFile(fdata);
 
 	const tomlData = fdata["theme.txt"] ?? fdata["theme.toml"];
 	if(!tomlData) {
@@ -216,5 +235,5 @@ export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 			newTheme.assets.background.actionBarOpacity = data.options?.background?.action_bar_opacity;
 	}
 
-	return { newTheme, newStore };
+	return { newTheme, newStore, tokenProjectData };
 }

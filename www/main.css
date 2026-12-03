@@ -1182,3 +1182,233 @@ a {
 a:visited {
 	color: rgb(231, 170, 255);
 }
+/* ---------------------------------------------------------------------------
+ * Editable theme inheritance graph (Colors tab top section)
+ * ------------------------------------------------------------------------- */
+.token-graph-panel {
+	padding: 8px;
+	border-bottom: 1px solid var(--border-high);
+	background: var(--bg-low);
+}
+
+.token-graph-panel .color-section-header {
+	margin: 0 0 6px 0;
+}
+
+.token-graph-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 10px;
+	align-items: flex-end;
+	margin-bottom: 6px;
+}
+
+.token-control {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-size: 11px;
+	color: var(--fg-mid);
+	flex: 1 1 120px;
+	min-width: 0;
+}
+
+.token-control select,
+.token-add-row input {
+	background: var(--bg-lowest);
+	color: var(--fg-high);
+	border: 1px solid var(--border-high);
+	border-radius: 3px;
+	font-size: 12px;
+	padding: 3px 4px;
+	min-width: 0;
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.token-add-control { flex: 2 1 180px; }
+
+.token-add-row {
+	display: flex;
+	gap: 4px;
+}
+
+.token-add-row button {
+	white-space: nowrap;
+	background-color: var(--bg-mid);
+	color: var(--fg-high);
+	border: unset;
+	outline: 1px outset var(--bg-mid);
+	font-size: 12px;
+	padding: 3px 8px;
+	cursor: pointer;
+}
+
+.token-add-row button:hover { background-color: var(--bg-shine); }
+
+.token-graph-diagnostic {
+	display: none;
+	margin: 4px 0;
+	padding: 6px 8px;
+	font-size: 11px;
+	line-height: 1.4;
+	white-space: pre-wrap;
+	word-break: break-word;
+	border-radius: 4px;
+}
+
+.token-graph-diagnostic.has-error {
+	display: block;
+	background: #4a1f1f;
+	color: #ffd6d6;
+	border: 1px solid #a04545;
+}
+
+.token-graph-hint {
+	margin: 4px 0 8px 0;
+	font-size: 10px;
+	line-height: 1.4;
+	color: var(--fg-low);
+}
+
+.token-list {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.token-row {
+	display: grid;
+	grid-template-columns: 92px 22px minmax(70px, 1fr) auto;
+	grid-template-areas:
+		"name   chip   origin state"
+		"mode   value  value  apply"
+		"clear  clear  clear  clear";
+	gap: 3px 6px;
+	align-items: center;
+	padding: 4px 6px;
+	border-radius: 4px;
+	background: var(--bg-mid);
+}
+
+.token-row-head {
+	background: transparent;
+	padding-top: 0;
+	padding-bottom: 2px;
+	font-size: 10px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fg-low);
+}
+
+.token-row-name {
+	grid-area: name;
+	font-size: 11px;
+	color: var(--fg-high);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.token-effective-chip {
+	grid-area: chip;
+	width: 18px;
+	height: 18px;
+	border-radius: 2px;
+	outline: 1px inset var(--border-highest);
+	background: linear-gradient(var(--color, transparent), var(--color, transparent)), var(--tg-checker);
+}
+
+.token-row-origin {
+	grid-area: origin;
+	font-size: 10px;
+	color: var(--fg-mid);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.token-row-state {
+	grid-area: state;
+	font-size: 10px;
+	padding: 1px 6px;
+	border-radius: 8px;
+	background: var(--bg-lowest);
+	color: var(--fg-low);
+	white-space: nowrap;
+	justify-self: end;
+}
+
+.token-row-state.is-local {
+	background: #2b4a6f;
+	color: #cfe4ff;
+}
+
+.token-mode-select {
+	grid-area: mode;
+	font-size: 10px;
+	padding: 2px;
+}
+
+.token-hex-input,
+.token-ref-select {
+	grid-area: value;
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+}
+
+.token-row select,
+.token-row input[type="text"] {
+	background: var(--bg-lowest);
+	color: var(--fg-high);
+	border: 1px solid var(--border-high);
+	border-radius: 3px;
+	font-size: 11px;
+	padding: 2px 4px;
+}
+
+.token-apply-btn {
+	grid-area: apply;
+	font-size: 10px;
+	padding: 2px 10px;
+	white-space: nowrap;
+	background-color: var(--fg-high);
+	color: var(--bg-mid);
+	border: unset;
+	outline: 1px outset var(--fg-high);
+	cursor: pointer;
+}
+
+.token-apply-btn:hover { background-color: var(--fg-mid); }
+
+.token-clear-btn {
+	grid-area: clear;
+	font-size: 10px;
+	padding: 2px 6px;
+	white-space: nowrap;
+	background-color: var(--bg-low);
+	color: var(--fg-mid);
+	border: 1px solid var(--border-high);
+	border-radius: 3px;
+	cursor: pointer;
+}
+
+.token-clear-btn:hover:not(:disabled) {
+	background-color: #4a1f1f;
+	color: #ffd6d6;
+	border-color: #a04545;
+}
+
+.token-clear-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.token-row-head .token-mode-select,
+.token-row-head .token-hex-input,
+.token-row-head .token-apply-btn,
+.token-row-head .token-clear-btn {
+	display: flex;
+	align-items: center;
+}

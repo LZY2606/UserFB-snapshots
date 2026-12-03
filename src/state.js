@@ -45,6 +45,8 @@ const State = {
 	newProject: (kind, initializer) => {
 		State.ev.emit(State.EV_RESET);
 		State.theme = structuredClone(DEFAULT_THEME)
+		State.tokenProject = null;
+		State.tokenResolution = null;
 		State.isProjectLoaded = true;
 		State.commands = [];
 		State.redoableCommands = [];
@@ -62,6 +64,11 @@ const State = {
 	saveProject: () => Persistence.save(),
 	
 	theme: structuredClone(DEFAULT_THEME),
+
+	// Editable multi-theme token inheritance graph ({format, activeTheme, themes})
+	// and the last resolveTokenProject() result for the active theme.
+	tokenProject: null,
+	tokenResolution: null,
 
 	EV_EDITING_ASSET_CHANGE: "editingAssetChange",
 	EV_ASSET_EDITED: "assetEdited",

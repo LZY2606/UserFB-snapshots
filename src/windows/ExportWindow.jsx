@@ -8,6 +8,8 @@ import Ui from "../ui"
 import { UZIP } from "../../core/vendor/UZIP";
 import { buildMetadataPanel } from "../panels/metadata";
 import { imageSizeLimits } from "../panels/assets";
+import { getTokenProject } from "../systems/token-project";
+import { encodeTokenProjectJson, createRootTokenProject } from "../../core/token-project";
 
 function formatBytes(bytes, decimals = 1) {
 	if (bytes === 0) return '0 Bytes';
@@ -599,7 +601,17 @@ function exportWindowContents() {
 					}
 					const obj = {};
 					obj["theme.txt"] = (new TextEncoder()).encode(makeToml(clean, assets));
-					
+
+					// Save the full unexpanded inheritance graph alongside the
+					// resolved flat theme.txt so multi-theme relationships survive
+					// export/import round trips. theme.txt never contains refs.
+					let graph = getTokenProject();
+					if(!graph) {
+						graph = createRootTokenProject(clean.colors, "base");
+						State.tokenProject = graph;
+					}
+					obj["theme-project.json"] = (new TextEncoder()).encode(encodeTokenProjectJson(graph));
+
 					if(importantWarnings.length > 0) {
 						obj["errors.txt"] = (new TextEncoder()).encode(importantWarnings.map((v) => v.message).join("\n"));
 					}

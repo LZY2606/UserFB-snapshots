@@ -5,6 +5,14 @@ import { DEFAULT_THEME } from '../../core/keyboard/types/Theme';
 import ColorPickerWindow from "../windows/ColorPickerWindow";
 import { HEXtoRGB } from "../../core/keyboard/color";
 import { fromHCT, toHCT, RGBtoHEX } from "../color";
+import TokenGraphPanel from "./token-graph";
+import {
+	TOKEN_GRAPH_EVENT,
+	migrateThemeToGraph,
+	syncActiveTheme,
+	applyTokenLiteral,
+	clearTokenOverride,
+} from "../systems/token-project";
 
 const ColorsPanel = {
 	build: colorsPanel,
@@ -131,7 +139,7 @@ const InheritableColors = {
 
 	onBackground:               reHCT({baseref: "background", light: {t: 10}, dark: {t: 90}}),
 	onSurface:                  reHCT({baseref: "surface", light: {t: 10}, dark: {t: 90}}),
-	onSurfaceVariant:           reHCT({baseref: "surfaceVariant", light: {t: 30}, dark: {t: 80}}),
+	onSurfaceVariant:            reHCT({baseref: "surfaceVariant", light: {t: 30}, dark: {t: 80}}),
 	inverseOnSurface:           reHCT({baseref: "background", light: {t: 95}, dark: {t: 20}}),
 
 	inversePrimary:             reHCT({base: "primary", light: {t: 80}, dark: {t: 40}}),
@@ -174,7 +182,7 @@ const InheritableColors = {
 	keyboardContainerVariant:   reHCT({baseref: "keyboardContainer", light: {at: -8}, dark: {at: -5}}),
 	onKeyboardContainer:        reHCT({baseref: "keyboardContainer", light: {aa: 0.5, t: 10}, dark: {aa: 0.5, t: 90}}),
 	keyboardPress:              reHCT({base: "inversePrimary"}),
-	keyboardContainerPressed:   reHCT({base: "outline", both: {a: 0.33}}),
+	keyboardContainerPressed:  reHCT({base: "outline", both: {a: 0.33}}),
 	onKeyboardContainerPressed: reHCT({base: "outline", both: {a: 0}}),
 };
 
@@ -200,72 +208,77 @@ function setInherited(name, to) {
 }
 
 function colorsPanel() {
-	State.ev.listen(State.EV_LOADED, () => reflowInheritedColors(false));
+	State.ev.listen(State.EV_LOADED, () => {
+		// First run the legacy built-in derivation so a migrated project has
+		// concrete colors everywhere (no "#" placeholders). The materialized
+		// table then becomes the literal tokens of a single root theme; old
+		// HCT expressions are not reconstructed.
+		reflowInheritedColors(false);
+
+		if(State.tokenProject) {
+			// Graph came from a graph-bearing ZIP or a saved project: the graph
+			// is the editing source, so re-resolve it into the flat table.
+			syncActiveTheme();
+		} else {
+			migrateThemeToGraph();
+			syncActiveTheme();
+		}
+		TokenGraphPanel.refresh();
+	});
+
+	// Any graph commit / undo / redo re-resolves into State.theme.colors;
+	// propagate the same flat table to the legacy swatch fields and canvases.
+	State.ev.listen(TOKEN_GRAPH_EVENT, () => {
+		TokenGraphPanel.refresh();
+		State.ev.emit(EV_COLOR);
+		WorkCanvas.ev.emit("refresh", "token-graph");
+	});
+
 	return <div id="colorsPanel">
+		<TokenGraphPanel.build />
 		{colorSections("Colors", Object.keys(DEFAULT_THEME.colors).map(k => {
-			const resetToAuto = {"name": "Reset to auto", "action": () => {
-				const oldColor = colorPickState.originalColor ?? State.theme.colors[k];
-				State.execute(`Make color ${k} automatic`,
-					() => {
-						setInherited(k, true);
-						reflowInheritedColors(true);
-						colorPickState.originalColor = State.theme.colors[k];
-						WorkCanvas.ev.emit("refresh", `forward-inherit${k}`);
-					},
-					() => {
-						setInherited(k, false);
-						State.theme.colors[k] = oldColor;
-						colorPickState.originalColor = State.theme.colors[k];
-						reflowInheritedColors();
-						WorkCanvas.ev.emit("refresh", `backward-inherit${k}`);
-					},
-					EV_COLOR
-				);
-			}}
 			let colorPickState = {
 				getActions: () => {
-					const result = []
-					if(!isInherited(k) && InheritableColors[k] !== undefined) {
-						result.push(resetToAuto);
+					const result = [];
+					const project = State.tokenProject;
+					const active = project?.activeTheme;
+					const hasLocalOverride = Boolean(project?.themes?.[active]?.tokens?.[k]);
+					if(hasLocalOverride) {
+						result.push({"name": "Clear override (inherit)", "action": () => {
+							const res = clearTokenOverride(active, k);
+							if(!res.ok) {
+								console.warn("Clear override rejected:", res.error);
+							}
+						}});
 					}
 					return result;
 				},
 				cancel: () => {
-					reflowInheritedColors(true);
+					// Discard picker drag preview by re-resolving the committed graph.
+					try { syncActiveTheme(); } catch(e) { console.error(e); }
 					WorkCanvas.ev.emit("refresh", `cancel-${k}`);
 				}
 			};
 			return colorField(k, EV_COLOR, colorPickState,
 				() => State.theme.colors[k],
 				(v) => {
-					const newCol = v;
-					if(State.theme.colors[k] !== newCol) {
-						colorPickState.originalColor = colorPickState.originalColor ?? State.theme.colors[k];
-						State.theme.colors[k] = newCol;
-						reflowInheritedColors();
+					// Live drag preview only; the graph is untouched until Apply.
+					if(State.theme.colors[k] !== v) {
+						State.theme.colors[k] = v;
+						const el = ColorsPanel.elements[k];
+						if(el) el.style.setProperty("--color", v);
 						WorkCanvas.ev.emit("refresh", `preview${k}`);
 					}
 				},
 				(v) => {
-					const effectiveOldColor = colorPickState.originalColor ?? State.theme.colors[k];
-					const oldIsInherited = isInherited(k);
-					State.execute(`Change color ${k}`,
-						() => {
-							State.theme.colors[k] = v;
-							colorPickState.originalColor = State.theme.colors[k];
-							setInherited(k, false);
-							reflowInheritedColors();
-							WorkCanvas.ev.emit("refresh", `forward${k}`);
-						},
-						() => {
-							State.theme.colors[k] = effectiveOldColor;
-							colorPickState.originalColor = State.theme.colors[k];
-							setInherited(k, oldIsInherited);
-							reflowInheritedColors();
-							WorkCanvas.ev.emit("refresh", `backward${k}`);
-						},
-						EV_COLOR
-					);
+					// Picker Apply / change: commit a literal token in the active
+					// theme through the validated graph + State.execute history.
+					const active = State.tokenProject?.activeTheme ?? "base";
+					const result = applyTokenLiteral(active, k, v);
+					if(!result.ok) {
+						// Invalid edit: restore the swatch to the committed color.
+						State.ev.emit(EV_COLOR);
+					}
 				}
 			)
 		}))}
