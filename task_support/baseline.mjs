@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {createHost} from './dom-host.mjs';
+import {installHexCanvasHost} from './canvas-hex-host.mjs';
+const host=createHost('<input id="a" data-coloris value="#ff0000"><input id="b" data-coloris value="#0000ff">');
+const {window:w,document:d,clock}=host;
+const restore=installHexCanvasHost(w);
+try {
+ host.load('../src/coloris.js');
+ d.dispatchEvent(new w.Event('DOMContentLoaded'));
+ w.Coloris({el:'[data-coloris]',format:'hex',focusInput:false,selectInput:false});
+ const a=d.querySelector('#a'),b=d.querySelector('#b');let inputs=0,changes=0;
+ a.addEventListener('input',()=>inputs++);a.addEventListener('change',()=>changes++);
+ a.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+ assert.equal(d.querySelectorAll('#clr-picker').length,1);
+ assert.equal(d.querySelector('#clr-picker').classList.contains('clr-open'),true);
+ assert.equal(d.querySelector('#clr-color-value').value,'#ff0000');
+ const alpha=d.querySelector('#clr-alpha-slider');alpha.value='50';alpha.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(a.value,'#ff00007f');assert.equal(b.value,'#0000ff');assert.equal(inputs,1);
+ w.Coloris.close(true);clock.tick(0);
+ assert.equal(a.value,'#ff0000');assert.equal(inputs,2);assert.equal(changes,0);
+ console.log('BASELINE_REVERT_OK preview=#ff00007f restored=#ff0000 input=2 change=0');
+ a.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+ alpha.value='50';alpha.dispatchEvent(new w.Event('input',{bubbles:true}));
+ w.Coloris.close(false);clock.tick(0);
+ assert.equal(a.value,'#ff00007f');assert.equal(changes,1);
+ b.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+ assert.equal(d.querySelector('#clr-color-value').value,'#0000ff');
+ assert.equal(d.querySelectorAll('[data-stop-id]').length,0);
+ w.Coloris.close(true);clock.tick(0);
+ console.log('BASELINE_SINGLETON_OK fields=2 change=1 stops=absent');
+ console.log('BASELINE_OK assertions=13 hexCanvasAdapter=6digitOnly layout=unverified');
+} finally {restore();await host.dispose();}
