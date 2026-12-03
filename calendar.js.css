@@ -6211,3 +6211,26 @@ div.calendar-context-menu div.separator {
   cursor: pointer;
   opacity: 0.5;
 }/*# sourceMappingURL=calendar.js.css.map */
+/* Zoned recurrence: single-occurrence editor */
+div.calendar-dialog.occurrence-editor {
+  min-width: 380px;
+  max-width: 92vw;
+}
+div.calendar-dialog.occurrence-editor div.occurrence-key,
+div.calendar-dialog.occurrence-editor div.occurrence-utc {
+  font-size: 12px;
+  color: var(--calendar-js-light-color);
+  word-break: break-all;
+  margin-bottom: 6px;
+}
+div.calendar-dialog.occurrence-editor div.occurrence-key {
+  font-weight: 600;
+}
+div.calendar-dialog.occurrence-editor div.fold-section label,
+div.calendar-dialog.occurrence-editor div.fold-section input {
+  display: inline-block;
+  margin-right: 6px;
+}
+div.calendar-dialog.occurrence-editor div.buttons-container input.reset {
+  background: transparent;
+}

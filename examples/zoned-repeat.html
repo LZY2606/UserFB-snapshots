@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Calendar.js — Zoned Recurring Events</title>
+    <link rel="stylesheet" href="../calendar.js.css" />
+    <style>
+        body {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 16px;
+            background: #f4f5f7;
+            color: #1f2933;
+        }
+
+        h1 {
+            font-size: 20px;
+            margin: 0 0 4px;
+        }
+
+        .intro {
+            font-size: 13px;
+            color: #52606d;
+            margin: 0 0 16px;
+            max-width: 980px;
+            line-height: 1.5;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 360px;
+            gap: 16px;
+            align-items: start;
+        }
+
+        @media ( max-width: 980px ) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .panel {
+            background: #ffffff;
+            border: 1px solid #d9e2ec;
+            border-radius: 8px;
+            padding: 14px;
+        }
+
+        .panel h2 {
+            font-size: 14px;
+            margin: 0 0 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #616e7c;
+        }
+
+        .toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+
+        button {
+            font: inherit;
+            font-size: 13px;
+            border: 1px solid #2f80ed;
+            background: #2f80ed;
+            color: #ffffff;
+            border-radius: 6px;
+            padding: 7px 12px;
+            cursor: pointer;
+        }
+
+        button.secondary {
+            background: #ffffff;
+            color: #2f80ed;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        #calendar {
+            min-height: 520px;
+        }
+
+        ul.occurrences {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            max-height: 560px;
+            overflow: auto;
+        }
+
+        ul.occurrences li {
+            border: 1px solid #e4e7eb;
+            border-radius: 6px;
+            padding: 9px 10px;
+            margin-bottom: 8px;
+            font-size: 12px;
+        }
+
+        ul.occurrences li.selected {
+            border-color: #2f80ed;
+            box-shadow: 0 0 0 2px rgba( 47, 128, 237, 0.18 );
+        }
+
+        .key {
+            font-weight: 600;
+            word-break: break-all;
+        }
+
+        .utc {
+            color: #52606d;
+            margin: 3px 0;
+        }
+
+        .segments {
+            color: #7b8794;
+            margin: 3px 0 8px;
+        }
+
+        .row-actions {
+            display: flex;
+            gap: 6px;
+        }
+
+        .row-actions button {
+            padding: 4px 9px;
+            font-size: 12px;
+        }
+
+        .zone-state {
+            font-size: 12px;
+            color: #52606d;
+            margin-bottom: 8px;
+        }
+
+        .zone-state strong {
+            color: #1f2933;
+        }
+
+        .editor-fields label {
+            display: block;
+            font-size: 12px;
+            margin: 8px 0 3px;
+            color: #52606d;
+        }
+
+        .editor-fields input {
+            width: 100%;
+            box-sizing: border-box;
+            font: inherit;
+            font-size: 13px;
+            padding: 6px 8px;
+            border: 1px solid #cbd2d9;
+            border-radius: 6px;
+        }
+
+        .fold-radios {
+            display: flex;
+            gap: 14px;
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        .editor-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+
+        .hint {
+            font-size: 11px;
+            color: #7b8794;
+            margin-top: 10px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <h1>Calendar.js — time-zone aware recurring events</h1>
+    <p class="intro">
+        The series repeats in its own IANA time zone (America/New_York). Double-click any rendered
+        occurrence in the day, week or month view and choose the single-occurrence editor, or use the
+        panel. The list below is produced by <code>getOccurrences()</code>; rescheduling uses
+        <code>editOccurrence()</code> and restoring uses <code>resetOccurrence()</code>. Switching the
+        display time zone only re-buckets occurrences into days — it never changes their UTC instants.
+    </p>
+
+    <div class="layout">
+        <div class="panel">
+            <div class="toolbar">
+                <button id="zone-utc" class="secondary">Display in UTC</button>
+                <button id="zone-ny" class="secondary">Display in America/New_York</button>
+            </div>
+            <div class="zone-state">Series zone: <strong>America/New_York</strong> · Display zone: <strong id="current-zone"></strong></div>
+            <div id="calendar"></div>
+        </div>
+
+        <div class="panel">
+            <h2>Occurrences (fixed UTC window)</h2>
+            <div class="zone-state">Window: <strong id="window-label"></strong></div>
+            <ul class="occurrences" id="occurrence-list"></ul>
+
+            <h2 style="margin-top:18px;">Edit this occurrence only</h2>
+            <div class="editor-fields">
+                <label>Series id / original recurrence key</label>
+                <input id="edit-key" type="text" readonly />
+                <label>From (series zone, YYYY-MM-DDTHH:mm)</label>
+                <input id="edit-from" type="datetime-local" step="60" />
+                <label>To (series zone, YYYY-MM-DDTHH:mm)</label>
+                <input id="edit-to" type="datetime-local" step="60" />
+                <label>Fold for ambiguous local times</label>
+                <div class="fold-radios">
+                    <label><input type="radio" name="fold" value="earlier" checked /> earlier</label>
+                    <label><input type="radio" name="fold" value="later" /> later</label>
+                </div>
+            </div>
+            <div class="editor-actions">
+                <button id="save-occurrence">Save this occurrence</button>
+                <button id="reset-occurrence" class="secondary">Restore occurrence</button>
+            </div>
+            <p class="hint">
+                Times are entered in the series time zone, not the browser zone. A spring-forward gap
+                (e.g. 02:30 on March 9 in New York) is rejected. During the fall-back, “earlier” keeps
+                the first pass of an ambiguous wall time and “later” keeps the repeated pass.
+            </p>
+        </div>
+    </div>
+
+    <script src="../src/calendar.js"></script>
+    <script>
+        ( function () {
+            "use strict";
+
+            var SERIES_ZONE = "America/New_York";
+            var WINDOW_FROM = "2025-03-08T00:00:00Z";
+            var WINDOW_TO = "2025-03-13T00:00:00Z";
+
+            var calendar = new calendarJs( "calendar", {
+                useLocalStorageForEvents: false,
+                manualEditingEnabled: true,
+                displayTimeZone: "UTC"
+            } );
+
+            // New York daily stand-up, 02:30 local for 30 minutes. March 9 02:30 does not exist
+            // (spring forward), so that occurrence is skipped; the series itself is untouched.
+            calendar.addEvent( {
+                id: "ny-stand-up",
+                title: "NY stand-up (02:30 local)",
+                from: "2025-03-08T07:30:00Z",
+                to: "2025-03-08T08:00:00Z",
+                repeatEvery: 1,
+                recurrenceTimeZone: SERIES_ZONE,
+                recurrenceFold: "earlier"
+            }, false, false, false );
+
+            var selectedSeriesId = null;
+            var selectedRecurrenceId = null;
+
+            var listElement = document.getElementById( "occurrence-list" );
+            var currentZoneElement = document.getElementById( "current-zone" );
+            var windowLabelElement = document.getElementById( "window-label" );
+            var editKeyElement = document.getElementById( "edit-key" );
+            var editFromElement = document.getElementById( "edit-from" );
+            var editToElement = document.getElementById( "edit-to" );
+
+            windowLabelElement.textContent = WINDOW_FROM + " → " + WINDOW_TO;
+
+            function selectedFold() {
+                var checked = document.querySelector( "input[name='fold']:checked" );
+                return checked ? checked.value : "earlier";
+            }
+
+            function renderOccurrences() {
+                currentZoneElement.textContent = calendar.getDisplayTimeZone();
+
+                var occurrences = calendar.getOccurrences( WINDOW_FROM, WINDOW_TO );
+                listElement.innerHTML = "";
+
+                occurrences.forEach( function ( occurrence ) {
+                    var item = document.createElement( "li" );
+                    item.dataset.seriesId = occurrence.seriesId;
+                    item.dataset.recurrenceId = occurrence.recurrenceId;
+
+                    if ( occurrence.seriesId === selectedSeriesId && occurrence.recurrenceId === selectedRecurrenceId ) {
+                        item.className = "selected";
+                    }
+
+                    var key = document.createElement( "div" );
+                    key.className = "key";
+                    key.textContent = occurrence.seriesId + " · " + occurrence.recurrenceId;
+                    item.appendChild( key );
+
+                    var utc = document.createElement( "div" );
+                    utc.className = "utc";
+                    utc.textContent = "UTC " + occurrence.from + " → " + occurrence.to;
+                    item.appendChild( utc );
+
+                    var segments = document.createElement( "div" );
+                    segments.className = "segments";
+                    segments.textContent = "Display days: " + occurrence.segments.map( function ( segment ) {
+                        return segment.date + " (" + segment.from + " → " + segment.to + ")";
+                    } ).join( ", " );
+                    item.appendChild( segments );
+
+                    var actions = document.createElement( "div" );
+                    actions.className = "row-actions";
+
+                    var editButton = document.createElement( "button" );
+                    editButton.textContent = "Select & edit";
+                    editButton.addEventListener( "click", function () {
+                        selectOccurrence( occurrence );
+                    } );
+                    actions.appendChild( editButton );
+
+                    var resetButton = document.createElement( "button" );
+                    resetButton.className = "secondary";
+                    resetButton.textContent = "Restore";
+                    resetButton.addEventListener( "click", function () {
+                        calendar.resetOccurrence( occurrence.seriesId, occurrence.recurrenceId );
+                        renderOccurrences();
+                    } );
+                    actions.appendChild( resetButton );
+
+                    item.appendChild( actions );
+                    listElement.appendChild( item );
+                } );
+            }
+
+            function seriesLocalTimes( occurrence ) {
+                // The panel shows full UTC instants; the editor works in series-zone wall time.
+                var formatter = new Intl.DateTimeFormat( "en-CA", {
+                    timeZone: SERIES_ZONE,
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false
+                } );
+
+                function toLocal( instant ) {
+                    var parts = {};
+                    formatter.formatToParts( new Date( instant ) ).forEach( function ( part ) {
+                        if ( part.type !== "literal" ) {
+                            parts[ part.type ] = part.value;
+                        }
+                    } );
+                    var hour = parts.hour === "24" ? "00" : parts.hour;
+                    return parts.year + "-" + parts.month + "-" + parts.day + "T" + hour + ":" + parts.minute;
+                }
+
+                return {
+                    fromLocal: toLocal( occurrence.from ),
+                    toLocal: toLocal( occurrence.to )
+                };
+            }
+
+            function selectOccurrence( occurrence ) {
+                selectedSeriesId = occurrence.seriesId;
+                selectedRecurrenceId = occurrence.recurrenceId;
+
+                editKeyElement.value = occurrence.seriesId + " / " + occurrence.recurrenceId;
+                var local = seriesLocalTimes( occurrence );
+                editFromElement.value = local.fromLocal;
+                editToElement.value = local.toLocal;
+                renderOccurrences();
+            }
+
+            document.getElementById( "save-occurrence" ).addEventListener( "click", function () {
+                if ( !selectedSeriesId || !selectedRecurrenceId ) {
+                    window.alert( "Select an occurrence first." );
+                    return;
+                }
+
+                try {
+                    var saved = calendar.editOccurrence( selectedSeriesId, selectedRecurrenceId, {
+                        fromLocal: editFromElement.value,
+                        toLocal: editToElement.value,
+                        fold: selectedFold()
+                    } );
+
+                    if ( !saved ) {
+                        window.alert( "The series or recurrence key could not be found." );
+                    }
+                } catch ( error ) {
+                    window.alert( error.message );
+                }
+
+                renderOccurrences();
+            } );
+
+            document.getElementById( "reset-occurrence" ).addEventListener( "click", function () {
+                if ( !selectedSeriesId || !selectedRecurrenceId ) {
+                    return;
+                }
+
+                calendar.resetOccurrence( selectedSeriesId, selectedRecurrenceId );
+                renderOccurrences();
+            } );
+
+            document.getElementById( "zone-utc" ).addEventListener( "click", function () {
+                calendar.setDisplayTimeZone( "UTC" );
+                renderOccurrences();
+            } );
+
+            document.getElementById( "zone-ny" ).addEventListener( "click", function () {
+                calendar.setDisplayTimeZone( SERIES_ZONE );
+                renderOccurrences();
+            } );
+
+            renderOccurrences();
+        } )();
+    </script>
+</body>
+</html>

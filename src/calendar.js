@@ -393,6 +393,17 @@ function calendarJs( elementOrId, options, searchOptions ) {
         _element_Dialog_EventEditor_RepeatOptions_Sun = null,
         _element_Dialog_EventEditor_RepeatOptions_RepeatEnds = null,
 
+        // Variables: Dialog - Occurrence Editor (single zoned occurrence)
+        _element_Dialog_OccurrenceEditor = null,
+        _element_Dialog_OccurrenceEditor_FromLocal = null,
+        _element_Dialog_OccurrenceEditor_ToLocal = null,
+        _element_Dialog_OccurrenceEditor_FoldEarlier = null,
+        _element_Dialog_OccurrenceEditor_FoldLater = null,
+        _element_Dialog_OccurrenceEditor_ResetButton = null,
+        _element_Dialog_OccurrenceEditor_EventDetails = null,
+        _element_Dialog_OccurrenceEditor_KeyLabel = null,
+        _element_Dialog_OccurrenceEditor_UtcLabel = null,
+
         // Variables: Dialog - Message
         _element_Dialog_Message = null,
         _element_Dialog_Message_TitleBar = null,
@@ -474,6 +485,8 @@ function calendarJs( elementOrId, options, searchOptions ) {
         _element_ContextMenu_Event_DuplicateSeparator = null,
         _element_ContextMenu_Event_Duplicate = null,
         _element_ContextMenu_Event_EditEvent = null,
+        _element_ContextMenu_Event_EditOccurrence = null,
+        _element_ContextMenu_Event_EditOccurrence_Separator = null,
         _element_ContextMenu_Event_CutSeparator = null,
         _element_ContextMenu_Event_Cut = null,
         _element_ContextMenu_Event_CopySeparator = null,
@@ -515,7 +528,13 @@ function calendarJs( elementOrId, options, searchOptions ) {
         _element_Tooltip_EventDetails = null,
 
         // Variables: PopUp Notifications
-        _element_Notification = null;
+        _element_Notification = null,
+
+        // Variables: Zoned Recurrence (recurrenceTimeZone / displayTimeZone)
+        _zoned_Series = {},
+        _zoned_DisplayTimeZone = null,
+        _zoned_FormatterCache = {},
+        _zoned_LocalDateTimeRegex = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
 
     /*
@@ -2170,14 +2189,20 @@ function calendarJs( elementOrId, options, searchOptions ) {
         var scrollTop = 0,
             seriesIgnoreDates = getArray( eventDetails.seriesIgnoreDates ),
             formattedDate = toStorageFormattedDate( displayDate ),
-            editEventDate = new Date( displayDate );
+            editEventDate = new Date( displayDate ),
+            isZonedOccurrence = eventDetails.isZonedOccurrence === true;
 
-        if ( isEventVisible( eventDetails ) && seriesIgnoreDates.indexOf( formattedDate ) === _value.notFound ) {
+        if ( ( isZonedOccurrence || seriesIgnoreDates.indexOf( formattedDate ) === _value.notFound ) && isEventVisible( eventDetails ) ) {
             var event = createElement( "div", "event" );
             event.ondblclick = cancelBubble;
             event.setAttribute( "event-type", getNumber( eventDetails.type ) );
             event.setAttribute( "event-id", eventDetails.id );
             event.setAttribute( "event-is-all-day", eventDetails.isAllDay );
+
+            if ( isZonedOccurrence ) {
+                event.setAttribute( "event-series-id", eventDetails.seriesId );
+                event.setAttribute( "event-recurrence-id", eventDetails.recurrenceId );
+            }
 
             event.onclick = function ( e ) {
                 increaseEventZIndex( e, event );
@@ -2187,7 +2212,7 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 _element_View_FullDay_Contents_AllDayEvents.appendChild( event );
             } else {
 
-                if ( _options.manualEditingEnabled && _options.dragAndDropForEventsEnabled ) {
+                if ( _options.manualEditingEnabled && _options.dragAndDropForEventsEnabled && !isZonedOccurrence ) {
                     if ( doDatesMatch( eventDetails.from, eventDetails.to ) ) {
                         event.className += " resizable";
                     }
@@ -2202,16 +2227,22 @@ function calendarJs( elementOrId, options, searchOptions ) {
 
                 _element_View_FullDay_Contents_Hours.appendChild( event );
             }
-    
+
             event.oncontextmenu = function( e ) {
                 showEventContextMenu( e, eventDetails, formattedDate );
             };
-    
+
             setEventClassesForActions( event, eventDetails );
             setEventClassesAndColors( event, eventDetails, getToTimeWithPassedDate( eventDetails, displayDate ) );
             setEventCustomTriggers( event, eventDetails, editEventDate );
 
-            if ( doDatesMatch( eventDetails.from, displayDate ) ) {
+            if ( isZonedOccurrence ) {
+                event.id = _element_ID_Event_FullDay + eventDetails.seriesId + "-" + eventDetails.recurrenceId.replace( /[^0-9]/g, _string.empty );
+                event.ondblclick = function( e ) {
+                    cancelBubble( e );
+                    showOccurrenceEditingDialog( eventDetails );
+                };
+            } else if ( doDatesMatch( eventDetails.from, displayDate ) ) {
                 event.id = _element_ID_Event_FullDay + eventDetails.id;
             }
 
@@ -2224,18 +2255,29 @@ function calendarJs( elementOrId, options, searchOptions ) {
                     icon.style.borderColor = event.style.color;
                     title.appendChild( icon );
                 }
-                
+
                 title.innerHTML += stripHTMLTagsFromText( eventDetails.title );
                 event.appendChild( title );
-        
+
                 if ( !eventDetails.isAllDay || _options.views.fullDay.showAllDayEventDetails ) {
                     var startTime = createElement( "div", "date" );
                     event.appendChild( startTime );
 
                     var duration = createElement( "div", "duration" );
                     event.appendChild( duration );
-            
-                    if ( eventDetails.from.getDate() === eventDetails.to.getDate() ) {
+
+                    if ( isZonedOccurrence ) {
+                        setNodeText( startTime, zonedGetDisplayTimeLabel( eventDetails ) );
+
+                        var fullOccurrence = zonedFindFullOccurrence( eventDetails.seriesId, eventDetails.recurrenceId, eventDetails.from );
+                        if ( fullOccurrence !== null ) {
+                            setNodeText( duration, getFriendlyTimeBetweenTwoDate( fullOccurrence.from, fullOccurrence.to ) );
+                        }
+
+                        var recurrenceNote = createElement( "div", "repeats" );
+                        setNodeText( recurrenceNote, _options.occurrenceKeyText + " " + eventDetails.recurrenceId );
+                        event.appendChild( recurrenceNote );
+                    } else if ( eventDetails.from.getDate() === eventDetails.to.getDate() ) {
                         if ( eventDetails.isAllDay ) {
                             setNodeText( startTime, _options.allDayText );
                         } else {
@@ -2391,6 +2433,10 @@ function calendarJs( elementOrId, options, searchOptions ) {
 
     function getFullDayViewOrderedEvents( date, orderedEvents ) {
         getAllEventsFunc( function( eventDetails ) {
+            if ( zonedIsEligibleEvent( eventDetails ) ) {
+                return;
+            }
+
             var totalDays = getTotalDaysBetweenDates( eventDetails.from, eventDetails.to ) + 1,
                 nextDate = new Date( eventDetails.from );
             
@@ -2434,6 +2480,11 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 }
             }
         } );
+
+        var zonedEvents = zonedGetOccurrenceEventsForDay( date );
+        for ( var zonedEventIndex = 0; zonedEventIndex < zonedEvents.length; zonedEventIndex++ ) {
+            orderedEvents.push( zonedEvents[ zonedEventIndex ] );
+        }
     }
 
     function updateFullDayView() {
@@ -2816,15 +2867,22 @@ function calendarJs( elementOrId, options, searchOptions ) {
             seriesIgnoreDates = getArray( eventDetails.seriesIgnoreDates ),
             actualDisplayDate = new Date( displayDate ),
             formattedDate = toStorageFormattedDate( actualDisplayDate ),
-            editEventDate = new Date( displayDate );
+            editEventDate = new Date( displayDate ),
+            isZonedOccurrence = eventDetails.isZonedOccurrence === true;
 
-        if ( isEventVisible( eventDetails ) && seriesIgnoreDates.indexOf( formattedDate ) === _value.notFound ) {
+        if ( ( isZonedOccurrence || seriesIgnoreDates.indexOf( formattedDate ) === _value.notFound ) && isEventVisible( eventDetails ) ) {
             var event = createElement( "div", "event" ),
                 weekdayNumber = getWeekdayNumber( actualDisplayDate );
 
             event.setAttribute( "event-type", getNumber( eventDetails.type ) );
             event.setAttribute( "event-id", eventDetails.id );
             event.setAttribute( "event-is-all-day", eventDetails.isAllDay );
+
+            if ( isZonedOccurrence ) {
+                event.setAttribute( "event-series-id", eventDetails.seriesId );
+                event.setAttribute( "event-recurrence-id", eventDetails.recurrenceId );
+            }
+
             column.appendChild( event );
 
             event.onclick = function ( e ) {
@@ -2839,29 +2897,35 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 columnAllDay.appendChild( event );
 
                 makeEventDraggable( event, eventDetails, actualDisplayDate, columnAllDay );
-                
+
                 _element_View_FullWeek_AllDayEventsAdded = true;
             } else {
 
-                if ( _options.manualEditingEnabled && _options.dragAndDropForEventsEnabled && !isEventLocked( eventDetails ) ) {
+                if ( _options.manualEditingEnabled && _options.dragAndDropForEventsEnabled && !isEventLocked( eventDetails ) && !isZonedOccurrence ) {
                     if ( doDatesMatch( eventDetails.from, eventDetails.to ) && !eventDetails.isAllDay ) {
                         event.className += " resizable";
                     }
-    
+
                     event.ondragstart = function( e ) {
                         onViewEventDragStart( e, event, eventDetails, actualDisplayDate );
                     };
-    
+
                     event.ondragEnd = onMouseUpResizeTracking;
                     event.setAttribute( "draggable", true );
                 }
             }
-            
+
             setEventClassesForActions( event, eventDetails );
             setEventClassesAndColors( event, eventDetails, getToTimeWithPassedDate( eventDetails, actualDisplayDate ) );
             setEventCustomTriggers( event, eventDetails, editEventDate );
 
-            if ( doDatesMatch( eventDetails.from, actualDisplayDate ) ) {
+            if ( isZonedOccurrence ) {
+                event.id = _element_ID_Event_WeekDay + eventDetails.seriesId + "-" + eventDetails.recurrenceId.replace( /[^0-9]/g, _string.empty );
+                event.ondblclick = function( e ) {
+                    cancelBubble( e );
+                    showOccurrenceEditingDialog( eventDetails );
+                };
+            } else if ( doDatesMatch( eventDetails.from, actualDisplayDate ) ) {
                 event.id = _element_ID_Event_WeekDay + eventDetails.id;
             }
 
@@ -2884,8 +2948,19 @@ function calendarJs( elementOrId, options, searchOptions ) {
 
                     var duration = createElement( "div", "duration" );
                     event.appendChild( duration );
-            
-                    if ( eventDetails.from.getDate() === eventDetails.to.getDate() ) {
+
+                    if ( isZonedOccurrence ) {
+                        setNodeText( startTime, zonedGetDisplayTimeLabel( eventDetails ) );
+
+                        var fullOccurrence = zonedFindFullOccurrence( eventDetails.seriesId, eventDetails.recurrenceId, eventDetails.from );
+                        if ( fullOccurrence !== null ) {
+                            setNodeText( duration, getFriendlyTimeBetweenTwoDate( fullOccurrence.from, fullOccurrence.to ) );
+                        }
+
+                        var recurrenceNote = createElement( "div", "repeats" );
+                        setNodeText( recurrenceNote, _options.occurrenceKeyText + " " + eventDetails.recurrenceId );
+                        event.appendChild( recurrenceNote );
+                    } else if ( eventDetails.from.getDate() === eventDetails.to.getDate() ) {
                         if ( eventDetails.isAllDay ) {
                             setNodeText( startTime, _options.allDayText );
                         } else {
@@ -3024,8 +3099,13 @@ function calendarJs( elementOrId, options, searchOptions ) {
             orderedEventsLength = orderedEvents.length;
 
         for ( var orderedEventIndex = 0; orderedEventIndex < orderedEventsLength; orderedEventIndex++ ) {
-            var orderedEvent = orderedEvents[ orderedEventIndex ],
-                totalDays = getTotalDaysBetweenDates( orderedEvent.from, orderedEvent.to ) + 1,
+            var orderedEvent = orderedEvents[ orderedEventIndex ];
+
+            if ( zonedIsEligibleEvent( orderedEvent ) ) {
+                continue;
+            }
+
+            var totalDays = getTotalDaysBetweenDates( orderedEvent.from, orderedEvent.to ) + 1,
                 nextDate = new Date( orderedEvent.from ),
                 addedNow = false;
             
@@ -3084,6 +3164,25 @@ function calendarJs( elementOrId, options, searchOptions ) {
 
             if ( repeatAdded && !addedNow ) {
                 _element_View_FullWeek_EventsShown.push( orderedEvent );
+            }
+        }
+
+        var zonedWeekStartInfo = zonedGetDayWindow( weekStartDate ),
+            zonedWeekEndDateText = zonedAddDisplayDay( zonedWeekStartInfo.dateText, 7 ),
+            zonedWeekEnd = zonedGetMidnightInstant( zonedWeekEndDateText, zonedEnsureDisplayTimeZone() ),
+            zonedWeekEvents = zonedGetOccurrenceEventsForWindow( zonedWeekStartInfo.start, zonedWeekEnd );
+
+        for ( var zonedWeekIndex = 0; zonedWeekIndex < zonedWeekEvents.length; zonedWeekIndex++ ) {
+            var zonedWeekEvent = zonedWeekEvents[ zonedWeekIndex ],
+                segmentParts = zonedParseLocalParts( zonedWeekEvent.segmentDate + "T00:00" ),
+                segmentWallDate = new Date( segmentParts.year, segmentParts.month - 1, segmentParts.day ),
+                zonedColumn = getElementByID( _element_ID_WeekDayElement + getWeekdayNumber( segmentWallDate ) ),
+                zonedColumnAllDay = getElementByID( _element_ID_WeekAllDayElement + getWeekdayNumber( segmentWallDate ) );
+
+            if ( zonedColumn !== null && buildFullWeekViewEvent( zonedColumn, zonedColumnAllDay, zonedWeekEvent, segmentWallDate ) ) {
+                if ( _element_View_FullWeek_EventsShown.indexOf( zonedWeekEvent ) === _value.notFound ) {
+                    _element_View_FullWeek_EventsShown.push( zonedWeekEvent );
+                }
             }
         }
 
@@ -3965,6 +4064,14 @@ function calendarJs( elementOrId, options, searchOptions ) {
         for ( var orderedEventIndex = 0; orderedEventIndex < orderedEventsLength; orderedEventIndex++ ) {
             var orderedEvent = orderedEvents[ orderedEventIndex ];
 
+            if ( zonedIsEligibleEvent( orderedEvent ) ) {
+                if ( isEventVisible( orderedEvent ) ) {
+                    _element_View_FullMonth_EventsShown.push( orderedEvent );
+                }
+
+                continue;
+            }
+
             buildFullMonthViewDayEventAcrossDays( orderedEvent );
 
             if ( isEventVisible( orderedEvent ) ) {
@@ -4002,7 +4109,34 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 }
             }
         }
-        
+
+        var zonedMonthYear = _calendar_CurrentDate.getFullYear(),
+            zonedMonthMonth = _calendar_CurrentDate.getMonth() + 1,
+            zonedMonthPad = function( value ) {
+                var text = value.toString();
+                return text.length === 1 ? "0" + text : text;
+            },
+            zonedMonthFirstText = zonedMonthYear + "-" + zonedMonthPad( zonedMonthMonth ) + "-01",
+            zonedMonthStartParts = zonedParseLocalParts( zonedMonthFirstText + "T00:00" ),
+            zonedMonthStartUtc = Date.UTC( zonedMonthStartParts.year, zonedMonthStartParts.month - 1, 1 ),
+            // The 42-cell month grid can show up to ~13 days from the neighboring months.
+            zonedMonthWindowStartText = new Date( zonedMonthStartUtc - 14 * 86400000 ).toISOString().substring( 0, 10 ),
+            zonedMonthTotalDays = new Date( zonedMonthYear, zonedMonthMonth, 0 ).getDate(),
+            zonedMonthEndUtc = Date.UTC( zonedMonthYear, zonedMonthMonth - 1, zonedMonthTotalDays ),
+            zonedMonthWindowEndText = new Date( zonedMonthEndUtc + 15 * 86400000 ).toISOString().substring( 0, 10 ),
+            zonedMonthWindowStart = zonedGetMidnightInstant( zonedMonthWindowStartText, zonedEnsureDisplayTimeZone() ),
+            zonedMonthWindowEnd = zonedGetMidnightInstant( zonedMonthWindowEndText, zonedEnsureDisplayTimeZone() ),
+            zonedMonthEvents = zonedGetOccurrenceEventsForWindow( zonedMonthWindowStart, zonedMonthWindowEnd );
+
+        for ( var zonedMonthIndex = 0; zonedMonthIndex < zonedMonthEvents.length; zonedMonthIndex++ ) {
+            var zonedMonthEvent = zonedMonthEvents[ zonedMonthIndex ],
+                zonedMonthParts = zonedParseLocalParts( zonedMonthEvent.segmentDate + "T00:00" ),
+                zonedMonthCellDate = new Date( zonedMonthParts.year, zonedMonthParts.month - 1, zonedMonthParts.day );
+
+            updateDateTotalEventsTracked( toStorageFormattedDate( zonedMonthCellDate ), zonedMonthEvent.id );
+            buildFullMonthViewDayEvent( zonedMonthCellDate, zonedMonthEvent );
+        }
+
         updateCalendarsLastBusyState();
         updateFullMonthViewTitleBarButtonsVisibleStates( _element_View_FullMonth_EventsShown.length );
         startAutoRefreshTimer();
@@ -4057,9 +4191,10 @@ function calendarJs( elementOrId, options, searchOptions ) {
         var elementDay = getFullMonthViewDayElement( dayDate ),
             seriesIgnoreDates = getArray( eventDetails.seriesIgnoreDates ),
             formattedDayDate = toStorageFormattedDate( dayDate ),
-            editEventDate = new Date( dayDate );
+            editEventDate = new Date( dayDate ),
+            isZonedOccurrence = eventDetails.isZonedOccurrence === true;
 
-        if ( isEventVisible( eventDetails ) && seriesIgnoreDates.indexOf( formattedDayDate ) === _value.notFound  ) {
+        if ( ( isZonedOccurrence || seriesIgnoreDates.indexOf( formattedDayDate ) === _value.notFound ) && isEventVisible( eventDetails ) ) {
             updateDateTotalEventsTracked( formattedDayDate, eventDetails.id );
 
             if ( elementDay !== null ) {
@@ -4075,12 +4210,19 @@ function calendarJs( elementOrId, options, searchOptions ) {
                         event.setAttribute( "event-id", eventDetails.id );
                         event.setAttribute( "event-is-all-day", eventDetails.isAllDay );
 
+                        if ( isZonedOccurrence ) {
+                            event.setAttribute( "event-series-id", eventDetails.seriesId );
+                            event.setAttribute( "event-recurrence-id", eventDetails.recurrenceId );
+                        }
+
                         if ( !_options.views.fullMonth.useOnlyDotEvents ) {
                             if ( !fireCustomTrigger( _options.events.onFullMonthEventRender, event, eventDetails ) ) {
                                 var eventTitle = eventDetails.title,
                                     repeatEvery = getNumber( eventDetails.repeatEvery );
-            
-                                if ( _options.views.fullMonth.showTimesInEvents && !eventDetails.isAllDay && eventDetails.from.getDate() === eventDetails.to.getDate() ) {
+
+                                if ( isZonedOccurrence ) {
+                                    eventTitle = zonedGetWallTime( eventDetails.from, zonedEnsureDisplayTimeZone() ) + ": " + eventTitle;
+                                } else if ( _options.views.fullMonth.showTimesInEvents && !eventDetails.isAllDay && eventDetails.from.getDate() === eventDetails.to.getDate() ) {
                                     eventTitle = getTimeToTimeDisplay( eventDetails.from, eventDetails.to ) + ": " + eventTitle;
                                 }
 
@@ -4098,13 +4240,21 @@ function calendarJs( elementOrId, options, searchOptions ) {
                         }
                         
                         elementDay.appendChild( event );
-        
-                        makeEventDraggable( event, eventDetails, dayDate, elementDay );
+
+                        if ( !isZonedOccurrence ) {
+                            makeEventDraggable( event, eventDetails, dayDate, elementDay );
+                        }
                         setEventClassesForActions( event, eventDetails );
                         setEventClassesAndColors( event, eventDetails, getToTimeWithPassedDate( eventDetails, dayDate ), _options.views.fullMonth.applyCssToEventsNotInCurrentMonth );
                         setEventCustomTriggers( event, eventDetails, editEventDate );
 
-                        if ( doDatesMatch( eventDetails.from, dayDate ) ) {
+                        if ( isZonedOccurrence ) {
+                            event.id = _element_ID_Event_Day + eventDetails.seriesId + "-" + eventDetails.recurrenceId.replace( /[^0-9]/g, _string.empty );
+                            event.ondblclick = function( e ) {
+                                cancelBubble( e );
+                                showOccurrenceEditingDialog( eventDetails );
+                            };
+                        } else if ( doDatesMatch( eventDetails.from, dayDate ) ) {
                             event.id = _element_ID_Event_Day + eventDetails.id;
                         }
         
@@ -5553,6 +5703,12 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 showEventEditingDialog( _element_ContextMenu_Event_EventDetails, null, null, _element_ContextMenu_Event_DateSelected );
             }, true );
 
+            _element_ContextMenu_Event_EditOccurrence_Separator = buildContextMenuSeparator( _element_ContextMenu_Event );
+
+            _element_ContextMenu_Event_EditOccurrence = buildContextMenuItemWithIcon( _element_ContextMenu_Event, "ib-edit-icon", _options.editOccurrenceText + "...", function() {
+                showOccurrenceEditingDialog( _element_ContextMenu_Event_EventDetails );
+            }, true );
+
             _element_ContextMenu_Event_CutSeparator = buildContextMenuSeparator( _element_ContextMenu_Event );
 
             _element_ContextMenu_Event_Cut = buildContextMenuItemWithIcon( _element_ContextMenu_Event, "ib-pipe-icon", _options.cutText, function() {
@@ -5738,6 +5894,18 @@ function calendarJs( elementOrId, options, searchOptions ) {
                     _element_ContextMenu_Event_ExportEventsSeparator.style.display = "none";
                     _element_ContextMenu_Event_ExportEvents.style.display = "none";
                 }
+            }
+
+            var showOccurrenceEdit = eventDetails.isZonedOccurrence === true && _events_Selected.length <= 1;
+            _element_ContextMenu_Event_EditOccurrence.style.display = showOccurrenceEdit ? "block" : "none";
+            _element_ContextMenu_Event_EditOccurrence_Separator.style.display = showOccurrenceEdit ? "block" : "none";
+
+            // A zoned occurrence segment is not the series itself, so the legacy whole-series
+            // editor (and series-wide copy/cut actions) stay hidden for it.
+            if ( showOccurrenceEdit && _options.manualEditingEnabled ) {
+                _element_ContextMenu_Event_EditEvent.style.display = "none";
+                _element_ContextMenu_Event_Duplicate.style.display = "none";
+                _element_ContextMenu_Event_DuplicateSeparator.style.display = "none";
             }
 
             if ( url !== _string.empty || _element_ContextMenu_Event.childElementCount > 1 ) {
@@ -6439,8 +6607,9 @@ function calendarJs( elementOrId, options, searchOptions ) {
                     setTimeOnDate( newFromDate, _element_Dialog_EventEditor_TimeFrom.value );
                     setTimeOnDate( newToDate, _element_Dialog_EventEditor_TimeTo.value );
 
-                    if ( !ignoreFields ) {
+                        if ( !ignoreFields ) {
                         var isExistingEvent = isDefined( newId ),
+                            existingDetails = isExistingEvent ? _element_Dialog_EventEditor_EventDetails : null,
                             newEvent = {
                                 from: newFromDate,
                                 to: newToDate,
@@ -6462,7 +6631,17 @@ function calendarJs( elementOrId, options, searchOptions ) {
                                 customTags: _element_Dialog_EventEditor_EventDetails.customTags,
                                 alertOffset: alertOffset
                             };
-        
+
+                        // Keep the zoned recurrence configuration and any single-occurrence
+                        // exceptions attached when the series itself is edited.
+                        if ( existingDetails !== null ) {
+                            if ( isDefinedString( existingDetails.recurrenceTimeZone ) ) {
+                                newEvent.recurrenceTimeZone = existingDetails.recurrenceTimeZone;
+                                newEvent.recurrenceFold = isDefinedString( existingDetails.recurrenceFold ) ? existingDetails.recurrenceFold : "earlier";
+                                newEvent.recurrenceExceptions = existingDetails.recurrenceExceptions;
+                            }
+                        }
+
                         if ( _element_Dialog_EventEditor_RepeatEvery_Never.checked ) {
                             newEvent.repeatEvery = _enum_RepeatType.never;
                         } else if ( _element_Dialog_EventEditor_RepeatEvery_EveryDay.checked ) {
@@ -6583,6 +6762,133 @@ function calendarJs( elementOrId, options, searchOptions ) {
         };
 
         showMessageDialog( _options.confirmEventRemoveTitle, _options.confirmEventRemoveMessage, onYesEvent, onNoEvent );
+    }
+
+    function buildOccurrenceEditingDialog() {
+        if ( _element_Dialog_OccurrenceEditor === null && !_element_Mode_DatePicker_Enabled ) {
+            _element_Dialog_OccurrenceEditor = createElement( "div", "calendar-dialog occurrence-editor" );
+            _elements_InDocumentBody.push( _element_Dialog_OccurrenceEditor );
+            _parameter_Document.body.appendChild( _element_Dialog_OccurrenceEditor );
+
+            var titleBar = createElement( "div", "title-bar" );
+            setNodeText( titleBar, _options.occurrenceEditorTitle );
+            _element_Dialog_OccurrenceEditor.appendChild( titleBar );
+            buildToolbarButton( titleBar, "ib-close", _options.closeTooltipText, hideOccurrenceEditingDialog );
+
+            var contents = createElement( "div", "contents" );
+            _element_Dialog_OccurrenceEditor.appendChild( contents );
+
+            _element_Dialog_OccurrenceEditor_KeyLabel = createElement( "div", "occurrence-key" );
+            contents.appendChild( _element_Dialog_OccurrenceEditor_KeyLabel );
+
+            _element_Dialog_OccurrenceEditor_UtcLabel = createElement( "div", "occurrence-utc" );
+            contents.appendChild( _element_Dialog_OccurrenceEditor_UtcLabel );
+
+            var fromSection = createElement( "div", "section" );
+            contents.appendChild( fromSection );
+            createTextHeaderElement( fromSection, _options.occurrenceFromLocalText, "text-header" );
+            _element_Dialog_OccurrenceEditor_FromLocal = createElement( "input" );
+            _element_Dialog_OccurrenceEditor_FromLocal.type = "datetime-local";
+            fromSection.appendChild( _element_Dialog_OccurrenceEditor_FromLocal );
+
+            var toSection = createElement( "div", "section" );
+            contents.appendChild( toSection );
+            createTextHeaderElement( toSection, _options.occurrenceToLocalText, "text-header" );
+            _element_Dialog_OccurrenceEditor_ToLocal = createElement( "input" );
+            _element_Dialog_OccurrenceEditor_ToLocal.type = "datetime-local";
+            toSection.appendChild( _element_Dialog_OccurrenceEditor_ToLocal );
+
+            var foldSection = createElement( "div", "section fold-section" );
+            contents.appendChild( foldSection );
+            createTextHeaderElement( foldSection, _options.occurrenceFoldText, "text-header" );
+
+            _element_Dialog_OccurrenceEditor_FoldEarlier = createElement( "input" );
+            _element_Dialog_OccurrenceEditor_FoldEarlier.type = "radio";
+            _element_Dialog_OccurrenceEditor_FoldEarlier.name = "occurrence-fold";
+            _element_Dialog_OccurrenceEditor_FoldEarlier.value = "earlier";
+            foldSection.appendChild( _element_Dialog_OccurrenceEditor_FoldEarlier );
+            createSpanElement( foldSection, _options.occurrenceFoldEarlierText );
+
+            _element_Dialog_OccurrenceEditor_FoldLater = createElement( "input" );
+            _element_Dialog_OccurrenceEditor_FoldLater.type = "radio";
+            _element_Dialog_OccurrenceEditor_FoldLater.name = "occurrence-fold";
+            _element_Dialog_OccurrenceEditor_FoldLater.value = "later";
+            foldSection.appendChild( _element_Dialog_OccurrenceEditor_FoldLater );
+            createSpanElement( foldSection, _options.occurrenceFoldLaterText );
+
+            var buttonsContainer = createElement( "div", "buttons-container" );
+            contents.appendChild( buttonsContainer );
+
+            createButtonElement( buttonsContainer, _options.updateText, "update", occurrenceDialogEvent_OK );
+            _element_Dialog_OccurrenceEditor_ResetButton = createButtonElement( buttonsContainer, _options.resetOccurrenceText, "reset", occurrenceDialogEvent_Reset );
+            createButtonElement( buttonsContainer, _options.cancelText, "cancel", occurrenceDialogEvent_Cancel );
+        }
+    }
+
+    function showOccurrenceEditingDialog( pseudoEvent ) {
+        buildOccurrenceEditingDialog();
+        addNode( _parameter_Document.body, _element_Calendar_DisabledBackground );
+
+        _element_Dialog_OccurrenceEditor_EventDetails = pseudoEvent;
+
+        var series = zonedGetSeries( pseudoEvent.seriesId ),
+            localTimes = zonedGetOccurrenceLocalTimes( pseudoEvent ),
+            fullOccurrence = zonedFindFullOccurrence( pseudoEvent.seriesId, pseudoEvent.recurrenceId, pseudoEvent.from );
+
+        setNodeText( _element_Dialog_OccurrenceEditor_KeyLabel, _options.occurrenceKeyText + " " + pseudoEvent.recurrenceId );
+        setNodeText( _element_Dialog_OccurrenceEditor_UtcLabel,
+            fullOccurrence === null ? _string.empty : fullOccurrence.from.toISOString() + " " + _options.toTimeText + " " + fullOccurrence.to.toISOString() );
+
+        _element_Dialog_OccurrenceEditor_FromLocal.value = localTimes.fromLocal;
+        _element_Dialog_OccurrenceEditor_ToLocal.value = localTimes.toLocal;
+        _element_Dialog_OccurrenceEditor_FoldEarlier.checked = localTimes.fold !== "later";
+        _element_Dialog_OccurrenceEditor_FoldLater.checked = localTimes.fold === "later";
+
+        var hasException = series.exceptions.hasOwnProperty( pseudoEvent.recurrenceId );
+        _element_Dialog_OccurrenceEditor_ResetButton.style.display = hasException ? "inline-block" : "none";
+
+        _element_Dialog_OccurrenceEditor.style.display = "block";
+    }
+
+    function hideOccurrenceEditingDialog() {
+        _element_Dialog_OccurrenceEditor.style.display = "none";
+        removeNode( _parameter_Document.body, _element_Calendar_DisabledBackground );
+        _element_Dialog_OccurrenceEditor_EventDetails = null;
+    }
+
+    function occurrenceDialogEvent_Cancel() {
+        hideOccurrenceEditingDialog();
+    }
+
+    function occurrenceDialogEvent_OK() {
+        var pseudoEvent = _element_Dialog_OccurrenceEditor_EventDetails,
+            fold = _element_Dialog_OccurrenceEditor_FoldLater.checked ? "later" : "earlier";
+
+        try {
+            var updated = _that.editOccurrence( pseudoEvent.seriesId, pseudoEvent.recurrenceId, {
+                fromLocal: _element_Dialog_OccurrenceEditor_FromLocal.value,
+                toLocal: _element_Dialog_OccurrenceEditor_ToLocal.value,
+                fold: fold
+            } );
+
+            if ( updated ) {
+                showNotificationPopUp( _options.eventUpdatedText.replace( "{0}", pseudoEvent.title ) );
+                hideOccurrenceEditingDialog();
+            }
+        } catch ( error ) {
+            showMessageDialog( _options.errorText, error.message, hideMessageDialog, null, false, false );
+        }
+    }
+
+    function occurrenceDialogEvent_Reset() {
+        var pseudoEvent = _element_Dialog_OccurrenceEditor_EventDetails,
+            reset = _that.resetOccurrence( pseudoEvent.seriesId, pseudoEvent.recurrenceId );
+
+        if ( reset ) {
+            showNotificationPopUp( _options.occurrenceResetText );
+        }
+
+        hideOccurrenceEditingDialog();
     }
 
     function refreshOpenedViews() {
@@ -8378,19 +8684,31 @@ function calendarJs( elementOrId, options, searchOptions ) {
             minutesHeight = null;
 
         if ( !eventDetails.isAllDay ) {
-            var repeatEvery = getNumber( eventDetails.repeatEvery );
+            if ( eventDetails.isZonedOccurrence ) {
+                minutesTop = pixelsPerMinute * zonedGetDisplayMinutesIntoDay( eventDetails.from );
 
-            if ( doDatesMatch( eventDetails.from, displayDate ) || repeatEvery > _enum_RepeatType.never ) {
-                minutesTop = pixelsPerMinute * getMinutesIntoDay( eventDetails.from );
-            }
+                if ( zonedGetWallDate( eventDetails.from, zonedEnsureDisplayTimeZone() ) !== zonedGetWallDate( eventDetails.to, zonedEnsureDisplayTimeZone() ) ) {
+                    minutesHeight = contentHeight;
+                } else {
+                    minutesHeight = ( pixelsPerMinute * zonedGetDisplayMinutesIntoDay( eventDetails.to ) ) - minutesTop;
+                }
 
-            if ( doDatesMatch( eventDetails.to, displayDate ) || repeatEvery > _enum_RepeatType.never ) {
-                minutesHeight = ( pixelsPerMinute * getMinutesIntoDay( eventDetails.to ) ) - minutesTop;
+                minutesHeight -= _options.spacing * 2;
             } else {
-                minutesHeight = contentHeight;
-            }
+                var repeatEvery = getNumber( eventDetails.repeatEvery );
 
-            minutesHeight -= _options.spacing * 2;
+                if ( doDatesMatch( eventDetails.from, displayDate ) || repeatEvery > _enum_RepeatType.never ) {
+                    minutesTop = pixelsPerMinute * getMinutesIntoDay( eventDetails.from );
+                }
+
+                if ( doDatesMatch( eventDetails.to, displayDate ) || repeatEvery > _enum_RepeatType.never ) {
+                    minutesHeight = ( pixelsPerMinute * getMinutesIntoDay( eventDetails.to ) ) - minutesTop;
+                } else {
+                    minutesHeight = contentHeight;
+                }
+
+                minutesHeight -= _options.spacing * 2;
+            }
         }
 
         if ( minutesTop <= _options.spacing ) {
@@ -12689,7 +13007,8 @@ function calendarJs( elementOrId, options, searchOptions ) {
         if ( !_element_Mode_DatePicker_Enabled ) {
             triggerEvent = getDefaultBoolean( triggerEvent, true );
             _events = {};
-    
+            _zoned_Series = {};
+
             _that.addEvents( events, updateEvents, false );
     
             if ( triggerEvent ) {
@@ -12851,6 +13170,8 @@ function calendarJs( elementOrId, options, searchOptions ) {
                 event.lastUpdated = new Date( event.lastUpdated );
             }
 
+            zonedValidateNewEvent( event );
+
             if ( event.color === _options.defaultEventBackgroundColor ) {
                 event.color = null;
             }
@@ -12924,6 +13245,7 @@ function calendarJs( elementOrId, options, searchOptions ) {
                     }
     
                     _events[ storageDate ][ storageGuid ] = getAdjustedAllDayEvent( event );
+                    zonedRegisterEvent( _events[ storageDate ][ storageGuid ] );
                     added = true;
     
                     if ( triggerEvent ) {
@@ -13003,6 +13325,24 @@ function calendarJs( elementOrId, options, searchOptions ) {
         var updated = false;
 
         if ( !_element_Mode_DatePicker_Enabled ) {
+            // Validate the replacement before removing anything, so a rejected zoned
+            // configuration cannot orphan the currently stored event.
+            var validationCandidate = {};
+            if ( isDefinedObject( event ) ) {
+                for ( var validationProperty in event ) {
+                    if ( event.hasOwnProperty( validationProperty ) ) {
+                        validationCandidate[ validationProperty ] = event[ validationProperty ];
+                    }
+                }
+                if ( isDefinedString( validationCandidate.from ) ) {
+                    validationCandidate.from = new Date( validationCandidate.from );
+                }
+                if ( isDefinedString( validationCandidate.to ) ) {
+                    validationCandidate.to = new Date( validationCandidate.to );
+                }
+            }
+            zonedValidateNewEvent( validationCandidate );
+
             updated = _that.removeEvent( id, false, false );
 
             if ( updated ) {
@@ -13096,6 +13436,7 @@ function calendarJs( elementOrId, options, searchOptions ) {
             getAllEventsFunc( function( event, storageDate, storageGuid ) {
                 if ( storageGuid === id ) {
                     delete _events[ storageDate ][ storageGuid ];
+                    zonedRemoveSeries( id );
                     removed = true;
     
                     if ( triggerEvent ) {
@@ -13134,8 +13475,9 @@ function calendarJs( elementOrId, options, searchOptions ) {
         if ( !_element_Mode_DatePicker_Enabled ) {
             updateEvents = getDefaultBoolean( updateEvents, true );
             triggerEvent = getDefaultBoolean( triggerEvent, true );
-    
+
             _events = {};
+            _zoned_Series = {};
     
             if ( triggerEvent ) {
                 fireCustomTrigger( _options.events.onEventsCleared );
@@ -13237,6 +13579,899 @@ function calendarJs( elementOrId, options, searchOptions ) {
         return date.getFullYear() + "-" + date.getMonth() + "-" + date.getDate();
     }
 
+    /**
+     * getOccurrences().
+     *
+     * Expands only the zoned recurrence series (events with a supported recurrenceTimeZone)
+     * into concrete occurrences that have a positive-length intersection with the half-open
+     * UTC window [fromUTC, toUTC). Each occurrence is split into display-zone day segments.
+     *
+     * @public
+     *
+     * @param       {string}    fromUTC                                     The window start, as a Z-suffixed ISO string.
+     * @param       {string}    toUTC                                       The window end, as a Z-suffixed ISO string.
+     *
+     * @returns     {Object[]}                                              Sorted occurrences (see zoned recurrence docs).
+     */
+    _that.getOccurrences = function( fromUTC, toUTC ) {
+        if ( !isDefinedString( fromUTC ) || !isDefinedString( toUTC ) ||
+             fromUTC.charAt( fromUTC.length - 1 ) !== "Z" || toUTC.charAt( toUTC.length - 1 ) !== "Z" ) {
+            throw new RangeError( "getOccurrences expects Z-suffixed ISO strings." );
+        }
+
+        var windowStart = new Date( fromUTC ),
+            windowEnd = new Date( toUTC );
+
+        if ( isNaN( windowStart.getTime() ) || isNaN( windowEnd.getTime() ) || windowStart.getTime() >= windowEnd.getTime() ) {
+            throw new RangeError( "getOccurrences requires an empty-free range with fromUTC strictly before toUTC." );
+        }
+
+        var displayZone = zonedEnsureDisplayTimeZone(),
+            occurrences = zonedCollectRangeOccurrences( windowStart, windowEnd, displayZone ),
+            output = [];
+
+        for ( var occurrenceIndex = 0; occurrenceIndex < occurrences.length; occurrenceIndex++ ) {
+            output.push( zonedToOutputOccurrence( occurrences[ occurrenceIndex ] ) );
+        }
+
+        return output;
+    };
+
+    /**
+     * editOccurrence().
+     *
+     * Re-schedules a single occurrence of a zoned series. The key is always the occurrence's
+     * original recurrence id (YYYY-MM-DDTHH:mm in the series zone); the new local times never
+     * become keys. Only this occurrence changes; the rest of the series keeps its identity.
+     *
+     * @public
+     *
+     * @param       {string}    seriesId                                    The series event id.
+     * @param       {string}    recurrenceId                                The original occurrence key.
+     * @param       {Object}    occurrenceUpdate                            { fromLocal, toLocal, fold } in the series zone.
+     *
+     * @returns     {boolean}                                               false when the series or key is not on the sequence.
+     */
+    _that.editOccurrence = function( seriesId, recurrenceId, occurrenceUpdate ) {
+        var series = zonedGetSeries( seriesId );
+
+        if ( series === null ) {
+            return false;
+        }
+
+        if ( zonedGetKeyIndex( series, recurrenceId ) === null ) {
+            return false;
+        }
+
+        if ( !isDefinedObject( occurrenceUpdate ) ) {
+            throw new RangeError( "editOccurrence requires an update object with fromLocal and toLocal." );
+        }
+
+        var fromParts = zonedParseLocalParts( occurrenceUpdate.fromLocal ),
+            toParts = zonedParseLocalParts( occurrenceUpdate.toLocal ),
+            fold = zonedNormalizeFold( occurrenceUpdate.fold );
+
+        if ( fromParts === null || toParts === null ) {
+            throw new RangeError( "editOccurrence local times must be YYYY-MM-DDTHH:mm values in the series time zone." );
+        }
+
+        var newStart = zonedResolveLocal( fromParts, series.zone, fold ),
+            newEnd = zonedResolveLocal( toParts, series.zone, fold );
+
+        if ( newStart === null || newEnd === null ) {
+            throw new RangeError( "editOccurrence local time does not exist in the series time zone (spring-forward gap)." );
+        }
+
+        if ( newEnd.getTime() <= newStart.getTime() ) {
+            throw new RangeError( "editOccurrence requires the end local time to be later than the start." );
+        }
+
+        var seriesEvent = zonedGetSeriesEvent( seriesId );
+
+        if ( seriesEvent === null ) {
+            return false;
+        }
+
+        if ( !isDefinedObject( seriesEvent.recurrenceExceptions ) ) {
+            seriesEvent.recurrenceExceptions = {};
+        }
+
+        seriesEvent.recurrenceExceptions[ recurrenceId ] = {
+            fromLocal: occurrenceUpdate.fromLocal,
+            toLocal: occurrenceUpdate.toLocal,
+            fold: fold
+        };
+        series.exceptions = seriesEvent.recurrenceExceptions;
+
+        zonedRefreshViewsAfterEdit();
+
+        return true;
+    };
+
+    /**
+     * resetOccurrence().
+     *
+     * Removes a single-occurrence exception so the original series occurrence is restored.
+     *
+     * @public
+     *
+     * @param       {string}    seriesId                                    The series event id.
+     * @param       {string}    recurrenceId                                The original occurrence key.
+     *
+     * @returns     {boolean}                                               false when no exception exists for the key.
+     */
+    _that.resetOccurrence = function( seriesId, recurrenceId ) {
+        var series = zonedGetSeries( seriesId );
+
+        if ( series === null || !series.exceptions.hasOwnProperty( recurrenceId ) ) {
+            return false;
+        }
+
+        var seriesEvent = zonedGetSeriesEvent( seriesId );
+
+        if ( seriesEvent === null || !isDefinedObject( seriesEvent.recurrenceExceptions ) ||
+             !seriesEvent.recurrenceExceptions.hasOwnProperty( recurrenceId ) ) {
+            return false;
+        }
+
+        delete seriesEvent.recurrenceExceptions[ recurrenceId ];
+        delete series.exceptions[ recurrenceId ];
+
+        zonedRefreshViewsAfterEdit();
+
+        return true;
+    };
+
+    /**
+     * setDisplayTimeZone().
+     *
+     * Changes the IANA zone used to assign occurrences to display days (segments). Invalid
+     * names throw RangeError and leave the previous display zone untouched.
+     *
+     * @public
+     *
+     * @param       {string}    zone                                        The IANA time-zone name.
+     *
+     * @returns     {Object}                                                The Calendar.js class instance.
+     */
+    _that.setDisplayTimeZone = function( zone ) {
+        if ( !zonedIsValidTimeZone( zone ) ) {
+            throw new RangeError( "setDisplayTimeZone requires a valid IANA time-zone name." );
+        }
+
+        if ( _zoned_DisplayTimeZone !== zone ) {
+            _zoned_DisplayTimeZone = zone;
+
+            if ( _element_Calendar !== null ) {
+                buildFullMonthViewDayEvents();
+                refreshOpenedViews();
+            }
+        }
+
+        return _that;
+    };
+
+    /**
+     * getDisplayTimeZone().
+     *
+     * @public
+     *
+     * @returns     {string}                                                The IANA display time-zone currently in use.
+     */
+    _that.getDisplayTimeZone = function() {
+        return zonedEnsureDisplayTimeZone();
+    };
+
+
+    /*
+     * ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+     * Zoned Recurrence (Intl-based; series repeat in their own IANA zone, views project to the display zone)
+     * ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+     */
+
+    function zonedIsValidTimeZone( zoneName ) {
+        if ( !isDefinedString( zoneName ) ) {
+            return false;
+        }
+
+        try {
+            new Intl.DateTimeFormat( "en-US", { timeZone: zoneName } );
+            return true;
+        } catch ( e ) {
+            return false;
+        }
+    }
+
+    function zonedGetHostTimeZone() {
+        try {
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        } catch ( e ) {
+            return "UTC";
+        }
+    }
+
+    function zonedEnsureDisplayTimeZone() {
+        if ( _zoned_DisplayTimeZone === null ) {
+            _zoned_DisplayTimeZone = zonedGetHostTimeZone();
+        }
+
+        return _zoned_DisplayTimeZone;
+    }
+
+    function zonedGetFormatters( zoneName ) {
+        if ( !_zoned_FormatterCache.hasOwnProperty( zoneName ) ) {
+            _zoned_FormatterCache[ zoneName ] = {
+                date: new Intl.DateTimeFormat( "en-CA", {
+                    timeZone: zoneName,
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit"
+                } ),
+                time: new Intl.DateTimeFormat( "en-GB", {
+                    timeZone: zoneName,
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false
+                } ),
+                dateTime: new Intl.DateTimeFormat( "en-GB", {
+                    timeZone: zoneName,
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false
+                } )
+            };
+        }
+
+        return _zoned_FormatterCache[ zoneName ];
+    }
+
+    function zonedGetWallParts( instant, zoneName ) {
+        var parts = {},
+            formattedParts = zonedGetFormatters( zoneName ).dateTime.formatToParts( instant );
+
+        for ( var partIndex = 0; partIndex < formattedParts.length; partIndex++ ) {
+            var part = formattedParts[ partIndex ];
+
+            if ( part.type !== "literal" ) {
+                parts[ part.type ] = parseInt( part.value, 10 );
+            }
+        }
+
+        parts.hour = parts.hour === 24 ? 0 : parts.hour;
+
+        return parts;
+    }
+
+    function zonedGetWallDate( instant, zoneName ) {
+        return zonedGetFormatters( zoneName ).date.format( instant );
+    }
+
+    function zonedGetWallTime( instant, zoneName ) {
+        var formatted = zonedGetFormatters( zoneName ).time.format( instant );
+
+        if ( formatted.charAt( 0 ) === "2" && formatted.charAt( 1 ) === "4" ) {
+            formatted = "00" + formatted.substring( 2 );
+        }
+
+        return formatted;
+    }
+
+    function zonedGetWallDateTime( instant, zoneName ) {
+        return zonedGetWallDate( instant, zoneName ) + "T" + zonedGetWallTime( instant, zoneName );
+    }
+
+    function zonedGetZoneOffsetMs( instant, zoneName ) {
+        var parts = zonedGetWallParts( instant, zoneName ),
+            asUtc = Date.UTC( parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0, 0 );
+
+        return asUtc - instant.getTime();
+    }
+
+    function zonedParseLocalParts( localDateTime ) {
+        if ( !isDefinedString( localDateTime ) ) {
+            return null;
+        }
+
+        var match = _zoned_LocalDateTimeRegex.exec( localDateTime );
+
+        if ( match === null ) {
+            return null;
+        }
+
+        var year = parseInt( match[ 1 ], 10 ),
+            month = parseInt( match[ 2 ], 10 ),
+            day = parseInt( match[ 3 ], 10 ),
+            hour = parseInt( match[ 4 ], 10 ),
+            minute = parseInt( match[ 5 ], 10 );
+
+        if ( month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 ) {
+            return null;
+        }
+
+        if ( day !== new Date( Date.UTC( year, month - 1, day ) ).getUTCDate() ) {
+            return null;
+        }
+
+        return {
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute
+        };
+    }
+
+    // Resolves a wall-clock time in a zone to a real instant. Spring gaps return null.
+    // Fall folds onto the earlier instant; gaps and ambiguous times honor the fold edge.
+    function zonedResolveLocal( parts, zoneName, fold ) {
+        var noonUtc = Date.UTC( parts.year, parts.month - 1, parts.day, 12, 0, 0, 0 ),
+            noonParts = zonedGetWallParts( new Date( noonUtc ), zoneName ),
+            noonOffset = Date.UTC( noonParts.year, noonParts.month - 1, noonParts.day, noonParts.hour, noonParts.minute ) - noonUtc,
+            utcGuess = Date.UTC( parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0, 0 ),
+            anchorInstant = new Date( utcGuess - noonOffset ),
+            offsets = [],
+            probeIndex,
+            probe,
+            probeParts,
+            probeOffset;
+
+        // Scan around the noon-anchored estimate. On transition days the target hour carries
+        // a different offset than noon, so the first estimate cannot be trusted blindly;
+        // a spring-forward gap simply yields no matching probe at all.
+        for ( probeIndex = -6; probeIndex <= 6; probeIndex++ ) {
+            probe = new Date( anchorInstant.getTime() + probeIndex * 3600000 );
+            probeParts = zonedGetWallParts( probe, zoneName );
+
+            if ( probeParts.year === parts.year && probeParts.month === parts.month && probeParts.day === parts.day &&
+                 probeParts.hour === parts.hour && probeParts.minute === parts.minute ) {
+                probeOffset = zonedGetZoneOffsetMs( probe, zoneName );
+
+                if ( offsets.indexOf( probeOffset ) === _value.notFound ) {
+                    offsets.push( probeOffset );
+                }
+            }
+        }
+
+        if ( offsets.length === 0 ) {
+            return null;
+        }
+
+        offsets.sort( function( offset1, offset2 ) {
+            return offset2 - offset1;
+        } );
+
+        var chosenOffset = fold === "later" ? offsets[ offsets.length - 1 ] : offsets[ 0 ];
+
+        return new Date( utcGuess - chosenOffset );
+    }
+
+    function zonedNormalizeFold( fold ) {
+        return fold === "later" ? "later" : "earlier";
+    }
+
+    // Only non all-day, minute-precision, every-day / every-week / every-2-weeks series,
+    // with no end date, excluded days or ignored dates, can use the zoned recurrence mode.
+    function zonedIsEligibleEvent( eventDetails ) {
+        if ( !isDefinedString( eventDetails.recurrenceTimeZone ) || !zonedIsValidTimeZone( eventDetails.recurrenceTimeZone ) ) {
+            return false;
+        }
+
+        if ( getBoolean( eventDetails.isAllDay, false ) ) {
+            return false;
+        }
+
+        if ( !isDefinedDate( eventDetails.from ) || !isDefinedDate( eventDetails.to ) || eventDetails.from >= eventDetails.to ) {
+            return false;
+        }
+
+        var repeatEvery = getNumber( eventDetails.repeatEvery );
+
+        if ( repeatEvery !== _enum_RepeatType.everyDay && repeatEvery !== _enum_RepeatType.everyWeek && repeatEvery !== _enum_RepeatType.every2Weeks ) {
+            return false;
+        }
+
+        if ( isDefined( eventDetails.repeatEnds ) ) {
+            return false;
+        }
+
+        if ( isDefinedArray( eventDetails.repeatEveryExcludeDays ) && eventDetails.repeatEveryExcludeDays.length > 0 ) {
+            return false;
+        }
+
+        if ( isDefinedArray( eventDetails.seriesIgnoreDates ) && eventDetails.seriesIgnoreDates.length > 0 ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    function zonedValidateNewEvent( eventDetails ) {
+        if ( isDefinedString( eventDetails.recurrenceTimeZone ) ) {
+            if ( !zonedIsValidTimeZone( eventDetails.recurrenceTimeZone ) ) {
+                throw new RangeError( "recurrenceTimeZone is not a valid IANA time-zone name." );
+            }
+
+            if ( !zonedIsEligibleEvent( eventDetails ) ) {
+                throw new RangeError( "recurrenceTimeZone is only supported for non all-day, minute-precision daily/weekly events (repeatEvery 1-3) without repeatEnds, repeatEveryExcludeDays or seriesIgnoreDates." );
+            }
+
+            if ( !isDefinedString( eventDetails.recurrenceFold ) ) {
+                eventDetails.recurrenceFold = "earlier";
+            } else if ( eventDetails.recurrenceFold !== "earlier" && eventDetails.recurrenceFold !== "later" ) {
+                throw new RangeError( "recurrenceFold must be \"earlier\" or \"later\"." );
+            }
+        }
+    }
+
+    function zonedRemoveSeries( seriesId ) {
+        if ( _zoned_Series.hasOwnProperty( seriesId ) ) {
+            delete _zoned_Series[ seriesId ];
+        }
+    }
+
+    function zonedRegisterEvent( eventDetails ) {
+        zonedRemoveSeries( eventDetails.id );
+
+        if ( zonedIsEligibleEvent( eventDetails ) ) {
+            var zoneName = eventDetails.recurrenceTimeZone,
+                originWall = zonedGetWallParts( eventDetails.from, zoneName ),
+                durationMs = eventDetails.to.getTime() - eventDetails.from.getTime();
+
+            _zoned_Series[ eventDetails.id ] = {
+                seriesId: eventDetails.id,
+                zone: zoneName,
+                fold: zonedNormalizeFold( eventDetails.recurrenceFold ),
+                stepDays: getNumber( eventDetails.repeatEvery ) === _enum_RepeatType.everyDay ? 1 :
+                          ( getNumber( eventDetails.repeatEvery ) === _enum_RepeatType.every2Weeks ? 14 : 7 ),
+                origin: {
+                    year: originWall.year,
+                    month: originWall.month,
+                    day: originWall.day,
+                    hour: originWall.hour,
+                    minute: originWall.minute
+                },
+                originKey: zonedPad2( originWall.year ) + "-" + zonedPad2( originWall.month ) + "-" + zonedPad2( originWall.day ) + "T" + zonedPad2( originWall.hour ) + ":" + zonedPad2( originWall.minute ),
+                durationMs: durationMs,
+                // Kept on the stored event so JSON export/import preserves every exception.
+                exceptions: isDefinedObject( eventDetails.recurrenceExceptions ) ? eventDetails.recurrenceExceptions : {}
+            };
+        }
+    }
+
+    function zonedPad2( value ) {
+        var text = value.toString();
+
+        return text.length === 1 ? "0" + text : text;
+    }
+
+    function zonedGetSeries( seriesId ) {
+        return _zoned_Series.hasOwnProperty( seriesId ) ? _zoned_Series[ seriesId ] : null;
+    }
+
+    // Adds whole local days to wall parts using the proleptic Gregorian calendar (no fixed UTC steps).
+    function zonedAddLocalDays( parts, dayCount ) {
+        var utc = new Date( Date.UTC( parts.year, parts.month - 1, parts.day + dayCount, parts.hour, parts.minute, 0, 0 ) );
+
+        return {
+            year: utc.getUTCFullYear(),
+            month: utc.getUTCMonth() + 1,
+            day: utc.getUTCDate(),
+            hour: parts.hour,
+            minute: parts.minute
+        };
+    }
+
+    function zonedBuildOccurrence( series, keyParts, key ) {
+        var startInstant = zonedResolveLocal( keyParts, series.zone, series.fold );
+
+        if ( startInstant === null ) {
+            return null;
+        }
+
+        return {
+            seriesId: series.seriesId,
+            recurrenceId: key,
+            from: startInstant,
+            to: new Date( startInstant.getTime() + series.durationMs ),
+            segments: []
+        };
+    }
+
+    function zonedBuildExceptionOccurrence( series, exception, key ) {
+        var fromParts = zonedParseLocalParts( exception.fromLocal ),
+            toParts = zonedParseLocalParts( exception.toLocal );
+
+        if ( fromParts === null || toParts === null ) {
+            return null;
+        }
+
+        var startInstant = zonedResolveLocal( fromParts, series.zone, exception.fold );
+
+        if ( startInstant === null ) {
+            return null;
+        }
+
+        var endInstant = zonedResolveLocal( toParts, series.zone, exception.fold );
+
+        if ( endInstant === null ) {
+            return null;
+        }
+
+        return {
+            seriesId: series.seriesId,
+            recurrenceId: key,
+            from: startInstant,
+            to: endInstant,
+            segments: []
+        };
+    }
+
+    function zonedGetSeriesKeys( series ) {
+        return Object.keys( series.exceptions );
+    }
+
+    function zonedGetKeyIndex( series, key ) {
+        var keyParts = zonedParseLocalParts( key );
+
+        if ( keyParts === null ) {
+            return null;
+        }
+
+        var originUtc = Date.UTC( series.origin.year, series.origin.month - 1, series.origin.day ),
+            keyUtc = Date.UTC( keyParts.year, keyParts.month - 1, keyParts.day ),
+            dayDelta = Math.round( ( keyUtc - originUtc ) / 86400000 );
+
+        if ( dayDelta < 0 || dayDelta % series.stepDays !== 0 ) {
+            return null;
+        }
+
+        if ( keyParts.hour !== series.origin.hour || keyParts.minute !== series.origin.minute ) {
+            return null;
+        }
+
+        return dayDelta / series.stepDays;
+    }
+
+    function zonedGetOccurrenceAtIndex( series, index ) {
+        var keyParts = zonedAddLocalDays( series.origin, index * series.stepDays ),
+            key = zonedPad2( keyParts.year ) + "-" + zonedPad2( keyParts.month ) + "-" + zonedPad2( keyParts.day ) + "T" + zonedPad2( keyParts.hour ) + ":" + zonedPad2( keyParts.minute );
+
+        return {
+            key: key,
+            occurrence: zonedBuildOccurrence( series, keyParts, key )
+        };
+    }
+
+    function zonedGetMidnightInstant( dateText, zoneName, offsetHint ) {
+        var parts = zonedParseLocalParts( dateText + "T00:00" ),
+            noonUtc = Date.UTC( parts.year, parts.month - 1, parts.day, 12, 0, 0, 0 ),
+            noonParts = zonedGetWallParts( new Date( noonUtc ), zoneName ),
+            noonOffset = Date.UTC( noonParts.year, noonParts.month - 1, noonParts.day, noonParts.hour, noonParts.minute ) - noonUtc,
+            utcGuess = Date.UTC( parts.year, parts.month - 1, parts.day, 0, 0, 0, 0 ),
+            anchorInstant = new Date( utcGuess - noonOffset ),
+            offsets = [],
+            probe,
+            probeParts,
+            probeOffset,
+            index;
+
+        // Some zones transition at midnight, so scan around the noon-anchored estimate.
+        for ( index = -6; index <= 6; index++ ) {
+            probe = new Date( anchorInstant.getTime() + index * 3600000 );
+            probeParts = zonedGetWallParts( probe, zoneName );
+
+            if ( probeParts.year === parts.year && probeParts.month === parts.month && probeParts.day === parts.day &&
+                 probeParts.hour === 0 && probeParts.minute === 0 ) {
+                probeOffset = zonedGetZoneOffsetMs( probe, zoneName );
+
+                if ( offsets.indexOf( probeOffset ) === _value.notFound ) {
+                    offsets.push( probeOffset );
+                }
+            }
+        }
+
+        if ( offsets.length === 0 ) {
+            offsets.push( noonOffset );
+        }
+
+        offsets.sort( function( offset1, offset2 ) {
+            return offset2 - offset1;
+        } );
+
+        var chosenOffset = offsets[ 0 ];
+
+        if ( isDefined( offsetHint ) && offsets.indexOf( offsetHint ) !== _value.notFound ) {
+            chosenOffset = offsetHint;
+        }
+
+        return new Date( utcGuess - chosenOffset );
+    }
+
+    function zonedAddDisplayDay( dateText, dayCount ) {
+        var parts = zonedParseLocalParts( dateText + "T00:00" ),
+            utc = new Date( Date.UTC( parts.year, parts.month - 1, parts.day + dayCount ) );
+
+        return utc.toISOString().substring( 0, 10 );
+    }
+
+    // Splits a full occurrence on real midnights of the display zone, keeping every part
+    // (including anything outside the query window) and dropping zero-length segments.
+    function zonedBuildSegments( occurrence, displayZone ) {
+        var segments = [],
+            firstDate = zonedGetWallDate( occurrence.from, displayZone ),
+            lastDate = zonedGetWallDate( occurrence.to, displayZone ),
+            currentDate = firstDate,
+            guard = 0;
+
+        while ( currentDate <= lastDate && guard < 400 ) {
+            var dayStart = zonedGetMidnightInstant( currentDate, displayZone ),
+                nextDate = zonedAddDisplayDay( currentDate, 1 ),
+                dayEnd = zonedGetMidnightInstant( nextDate, displayZone ),
+                segmentFrom = occurrence.from.getTime() > dayStart.getTime() ? occurrence.from : dayStart,
+                segmentTo = occurrence.to.getTime() < dayEnd.getTime() ? occurrence.to : dayEnd;
+
+            if ( segmentTo.getTime() > segmentFrom.getTime() ) {
+                segments.push( {
+                    date: currentDate,
+                    from: segmentFrom.toISOString(),
+                    to: segmentTo.toISOString()
+                } );
+            }
+
+            currentDate = nextDate;
+            guard++;
+        }
+
+        return segments;
+    }
+
+    function zonedCollectRangeOccurrences( windowStart, windowEnd, displayZone ) {
+        var results = [],
+            seriesIds = Object.keys( _zoned_Series ),
+            seriesIndex;
+
+        for ( seriesIndex = 0; seriesIndex < seriesIds.length; seriesIndex++ ) {
+            var series = _zoned_Series[ seriesIds[ seriesIndex ] ],
+                exceptionKeys = zonedGetSeriesKeys( series ),
+                maxIndex = -1,
+                minIndex = null,
+                keyIndex,
+                index,
+                built,
+                occurrence,
+                exceptionIndex;
+
+            for ( exceptionIndex = 0; exceptionIndex < exceptionKeys.length; exceptionIndex++ ) {
+                keyIndex = zonedGetKeyIndex( series, exceptionKeys[ exceptionIndex ] );
+
+                if ( keyIndex !== null && keyIndex > maxIndex ) {
+                    maxIndex = keyIndex;
+                }
+            }
+
+            // Pad beyond the window using whole local days in the series zone so DST
+            // transitions never pull a boundary occurrence out of reach.
+            var probeDate = new Date( windowEnd.getTime() + 3 * 86400000 ),
+                probeParts = zonedGetWallParts( probeDate, series.zone ),
+                probeUtc = Date.UTC( probeParts.year, probeParts.month - 1, probeParts.day ),
+                originUtc = Date.UTC( series.origin.year, series.origin.month - 1, series.origin.day ),
+                probeIndex = Math.ceil( ( ( probeUtc - originUtc ) / 86400000 ) / series.stepDays );
+
+            if ( probeIndex > maxIndex ) {
+                maxIndex = probeIndex;
+            }
+
+            var startProbeDate = new Date( windowStart.getTime() - 3 * 86400000 ),
+                startProbeParts = zonedGetWallParts( startProbeDate, series.zone ),
+                startProbeUtc = Date.UTC( startProbeParts.year, startProbeParts.month - 1, startProbeParts.day ),
+                startProbeIndex = Math.floor( ( ( startProbeUtc - originUtc ) / 86400000 ) / series.stepDays );
+
+            minIndex = startProbeIndex > 0 ? startProbeIndex : 0;
+
+            for ( index = minIndex; index <= maxIndex; index++ ) {
+                built = zonedGetOccurrenceAtIndex( series, index );
+
+                if ( built.occurrence !== null && !series.exceptions.hasOwnProperty( built.key ) ) {
+                    if ( built.occurrence.to.getTime() > windowStart.getTime() && built.occurrence.from.getTime() < windowEnd.getTime() ) {
+                        results.push( built.occurrence );
+                    }
+                }
+            }
+
+            for ( exceptionIndex = 0; exceptionIndex < exceptionKeys.length; exceptionIndex++ ) {
+                var exceptionKey = exceptionKeys[ exceptionIndex ];
+
+                occurrence = zonedBuildExceptionOccurrence( series, series.exceptions[ exceptionKey ], exceptionKey );
+
+                if ( occurrence !== null && occurrence.to.getTime() > windowStart.getTime() && occurrence.from.getTime() < windowEnd.getTime() ) {
+                    results.push( occurrence );
+                }
+            }
+        }
+
+        for ( seriesIndex = 0; seriesIndex < results.length; seriesIndex++ ) {
+            results[ seriesIndex ].segments = zonedBuildSegments( results[ seriesIndex ], displayZone );
+        }
+
+        results.sort( function( occurrence1, occurrence2 ) {
+            if ( occurrence1.from.getTime() !== occurrence2.from.getTime() ) {
+                return occurrence1.from.getTime() - occurrence2.from.getTime();
+            }
+
+            if ( occurrence1.seriesId !== occurrence2.seriesId ) {
+                return occurrence1.seriesId < occurrence2.seriesId ? -1 : 1;
+            }
+
+            if ( occurrence1.recurrenceId !== occurrence2.recurrenceId ) {
+                return occurrence1.recurrenceId < occurrence2.recurrenceId ? -1 : 1;
+            }
+
+            return 0;
+        } );
+
+        return results;
+    }
+
+    function zonedToOutputOccurrence( occurrence ) {
+        return {
+            seriesId: occurrence.seriesId,
+            recurrenceId: occurrence.recurrenceId,
+            from: occurrence.from.toISOString(),
+            to: occurrence.to.toISOString(),
+            segments: occurrence.segments
+        };
+    }
+
+    function zonedGetSeriesEvent( seriesId ) {
+        var found = null;
+
+        getAllEventsFunc( function( eventDetails ) {
+            if ( eventDetails.id === seriesId ) {
+                found = eventDetails;
+                return true;
+            }
+        } );
+
+        return found;
+    }
+
+    function zonedRefreshViewsAfterEdit() {
+        storeEventsInLocalStorage();
+
+        if ( _element_Calendar !== null ) {
+            updateSideMenu();
+            buildFullMonthViewDayEvents();
+            refreshOpenedViews();
+        }
+    }
+
+    function zonedGetDayWindow( date ) {
+        var displayZone = zonedEnsureDisplayTimeZone(),
+            wallDate = zonedGetWallDate( date, displayZone ),
+            start = zonedGetMidnightInstant( wallDate, displayZone ),
+            end = zonedGetMidnightInstant( zonedAddDisplayDay( wallDate, 1 ), displayZone );
+
+        return {
+            dateText: wallDate,
+            start: start,
+            end: end
+        };
+    }
+
+    // A view-facing event copy: absolute from/to are the segment's UTC instants while
+    // seriesId/recurrenceId keep every cross-day segment pointing at one occurrence.
+    function zonedCreateSegmentEvent( seriesEvent, occurrence, segment ) {
+        var pseudoEvent = {},
+            propertyName;
+
+        for ( propertyName in seriesEvent ) {
+            if ( seriesEvent.hasOwnProperty( propertyName ) ) {
+                pseudoEvent[ propertyName ] = seriesEvent[ propertyName ];
+            }
+        }
+
+        pseudoEvent.from = new Date( segment.from );
+        pseudoEvent.to = new Date( segment.to );
+        pseudoEvent.id = seriesEvent.id;
+        pseudoEvent.isZonedOccurrence = true;
+        pseudoEvent.seriesId = occurrence.seriesId;
+        pseudoEvent.recurrenceId = occurrence.recurrenceId;
+        pseudoEvent.segmentDate = segment.date;
+
+        return pseudoEvent;
+    }
+
+    function zonedGetSeriesEventMap() {
+        var map = {};
+
+        getAllEventsFunc( function( eventDetails ) {
+            if ( zonedIsEligibleEvent( eventDetails ) ) {
+                map[ eventDetails.id ] = eventDetails;
+            }
+        } );
+
+        return map;
+    }
+
+    function zonedGetOccurrenceEventsForWindow( windowStart, windowEnd ) {
+        var displayZone = zonedEnsureDisplayTimeZone(),
+            occurrences = zonedCollectRangeOccurrences( windowStart, windowEnd, displayZone ),
+            seriesEvents = zonedGetSeriesEventMap(),
+            pseudoEvents = [];
+
+        for ( var occurrenceIndex = 0; occurrenceIndex < occurrences.length; occurrenceIndex++ ) {
+            var occurrence = occurrences[ occurrenceIndex ],
+                seriesEvent = seriesEvents[ occurrence.seriesId ];
+
+            if ( !isDefined( seriesEvent ) || !isEventVisible( seriesEvent ) ) {
+                continue;
+            }
+
+            for ( var segmentIndex = 0; segmentIndex < occurrence.segments.length; segmentIndex++ ) {
+                var segment = occurrence.segments[ segmentIndex ];
+
+                if ( new Date( segment.to ).getTime() > windowStart.getTime() && new Date( segment.from ).getTime() < windowEnd.getTime() ) {
+                    pseudoEvents.push( zonedCreateSegmentEvent( seriesEvent, occurrence, segment ) );
+                }
+            }
+        }
+
+        return pseudoEvents;
+    }
+
+    function zonedGetOccurrenceEventsForDay( date ) {
+        var windowInfo = zonedGetDayWindow( date );
+
+        return zonedGetOccurrenceEventsForWindow( windowInfo.start, windowInfo.end );
+    }
+
+    function zonedGetDisplayMinutesIntoDay( instant ) {
+        var parts = zonedGetWallParts( instant, zonedEnsureDisplayTimeZone() );
+
+        return ( parts.hour * 60 ) + parts.minute;
+    }
+
+    function zonedGetDisplayTimeLabel( pseudoEvent ) {
+        return zonedGetWallTime( pseudoEvent.from, zonedEnsureDisplayTimeZone() ) + " - " +
+               zonedGetWallTime( pseudoEvent.to, zonedEnsureDisplayTimeZone() );
+    }
+
+    function zonedFindFullOccurrence( seriesId, recurrenceId, aroundInstant ) {
+        var windowStart = new Date( aroundInstant.getTime() - 3 * 86400000 ),
+            windowEnd = new Date( aroundInstant.getTime() + 3 * 86400000 ),
+            occurrences = zonedCollectRangeOccurrences( windowStart, windowEnd, zonedEnsureDisplayTimeZone() );
+
+        for ( var index = 0; index < occurrences.length; index++ ) {
+            if ( occurrences[ index ].seriesId === seriesId && occurrences[ index ].recurrenceId === recurrenceId ) {
+                return occurrences[ index ];
+            }
+        }
+
+        return null;
+    }
+
+    function zonedGetOccurrenceLocalTimes( pseudoEvent ) {
+        var series = zonedGetSeries( pseudoEvent.seriesId ),
+            fullOccurrence = zonedFindFullOccurrence( pseudoEvent.seriesId, pseudoEvent.recurrenceId, pseudoEvent.from ),
+            exception = series.exceptions[ pseudoEvent.recurrenceId ];
+
+        if ( isDefinedObject( exception ) ) {
+            return {
+                fromLocal: exception.fromLocal,
+                toLocal: exception.toLocal,
+                fold: exception.fold
+            };
+        }
+
+        return {
+            fromLocal: zonedGetWallDateTime( fullOccurrence.from, series.zone ),
+            toLocal: zonedGetWallDateTime( fullOccurrence.to, series.zone ),
+            fold: series.fold
+        };
+    }
 
     /*
      * ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -13846,6 +15081,16 @@ function calendarJs( elementOrId, options, searchOptions ) {
         _options.showReoccurringEventIcons = getDefaultBoolean( _options.showReoccurringEventIcons, true );
         _options.dialogMovingEnabled = getDefaultBoolean( _options.dialogMovingEnabled, true );
 
+        if ( isDefinedString( _options.displayTimeZone ) ) {
+            if ( !zonedIsValidTimeZone( _options.displayTimeZone ) ) {
+                throw new RangeError( "displayTimeZone is not a valid IANA time-zone name." );
+            }
+
+            _zoned_DisplayTimeZone = _options.displayTimeZone;
+        } else {
+            zonedEnsureDisplayTimeZone();
+        }
+
         if ( isInvalidOptionArray( _options.visibleDays ) ) {
             _options.visibleDays = [ 0, 1, 2, 3, 4, 5, 6 ];
             _element_Calendar_PreviousDaysVisibleBeforeSingleDayView = [];
@@ -14269,6 +15514,16 @@ function calendarJs( elementOrId, options, searchOptions ) {
         _options.showOnlyWorkingDaysText = getDefaultAnyString( _options.showOnlyWorkingDaysText, "Show Only Working Days" );
         _options.exportFilenamePlaceholderText = getDefaultAnyString( _options.exportFilenamePlaceholderText, "Name (optional)" );
         _options.errorText = getDefaultAnyString( _options.errorText, "Error" );
+        _options.occurrenceEditorTitle = getDefaultAnyString( _options.occurrenceEditorTitle, "Edit This Occurrence" );
+        _options.editOccurrenceText = getDefaultAnyString( _options.editOccurrenceText, "Edit this occurrence only" );
+        _options.resetOccurrenceText = getDefaultAnyString( _options.resetOccurrenceText, "Reset occurrence" );
+        _options.occurrenceKeyText = getDefaultAnyString( _options.occurrenceKeyText, "Original key:" );
+        _options.occurrenceFromLocalText = getDefaultAnyString( _options.occurrenceFromLocalText, "From (series time zone, YYYY-MM-DDTHH:mm)" );
+        _options.occurrenceToLocalText = getDefaultAnyString( _options.occurrenceToLocalText, "To (series time zone, YYYY-MM-DDTHH:mm)" );
+        _options.occurrenceFoldText = getDefaultAnyString( _options.occurrenceFoldText, "Ambiguous time fold" );
+        _options.occurrenceFoldEarlierText = getDefaultAnyString( _options.occurrenceFoldEarlierText, "Earlier" );
+        _options.occurrenceFoldLaterText = getDefaultAnyString( _options.occurrenceFoldLaterText, "Later" );
+        _options.occurrenceResetText = getDefaultAnyString( _options.occurrenceResetText, "Occurrence reset to the series schedule." );
         _options.exportText = getDefaultAnyString( _options.exportText, "Export" );
         _options.configurationUpdatedText = getDefaultAnyString( _options.configurationUpdatedText, "Configuration updated." );
         _options.eventAddedText = getDefaultAnyString( _options.eventAddedText, "{0} event added." );
