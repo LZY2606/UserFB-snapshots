@@ -1,0 +1,69 @@
+import {BatchQueueExample} from "../../components/examples";
+
+# Batch queue
+
+By default every drop, paste, or dialog selection **replaces** the previous one. Set
+`selectionMode: "batchQueue"` to keep each selection as its own batch instead:
+
+- every selection gets a stable `batchId` assigned at selection time, before any async work;
+- files keep their input order inside the batch, split into `acceptedFiles` and `fileRejections`;
+- same-named files are never merged; only the exact same `File` object repeated within one batch is
+  deduplicated;
+- batches run in parallel when `getFilesFromEvent` or `validator` is async, and stay ordered by
+  selection time even if an earlier batch finishes after a later one;
+- `removeBatch(batchId)` revokes one batch, `clearFiles()` revokes them all, and a batch revoked
+  while still processing is discarded when its late result arrives;
+- toggling `disabled` keeps finished batches but stops new selections from being submitted;
+- the default replacement behavior is unchanged when the prop is omitted.
+
+`batches` exposes the groups in selection order; `acceptedFiles` and `fileRejections` stay
+available and flatten the same batches. This example splits the work into two layers: a generic
+batch-queue dropzone (inner layer) and a reviewer that resolves the async validation on demand
+(outer layer), so you can resolve batches out of order and watch the ordering hold.
+
+<BatchQueueExample />
+
+```tsx
+function BatchQueueDropzone({validator}) {
+  const {getRootProps, getInputProps, batches, removeBatch, clearFiles} = useDropzone({
+    selectionMode: "batchQueue",
+    validator
+  });
+
+  return (
+    <section>
+      <div {...getRootProps()}>
+        <input {...getInputProps()} />
+      </div>
+      {batches.map(batch => (
+        <div key={batch.batchId}>
+          <h5>{batch.batchId}</h5>
+          <ul>
+            {batch.acceptedFiles.map(file => (
+              <li key={file.name}>{file.name} - accepted</li>
+            ))}
+            {batch.fileRejections.map(({file, errors}) => (
+              <li key={file.name}>
+                {file.name} - {errors[0].message}
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => removeBatch(batch.batchId)}>
+            Remove batch
+          </button>
+        </div>
+      ))}
+      <button type="button" onClick={clearFiles}>
+        Reset all batches
+      </button>
+    </section>
+  );
+}
+```
+
+## Nested dropzones
+
+The existing event composition rules still apply: a drop bubbles to ancestor dropzones unless a
+handler calls `stopPropagation()` or `noDragEventsBubbling` is set. In batch queue mode an event
+that reaches more than one dropzone is enqueued once, so a single selection can never create a
+batch in both a child and its parent.

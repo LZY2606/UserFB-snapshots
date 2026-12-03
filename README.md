@@ -128,6 +128,49 @@ const {acceptedFiles, removeFile, clearFiles} = useDropzone();
 reset it. See the
 [basic example](https://react-dropzone.js.org/examples/basic#removing-files) for a working file list.
 
+## Batch queue mode
+
+By default every drop, paste, or dialog selection replaces the previous one. Pass
+`selectionMode: "batchQueue"` to keep each selection as its own batch instead. Every selection gets
+a stable `batchId` assigned before any async work, keeps its input order, and exposes its accepted
+and rejected files separately on `batches`. `acceptedFiles` and `fileRejections` still work and
+flatten the batches in the same order.
+
+```tsx
+const {batches, removeBatch, clearFiles} = useDropzone({selectionMode: "batchQueue"});
+
+// Render each selection independently:
+batches.map(batch => (
+  <section key={batch.batchId}>
+    <h5>{batch.batchId}</h5>
+    <ul>
+      {batch.acceptedFiles.map(file => (
+        <li key={file.name}>{file.name}</li>
+      ))}
+    </ul>
+    <button type="button" onClick={() => removeBatch(batch.batchId)}>
+      Remove batch
+    </button>
+  </section>
+));
+```
+
+Batches are independent in several ways:
+
+- Async `getFilesFromEvent` and `validator` runs for different batches complete in parallel. A batch
+  that finishes late still stays in selection order, ahead of the batches selected after it.
+- Same-named files are never merged. Only the exact same `File` object repeated within one batch is
+  deduplicated; the same object picked again in a later batch is kept again.
+- `removeBatch(batchId)` revokes one batch (aborting its in-flight work); `clearFiles()` revokes all
+  of them. A result that arrives after its batch was revoked is discarded and cannot restore it.
+- Toggling `disabled` keeps completed batches but blocks new selections until re-enabled.
+- With nested dropzones the usual event composition and `stopPropagation` rules still apply, but a
+  single bubbled selection is enqueued once rather than by both the child and the parent.
+
+The default replacement behavior is unchanged when `selectionMode` is omitted. See the
+[batch queue example](https://react-dropzone.js.org/examples/batch-queue) for a two-layer component
+with controllable async validation.
+
 ## Dropzone Props Getters
 
 The dropzone property getters are just two functions that return objects with properties which you need to use to create the drag 'n' drop zone.

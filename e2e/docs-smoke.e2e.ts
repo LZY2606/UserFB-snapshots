@@ -5,7 +5,7 @@ import {expect, test} from "@playwright/test";
 // fine to a plain HTTP probe (e.g. react-dropzone#1512: waku dropped the
 // router `unstable_events` API that vocs' ScrollRestoration calls `.on()` on,
 // throwing during hydration and blanking the page).
-const routes = ["/", "/guide/getting-started", "/examples/basic"];
+const routes = ["/", "/guide/getting-started", "/examples/basic", "/examples/batch-queue"];
 
 for (const route of routes) {
   test(`docs page hydrates without errors: ${route}`, async ({page}) => {

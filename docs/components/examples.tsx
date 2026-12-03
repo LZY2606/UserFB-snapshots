@@ -3,7 +3,7 @@
 import type {FileWithPath} from "file-selector";
 import {Component, createElement, useCallback, useEffect, useMemo, useRef, useState} from "react";
 import styled from "styled-components";
-import Dropzone, {type DropzoneRef, useDropzone} from "../../src";
+import Dropzone, {type DropzoneOptions, type FileError, type DropzoneRef, useDropzone} from "../../src";
 import "./dropzone.css";
 
 /* ----------------------------- Basic ----------------------------- */
@@ -725,5 +725,115 @@ export function Plugin() {
         <ul>{files}</ul>
       </aside>
     </section>
+  );
+}
+
+/* ----------------------------- Batch queue ----------------------------- */
+
+type PendingReview = {
+  reviewId: number;
+  file: File;
+  resolve: (result: FileError | null) => void;
+};
+
+/**
+ * Inner layer: a generic batch-queue dropzone. It owns the hook configuration (selectionMode,
+ * validator, disabled) and renders each batch separately, but knows nothing about how the async
+ * validation is settled - that is injected through the standard {validator} prop.
+ */
+function BatchQueueDropzone({validator, getFilesFromEvent, disabled}: DropzoneOptions) {
+  const {getRootProps, getInputProps, batches, removeBatch, clearFiles, isProcessing} = useDropzone({
+    selectionMode: "batchQueue",
+    validator,
+    getFilesFromEvent,
+    disabled
+  });
+
+  return (
+    <section className="container">
+      <div {...getRootProps({className: "dropzone"})}>
+        <input {...getInputProps()} />
+        <p>{isProcessing ? "Processing a batch..." : "Drop, paste, or pick files in as many batches as you like"}</p>
+      </div>
+      <aside>
+        <h4>Batches</h4>
+        {batches.length === 0 && <p>No batches yet.</p>}
+        {batches.map(batch => (
+          <div key={batch.batchId} data-testid={batch.batchId}>
+            <h5>
+              {batch.batchId}{" "}
+              <button type="button" onClick={() => removeBatch(batch.batchId)}>
+                Remove batch
+              </button>
+            </h5>
+            <ul>
+              {batch.acceptedFiles.map(file => (
+                <li key={`${file.name}-${file.size}-${file.lastModified}`}>{file.name} - accepted</li>
+              ))}
+              {batch.fileRejections.map(({file, errors}) => (
+                <li key={`${file.name}-${file.size}-${file.lastModified}`}>
+                  {file.name} - {errors.map(error => error.message).join(", ")}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {batches.length > 0 && (
+          <button type="button" onClick={clearFiles}>
+            Reset all batches
+          </button>
+        )}
+      </aside>
+    </section>
+  );
+}
+
+/**
+ * Outer layer: owns the controllable async validation. Every selected file gets a pending promise
+ * that is only settled when the reviewer clicks Approve or Reject, so several batches can be in
+ * flight at once and finish in any order without changing batch order.
+ */
+export function BatchQueueExample() {
+  const reviewSeq = useRef(0);
+  const [pending, setPending] = useState<PendingReview[]>([]);
+
+  const validator = useCallback(
+    (file: File) =>
+      new Promise<FileError | null>(resolve => {
+        reviewSeq.current += 1;
+        setPending(current => [...current, {reviewId: reviewSeq.current, file, resolve}]);
+      }),
+    []
+  );
+
+  const settle = (review: PendingReview, error: FileError | null) => {
+    review.resolve(error);
+    setPending(current => current.filter(entry => entry.reviewId !== review.reviewId));
+  };
+
+  return (
+    <>
+      <BatchQueueDropzone validator={validator} />
+      <section className="container">
+        <h4>Review queue</h4>
+        {pending.length === 0 && <p>Nothing waiting for review.</p>}
+        <ul>
+          {pending.map(review => (
+            <li key={review.reviewId}>
+              {review.file.name}{" "}
+              <button type="button" onClick={() => settle(review, null)}>
+                Approve
+              </button>{" "}
+              <button
+                type="button"
+                onClick={() => settle(review, {code: "rejected-in-review", message: "Rejected during review"})}
+              >
+                Reject
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }

@@ -49,6 +49,7 @@ export default defineConfig({
         {text: "Accepting file types", link: "/examples/accept"},
         {text: "Max files", link: "/examples/max-files"},
         {text: "Custom validation", link: "/examples/validator"},
+        {text: "Batch queue", link: "/examples/batch-queue"},
         {text: "Opening file dialog", link: "/examples/file-dialog"},
         {text: "Selecting a directory", link: "/examples/directory"},
         {text: "Previews", link: "/examples/previews"},
