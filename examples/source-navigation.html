@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paged.js 原文位置导航示例</title>
+<style>
+	:root {
+		--ink: #1f2933;
+		--muted: #64748b;
+		--accent: #2563eb;
+		--accent-soft: #dbeafe;
+		--ok: #15803d;
+		--warn: #b45309;
+		--bad: #b91c1c;
+		--panel: #ffffff;
+		--bg: #eef2f7;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		background: var(--bg);
+		color: var(--ink);
+		font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+	}
+	header.demo-bar {
+		position: sticky;
+		top: 0;
+		z-index: 100;
+		background: var(--panel);
+		border-bottom: 1px solid #d7dee8;
+		padding: 10px 18px;
+		box-shadow: 0 2px 10px rgba(15, 23, 42, .08);
+	}
+	.demo-bar h1 { font-size: 16px; margin: 0 0 8px; }
+	.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+	.group { display: flex; align-items: center; gap: 6px; }
+	.group > label { color: var(--muted); font-size: 12px; }
+	button {
+		font: inherit;
+		border: 1px solid #cbd5e1;
+		background: #f8fafc;
+		color: var(--ink);
+		border-radius: 8px;
+		padding: 6px 12px;
+		cursor: pointer;
+		transition: background .15s, border-color .15s;
+	}
+	button:hover { border-color: var(--accent); color: var(--accent); }
+	button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+	button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+	button.primary:hover { background: #1d4ed8; color: #fff; }
+	button:disabled { opacity: .5; cursor: not-allowed; }
+	main { max-width: 1180px; margin: 0 auto; padding: 18px; display: grid; grid-template-columns: 1fr 320px; gap: 18px; align-items: start; }
+	#preview { min-width: 0; }
+	#preview .pagedjs_pages { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+	aside.panel {
+		position: sticky;
+		top: 118px;
+		background: var(--panel);
+		border: 1px solid #d7dee8;
+		border-radius: 12px;
+		padding: 14px 16px;
+		font-size: 13px;
+	}
+	aside.panel h2 { font-size: 14px; margin: 0 0 8px; }
+	.status { border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: #f1f5f9; white-space: pre-wrap; word-break: break-all; }
+	.status.ok { background: #ecfdf5; color: var(--ok); }
+	.status.warn { background: #fffbeb; color: var(--warn); }
+	.status.bad { background: #fef2f2; color: var(--bad); }
+	.kv { display: grid; grid-template-columns: 84px 1fr; gap: 4px 8px; margin: 8px 0; }
+	.kv dt { color: var(--muted); }
+	.kv dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+	.hint { color: var(--muted); font-size: 12px; margin-top: 10px; border-top: 1px dashed #d7dee8; padding-top: 10px; }
+	.demo-pick { outline: 2px solid var(--accent) !important; outline-offset: 1px; border-radius: 2px; }
+	.demo-bookmark-mark { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+	.badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
+	.badge.repeat { background: #fef3c7; color: var(--warn); }
+	@media (max-width: 960px) { main { grid-template-columns: 1fr; } aside.panel { position: static; } }
+</style>
+</head>
+<body>
+<header class="demo-bar">
+	<h1>Paged.js 打印预览 · 按原文位置导航示例 <span class="badge">locateSource / sourcePosition</span></h1>
+	<div class="controls">
+		<div class="group" role="group" aria-label="纸张尺寸">
+			<label>纸张</label>
+			<button type="button" data-size="a4" class="active">A4 纵向</button>
+			<button type="button" data-size="narrow">窄页 320×420</button>
+		</div>
+		<div class="group" role="group" aria-label="字号">
+			<label>字号</label>
+			<button type="button" data-font="normal" class="active">标准</button>
+			<button type="button" data-font="large">大号</button>
+		</div>
+		<div class="group">
+			<button type="button" id="save-bookmark" class="primary">保存段落中间书签</button>
+			<button type="button" id="restore-bookmark" disabled>恢复书签</button>
+			<button type="button" id="clear-bookmark">清除书签</button>
+		</div>
+		<div class="group">
+			<span id="render-state" class="status" style="margin:0;padding:4px 10px;">准备中…</span>
+		</div>
+	</div>
+</header>
+
+<main>
+	<section id="preview" aria-label="分页预览"></section>
+
+	<aside class="panel">
+		<h2>反查结果</h2>
+		<div id="reverse-status" class="status">点击预览中的任意文字（包括续页上重复出现的表头），这里会显示它在原始内容中的位置。</div>
+		<dl class="kv" id="reverse-kv" hidden>
+			<dt>原文 id</dt><dd id="kv-id"></dd>
+			<dt>原文偏移</dt><dd id="kv-offset"></dd>
+			<dt>重复表头</dt><dd id="kv-repeated"></dd>
+			<dt>当前页</dt><dd id="kv-page"></dd>
+			<dt>节点</dt><dd id="kv-node"></dd>
+		</dl>
+
+		<h2 style="margin-top:16px;">书签</h2>
+		<div id="bookmark-status" class="status">尚未保存书签。</div>
+		<dl class="kv" id="bookmark-kv" hidden>
+			<dt>id</dt><dd id="bm-id"></dd>
+			<dt>offset</dt><dd id="bm-offset"></dd>
+			<dt>bias</dt><dd id="bm-bias"></dd>
+			<dt>当前页</dt><dd id="bm-page"></dd>
+		</dl>
+
+		<p class="hint">
+			操作提示：① 切换两种纸张尺寸或字号会用同一份原文重新分页，书签按保存的
+			<code>{id, offset, bias}</code> 重新定位；② 长段落跨页接缝处，after 取后片开头、
+			before 取前片末尾；③ 点击续页表头会得到 <code>repeated: true</code>，
+			而目录里的 <code>target-counter()</code> 始终指向目标元素最初正文所在页。
+		</p>
+	</aside>
+</main>
+
+<!-- 原始内容：与传给 Previewer 的 HTML 完全一致 -->
+<script type="text/html" id="source-markup">
+<article>
+<nav class="toc">
+	<a class="ref" href="#demo-end">跳转到文末</a>
+	<a class="ref" href="#demo-heading">跳转到表头</a>
+</nav>
+<h1 id="doc-title">原文位置导航演示文档</h1>
+<p id="demo-para">__PARA__</p>
+<table id="demo-table">
+	<thead><tr><th id="demo-heading">完全相同的字符串</th></tr></thead>
+	<tbody>
+		__ROWS__
+		<tr><td id="same-string">完全相同的字符串</td></tr>
+	</tbody>
+</table>
+<p id="demo-end">这是文档末尾的目标段落，目录中的 target-counter 指向它最初正文呈现的那一页。</p>
+</article>
+</script>
+
+<script src="./paged.js"></script>
+<script>
+(function () {
+	"use strict";
+
+	var PARA_TOKENS = [];
+	for (var i = 0; i < 260; i++) {
+		PARA_TOKENS.push("demo" + String(i).padStart(4, "0") + " " +
+			["alpha", "bravo", "charlie", "delta", "echo"][i % 5]);
+	}
+	var PARA_TEXT = PARA_TOKENS.join(" ").replace(/\s+/g, " ");
+
+	var ROWS = [];
+	for (var r = 0; r < 42; r++) {
+		ROWS.push('<tr><td id="row-' + r + '">第 ' + r + ' 行 ' +
+			["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"][r % 6] +
+			" 内容用于撑出多个分页与重复表头</td></tr>");
+	}
+
+	var SOURCE_HTML = document.getElementById("source-markup").textContent
+		.replace("__PARA__", PARA_TEXT)
+		.replace("__ROWS__", ROWS.join(""));
+
+	var BOOKMARK_KEY = "paged-source-bookmark-v1";
+	var state = { size: "a4", font: "normal", rendering: false };
+	var previewer = null;
+	var lastPicked = null;
+
+	var previewEl = document.getElementById("preview");
+	var renderState = document.getElementById("render-state");
+	var reverseStatus = document.getElementById("reverse-status");
+	var reverseKv = document.getElementById("reverse-kv");
+	var bookmarkStatus = document.getElementById("bookmark-status");
+	var bookmarkKv = document.getElementById("bookmark-kv");
+	var saveBtn = document.getElementById("save-bookmark");
+	var restoreBtn = document.getElementById("restore-bookmark");
+	var clearBtn = document.getElementById("clear-bookmark");
+
+	function cssFor() {
+		var page = state.size === "a4"
+			? "@page { size: 210mm 297mm; margin: 18mm; }"
+			: "@page { size: 320px 430px; margin: 18px; }";
+		var fontPx = state.font === "large" ? 18 : 14;
+		return [
+			page,
+			"body { margin: 0; font: " + fontPx + "px/1.55 Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif; }",
+			"p { margin: 0 0 .6em; }",
+			"h1 { font-size: " + (fontPx + 8) + "px; }",
+			".toc { margin-bottom: 1em; }",
+			".toc a { display: block; color: #2563eb; text-decoration: none; margin: 2px 0; }",
+			".ref::after { content: target-counter(attr(href), page); margin-left: .4em; font-weight: bold; }",
+			"table { width: 100%; border-collapse: collapse; margin: .8em 0; }",
+			"th, td { border: 1px solid #94a3b8; padding: 3px 5px; font-size: " + Math.max(11, fontPx - 2) + "px; vertical-align: top; }",
+			"thead th { background: #e2e8f0; }",
+			".pagedjs_page thead, .pagedjs_page thead tr, .pagedjs_page thead th { visibility: visible !important; opacity: 1 !important; line-height: normal !important; margin: 0 !important; }",
+			".pagedjs_page thead th { padding: 3px 5px !important; border: 1px solid #94a3b8 !important; background: #e2e8f0 !important; }"
+		].join("\n");
+	}
+
+	function setStatus(el, text, kind) {
+		el.textContent = text;
+		el.className = "status" + (kind ? " " + kind : "");
+	}
+
+	function getBookmark() {
+		try {
+			var raw = localStorage.getItem(BOOKMARK_KEY);
+			return raw ? JSON.parse(raw) : null;
+		} catch (e) { return null; }
+	}
+
+	function setBookmark(bm) {
+		try { localStorage.setItem(BOOKMARK_KEY, JSON.stringify(bm)); } catch (e) {}
+	}
+
+	function clearBookmark() {
+		try { localStorage.removeItem(BOOKMARK_KEY); } catch (e) {}
+		updateBookmarkPanel(null);
+	}
+
+	function updateBookmarkPanel(bm, loc) {
+		if (!bm) {
+			bookmarkKv.hidden = true;
+			restoreBtn.disabled = true;
+			setStatus(bookmarkStatus, "尚未保存书签。点击“保存段落中间书签”。", "");
+			return;
+		}
+		restoreBtn.disabled = false;
+		bookmarkKv.hidden = false;
+		document.getElementById("bm-id").textContent = bm.id;
+		document.getElementById("bm-offset").textContent = String(bm.offset);
+		document.getElementById("bm-bias").textContent = bm.bias || "after";
+		document.getElementById("bm-page").textContent = loc ? ("第 " + loc.page + " 页") : "待重新分页";
+		setStatus(bookmarkStatus,
+			"已保存书签：" + bm.id + " @ " + bm.offset + "（" + (bm.bias || "after") + "）。切换纸张或字号后会按同一份原文重新定位。", "ok");
+	}
+
+	function highlight(node) {
+		if (lastPicked && lastPicked.el) {
+			lastPicked.el.classList.remove("demo-pick");
+		}
+		var el = node && node.nodeType === 3 ? node.parentElement : node;
+		if (el && el.classList) {
+			el.classList.add("demo-pick");
+			lastPicked = { el: el };
+		}
+	}
+
+	function scrollToLocation(loc) {
+		if (!loc) return;
+		var pageEl = loc.node.closest ? loc.node.closest(".pagedjs_page") : null;
+		if (pageEl && pageEl.scrollIntoView) {
+			pageEl.scrollIntoView({ behavior: "smooth", block: "center" });
+		} else {
+			window.scrollTo(0, (loc.node.ownerDocument.defaultView || window).scrollY);
+		}
+		try {
+			var range = document.createRange();
+			range.setStart(loc.node, loc.offset);
+			range.collapse(true);
+			var sel = window.getSelection();
+			sel.removeAllRanges();
+			sel.addRange(range);
+		} catch (e) { /* 某些节点偏移不可设置选区时忽略 */ }
+		highlight(loc.node);
+	}
+
+	async function render() {
+		if (state.rendering) return;
+		state.rendering = true;
+		renderState.textContent = "正在分页…";
+		try {
+			if (!previewer) {
+				previewer = new Paged.Previewer();
+			}
+			var flow = await previewer.preview(
+				SOURCE_HTML,
+				[{ "http://example.local/print.css": cssFor() }],
+				previewEl
+			);
+			await new Promise(function (r) { setTimeout(r, 250); });
+			var pageCount = previewEl.querySelectorAll(".pagedjs_page").length;
+			renderState.textContent = "完成：" + pageCount + " 页（flow " + flow.total + "）";
+			renderState.className = "status ok";
+
+			var bm = getBookmark();
+			if (bm) {
+				var loc = previewer.locateSource(bm.id, bm.offset, bm.bias || "after");
+				updateBookmarkPanel(bm, loc);
+				if (loc) {
+					setStatus(bookmarkStatus,
+						"书签在当前版式下位于第 " + loc.page + " 页（节点内偏移 " + loc.offset + "）。点击“恢复书签”滚动定位。", "ok");
+				} else {
+					setStatus(bookmarkStatus, "书签在当前预览中未能定位（可能该元素没有呈现文本）。", "bad");
+				}
+			} else {
+				updateBookmarkPanel(null);
+			}
+		} catch (err) {
+			renderState.textContent = "分页失败：" + (err && err.message ? err.message : err);
+			renderState.className = "status bad";
+			console.error(err);
+		} finally {
+			state.rendering = false;
+		}
+	}
+
+	// 保存段落正中间的书签（偏移按原文 Text 节点连接后的 UTF-16 计数）。
+	saveBtn.addEventListener("click", function () {
+		try {
+			var parsed = new DOMParser().parseFromString(SOURCE_HTML, "text/html");
+			var para = parsed.getElementById("demo-para");
+			var offset = Math.floor(para.textContent.length / 2);
+			var bm = { id: "demo-para", offset: offset, bias: "after", savedAt: Date.now() };
+			setBookmark(bm);
+			updateBookmarkPanel(bm, previewer ? previewer.locateSource(bm.id, bm.offset, bm.bias) : null);
+			saveBtn.textContent = "已保存 ✓（" + offset + "）";
+			setTimeout(function () { saveBtn.textContent = "保存段落中间书签"; }, 1600);
+		} catch (err) {
+			setStatus(bookmarkStatus, "保存失败：" + err.message, "bad");
+		}
+	});
+
+	restoreBtn.addEventListener("click", function () {
+		var bm = getBookmark();
+		if (!bm || !previewer) return;
+		var loc = previewer.locateSource(bm.id, bm.offset, bm.bias || "after");
+		if (!loc) {
+			setStatus(bookmarkStatus, "无法定位书签。", "bad");
+			return;
+		}
+		updateBookmarkPanel(bm, loc);
+		scrollToLocation(loc);
+	});
+
+	clearBtn.addEventListener("click", clearBookmark);
+
+	document.querySelectorAll("[data-size]").forEach(function (btn) {
+		btn.addEventListener("click", function () {
+			document.querySelectorAll("[data-size]").forEach(function (b) { b.classList.remove("active"); });
+			btn.classList.add("active");
+			state.size = btn.getAttribute("data-size");
+			render();
+		});
+	});
+
+	document.querySelectorAll("[data-font]").forEach(function (btn) {
+		btn.addEventListener("click", function () {
+			document.querySelectorAll("[data-font]").forEach(function (b) { b.classList.remove("active"); });
+			btn.classList.add("active");
+			state.font = btn.getAttribute("data-font");
+			render();
+		});
+	});
+
+	// 点击预览文字 -> sourcePosition 反查（含重复表头）。
+	previewEl.addEventListener("click", function (event) {
+		var point = null;
+		try {
+			if (document.caretRangeFromPoint) {
+				var range = document.caretRangeFromPoint(event.clientX, event.clientY);
+				if (range) point = { node: range.startContainer, offset: range.startOffset };
+			} else if (document.caretPositionFromPoint) {
+				var pos = document.caretPositionFromPoint(event.clientX, event.clientY);
+				if (pos) point = { node: pos.offsetNode, offset: pos.offset };
+			}
+		} catch (e) { point = null; }
+
+		if (!point || point.node.nodeType !== 3 || !previewer) {
+			setStatus(reverseStatus, "请点击预览中的正文文字。", "warn");
+			reverseKv.hidden = true;
+			return;
+		}
+
+		var textNode = point.node;
+		var scopeEl = textNode.parentElement;
+		while (scopeEl && scopeEl !== previewEl && !scopeEl.getAttribute("data-id")) {
+			scopeEl = scopeEl.parentElement;
+		}
+		var scopeId = scopeEl && scopeEl.getAttribute ? scopeEl.getAttribute("data-id") : null;
+		if (!scopeId) {
+			setStatus(reverseStatus, "该位置属于页眉/页脚、页码或 CSS 生成内容，不在原文 Text 节点范围内。", "warn");
+			reverseKv.hidden = true;
+			return;
+		}
+
+		var result = previewer.sourcePosition(scopeId, textNode, point.offset);
+		var pageEl = textNode.parentElement.closest ? textNode.parentElement.closest(".pagedjs_page") : null;
+		var page = pageEl ? Number(pageEl.dataset.pageNumber) : null;
+
+		reverseKv.hidden = false;
+		document.getElementById("kv-id").textContent = result ? result.id : "（无）";
+		document.getElementById("kv-offset").textContent = result ? String(result.offset) : "null";
+		var rep = document.getElementById("kv-repeated");
+		rep.textContent = result ? (result.repeated ? "是 —— 续页重复表头副本" : "否 —— 正文/初始表头来源") : "—";
+		rep.style.color = result && result.repeated ? "var(--warn)" : "var(--ok)";
+		document.getElementById("kv-page").textContent = page ? ("第 " + page + " 页") : "?";
+		document.getElementById("kv-node").textContent =
+			"Text[" + JSON.stringify(textNode.data.slice(0, 24)) + (textNode.data.length > 24 ? "…" : "") + "]@" + point.offset;
+
+		if (!result) {
+			setStatus(reverseStatus, "反查返回 null：节点不属于该 id 范围、id 不存在、偏移非法，或来自已移除的上一轮预览。", "bad");
+		} else if (result.repeated) {
+			setStatus(reverseStatus, "命中的是表格跨页时复制的表头副本；它反查到原始表头 " + result.id + " 的偏移 " + result.offset + "。正向定位不会落到这个副本上。", "warn");
+		} else {
+			setStatus(reverseStatus, "反查成功：当前呈现位置对应原文 #" + result.id + " 的第 " + result.offset + " 个 UTF-16 代码单元。", "ok");
+		}
+		highlight(textNode);
+	});
+
+	// 初始渲染；若本地已有书签则恢复面板状态。
+	var existing = getBookmark();
+	if (existing) {
+		updateBookmarkPanel(existing, null);
+	}
+	render();
+})();
+</script>
+</body>
+</html>

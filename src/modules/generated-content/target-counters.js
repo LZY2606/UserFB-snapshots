@@ -1,5 +1,6 @@
 import Handler from "../handler.js";
 import { attr, querySelectorEscape, UUID } from "../../utils/utils.js";
+import { SourceLocationMap } from "../../utils/source-map.js";
 import csstree from "css-tree";
 
 /**
@@ -148,55 +149,97 @@ class TargetCounters extends Handler {
 
 				// Get the attribute value used for targeting
 				let val = attr(selected, target.args);
-				let element = chunker.pagesArea.querySelector(querySelectorEscape(val));
 
-				if (element) {
-					// Generate a unique selector id for this instance
-					let selector = UUID();
-
-					// Mark the selected element as processed
-					selected.setAttribute("data-" + target.variable, selector);
-
-					// Handle pseudo elements if present
-					let pseudo = "";
-					if (split.length > 1) {
-						pseudo += "::" + split[1];
+				// Resolve the target page through the same body-source rules as
+				// Previewer.locateSource: a fragment href names a source id and
+				// the reference points at the target's initial body presentation
+				// (or the original table header), never at a split continuation
+				// or a repeated header copy. Returns null until the target has
+				// been laid out, in which case the reference is retried on a
+				// later page hook.
+				let targetPageNumber = null;
+				let element = null;
+				if (typeof val === "string" && val.charAt(0) === "#") {
+					targetPageNumber = SourceLocationMap.resolvePageForCurrentLayout(
+						chunker,
+						val.slice(1),
+					);
+					// Backwards-compatible fallback for callers that drive the
+					// handler without a parsed source tree (unit harnesses).
+					if (targetPageNumber == null && !chunker.source) {
+						element = chunker.pagesArea.querySelector(
+							querySelectorEscape(val),
+						);
 					}
+				} else {
+					element = chunker.pagesArea.querySelector(
+						querySelectorEscape(val),
+					);
+				}
 
-					if (target.counter === "page") {
-						// Calculate page counter value by checking page resets and increments
-						let pages = chunker.pagesArea.querySelectorAll(".pagedjs_page");
-						let pg = 0;
-						for (let i = 0; i < pages.length; i++) {
-							let page = pages[i];
-							let styles = window.getComputedStyle(page);
-							let reset = styles["counter-reset"].replace("page", "").trim();
-							let increment = styles["counter-increment"]
-								.replace("page", "")
-								.trim();
+				if (targetPageNumber == null && !element) {
+					return;
+				}
 
-							if (reset !== "none") {
-								pg = parseInt(reset);
-							}
-							if (increment !== "none") {
-								pg += parseInt(increment);
-							}
+				// Generate a unique selector id for this instance
+				let selector = UUID();
 
-							if (page.contains(element)) {
-								break;
-							}
+				// Mark the selected element as processed
+				selected.setAttribute("data-" + target.variable, selector);
+
+				// Handle pseudo elements if present
+				let pseudo = "";
+				if (split.length > 1) {
+					pseudo += "::" + split[1];
+				}
+
+				if (target.counter === "page") {
+					// Calculate page counter value by checking page resets and
+					// increments, keeping the existing counter arithmetic. When
+					// the source rules selected a page, stop the accumulation at
+					// that page instead of relying on first DOM containment (which
+					// could match a duplicated header or a split clone).
+					let pages = chunker.pagesArea.querySelectorAll(".pagedjs_page");
+					let pg = 0;
+					for (let i = 0; i < pages.length; i++) {
+						let page = pages[i];
+						let styles = window.getComputedStyle(page);
+						let reset = styles["counter-reset"].replace("page", "").trim();
+						let increment = styles["counter-increment"]
+							.replace("page", "")
+							.trim();
+
+						if (reset !== "none") {
+							pg = parseInt(reset);
+						}
+						if (increment !== "none") {
+							pg += parseInt(increment);
 						}
 
-						// Insert CSS rule to reset the custom counter variable on the targeted element
-						this.styleSheet.insertRule(
-							`[data-${target.variable}="${selector}"]${pseudo} { counter-reset: ${target.variable} ${pg}; }`,
-							this.styleSheet.cssRules.length,
-						);
-					} else {
+						if (
+							targetPageNumber != null
+								? i + 1 === targetPageNumber
+								: page.contains(element)
+						) {
+							break;
+						}
+					}
+
+					// Insert CSS rule to reset the custom counter variable on the targeted element
+					this.styleSheet.insertRule(
+						`[data-${target.variable}="${selector}"]${pseudo} { counter-reset: ${target.variable} ${pg}; }`,
+						this.styleSheet.cssRules.length,
+					);
+				} else {
 						// For other counters, get the value from a data attribute and set it
-						let value = element.getAttribute(
-							`data-counter-${target.counter}-value`,
-						);
+						let targetElement =
+							element ||
+							chunker.pagesArea.querySelector(querySelectorEscape(val));
+						let value = targetElement
+							? targetElement.getAttribute(
+									`data-counter-${target.counter}-value`,
+								)
+							: null;
 						if (value) {
 							this.styleSheet.insertRule(
 								`[data-${target.variable}="${selector}"]${pseudo} { counter-reset: ${target.variable} ${target.variable} ${parseInt(value)}; }`,
@@ -214,7 +257,6 @@ class TargetCounters extends Handler {
 						el.clientHeight; // trigger reflow
 						el.style.removeProperty("display");
 					}
-				}
 			});
 		});
 	}

@@ -3,6 +3,7 @@ import EventEmitter from "event-emitter";
 import Hook from "../utils/hook.js";
 import Chunker from "../chunker/chunker.js";
 import Polisher from "../polisher/polisher.js";
+import SourceLocationMap from "../utils/source-map.js";
 
 import { initializeHandlers, registerHandlers } from "../utils/handlers.js";
 
@@ -53,6 +54,24 @@ class Previewer {
 		this.chunker.on("rendering", () => {
 			this.emit("rendering", this.chunker);
 		});
+	}
+
+	/**
+	 * Removes all callbacks from every Hook in a hooks map. Used before each
+	 * preview run so handler instances from earlier runs do not accumulate.
+	 *
+	 * @param {Object<string, Hook>} hooks
+	 */
+	clearHandlerHooks(hooks) {
+		if (!hooks) {
+			return;
+		}
+		for (const key of Object.keys(hooks)) {
+			const hook = hooks[key];
+			if (hook && typeof hook.clear === "function") {
+				hook.clear();
+			}
+		}
 	}
 
 	/**
@@ -186,6 +205,14 @@ class Previewer {
 		}
 
 		this.polisher.setup();
+
+		// Handlers register onto the long-lived chunker/polisher Hook maps.
+		// A Previewer may preview the same source again (e.g. after a paper
+		// size or font change); drop the previous run's callbacks so each run
+		// has exactly one set of handlers acting on its own parse/DOM.
+		this.clearHandlerHooks(this.chunker.hooks);
+		this.clearHandlerHooks(this.polisher.hooks);
+
 		this.handlers = this.initializeHandlers();
 
 		await this.polisher.add(...stylesheets);
@@ -199,11 +226,81 @@ class Previewer {
 		flow.performance = endTime - startTime;
 		flow.size = this.size;
 
+		// Build the source <-> paginated-DOM correspondence for this run. It is
+		// rebuilt on every preview so bookmarks saved against the original
+		// content survive paper-size/font changes and old preview nodes are
+		// rejected by sourcePosition().
+		this.sourceMap = new SourceLocationMap(
+			this.chunker.source,
+			this.chunker.pagesArea,
+			this.chunker.pages,
+			{ hyphenGlyph: this.chunker.settings && this.chunker.settings.hyphenGlyph },
+		);
+
 		this.emit("rendered", flow);
 
 		await this.hooks.afterPreview.trigger(flow.pages);
 
 		return flow;
+	}
+
+	/**
+	 * Maps a position in the original source element (UTF-16 offset over its
+	 * concatenated Text nodes in document order) to the current preview DOM.
+	 *
+	 * Forward lookup only follows the body-flow presentation of the source:
+	 * positions inside a table header resolve to the original (first) header,
+	 * never to a repeated header copy on a later page. At a seam between two
+	 * body fragments, `bias: "after"` (the default) selects the start of the
+	 * later fragment and `bias: "before"` selects the end of the earlier one.
+	 *
+	 * This method is read-only: it never mutates the source content or adds
+	 * source markers to the rendered DOM.
+	 *
+	 * @param {string} id - Unique id of an element in the original content.
+	 * @param {number} offset - UTF-16 code-unit offset within the element's
+	 *        concatenated descendant Text nodes (whitespace counted as-is).
+	 * @param {'after'|'before'} [bias='after'] - Seam preference.
+	 * @returns {{page: number, node: Text, offset: number}|null}
+	 *          `page` is 1-based; `node` is the actual paginated Text node.
+	 */
+	locateSource(id, offset, bias = "after") {
+		if (!this.sourceMap) {
+			this.sourceMap = new SourceLocationMap(
+				this.chunker.source,
+				this.chunker.pagesArea,
+				this.chunker.pages,
+				{ hyphenGlyph: this.chunker.settings && this.chunker.settings.hyphenGlyph },
+			);
+		}
+		return this.sourceMap.locate(id, offset, bias);
+	}
+
+	/**
+	 * Reverse-maps a Text node position in the current paginated DOM back to
+	 * the original source coordinates. Accepts text from body fragments as
+	 * well as repeated table-header copies.
+	 *
+	 * The `id` scopes the source range: offsets are counted over that
+	 * element's own concatenated Text nodes, so nested ids are counted
+	 * relative to the passed scope.
+	 *
+	 * @param {string} id - Scope id of the original source element.
+	 * @param {Text} textNode - Text node from the current paginated DOM.
+	 * @param {number} offset - Position inside `textNode`.
+	 * @returns {{id: string, offset: number, repeated: boolean}|null}
+	 *          `repeated` is true when the node belongs to a repeated header.
+	 */
+	sourcePosition(id, textNode, offset) {
+		if (!this.sourceMap) {
+			this.sourceMap = new SourceLocationMap(
+				this.chunker.source,
+				this.chunker.pagesArea,
+				this.chunker.pages,
+				{ hyphenGlyph: this.chunker.settings && this.chunker.settings.hyphenGlyph },
+			);
+		}
+		return this.sourceMap.reverse(id, textNode, offset);
 	}
 }
 
