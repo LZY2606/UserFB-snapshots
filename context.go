@@ -10,15 +10,17 @@ import (
 
 // Context represents the contextual data and environment while processing an incoming HTTP request.
 type Context struct {
-	Request  *http.Request       // the current request
-	Response http.ResponseWriter // the response writer
-	router   *Router
-	pnames   []string               // list of route parameter names
-	pvalues  []string               // list of parameter values corresponding to pnames
-	data     map[string]interface{} // data items managed by Get and Set
-	index    int                    // the index of the currently executing handler in handlers
-	handlers []Handler              // the handlers associated with the current route
-	writer   DataWriter
+	Request   *http.Request       // the current request
+	Response  http.ResponseWriter // the response writer
+	router    *Router
+	pnames    []string               // list of route parameter names
+	pvalues   []string               // list of parameter values corresponding to pnames
+	data      map[string]interface{} // data items managed by Get and Set
+	index     int                    // the index of the currently executing handler in handlers
+	handlers  []Handler              // the handlers associated with the current route
+	writer    DataWriter
+	scope     *scopeState // request-scoped resources resolved via Resolve
+	committed bool        // whether the final response has been committed
 }
 
 // NewContext creates a new Context object with the given response, request, and the handlers.
@@ -194,6 +196,31 @@ func (c *Context) init(response http.ResponseWriter, request *http.Request) {
 	c.data = nil
 	c.index = -1
 	c.writer = DefaultDataWriter
+	c.scope = nil
+	c.committed = false
+}
+
+// trackResponse wraps the response writer so that the first final response
+// commit can be observed through ResponseCommitted. It is applied only when the
+// router uses request scoping, leaving plain routers untouched.
+func (c *Context) trackResponse() {
+	if _, ok := c.Response.(*commitResponseWriter); ok {
+		return
+	}
+	c.Response = &commitResponseWriter{ResponseWriter: c.Response, c: c}
+}
+
+// reset clears request-scoped state before the context is returned to the pool.
+func (c *Context) reset() {
+	c.scope = nil
+	c.committed = false
+	c.data = nil
+	c.index = -1
+	c.handlers = nil
+	c.pnames = nil
+	for i := range c.pvalues {
+		c.pvalues[i] = ""
+	}
 }
 
 func getContentType(req *http.Request) string {

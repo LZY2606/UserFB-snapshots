@@ -6,6 +6,8 @@
 package routing
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -29,6 +31,12 @@ type (
 		maxParams           int
 		notFound            []Handler
 		notFoundHandlers    []Handler
+		scoped              map[string]ScopeFactory
+		// ScopeErrorHandler handles errors returned by the handler chain as well
+		// as every error returned by a resource release function. It may call
+		// Context.Resolve. A nil return value means the error was handled; a
+		// non-nil value is rendered by the router's default error handler.
+		ScopeErrorHandler func(*Context, error) error
 	}
 
 	// routeStore stores route paths and the corresponding handlers.
@@ -57,6 +65,7 @@ func New() *Router {
 	r := &Router{
 		namedRoutes: make(map[string]*Route),
 		stores:      make(map[string]routeStore),
+		scoped:      make(map[string]ScopeFactory),
 	}
 	r.RouteGroup = *newRouteGroup("", r, make([]Handler, 0))
 	r.NotFound(MethodNotAllowedHandler, NotFoundHandler)
@@ -74,6 +83,10 @@ func New() *Router {
 func (r *Router) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	c := r.pool.Get().(*Context)
 	c.init(res, req)
+	scoped := r.scopeConfigured()
+	if scoped {
+		c.trackResponse()
+	}
 	if r.UseEscapedPath {
 		c.handlers, c.pnames = r.find(req.Method, r.normalizeRequestPath(req.URL.EscapedPath()), c.pvalues)
 		for i, v := range c.pvalues {
@@ -82,10 +95,31 @@ func (r *Router) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	} else {
 		c.handlers, c.pnames = r.find(req.Method, r.normalizeRequestPath(req.URL.Path), c.pvalues)
 	}
-	if err := c.Next(); err != nil {
-		r.handleError(c, err)
+	chainErr := c.Next()
+	if scoped {
+		r.finishScope(c, chainErr)
+	} else if chainErr != nil {
+		r.handleError(c, chainErr)
 	}
+	c.reset()
 	r.pool.Put(c)
+}
+
+// RegisterScoped registers a lazily-constructed, request-scoped resource under
+// the given name. Registration must happen before the router starts serving
+// requests. An empty name, a duplicate name, and a nil factory are rejected.
+func (r *Router) RegisterScoped(name string, factory ScopeFactory) error {
+	if name == "" {
+		return errors.New("routing: scoped resource name must not be empty")
+	}
+	if factory == nil {
+		return errors.New("routing: scoped resource factory must not be nil")
+	}
+	if _, ok := r.scoped[name]; ok {
+		return fmt.Errorf("routing: scoped resource %q is already registered", name)
+	}
+	r.scoped[name] = factory
+	return nil
 }
 
 // Route returns the named route.

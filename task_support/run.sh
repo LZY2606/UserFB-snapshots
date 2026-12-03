@@ -6,7 +6,7 @@ mode=${1:-baseline}
 env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build ./...
 if [[ $mode == target ]]; then
   test -s contract/request_scope_test.go
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-output.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 -v ./contract >"$output_log" 2>&1
