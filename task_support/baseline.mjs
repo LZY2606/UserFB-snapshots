@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import ejs from '../lib/esm/ejs.js';
+import {sendReport,reportPath} from '../app/send.mjs';
+const data={title:'root',value:async()=>42};
+const html=await ejs.renderFile(reportPath,data,{async:true,_with:false,localsName:'locals'});
+assert.equal(html,'<main><section>root/Report:42</section>|updated</main>');
+assert.equal(data.title,'root');
+assert.equal(await ejs.render('<%= await locals.value() %>',{value:async()=>'<tag>'},{async:true,_with:false}),'&lt;tag&gt;');
+assert.equal(ejs.render('a<%# ignored %>b',{}),'ab');
+const sentinel=new Error('data-unavailable');
+await assert.rejects(ejs.renderFile(reportPath,{title:'root',value:async()=>{throw sentinel;}},{async:true,_with:false}),e=>e===sentinel);
+const events=[];const res={setHeader:(k,v)=>events.push(['header',k,v]),end:s=>events.push(['end',s])};
+await sendReport(res,data);assert.equal(events.at(-1)[0],'end');assert.ok(events.at(-1)[1].includes('Report:42'));assert.ok(events.at(-1)[1].endsWith('</main>'));
+console.log('BASELINE_OK async-include=42 inherited-original=root parent-current=updated escaped=true error-identity=true http-buffered=true stream_present='+String(typeof ejs.renderStream==='function'));
