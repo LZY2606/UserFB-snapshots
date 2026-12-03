@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Node-RED 子流程版本发布与升级演示（本地 editor 源码）</title>
+<style>
+  :root {
+    --bg:#f4f5f7; --panel:#ffffff; --ink:#1f2933; --muted:#64707d; --line:#d9dee5;
+    --accent:#7b4fbf; --accent-ink:#ffffff; --ok:#1a7f4b; --ok-bg:#e6f4ec;
+    --bad:#b42318; --bad-bg:#fdeceb; --warn:#9a6700; --warn-bg:#fdf3e0;
+    --chip:#eef1f5; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  header.top { background:#2b2340; color:#fff; padding:14px 22px; }
+  header.top h1 { margin:0 0 4px; font-size:18px; }
+  header.top p { margin:0; color:#c9bfe0; font-size:12.5px; }
+  .statusbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 22px;
+    background:#efeaf8; border-bottom:1px solid var(--line); font-size:12.5px; }
+  .pill { background:#fff; border:1px solid var(--line); border-radius:999px; padding:2px 10px; white-space:nowrap; }
+  .pill b { font-family:var(--mono); }
+  .pill.dirty { border-color:#e0b341; background:var(--warn-bg); color:var(--warn); }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; padding:12px 22px 0; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:14px; padding:14px 22px 40px; }
+  section.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px;
+    box-shadow:0 1px 2px rgba(20,30,50,.04); min-width:0; }
+  section.panel.wide { grid-column:1/-1; }
+  h2 { font-size:14.5px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+  h2 .tag { font-size:11px; font-weight:600; color:var(--accent); background:#f0e9fb; border-radius:6px; padding:1px 7px; }
+  h3 { font-size:13px; margin:14px 0 6px; color:#3b2f55; }
+  p.hint { color:var(--muted); font-size:12.5px; margin:6px 0; }
+  button { font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; color:var(--ink);
+    border-radius:7px; padding:6px 12px; cursor:pointer; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+  button.primary:hover { filter:brightness(1.08); color:#fff; }
+  button.ghost { background:transparent; }
+  button.danger { color:var(--bad); border-color:#e6b3ae; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.small { padding:2px 8px; font-size:12px; }
+  input,select { font:inherit; font-size:13px; border:1px solid var(--line); border-radius:6px; padding:4px 8px; background:#fff; color:var(--ink); }
+  input.mono { font-family:var(--mono); }
+  .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .card { border:1px solid var(--line); border-radius:9px; padding:10px 12px; margin:8px 0; background:#fcfcfe; }
+  .card.instance { border-left:4px solid var(--accent); }
+  .card.version { border-left:4px solid #2f8f6b; }
+  .card .head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between; }
+  .card .title { font-weight:600; font-family:var(--mono); font-size:13px; }
+  .badge { display:inline-block; font-size:11px; border-radius:999px; padding:1px 9px; background:var(--chip); color:#334155; }
+  .badge.family { background:#f0e9fb; color:var(--accent); }
+  .badge.inherit { background:#e8f0fe; color:#174ea6; }
+  .badge.override { background:var(--warn-bg); color:var(--warn); }
+  .badge.pub { background:var(--ok-bg); color:var(--ok); }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; margin:6px 0; }
+  th,td { text-align:left; padding:4px 6px; border-bottom:1px solid #eef1f5; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td.mono, .mono { font-family:var(--mono); font-size:12px; }
+  .envrow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:4px 0; }
+  .envrow input[name=value] { flex:1; min-width:90px; }
+  .banner { border-radius:8px; padding:9px 12px; margin:8px 0; font-size:13px; }
+  .banner.ok { background:var(--ok-bg); color:var(--ok); border:1px solid #bfe3cf; }
+  .banner.bad { background:var(--bad-bg); color:var(--bad); border:1px solid #f3c4bf; }
+  .banner.info { background:#eef3fb; color:#274690; border:1px solid #cdd9f2; }
+  ul.log { list-style:none; margin:0; padding:0; max-height:210px; overflow:auto; font-family:var(--mono);
+    font-size:11.5px; background:#1f2430; color:#cdd6e4; border-radius:8px; padding:8px 10px; }
+  ul.log li { padding:1px 0; white-space:pre-wrap; word-break:break-all; }
+  pre.json { max-height:320px; overflow:auto; background:#1f2430; color:#d7e0ee; border-radius:8px;
+    padding:10px; font-family:var(--mono); font-size:11.5px; margin:8px 0 0; }
+  .muted { color:var(--muted); }
+  .spacer { flex:1; }
+  .checkline { display:flex; gap:8px; align-items:center; padding:3px 0; }
+  .checkline input { width:auto; }
+  .kv { font-size:12px; color:var(--muted); }
+  .kv code { font-family:var(--mono); color:#334155; }
+  .divider { height:1px; background:var(--line); margin:12px 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Node-RED 编辑器 · 子流程版本发布与升级</h1>
+  <p>纯本地页面：直接加载 ../editor 下的生产源码（events.js / nodes.js / history.js / subflow-versions.js）与 task_support/host.js 的无头界面服务，无服务端、无 CDN。模型、事件总线与历史栈均为原生产实现。</p>
+</header>
+
+<div class="statusbar" id="statusbar"></div>
+
+<div class="toolbar">
+  <button class="primary" data-action="scenario-v2">引导场景 ②：源默认值 5→9 并发布 v2</button>
+  <button class="primary" data-action="scenario-v3">引导场景 ③：LIMIT 类型 num→str 并发布 v3</button>
+  <button data-action="scenario-rename">引导场景 ④：COUNT→LIMIT 改名族</button>
+  <button data-action="publish-nested">发布嵌套父子闭包</button>
+  <span class="spacer"></span>
+  <button data-action="undo">↶ 撤销 RED.history.pop()</button>
+  <button data-action="redo">↷ 重做 RED.history.redo()</button>
+  <button class="ghost danger" data-action="reload">重置页面</button>
+</div>
+
+<main id="app">
+  <section class="panel" id="panel-source"></section>
+  <section class="panel" id="panel-instances"></section>
+  <section class="panel" id="panel-upgrade"></section>
+  <section class="panel" id="panel-versions"></section>
+  <section class="panel wide">
+    <h2>事件日志 <span class="tag">RED.events</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="small" data-action="clear-log">清空日志</button>
+      <button class="small" data-action="export-json">导出完整节点集 JSON</button>
+    </h2>
+    <ul class="log" id="log"></ul>
+    <pre class="json" id="json-out" style="display:none"></pre>
+  </section>
+</main>
+
+<script src="../task_support/host.js"></script>
+<script>
+  // Install the headless host services (menu/layout/palette stubs + a working
+  // model host) on window BEFORE the production editor modules load.
+  (function () {
+    var svc = window.createEditorServices();
+    window.RED = svc.RED;
+    window.$ = svc.$;
+  })();
+</script>
+<script src="../editor/events.js"></script>
+<script src="../editor/nodes.js"></script>
+<script src="../editor/history.js"></script>
+<script src="../editor/subflow-versions.js"></script>
+
+<script>
+(function () {
+  "use strict";
+  var RED = window.RED;
+
+  // -------------------------------------------------------------------------
+  // Demo model: mirrors the task's worked example.
+  //   limit-src (family) env LIMIT:num default "5", one internal demo node
+  //   inst-a: env=[]                -> inherits
+  //   inst-b: explicit LIMIT:num="5" -> override, must stay "5" on upgrade
+  // Plus a nested child/parent pair to exercise closure snapshotting.
+  // -------------------------------------------------------------------------
+  RED.nodes.addWorkspace({ id: 'work', type: 'tab', label: 'Form editor', env: [] });
+  RED.nodes.setNodeList([{ id: 'demo/step', module: 'demo', name: 'step', version: '1', types: ['demo-step'] }]);
+  RED.nodes.registerType('demo-step', {
+    category: 'function',
+    defaults: { name: { value: '' }, mode: { value: 'check' } },
+    inputs: 1, outputs: 1,
+    label: function () { return this.name || '演示处理节点'; }
+  });
+
+  function addNode(id, z, type, env) {
+    var def = RED.nodes.getType(type);
+    return RED.nodes.add({
+      id: id, z: z, type: type, env: env || [],
+      name: '', mode: 'check', x: 120 + Math.round(Math.random() * 80), y: 120,
+      _def: def, outputs: def ? def.outputs : 1, wires: [], changed: false
+    });
+  }
+
+  // Move an existing instance proxy onto a published definition (same index
+  // bookkeeping RED.nodes maintains when an instance is created/imported).
+  function bindInstance(node, sfId) {
+    var oldId = node.type.slice(8);
+    var old = RED.nodes.subflow(oldId);
+    if (old && Array.isArray(old.instances)) {
+      var i = old.instances.indexOf(node);
+      if (i !== -1) { old.instances.splice(i, 1); }
+    }
+    node.type = 'subflow:' + sfId;
+    node._def = RED.nodes.getType(node.type);
+    var target = RED.nodes.subflow(sfId);
+    if (target && Array.isArray(target.instances) && target.instances.indexOf(node) === -1) {
+      target.instances.push(node);
+    }
+  }
+
+  RED.nodes.addSubflow({ id: 'limit-src', type: 'subflow', name: '限流模板 Limit', in: [], out: [],
+    env: [{ name: 'LIMIT', type: 'num', value: '5' }] });
+  addNode('limit-step', 'limit-src', 'demo-step', []);
+
+  RED.nodes.addSubflow({ id: 'child-src', type: 'subflow', name: '校验子流程 Child', in: [], out: [],
+    env: [{ name: 'CHILD', type: 'num', value: '1' }] });
+  addNode('child-step', 'child-src', 'demo-step', []);
+  RED.nodes.addSubflow({ id: 'parent-src', type: 'subflow', name: '提交父流程 Parent', in: [], out: [], env: [] });
+  addNode('parent-nest', 'parent-src', 'subflow:child-src', []);
+
+  var instA = addNode('inst-a', 'work', 'subflow:limit-src', []);
+  var instB = addNode('inst-b', 'work', 'subflow:limit-src',
+    [{ name: 'LIMIT', type: 'num', value: '5' }]);
+
+  // Publish the initial versions so the page opens with a usable target.
+  var initialLimit = RED.nodes.publishSubflowVersion('limit-src');
+  var initialNested = RED.nodes.publishSubflowVersion('parent-src');
+
+  // The worked example starts with A/B bound to the published limit v1
+  // (LIMIT:num default "5"), not to the mutable source template.
+  bindInstance(instA, initialLimit.subflowId);
+  bindInstance(instB, initialLimit.subflowId);
+
+  // -------------------------------------------------------------------------
+  // UI state
+  // -------------------------------------------------------------------------
+  var ui = {
+    sourceDraft: JSON.parse(JSON.stringify(RED.nodes.subflow('limit-src').env)),
+    targetId: initialLimit.subflowId,
+    selected: { 'inst-a': true, 'inst-b': true },
+    renames: [{ from: '', to: '' }],
+    plan: null,
+    applyMsg: null,
+    log: []
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function shortId(id) { return id ? String(id).slice(0, 8) : '?'; }
+  function log(msg) {
+    var time = new Date().toLocaleTimeString();
+    ui.log.unshift('[' + time + '] ' + msg);
+    if (ui.log.length > 60) { ui.log.length = 60; }
+    renderLog();
+  }
+  function renderLog() {
+    var el = document.getElementById('log');
+    if (el) { el.innerHTML = ui.log.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join(''); }
+  }
+  RED.events.on('nodes:change', function (n) {
+    log('nodes:change ' + n.id + ' → ' + n.type);
+    renderStatus();
+  });
+  RED.events.on('subflow:published', function (p) {
+    log('publishSubflowVersion family=' + p.family + ' v' + p.version + ' id=' + shortId(p.subflowId));
+    render();
+  });
+  RED.events.on('subflow:upgrade', function (p) {
+    log('applySubflowUpgrade 批量 ' + p.count + ' 个实例 → ' + shortId(p.target));
+  });
+  RED.events.on('workspace:dirty', renderStatus);
+
+  // -------------------------------------------------------------------------
+  // Model read helpers
+  // -------------------------------------------------------------------------
+  function allVersions() {
+    var out = [];
+    RED.nodes.eachSubflow(function (sf) { if (sf.revision) { out.push(sf); } });
+    out.sort(function (a, b) {
+      if (a.revision.family !== b.revision.family) { return a.revision.family < b.revision.family ? -1 : 1; }
+      return a.revision.version - b.revision.version;
+    });
+    return out;
+  }
+  function workInstances() {
+    var out = [];
+    RED.nodes.eachNode(function (n) {
+      if (n.z === 'work' && typeof n.type === 'string' && n.type.indexOf('subflow:') === 0) { out.push(n); }
+    });
+    return out;
+  }
+  function familyOfNode(n) {
+    var sf = RED.nodes.subflow(n.type.slice(8));
+    if (!sf) { return '?'; }
+    return sf.revision ? sf.revision.family : sf.id;
+  }
+  function bindingLabel(n) {
+    var sf = RED.nodes.subflow(n.type.slice(8));
+    if (!sf) { return '缺失绑定'; }
+    if (sf.revision) { return '已发布 ' + sf.revision.family + ' v' + sf.revision.version + ' (' + shortId(sf.id) + ')'; }
+    return '可编辑源模板 ' + sf.id;
+  }
+  function targetFamily() {
+    var t = RED.nodes.subflow(ui.targetId);
+    return t && t.revision ? t.revision.family : null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Rendering
+  // -------------------------------------------------------------------------
+  function renderStatus() {
+    var bar = document.getElementById('statusbar');
+    if (!bar) { return; }
+    var dirty = RED.nodes.dirty();
+    bar.innerHTML =
+      '<span class="pill' + (dirty ? ' dirty' : '') + '">dirty=<b>' + dirty + '</b></span>' +
+      '<span class="pill">undo 栈=<b>' + RED.history.depth() + '</b></span>' +
+      '<span class="pill">redo 栈=<b>' + RED.history.listRedo().length + '</b></span>' +
+      '<span class="pill">已发布版本=<b>' + allVersions().length + '</b></span>' +
+      '<span class="pill">本地源码：events/nodes/history/subflow-versions.js</span>';
+    var u = document.querySelector('[data-action="undo"]');
+    var r = document.querySelector('[data-action="redo"]');
+    if (u) { u.disabled = RED.history.depth() === 0; }
+    if (r) { r.disabled = RED.history.listRedo().length === 0; }
+  }
+
+  function renderSourcePanel() {
+    var el = document.getElementById('panel-source');
+    var draft = ui.sourceDraft;
+    var rows = draft.map(function (e, i) {
+      return '<div class="envrow">' +
+        '<input class="mono" data-draft-i="' + i + '" data-draft-f="name" value="' + esc(e.name) + '" placeholder="参数名" style="width:110px">' +
+        '<select data-draft-i="' + i + '" data-draft-f="type">' +
+          ['num', 'str', 'bool', 'json'].map(function (t) {
+            return '<option value="' + t + '"' + (e.type === t ? ' selected' : '') + '>' + t + '</option>';
+          }).join('') +
+        '</select>' +
+        '<input class="mono" data-draft-i="' + i + '" data-draft-f="value" value="' + esc(e.value) + '" placeholder="默认值" style="flex:1;min-width:80px">' +
+        '<button class="small danger" data-action="del-param" data-i="' + i + '">删除</button>' +
+      '</div>';
+    }).join('');
+    el.innerHTML =
+      '<h2>① 可编辑源子流程 <span class="tag">family = limit-src</span></h2>' +
+      '<p class="hint">这里模拟表单页面保存的普通源模板编辑：参数的增删、改名、类型与默认值修改。发布后会生成不可变的历史版本，源模板以后再改不会影响旧版本。</p>' +
+      '<div class="card"><div class="head"><span class="title">limit-src · 限流模板 Limit</span>' +
+        '<span class="badge family">可编辑源</span></div>' +
+        '<div class="kv">内部节点：' + RED.nodes.filterNodes({ z: 'limit-src' }).length + ' 个 · 端口 in/out：' +
+          RED.nodes.subflow('limit-src').in.length + '/' + RED.nodes.subflow('limit-src').out.length + '</div>' +
+        '<h3>env 参数声明（默认值）</h3>' + rows +
+        '<div class="row"><button class="small" data-action="add-param">+ 新增参数</button>' +
+        '<button class="small" data-action="apply-source">仅应用源修改</button>' +
+        '<button class="small primary" data-action="publish-limit">应用并发布新版本</button></div>' +
+      '</div>' +
+      '<div class="card"><div class="head"><span class="title">嵌套闭包示例</span></div>' +
+        '<p class="hint">parent-src 内部引用 child-src；发布 parent 时两个未发布模板会各自做历史快照，同一模板只复制一次；已指向发布版本的嵌套实例保留精确绑定。</p>' +
+        '<div class="kv">child-src 内部节点 ' + RED.nodes.filterNodes({ z: 'child-src' }).length + ' 个；parent-src 内部节点 ' +
+          RED.nodes.filterNodes({ z: 'parent-src' }).length + ' 个</div>' +
+        '<div class="row"><button class="small" data-action="publish-nested">发布 parent-src 闭包</button></div>' +
+      '</div>';
+  }
+
+  function renderInstancesPanel() {
+    var el = document.getElementById('panel-instances');
+    var insts = workInstances();
+    var cards = insts.map(function (n) {
+      var env = Array.isArray(n.env) ? n.env : [];
+      var envRows = env.length === 0
+        ? '<p class="hint">env=[] —— 该实例没有任何显式覆盖，升级后仍不写值，继承目标版本的默认值与类型。</p>'
+        : env.map(function (e, i) {
+            return '<div class="envrow">' +
+              '<span class="badge override">显式覆盖</span>' +
+              '<span class="mono">' + esc(e.name) + '</span>' +
+              '<span class="badge">' + esc(e.type || 'str') + '</span>' +
+              '<input class="mono" data-ov-id="' + n.id + '" data-ov-i="' + i +
+                '" value="' + esc(e.value) + '" aria-label="覆盖值" style="flex:1;min-width:80px">' +
+              '<button class="small danger" data-action="del-override" data-id="' + n.id + '" data-i="' + i + '">移除覆盖</button>' +
+            '</div>';
+          }).join('');
+      return '<div class="card instance">' +
+        '<div class="head"><span class="title">' + esc(n.id) + '</span>' +
+          '<span class="badge family">' + esc(familyOfNode(n)) + '</span></div>' +
+        '<div class="kv" style="margin:4px 0">' + esc(bindingLabel(n)) + ' · 端口 ' + n.inputs + ' in / ' + n.outputs + ' out · 位置 (' + Math.round(n.x) + ',' + Math.round(n.y) + ')</div>' +
+        '<h3>实例 env（参数值来源）</h3>' + envRows +
+        '<div class="envrow">' +
+          '<input class="mono" id="addname-' + n.id + '" placeholder="参数名" style="width:100px">' +
+          '<select id="addtype-' + n.id + '"><option>num</option><option selected>str</option><option>bool</option><option>json</option></select>' +
+          '<input class="mono" id="addval-' + n.id + '" placeholder="覆盖值" style="flex:1;min-width:70px">' +
+          '<button class="small" data-action="add-override" data-id="' + n.id + '">加覆盖</button>' +
+        '</div>' +
+        '<p class="hint">显式覆盖即使恰好等于旧默认值也保持显式；修改上面的覆盖值后再预览，可演示“预览后编辑导致旧计划失效”。</p>' +
+      '</div>';
+    }).join('');
+    el.innerHTML = '<h2>② 子流程实例卡片 <span class="tag">' + insts.length + ' 个画布实例</span></h2>' +
+      (cards || '<p class="hint">画布上暂无子流程实例。</p>');
+  }
+
+  function renderUpgradePanel() {
+    var el = document.getElementById('panel-upgrade');
+    var versions = allVersions();
+    var targetOpts = versions.map(function (sf) {
+      var sel = sf.id === ui.targetId ? ' selected' : '';
+      return '<option value="' + esc(sf.id) + '"' + sel + '>' +
+        esc(sf.revision.family + ' v' + sf.revision.version + ' · ' + (sf.name || '') + ' · ' + shortId(sf.id)) + '</option>';
+    }).join('');
+
+    var fam = targetFamily();
+    var candidates = workInstances().filter(function (n) { return familyOfNode(n) === fam; });
+    var checks = candidates.map(function (n) {
+      var checked = ui.selected[n.id] ? ' checked' : '';
+      return '<label class="checkline"><input type="checkbox" data-inst-check="' + n.id + '"' + checked + '>' +
+        '<span class="mono">' + esc(n.id) + '</span><span class="muted">' + esc(bindingLabel(n)) + '</span></label>';
+    }).join('') || '<p class="hint">所选目标 family 下没有画布实例。</p>';
+
+    var renameRows = ui.renames.map(function (r, i) {
+      return '<div class="envrow">' +
+        '<input class="mono" data-rename-i="' + i + '" data-rename-f="from" value="' + esc(r.from) + '" placeholder="旧参数名" style="width:130px">' +
+        '<span>→</span>' +
+        '<input class="mono" data-rename-i="' + i + '" data-rename-f="to" value="' + esc(r.to) + '" placeholder="目标参数名" style="width:130px">' +
+        '<button class="small danger" data-action="del-rename" data-i="' + i + '">×</button></div>';
+    }).join('');
+
+    var planHtml = '';
+    if (ui.applyMsg) {
+      planHtml += '<div class="banner ' + (ui.applyMsg.ok ? 'ok' : 'bad') + '">' + esc(ui.applyMsg.text) + '</div>';
+    }
+    if (ui.plan) {
+      var p = ui.plan;
+      planHtml += '<div class="banner ' + (p.ok ? 'ok' : 'bad') + '">' +
+        (p.ok ? '预览通过：' + p.changes.length + ' 个实例可升级（尚未写入）'
+              : '预览发现 ' + p.conflicts.length + ' 个冲突；应用时整批拒绝、所有实例保持不变') + '</div>';
+      if (p.conflicts.length) {
+        planHtml += '<table><tr><th>实例 id</th><th>冲突原因</th></tr>' +
+          p.conflicts.map(function (c) {
+            return '<tr><td class="mono">' + esc(c.id) + '</td><td>' + esc(c.reason) + '</td></tr>';
+          }).join('') + '</table>';
+      }
+      if (p.changes.length) {
+        planHtml += '<table><tr><th>id</th><th>旧 type</th><th>新 type</th><th>准备写入的 env</th></tr>' +
+          p.changes.map(function (c) {
+            return '<tr><td class="mono">' + esc(c.id) + '</td><td class="mono">' + esc(shortId(c.oldType.slice(8))) +
+              '</td><td class="mono">' + esc(shortId(c.newType.slice(8))) + '</td>' +
+              '<td class="mono">' + esc(JSON.stringify(c.env)) + '</td></tr>';
+          }).join('') + '</table>';
+      }
+    } else if (!ui.applyMsg) {
+      planHtml += '<p class="hint">选择已发布目标版本与实例，可填写一对一改名映射（如 COUNT→LIMIT），然后预览。预览不改节点、dirty、实例索引或历史栈。</p>';
+    }
+
+    el.innerHTML =
+      '<h2>③ 升级预览与提交 <span class="tag">plan / apply</span></h2>' +
+      '<div class="row"><label class="muted">目标已发布版本</label><select id="target-select" style="flex:1;min-width:220px">' +
+        (targetOpts || '<option value="">（暂无发布版本）</option>') + '</select></div>' +
+      '<h3>选中实例（仅同 family）</h3>' + checks +
+      '<h3>参数改名映射 renames</h3>' + renameRows +
+      '<div class="row"><button class="small" data-action="add-rename">+ 改名映射</button>' +
+        '<span class="muted">一对一；显式覆盖只能移到同类型参数，不做字符串/数值转换</span></div>' +
+      '<div class="divider"></div>' +
+      '<div class="row"><button class="primary" data-action="preview">预览 planSubflowUpgrade</button>' +
+        '<button data-action="apply" ' + (ui.plan ? '' : 'disabled') + '>应用 applySubflowUpgrade（单笔历史）</button></div>' +
+      planHtml;
+  }
+
+  function renderVersionsPanel() {
+    var el = document.getElementById('panel-versions');
+    var versions = allVersions();
+    var cards = versions.map(function (sf) {
+      var envRows = (sf.env || []).map(function (e) {
+        return '<tr><td class="mono">' + esc(e.name) + '</td><td><span class="badge">' + esc(e.type || 'str') + '</span></td>' +
+          '<td class="mono">' + esc(e.value) + '</td></tr>';
+      }).join('') || '<tr><td colspan="3" class="muted">无参数</td></tr>';
+      var nested = RED.nodes.filterNodes({ z: sf.id }).filter(function (n) {
+        return typeof n.type === 'string' && n.type.indexOf('subflow:') === 0;
+      }).map(function (n) {
+        var ref = RED.nodes.subflow(n.type.slice(8));
+        var label = ref && ref.revision
+          ? ref.revision.family + ' v' + ref.revision.version + ' (' + shortId(ref.id) + ')'
+          : (n.type.slice(8));
+        return '<li><code>' + esc(n.id) + '</code> → <code>' + esc(label) + '</code></li>';
+      }).join('');
+      return '<div class="card version">' +
+        '<div class="head"><span class="title">' + esc(sf.revision.family) + ' · v' + sf.revision.version + '</span>' +
+          '<span class="badge pub">revision</span></div>' +
+        '<div class="kv">subflowId=<code>' + esc(sf.id) + '</code> · name=' + esc(sf.name || '') +
+          ' · 端口 ' + sf.in.length + '/' + sf.out.length + ' · 实例索引 ' + (sf.instances ? sf.instances.length : 0) + '</div>' +
+        '<table><tr><th>参数</th><th>类型</th><th>发布时默认值</th></tr>' + envRows + '</table>' +
+        (nested ? '<h3>闭包内嵌套绑定</h3><ul class="kv" style="margin:0;padding-left:18px">' + nested + '</ul>' : '') +
+      '</div>';
+    }).join('');
+    el.innerHTML = '<h2>④ 已发布版本 <span class="tag">模型中的普通 subflow 定义</span></h2>' +
+      '<p class="hint">版本不是内存版本表：它们就是 RED.nodes 里 type="subflow" 且带 revision 的普通定义，会被 createCompleteNodeSet / createExportableNodeSet / import 原样保存与恢复。</p>' +
+      (cards || '<p class="hint">尚未发布任何版本。</p>');
+  }
+
+  function render() {
+    renderStatus();
+    renderSourcePanel();
+    renderInstancesPanel();
+    renderUpgradePanel();
+    renderVersionsPanel();
+    renderLog();
+  }
+
+  // -------------------------------------------------------------------------
+  // Actions
+  // -------------------------------------------------------------------------
+  function commitSourceDraft() {
+    RED.nodes.subflow('limit-src').env = ui.sourceDraft.map(function (e) {
+      return { name: e.name, type: e.type, value: e.value };
+    });
+  }
+  function publishLimit() {
+    commitSourceDraft();
+    var r = RED.nodes.publishSubflowVersion('limit-src');
+    RED.nodes.dirty(true);
+    ui.targetId = r.subflowId;
+    ui.plan = null; ui.applyMsg = null;
+    // Keep the instance selection on the limit family.
+    ui.selected = { 'inst-a': true, 'inst-b': true };
+    log('limit-src 已发布为 ' + r.family + ' v' + r.version);
+    render();
+  }
+  function ensureCountFamily() {
+    if (RED.nodes.subflow('count-src')) { return; }
+    RED.nodes.addSubflow({ id: 'count-src', type: 'subflow', name: '计数模板 Count', in: [], out: [],
+      env: [{ name: 'COUNT', type: 'num', value: '0' }] });
+    addNode('count-step', 'count-src', 'demo-step', []);
+    addNode('inst-c', 'work', 'subflow:count-src', [{ name: 'COUNT', type: 'num', value: '3' }]);
+    var cv1 = RED.nodes.publishSubflowVersion('count-src'); // v1 with COUNT
+    // The instance keeps its exact binding to the historical COUNT v1.
+    bindInstance(RED.nodes.node('inst-c'), cv1.subflowId);
+    RED.nodes.subflow('count-src').env[0] = { name: 'LIMIT', type: 'num', value: '0' };
+    var v2 = RED.nodes.publishSubflowVersion('count-src'); // v2 with LIMIT
+    ui.targetId = v2.subflowId;
+    ui.selected = { 'inst-c': true };
+    ui.renames = [{ from: 'COUNT', to: 'LIMIT' }];
+    log('已准备 COUNT→LIMIT 改名族：count-src v1(COUNT) → v2(LIMIT)，实例 inst-c 绑定 v1 且显式 COUNT=3');
+  }
+
+  document.getElementById('app').addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('[data-action]') : null;
+    if (!btn) { return; }
+    var action = btn.dataset.action;
+    try {
+      switch (action) {
+        case 'reload': location.reload(); break;
+        case 'clear-log': ui.log = []; renderLog(); break;
+        case 'publish-limit': publishLimit(); break;
+        case 'apply-source':
+          commitSourceDraft(); RED.nodes.dirty(true); ui.plan = null;
+          log('源模板 env 修改已应用到 limit-src（尚未发布）'); render(); break;
+        case 'add-param':
+          ui.sourceDraft.push({ name: 'NEW_PARAM', type: 'str', value: '' }); render(); break;
+        case 'del-param':
+          ui.sourceDraft.splice(parseInt(btn.dataset.i, 10), 1); render(); break;
+        case 'publish-nested': {
+          var rn = RED.nodes.publishSubflowVersion('parent-src');
+          RED.nodes.dirty(true);
+          log('嵌套闭包发布完成 parent v' + rn.version); render(); break;
+        }
+        case 'add-override': {
+          var id = btn.dataset.id;
+          var name = document.getElementById('addname-' + id).value.trim();
+          var type = document.getElementById('addtype-' + id).value;
+          var value = document.getElementById('addval-' + id).value;
+          if (!name) { log('添加覆盖失败：参数名不能为空'); break; }
+          var node = RED.nodes.node(id);
+          node.env.push({ name: name, type: type, value: value });
+          ui.plan = null; ui.applyMsg = null;
+          log(id + ' 新增显式覆盖 ' + name + ':' + type + '=' + value); render(); break;
+        }
+        case 'del-override': {
+          var nid = btn.dataset.id;
+          var ni = parseInt(btn.dataset.i, 10);
+          var nn = RED.nodes.node(nid);
+          var removed = nn.env.splice(ni, 1)[0];
+          ui.plan = null; ui.applyMsg = null;
+          log(nid + ' 移除显式覆盖 ' + (removed ? removed.name : '') + '（恢复继承）'); render(); break;
+        }
+        case 'add-rename': ui.renames.push({ from: '', to: '' }); render(); break;
+        case 'del-rename': ui.renames.splice(parseInt(btn.dataset.i, 10), 1); render(); break;
+        case 'preview': {
+          var ids = workInstances().map(function (n) { return n.id; })
+            .filter(function (id) { return ui.selected[id]; });
+          var renames = {};
+          ui.renames.forEach(function (r) {
+            if (r.from && r.to) { renames[r.from] = r.to; }
+          });
+          ui.plan = RED.nodes.planSubflowUpgrade(ids, ui.targetId, renames);
+          ui.applyMsg = null;
+          log('预览升级：' + ids.join(',') + ' → ' + shortId(ui.targetId) +
+            '，ok=' + ui.plan.ok + '，冲突 ' + ui.plan.conflicts.length);
+          render(); break;
+        }
+        case 'apply': {
+          if (!ui.plan) { break; }
+          var res = RED.nodes.applySubflowUpgrade(ui.plan);
+          ui.plan = null;
+          ui.applyMsg = res.ok
+            ? { ok: true, text: '提交成功：整批已在原实例对象上更新 type/_def/env 与新旧 instances 索引，仅产生一笔 history 操作。可点击撤销/重做验证。' }
+            : { ok: false, text: '提交被拒绝：' + res.conflicts.length + ' 个冲突/过期项，当前状态完全保留（不会把新编辑覆盖成旧预览）。' };
+          log('applySubflowUpgrade => ok=' + res.ok + (res.ok ? '' : ' conflicts=' + res.conflicts.map(function (c) { return c.id + ':' + c.reason; }).join(' | ')));
+          render(); break;
+        }
+        case 'undo':
+          if (RED.history.depth() > 0) { RED.history.pop(); log('history.pop() 撤销'); ui.plan = null; ui.applyMsg = null; render(); }
+          break;
+        case 'redo':
+          if (RED.history.listRedo().length > 0) { RED.history.redo(); log('history.redo() 重做'); ui.plan = null; ui.applyMsg = null; render(); }
+          break;
+        case 'export-json': {
+          var data = RED.nodes.createCompleteNodeSet({ credentials: false });
+          var pre = document.getElementById('json-out');
+          pre.style.display = 'block';
+          pre.textContent = JSON.stringify(data, null, 2);
+          log('导出 createCompleteNodeSet：' + data.length + ' 个节点/定义（含 revision）');
+          break;
+        }
+        case 'scenario-v2':
+          commitSourceDraft();
+          RED.nodes.subflow('limit-src').env[0] = { name: 'LIMIT', type: 'num', value: '9' };
+          ui.sourceDraft = [{ name: 'LIMIT', type: 'num', value: '9' }];
+          publishLimit();
+          break;
+        case 'scenario-v3':
+          RED.nodes.subflow('limit-src').env[0] = { name: 'LIMIT', type: 'str', value: 'auto' };
+          ui.sourceDraft = [{ name: 'LIMIT', type: 'str', value: 'auto' }];
+          publishLimit();
+          break;
+        case 'scenario-rename':
+          ensureCountFamily();
+          render();
+          break;
+      }
+    } catch (err) {
+      log('操作出错：' + (err && err.message ? err.message : err));
+      console.error(err);
+      render();
+    }
+  });
+
+  // Delegated field updates (no re-render while typing).
+  document.getElementById('app').addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.dataset && t.dataset.draftI !== undefined && t.dataset.draftF) {
+      ui.sourceDraft[parseInt(t.dataset.draftI, 10)][t.dataset.draftF] = t.value;
+    } else if (t.dataset && t.dataset.renameI !== undefined && t.dataset.renameF) {
+      ui.renames[parseInt(t.dataset.renameI, 10)][t.dataset.renameF] = t.value;
+    }
+  });
+  document.getElementById('app').addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.id === 'target-select') {
+      ui.targetId = t.value;
+      var fam = targetFamily();
+      ui.selected = {};
+      workInstances().forEach(function (n) {
+        if (familyOfNode(n) === fam) { ui.selected[n.id] = true; }
+      });
+      ui.plan = null; ui.applyMsg = null;
+      render();
+    } else if (t.dataset && t.dataset.instCheck) {
+      ui.selected[t.dataset.instCheck] = t.checked;
+    } else if (t.dataset && t.dataset.ovId && t.dataset.ovI !== undefined) {
+      var node = RED.nodes.node(t.dataset.ovId);
+      if (node && node.env[parseInt(t.dataset.ovI, 10)]) {
+        node.env[parseInt(t.dataset.ovI, 10)].value = t.value;
+        ui.plan = null;
+        log(t.dataset.ovId + ' 覆盖值编辑为 ' + t.value + '（旧预览将失效）');
+      }
+    } else if (t.tagName === 'SELECT' && t.dataset && t.dataset.draftI !== undefined) {
+      ui.sourceDraft[parseInt(t.dataset.draftI, 10)].type = t.value;
+    }
+  });
+
+  render();
+  log('演示模型已加载：limit v1=' + shortId(initialLimit.subflowId) +
+    '，嵌套 parent v1=' + shortId(initialNested.subflowId) + '。可按引导场景 ②③④ 操作。');
+})();
+</script>
+</body>
+</html>

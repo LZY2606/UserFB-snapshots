@@ -1468,6 +1468,13 @@ RED.nodes = (function() {
         node.out = [];
         node.env = n.env;
         node.meta = n.meta;
+        // Subflow versioning: a published snapshot is an ordinary subflow
+        // definition carrying revision:{family,version}. It is serialized by
+        // the same paths as any other subflow; files without revision open as
+        // plain (editable) templates.
+        if (n.revision) {
+            node.revision = { family: n.revision.family, version: n.revision.version };
+        }
 
         if (exportCreds) {
             var credentialSet = {};

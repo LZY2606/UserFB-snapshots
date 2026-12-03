@@ -37,6 +37,58 @@ RED.history = (function() {
             flowsToLock.add(flow)
         }
     }
+
+    // ---- Subflow upgrade batch history support -------------------------
+    // A single subflowUpgrade event carries one or more instance bindings
+    // changed together by RED.nodes.applySubflowUpgrade. Each item stores the
+    // full state to restore (type/_def/env/ports/changed); the undo branch
+    // captures the current state into the inverse event so redo replays the
+    // upgrade. Instance index membership is reconciled against the restored
+    // binding on every undo/redo, which also covers the old/new subflow
+    // instances arrays maintained by RED.nodes.
+    function upgradeCloneEnv(env) {
+        if (!Array.isArray(env)) {
+            return env;
+        }
+        return env.map(function(item) {
+            return item && typeof item === "object" ? JSON.parse(JSON.stringify(item)) : item;
+        });
+    }
+    function upgradeCaptureState(node) {
+        return {
+            type: node.type,
+            def: node._def,
+            env: upgradeCloneEnv(node.env),
+            inputs: node.inputs,
+            outputs: node.outputs,
+            changed: !!node.changed
+        };
+    }
+    function upgradeRestoreState(node, state) {
+        node.type = state.type;
+        node._def = state.def;
+        node.env = upgradeCloneEnv(state.env);
+        node.inputs = state.inputs;
+        node.outputs = state.outputs;
+        node.changed = !!state.changed;
+        node.dirty = true;
+    }
+    function upgradeReconcileInstanceIndex(node) {
+        var boundId = /^subflow:/.test(node.type) ? node.type.substring(8) : null;
+        RED.nodes.eachSubflow(function(sf) {
+            if (!Array.isArray(sf.instances)) {
+                return;
+            }
+            var index = sf.instances.indexOf(node);
+            if (sf.id === boundId) {
+                if (index === -1) {
+                    sf.instances.push(node);
+                }
+            } else if (index !== -1) {
+                sf.instances.splice(index, 1);
+            }
+        });
+    }
     function undoEvent(ev) {
         var i;
         var len;
@@ -639,6 +691,46 @@ RED.history = (function() {
                         inverseEv.links.push(ev.createdLinks[i]);
                     }
                 }
+            } else if (ev.t == "subflowUpgrade") {
+                // Batch subflow version upgrade. The event's items[].state is
+                // the binding/env state to restore; the inverse event captures
+                // the state currently on the nodes so redo re-applies it.
+                inverseEv = {
+                    t: "subflowUpgrade",
+                    dirty: RED.nodes.dirty(),
+                    items: []
+                };
+                var upgradeNodes = [];
+                for (var ui = 0; ui < ev.items.length; ui++) {
+                    var uitem = ev.items[ui];
+                    var unode = uitem.node;
+                    if (!unode || !unode.__isProxy__) {
+                        unode = RED.nodes.node(uitem.id);
+                    }
+                    if (!unode) {
+                        // Instance was deleted outside the history stack; nothing
+                        // to restore onto. Keep the inverse record symmetric.
+                        inverseEv.items.push({ id: uitem.id, node: null, state: uitem.state });
+                        continue;
+                    }
+                    inverseEv.items.push({
+                        id: uitem.id,
+                        node: unode,
+                        state: upgradeCaptureState(unode)
+                    });
+                    upgradeRestoreState(unode, uitem.state);
+                    upgradeReconcileInstanceIndex(unode);
+                    upgradeNodes.push(unode);
+                }
+                RED.nodes.dirty(ev.dirty);
+                for (var ui2 = 0; ui2 < upgradeNodes.length; ui2++) {
+                    RED.events.emit("nodes:change", upgradeNodes[ui2]);
+                }
+                RED.view.updateActive();
+                RED.workspaces.refresh();
+                RED.sidebar.config.refresh();
+                RED.subflow.refresh();
+                return inverseEv;
             } else if (ev.t == "createSubflow") {
                 inverseEv = {
                     t: "deleteSubflow",
