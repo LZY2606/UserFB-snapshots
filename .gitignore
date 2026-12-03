@@ -1,0 +1,4 @@
+.task-build/
+.task-output/
+!node_modules/
+!node_modules/**
