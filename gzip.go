@@ -74,6 +74,18 @@ func addLevelPool(level int) {
 // bytes before writing them to the underlying response. This doesn't close the
 // writers, so don't forget to do that.
 // It can be configured to skip response smaller than minSize.
+//
+// The gzip-vs-plain decision is made at most once per response, at the
+// earliest of these events:
+//
+//   - the buffered body reaches minSize (or a declared Content-Length does),
+//   - Flush is called, committing the response with whatever is known about
+//     Content-Type, Content-Encoding and Content-Length at that moment,
+//   - Close is called, in which case a response still smaller than minSize
+//     is sent plain.
+//
+// Once made, the decision is never reversed, no matter how much more data is
+// written afterwards.
 type GzipResponseWriter struct {
 	http.ResponseWriter
 	index int // Index for gzipWriterPools.
@@ -84,6 +96,11 @@ type GzipResponseWriter struct {
 	minSize int    // Specifies the minimum response size to gzip. If the response length is bigger than this value, it is compressed.
 	buf     []byte // Holds the first part of the write before reaching the minSize or the end of the write.
 	ignore  bool   // If true, then we immediately passthru writes to the underlying ResponseWriter.
+
+	decided bool // Whether the gzip-vs-plain decision has been locked in.
+	useGzip bool // The locked-in decision: serve gzipped. Only meaningful once decided is true.
+	// The gzip stream itself is initialized lazily, so a decided
+	// gzipped response with no body bytes never emits a gzip trailer.
 
 	contentTypes []parsedContentType // Only compress if the response is one of these content-types. All are accepted if empty.
 }
@@ -103,6 +120,19 @@ func (w *GzipResponseWriter) Write(b []byte) (int, error) {
 		return w.gw.Write(b)
 	}
 
+	// The decision to serve gzipped content was already made (and its
+	// headers committed) but no body bytes had been seen yet, so the gzip
+	// stream itself was not initialized. Initialize it now; the decision
+	// is never revisited. Empty writes don't force the stream into
+	// existence, so bodiless responses stay free of any gzip trailer.
+	if w.decided && w.useGzip {
+		if len(b) == 0 {
+			return 0, nil
+		}
+		w.init()
+		return w.gw.Write(b)
+	}
+
 	// If we have already decided not to use GZIP, immediately passthrough.
 	if w.ignore {
 		return w.ResponseWriter.Write(b)
@@ -117,6 +147,14 @@ func (w *GzipResponseWriter) Write(b []byte) (int, error) {
 		ct    = w.Header().Get(contentType)
 		ce    = w.Header().Get(contentEncoding)
 	)
+	// A status code without a body (1xx, 204, 304) never gets a gzip
+	// stream; actual body bytes are passed straight through.
+	if len(b) > 0 && w.code != 0 && !bodyAllowedForStatus(w.code) {
+		if err := w.startPlain(); err != nil {
+			return 0, err
+		}
+		return len(b), nil
+	}
 	// Only continue if they didn't already choose an encoding or a known unhandled content length or type.
 	if ce == "" && (cl == 0 || cl >= w.minSize) && (ct == "" || handleContentType(w.contentTypes, ct)) {
 		// If the current buffer is less than minSize and a Content-Length isn't set, then wait until we have more data.
@@ -146,8 +184,11 @@ func (w *GzipResponseWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// startGzip initializes a GZIP writer and writes the buffer.
+// startGzip locks in the decision to serve a gzipped response, commits its
+// headers and initializes the gzip stream once there are bytes for it.
 func (w *GzipResponseWriter) startGzip() error {
+	w.decided, w.useGzip = true, true
+
 	// Set the GZIP header.
 	w.Header().Set(contentEncoding, "gzip")
 
@@ -169,12 +210,14 @@ func (w *GzipResponseWriter) startGzip() error {
 	if len(w.buf) > 0 {
 		// Initialize the GZIP response.
 		w.init()
-		n, err := w.gw.Write(w.buf)
+		buf := w.buf
+		w.buf = nil
+		n, err := w.gw.Write(buf)
 
 		// This should never happen (per io.Writer docs), but if the write didn't
 		// accept the entire buffer but returned no specific error, we have no clue
 		// what's going on, so abort just to be safe.
-		if err == nil && n < len(w.buf) {
+		if err == nil && n < len(buf) {
 			err = io.ErrShortWrite
 		}
 		return err
@@ -182,8 +225,11 @@ func (w *GzipResponseWriter) startGzip() error {
 	return nil
 }
 
-// startPlain writes to sent bytes and buffer the underlying ResponseWriter without gzip.
+// startPlain locks in the decision to serve a plain response and writes the
+// buffered bytes to the underlying ResponseWriter without gzip.
 func (w *GzipResponseWriter) startPlain() error {
+	w.decided, w.useGzip = true, false
+
 	if w.code != 0 {
 		w.ResponseWriter.WriteHeader(w.code)
 		// Ensure that no other WriteHeader's happen
@@ -194,19 +240,28 @@ func (w *GzipResponseWriter) startPlain() error {
 	if w.buf == nil {
 		return nil
 	}
-	n, err := w.ResponseWriter.Write(w.buf)
+	buf := w.buf
 	w.buf = nil
+	n, err := w.ResponseWriter.Write(buf)
 	// This should never happen (per io.Writer docs), but if the write didn't
 	// accept the entire buffer but returned no specific error, we have no clue
 	// what's going on, so abort just to be safe.
-	if err == nil && n < len(w.buf) {
+	if err == nil && n < len(buf) {
 		err = io.ErrShortWrite
 	}
 	return err
 }
 
-// WriteHeader just saves the response code until close or GZIP effective writes.
+// WriteHeader saves the final response code until close or GZIP effective
+// writes. Informational (1xx) status codes, such as 103 Early Hints, are not
+// the final status: they are passed straight through to the underlying
+// ResponseWriter and neither commit the final code nor trigger the gzip
+// decision.
 func (w *GzipResponseWriter) WriteHeader(code int) {
+	if code >= 100 && code <= 199 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if w.code == 0 {
 		w.code = code
 	}
@@ -223,19 +278,29 @@ func (w *GzipResponseWriter) init() {
 }
 
 // Close will close the gzip.Writer and will put it back in the gzipWriterPool.
+// The pooled writer is returned even when closing fails, and it is Reset
+// before reuse, so the next request never inherits error state.
 func (w *GzipResponseWriter) Close() error {
 	if w.ignore {
 		return nil
 	}
 
-	if w.gw == nil {
-		// GZIP not triggered yet, write out regular response.
+	if !w.decided {
+		// GZIP was never triggered, meaning the response stayed smaller
+		// than minSize: write out a regular response.
 		err := w.startPlain()
 		// Returns the error if any at write.
 		if err != nil {
 			err = fmt.Errorf("gziphandler: write to regular responseWriter at close gets error: %q", err.Error())
 		}
 		return err
+	}
+
+	if w.gw == nil {
+		// Gzip headers were committed but no body bytes ever arrived (for
+		// example a HEAD-like response): there is no stream to close and,
+		// crucially, no gzip trailer is emitted.
+		return nil
 	}
 
 	err := w.gw.Close()
@@ -247,13 +312,16 @@ func (w *GzipResponseWriter) Close() error {
 // Flush flushes the underlying *gzip.Writer and then the underlying
 // http.ResponseWriter if it is an http.Flusher. This makes GzipResponseWriter
 // an http.Flusher.
+//
+// Calling Flush means the buffered data (or, with no data, at least the
+// response headers) must reach the client now, so the first Flush locks in
+// the gzip-vs-plain decision based on the Content-Type, Content-Encoding and
+// Content-Length known at that moment. The decision is never revisited, no
+// matter how much data is written afterwards.
 func (w *GzipResponseWriter) Flush() {
-	if w.gw == nil && !w.ignore {
-		// Only flush once startGzip or startPlain has been called.
-		//
-		// Flush is thus a no-op until we're certain whether a plain
-		// or gzipped response will be served.
-		return
+	if !w.decided {
+		// This will go through startGzip or startPlain.
+		w.decide()
 	}
 
 	if w.gw != nil {
@@ -263,6 +331,54 @@ func (w *GzipResponseWriter) Flush() {
 	if fw, ok := w.ResponseWriter.(http.Flusher); ok {
 		fw.Flush()
 	}
+}
+
+// decide locks in the gzip-vs-plain decision based on the response headers
+// known at this moment. Unlike the size-driven decision in Write, a response
+// only stays plain here when it is *known* to be small or unsuitable for
+// gzip; anything else is streamed gzipped.
+func (w *GzipResponseWriter) decide() {
+	var (
+		cl, _ = strconv.Atoi(w.Header().Get(contentLength))
+		ct    = w.Header().Get(contentType)
+		ce    = w.Header().Get(contentEncoding)
+	)
+
+	// If no Content-Type was declared but buffered data is held, sniff it
+	// now: the decision must be made with the best information available.
+	if ct == "" && len(w.buf) > 0 {
+		ct = http.DetectContentType(w.buf)
+		w.Header().Set(contentType, ct)
+	}
+
+	switch {
+	// The handler already chose an encoding: pass through.
+	case ce != "":
+		w.startPlain()
+	// A declared (or sniffed) content type that is not handled: pass through.
+	case ct != "" && !handleContentType(w.contentTypes, ct):
+		w.startPlain()
+	// A response known to be smaller than minSize stays plain.
+	case cl > 0 && cl < w.minSize:
+		w.startPlain()
+	// A status code without a body (1xx, 204, 304) never gets a gzip stream.
+	case w.code != 0 && !bodyAllowedForStatus(w.code):
+		w.startPlain()
+	default:
+		w.startGzip()
+	}
+}
+
+// bodyAllowedForStatus reports whether a given response status code permits
+// a body. See RFC 7230, section 3.3.
+func bodyAllowedForStatus(status int) bool {
+	switch {
+	case status >= 100 && status <= 199:
+		return false
+	case status == 204, status == 304:
+		return false
+	}
+	return true
 }
 
 // Hijack implements http.Hijacker. If the underlying ResponseWriter is a
