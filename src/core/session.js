@@ -19,6 +19,7 @@ import { PageView } from "./drive/page_view"
 import { FrameElement } from "../elements/frame_element"
 import { Preloader } from "./drive/preloader"
 import { Cache } from "./cache"
+import { captureFormState, cloneFormState } from "./drive/form_state"
 import { config } from "./config"
 
 export class Session {
@@ -203,6 +204,12 @@ export class Session {
 
   // History delegate
 
+  historyWillPopState() {
+    // The restoration identifier is about to change to another entry, so
+    // capture the outgoing entry's form state while it is still current.
+    this.captureFormStateForCurrentEntry()
+  }
+
   historyPoppedToLocationWithRestorationIdentifierAndDirection(location, restorationIdentifier, direction, isSameDocument = false) {
     // Pending visits must keep the normal cancellation and render ordering.
     if (isSameDocument && this.navigator.currentVisit?.state !== VisitState.started) {
@@ -274,6 +281,21 @@ export class Session {
   }
 
   // Navigator delegate
+
+  navigatorWillStartVisit(options = {}) {
+    // Popstate-driven restore visits are covered by historyWillPopState: by
+    // the time they start, the current restoration identifier already belongs
+    // to the incoming entry.
+    if (options.action == "restore" && options.historyChanged) return
+    this.captureFormStateForCurrentEntry()
+  }
+
+  captureFormStateForCurrentEntry() {
+    const formState = captureFormState(this.view.element)
+    if (formState) {
+      this.history.updateRestorationData({ formState: cloneFormState(formState) })
+    }
+  }
 
   allowsVisitingLocationWithAction(location, action) {
     return this.applicationAllowsVisitingLocation(location)

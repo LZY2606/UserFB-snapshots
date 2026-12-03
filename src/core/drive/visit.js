@@ -281,6 +281,7 @@ export class Visit {
 
           this.adapter.visitRendered(this)
           if (!isPreview) {
+            this.restoreFormState()
             this.complete()
           }
         }
@@ -385,6 +386,15 @@ export class Visit {
     if (scrollPosition) {
       this.view.scrollToPosition(scrollPosition)
       return true
+    }
+  }
+
+  restoreFormState() {
+    if (this.action == "restore") {
+      const { formState } = this.restorationData
+      if (formState) {
+        this.view.restoreFormState(formState)
+      }
     }
   }
 

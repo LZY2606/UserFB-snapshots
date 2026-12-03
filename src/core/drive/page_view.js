@@ -2,6 +2,7 @@ import { nextEventLoopTick } from "../../util"
 import { expandURL } from "../url"
 import { View } from "../view"
 import { ErrorRenderer } from "./error_renderer"
+import { captureFormState, restoreFormState } from "./form_state"
 import { MorphingPageRenderer } from "./morphing_page_renderer"
 import { PageRenderer } from "./page_renderer"
 import { PageSnapshot } from "./page_snapshot"
@@ -79,6 +80,10 @@ export class PageView extends View {
     this.#cacheRequestsByBody.delete(snapshot.element)
     if (snapshot.isCacheable) {
       if (shouldNotifyApplication) this.delegate.viewWillCacheSnapshot()
+      const formState = captureFormState(snapshot.element)
+      if (formState) {
+        snapshot.formState = formState
+      }
       const location = expandURL(this.lastRenderedLocation)
       const cacheRequest = { snapshot, location, capturedWhileConnected: false }
       const snapshotPromise = nextEventLoopTick().then(() => {
@@ -104,6 +109,10 @@ export class PageView extends View {
 
   getCachedSnapshotForLocation(location) {
     return this.snapshotCache.get(location)?.clone()
+  }
+
+  restoreFormState(formState) {
+    restoreFormState(this.element, formState)
   }
 
   shouldTransitionTo(newSnapshot) {

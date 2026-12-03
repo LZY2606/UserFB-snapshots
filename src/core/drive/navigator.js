@@ -18,6 +18,7 @@ export class Navigator {
 
   startVisit(locatable, restorationIdentifier, options = {}) {
     this.stop()
+    this.delegate.navigatorWillStartVisit?.(options)
     this.currentVisit = new Visit(this, expandURL(locatable), restorationIdentifier, {
       referrer: this.location,
       ...options

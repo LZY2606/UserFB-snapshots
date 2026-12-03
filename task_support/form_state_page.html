@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Turbo form-state restoration fixture</title>
+</head>
+<body>
+  <!--
+    Fixture page for the opt-in history form-state restoration contracts.
+
+    It is driven two ways:
+    - task_support/contracts.mjs loads this file into jsdom, injects the real
+      Turbo session from src/, then calls window.__formStateFixture.run(Turbo, check).
+    - In a real browser (after running task_support/build_browser_bundle.mjs to
+      generate task_support/turbo-build/) it imports Turbo itself and reports
+      through #result for task_support/browser.mjs.
+
+    The mock server below makes every "network" visit resolve from in-memory
+    HTML, so the same URL can be visited repeatedly with different user input.
+  -->
+  <form id="profile" data-turbo-restore="form-state">
+    <input id="title" name="title" type="text">
+    <textarea id="bio" name="bio"></textarea>
+    <input id="subscribe" name="subscribe" type="checkbox" value="yes">
+    <input id="contact-email" name="contact" type="radio" value="email">
+    <input id="contact-phone" name="contact" type="radio" value="phone">
+    <select id="country" name="country">
+      <option value="">none</option>
+      <option value="cn">CN</option>
+      <option value="us">US</option>
+    </select>
+    <select id="tags" name="tags" multiple>
+      <option value="a">A</option>
+      <option value="b">B</option>
+      <option value="c">C</option>
+    </select>
+    <input id="secret" name="secret" type="password">
+    <input id="upload" name="upload" type="file">
+    <div data-turbo-restore="none">
+      <input id="transient" name="transient" type="text">
+    </div>
+    <div id="keep" data-turbo-permanent>
+      <input id="keepInput" name="keepInput" type="text">
+    </div>
+    <div id="regionScroll" style="overflow: scroll; height: 50px; width: 120px;">
+      <div style="height: 500px; width: 500px;">tall content</div>
+      <div id="nestedScroll" style="overflow: scroll; height: 40px; width: 100px;">
+        <div style="height: 400px; width: 400px;">tall content</div>
+      </div>
+    </div>
+  </form>
+  <input id="outside" name="outside" type="text">
+  <div id="result">PENDING</div>
+  <script>
+    (() => {
+      if (window.__formStateFixture) return
+
+      const server = {
+        mode: "normal",
+        holdForm: false,
+        held: [],
+        baseHTML: "<!DOCTYPE html>\n" + document.documentElement.outerHTML,
+
+        otherHTML: [
+          "<!DOCTYPE html>",
+          "<html><head><meta charset=\"utf-8\"><title>other</title></head><body>",
+          "<h1>other page</h1>",
+          "<div id=\"keep\" data-turbo-permanent><input id=\"keepInput\" name=\"keepInput\" type=\"text\"></div>",
+          "</body></html>"
+        ].join("\n"),
+
+        fillerHTML(index) {
+          return "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>filler " + index + "</title></head>" +
+            "<body><h1>filler " + index + "</h1></body></html>"
+        },
+
+        variantHTML() {
+          return this.baseHTML
+            .replace(/<input id="title"[^>]*>/, "<input id=\"title\" name=\"title\" type=\"checkbox\">")
+            .replace(/<textarea id="bio"[^>]*><\/textarea>/, "")
+        },
+
+        htmlFor(url) {
+          const { pathname } = new URL(url, location.href)
+          if (pathname == "/form") return this.mode == "variant" ? this.variantHTML() : this.baseHTML
+          if (pathname == "/other") return this.otherHTML
+          const filler = pathname.match(/^\/filler\/(\d+)$/)
+          if (filler) return this.fillerHTML(filler[1])
+          return null
+        },
+
+        fetch(url, options) {
+          const respond = () => {
+            const html = this.htmlFor(url)
+            if (html == null) {
+              return Promise.resolve(new Response("not found", { status: 404, headers: { "Content-Type": "text/html" } }))
+            }
+            return Promise.resolve(new Response(html, { status: 200, headers: { "Content-Type": "text/html" } }))
+          }
+          const { pathname } = new URL(url, location.href)
+          if (this.holdForm && pathname == "/form") {
+            return new Promise((resolve) => this.held.push(() => respond().then(resolve)))
+          }
+          return respond()
+        },
+
+        release() {
+          const pending = this.held.splice(0)
+          for (const resolve of pending) resolve()
+        }
+      }
+
+      window.fetch = (url, options) => server.fetch(url, options)
+
+      const $ = (id) => document.getElementById(id)
+
+      async function run(Turbo, check) {
+        const { session } = Turbo
+        const entryId = () => session.history.restorationIdentifier
+        const formStateOf = (id) => (session.history.restorationData[id] || {}).formState
+        const controlState = (id, controlId) => (formStateOf(id) || { controls: [] }).controls.find((control) => control.id == controlId)
+
+        // Let any initial-page turbo:load fire before waiting on visit loads.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+
+        // Snapshot writes are intentionally asynchronous (next event loop
+        // tick), so let them settle after each navigation before asserting.
+        const settle = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+
+        const waitLoad = (url) => new Promise((resolve) => {
+          const expected = new URL(url, location.href).href
+          const onLoad = (event) => {
+            if (event.detail && event.detail.url == expected) {
+              window.removeEventListener("turbo:load", onLoad)
+              resolve()
+            }
+          }
+          window.addEventListener("turbo:load", onLoad)
+        })
+        const visit = async (url, options) => {
+          const loaded = waitLoad(url)
+          Turbo.visit(url, options)
+          await loaded
+          await settle()
+        }
+        const back = async (url) => {
+          const loaded = waitLoad(url)
+          window.history.back()
+          await loaded
+          await settle()
+        }
+        const forward = async (url) => {
+          const loaded = waitLoad(url)
+          window.history.forward()
+          await loaded
+          await settle()
+        }
+
+        // Phase 1: back/forward restoration across two entries with the same URL.
+        const E1 = entryId()
+        check(location.pathname == "/form", "scenario starts on the form page")
+
+        $("title").value = "first"
+        $("title").setSelectionRange(1, 3)
+        $("bio").value = "hello\nworld"
+        $("bio").setSelectionRange(0, 5)
+        $("subscribe").checked = true
+        $("contact-phone").checked = true
+        $("country").value = "us"
+        for (const option of $("tags").options) option.selected = option.value == "a" || option.value == "c"
+        $("secret").value = "pw123"
+        $("transient").value = "no-save"
+        $("keepInput").value = "typed-e1"
+        $("regionScroll").scrollTop = 80
+        $("nestedScroll").scrollLeft = 30
+
+        await visit("/other")
+        const E2 = entryId()
+        check(E2 != E1, "advance creates a new history entry")
+        check($("keepInput").value == "typed-e1", "permanent element travels to the next page")
+        $("keepInput").value = "typed-other"
+
+        await visit("/form")
+        const E3 = entryId()
+        check(E3 != E1 && E3 != E2, "same URL visited again under a new history entry")
+        check($("title").value == "", "fresh network render keeps server defaults")
+        check($("keepInput").value == "typed-other", "permanent element survives the advance render")
+        $("title").value = "third"
+        $("bio").value = "e3 bio"
+
+        await back("/other")
+        check(entryId() == E2, "back returns to the /other entry")
+        check($("keepInput").value == "typed-other", "permanent element keeps live state on restore")
+
+        await back("/form")
+        check(entryId() == E1, "back returns to the first /form entry")
+        check($("title").value == "first", "first entry restores its own text value")
+        check($("title").selectionStart == 1 && $("title").selectionEnd == 3, "text selection is restored")
+        check($("bio").value == "hello\nworld", "textarea value is restored")
+        check($("bio").selectionStart == 0 && $("bio").selectionEnd == 5, "textarea selection is restored")
+        check($("subscribe").checked == true, "checkbox is restored")
+        check($("contact-phone").checked == true && $("contact-email").checked == false, "radio group is restored")
+        check($("country").value == "us", "select is restored")
+        check([...$("tags").selectedOptions].map((option) => option.value).join(",") == "a,c", "multi-select is restored")
+        check($("secret").value == "", "password is never restored")
+        check($("transient").value == "", "data-turbo-restore=none subtree is never restored")
+        check($("keepInput").value == "typed-other", "permanent element live state wins over history")
+        check($("regionScroll").scrollTop == 80, "region scroll position is restored")
+        check($("nestedScroll").scrollLeft == 30, "nested scroll position is restored")
+
+        await forward("/other")
+        await forward("/form")
+        check(entryId() == E3, "forward returns to the second /form entry")
+        check($("title").value == "third", "same-URL entry restores its own text, not the other entry's")
+        check($("bio").value == "e3 bio", "same-URL entry restores its own textarea, not the other entry's")
+
+        // Phase 2: previews and network responses never apply captured state.
+        await visit("/other")
+        check((formStateOf(E3) || {}).controls.some((control) => control.id == "title" && control.value == "third"),
+          "leaving the second /form entry captured its state")
+
+        server.holdForm = true
+        const previewSeen = new Promise((resolve) => {
+          document.addEventListener("turbo:render", function onRender() {
+            if (document.documentElement.hasAttribute("data-turbo-preview")) {
+              document.removeEventListener("turbo:render", onRender)
+              check($("title").value == "", "preview does not apply captured form state")
+              check($("bio").value == "", "preview does not apply captured textarea state")
+              resolve()
+            }
+          })
+        })
+        const loaded = waitLoad("/form")
+        Turbo.visit("/form")
+        await previewSeen
+        server.release()
+        await loaded
+        server.holdForm = false
+        const E5 = entryId()
+        check($("title").value == "", "network response is not overwritten by the old snapshot")
+
+        // Phase 3: cache eviction cannot make entries share form state.
+        $("title").value = "evict-check"
+        await visit("/other")
+        const capturedIds = (formStateOf(E5) || { controls: [] }).controls.map((control) => control.id).filter(Boolean)
+        check(capturedIds.includes("title") && capturedIds.includes("bio") && capturedIds.includes("subscribe") &&
+          capturedIds.includes("country") && capturedIds.includes("tags"), "region controls are captured")
+        check(!capturedIds.includes("secret") && !capturedIds.includes("upload") &&
+          !capturedIds.includes("transient") && !capturedIds.includes("keepInput"),
+          "password, file, none-subtree and permanent controls are never captured")
+        check(formStateOf(E2) === undefined, "pages without restore regions store no form state")
+
+        const e1Title = controlState(E1, "title")
+        const e5Title = controlState(E5, "title")
+        check(e1Title && e5Title && e1Title !== e5Title, "history entries never share control state objects")
+        check(formStateOf(E1) !== formStateOf(E5), "history entries never share form state objects")
+        e5Title.value = "HACKED"
+        check(e1Title.value == "first", "mutating one entry's state leaves the other entry intact")
+        e5Title.value = "evict-check"
+
+        const cachedForm = session.view.snapshotCache.get(new URL("/form", location.href))
+        check(cachedForm && cachedForm.formState, "cached snapshot carries its own form state copy")
+        check(cachedForm.formState !== formStateOf(E5), "cached snapshot and history entry do not share form state objects")
+        const cachedTitle = cachedForm.formState.controls.find((control) => control.id == "title")
+        check(cachedTitle && cachedTitle.value == "evict-check", "cached snapshot copied the captured values")
+        cachedTitle.value = "CACHE-HACK"
+        check(controlState(E5, "title").value == "evict-check", "mutating the cached copy leaves the entry state intact")
+
+        for (let index = 1; index <= 12; index++) await visit("/filler/" + index)
+        check(session.view.snapshotCache.keys.length <= 10, "snapshot cache evicts old entries")
+        check((formStateOf(E1) || {}).controls.some((control) => control.id == "title" && control.value == "first"),
+          "entry form state survives snapshot cache eviction")
+
+        for (let count = 0; count < 13; count++) {
+          const expected = count < 11 ? "/filler/" + (11 - count) : count == 11 ? "/other" : "/form"
+          await back(expected)
+        }
+        check(entryId() == E5, "back reaches the evicted /form entry")
+        check($("title").value == "", "evicted entry falls back to the network and is not overwritten by old state")
+
+        // Phase 4: missing or type-changed controls are skipped on restore.
+        $("title").value = "abc"
+        $("bio").value = "xyz"
+        $("subscribe").checked = true
+        await visit("/other")
+        server.mode = "variant"
+        await visit("/form")
+        check($("title").type == "checkbox", "variant page changes the control type")
+        check(!$("bio"), "variant page drops the textarea")
+        await visit("/other")
+        await back("/form")
+        await back("/other")
+        await back("/form")
+        check(entryId() == E5, "back returns to the original entry again")
+        check($("title").type == "checkbox" && $("title").checked == false, "type-changed control is skipped")
+        check(!$("bio"), "missing control is skipped")
+        check($("subscribe").checked == true, "matching controls are still restored")
+        server.mode = "normal"
+      }
+
+      window.__formStateFixture = { server, run }
+
+      if (!window.__contractsHarness) {
+        // Standalone browser mode (see task_support/build_browser_bundle.mjs):
+        // load Turbo from the generated bundle and report via #result so that
+        // task_support/browser.mjs can drive this page with TARGET_CASES_OK.
+        const result = document.getElementById("result")
+        import("./turbo-build/index.js").then(async (Turbo) => {
+          let count = 0
+          const check = (condition, message) => {
+            count++
+            if (!condition) throw new Error("check failed: " + message)
+          }
+          try {
+            await window.__formStateFixture.run(Turbo, check)
+            result.textContent = "TARGET_CASES_OK:" + count
+          } catch (error) {
+            result.textContent = "TARGET_CASES_FAIL:" + (error && error.message)
+          }
+        }, (error) => {
+          result.textContent = "TARGET_CASES_FAIL:" + (error && error.message)
+        })
+      }
+    })()
+  </script>
+</body>
+</html>

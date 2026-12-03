@@ -135,6 +135,9 @@ export class History {
   // Event handlers
 
   onPopState = (event) => {
+    if (this.delegate.historyWillPopState) {
+      this.delegate.historyWillPopState()
+    }
     const turbo = this.#getEntryState(event.state)
     const previousEntryDocumentIdentifier = this.#entryDocumentIdentifier
     this.location = new URL(window.location.href)

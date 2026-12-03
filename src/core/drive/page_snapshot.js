@@ -1,6 +1,7 @@
 import { elementIsStylesheet, parseHTMLDocument } from "../../util"
 import { Snapshot } from "../snapshot"
 import { expandURL } from "../url"
+import { cloneFormState, resetFormStateRegions } from "./form_state"
 import { HeadSnapshot } from "./head_snapshot"
 
 export class PageSnapshot extends Snapshot {
@@ -38,6 +39,8 @@ export class PageSnapshot extends Snapshot {
       clonedPasswordInput.value = ""
     }
 
+    resetFormStateRegions(clonedElement)
+
     for (const clonedNoscriptElement of clonedElement.querySelectorAll("noscript")) {
       for (const child of [...clonedNoscriptElement.children]) {
         if (elementIsStylesheet(child)) {
@@ -46,7 +49,9 @@ export class PageSnapshot extends Snapshot {
       }
     }
 
-    return new PageSnapshot(this.documentElement, clonedElement, this.headSnapshot)
+    const snapshot = new PageSnapshot(this.documentElement, clonedElement, this.headSnapshot)
+    snapshot.formState = cloneFormState(this.formState)
+    return snapshot
   }
 
   get lang() {
