@@ -1,5 +1,427 @@
 var computedState = ko.utils.createSymbolOrString('_state');
 
+// ---------------------------------------------------------------------------
+// Async computed support: ko.computed({ async: true, initialValue, read })
+//
+// An async computed runs a sequence of rounds. Each round invokes the async
+// read function with a per-round `read(dep)` helper and an AbortSignal-like
+// signal. Real dependencies are registered only through that helper, both
+// before and after awaits. When any tracked source changes, the current round
+// is immediately aborted (its signal and any in-flight read races) and a new
+// round replaces it. A round that has been superseded can still run to its
+// own completion (the evaluator may ignore the signal), but its late reads
+// reject with an AbortError and its later success/failure can never touch the
+// published state.
+// ---------------------------------------------------------------------------
+
+// Internal event used to announce that an async source has replaced its
+// current round (i.e. started recomputing) before it has a new committed value.
+var asyncRoundRestartEvent = '__ko_async_round_restart__';
+
+function createAsyncAbortError(message) {
+    var error = new Error(message || 'The async computed evaluation round was aborted');
+    error.name = 'AbortError';
+    return error;
+}
+
+function isAsyncComputedInstance(instance) {
+    return !!instance && typeof instance === 'function' &&
+        ko.isComputed && ko.isComputed(instance) &&
+        instance[computedState] && instance[computedState].asyncController;
+}
+
+function createAsyncRoundSignal() {
+    var abortListeners = [];
+    return {
+        aborted: false,
+        reason: null,
+        onabort: null,
+        addEventListener: function (type, listener) {
+            if (type === 'abort' && typeof listener === 'function' &&
+                ko.utils.arrayIndexOf(abortListeners, listener) === -1) {
+                abortListeners.push(listener);
+            }
+        },
+        removeEventListener: function (type, listener) {
+            ko.utils.arrayRemoveItem(abortListeners, listener);
+        },
+        _abort: function (reason) {
+            if (this.aborted) {
+                return;
+            }
+            this.aborted = true;
+            this.reason = reason;
+            var listenersSnapshot = abortListeners.slice(0);
+            for (var i = 0; i < listenersSnapshot.length; i++) {
+                listenersSnapshot[i].call(this, { type: 'abort', target: this });
+            }
+            if (typeof this.onabort === 'function') {
+                this.onabort({ type: 'abort', target: this });
+            }
+        }
+    };
+}
+
+function createAsyncComputedController(computedObservable, state, options) {
+    state.latestValue = options['initialValue'];
+
+    // Status state is reactive via ordinary observables, but these are never
+    // inserted into a round dependency map, so they are not business
+    // dependencies and never appear in getDependencies().
+    var pendingState = ko.observable(true);
+    var errorState = ko.observable(null);
+
+    var currentRound = null;
+    var disposed = false;
+    var roundSequence = 0;
+
+    function scheduleRoundStart(callback) {
+        // The first evaluation (and each coalesced replacement) starts in a
+        // microtask, never synchronously inside ko.computed.
+        if (typeof queueMicrotask === 'function') {
+            queueMicrotask(callback);
+        } else {
+            Promise.resolve().then(callback);
+        }
+    }
+
+    function pendingAccessor() {
+        return pendingState();
+    }
+
+    function errorAccessor() {
+        return errorState();
+    }
+
+    function createRound() {
+        var resolveOutcome, rejectOutcome;
+        var outcome = new Promise(function (resolve, reject) {
+            resolveOutcome = resolve;
+            rejectOutcome = reject;
+        });
+        // A leaf round may have no reader; attach a no-op handler so a late
+        // rejection can never become an unhandled Promise rejection. Downstream
+        // reads attach their own handlers to the same outcome.
+        outcome.catch(function () {});
+
+        return {
+            id: ++roundSequence,
+            phase: 'scheduled', // 'scheduled' -> 'running' -> 'settled'
+            tracking: {},
+            abortListeners: [],
+            aborted: false,
+            abortError: null,
+            outcomeSettled: false,
+            outcome: outcome,
+            resolveOutcome: resolveOutcome,
+            rejectOutcome: rejectOutcome,
+            signal: createAsyncRoundSignal()
+        };
+    }
+
+    function abortRound(round, error) {
+        if (!round || round.phase === 'settled') {
+            return;
+        }
+        if (!round.aborted) {
+            round.aborted = true;
+            round.abortError = error;
+            round.signal._abort(error);
+        }
+        if (!round.outcomeSettled) {
+            round.outcomeSettled = true;
+            round.rejectOutcome(error);
+        }
+        var listeners = round.abortListeners.slice(0);
+        round.abortListeners.length = 0;
+        for (var i = 0; i < listeners.length; i++) {
+            listeners[i](error);
+        }
+    }
+
+    function raceWithRoundAbort(round, sourceOutcome) {
+        if (round.aborted) {
+            return Promise.reject(round.abortError || createAsyncAbortError());
+        }
+        return new Promise(function (resolve, reject) {
+            var settled = false;
+
+            function removeAbortListener() {
+                var index = ko.utils.arrayIndexOf(round.abortListeners, onAbort);
+                if (index !== -1) {
+                    round.abortListeners.splice(index, 1);
+                }
+            }
+
+            function onAbort() {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                removeAbortListener();
+                reject(round.abortError || createAsyncAbortError());
+            }
+
+            round.abortListeners.push(onAbort);
+
+            Promise.resolve(sourceOutcome).then(function (value) {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                removeAbortListener();
+                resolve(value);
+            }, function (error) {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                removeAbortListener();
+                reject(error);
+            });
+        });
+    }
+
+    // The read helper passed to the evaluator. Registration happens through a
+    // short-lived dependency-detection frame bound to this round's own tracking
+    // map, so interleaved evaluations (including the other form on the page)
+    // can never collect each other's dependencies.
+    function readDependency(round, dependency) {
+        if (round.aborted || disposed || state.isDisposed) {
+            return Promise.reject(round.abortError || createAsyncAbortError());
+        }
+        if (!ko.isSubscribable(dependency)) {
+            return Promise.reject(new Error('An async computed read() can only read observables and computeds'));
+        }
+
+        var registrationContext = {
+            computedObservable: computedObservable,
+            disposalCandidates: round.tracking,
+            disposalCount: 0
+        };
+        var sourceOutcome;
+
+        ko.dependencyDetection.begin({
+            callbackTarget: registrationContext,
+            callback: computedBeginDependencyDetectionCallback,
+            computed: computedObservable,
+            isInitial: false
+        });
+        try {
+            if (isAsyncComputedInstance(dependency)) {
+                // Calling the async source registers the dependency edge, but
+                // its displayed latest value may be a stale previous round.
+                // Wait for the outcome of the round that is current right now:
+                // its committed value, or its failure (which is propagated as
+                // the same error; a future round is never waited for).
+                dependency();
+                var sourceRound = dependency[computedState].asyncController.getCurrentRound();
+                sourceOutcome = sourceRound ? sourceRound.outcome : Promise.resolve(dependency.peek());
+            } else {
+                // Plain observable or synchronous computed: take its current
+                // value (a sync computed may re-evaluate here) and register it.
+                sourceOutcome = Promise.resolve(dependency());
+            }
+        } finally {
+            ko.dependencyDetection.end();
+        }
+
+        return raceWithRoundAbort(round, sourceOutcome);
+    }
+
+    function settleSuccess(round, value) {
+        if (disposed || state.isDisposed || round !== currentRound || round.aborted) {
+            return;
+        }
+        round.phase = 'settled';
+        if (!round.outcomeSettled) {
+            round.outcomeSettled = true;
+            round.resolveOutcome(value);
+        }
+
+        // Clear pending/error before the ordinary equality comparison decides
+        // whether a change notification is emitted.
+        pendingState(false);
+        errorState(null);
+
+        var changed = computedObservable.isDifferent(state.latestValue, value);
+        if (changed) {
+            if (!state.isSleeping) {
+                computedObservable.notifySubscribers(state.latestValue, 'beforeChange');
+            }
+            state.latestValue = value;
+            if (DEBUG) {
+                computedObservable._latestValue = value;
+            }
+            computedObservable.notifySubscribers(value, 'spectate');
+            if (!state.isSleeping) {
+                computedObservable.notifySubscribers(state.latestValue);
+            }
+            if (computedObservable._recordUpdate) {
+                computedObservable._recordUpdate();
+            }
+        }
+    }
+
+    function settleFailure(round, error) {
+        if (disposed || state.isDisposed || round !== currentRound || round.aborted) {
+            return;
+        }
+        round.phase = 'settled';
+        if (!round.outcomeSettled) {
+            round.outcomeSettled = true;
+            round.rejectOutcome(error);
+        }
+        pendingState(false);
+        errorState(error);
+        // Keep state.latestValue (the last successful value stays readable).
+        // Ordinary change subscribers never receive the error or a Promise.
+    }
+
+    function startRound(round) {
+        if (disposed || state.isDisposed || round !== currentRound || round.phase !== 'scheduled') {
+            return;
+        }
+        round.phase = 'running';
+
+        // Recollect dependencies per round: install this round's map and tear
+        // down the previous round's subscriptions.
+        var previousTracking = state.dependencyTracking;
+        state.dependencyTracking = round.tracking;
+        state.dependenciesCount = 0;
+        state.isDirty = false;
+        state.isStale = false;
+        if (previousTracking && previousTracking !== round.tracking) {
+            ko.utils.objectForEach(previousTracking, function (id, dependency) {
+                if (dependency && typeof dependency.dispose === 'function') {
+                    dependency.dispose();
+                }
+            });
+        }
+
+        var readForRound = function (dependency) {
+            return readDependency(round, dependency);
+        };
+        var evaluatorResult;
+        try {
+            var readFunction = state.readFunction;
+            evaluatorResult = state.evaluatorFunctionTarget
+                ? readFunction.call(state.evaluatorFunctionTarget, readForRound, round.signal)
+                : readFunction(readForRound, round.signal);
+        } catch (synchronousError) {
+            evaluatorResult = Promise.reject(synchronousError);
+        }
+
+        Promise.resolve(evaluatorResult).then(
+            function (value) { settleSuccess(round, value); },
+            function (error) { settleFailure(round, error); }
+        );
+    }
+
+    function requestRestart() {
+        if (disposed || state.isDisposed) {
+            return;
+        }
+
+        var current = currentRound;
+        if (current && current.phase === 'scheduled') {
+            // Coalesce changes that arrive before the queued start. The same
+            // not-yet-started round is used; its signal and tracking ownership
+            // are never lent to another round.
+            pendingState(true);
+            errorState(null);
+            return;
+        }
+
+        if (current) {
+            abortRound(current, createAsyncAbortError());
+        }
+
+        var round = createRound();
+        currentRound = round;
+        pendingState(true);
+        errorState(null);
+        scheduleRoundStart(function () { startRound(round); });
+
+        // Announce the replacement immediately so async readers waiting on the
+        // previous round invalidate even if this source has no new value yet,
+        // was already pending, or will eventually commit an equal value.
+        computedObservable.notifySubscribers(undefined, asyncRoundRestartEvent);
+    }
+
+    function disposeController() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        if (currentRound) {
+            abortRound(currentRound, createAsyncAbortError('Async computed was disposed'));
+        }
+        pendingState(false);
+    }
+
+    return {
+        start: requestRestart,
+        requestRestart: requestRestart,
+        dispose: disposeController,
+        pendingAccessor: pendingAccessor,
+        errorAccessor: errorAccessor,
+        getCurrentRound: function () {
+            return currentRound;
+        }
+    };
+}
+
+// Methods mixed onto async computed instances. The computed remains a normal
+// subscribable/computed (same prototype and __ko_proto__), so ko.isComputed,
+// text bindings, subscriptions and node-disposal cleanup all keep working.
+var asyncComputedOverrides = {
+    evaluateImmediate: function () {
+        // Rounds are driven by the controller's microtask scheduler; the
+        // synchronous computed evaluation path must never run for an async
+        // computed (it would publish the evaluator's Promise as the value).
+        return false;
+    },
+    peek: function () {
+        return this[computedState].latestValue;
+    },
+    evaluatePossiblyAsync: function () {
+        var controller = this[computedState].asyncController;
+        if (controller) {
+            controller.requestRestart();
+        }
+    },
+    subscribeToDependency: function (target) {
+        var computedObservable = this;
+        if (target._deferUpdates) {
+            return computedFn.subscribeToDependency.call(computedObservable, target);
+        }
+        var changeSubscription = target.subscribe(computedObservable.evaluatePossiblyAsync, computedObservable);
+        var restartSubscription = isAsyncComputedInstance(target)
+            ? target.subscribe(computedObservable.evaluatePossiblyAsync, computedObservable, asyncRoundRestartEvent)
+            : null;
+        if (!restartSubscription) {
+            return changeSubscription;
+        }
+        // An async edge needs the ordinary change event (commits and recovery
+        // after failure) plus the immediate round-restart announcement.
+        return {
+            _target: target,
+            dispose: function () {
+                changeSubscription.dispose();
+                restartSubscription.dispose();
+            }
+        };
+    },
+    dispose: function () {
+        var state = this[computedState];
+        if (state.asyncController) {
+            state.asyncController.dispose();
+        }
+        computedFn.dispose.call(this);
+    }
+};
+
 ko.computed = ko.dependentObservable = function (evaluatorFunctionOrOptions, evaluatorFunctionTarget, options) {
     if (typeof evaluatorFunctionOrOptions === "object") {
         // Single-parameter syntax - everything is on this "options" param
@@ -76,6 +498,16 @@ ko.computed = ko.dependentObservable = function (evaluatorFunctionOrOptions, eva
         ko.utils.extend(computedObservable, deferEvaluationOverrides);
     }
 
+    var isAsync = options['async'] === true;
+    var asyncController = null;
+    if (isAsync) {
+        asyncController = createAsyncComputedController(computedObservable, state, options);
+        state.asyncController = asyncController;
+        ko.utils.extend(computedObservable, asyncComputedOverrides);
+        computedObservable.pending = asyncController.pendingAccessor;
+        computedObservable.error = asyncController.errorAccessor;
+    }
+
     if (ko.options['deferUpdates']) {
         ko.extenders['deferred'](computedObservable, true);
     }
@@ -101,7 +533,10 @@ ko.computed = ko.dependentObservable = function (evaluatorFunctionOrOptions, eva
     }
 
     // Evaluate, unless sleeping or deferEvaluation is true
-    if (!state.isSleeping && !options['deferEvaluation']) {
+    if (isAsync) {
+        // Async rounds start in a microtask after this constructor returns.
+        asyncController.start();
+    } else if (!state.isSleeping && !options['deferEvaluation']) {
         computedObservable.evaluateImmediate();
     }
 

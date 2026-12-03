@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>异步报价单 · ko.computed async</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #52606d; margin: 0 0 18px; }
+  .card { background: #fff; border: 1px solid #d9e2ec; border-radius: 10px; padding: 18px 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(15,23,42,.05); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+  label.field { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+  input[type="text"], input[type="number"] { width: 90px; padding: 6px 8px; border: 1px solid #bcccdc; border-radius: 6px; font-size: 15px; }
+  button { padding: 7px 12px; border: 1px solid #2c6e91; background: #2c6e91; color: #fff; border-radius: 6px; font-size: 14px; cursor: pointer; }
+  button.secondary { background: #fff; color: #2c6e91; }
+  button.warn { border-color: #b54708; background: #fff; color: #b54708; }
+  button:disabled { opacity: .5; cursor: default; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .branch { border: 1px solid #e4e7eb; border-radius: 8px; padding: 12px 14px; background: #fbfcfd; }
+  .branch h3 { margin: 0 0 6px; font-size: 15px; }
+  .value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-left: 6px; }
+  .badge.pending { background: #fff3bf; color: #8a6100; }
+  .badge.ok { background: #d3f9d8; color: #1b5e20; }
+  .badge.error { background: #ffe3e3; color: #c92a2a; }
+  #total { font-size: 30px; color: #0b5d3b; }
+  .statusline { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #334e68; }
+  pre.gate { background: #102a43; color: #d9e2ec; border-radius: 8px; padding: 10px 12px; font-size: 12px; min-height: 42px; white-space: pre-wrap; word-break: break-all; }
+  ul.log { margin: 6px 0 0; padding-left: 20px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  #result { background: #0b1f33; color: #7ee787; border-radius: 8px; padding: 12px 14px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+  .hint { color: #627d98; font-size: 13px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>异步报价单（Knockout <code>ko.computed({ async: true })</code>）</h1>
+  <p class="sub">数量变动后，<b>商品小计</b>（10 × 数量）与<b>运费</b>（数量 + 1）是两条可手动放行的本地 Promise 计算链；<b>合计</b>通过 <code>read</code> 等待两条分支同一轮的结果。q=1 时合计 12，q=2 时合计只能是 23。</p>
+
+  <section id="quote-form" class="card">
+    <div class="row">
+      <label class="field">数量
+        <input id="quantity" type="text" inputmode="numeric" data-bind="textInput: quantity" aria-label="数量">
+      </label>
+      <button id="set-q1" class="secondary" type="button" data-bind="click: setQty1">设为 1</button>
+      <button id="set-q2" class="secondary" type="button" data-bind="click: setQty2">设为 2</button>
+      <label class="field" style="margin-left:auto">
+        <input id="toggle-b" type="checkbox" data-bind="checked: useB">
+        合计实际读取运费分支 B
+      </label>
+    </div>
+
+    <div class="grid">
+      <div class="branch">
+        <h3>分支 A · 商品小计 = 10 × q
+          <span class="badge" data-bind="css: aBadgeClass, text: aBadgeText"></span>
+        </h3>
+        <div class="value"><span id="branch-a" data-bind="text: branchA">0</span></div>
+        <div class="statusline" data-bind="text: aStatusText"></div>
+        <div class="toolbar">
+          <button id="release-old-a" type="button" data-bind="click: releaseOldA">放行旧 A 请求</button>
+          <button id="release-new-a" type="button" class="secondary" data-bind="click: releaseNewA">放行新 A 请求</button>
+          <button id="reject-new-a" type="button" class="warn" data-bind="click: rejectNewA">让新 A 失败</button>
+        </div>
+      </div>
+
+      <div class="branch">
+        <h3>分支 B · 运费 = q + 1
+          <span class="badge" data-bind="css: bBadgeClass, text: bBadgeText"></span>
+        </h3>
+        <div class="value"><span id="branch-b" data-bind="text: branchB">0</span></div>
+        <div class="statusline" data-bind="text: bStatusText"></div>
+        <div class="toolbar">
+          <button id="release-old-b" type="button" data-bind="click: releaseOldB">放行旧 B 请求</button>
+          <button id="release-new-b" type="button" class="secondary" data-bind="click: releaseNewB">放行新 B 请求</button>
+          <button id="reject-new-b" type="button" class="warn" data-bind="click: rejectNewB">让新 B 失败</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin:14px 0 0; box-shadow:none;">
+      <div class="row" style="margin-top:0">
+        <div>已提交合计：<strong id="total" data-bind="text: total">0</strong></div>
+        <div class="statusline">pending=<span id="total-pending" data-bind="text: totalPendingText">true</span></div>
+        <div class="statusline">error=<span id="total-error" data-bind="text: totalErrorText">null</span></div>
+      </div>
+      <div class="toolbar">
+        <button id="reverse-new" type="button" data-bind="click: reverseNew">倒序放行新请求（先 B 后 A）</button>
+        <button id="release-all-new" type="button" class="secondary" data-bind="click: releaseAllNew">放行全部未放行请求</button>
+        <button type="button" class="warn" id="destroy-form" data-bind="click: destroyForm">销毁表单（cleanNode + dispose）</button>
+      </div>
+      <p class="hint">操作建议：初始两条请求处于挂起状态，分别点“放行旧 A / 旧 B”得到 12；把数量改成 2（真实输入框），等新请求出现后点“倒序放行新请求”，合计应为 23。切换复选框可让合计不再读取 B（23 → 40，再切回 → 45）。</p>
+    </div>
+
+    <div class="row">
+      <div style="flex:1; min-width:260px">
+        <div class="statusline">未放行的本地 Promise 闸门：</div>
+        <pre class="gate" data-bind="text: gateStatusText">（无）</pre>
+      </div>
+      <div style="flex:1; min-width:260px">
+        <div class="statusline">合计 change 订阅记录：</div>
+        <ul class="log" data-bind="foreach: changeLog"><li data-bind="text: $data"></li></ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="row">
+    <button type="button" class="secondary" onclick="location.reload()">重新加载示例</button>
+    <span class="hint">页面加载后会自动运行一次真实 DOM 自检（驱动上面的输入框与按钮），结果写入下方 <code>#result</code>。</span>
+  </div>
+
+  <pre id="result">PENDING</pre>
+</main>
+
+<script src="../.task-build/knockout.js"></script>
+<script>
+(function () {
+  'use strict';
+  var ko = window.ko;
+
+  function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+  function tick() { return new Promise(function (resolve) { Promise.resolve().then(resolve); }); }
+  function waitFor(predicate, maxTries, gapMs) {
+    maxTries = maxTries || 500; gapMs = gapMs == null ? 4 : gapMs;
+    return (function loop(i) {
+      return Promise.resolve().then(function () {
+        if (predicate()) return true;
+        if (i >= maxTries) throw new Error('waitFor timed out');
+        return sleep(gapMs).then(function () { return loop(i + 1); });
+      });
+    })(0);
+  }
+
+  // A quote form: quantity drives two async branch computeds, and the total
+  // waits for both branches' current-round results through read().
+  function createQuoteApp(formEl) {
+    var quantity = ko.observable(1);
+    var useB = ko.observable(true);
+    var gateVersion = ko.observable(0);
+    var gates = [];
+    var gateSeq = 0;
+    var recordedChanges = [];
+    var changeLog = ko.observableArray([]);
+    var destroyed = false;
+    var disposables = [];
+
+    function bumpGateVersion() { gateVersion(gateVersion() + 1); }
+
+    function openGate(branch, qv) {
+      var resolve, reject;
+      var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
+      var gate = {
+        id: 'G' + (++gateSeq), branch: branch, q: Number(qv),
+        promise: promise, resolve: resolve, reject: reject, settled: null
+      };
+      gates.push(gate);
+      bumpGateVersion();
+      return gate;
+    }
+
+    function pendingGates(branch) {
+      return gates.filter(function (g) { return g.branch === branch && !g.settled; });
+    }
+    function releaseGate(g, value) {
+      if (!g || g.settled) return;
+      g.settled = 'resolve';
+      g.resolve(value);
+      bumpGateVersion();
+    }
+    function rejectGate(g, error) {
+      if (!g || g.settled) return;
+      g.settled = 'reject';
+      g.reject(error);
+      bumpGateVersion();
+    }
+    function releaseOld(branch) {
+      var list = pendingGates(branch);
+      if (list.length) releaseGate(list[0]);
+    }
+    function releaseNew(branch) {
+      var list = pendingGates(branch);
+      if (list.length) releaseGate(list[list.length - 1]);
+    }
+    function rejectNewest(branch) {
+      var list = pendingGates(branch);
+      if (list.length) rejectGate(list[list.length - 1], new Error('模拟' + branch + '请求失败'));
+    }
+    function releaseAllNew() {
+      gates.forEach(function (g) { releaseGate(g); });
+    }
+    function reverseNew() {
+      // Release the newest B first, then the newest A: reversed completion.
+      var b = pendingGates('B').pop();
+      if (b) releaseGate(b);
+      return sleep(120).then(function () {
+        var a = pendingGates('A').pop();
+        if (a) releaseGate(a);
+      });
+    }
+    function setQty(n) { quantity(n); }
+
+    var branchA = ko.computed({
+      async: true, initialValue: 0,
+      read: async function (read, signal) {
+        var qv = Number(await read(quantity));
+        var gate = openGate('A', qv);
+        signal.addEventListener('abort', function () {
+          // The round was superseded by a newer quantity; the manually held
+          // gate still resolves later, but this round's result is fenced out.
+        });
+        await gate.promise;
+        return 10 * qv;
+      }
+    });
+
+    var branchB = ko.computed({
+      async: true, initialValue: 0,
+      read: async function (read) {
+        var qv = Number(await read(quantity));
+        var gate = openGate('B', qv);
+        await gate.promise;
+        return qv + 1;
+      }
+    });
+
+    var total = ko.computed({
+      async: true, initialValue: 0,
+      read: async function (read) {
+        var includeB = await read(useB);
+        var a = await read(branchA);
+        var b = includeB ? await read(branchB) : 0;
+        return a + b;
+      }
+    });
+
+    total.subscribe(function (value) {
+      recordedChanges.push(value);
+      changeLog.push('合计提交: ' + value + ' @q=' + quantity());
+    });
+
+    function badgeState(c) {
+      if (c.error()) return { cls: 'badge error', text: 'error' };
+      if (c.pending()) return { cls: 'badge pending', text: 'pending' };
+      return { cls: 'badge ok', text: 'committed' };
+    }
+    var aBadge = ko.computed(function () { return badgeState(branchA); });
+    var bBadge = ko.computed(function () { return badgeState(branchB); });
+    var aStatusText = ko.computed(function () {
+      if (branchA.error()) return 'error: ' + branchA.error().message + '（保留上次成功值 ' + branchA() + '）';
+      if (branchA.pending()) return 'pending：等待 A 闸门放行';
+      return 'committed: ' + branchA() + '（10 × ' + Number(quantity()) + '）';
+    });
+    var bStatusText = ko.computed(function () {
+      if (branchB.error()) return 'error: ' + branchB.error().message + '（保留上次成功值 ' + branchB() + '）';
+      if (branchB.pending()) return 'pending：等待 B 闸门放行';
+      return 'committed: ' + branchB() + '（' + Number(quantity()) + ' + 1）';
+    });
+    var totalPendingText = ko.computed(function () { return String(total.pending()); });
+    var totalErrorText = ko.computed(function () { return total.error() ? total.error().message : 'null'; });
+    var gateStatusText = ko.computed(function () {
+      gateVersion();
+      var pending = gates.filter(function (g) { return !g.settled; });
+      if (!pending.length) return '（无未放行请求）';
+      return pending.map(function (g) { return g.branch + ' q=' + g.q + ' #' + g.id; }).join('\n');
+    });
+
+    disposables.push(aBadge, bBadge, aStatusText, bStatusText, totalPendingText, totalErrorText, gateStatusText);
+
+    function destroyForm() {
+      if (destroyed) return;
+      destroyed = true;
+      ko.cleanNode(formEl);
+      disposables.forEach(function (d) { d.dispose(); });
+      total.dispose();
+      branchA.dispose();
+      branchB.dispose();
+    }
+
+    var vm = {
+      quantity: quantity,
+      useB: useB,
+      branchA: branchA,
+      branchB: branchB,
+      total: total,
+      changeLog: changeLog,
+      aBadgeClass: ko.computed(function () { return aBadge().cls; }),
+      aBadgeText: ko.computed(function () { return aBadge().text; }),
+      bBadgeClass: ko.computed(function () { return bBadge().cls; }),
+      bBadgeText: ko.computed(function () { return bBadge().text; }),
+      aStatusText: aStatusText,
+      bStatusText: bStatusText,
+      totalPendingText: totalPendingText,
+      totalErrorText: totalErrorText,
+      gateStatusText: gateStatusText,
+      setQty1: function () { setQty(1); },
+      setQty2: function () { setQty(2); },
+      releaseOldA: function () { releaseOld('A'); },
+      releaseOldB: function () { releaseOld('B'); },
+      releaseNewA: function () { releaseNew('A'); },
+      releaseNewB: function () { releaseNew('B'); },
+      rejectNewA: function () { rejectNewest('A'); },
+      rejectNewB: function () { rejectNewest('B'); },
+      reverseNew: reverseNew,
+      releaseAllNew: releaseAllNew,
+      destroyForm: destroyForm,
+      // Exposed for the page's own automated assertions / debugging.
+      _gates: gates,
+      _recordedChanges: recordedChanges,
+      _getSubscriptions: function () { return quantity.getSubscriptionsCount(); },
+      _destroyed: function () { return destroyed; }
+    };
+
+    ko.applyBindings(vm, formEl);
+    return vm;
+  }
+
+  // -------------------------------------------------------------------------
+  // Automated real-DOM self-test for the browser contract runner. It drives
+  // the actual input/checkbox/buttons through the same app a human uses.
+  // -------------------------------------------------------------------------
+  async function runSelfTest() {
+    var resultEl = document.getElementById('result');
+    var assertions = 0;
+    function check(condition, message) {
+      assertions++;
+      if (!condition) throw new Error('assertion failed: ' + message);
+    }
+    function eq(actual, expected, message) {
+      assertions++;
+      if (actual !== expected) throw new Error((message || 'eq') + ' — expected ' + String(expected) + ' but got ' + String(actual));
+    }
+
+    var formEl = document.getElementById('quote-form');
+    var inputEl = document.getElementById('quantity');
+    var totalEl = document.getElementById('total');
+    var errorEl = document.getElementById('total-error');
+    var toggleEl = document.getElementById('toggle-b');
+    var destroyBtn = document.getElementById('destroy-form');
+
+    var app = createQuoteApp(formEl);
+
+    // Initial binding: initialValue 0 is shown (never a Promise), input has 1.
+    eq(totalEl.textContent, '0', 'initial DOM total is initialValue');
+    eq(inputEl.value, '1', 'initial quantity input');
+    check(app.total.pending() === true, 'initial total pending');
+    check(app.total.error() === null, 'initial total error null');
+    check(ko.isComputed(app.total), 'total is a ko.computed');
+
+    // Wait for the q=1 branch gates to be opened.
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 1; }) &&
+             app._gates.some(function (g) { return g.branch === 'B' && g.q === 1; });
+    });
+
+    // Release the old q=1 requests (A then B) -> committed total 12.
+    app.releaseOldA();
+    await tick();
+    await sleep(10);
+    app.releaseOldB();
+    await waitFor(function () { return app.total() === 12; });
+    await waitFor(function () { return totalEl.textContent === '12'; });
+    eq(app.total(), 12, 'q=1 total 12');
+    check(app.total.pending() === false, '12 settled pending false');
+    check(app.total.error() === null, '12 no error');
+    eq(app._recordedChanges.join(','), '12', 'change log after q=1');
+
+    // Real keyboard-less input event: set value to 2 and dispatch input.
+    inputEl.value = '2';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(function () { return String(app.quantity()) === '2'; });
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 2; }) &&
+             app._gates.some(function (g) { return g.branch === 'B' && g.q === 2; });
+    });
+    await tick();
+    // Upstream restart invalidates the total immediately, before new values.
+    check(app.total.pending() === true, 'total invalidated (pending) on q=2 restart');
+    eq(app.total(), 12, 'old committed value retained while new round pending');
+
+    // Reverse completion of the NEW requests: B first, then A.
+    app.releaseNewB();
+    await sleep(15);
+    check(app._recordedChanges.indexOf(13) === -1 && app._recordedChanges.indexOf(22) === -1,
+          'no mixed 13/22 after new B first');
+    app.releaseNewA();
+    await waitFor(function () { return app.total() === 23; });
+    await waitFor(function () { return totalEl.textContent === '23'; });
+    eq(app.total(), 23, 'q=2 total 23');
+    check(app.total.pending() === false && app.total.error() === null, '23 settled clean');
+    eq(app._recordedChanges.join(','), '12,23', 'change log 12 then 23 only');
+
+    // Overlap race: q=3 then q=4 before gates release; old q=3 requests arrive
+    // late; new q=4 requests complete in reverse order. Mixed values forbidden.
+    inputEl.value = '3';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 3; }) &&
+             app._gates.some(function (g) { return g.branch === 'B' && g.q === 3; });
+    });
+    inputEl.value = '4';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 4; }) &&
+             app._gates.some(function (g) { return g.branch === 'B' && g.q === 4; });
+    });
+    await sleep(10);
+    // Late arrival of the abandoned q=3 (old) requests.
+    app._gates.filter(function (g) { return g.q === 3; }).forEach(function (g) { g.resolve(); });
+    await sleep(15);
+    check(app.total() === 23 || app.total.pending() === true, 'during overlap total stays on last success');
+    // New q=4 reverse order: B (5) then A (40) -> 45.
+    var q4 = app._gates.filter(function (g) { return g.q === 4; });
+    q4.filter(function (g) { return g.branch === 'B'; })[0].resolve();
+    await sleep(15);
+    q4.filter(function (g) { return g.branch === 'A'; })[0].resolve();
+    await waitFor(function () { return app.total() === 45; });
+    await waitFor(function () { return totalEl.textContent === '45'; });
+    var forbiddenMix = [13, 22, 34, 35, 44].filter(function (v) { return app._recordedChanges.indexOf(v) !== -1; });
+    check(forbiddenMix.length === 0, 'no mixed/old-generation commits: ' + forbiddenMix.join('/'));
+
+    // Toggle the actually-read branch B off via the real checkbox.
+    check(toggleEl.checked === true, 'checkbox starts checked');
+    toggleEl.click();
+    await waitFor(function () { return app.useB() === false; });
+    await waitFor(function () { return app.total() === 40; });
+    await waitFor(function () { return totalEl.textContent === '40'; });
+    var depsOff = app.total.getDependenciesCount();
+    check(depsOff === 2, 'branch B unsubscribed when not read (deps=' + depsOff + ')');
+
+    // Toggle back on -> B is read again -> 45.
+    toggleEl.click();
+    await waitFor(function () { return app.useB() === true; });
+    await waitFor(function () { return app.total() === 45; });
+    var depsOn = app.total.getDependenciesCount();
+    check(depsOn === 3, 'branch B re-subscribed when read (deps=' + depsOn + ')');
+
+    // Failure + recovery through the real error button path.
+    inputEl.value = '5';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 5; });
+    });
+    app.rejectNewA();
+    await waitFor(function () { return app.total.error() !== null; });
+    eq(app.total(), 45, 'failure retains last successful total 45');
+    await waitFor(function () { return totalEl.textContent === '45'; });
+    check(errorEl.textContent.indexOf('模拟A请求失败') !== -1, 'DOM shows the real error');
+    check(app.total.pending() === false, 'error settles pending false');
+    app.releaseNewB(); // release the sibling gate that the failed round never waited on
+    // Recovery on q=6.
+    inputEl.value = '6';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(function () {
+      return app._gates.some(function (g) { return g.branch === 'A' && g.q === 6; }) &&
+             app._gates.some(function (g) { return g.branch === 'B' && g.q === 6; });
+    });
+    app.releaseNewA();
+    app.releaseNewB();
+    await waitFor(function () { return app.total() === 67; });
+    await waitFor(function () { return totalEl.textContent === '67'; });
+    check(app.total.error() === null, 'recovery clears error');
+    check(app.total.pending() === false, 'recovery pending false');
+    var finalDomTotal = totalEl.textContent;
+    var finalInput = inputEl.value;
+    var finalChanges = app._recordedChanges.join(',');
+
+    // Destroy the real form through its button and verify source subscriptions.
+    var subsBeforeDestroy = app._getSubscriptions();
+    destroyBtn.click();
+    await waitFor(function () { return app._destroyed(); });
+    await sleep(10);
+    var subsAfterDestroy = app._getSubscriptions();
+    eq(subsAfterDestroy, 0, 'quantity subscriptions released after cleanNode+dispose (before=' + subsBeforeDestroy + ')');
+    // Flush any leftover gates; late receipts must not throw or change state.
+    app._gates.forEach(function (g) { if (!g.settled) g.resolve(); });
+    await sleep(20);
+    check(totalEl.textContent === '67', 'DOM keeps last rendered value after destroy');
+
+    var diagnostics = [
+      'SCENARIO_OK',
+      'finalTotal=' + app.total(),
+      'domTotal=' + finalDomTotal,
+      'domInput=' + finalInput,
+      'changes=' + finalChanges,
+      'depsOff=' + depsOff,
+      'depsOn=' + depsOn,
+      'subsBeforeDestroy=' + subsBeforeDestroy,
+      'subsQuantityAfterDestroy=' + subsAfterDestroy,
+      'forbidden=none',
+      'assertions=' + assertions
+    ].join(' ');
+    resultEl.textContent = 'ASYNC_QUOTE_BROWSER_OK ' + diagnostics;
+  }
+
+  runSelfTest().catch(function (error) {
+    var resultEl = document.getElementById('result');
+    resultEl.textContent = 'ASYNC_QUOTE_BROWSER_FAIL ' + (error && error.stack ? error.stack.replace(/\s+/g, ' ').slice(0, 600) : String(error));
+  });
+})();
+</script>
+</body>
+</html>
