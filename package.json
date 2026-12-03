@@ -1,0 +1,9 @@
+{
+  "name": "map-boundary-editor",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "leaflet": "1.9.4",
+    "linkedom": "0.18.12"
+  }
+}
