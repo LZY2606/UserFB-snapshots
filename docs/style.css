@@ -95,3 +95,99 @@ kbd {
 [aria-hidden="true"]:not(.icon) {
   opacity: 0.5;
 }
+
+/* Global tab-order demo: two non-adjacent panels with middle page content */
+.gto-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  margin: 0.75em 0;
+}
+
+.gto-panel {
+  padding: 0.8em 1em;
+}
+
+.gto-panel h3,
+.gto-middle h3,
+.gto-log-wrap h3 {
+  margin: 0 0 0.4em;
+  font-size: 0.95em;
+}
+
+.gto-panel-a {
+  border-color: #2f855a;
+  background: #f0fff4;
+}
+
+.gto-panel-b {
+  border-color: #2b6cb0;
+  background: #ebf8ff;
+}
+
+.gto-middle {
+  border: 1px dashed #9aa5b1;
+  background: #f5f5f5;
+  border-radius: 6px;
+  padding: 0.8em 1em;
+}
+
+.gto-middle p {
+  margin: 0.2em 0 0.5em;
+  color: #52606d;
+  font-size: 0.85em;
+}
+
+.gto-middle button,
+.gto-middle a {
+  margin-right: 0.6em;
+}
+
+gto-slot-host {
+  display: block;
+  margin: 0.4em 0;
+  padding: 0.4em 0.6em;
+  border: 1px dashed #b7791f;
+  border-radius: 6px;
+  background: #fffbeb;
+}
+
+gto-slot-host .gto-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+  margin-top: 0.3em;
+  font-size: 0.85em;
+  color: #8a6d3b;
+}
+
+.gto-status {
+  font-size: 0.85em;
+  color: #52606d;
+  margin-left: 0.5em;
+}
+
+.gto-status.is-active {
+  color: #22543d;
+  font-weight: bold;
+}
+
+.gto-log-wrap {
+  margin: 0.5em 0 1em;
+}
+
+.gto-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8em;
+}
+
+.gto-log li {
+  padding: 0.15em 0.4em;
+  border-bottom: 1px solid #f0f2f5;
+}

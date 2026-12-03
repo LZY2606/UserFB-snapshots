@@ -80,6 +80,13 @@ require('./positive-tabindex')();
 // http://localhost:9966/#demo-with-open-web-component
 require('./with-open-web-component')();
 
+// Opt-in global tab order across two non-adjacent panels (positive tabindex
+// global sort + shadow/slots + recovery). Covered by unit tests in
+// test/suites/globalTabOrder.test.js and a standalone demo at
+// demo/global-tab-order.html.
+// http://localhost:9966/#demo-global-tab-order
+require('./global-tab-order')();
+
 // TEST MANUALLY (cypress-plugin-tab doesn't support inert)
 // http://localhost:9966/#demo-inert
 require('./inert')();

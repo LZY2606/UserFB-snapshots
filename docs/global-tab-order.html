@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>focus-trap · globalTabOrder across two non-adjacent panels</title>
+    <style>
+      :root {
+        --ink: #1f2933;
+        --muted: #52606d;
+        --accent: #2b6cb0;
+        --panel-a: #e6f4ea;
+        --panel-a-border: #2f855a;
+        --panel-b: #e6f0fa;
+        --panel-b-border: #2b6cb0;
+        --middle: #f0f0f0;
+        --middle-border: #9aa5b1;
+        --warn: #b7791f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+          sans-serif;
+        color: var(--ink);
+        background: #fafbfc;
+        line-height: 1.5;
+      }
+      header {
+        padding: 1.25rem 1.5rem 0.75rem;
+        max-width: 1200px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 1.35rem;
+        margin: 0 0 0.4rem;
+      }
+      p {
+        margin: 0.4rem 0;
+        color: var(--muted);
+      }
+      code {
+        background: #eef2f7;
+        padding: 0.1em 0.35em;
+        border-radius: 4px;
+        font-size: 0.92em;
+      }
+      .controls {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0.5rem 1.5rem 1rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+      button {
+        font: inherit;
+        padding: 0.45rem 0.85rem;
+        border-radius: 6px;
+        border: 1px solid #7b8794;
+        background: #fff;
+        color: var(--ink);
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--accent);
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #63b3ed;
+        outline-offset: 2px;
+      }
+      #activate-trap {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+        font-weight: 600;
+      }
+      #deactivate-trap {
+        background: #fff5f5;
+        border-color: #c53030;
+        color: #c53030;
+      }
+      .status {
+        margin-left: auto;
+        font-size: 0.85rem;
+        padding: 0.35rem 0.7rem;
+        border-radius: 999px;
+        background: #edf2f7;
+        color: var(--muted);
+      }
+      .status.is-active {
+        background: #c6f6d5;
+        color: #22543d;
+        font-weight: 600;
+      }
+      .playground {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 1.5rem 1.5rem;
+        display: grid;
+        grid-template-columns: 1fr minmax(200px, 0.85fr) 1fr;
+        gap: 1rem;
+        align-items: start;
+      }
+      .panel,
+      .middle {
+        border-radius: 10px;
+        padding: 1rem;
+        border: 2px solid;
+        min-height: 220px;
+      }
+      #panel-a {
+        background: var(--panel-a);
+        border-color: var(--panel-a-border);
+      }
+      #panel-b {
+        background: var(--panel-b);
+        border-color: var(--panel-b-border);
+      }
+      #middle-content {
+        background: var(--middle);
+        border-color: var(--middle-border);
+        border-style: dashed;
+      }
+      .panel h2,
+      .middle h2 {
+        margin: 0 0 0.25rem;
+        font-size: 1rem;
+      }
+      .panel .hint,
+      .middle .hint {
+        font-size: 0.8rem;
+        margin-bottom: 0.75rem;
+      }
+      .panel button,
+      .panel a {
+        display: inline-block;
+        margin: 0.25rem 0.35rem 0.25rem 0;
+      }
+      #middle-content button,
+      #middle-content a {
+        display: inline-block;
+        margin: 0.25rem 0;
+      }
+      .middle .excluded {
+        margin-top: 0.75rem;
+        font-size: 0.78rem;
+        color: #744210;
+        background: #fefcbf;
+        border: 1px solid #ecc94b;
+        border-radius: 6px;
+        padding: 0.4rem 0.55rem;
+      }
+      .panels-meta {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 1.5rem 2rem;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid #e4e7eb;
+        border-radius: 10px;
+        padding: 1rem 1.25rem;
+      }
+      .card h3 {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+      }
+      #expected-order {
+        margin: 0;
+        padding-left: 1.2rem;
+        font-size: 0.85rem;
+        columns: 2;
+      }
+      #expected-order li {
+        break-inside: avoid;
+        margin: 0.15rem 0;
+      }
+      #focus-log {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.78rem;
+        max-height: 260px;
+        overflow: auto;
+      }
+      #focus-log li {
+        padding: 0.2rem 0.4rem;
+        border-bottom: 1px solid #f0f2f5;
+      }
+      #focus-log li:first-child {
+        background: #ebf8ff;
+        border-radius: 4px;
+      }
+      footer {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 1.5rem 3rem;
+        color: var(--muted);
+        font-size: 0.82rem;
+      }
+      @media (max-width: 900px) {
+        .playground,
+        .panels-meta {
+          grid-template-columns: 1fr;
+        }
+        .status {
+          margin-left: 0;
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>focus-trap: <code>globalTabOrder: true</code> across two non-adjacent panels</h1>
+      <p>
+        One trap spans <strong>Panel A</strong> and <strong>Panel B</strong> even though
+        page content sits between them in the DOM. Tab / Shift+Tab move through a single
+        global sequence: positive <code>tabindex</code> ascending, ties broken by the
+        caller-given container order and combined light/ShadowRoot/slot tree order, then
+        <code>tabindex="0"</code> nodes. Wrap-around stays inside the two panels — the
+        middle content is never reached.
+      </p>
+      <p>
+        Without <code>globalTabOrder: true</code>, the default mode keeps the legacy rules
+        and throws when a multi-container trap contains a positive-tabindex node.
+      </p>
+    </header>
+
+    <div class="controls">
+      <button id="activate-trap" type="button">Activate global trap</button>
+      <button id="deactivate-trap" type="button">Deactivate</button>
+      <button id="rearrange-slots" type="button">Rearrange slots</button>
+      <button id="remove-candidates" type="button">Remove all candidates</button>
+      <button id="restore-candidates" type="button">Restore candidates</button>
+      <button id="bump-tabindex" type="button">give #a-default tabindex=5</button>
+      <span id="trap-status" class="status">trap inactive</span>
+    </div>
+
+    <main class="playground">
+      <section id="panel-a" class="panel" aria-label="Panel A">
+        <h2>Panel A (container order #1)</h2>
+        <p class="hint">Mixed positive tabindexes, an open ShadowRoot with slots, and a default button.</p>
+
+        <button id="a-t2" type="button" tabindex="2">A · tabindex 2</button>
+        <button id="a-t1-first" type="button" tabindex="1">A · tabindex 1 (first)</button>
+        <button id="a-t1-second" type="button" tabindex="1">A · tabindex 1 (second)</button>
+
+        <global-order-slot-host id="slot-host">
+          <button id="slot-1" type="button" slot="slot-a" tabindex="1">slotted A-1</button>
+          <button id="slot-2" type="button" slot="slot-b" tabindex="1">slotted B-2</button>
+          <button id="slot-3" type="button" slot="slot-a" tabindex="1">slotted A-3</button>
+        </global-order-slot-host>
+
+        <button id="a-default" type="button">A · default (tabindex 0)</button>
+      </section>
+
+      <section id="middle-content" class="middle" aria-label="Middle page content">
+        <h2>Middle page content</h2>
+        <p class="hint">
+          This content is between the two panels in document order. It is <strong>not</strong>
+          a trap container and must never receive focus while the trap is active.
+        </p>
+        <button id="mid-t1" type="button" tabindex="1">Middle · tabindex 1</button>
+        <br />
+        <a id="mid-link" href="#middle-content">Middle · link</a>
+        <div class="excluded">
+          These candidates are excluded from the global sequence even though the middle
+          positive-tabindex button has <code>tabindex="1"</code>.
+        </div>
+      </section>
+
+      <section id="panel-b" class="panel" aria-label="Panel B">
+        <h2>Panel B (container order #2)</h2>
+        <p class="hint">Positive tabindexes interleaved by global value, plus default nodes.</p>
+
+        <button id="b-t1" type="button" tabindex="1">B · tabindex 1</button>
+        <button id="b-t2" type="button" tabindex="2">B · tabindex 2</button>
+        <a id="b-link" href="#panel-b">B · link (default)</a>
+        <button id="b-default" type="button">B · default button</button>
+      </section>
+    </main>
+
+    <section class="panels-meta">
+      <div class="card">
+        <h3>Expected global order (forward Tab)</h3>
+        <ol id="expected-order">
+          <li><code>#a-t1-first</code> — t=1, panel A, tree</li>
+          <li><code>#a-t1-second</code> — t=1, panel A, tree</li>
+          <li><code>#shadow-only</code> — t=1, panel A shadow tree</li>
+          <li><code>#slot-1</code> — t=1, slot-a assigned order</li>
+          <li><code>#slot-3</code> — t=1, slot-a assigned order</li>
+          <li><code>#slot-2</code> — t=1, slot-b</li>
+          <li><code>#b-t1</code> — t=1, panel B</li>
+          <li><code>#a-t2</code> — t=2, panel A</li>
+          <li><code>#b-t2</code> — t=2, panel B</li>
+          <li><code>#a-default</code> — tabindex 0, panel A</li>
+          <li><code>#b-link</code> — tabindex 0, panel B tree</li>
+          <li><code>#b-default</code> — tabindex 0, panel B tree</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Focus trail (most recent first)</h3>
+        <ul id="focus-log" aria-live="polite"></ul>
+      </div>
+    </section>
+
+    <footer>
+      Open this page in any native browser, click <strong>Activate global trap</strong>, then
+      press Tab / Shift+Tab. Use the mutation buttons to verify per-round recomputation and
+      recovery. The bundle is built from <code>demo/global-tab-order.js</code> with esbuild
+      and includes tabbable.
+    </footer>
+
+    <script src="./global-tab-order.bundle.js"></script>
+  </body>
+</html>

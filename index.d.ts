@@ -222,6 +222,38 @@ declare module 'focus-trap' {
      */
     isolateSubtrees?: boolean | 'inert' | 'aria-hidden';
     /**
+     * Default: `false`.
+     *
+     * When `true`, the trap may span **multiple containers** (for example two
+     * non-adjacent panels with page content between them) and all tabbable
+     * candidates are navigated as **one globally ordered sequence**, instead of
+     * the legacy per-container rules. The sequence is ordered as follows:
+     *
+     * 1. nodes with a positive `tabindex` first, sorted by ascending value;
+     * 2. for equal positive values, by the order in which the containers were
+     *    passed to `createFocusTrap()`, then by the combined tree order inside
+     *    the container (light DOM merged with open ShadowRoot and slot
+     *    projections, as provided by `tabbable`);
+     * 3. `tabindex="0"` (and default-tabindex) nodes last, in the same
+     *    container-then-combined-tree order.
+     *
+     * Forward Tab, Shift+Tab, custom nav keys, and re-entering the trap from a
+     * non-candidate element all use this same candidate set, which is recomputed
+     * on every navigation round so nodes that were disabled, removed, or had
+     * their `tabindex` changed before the key was handled are always reflected.
+     * Candidate nodes are deduplicated, and wrap-around stays within the given
+     * containers; focus never moves to page content between the panels.
+     *
+     * Shadow DOM and slots are supported through the usual
+     * {@link tabbableOptions} (e.g. `tabbableOptions: { getShadowRoot: true }`).
+     *
+     * When `false` (the default), the existing rules apply unchanged, including
+     * the error thrown when a multi-container trap contains a positive-tabindex
+     * node.
+     */
+    globalTabOrder?: boolean;
+
+    /**
      * Default: `window.document`. Document where the focus trap will be active.
      * This allows to use FocusTrap in an iFrame context.
      */

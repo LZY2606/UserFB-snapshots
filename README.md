@@ -305,6 +305,35 @@ Default: `false`. Isolates the portion of the DOM tree containing the focus trap
 
 🔺 Note that when this option is used and the trap is activated, elements that are siblings to either the trap's container or any of its ancestor elements have `inert` or `aria-hidden` applied. If any of these elements is already `inert` or `aria-hidden`, the trap will not remove the attribute from that element when deactivating the trap. Manual changes to these attributes while a trap is active is likely to cause headaches.
 
+##### globalTabOrder
+
+```typescript
+boolean
+```
+
+Default: `false`. Opt in to a single, **globally ordered** candidate sequence across all of the trap's containers — useful when one trap must span two (or more) panels that are not adjacent in the page (for example two panels with unrelated page content between them).
+
+When `true`, every Tab / Shift+Tab move (and re-entry from a non-candidate element such as the container itself or a node with `tabindex="-1"`) navigates the same deduplicated sequence, which is rebuilt on every navigation round from the current effective set (so buttons disabled, removed, or given a different `tabindex` before the key is handled are always reflected). The sequence is ordered as follows:
+
+1. nodes with a positive `tabindex` first, sorted by ascending value;
+2. for equal positive values, by the order in which the containers were passed to `createFocusTrap()`, then by the combined tree order inside the container (light DOM merged with open ShadowRoot and slot projections, as provided by [tabbable](https://github.com/focus-trap/tabbable));
+3. `tabindex="0"` (and default-tabindex) nodes last, in the same container-then-combined-tree order.
+
+Wrap-around stays inside the given containers; focus never moves to page content between the panels. Candidate nodes are deduplicated (a node reachable from more than one container or projection is visited once, attributed to the earliest container). Open ShadowRoots and slots are traversed via tabbable; in this mode tabbable's shadow/slot traversal (`tabbableOptions.getShadowRoot`) is enabled by default, while an explicit `tabbableOptions.getShadowRoot` value still takes precedence.
+
+```js
+const trap = createFocusTrap(['#panel-one', '#panel-two'], {
+  globalTabOrder: true,
+  // optional, to configure tabbable further:
+  // tabbableOptions: { displayCheck: 'none', getShadowRoot: true },
+});
+trap.activate();
+```
+
+When `false` (the default), the legacy per-container rules apply unchanged — including the exception thrown for a multi-container trap that contains a positive-tabindex node (see [Positive Tabindexes](#positive-tabindexes)).
+
+See the [Global tab order demo](https://focus-trap.github.io/focus-trap/#demo-global-tab-order) on the demo site, or the standalone native-browser page at `docs/global-tab-order.html` (build `docs/global-tab-order.bundle.js` with esbuild from `docs/global-tab-order.standalone.js`).
+
 ##### document
 
 ```typescript
@@ -363,13 +392,15 @@ If you have closed shadow roots that you would like considered for tabbable/focu
 
 ⚠️ Using positive tab indexes (i.e. `<button tabindex="1">Label</button>`) [is not recommended](https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/tabindex#accessibility_concerns), primarily for accessibility reasons. Supporting them properly also means a lot of hoops to jump through when Shadow DOM is used as some key DOM APIs like [Node.compareDocumentPosition()](https://developer.mozilla.org/en-US/docs/Web/API/Node/compareDocumentPosition) [do not](https://github.com/whatwg/dom/issues/320) properly support Shadow DOM.
 
-As such, focus-trap considers using positive tabindexes an edge case and only supports them in __single-container__ traps with some caveats for related edge case behavior (see the [demo](https://focus-trap.github.io/focus-trap/#demo-positive-tabindex) for more details).
+As such, focus-trap considers using positive tabindexes an edge case and only supports them in __single-container__ traps by default, with some caveats for related edge case behavior (see the [demo](https://focus-trap.github.io/focus-trap/#demo-positive-tabindex) for more details).
 
 If you try to create a multi-container trap where at least one container has one node with a positive tabindex, an exception will be thrown:
 
 ```
 At least one node with a positive tabindex was found in one of your focus-trap's multiple containers. Positive tabindexes are only supported in single-container focus-traps.
 ```
+
+If you specifically need one trap to span multiple (possibly non-adjacent) containers while ordering positive tabindexes globally — ascending value, then caller-given container order and combined tree order for ties, then `tabindex="0"` — opt in to the explicit [globalTabOrder](#globaltaborder) mode instead. The default behavior and the exception above are unchanged when that option is not set.
 
 ### trap.active
 

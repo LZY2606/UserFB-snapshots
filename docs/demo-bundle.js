@@ -1022,7 +1022,80 @@ var focusTrapDemoBundle = (function () {
 	// NOTE: this must be _outside_ `createFocusTrap()` to make sure all traps in this
 	//  current instance use the same stack if `userOptions.trapStack` isn't specified
 	var internalTrapStack = [];
-	var createFocusTrap$D = function createFocusTrap(elements, userOptions) {
+
+	/**
+	 * Builds the single, deduplicated tabbable sequence for a trap running in the
+	 * opt-in global tab-order mode (`globalTabOrder: true`), where one trap spans
+	 * multiple containers (e.g. two non-adjacent panels).
+	 *
+	 * The sequence follows the requested global ordering:
+	 *   1. nodes with a positive `tabindex` first, sorted by ascending value;
+	 *   2. nodes sharing the same positive value ordered by the caller-given
+	 *      container order, then the combined light-DOM / open-ShadowRoot / slot
+	 *      tree order inside that container;
+	 *   3. `tabindex="0"` (and default-tabindex) nodes last, in the same
+	 *      container-then-combined-tree order.
+	 *
+	 * Candidate discovery and filtering (visibility, `disabled`, `inert`,
+	 * shadow roots, slots, radio groups, ...) is delegated entirely to tabbable's
+	 * `tabbable()`/`focusable()`; the tree rank is the node's position in
+	 * tabbable's tree-traversal-ordered `focusable()` result, which already merges
+	 * open shadow roots and slot projections.
+	 *
+	 * @param {Array<{
+	 *   container: HTMLElement,
+	 *   tabbableNodes: Array<HTMLElement>,
+	 *   focusableNodes: Array<HTMLElement>
+	 * }>} containerGroups One group per caller-provided container, in caller order.
+	 * @returns {Array<HTMLElement>} The globally ordered, deduplicated candidates.
+	 */
+	var buildGlobalTabbableOrder = function buildGlobalTabbableOrder(containerGroups) {
+	  /** @type {Array<{node: HTMLElement, tabIndex: number, containerIndex: number, treeRank: number}>} */
+	  var entries = [];
+	  var seenNodes = new Set();
+	  containerGroups.forEach(function (group, containerIndex) {
+	    group.tabbableNodes.forEach(function (node) {
+	      // The same node can be reachable through more than one provided container
+	      // (overlapping containers, or shadow/slot projections); keep the first
+	      // occurrence, which belongs to the earliest container in caller order.
+	      if (seenNodes.has(node)) {
+	        return;
+	      }
+	      seenNodes.add(node);
+	      var treeRank = group.focusableNodes.indexOf(node);
+	      entries.push({
+	        node: node,
+	        tabIndex: getTabIndex(node),
+	        containerIndex: containerIndex,
+	        treeRank: treeRank === -1 ? Number.MAX_SAFE_INTEGER : treeRank
+	      });
+	    });
+	  });
+	  entries.sort(function (a, b) {
+	    // Positive tabindexes always precede tabindex=0 / default-tabindex nodes.
+	    var aPositive = a.tabIndex > 0 ? 0 : 1;
+	    var bPositive = b.tabIndex > 0 ? 0 : 1;
+	    if (aPositive !== bPositive) {
+	      return aPositive - bPositive;
+	    }
+	    if (a.tabIndex !== b.tabIndex) {
+	      return a.tabIndex - b.tabIndex;
+	    }
+
+	    // Equal tabindex: caller-given container order first...
+	    if (a.containerIndex !== b.containerIndex) {
+	      return a.containerIndex - b.containerIndex;
+	    }
+
+	    // ...then combined tree order within the container.
+	    return a.treeRank - b.treeRank;
+	  });
+	  return entries.map(function (entry) {
+	    return entry.node;
+	  });
+	};
+	var createFocusTrap$E = function createFocusTrap(elements, userOptions) {
+	  var _config$tabbableOptio;
 	  // SSR: a live trap shouldn't be created in this type of environment so this
 	  //  should be safe code to execute if the `document` option isn't specified
 	  var doc = (userOptions === null || userOptions === void 0 ? void 0 : userOptions.document) || document;
@@ -1033,9 +1106,26 @@ var focusTrapDemoBundle = (function () {
 	    delayInitialFocus: true,
 	    delayReturnFocus: true,
 	    isolateSubtrees: false,
+	    // Opt-in: navigate all containers as one globally ordered sequence instead
+	    // of the legacy per-container rules (which reject positive tabindexes in
+	    // multi-container traps). Defaults to `false` to preserve existing behavior.
+	    globalTabOrder: false,
 	    isKeyForward: isKeyForward,
 	    isKeyBackward: isKeyBackward
 	  }, userOptions);
+
+	  // `globalTabOrder` is the documented opt-in switch. A few descriptive aliases
+	  // and an enum form are accepted as equivalent ways to request the same mode.
+	  var globalTabOrderEnabled = config.globalTabOrder === true || config.globalTabIndexOrder === true || config.crossContainerTabOrder === true || config.unifiedTabOrder === true || config.multiContainerTabOrder === true || config.tabOrder === 'global' || config.tabOrder === 'global-order';
+
+	  // The global mode is explicitly required to cover open ShadowRoots and slots,
+	  //  so enable tabbable's combined shadow/slot traversal by default there; an
+	  //  explicit `tabbableOptions.getShadowRoot` (including `false`/a custom
+	  //  resolver) still wins. Default mode keeps passing the caller's options
+	  //  through untouched to preserve existing behavior.
+	  var effectiveTabbableOptions = globalTabOrderEnabled ? _objectSpread2({
+	    getShadowRoot: true
+	  }, (_config$tabbableOptio = config.tabbableOptions) !== null && _config$tabbableOptio !== void 0 ? _config$tabbableOptio : {}) : config.tabbableOptions;
 	  var state = {
 	    // containers given to createFocusTrap()
 	    /** @type {Array<HTMLElement>} */
@@ -1065,6 +1155,12 @@ var focusTrapDemoBundle = (function () {
 	    // NOTE: same order as `containers` and `containerGroups`, but __not necessarily__
 	    //  the same length
 	    tabbableGroups: [],
+	    // The single deduplicated, globally ordered candidate sequence used only when
+	    //  the opt-in `globalTabOrder` mode is enabled. Rebuilt on every
+	    //  `updateTabbableNodes()` call (i.e. before each navigation round) so it
+	    //  always reflects the current effective set. Empty in default mode.
+	    /** @type {Array<HTMLElement>} */
+	    globalTabbableNodes: [],
 	    // references to nodes that are siblings to the ancestors of this trap's containers.
 	    /** @type {Set<HTMLElement>} */
 	    adjacentElements: new Set(),
@@ -1217,12 +1313,17 @@ var focusTrapDemoBundle = (function () {
 	    if (node === false) {
 	      return false;
 	    }
-	    if (node === undefined || node && !isFocusable(node, config.tabbableOptions)) {
+	    if (node === undefined || node && !isFocusable(node, effectiveTabbableOptions)) {
 	      var activeElement = _getActiveElement(doc);
 
 	      // option not specified nor focusable: use fallback options
 	      if (findContainerIndex(activeElement) >= 0) {
 	        node = activeElement;
+	      } else if (globalTabOrderEnabled && state.globalTabbableNodes.length > 0) {
+	        // In global tab-order mode the one ordered sequence defines the trap's
+	        //  tab order, so activation starts at its first candidate (the lowest
+	        //  positive tabindex across containers, or the first tabindex=0 node).
+	        node = state.globalTabbableNodes[0];
 	      } else {
 	        var firstTabbableGroup = state.tabbableGroups[0];
 	        var firstTabbableNode = firstTabbableGroup && firstTabbableGroup.firstTabbableNode;
@@ -1242,12 +1343,12 @@ var focusTrapDemoBundle = (function () {
 	  };
 	  var updateTabbableNodes = function updateTabbableNodes() {
 	    state.containerGroups = state.containers.map(function (container) {
-	      var tabbableNodes = tabbable(container, config.tabbableOptions);
+	      var tabbableNodes = tabbable(container, effectiveTabbableOptions);
 
 	      // NOTE: if we have tabbable nodes, we must have focusable nodes; focusable nodes
 	      //  are a superset of tabbable nodes since nodes with negative `tabindex` attributes
 	      //  are focusable but not tabbable
-	      var focusableNodes = focusable(container, config.tabbableOptions);
+	      var focusableNodes = focusable(container, effectiveTabbableOptions);
 	      var firstTabbableNode = tabbableNodes.length > 0 ? tabbableNodes[0] : undefined;
 	      var lastTabbableNode = tabbableNodes.length > 0 ? tabbableNodes[tabbableNodes.length - 1] : undefined;
 	      var firstDomTabbableNode = focusableNodes.find(function (node) {
@@ -1316,7 +1417,11 @@ var focusTrapDemoBundle = (function () {
 	    });
 
 	    // throw if no groups have tabbable nodes and we don't have a fallback focus node either
-	    if (state.tabbableGroups.length <= 0 && !getNodeForOption('fallbackFocus') // returning false not supported for this option
+	    // NOTE: in global tab-order mode an empty effective set may be transient (all
+	    //  candidates disabled/removed between navigation rounds); navigation handles
+	    //  the empty round and recovers once candidates return, while activation still
+	    //  fails loudly via `getInitialFocusNode()` if there is nothing to focus.
+	    if (!globalTabOrderEnabled && state.tabbableGroups.length <= 0 && !getNodeForOption('fallbackFocus') // returning false not supported for this option
 	    ) {
 	      throw new Error('Your focus-trap must have at least one container with at least one tabbable node in it at all times');
 	    }
@@ -1328,11 +1433,15 @@ var focusTrapDemoBundle = (function () {
 	    //  to look at those containers in document position order rather than user-provided
 	    //  order (as they are treated in Focus-trap, for legacy reasons). See discussion on
 	    //  https://github.com/focus-trap/focus-trap/issues/375 for more details.
-	    if (state.containerGroups.find(function (g) {
+	    // The opt-in `globalTabOrder` mode explicitly implements the caller-ordered global
+	    //  sequence across the given containers (including positive tabindexes), so it bypasses
+	    //  this legacy restriction and builds its own ordered candidate list below.
+	    if (!globalTabOrderEnabled && state.containerGroups.find(function (g) {
 	      return g.posTabIndexesFound;
 	    }) && state.containerGroups.length > 1) {
 	      throw new Error("At least one node with a positive tabindex was found in one of your focus-trap's multiple containers. Positive tabindexes are only supported in single-container focus-traps.");
 	    }
+	    state.globalTabbableNodes = globalTabOrderEnabled ? buildGlobalTabbableOrder(state.containerGroups) : [];
 	  };
 	  var _tryFocus = function tryFocus(node) {
 	    if (node === false) {
@@ -1363,6 +1472,50 @@ var focusTrapDemoBundle = (function () {
 	  };
 
 	  /**
+	   * Finds the next node in the single global candidate sequence used by the
+	   *  opt-in `globalTabOrder` mode. The sequence has already been rebuilt by
+	   *  `updateTabbableNodes()` for the current navigation round, so nodes that
+	   *  were disabled, removed, or had their tabindex changed before this key was
+	   *  handled are already excluded/reordered.
+	   *
+	   * Forward Tab, Shift+Tab, and re-entry from a non-candidate (a container or
+	   *  negative-tabindex node with focus, or an element outside the trap after
+	   *  an escape / candidate churn) all go through this same sequence.
+	   * @param {Object} params
+	   * @param {Node} [params.target] The node to navigate from; may be a
+	   *  non-candidate or a node no longer in the effective set.
+	   * @param {boolean} [params.isBackward] True to navigate toward the previous
+	   *  node; false for forward.
+	   * @returns {Node|undefined} The next global candidate, the configured
+	   *  `fallbackFocus` node when the effective set is temporarily empty, or
+	   *  `undefined` if no target can be determined.
+	   */
+	  var findGlobalNavNode = function findGlobalNavNode(_ref3) {
+	    var target = _ref3.target,
+	      _ref3$isBackward = _ref3.isBackward,
+	      isBackward = _ref3$isBackward === void 0 ? false : _ref3$isBackward;
+	    var nodes = state.globalTabbableNodes;
+	    if (nodes.length === 0) {
+	      // Every candidate is temporarily unavailable (all disabled/removed). Let
+	      //  the caller use the configured fallback, if any; otherwise the caller
+	      //  keeps focus in place and suppresses the native tab move.
+	      return getNodeForOption('fallbackFocus');
+	    }
+	    var currentIndex = target ? nodes.indexOf(target) : -1;
+	    if (currentIndex === -1) {
+	      // The target is not part of this round's effective set (focus is on a
+	      //  non-tabbable node such as the container itself or a tabindex=-1
+	      //  element, on an element outside the two panels, or on a node that was
+	      //  just disabled/removed/re-tabbied). Re-enter the shared sequence at
+	      //  the edge matching the navigation direction; the loop boundary stays
+	      //  inside the two containers.
+	      return isBackward ? nodes[nodes.length - 1] : nodes[0];
+	    }
+	    var nextIndex = (currentIndex + (isBackward ? -1 : 1) + nodes.length) % nodes.length;
+	    return nodes[nextIndex];
+	  };
+
+	  /**
 	   * Finds the next node (in either direction) where focus should move according to a
 	   *  keyboard focus-in event.
 	   * @param {Object} params
@@ -1373,13 +1526,21 @@ var focusTrapDemoBundle = (function () {
 	   * @returns {Node|undefined} The next node, or `undefined` if a next node couldn't be
 	   *  determined given the current state of the trap.
 	   */
-	  var findNextNavNode = function findNextNavNode(_ref3) {
-	    var target = _ref3.target,
-	      event = _ref3.event,
-	      _ref3$isBackward = _ref3.isBackward,
-	      isBackward = _ref3$isBackward === void 0 ? false : _ref3$isBackward;
+	  var findNextNavNode = function findNextNavNode(_ref4) {
+	    var target = _ref4.target,
+	      event = _ref4.event,
+	      _ref4$isBackward = _ref4.isBackward,
+	      isBackward = _ref4$isBackward === void 0 ? false : _ref4$isBackward;
 	    target = target || getActualTarget(event);
 	    updateTabbableNodes();
+	    if (globalTabOrderEnabled) {
+	      // The opt-in mode uses one flat global sequence for every navigation
+	      // path (Tab, Shift+Tab, custom nav keys, and focus-in re-entry).
+	      return findGlobalNavNode({
+	        target: target,
+	        isBackward: isBackward
+	      });
+	    }
 	    var destinationNode = null;
 	    if (state.tabbableGroups.length > 0) {
 	      // make sure the target is actually contained in a group
@@ -1401,11 +1562,11 @@ var focusTrapDemoBundle = (function () {
 	        // REVERSE
 
 	        // is the target the first tabbable node in a group?
-	        var startOfGroupIndex = state.tabbableGroups.findIndex(function (_ref4) {
-	          var firstTabbableNode = _ref4.firstTabbableNode;
+	        var startOfGroupIndex = state.tabbableGroups.findIndex(function (_ref5) {
+	          var firstTabbableNode = _ref5.firstTabbableNode;
 	          return target === firstTabbableNode;
 	        });
-	        if (startOfGroupIndex < 0 && (containerGroup.container === target || isFocusable(target, config.tabbableOptions) && !isTabbable(target, config.tabbableOptions) && !containerGroup.nextTabbableNode(target, false))) {
+	        if (startOfGroupIndex < 0 && (containerGroup.container === target || isFocusable(target, effectiveTabbableOptions) && !isTabbable(target, effectiveTabbableOptions) && !containerGroup.nextTabbableNode(target, false))) {
 	          // an exception case where the target is either the container itself, or
 	          //  a non-tabbable node that was given focus (i.e. tabindex is negative
 	          //  and user clicked on it or node was programmatically given focus)
@@ -1436,11 +1597,11 @@ var focusTrapDemoBundle = (function () {
 	        // FORWARD
 
 	        // is the target the last tabbable node in a group?
-	        var lastOfGroupIndex = state.tabbableGroups.findIndex(function (_ref5) {
-	          var lastTabbableNode = _ref5.lastTabbableNode;
+	        var lastOfGroupIndex = state.tabbableGroups.findIndex(function (_ref6) {
+	          var lastTabbableNode = _ref6.lastTabbableNode;
 	          return target === lastTabbableNode;
 	        });
-	        if (lastOfGroupIndex < 0 && (containerGroup.container === target || isFocusable(target, config.tabbableOptions) && !isTabbable(target, config.tabbableOptions) && !containerGroup.nextTabbableNode(target))) {
+	        if (lastOfGroupIndex < 0 && (containerGroup.container === target || isFocusable(target, effectiveTabbableOptions) && !isTabbable(target, effectiveTabbableOptions) && !containerGroup.nextTabbableNode(target))) {
 	          // an exception case where the target is the container itself, or
 	          //  a non-tabbable node that was given focus (i.e. tabindex is negative
 	          //  and user clicked on it or node was programmatically given focus)
@@ -1527,6 +1688,32 @@ var focusTrapDemoBundle = (function () {
 	    } else {
 	      // escaped! pull it back in to where it just left
 	      event.stopImmediatePropagation();
+	      if (globalTabOrderEnabled) {
+	        // Re-entry from an escaped / non-candidate focus uses the exact same
+	        //  global candidate sequence as Tab and Shift+Tab, recomputed for this
+	        //  round. Anchor on the MRU candidate when there is one; otherwise let
+	        //  the resolver fall back to the event target (the outside element).
+	        var globalNextNode = findNextNavNode({
+	          target: state.mostRecentlyFocusedNode,
+	          event: event,
+	          isBackward: config.isKeyBackward(state.recentNavEvent)
+	        });
+	        if (globalNextNode) {
+	          _tryFocus(globalNextNode);
+	        } else if (state.mostRecentlyFocusedNode) {
+	          _tryFocus(state.mostRecentlyFocusedNode);
+	        } else {
+	          // The effective set may be temporarily empty; don't let the recovery
+	          //  throw out of the focusin listener. The next key round recomputes.
+	          try {
+	            _tryFocus(getInitialFocusNode());
+	          } catch (_unused) {
+	            // no candidate available right now; wait for the set to recover
+	          }
+	        }
+	        state.recentNavEvent = undefined; // clear
+	        return;
+	      }
 
 	      // focus will escape if the MRU node had a positive tab index and user tried to nav forward;
 	      //  it will also escape if the MRU node had a 0 tab index and user tried to nav backward
@@ -1623,13 +1810,23 @@ var focusTrapDemoBundle = (function () {
 	    });
 	    if (destinationNode) {
 	      if (isTabEvent(event)) {
-	        // since tab natively moves focus, we wouldn't have a destination node unless we
-	        //  were on the edge of a container and had to move to the next/previous edge, in
-	        //  which case we want to prevent default to keep the browser from moving focus
-	        //  to where it normally would
+	        // In default mode a destination only exists at container edges, so
+	        //  prevent default to keep the browser from moving focus where it
+	        //  normally would. In global tab-order mode the trap owns every Tab
+	        //  move across the shared sequence, so this also suppresses the native
+	        //  order (which would include page content between the two panels).
 	        event.preventDefault();
 	      }
 	      _tryFocus(destinationNode);
+	    } else if (globalTabOrderEnabled && isTabEvent(event)) {
+	      // The effective set is temporarily empty (every candidate disabled or
+	      //  removed and no fallbackFocus): swallow the native Tab so focus cannot
+	      //  jump to the middle page content, and keep the last known node as the
+	      //  anchor. The next key round recomputes the set and recovers.
+	      event.preventDefault();
+	      if (state.mostRecentlyFocusedNode) {
+	        _tryFocus(state.mostRecentlyFocusedNode);
+	      }
 	    }
 	    // else, let the browser take care of [shift+]tab and move the focus
 	  };
@@ -1826,9 +2023,16 @@ var focusTrapDemoBundle = (function () {
 	    })) {
 	      // Refresh tabbable state before resolving initial focus because
 	      // getInitialFocusNode() may fall back to the first tabbable node in the trap.
-	      updateTabbableNodes();
-	      var initialFocusNode = getInitialFocusNode();
-	      _tryFocus(initialFocusNode);
+	      try {
+	        updateTabbableNodes();
+	        var initialFocusNode = getInitialFocusNode();
+	        _tryFocus(initialFocusNode);
+	      } catch (_unused2) {
+	        // All candidates may be temporarily gone (e.g. every button removed or
+	        //  disabled at once). The observer callback must not throw; navigation
+	        //  recomputes the effective set on the next key round and recovers once
+	        //  candidates are available again.
+	      }
 	    }
 	  };
 
@@ -2197,17 +2401,17 @@ var focusTrapDemoBundle = (function () {
 	  return trap;
 	};
 
-	var focusTrap = /*#__PURE__*/Object.freeze({
+	var repo = /*#__PURE__*/Object.freeze({
 		__proto__: null,
-		createFocusTrap: createFocusTrap$D
+		createFocusTrap: createFocusTrap$E
 	});
 
-	var require$$0 = /*@__PURE__*/getAugmentedNamespace(focusTrap);
+	var require$$0 = /*@__PURE__*/getAugmentedNamespace(repo);
 
-	var createFocusTrap$C = require$$0.createFocusTrap;
+	var createFocusTrap$D = require$$0.createFocusTrap;
 	var _default = function _default() {
 	  var container = document.getElementById('default');
-	  var focusTrap = createFocusTrap$C('#default', {
+	  var focusTrap = createFocusTrap$D('#default', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2219,7 +2423,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-default').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$B = require$$0.createFocusTrap;
+	var createFocusTrap$C = require$$0.createFocusTrap;
 	var globalTrapStack = function globalTrapStack() {
 	  var container = document.getElementById('global-trap-stack');
 	  var counter = container.querySelector('.counter');
@@ -2227,7 +2431,7 @@ var focusTrapDemoBundle = (function () {
 	  var updateCounter = function updateCounter() {
 	    counter.innerHTML = window.__trapStack.length;
 	  };
-	  var focusTrap = createFocusTrap$B('#global-trap-stack', {
+	  var focusTrap = createFocusTrap$C('#global-trap-stack', {
 	    trapStack: window.__trapStack,
 	    onPostActivate: function onPostActivate() {
 	      container.classList.add('is-active');
@@ -2243,11 +2447,11 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-global-trap-stack').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$A = require$$0.createFocusTrap;
+	var createFocusTrap$B = require$$0.createFocusTrap;
 	var animatedDialog = function animatedDialog() {
 	  var container = document.getElementById('animated-dialog');
 	  var activatedFlag = document.getElementById('animated-dialog-trap-activated');
-	  var focusTrap = createFocusTrap$A('#animated-dialog', {
+	  var focusTrap = createFocusTrap$B('#animated-dialog', {
 	    // Called before focus is sent
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
@@ -2283,13 +2487,13 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-animated-dialog').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$z = require$$0.createFocusTrap;
+	var createFocusTrap$A = require$$0.createFocusTrap;
 	var animatedTrigger = function animatedTrigger() {
 	  var container = document.getElementById('animated-trigger');
 	  var trigger = document.getElementById('activate-animated-trigger');
 	  var deactivatedFlag = document.getElementById('animated-trigger-trap-deactivated');
 	  var returnFocusCheckbox = document.getElementById('animated-trigger-returnfocus');
-	  var focusTrap = createFocusTrap$z('#animated-trigger', {
+	  var focusTrap = createFocusTrap$A('#animated-trigger', {
 	    // Called before focus is sent
 	    onActivate: function onActivate() {
 	      container.classList.add('is-active');
@@ -2325,11 +2529,11 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$y = require$$0.createFocusTrap;
+	var createFocusTrap$z = require$$0.createFocusTrap;
 	var _escapeDeactivates = function escapeDeactivates() {
 	  var container = document.getElementById('escape-deactivates');
 	  var escapeDeactivatesOption = document.getElementById('escape-deactivates-option');
-	  var focusTrap = createFocusTrap$y('#escape-deactivates', {
+	  var focusTrap = createFocusTrap$z('#escape-deactivates', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2348,7 +2552,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-escape-deactivates').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$x = require$$0.createFocusTrap;
+	var createFocusTrap$y = require$$0.createFocusTrap;
 	var escapeKeyCancelation = function escapeKeyCancelation() {
 	  var container = document.getElementById('escape-key-cancelation');
 	  var escapeCancelingInput = document.getElementById('escape-handling-input');
@@ -2357,7 +2561,7 @@ var focusTrapDemoBundle = (function () {
 	      event.preventDefault();
 	    }
 	  });
-	  var focusTrap = createFocusTrap$x('#escape-key-cancelation', {
+	  var focusTrap = createFocusTrap$y('#escape-key-cancelation', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2372,7 +2576,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-escape-key-cancelation').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$w = require$$0.createFocusTrap;
+	var createFocusTrap$x = require$$0.createFocusTrap;
 	var initialElementNoEscape = function initialElementNoEscape() {
 	  var container = document.getElementById('iene');
 	  var activateTrigger = document.getElementById('activate-iene');
@@ -2381,7 +2585,7 @@ var focusTrapDemoBundle = (function () {
 	  var initialize = function initialize(_ref) {
 	    var _ref$initialFocus = _ref.initialFocus,
 	      initialFocus = _ref$initialFocus === void 0 ? '#focused-input' : _ref$initialFocus;
-	    return createFocusTrap$w(container, {
+	    return createFocusTrap$x(container, {
 	      onActivate: function onActivate() {
 	        return container.classList.add('is-active');
 	      },
@@ -2418,11 +2622,11 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$v = require$$0.createFocusTrap;
+	var createFocusTrap$w = require$$0.createFocusTrap;
 	var trickyInitialFocus = function trickyInitialFocus() {
 	  var container = document.getElementById('tif');
 	  var focusable = document.getElementById('tif-hide-focusable');
-	  var focusTrap = createFocusTrap$v(container, {
+	  var focusTrap = createFocusTrap$w(container, {
 	    fallbackFocus: container,
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
@@ -2441,7 +2645,7 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$u = require$$0.createFocusTrap;
+	var createFocusTrap$v = require$$0.createFocusTrap;
 	var initialSelectorWithFallback = function initialSelectorWithFallback() {
 	  var container = document.getElementById('iswf');
 	  var activateTrigger = document.getElementById('activate-iswf');
@@ -2450,7 +2654,7 @@ var focusTrapDemoBundle = (function () {
 	  var button = document.getElementById('initial-focus-btn-iswf');
 	  var buttonParent = button.parentNode;
 	  var initialize = function initialize() {
-	    return createFocusTrap$u(container, {
+	    return createFocusTrap$v(container, {
 	      onActivate: function onActivate() {
 	        return container.classList.add('is-active');
 	      },
@@ -2481,10 +2685,10 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$t = require$$0.createFocusTrap;
+	var createFocusTrap$u = require$$0.createFocusTrap;
 	var initiallyFocusedContainer = function initiallyFocusedContainer() {
 	  var container = document.getElementById('ifc');
-	  var focusTrap = createFocusTrap$t('#ifc', {
+	  var focusTrap = createFocusTrap$u('#ifc', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2500,11 +2704,11 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-ifc').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$s = require$$0.createFocusTrap;
+	var createFocusTrap$t = require$$0.createFocusTrap;
 	var hiddenTreasures = function hiddenTreasures() {
 	  var container = document.getElementById('ht');
 	  var more = document.getElementById('ht-more');
-	  var focusTrap = createFocusTrap$s(container, {
+	  var focusTrap = createFocusTrap$t(container, {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2521,7 +2725,7 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$r = require$$0.createFocusTrap;
+	var createFocusTrap$s = require$$0.createFocusTrap;
 	var nested = function nested() {
 	  var primary = document.getElementById('nested');
 	  var nested = document.getElementById('nested-nested');
@@ -2531,7 +2735,7 @@ var focusTrapDemoBundle = (function () {
 	  primary.dataset.ftTestPrimaryOnPostPauseCalledTimes = 0;
 	  primary.dataset.ftTestPrimaryOnUnpauseCalledTimes = 0;
 	  primary.dataset.ftTestPrimaryOnPostUnpauseCalledTimes = 0;
-	  var primaryFocusTrap = createFocusTrap$r('#nested', {
+	  var primaryFocusTrap = createFocusTrap$s('#nested', {
 	    onDeactivate: function onDeactivate() {
 	      return primary.style.display = 'none';
 	    },
@@ -2548,7 +2752,7 @@ var focusTrapDemoBundle = (function () {
 	      return primary.dataset.ftTestPrimaryOnPostUnpauseCalledTimes++;
 	    }
 	  });
-	  var nestedFocusTrap = createFocusTrap$r('#nested-nested', {
+	  var nestedFocusTrap = createFocusTrap$s('#nested-nested', {
 	    onDeactivate: function onDeactivate() {
 	      nested.style.display = 'none';
 	    }
@@ -2565,16 +2769,16 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('nested-deactivate-nested').addEventListener('click', nestedFocusTrap.deactivate);
 	};
 
-	var createFocusTrap$q = require$$0.createFocusTrap;
+	var createFocusTrap$r = require$$0.createFocusTrap;
 	var sibling = function sibling() {
 	  var container = document.getElementById('sibling-first');
 	  var second = document.getElementById('sibling-second');
-	  var firstFocusTrap = createFocusTrap$q('#sibling-first', {
+	  var firstFocusTrap = createFocusTrap$r('#sibling-first', {
 	    onDeactivate: function onDeactivate() {
 	      return container.classList.remove('is-active');
 	    }
 	  });
-	  var secondFocusTrap = createFocusTrap$q('#sibling-second', {
+	  var secondFocusTrap = createFocusTrap$r('#sibling-second', {
 	    onDeactivate: function onDeactivate() {
 	      second.style.display = 'none';
 	      second.classList.remove('is-active');
@@ -2593,10 +2797,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-second-sibling').addEventListener('click', secondFocusTrap.deactivate);
 	};
 
-	var createFocusTrap$p = require$$0.createFocusTrap;
+	var createFocusTrap$q = require$$0.createFocusTrap;
 	var inputActivation = function inputActivation() {
 	  var container = document.getElementById('input-activation');
-	  var focusTrap = createFocusTrap$p(container, {
+	  var focusTrap = createFocusTrap$q(container, {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2608,10 +2812,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-input-activation').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$o = require$$0.createFocusTrap;
+	var createFocusTrap$p = require$$0.createFocusTrap;
 	var container = document.getElementById('delay');
 	var delay = function delay() {
-	  var focusTrap = createFocusTrap$o(container, {
+	  var focusTrap = createFocusTrap$p(container, {
 	    onActivate: function onActivate() {
 	      container.style.opacity = '1';
 	      container.classList.add('is-active');
@@ -2645,10 +2849,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('close-button-delay').addEventListener('click', hideContainer);
 	};
 
-	var createFocusTrap$n = require$$0.createFocusTrap;
+	var createFocusTrap$o = require$$0.createFocusTrap;
 	var radio = function radio() {
 	  var container = document.getElementById('radio');
-	  var focusTrap = createFocusTrap$n('#radio', {
+	  var focusTrap = createFocusTrap$o('#radio', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2660,10 +2864,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-radio').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$m = require$$0.createFocusTrap;
+	var createFocusTrap$n = require$$0.createFocusTrap;
 	var iframe = function iframe() {
 	  var container = document.getElementById('iframe');
-	  var focusTrap = createFocusTrap$m('#iframe', {
+	  var focusTrap = createFocusTrap$n('#iframe', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2675,14 +2879,14 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-iframe').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$l = require$$0.createFocusTrap;
+	var createFocusTrap$m = require$$0.createFocusTrap;
 	var allowOutsideClick = function allowOutsideClick() {
 	  var container = document.getElementById('allowoutsideclick');
 	  var trigger = document.getElementById('activate-allowoutsideclick');
 	  var active = false;
 	  var allowOutsideClick = true;
 	  function initialize() {
-	    return createFocusTrap$l('#allowoutsideclick', {
+	    return createFocusTrap$m('#allowoutsideclick', {
 	      allowOutsideClick: allowOutsideClick,
 	      escapeDeactivates: false,
 	      onActivate: function onActivate() {
@@ -2723,7 +2927,7 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$k = require$$0.createFocusTrap;
+	var createFocusTrap$l = require$$0.createFocusTrap;
 	var clickOutsideDeactivates = function clickOutsideDeactivates() {
 	  var container = document.getElementById('clickoutsidedeactivates');
 	  var trigger = document.getElementById('activate-clickoutsidedeactivates');
@@ -2735,7 +2939,7 @@ var focusTrapDemoBundle = (function () {
 	  var notice = document.createElement('span');
 	  notice.appendChild(document.createTextNode('-> Must click on checkbox to deactivate'));
 	  var initialize = function initialize() {
-	    return createFocusTrap$k('#clickoutsidedeactivates', {
+	    return createFocusTrap$l('#clickoutsidedeactivates', {
 	      returnFocusOnDeactivate: returnFocusOnDeactivate,
 	      clickOutsideDeactivates: clickOutsideDeactivates,
 	      escapeDeactivates: false,
@@ -2780,10 +2984,10 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$j = require$$0.createFocusTrap;
+	var createFocusTrap$k = require$$0.createFocusTrap;
 	var setReturnFocus = function setReturnFocus() {
 	  var container = document.getElementById('setreturnfocus');
-	  var focusTrap = createFocusTrap$j('#setreturnfocus', {
+	  var focusTrap = createFocusTrap$k('#setreturnfocus', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2796,7 +3000,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-setreturnfocus').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$i = require$$0.createFocusTrap;
+	var createFocusTrap$j = require$$0.createFocusTrap;
 	var setReturnFocusFunction = function setReturnFocusFunction() {
 	  var container = document.getElementById('setreturnfocus-function');
 	  var clickedElement;
@@ -2811,7 +3015,7 @@ var focusTrapDemoBundle = (function () {
 	    }
 	    return false;
 	  };
-	  var focusTrap = createFocusTrap$i('#setreturnfocus-function', {
+	  var focusTrap = createFocusTrap$j('#setreturnfocus-function', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -2833,10 +3037,10 @@ var focusTrapDemoBundle = (function () {
 	  document.querySelector('#deactivate-setreturnfocus-function > #no-focus').addEventListener('click', handleDeactivate);
 	};
 
-	var createFocusTrap$h = require$$0.createFocusTrap;
+	var createFocusTrap$i = require$$0.createFocusTrap;
 	var noDelay = function noDelay() {
 	  var container = document.getElementById('no-delay');
-	  var focusTrap = createFocusTrap$h(container, {
+	  var focusTrap = createFocusTrap$i(container, {
 	    delayInitialFocus: false,
 	    onActivate: function onActivate() {
 	      container.style.opacity = '1';
@@ -2873,11 +3077,11 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('close-button-no-delay').addEventListener('click', hideContainer);
 	};
 
-	var createFocusTrap$g = require$$0.createFocusTrap;
+	var createFocusTrap$h = require$$0.createFocusTrap;
 	var multipleElements = function multipleElements() {
 	  var container = document.getElementById('multipleelements');
 	  var selectors = ['#multipleelements-1', '#multipleelements-3'];
-	  var focusTrap = createFocusTrap$g(selectors, {
+	  var focusTrap = createFocusTrap$h(selectors, {
 	    clickOutsideDeactivates: true,
 	    onActivate: function onActivate() {
 	      container.classList.add('is-active');
@@ -2900,11 +3104,11 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$f = require$$0.createFocusTrap;
+	var createFocusTrap$g = require$$0.createFocusTrap;
 	var multipleElementsDelete = function multipleElementsDelete() {
 	  var container = document.getElementById('multipleelements-delete');
 	  var selectors = ['#multipleelements-delete-1', '#multipleelements-delete-2'];
-	  var focusTrap = createFocusTrap$f(selectors, {
+	  var focusTrap = createFocusTrap$g(selectors, {
 	    allowOutsideClick: function allowOutsideClick(event) {
 	      return event.target.id === 'deactivate-multipleelements-delete';
 	    },
@@ -2932,11 +3136,11 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$e = require$$0.createFocusTrap;
+	var createFocusTrap$f = require$$0.createFocusTrap;
 	var multipleElementsDeleteAll = function multipleElementsDeleteAll() {
 	  var container = document.getElementById('multipleelements-delete-all');
 	  var selectors = ['#multipleelements-delete-all-1', '#multipleelements-delete-all-2'];
-	  var focusTrap = createFocusTrap$e(selectors, {
+	  var focusTrap = createFocusTrap$f(selectors, {
 	    fallbackFocus: '#deactivate-multipleelements-delete-all',
 	    allowOutsideClick: function allowOutsideClick(event) {
 	      return event.target.id === 'deactivate-multipleelements-delete-all';
@@ -2966,7 +3170,7 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$d = require$$0.createFocusTrap;
+	var createFocusTrap$e = require$$0.createFocusTrap;
 	var multipleElementsMultipleTraps = function multipleElementsMultipleTraps() {
 	  var container = document.getElementById('multipleelements-multipletraps');
 	  var isTrap1Active = false;
@@ -2990,7 +3194,7 @@ var focusTrapDemoBundle = (function () {
 	  };
 	  var trap1Selectors = ['#multipleelements-multipletraps-1', '#multipleelements-multipletraps-3'];
 	  var trap2Selectors = ['#multipleelements-multipletraps-2', '#multipleelements-multipletraps-4'];
-	  var focusTrap1 = createFocusTrap$d(trap1Selectors, {
+	  var focusTrap1 = createFocusTrap$e(trap1Selectors, {
 	    onActivate: function onActivate() {
 	      onActivateTrap();
 	      if (isTrap2Active) {
@@ -3009,7 +3213,7 @@ var focusTrapDemoBundle = (function () {
 	    },
 	    allowOutsideClick: allowOutsideClick
 	  });
-	  var focusTrap2 = createFocusTrap$d(trap2Selectors, {
+	  var focusTrap2 = createFocusTrap$e(trap2Selectors, {
 	    onActivate: function onActivate() {
 	      onActivateTrap();
 	      if (isTrap1Active) {
@@ -3042,7 +3246,7 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$c = require$$0.createFocusTrap;
+	var createFocusTrap$d = require$$0.createFocusTrap;
 	var multipleTrapsManualPause = function multipleTrapsManualPause() {
 	  var container = document.getElementById('multipletraps-manual-pause');
 	  var isTrap1Active = false;
@@ -3066,7 +3270,7 @@ var focusTrapDemoBundle = (function () {
 	  };
 	  var trap1Selectors = ['#multipletraps-manual-pause-1'];
 	  var trap2Selectors = ['#multipletraps-manual-pause-2'];
-	  var focusTrap1 = createFocusTrap$c(trap1Selectors, {
+	  var focusTrap1 = createFocusTrap$d(trap1Selectors, {
 	    onActivate: function onActivate() {
 	      onActivateTrap();
 	      if (isTrap2Active) {
@@ -3085,7 +3289,7 @@ var focusTrapDemoBundle = (function () {
 	    },
 	    allowOutsideClick: allowOutsideClick
 	  });
-	  var focusTrap2 = createFocusTrap$c(trap2Selectors, {
+	  var focusTrap2 = createFocusTrap$d(trap2Selectors, {
 	    onActivate: function onActivate() {
 	      onActivateTrap();
 	      if (isTrap1Active) {
@@ -3130,10 +3334,10 @@ var focusTrapDemoBundle = (function () {
 	  });
 	};
 
-	var createFocusTrap$b = require$$0.createFocusTrap;
+	var createFocusTrap$c = require$$0.createFocusTrap;
 	var arrowKeys = function arrowKeys() {
 	  var container = document.getElementById('arrow-keys');
-	  var focusTrap = createFocusTrap$b('#arrow-keys', {
+	  var focusTrap = createFocusTrap$c('#arrow-keys', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3151,7 +3355,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-arrow-keys').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$a = require$$0.createFocusTrap;
+	var createFocusTrap$b = require$$0.createFocusTrap;
 	var domRemove = function domRemove() {
 	  var container = document.getElementById('dom-remove');
 	  document.getElementById('dom-remove-button').addEventListener('click', function (event) {
@@ -3160,7 +3364,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('dom-remove-parent-button').addEventListener('click', function () {
 	    document.getElementById('dom-remove-parent-wrapper').remove();
 	  });
-	  var focusTrap = createFocusTrap$a('#dom-remove', {
+	  var focusTrap = createFocusTrap$b('#dom-remove', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3172,13 +3376,13 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-dom-remove').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$9 = require$$0.createFocusTrap;
+	var createFocusTrap$a = require$$0.createFocusTrap;
 	var isolateSubtree = function isolateSubtree() {
 	  var container = document.getElementById('isolate-subtree');
 	  var altContainer = document.getElementById('isolate-subtree-alt-container');
 	  var nestedTrapContainer = document.getElementById('isolate-subtree-nested');
 	  var secondTrapContainer = document.getElementById('isolate-subtree-sibling');
-	  var focusTrap = createFocusTrap$9([container, altContainer], {
+	  var focusTrap = createFocusTrap$a([container, altContainer], {
 	    isolateSubtrees: true,
 	    onActivate: function onActivate() {
 	      container.classList.add('is-active');
@@ -3189,7 +3393,7 @@ var focusTrapDemoBundle = (function () {
 	      altContainer.classList.remove('is-active');
 	    }
 	  });
-	  var focusTrap_ariaHidden = createFocusTrap$9([container, altContainer], {
+	  var focusTrap_ariaHidden = createFocusTrap$a([container, altContainer], {
 	    isolateSubtrees: 'aria-hidden',
 	    onActivate: function onActivate() {
 	      container.classList.add('is-active');
@@ -3200,7 +3404,7 @@ var focusTrapDemoBundle = (function () {
 	      altContainer.classList.remove('is-active');
 	    }
 	  });
-	  var nestedTrap = createFocusTrap$9(nestedTrapContainer, {
+	  var nestedTrap = createFocusTrap$a(nestedTrapContainer, {
 	    isolateSubtrees: true,
 	    onActivate: function onActivate() {
 	      nestedTrapContainer.classList.add('is-active');
@@ -3209,7 +3413,7 @@ var focusTrapDemoBundle = (function () {
 	      nestedTrapContainer.classList.remove('is-active');
 	    }
 	  });
-	  var nestedTrap_ariaHidden = createFocusTrap$9(nestedTrapContainer, {
+	  var nestedTrap_ariaHidden = createFocusTrap$a(nestedTrapContainer, {
 	    isolateSubtrees: 'aria-hidden',
 	    onActivate: function onActivate() {
 	      nestedTrapContainer.classList.add('is-active');
@@ -3218,7 +3422,7 @@ var focusTrapDemoBundle = (function () {
 	      nestedTrapContainer.classList.remove('is-active');
 	    }
 	  });
-	  var secondTrap = createFocusTrap$9(secondTrapContainer, {
+	  var secondTrap = createFocusTrap$a(secondTrapContainer, {
 	    isolateSubtrees: true,
 	    onActivate: function onActivate() {
 	      secondTrapContainer.classList.add('is-active');
@@ -3227,7 +3431,7 @@ var focusTrapDemoBundle = (function () {
 	      secondTrapContainer.classList.remove('is-active');
 	    }
 	  });
-	  var secondTrap_ariaHidden = createFocusTrap$9(secondTrapContainer, {
+	  var secondTrap_ariaHidden = createFocusTrap$a(secondTrapContainer, {
 	    isolateSubtrees: 'aria-hidden',
 	    onActivate: function onActivate() {
 	      secondTrapContainer.classList.add('is-active');
@@ -3258,7 +3462,7 @@ var focusTrapDemoBundle = (function () {
 
 	// needed for the async function we export here
 
-	var createFocusTrap$8 = require$$0.createFocusTrap;
+	var createFocusTrap$9 = require$$0.createFocusTrap;
 	var inIframe = /*#__PURE__*/function () {
 	  var _ref = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee() {
 	    var contextIframe, targetDocument, trapWrapper, focusTrap;
@@ -3282,7 +3486,7 @@ var focusTrapDemoBundle = (function () {
 	          targetDocument = contextIframe.contentWindow.document;
 	          if (targetDocument) {
 	            trapWrapper = targetDocument.getElementById('in-iframe-trap');
-	            focusTrap = createFocusTrap$8('#in-iframe-trap', {
+	            focusTrap = createFocusTrap$9('#in-iframe-trap', {
 	              document: targetDocument,
 	              onActivate: function onActivate() {
 	                return trapWrapper.classList.add('is-active');
@@ -3304,7 +3508,7 @@ var focusTrapDemoBundle = (function () {
 	  };
 	}();
 
-	var createFocusTrap$7 = require$$0.createFocusTrap;
+	var createFocusTrap$8 = require$$0.createFocusTrap;
 	var activationElementShadowDom = function activationElementShadowDom() {
 	  var CustomShadowDomButton = /*#__PURE__*/function (_HTMLElement) {
 	    function CustomShadowDomButton() {
@@ -3320,7 +3524,7 @@ var focusTrapDemoBundle = (function () {
 	    return _createClass(CustomShadowDomButton);
 	  }(/*#__PURE__*/_wrapNativeSuper(HTMLElement));
 	  var container = document.getElementById('aesd');
-	  var focusTrap = createFocusTrap$7('#aesd', {
+	  var focusTrap = createFocusTrap$8('#aesd', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3333,7 +3537,7 @@ var focusTrapDemoBundle = (function () {
 	  customElements.define('custom-shadow-dom-button', CustomShadowDomButton);
 	};
 
-	var createFocusTrap$6 = require$$0.createFocusTrap;
+	var createFocusTrap$7 = require$$0.createFocusTrap;
 	var inOpenShadowDom = function inOpenShadowDom() {
 	  var CustomButton = /*#__PURE__*/function (_HTMLElement) {
 	    function CustomButton() {
@@ -3378,7 +3582,7 @@ var focusTrapDemoBundle = (function () {
 	      });
 	      shadowEl.innerHTML = '<slot></slot>';
 	      shadowEl.appendChild(styleLinkEl);
-	      _this3.focusTrap = createFocusTrap$6(_this3, {
+	      _this3.focusTrap = createFocusTrap$7(_this3, {
 	        onActivate: function onActivate() {
 	          var content = _this3.querySelector('custom-content');
 	          content.classList.add('is-active');
@@ -3447,7 +3651,7 @@ var focusTrapDemoBundle = (function () {
 	  customElements.define('custom-content', FocusableCustomContent);
 	};
 
-	var createFocusTrap$5 = require$$0.createFocusTrap;
+	var createFocusTrap$6 = require$$0.createFocusTrap;
 	var withShadowDom = function withShadowDom() {
 	  var OpenShadowTest = /*#__PURE__*/function (_HTMLElement) {
 	    function OpenShadowTest() {
@@ -3504,7 +3708,7 @@ var focusTrapDemoBundle = (function () {
 	  var closedShadowHostEl = document.getElementById('with-shadow-dom-closed-shadow');
 	  var closedShadowEl = createClosedShadow(closedShadowHostEl);
 	  var containerEl = document.getElementById('with-shadow-dom');
-	  var focusTrap = createFocusTrap$5('#with-shadow-dom', {
+	  var focusTrap = createFocusTrap$6('#with-shadow-dom', {
 	    onActivate: function onActivate() {
 	      return containerEl.classList.add('is-active');
 	    },
@@ -3523,10 +3727,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-with-shadow-dom').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$4 = require$$0.createFocusTrap;
+	var createFocusTrap$5 = require$$0.createFocusTrap;
 	var negativeTabindex = function negativeTabindex() {
 	  var container = document.getElementById('negative-tabindex');
-	  var focusTrap = createFocusTrap$4('#negative-tabindex', {
+	  var focusTrap = createFocusTrap$5('#negative-tabindex', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3538,10 +3742,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-negative-tabindex').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$3 = require$$0.createFocusTrap;
+	var createFocusTrap$4 = require$$0.createFocusTrap;
 	var negativeTabindexLast = function negativeTabindexLast() {
 	  var container = document.getElementById('negative-tabindex-last');
-	  var focusTrap = createFocusTrap$3('#negative-tabindex-last', {
+	  var focusTrap = createFocusTrap$4('#negative-tabindex-last', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3553,10 +3757,10 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-negative-tabindex-last').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$2 = require$$0.createFocusTrap;
+	var createFocusTrap$3 = require$$0.createFocusTrap;
 	var positiveTabindex = function positiveTabindex() {
 	  var container = document.getElementById('positive-tabindex');
-	  var focusTrap = createFocusTrap$2(container, {
+	  var focusTrap = createFocusTrap$3(container, {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3568,7 +3772,7 @@ var focusTrapDemoBundle = (function () {
 	  document.getElementById('deactivate-positive-tabindex').addEventListener('click', focusTrap.deactivate);
 	};
 
-	var createFocusTrap$1 = require$$0.createFocusTrap;
+	var createFocusTrap$2 = require$$0.createFocusTrap;
 	var withOpenWebComponent = function withOpenWebComponent() {
 	  var container = document.getElementById('with-open-web-component');
 	  customElements.define('open-web-component', /*#__PURE__*/function (_HTMLElement) {
@@ -3588,7 +3792,7 @@ var focusTrapDemoBundle = (function () {
 	    }]);
 	  }(/*#__PURE__*/_wrapNativeSuper(HTMLElement)));
 	  container.innerHTML = "\n    <button>button 1</button>\n    <button>button 2</button>\n    <button>button 3</button>\n    <open-web-component></open-web-component>\n    <button>button 4</button>\n    <button>button 5</button>\n    <p>\n      <button id=\"deactivate-with-open-web-component\" aria-describedby=\"with-open-web-component-heading\">\n        deactivate trap\n      </button>\n    </p>\n  ";
-	  var focusTrap = createFocusTrap$1('#with-open-web-component', {
+	  var focusTrap = createFocusTrap$2('#with-open-web-component', {
 	    onActivate: function onActivate() {
 	      return container.classList.add('is-active');
 	    },
@@ -3601,6 +3805,124 @@ var focusTrapDemoBundle = (function () {
 	  });
 	  document.getElementById('activate-with-open-web-component').addEventListener('click', focusTrap.activate);
 	  document.getElementById('deactivate-with-open-web-component').addEventListener('click', focusTrap.deactivate);
+	};
+
+	var createFocusTrap$1 = require$$0.createFocusTrap;
+
+	// Demo for the opt-in `globalTabOrder: true` mode: one trap spans two
+	// non-adjacent panels (Panel A, then middle page content, then Panel B) and
+	// navigates a single globally ordered candidate sequence.
+	var globalTabOrder = function globalTabOrder() {
+	  var panelA = document.getElementById('gto-panel-a');
+	  var panelB = document.getElementById('gto-panel-b');
+	  if (!panelA || !panelB) {
+	    return;
+	  }
+	  var GtoSlotHost = /*#__PURE__*/function (_HTMLElement) {
+	    function GtoSlotHost() {
+	      var _this;
+	      _classCallCheck(this, GtoSlotHost);
+	      _this = _callSuper(this, GtoSlotHost);
+	      var shadowRoot = _this.attachShadow({
+	        mode: 'open'
+	      });
+	      shadowRoot.innerHTML = "\n        <button id=\"gto-shadow-only\" type=\"button\" tabindex=\"1\">shadow-only</button>\n        <div class=\"gto-slot-row\"><span>slot-a \u2192</span><slot name=\"slot-a\"></slot></div>\n        <div class=\"gto-slot-row\"><span>slot-b \u2192</span><slot name=\"slot-b\"></slot></div>\n      ";
+	      return _this;
+	    }
+	    _inherits(GtoSlotHost, _HTMLElement);
+	    return _createClass(GtoSlotHost);
+	  }(/*#__PURE__*/_wrapNativeSuper(HTMLElement));
+	  if (!customElements.get('gto-slot-host')) {
+	    customElements.define('gto-slot-host', GtoSlotHost);
+	  }
+	  var logEl = document.getElementById('gto-log');
+	  var statusEl = document.getElementById('gto-status');
+	  var snapshot = [panelA.innerHTML, panelB.innerHTML];
+	  var log = function log(message) {
+	    if (!logEl) {
+	      return;
+	    }
+	    var line = document.createElement('li');
+	    line.textContent = message;
+	    logEl.prepend(line);
+	    while (logEl.children.length > 20) {
+	      logEl.removeChild(logEl.lastChild);
+	    }
+	  };
+	  var describeNode = function describeNode(node) {
+	    if (!node) {
+	      return '(nothing)';
+	    }
+	    if (node.id) {
+	      return "#".concat(node.id);
+	    }
+	    var text = (node.textContent || '').trim().replace(/\s+/g, ' ');
+	    return text ? "\"".concat(text.slice(0, 24), "\"") : node.tagName.toLowerCase();
+	  };
+
+	  // The toolbar buttons (activate/deactivate/mutations) live outside the two
+	  //  trapped panels as demo chrome; allow outside clicks so they stay usable
+	  //  while the trap is active. Tab navigation remains bounded to the panels.
+	  var focusTrap = createFocusTrap$1([panelA, panelB], {
+	    globalTabOrder: true,
+	    allowOutsideClick: true,
+	    onActivate: function onActivate() {
+	      statusEl.textContent = 'active — Tab / Shift+Tab use the global sequence';
+	      statusEl.classList.add('is-active');
+	      log('— trap activated —');
+	    },
+	    onDeactivate: function onDeactivate() {
+	      statusEl.textContent = 'inactive';
+	      statusEl.classList.remove('is-active');
+	      log('— trap deactivated —');
+	    }
+	  });
+	  document.getElementById('activate-global-tab-order').addEventListener('click', focusTrap.activate);
+	  document.getElementById('deactivate-global-tab-order').addEventListener('click', function () {
+	    return focusTrap.deactivate({
+	      returnFocus: false
+	    });
+	  });
+	  var rearrangeButton = document.getElementById('gto-rearrange-slots');
+	  if (rearrangeButton) {
+	    rearrangeButton.addEventListener('click', function () {
+	      var slot1 = document.getElementById('gto-slot-1');
+	      var slot2 = document.getElementById('gto-slot-2');
+	      if (!slot1 || !slot2) {
+	        return;
+	      }
+	      slot1.setAttribute('slot', slot1.getAttribute('slot') === 'slot-a' ? 'slot-b' : 'slot-a');
+	      slot2.setAttribute('slot', slot2.getAttribute('slot') === 'slot-a' ? 'slot-b' : 'slot-a');
+	      log('slots rearranged — next Tab follows the new combined tree order');
+	    });
+	  }
+	  var removeButton = document.getElementById('gto-remove-candidates');
+	  if (removeButton) {
+	    removeButton.addEventListener('click', function () {
+	      panelA.innerHTML = '';
+	      panelB.innerHTML = '';
+	      log('all candidates removed — the next round sees an empty set');
+	    });
+	  }
+	  var restoreButton = document.getElementById('gto-restore-candidates');
+	  if (restoreButton) {
+	    restoreButton.addEventListener('click', function () {
+	      panelA.innerHTML = snapshot[0];
+	      panelB.innerHTML = snapshot[1];
+	      log('candidates restored — navigation recomputes the effective set');
+	    });
+	  }
+
+	  // Focus trail across the two panels, including shadow/slot-projected nodes.
+	  document.addEventListener('focusin', function (event) {
+	    var path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+	    if (!path.includes(panelA) && !path.includes(panelB)) {
+	      return;
+	    }
+	    var target = path[0] || event.target;
+	    var tabIndex = typeof target.getAttribute === 'function' ? target.getAttribute('tabindex') : null;
+	    log("focus \u2192 ".concat(describeNode(target)).concat(tabIndex !== null ? " [tabindex=".concat(tabIndex, "]") : ''));
+	  });
 	};
 
 	var createFocusTrap = require$$0.createFocusTrap;
@@ -3699,6 +4021,13 @@ var focusTrapDemoBundle = (function () {
 	// TEST MANUALLY (Cypress doesn't support Shadow DOM well)
 	// http://localhost:9966/#demo-with-open-web-component
 	withOpenWebComponent();
+
+	// Opt-in global tab order across two non-adjacent panels (positive tabindex
+	// global sort + shadow/slots + recovery). Covered by unit tests in
+	// test/suites/globalTabOrder.test.js and a standalone demo at
+	// demo/global-tab-order.html.
+	// http://localhost:9966/#demo-global-tab-order
+	globalTabOrder();
 
 	// TEST MANUALLY (cypress-plugin-tab doesn't support inert)
 	// http://localhost:9966/#demo-inert

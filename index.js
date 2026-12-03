@@ -132,6 +132,81 @@ const getActualTarget = function (event) {
 //  current instance use the same stack if `userOptions.trapStack` isn't specified
 const internalTrapStack = [];
 
+/**
+ * Builds the single, deduplicated tabbable sequence for a trap running in the
+ * opt-in global tab-order mode (`globalTabOrder: true`), where one trap spans
+ * multiple containers (e.g. two non-adjacent panels).
+ *
+ * The sequence follows the requested global ordering:
+ *   1. nodes with a positive `tabindex` first, sorted by ascending value;
+ *   2. nodes sharing the same positive value ordered by the caller-given
+ *      container order, then the combined light-DOM / open-ShadowRoot / slot
+ *      tree order inside that container;
+ *   3. `tabindex="0"` (and default-tabindex) nodes last, in the same
+ *      container-then-combined-tree order.
+ *
+ * Candidate discovery and filtering (visibility, `disabled`, `inert`,
+ * shadow roots, slots, radio groups, ...) is delegated entirely to tabbable's
+ * `tabbable()`/`focusable()`; the tree rank is the node's position in
+ * tabbable's tree-traversal-ordered `focusable()` result, which already merges
+ * open shadow roots and slot projections.
+ *
+ * @param {Array<{
+ *   container: HTMLElement,
+ *   tabbableNodes: Array<HTMLElement>,
+ *   focusableNodes: Array<HTMLElement>
+ * }>} containerGroups One group per caller-provided container, in caller order.
+ * @returns {Array<HTMLElement>} The globally ordered, deduplicated candidates.
+ */
+const buildGlobalTabbableOrder = function (containerGroups) {
+  /** @type {Array<{node: HTMLElement, tabIndex: number, containerIndex: number, treeRank: number}>} */
+  const entries = [];
+  const seenNodes = new Set();
+
+  containerGroups.forEach((group, containerIndex) => {
+    group.tabbableNodes.forEach((node) => {
+      // The same node can be reachable through more than one provided container
+      // (overlapping containers, or shadow/slot projections); keep the first
+      // occurrence, which belongs to the earliest container in caller order.
+      if (seenNodes.has(node)) {
+        return;
+      }
+      seenNodes.add(node);
+
+      const treeRank = group.focusableNodes.indexOf(node);
+      entries.push({
+        node,
+        tabIndex: getTabIndex(node),
+        containerIndex,
+        treeRank: treeRank === -1 ? Number.MAX_SAFE_INTEGER : treeRank,
+      });
+    });
+  });
+
+  entries.sort((a, b) => {
+    // Positive tabindexes always precede tabindex=0 / default-tabindex nodes.
+    const aPositive = a.tabIndex > 0 ? 0 : 1;
+    const bPositive = b.tabIndex > 0 ? 0 : 1;
+    if (aPositive !== bPositive) {
+      return aPositive - bPositive;
+    }
+
+    if (a.tabIndex !== b.tabIndex) {
+      return a.tabIndex - b.tabIndex;
+    }
+
+    // Equal tabindex: caller-given container order first...
+    if (a.containerIndex !== b.containerIndex) {
+      return a.containerIndex - b.containerIndex;
+    }
+
+    // ...then combined tree order within the container.
+    return a.treeRank - b.treeRank;
+  });
+
+  return entries.map((entry) => entry.node);
+};
+
 const createFocusTrap = function (elements, userOptions) {
   // SSR: a live trap shouldn't be created in this type of environment so this
   //  should be safe code to execute if the `document` option isn't specified
@@ -145,10 +220,34 @@ const createFocusTrap = function (elements, userOptions) {
     delayInitialFocus: true,
     delayReturnFocus: true,
     isolateSubtrees: false,
+    // Opt-in: navigate all containers as one globally ordered sequence instead
+    // of the legacy per-container rules (which reject positive tabindexes in
+    // multi-container traps). Defaults to `false` to preserve existing behavior.
+    globalTabOrder: false,
     isKeyForward,
     isKeyBackward,
     ...userOptions,
   };
+
+  // `globalTabOrder` is the documented opt-in switch. A few descriptive aliases
+  // and an enum form are accepted as equivalent ways to request the same mode.
+  const globalTabOrderEnabled =
+    config.globalTabOrder === true ||
+    config.globalTabIndexOrder === true ||
+    config.crossContainerTabOrder === true ||
+    config.unifiedTabOrder === true ||
+    config.multiContainerTabOrder === true ||
+    config.tabOrder === 'global' ||
+    config.tabOrder === 'global-order';
+
+  // The global mode is explicitly required to cover open ShadowRoots and slots,
+  //  so enable tabbable's combined shadow/slot traversal by default there; an
+  //  explicit `tabbableOptions.getShadowRoot` (including `false`/a custom
+  //  resolver) still wins. Default mode keeps passing the caller's options
+  //  through untouched to preserve existing behavior.
+  const effectiveTabbableOptions = globalTabOrderEnabled
+    ? { getShadowRoot: true, ...(config.tabbableOptions ?? {}) }
+    : config.tabbableOptions;
 
   const state = {
     // containers given to createFocusTrap()
@@ -179,6 +278,13 @@ const createFocusTrap = function (elements, userOptions) {
     // NOTE: same order as `containers` and `containerGroups`, but __not necessarily__
     //  the same length
     tabbableGroups: [],
+
+    // The single deduplicated, globally ordered candidate sequence used only when
+    //  the opt-in `globalTabOrder` mode is enabled. Rebuilt on every
+    //  `updateTabbableNodes()` call (i.e. before each navigation round) so it
+    //  always reflects the current effective set. Empty in default mode.
+    /** @type {Array<HTMLElement>} */
+    globalTabbableNodes: [],
 
     // references to nodes that are siblings to the ancestors of this trap's containers.
     /** @type {Set<HTMLElement>} */
@@ -359,13 +465,21 @@ const createFocusTrap = function (elements, userOptions) {
 
     if (
       node === undefined ||
-      (node && !isFocusable(node, config.tabbableOptions))
+      (node && !isFocusable(node, effectiveTabbableOptions))
     ) {
       const activeElement = getActiveElement(doc);
 
       // option not specified nor focusable: use fallback options
       if (findContainerIndex(activeElement) >= 0) {
         node = activeElement;
+      } else if (
+        globalTabOrderEnabled &&
+        state.globalTabbableNodes.length > 0
+      ) {
+        // In global tab-order mode the one ordered sequence defines the trap's
+        //  tab order, so activation starts at its first candidate (the lowest
+        //  positive tabindex across containers, or the first tabindex=0 node).
+        node = state.globalTabbableNodes[0];
       } else {
         const firstTabbableGroup = state.tabbableGroups[0];
         const firstTabbableNode =
@@ -391,12 +505,12 @@ const createFocusTrap = function (elements, userOptions) {
 
   const updateTabbableNodes = function () {
     state.containerGroups = state.containers.map((container) => {
-      const tabbableNodes = tabbable(container, config.tabbableOptions);
+      const tabbableNodes = tabbable(container, effectiveTabbableOptions);
 
       // NOTE: if we have tabbable nodes, we must have focusable nodes; focusable nodes
       //  are a superset of tabbable nodes since nodes with negative `tabindex` attributes
       //  are focusable but not tabbable
-      const focusableNodes = focusable(container, config.tabbableOptions);
+      const focusableNodes = focusable(container, effectiveTabbableOptions);
 
       const firstTabbableNode =
         tabbableNodes.length > 0 ? tabbableNodes[0] : undefined;
@@ -481,7 +595,12 @@ const createFocusTrap = function (elements, userOptions) {
     );
 
     // throw if no groups have tabbable nodes and we don't have a fallback focus node either
+    // NOTE: in global tab-order mode an empty effective set may be transient (all
+    //  candidates disabled/removed between navigation rounds); navigation handles
+    //  the empty round and recovers once candidates return, while activation still
+    //  fails loudly via `getInitialFocusNode()` if there is nothing to focus.
     if (
+      !globalTabOrderEnabled &&
       state.tabbableGroups.length <= 0 &&
       !getNodeForOption('fallbackFocus') // returning false not supported for this option
     ) {
@@ -497,7 +616,11 @@ const createFocusTrap = function (elements, userOptions) {
     //  to look at those containers in document position order rather than user-provided
     //  order (as they are treated in Focus-trap, for legacy reasons). See discussion on
     //  https://github.com/focus-trap/focus-trap/issues/375 for more details.
+    // The opt-in `globalTabOrder` mode explicitly implements the caller-ordered global
+    //  sequence across the given containers (including positive tabindexes), so it bypasses
+    //  this legacy restriction and builds its own ordered candidate list below.
     if (
+      !globalTabOrderEnabled &&
       state.containerGroups.find((g) => g.posTabIndexesFound) &&
       state.containerGroups.length > 1
     ) {
@@ -505,6 +628,10 @@ const createFocusTrap = function (elements, userOptions) {
         "At least one node with a positive tabindex was found in one of your focus-trap's multiple containers. Positive tabindexes are only supported in single-container focus-traps."
       );
     }
+
+    state.globalTabbableNodes = globalTabOrderEnabled
+      ? buildGlobalTabbableOrder(state.containerGroups)
+      : [];
   };
 
   const tryFocus = function (node) {
@@ -539,6 +666,53 @@ const createFocusTrap = function (elements, userOptions) {
   };
 
   /**
+   * Finds the next node in the single global candidate sequence used by the
+   *  opt-in `globalTabOrder` mode. The sequence has already been rebuilt by
+   *  `updateTabbableNodes()` for the current navigation round, so nodes that
+   *  were disabled, removed, or had their tabindex changed before this key was
+   *  handled are already excluded/reordered.
+   *
+   * Forward Tab, Shift+Tab, and re-entry from a non-candidate (a container or
+   *  negative-tabindex node with focus, or an element outside the trap after
+   *  an escape / candidate churn) all go through this same sequence.
+   * @param {Object} params
+   * @param {Node} [params.target] The node to navigate from; may be a
+   *  non-candidate or a node no longer in the effective set.
+   * @param {boolean} [params.isBackward] True to navigate toward the previous
+   *  node; false for forward.
+   * @returns {Node|undefined} The next global candidate, the configured
+   *  `fallbackFocus` node when the effective set is temporarily empty, or
+   *  `undefined` if no target can be determined.
+   */
+  const findGlobalNavNode = function ({ target, isBackward = false }) {
+    const nodes = state.globalTabbableNodes;
+
+    if (nodes.length === 0) {
+      // Every candidate is temporarily unavailable (all disabled/removed). Let
+      //  the caller use the configured fallback, if any; otherwise the caller
+      //  keeps focus in place and suppresses the native tab move.
+      return getNodeForOption('fallbackFocus');
+    }
+
+    const currentIndex = target ? nodes.indexOf(target) : -1;
+
+    if (currentIndex === -1) {
+      // The target is not part of this round's effective set (focus is on a
+      //  non-tabbable node such as the container itself or a tabindex=-1
+      //  element, on an element outside the two panels, or on a node that was
+      //  just disabled/removed/re-tabbied). Re-enter the shared sequence at
+      //  the edge matching the navigation direction; the loop boundary stays
+      //  inside the two containers.
+      return isBackward ? nodes[nodes.length - 1] : nodes[0];
+    }
+
+    const nextIndex =
+      (currentIndex + (isBackward ? -1 : 1) + nodes.length) % nodes.length;
+
+    return nodes[nextIndex];
+  };
+
+  /**
    * Finds the next node (in either direction) where focus should move according to a
    *  keyboard focus-in event.
    * @param {Object} params
@@ -552,6 +726,12 @@ const createFocusTrap = function (elements, userOptions) {
   const findNextNavNode = function ({ target, event, isBackward = false }) {
     target = target || getActualTarget(event);
     updateTabbableNodes();
+
+    if (globalTabOrderEnabled) {
+      // The opt-in mode uses one flat global sequence for every navigation
+      // path (Tab, Shift+Tab, custom nav keys, and focus-in re-entry).
+      return findGlobalNavNode({ target, isBackward });
+    }
 
     let destinationNode = null;
 
@@ -586,8 +766,8 @@ const createFocusTrap = function (elements, userOptions) {
         if (
           startOfGroupIndex < 0 &&
           (containerGroup.container === target ||
-            (isFocusable(target, config.tabbableOptions) &&
-              !isTabbable(target, config.tabbableOptions) &&
+            (isFocusable(target, effectiveTabbableOptions) &&
+              !isTabbable(target, effectiveTabbableOptions) &&
               !containerGroup.nextTabbableNode(target, false)))
         ) {
           // an exception case where the target is either the container itself, or
@@ -639,8 +819,8 @@ const createFocusTrap = function (elements, userOptions) {
         if (
           lastOfGroupIndex < 0 &&
           (containerGroup.container === target ||
-            (isFocusable(target, config.tabbableOptions) &&
-              !isTabbable(target, config.tabbableOptions) &&
+            (isFocusable(target, effectiveTabbableOptions) &&
+              !isTabbable(target, effectiveTabbableOptions) &&
               !containerGroup.nextTabbableNode(target)))
         ) {
           // an exception case where the target is the container itself, or
@@ -745,6 +925,35 @@ const createFocusTrap = function (elements, userOptions) {
       // escaped! pull it back in to where it just left
       event.stopImmediatePropagation();
 
+      if (globalTabOrderEnabled) {
+        // Re-entry from an escaped / non-candidate focus uses the exact same
+        //  global candidate sequence as Tab and Shift+Tab, recomputed for this
+        //  round. Anchor on the MRU candidate when there is one; otherwise let
+        //  the resolver fall back to the event target (the outside element).
+        const globalNextNode = findNextNavNode({
+          target: state.mostRecentlyFocusedNode,
+          event,
+          isBackward: config.isKeyBackward(state.recentNavEvent),
+        });
+
+        if (globalNextNode) {
+          tryFocus(globalNextNode);
+        } else if (state.mostRecentlyFocusedNode) {
+          tryFocus(state.mostRecentlyFocusedNode);
+        } else {
+          // The effective set may be temporarily empty; don't let the recovery
+          //  throw out of the focusin listener. The next key round recomputes.
+          try {
+            tryFocus(getInitialFocusNode());
+          } catch {
+            // no candidate available right now; wait for the set to recover
+          }
+        }
+
+        state.recentNavEvent = undefined; // clear
+        return;
+      }
+
       // focus will escape if the MRU node had a positive tab index and user tried to nav forward;
       //  it will also escape if the MRU node had a 0 tab index and user tried to nav backward
       //  toward a node with a positive tab index
@@ -842,13 +1051,23 @@ const createFocusTrap = function (elements, userOptions) {
     const destinationNode = findNextNavNode({ event, isBackward });
     if (destinationNode) {
       if (isTabEvent(event)) {
-        // since tab natively moves focus, we wouldn't have a destination node unless we
-        //  were on the edge of a container and had to move to the next/previous edge, in
-        //  which case we want to prevent default to keep the browser from moving focus
-        //  to where it normally would
+        // In default mode a destination only exists at container edges, so
+        //  prevent default to keep the browser from moving focus where it
+        //  normally would. In global tab-order mode the trap owns every Tab
+        //  move across the shared sequence, so this also suppresses the native
+        //  order (which would include page content between the two panels).
         event.preventDefault();
       }
       tryFocus(destinationNode);
+    } else if (globalTabOrderEnabled && isTabEvent(event)) {
+      // The effective set is temporarily empty (every candidate disabled or
+      //  removed and no fallbackFocus): swallow the native Tab so focus cannot
+      //  jump to the middle page content, and keep the last known node as the
+      //  anchor. The next key round recomputes the set and recovers.
+      event.preventDefault();
+      if (state.mostRecentlyFocusedNode) {
+        tryFocus(state.mostRecentlyFocusedNode);
+      }
     }
     // else, let the browser take care of [shift+]tab and move the focus
   };
@@ -1055,9 +1274,16 @@ const createFocusTrap = function (elements, userOptions) {
     ) {
       // Refresh tabbable state before resolving initial focus because
       // getInitialFocusNode() may fall back to the first tabbable node in the trap.
-      updateTabbableNodes();
-      const initialFocusNode = getInitialFocusNode();
-      tryFocus(initialFocusNode);
+      try {
+        updateTabbableNodes();
+        const initialFocusNode = getInitialFocusNode();
+        tryFocus(initialFocusNode);
+      } catch {
+        // All candidates may be temporarily gone (e.g. every button removed or
+        //  disabled at once). The observer callback must not throw; navigation
+        //  recomputes the effective set on the next key round and recovers once
+        //  candidates are available again.
+      }
     }
   };
 

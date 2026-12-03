@@ -1318,6 +1318,72 @@
       </p>
     </div>
 
+    <div id="demo-global-tab-order">
+      <h2 id="global-tab-order-heading">Global tab order across two non-adjacent panels</h2>
+      <p>
+        The opt-in <code>globalTabOrder: true</code> mode lets one trap span two panels that
+        are not adjacent in the page (Panel A, then the middle page content below, then
+        Panel B) and navigate them as <strong>one global sequence</strong>: positive
+        <code>tabindex</code> nodes first by ascending value; equal values ordered by the
+        caller-given container order and then the combined light-DOM / open-ShadowRoot /
+        slot tree order inside the container; finally <code>tabindex="0"</code> nodes.
+        Tab, Shift+Tab, and re-entering from a non-candidate all use the same recomputed
+        candidate set, and wrap-around stays inside the two panels.
+      </p>
+      <p>
+        Without <code>globalTabOrder: true</code> (the default), the legacy per-container
+        rules apply and a multi-container trap containing a positive-tabindex node throws,
+        as in the Positive tabindex demo above.
+      </p>
+      <p>
+        <button id="activate-global-tab-order" aria-describedby="global-tab-order-heading">
+          activate global trap
+        </button>
+        <button id="deactivate-global-tab-order" aria-describedby="global-tab-order-heading">
+          deactivate trap
+        </button>
+        <button id="gto-rearrange-slots" type="button">rearrange slots</button>
+        <button id="gto-remove-candidates" type="button">remove all candidates</button>
+        <button id="gto-restore-candidates" type="button">restore candidates</button>
+        <span id="gto-status" class="gto-status">inactive</span>
+      </p>
+      <div class="gto-grid">
+        <div id="gto-panel-a" class="trap gto-panel gto-panel-a">
+          <h3>Panel A · container order #1</h3>
+          <button id="gto-a-t1-first" type="button" tabindex="1">A · t=1 first</button>
+          <button id="gto-a-t1-second" type="button" tabindex="1">A · t=1 second</button>
+          <button id="gto-a-t2" type="button" tabindex="2">A · t=2</button>
+          <gto-slot-host id="gto-slot-host">
+            <button id="gto-slot-1" type="button" slot="slot-a" tabindex="1">slotted A-1</button>
+            <button id="gto-slot-2" type="button" slot="slot-b" tabindex="1">slotted B-2</button>
+            <button id="gto-slot-3" type="button" slot="slot-a" tabindex="1">slotted A-3</button>
+          </gto-slot-host>
+          <button id="gto-a-zero" type="button">A · default (t=0)</button>
+        </div>
+        <div id="gto-middle" class="gto-middle">
+          <h3>Middle page content · not a trap container</h3>
+          <p>Focusable content between the panels that must stay outside the sequence.</p>
+          <button id="gto-mid-t1" type="button" tabindex="1">middle · t=1 (excluded)</button>
+          <a id="gto-mid-link" href="#demo-global-tab-order">middle link (excluded)</a>
+        </div>
+        <div id="gto-panel-b" class="trap gto-panel gto-panel-b">
+          <h3>Panel B · container order #2</h3>
+          <button id="gto-b-t1" type="button" tabindex="1">B · t=1</button>
+          <button id="gto-b-t2" type="button" tabindex="2">B · t=2</button>
+          <button id="gto-b-zero" type="button">B · default (t=0)</button>
+        </div>
+      </div>
+      <div class="gto-log-wrap">
+        <h3>Focus trail (most recent first)</h3>
+        <ul id="gto-log" class="gto-log" aria-live="polite"></ul>
+      </div>
+      <p>
+        <a href="https://github.com/focus-trap/focus-trap/blob/master/docs/js/global-tab-order.js">View demo source <span class="icon" aria-hidden="true">&gt;&gt;</span></a>
+        ·
+        <a href="./global-tab-order.html">Open the standalone native-browser demo <span class="icon" aria-hidden="true">&gt;&gt;</span></a>
+      </p>
+    </div>
+
     <div id="demo-with-open-web-component">
       <h2 id="with-open-web-component-heading">With open web component</h2>
       <p>
