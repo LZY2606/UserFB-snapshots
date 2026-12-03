@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><style>
+html,body { margin:0; width:100%; height:100%; }
+foliate-view { display:block; width:800px; height:560px; }
+</style><pre id="result">PENDING</pre><script type="module">
+import { makeCheck } from './check.js'
+const output = document.querySelector('#result')
+try {
+    const mode = new URL(location).searchParams.get('mode')
+    const required = mode === 'baseline' ? ['layout','cfi','starting-gap']
+        : ['fragment-geometry','reader-relocation','reflow-anchor']
+    const check = makeCheck(required)
+    const module = await import(mode === 'baseline' ? './baseline.js' : '../tests/visible-fragments.js')
+    if (typeof module.run !== 'function') throw Error('run export is required')
+    await module.run(check)
+    output.textContent = JSON.stringify({ ok: true, groups: check.finish() })
+} catch (error) {
+    output.textContent = JSON.stringify({ ok: false, error: String(error), stack: error.stack })
+}
+</script>
