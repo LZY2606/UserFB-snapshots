@@ -40,6 +40,7 @@ terms of the MIT license. A copy of the license can be found in the file
 #include "util/options.c"
 #include "util/random.c"
 #include "util/stats.c"
+#include "util/audit-stats.c"
 #include "util/threadlocal.c"
 
 #include "arena/arena.c"

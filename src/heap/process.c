@@ -12,6 +12,7 @@ terms of the MIT license. A copy of the license can be found in the file
 #include "mimalloc/util/random.h"
 #include "mimalloc/util/stats.h"
 #include "mimalloc/util/memid.h"
+#include "mimalloc/audit_stats.h"
 #include "mimalloc/heap/page-map.h"
 #include "mimalloc/profile/pprof.h"
 #include "mimalloc/profile/sample-profile.h"
@@ -759,6 +760,7 @@ static void mi_process_init_once(void) {
   _mi_detect_cpu_features();
   _mi_options_init();        // read environment (if possible)
   _mi_stats_init();          // start timer
+  _mi_audit_stats_init();    // fixed-generation audit window (static storage, no hot-path allocation)
   _mi_os_init();             // primitive dependent
   _mi_process_metadata_init();  // after os_init so the OS page size is known
   mi_process_guard_init();   // after os_init so the OS page size is known

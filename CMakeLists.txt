@@ -94,6 +94,7 @@ set(mi_sources
     src/util/options.c
     src/util/random.c
     src/util/stats.c
+    src/util/audit-stats.c
     src/util/threadlocal.c
     src/arena/arena.c
     src/arena/arena-alloc.c

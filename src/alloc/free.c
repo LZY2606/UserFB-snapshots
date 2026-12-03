@@ -10,6 +10,7 @@ terms of the MIT license. A copy of the license can be found in the file
 
 #include "mimalloc.h"
 #include "mimalloc/types.h"
+#include "mimalloc/audit_stats.h"
 #include "mimalloc/prim/prim-tls.h"             // _mi_prim_thread_id()
 #include "mimalloc/util/stats.h"
 #include "mimalloc/arena/arena-page.h"
@@ -839,7 +840,7 @@ mi_decl_nodiscard size_t mi_thread_id_of(const void* p) mi_attr_noexcept {
 
 #if MI_SECURE>=3 && !MI_PADDING
 // linear check if the free list contains a specific element
-static bool mi_list_contains(const mi_page_t* page, const mi_block_t* list, const mi_block_t* elem, const char* list_kind) {
+static bool mi_list_contains(const mi_page_t* page, const mi_block_t* list, const mi_block_t* elem, const char* list_kind, mi_audit_settle_t* audit) {
   const size_t max_count = page->capacity;      // can never hold more blocks than the capacity
   size_t count = 0;
   while (list != NULL && count <= max_count) {  // double-free can create cycles so we limit the number of iterations
@@ -848,21 +849,27 @@ static bool mi_list_contains(const mi_page_t* page, const mi_block_t* list, cons
     count++;
   }
   if mi_unlikely(count > max_count) {
+    // The chain check reports an explicit EFAULT rejection here. Settle the
+    // single chain invocation before the error callback runs; the context's
+    // first-settle-wins guard prevents a later clean return from counting a pass.
+    _mi_audit_check_settle(audit, MI_AUDIT_OUTCOME_REJECT, EFAULT);
     _mi_error_message(EFAULT, "corrupted %s list (possibly due to a double free)\n", list_kind);
   }
   return false;
 }
 
-static mi_decl_noinline bool mi_check_double_freex(const mi_page_t* page, const mi_block_t* block) {
+static mi_decl_noinline bool mi_check_double_freex(const mi_page_t* page, const mi_block_t* block, mi_audit_settle_t* audit) {
   // The block contains a valid free list link.
   // Walk the free lists to verify positively if it is already freed
-  if (mi_list_contains(page, page->free, block, "free") ||
-      mi_list_contains(page, page->local_free, block, "local free") ||
-      mi_list_contains(page, mi_page_thread_free(page), block, "thread free"))
+  if (mi_list_contains(page, page->free, block, "free", audit) ||
+      mi_list_contains(page, page->local_free, block, "local free", audit) ||
+      mi_list_contains(page, mi_page_thread_free(page), block, "thread free", audit))
   {
+    _mi_audit_check_settle(audit, MI_AUDIT_OUTCOME_REJECT, EAGAIN);
     _mi_error_message(EAGAIN, "double free detected of block %p with size %zu\n", block, mi_page_block_size(page));
     return false;
   }
+  _mi_audit_check_settle(audit, MI_AUDIT_OUTCOME_PASS, 0);
   return true;
 }
 
@@ -878,9 +885,13 @@ static inline bool mi_block_could_be_double_free(const mi_page_t* page, const mi
 static inline bool mi_check_double_free(const mi_page_t* page, const mi_block_t* block) {
   if mi_unlikely(mi_block_could_be_double_free(page,block))  // quick check: contains a valid free list link?
   {
-    // Suspicious: the block contains a valid free list link -- maybe a double free?
+    // Suspicious: the block contains a valid free list link -- the full chain
+    // check is actually entered now. Only this path settles a check result; a
+    // free that stopped at the quick filter is not an executed full check.
+    mi_audit_settle_t audit;
+    _mi_audit_check_begin(&audit, MI_AUDIT_CHECK_FREELIST_DF, page);
     // (continue in separate function to improve code generation)
-    return mi_check_double_freex(page, block);
+    return mi_check_double_freex(page, block, &audit);
   }
   else return true;
 }
@@ -995,22 +1006,30 @@ static bool mi_verify_padding(const mi_page_t* page, const mi_block_t* block, si
 
 mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, const mi_block_t* block, bool is_guarded, size_t* usable_size) {
   if mi_unlikely(is_guarded) {
+    // Guarded blocks take the direct skip path: the padding check is not entered,
+    // so this free does not settle a check result.
     const size_t bsize = mi_page_block_size(page);
     *usable_size = (bsize - _mi_os_page_size());
     return true;
   }
   else {
+    mi_audit_settle_t audit;
+    _mi_audit_check_begin(&audit, MI_AUDIT_CHECK_PADDING, page);
     size_t wrong;
     bool is_double_free;
     if mi_unlikely(!mi_verify_padding(page,block,usable_size,&wrong,&is_double_free)) {
       if (is_double_free) {
+        // Record the rejection before the error dispatch enters the callback.
+        _mi_audit_check_settle(&audit, MI_AUDIT_OUTCOME_REJECT, EAGAIN);
         _mi_error_message(EAGAIN, "double free detected of heap block %p with size %zu\n", block, *usable_size);
       }
       else {
+        _mi_audit_check_settle(&audit, MI_AUDIT_OUTCOME_REJECT, EFAULT);
         _mi_error_message(EFAULT, "buffer overflow in heap block %p of size %zu: write after %zu bytes\n", block, *usable_size, wrong );
       }
       return false;
     }
+    _mi_audit_check_settle(&audit, MI_AUDIT_OUTCOME_PASS, 0);
     return true;
   }
 }

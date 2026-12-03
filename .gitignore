@@ -1,4 +1,5 @@
 build
+.task-build/
 ide/vs20??/*.db
 ide/vs20??/*.opendb
 ide/vs20??/*.user

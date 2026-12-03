@@ -6,11 +6,11 @@ baseline) exec bash task_support/production-baseline.sh ;;
 target)
   test -s test/audit_stats.c
   mkdir -p .task-build
-cmake -S . -B .task-build/mimalloc -DMI_BUILD_SHARED=OFF -DMI_BUILD_OBJECT=OFF -DMI_OVERRIDE=OFF -DMI_STATS=ON
+cmake -S . -B .task-build/mimalloc -DMI_BUILD_SHARED=OFF -DMI_BUILD_OBJECT=OFF -DMI_OVERRIDE=OFF -DMI_STATS=ON -DMI_PADDING=ON
 cmake --build .task-build/mimalloc --target mimalloc-static -j2
 cc -std=c11 -O2 -Iinclude -I.  -x c -c task_support/driver.c -o .task-build/driver-standard.o
 cc -std=c11 -O2 -Iinclude -I.  test/audit_stats.c .task-build/driver-standard.o  .task-build/mimalloc/libmimalloc.a -pthread -lm -o .task-build/target-standard
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-audit.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   for build in standard; do
     printf 'TARGET_BUILD %s\n' "$build"
