@@ -1,4 +1,7 @@
 ## Release History
+* **Unreleased**
+    * 💡 `FEATURE` Added opt-in `bottomSheet` mode with content / half / full dock stops calculated from `visualViewport`, preserving the selected stop across keyboard, toolbar and orientation changes
+    * 💡 `FEATURE` Handle and scroll-top drag gestures, inner-scroll handoff, `touchcancel` snap-back and drag-to-close via the existing close flow (`draggable: false` keeps every stop reachable)
 * **0.7.0**
     * 💡 `FEATURE` Added `MicroModal.closeAll()` to close all open modals at once - #338
     * 💡 `FEATURE` Added `MicroModal.initModal()` to register a modal dynamically after `init()` - #136, #354

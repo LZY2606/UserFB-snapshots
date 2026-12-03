@@ -50,6 +50,43 @@ The aim of this library is to make modal dialogs accessible and easy to include 
 
 &nbsp;
 
+## Bottom sheet mode
+
+Pass the opt-in `bottomSheet` option to render a dialog as a mobile bottom
+sheet with three dock stops — **content**, **half** and **full**. All stop
+heights are calculated from the current [`visualViewport`](https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport)
+visible height, never the layout viewport, so the soft keyboard, collapsing
+browser toolbars and orientation changes keep the focused input and the
+submit button inside the visible area. The stop level chosen by the user is
+preserved across those viewport changes.
+
+```js
+MicroModal.show('sheet-1', {
+  bottomSheet: {
+    draggable: true,          // set false to disable drag-to-close (stops still work)
+    initialStop: 'half',      // 'content' | 'half' | 'full' (default 'half')
+    halfHeight: 0.5,          // fraction of the visible height for the half stop
+    fullHeight: 0.92,         // fraction of the visible height for the full stop
+    closeThreshold: 0.25,     // visible-height fraction dragged down to close
+    closeDragDistance: 120    // …or this many px past the content stop
+  }
+})
+```
+
+Markup conventions: the sheet needs the standard `.modal__overlay` /
+`.modal__container` structure, an optional `.micromodal-sheet__handle`
+element for dragging, and a scroll region carrying the
+`.micromodal-sheet__content` class. Include `src/bottom-sheet.css` (or the
+built styles) alongside the modal styles. Ordinary centered modals are
+unaffected — the option only applies when it is present.
+
+Drag gestures inside the content area are handled by the inner scroll
+region first; the sheet only takes over once the region is scrolled to its
+top and the finger moves downward, and a gesture never flips back once
+handed over. `touchcancel` returns the sheet to the nearest stop.
+
+&nbsp;
+
 ## Installation
 
 **via npm**

@@ -22,6 +22,7 @@
     "deploy": "npm run build && npm publish",
     "docs:sync": "cp dist/micromodal.es.js docs/scripts/micromodal.js",
     "test:serve": "npx serve . --listen 1234",
+    "test:unit": "node task_support/bottom-sheet.test.cjs",
     "test:gui": "cypress open --project tests",
     "test:cli": "cypress run --project tests"
   },

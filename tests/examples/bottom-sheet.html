@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <link rel="stylesheet" href="../assets/test.css">
+  <link rel="stylesheet" href="../assets/modal.css">
+  <link rel="stylesheet" href="../assets/bottom-sheet.css">
+  <script type="module" src="../assets/modal.js"></script>
+  <title>Bottom Sheet | Tests</title>
+</head>
+
+<body>
+
+  <div>
+    <h1 class="h1">Bottom sheet tests</h1>
+
+    <div class="wrapper">
+      <button class="button" id="trigger-centered" data-micromodal-trigger="modal-centered">
+        Open ordinary centered modal
+      </button>
+    </div>
+
+    <div class="wrapper">
+      <button class="button" id="trigger-sheet" data-micromodal-trigger="sheet-1">
+        Open bottom sheet
+      </button>
+    </div>
+
+    <div class="sheet-toolbar">
+      <label>Initial stop
+        <select id="initial-stop">
+          <option value="content">content</option>
+          <option value="half" selected>half</option>
+          <option value="full">full</option>
+        </select>
+      </label>
+      <label>
+        <input type="checkbox" id="disable-drag-close">
+        disable drag-to-close
+      </label>
+      <button class="button" id="add-content">Add dynamic content</button>
+    </div>
+
+    <p class="sheet-status" id="sheet-status">sheet not open</p>
+
+    <!-- Ordinary centered modal: must keep original behavior -->
+    <div class="modal micromodal-slide" id="modal-centered" aria-hidden="true">
+      <div class="modal__overlay" tabindex="-1" data-micromodal-close>
+        <div class="modal__container" role="dialog" aria-modal="true" aria-labelledby="centered-title">
+          <header class="modal__header">
+            <h2 class="modal__title" id="centered-title">Centered modal</h2>
+            <button class="modal__close" aria-label="Close modal" data-micromodal-close></button>
+          </header>
+          <main class="modal__content">
+            <p>This dialog stays centered and is untouched by bottom sheet styles.</p>
+          </main>
+          <footer class="modal__footer">
+            <button class="modal__btn" data-micromodal-close>Close</button>
+          </footer>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom sheet -->
+    <div class="modal micromodal-slide" id="sheet-1" aria-hidden="true">
+      <div class="modal__overlay" tabindex="-1" data-micromodal-close>
+        <div class="modal__container" role="dialog" aria-modal="true" aria-labelledby="sheet-1-title">
+          <div class="micromodal-sheet__handle" aria-hidden="true"></div>
+          <header class="modal__header">
+            <h2 class="modal__title" id="sheet-1-title">Edit your profile</h2>
+            <button class="modal__close" aria-label="Close modal" data-micromodal-close></button>
+          </header>
+          <main class="modal__content micromodal-sheet__content" id="sheet-content">
+            <form id="sheet-form">
+              <div class="sheet-demo-field">
+                <label for="field-first-name">First name</label>
+                <input id="field-first-name" name="firstName" type="text" autocomplete="given-name">
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-last-name">Last name</label>
+                <input id="field-last-name" name="lastName" type="text" autocomplete="family-name">
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-email">Email</label>
+                <input id="field-email" name="email" type="email" autocomplete="email">
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-phone">Phone</label>
+                <input id="field-phone" name="phone" type="tel" autocomplete="tel">
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-country">Country</label>
+                <select id="field-country" name="country">
+                  <option>United States</option>
+                  <option>United Kingdom</option>
+                  <option>Germany</option>
+                  <option>Japan</option>
+                </select>
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-bio">Biography</label>
+                <textarea id="field-bio" name="bio" placeholder="A long field near the bottom…"></textarea>
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-notes">Notes</label>
+                <textarea id="field-notes" name="notes"></textarea>
+              </div>
+              <div class="sheet-demo-field">
+                <label for="field-website">Website</label>
+                <input id="field-website" name="website" type="url">
+              </div>
+            </form>
+          </main>
+          <footer class="modal__footer">
+            <button type="button" class="modal__btn" data-micromodal-close>Cancel</button>
+            <button type="submit" form="sheet-form" class="modal__btn modal__btn-primary" id="sheet-submit">
+              Save changes
+            </button>
+          </footer>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const status = document.getElementById('sheet-status')
+      const sheet = document.getElementById('sheet-1')
+
+      const sheetConfig = () => ({
+        bottomSheet: {
+          draggable: !document.getElementById('disable-drag-close').checked,
+          initialStop: document.getElementById('initial-stop').value
+        },
+        onShow: () => document.body.classList.add('howdy'),
+        onClose: () => document.body.classList.remove('howdy'),
+        openClass: 'open'
+      })
+
+      MicroModal.init({ openClass: 'open' })
+      // apply sheet-specific options before the first open
+      MicroModal.config('sheet-1', sheetConfig())
+
+      document.getElementById('trigger-sheet').addEventListener('click', () => {
+        MicroModal.config('sheet-1', sheetConfig())
+      })
+
+      document.getElementById('add-content').addEventListener('click', () => {
+        const field = document.createElement('div')
+        field.className = 'sheet-demo-field'
+        field.innerHTML = '<label>Extra dynamic field</label><input type="text">'
+        document.getElementById('sheet-form').appendChild(field)
+      })
+
+      document.getElementById('sheet-form').addEventListener('submit', event => {
+        event.preventDefault()
+        status.textContent = 'form submitted at stop ' + sheet.getAttribute('data-sheet-stop')
+        MicroModal.close('sheet-1')
+      })
+
+      // Reflect the active stop and visible height for manual verification.
+      const stopNames = ['content', 'half', 'full']
+      const render = () => {
+        if (sheet.getAttribute('aria-hidden') === 'false') {
+          const vv = window.visualViewport
+          const visible = vv ? Math.round(vv.height) : window.innerHeight
+          const stop = Number(sheet.getAttribute('data-sheet-stop'))
+          status.textContent = 'stop: ' + stopNames[stop] +
+            ' | visible height: ' + visible + 'px' +
+            ' | sheet height: ' + sheet.getAttribute('data-sheet-height') + 'px'
+        } else {
+          status.textContent = 'sheet not open'
+        }
+      }
+      new MutationObserver(render).observe(sheet, { attributes: true, attributeFilter: ['data-sheet-stop', 'data-sheet-height', 'aria-hidden'] })
+      window.addEventListener('resize', render)
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', render)
+    })
+  </script>
+
+</body>
+
+</html>

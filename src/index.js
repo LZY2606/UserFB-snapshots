@@ -1,4 +1,6 @@
 // MicroModal.js v0.7.3
+import BottomSheetController from './bottom-sheet.js'
+
 const MicroModal = (() => {
   'use strict'
 
@@ -38,7 +40,8 @@ const MicroModal = (() => {
       disableFocus = false,
       awaitCloseAnimation = false,
       awaitOpenAnimation = false,
-      debugMode = false
+      debugMode = false,
+      bottomSheet = false
     }) {
       // Save a reference of the modal
       this.modal = typeof targetModal === 'string' ? document.getElementById(targetModal) : targetModal
@@ -50,7 +53,15 @@ const MicroModal = (() => {
       }
 
       // Save a reference to the passed config
-      this.config = { debugMode, disableScroll, openTrigger, closeTrigger, openClass, onShow, onClose, awaitCloseAnimation, awaitOpenAnimation, disableFocus }
+      this.config = { debugMode, disableScroll, openTrigger, closeTrigger, openClass, onShow, onClose, awaitCloseAnimation, awaitOpenAnimation, disableFocus, bottomSheet }
+
+      // Bottom sheet mode is opt-in; ordinary centered modals keep their
+      // original behavior and get no controller attached.
+      this.sheetController = null
+      if (bottomSheet) {
+        this.sheetController = new BottomSheetController(this, { window, document })
+        this.sheetController.on('request-close', () => this.closeModal())
+      }
 
       // pre bind functions for event listeners
       this.showModal = this.showModal.bind(this)
@@ -89,6 +100,12 @@ const MicroModal = (() => {
     showModal (event = null) {
       if (this.modal.classList.contains(this.config.openClass)) return // guard against multiple calls
 
+      // bottomSheet can also be enabled through configModal() before show
+      if (this.config.bottomSheet && !this.sheetController) {
+        this.sheetController = new BottomSheetController(this, { window, document })
+        this.sheetController.on('request-close', () => this.closeModal())
+      }
+
       this.removeEventListeners() // clear events in case previous modal wasn't closed
 
       this.activeElement = document.activeElement
@@ -96,6 +113,7 @@ const MicroModal = (() => {
       this.modal.classList.add(this.config.openClass)
       this.toggleScrolling(false) // disable scrolling
       this.addEventListeners()
+      if (this.sheetController) this.sheetController.attach()
 
       // stores reference to active modal
       if (this.modalId && activeModals.indexOf(this.modalId) === -1) activeModals.push(this.modalId)
@@ -120,6 +138,7 @@ const MicroModal = (() => {
 
       this.modal.setAttribute('aria-hidden', 'true')
       this.removeEventListeners()
+      if (this.sheetController) this.sheetController.detach()
       this.toggleScrolling(true) // enable scrolling
 
       if (this.activeElement && this.activeElement.focus) {
@@ -140,7 +159,11 @@ const MicroModal = (() => {
       if (!this.config.disableScroll) return
       const shouldLock = !value || activeModals.length > 0
       document.body.style.overflow = shouldLock ? 'hidden' : ''
-      document.body.style.touchAction = shouldLock ? 'none' : '' // for mobile scrolling
+      // A bottom sheet needs touch gestures for its inner scroll region and
+      // handle, so never disable touch actions globally while one is open.
+      const sheetIsOpen = this.sheetController ||
+        activeModals.some(id => allModals[id] && allModals[id].sheetController)
+      document.body.style.touchAction = shouldLock && !sheetIsOpen ? 'none' : '' // for mobile scrolling
     }
 
     addEventListeners () {
