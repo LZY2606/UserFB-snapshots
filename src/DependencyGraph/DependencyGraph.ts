@@ -27,6 +27,7 @@ import {NamedExpressions} from '../NamedExpressions'
 import {Ast, collectDependencies, NamedExpressionDependency} from '../parser'
 import {ColumnsSpan, RowsSpan, Span} from '../Span'
 import {Statistics, StatType} from '../statistics'
+import {IterationController} from '../IterationController'
 import {
   ArrayFormulaVertex,
   CellVertex,
@@ -46,7 +47,7 @@ import {RangeMapping} from './RangeMapping'
 import {SheetMapping} from './SheetMapping'
 import {SheetReferenceRegistrar} from './SheetReferenceRegistrar'
 import {RawAndParsedValue} from './ValueCellVertex'
-import {TopSortResult} from './TopSort'
+import {TopSortResult, SccSubgraphResult} from './TopSort'
 import { findBoundaries } from '../Sheet'
 
 export class DependencyGraph {
@@ -66,7 +67,10 @@ export class DependencyGraph {
   ) {
     this.graph = new Graph<Vertex>(this.dependencyQueryVertices)
     this.sheetReferenceRegistrar = new SheetReferenceRegistrar(sheetMapping, addressMapping)
+    this.iterationController = new IterationController(this)
   }
+
+  public readonly iterationController: IterationController
 
   /**
    * Invariants:
@@ -612,6 +616,11 @@ export class DependencyGraph {
       return new CellError(ErrorType.REF, ErrorMessage.SheetRef)
     }
 
+    const snapshotValue = this.iterationController.read(address)
+    if (snapshotValue.found) {
+      return snapshotValue.value as InterpreterValue
+    }
+
     return this.addressMapping.getCellValue(address)
   }
 
@@ -626,6 +635,11 @@ export class DependencyGraph {
   public getScalarValue(address: SimpleCellAddress): InternalScalarValue {
     if (this.isPlaceholder(address.sheet)) {
       return new CellError(ErrorType.REF, ErrorMessage.SheetRef)
+    }
+
+    const snapshotValue = this.iterationController.read(address)
+    if (snapshotValue.found) {
+      return snapshotValue.value as InternalScalarValue
     }
 
     const value = this.addressMapping.getCellValue(address)
@@ -661,6 +675,10 @@ export class DependencyGraph {
 
   public topSortWithScc(): TopSortResult<Vertex> {
     return this.graph.topSortWithScc()
+  }
+
+  public sccSubgraphFrom(modifiedNodes: Vertex[]): SccSubgraphResult<Vertex> {
+    return this.graph.getSccSubgraphFrom(modifiedNodes)
   }
 
   public markAsVolatile(vertex: Vertex) {

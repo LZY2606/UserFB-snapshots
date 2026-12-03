@@ -5,7 +5,7 @@
 
 import { SimpleCellAddress } from '../Cell'
 import { SimpleCellRange } from '../AbsoluteCellRange'
-import { TopSort, TopSortResult } from './TopSort'
+import { TopSort, SccSubgraphResult, TopSortResult } from './TopSort'
 import { ProcessableValue } from './ProcessableValue'
 
 export type NodeId = number
@@ -276,6 +276,16 @@ export class Graph<Node extends GraphNode> {
     const topSortAlgorithm = new TopSort<Node>(this.nodesSparseArray, this.edgesSparseArray)
     const modifiedNodesIds = modifiedNodes.map(node => node.idInGraph).filter(id => id !== undefined) as NodeId[]
     return topSortAlgorithm.getTopSortedWithSccSubgraphFrom(modifiedNodesIds, operatingFunction, onCycle)
+  }
+
+  /**
+   * Returns the subgraph reachable from the modified nodes as dependency-first evaluation steps:
+   * acyclic vertices one by one and every cyclic strongly connected component as a single step.
+   */
+  public getSccSubgraphFrom(modifiedNodes: Node[]): SccSubgraphResult<Node> {
+    const topSortAlgorithm = new TopSort<Node>(this.nodesSparseArray, this.edgesSparseArray)
+    const modifiedNodesIds = modifiedNodes.map(node => node.idInGraph).filter(id => id !== undefined) as NodeId[]
+    return topSortAlgorithm.getSccSubgraphFrom(modifiedNodesIds)
   }
 
   /**

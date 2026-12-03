@@ -8,6 +8,16 @@ export interface TopSortResult<T> {
   cycled: T[],
 }
 
+export type SccSubgraphStep<T> = { kind: 'node', node: T } | { kind: 'scc', nodes: T[] }
+
+export interface SccSubgraphResult<T> {
+  /**
+   * Evaluation steps in dependency-first order: acyclic vertices are emitted one by one,
+   * while every cyclic strongly connected component is emitted as a single step.
+   */
+  steps: SccSubgraphStep<T>[],
+}
+
 // node status life cycle: undefined -> ON_STACK -> PROCESSED -> POPPED
 enum NodeVisitStatus {
   ON_STACK,
@@ -26,6 +36,8 @@ export class TopSort<T> {
   private nodeStatus: NodeVisitStatus[] = []
   private order: number[] = []
   private sccNonSingletons: boolean[] = []
+  private sccGroups: number[][] = []
+  private sccIdOf: number[] = []
   private timeCounter: number = 0
 
   constructor(
@@ -50,6 +62,18 @@ export class TopSort<T> {
     const modifiedNodeIdsReversed = modifiedNodeIds.reverse()
     modifiedNodeIdsReversed.forEach((id: number) => this.runDFS(id))
     return this.postprocess(modifiedNodeIdsReversed, onCycle, operatingFunction)
+  }
+
+  /**
+   * Runs Tarjan's algorithm and returns the reachable subgraph split into acyclic vertices and
+   * whole strongly connected components. Both are ordered so that every dependency is processed
+   * before its dependents. Unlike {@link getTopSortedWithSccSubgraphFrom}, cyclic vertices are not
+   * marked with an error here — the caller iterates each component on its own.
+   */
+  public getSccSubgraphFrom(modifiedNodeIds: number[]): SccSubgraphResult<T> {
+    const modifiedNodeIdsReversed = [...modifiedNodeIds].reverse()
+    modifiedNodeIdsReversed.forEach((id: number) => this.runDFS(id))
+    return this.postprocessScc()
   }
 
   /**
@@ -141,6 +165,12 @@ export class TopSort<T> {
 
       this.order.push(...currentSCC)
 
+      const sccIndex = this.sccGroups.length
+      currentSCC.forEach((t) => {
+        this.sccIdOf[t] = sccIndex
+      })
+      this.sccGroups.push(currentSCC)
+
       if (currentSCC.length > 1) {
         currentSCC.forEach((t) => {
           this.sccNonSingletons[t] = true
@@ -185,5 +215,40 @@ export class TopSort<T> {
     })
 
     return {sorted, cycled}
+  }
+
+  /**
+   * Postprocesses the result of Tarjan's algorithm into whole strongly connected components.
+   *
+   * `this.order` (and the order in which SCCs are discovered) lists vertices with their
+   * dependents first. Reversing gives the dependency-first evaluation order; the SCC groups are
+   * reordered the same way. Self-looping singleton vertices are reported as one-vertex components.
+   */
+  private postprocessScc(): SccSubgraphResult<T> {
+    const cyclicSccIds = new Set<number>()
+
+    this.sccGroups.forEach((group, sccIndex) => {
+      if (group.length > 1 || this.getAdjacentNodeIds(group[0]).includes(group[0])) {
+        cyclicSccIds.add(sccIndex)
+      }
+    })
+
+    const steps: SccSubgraphStep<T>[] = []
+    const emittedSccs = new Set<number>()
+
+    this.order.reverse().forEach((t: number) => {
+      const sccIndex = this.sccIdOf[t]
+      if (cyclicSccIds.has(sccIndex)) {
+        if (!emittedSccs.has(sccIndex)) {
+          emittedSccs.add(sccIndex)
+          const group = this.sccGroups[sccIndex]
+          steps.push({kind: 'scc', nodes: group.map((id) => this.nodesSparseArray[id])})
+        }
+      } else {
+        steps.push({kind: 'node', node: this.nodesSparseArray[t]})
+      }
+    })
+
+    return {steps}
   }
 }

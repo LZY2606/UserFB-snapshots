@@ -43,6 +43,18 @@ export function validateNumberToBeAtMost(value: number, paramName: string, maxim
   }
 }
 
+export function validateNumberToBePositiveInteger(value: number, paramName: string) {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new ExpectedValueOfTypeError('positive integer', paramName)
+  }
+}
+
+export function validateNumberToBeFinitePositive(value: number, paramName: string) {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new ExpectedValueOfTypeError('finite positive number', paramName)
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function configValueFromParamCheck(inputValue: any, typeCheck: (object: any) => boolean, expectedType: string, paramName: ConfigParamsList) {
   if (typeCheck(inputValue)) {

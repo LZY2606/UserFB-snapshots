@@ -445,6 +445,47 @@ export interface ConfigParams {
    * @category String
    */
   useWildcards: boolean,
+  /**
+   * When set to `true`, circular references are resolved with iterative calculation
+   * instead of producing a `#CYCLE!` error.
+   *
+   * Every strongly connected component of the dependency graph that contains a cycle is
+   * evaluated separately, starting from a zero vector. In each iteration all formulas of the
+   * component read the values from the previous iteration simultaneously, so the result does
+   * not depend on the vertex traversal order. Iteration stops when the maximum absolute change
+   * between two consecutive iterations is not greater than {@link iterationTolerance}, or after
+   * {@link iterationLimit} iterations. A component that does not converge, yields non-numeric or
+   * non-finite values, contains an error, an array formula or a volatile function is evaluated
+   * to `#CYCLE!` and the error propagates to its dependents.
+   *
+   * When set to `false`, the original `#CYCLE!` behavior is retained.
+   *
+   * @default false
+   * @category Engine
+   */
+  iterativeCalculation: boolean,
+  /**
+   * The maximum number of iterations performed for one cyclic strongly connected component
+   * when {@link iterativeCalculation} is enabled. Must be a positive integer.
+   *
+   * If the component does not converge within this many iterations, its formulas are
+   * evaluated to `#CYCLE!`.
+   *
+   * @default 1000
+   * @category Engine
+   */
+  iterationLimit: number,
+  /**
+   * The convergence tolerance used by iterative calculation when
+   * {@link iterativeCalculation} is enabled. Must be a finite positive number.
+   *
+   * A cyclic component converges once the maximum absolute difference between the values of
+   * all its formulas in two consecutive iterations is not greater than this value.
+   *
+   * @default 1e-9
+   * @category Engine
+   */
+  iterationTolerance: number,
 }
 
 export type ConfigParamsList = keyof ConfigParams

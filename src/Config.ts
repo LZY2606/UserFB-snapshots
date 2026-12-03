@@ -8,7 +8,9 @@ import {
   configValueFromParam,
   configValueFromParamCheck,
   validateNumberToBeAtLeast,
-  validateNumberToBeAtMost
+  validateNumberToBeAtMost,
+  validateNumberToBeFinitePositive,
+  validateNumberToBePositiveInteger
 } from './ArgumentSanitization'
 import {TranslatableErrorType} from './Cell'
 import {defaultParseToDateTime} from './DateTimeDefault'
@@ -82,6 +84,9 @@ export class Config implements ConfigParams, ParserConfig {
     useColumnIndex: false,
     useStats: false,
     useArrayArithmetic: false,
+    iterativeCalculation: false,
+    iterationLimit: 1000,
+    iterationTolerance: 1e-9,
   }
 
   /** @inheritDoc */
@@ -179,6 +184,12 @@ export class Config implements ConfigParams, ParserConfig {
   public readonly useWildcards: boolean
   /** @inheritDoc */
   public readonly matchWholeCell: boolean
+  /** @inheritDoc */
+  public readonly iterativeCalculation: boolean
+  /** @inheritDoc */
+  public readonly iterationLimit: number
+  /** @inheritDoc */
+  public readonly iterationTolerance: number
 
   constructor(options: Partial<ConfigParams> = {}, showDeprecatedWarns: boolean = true, notifyLicenseMessages: boolean = true) {
     const {
@@ -222,6 +233,9 @@ export class Config implements ConfigParams, ParserConfig {
       useColumnIndex,
       useRegularExpressions,
       useWildcards,
+      iterativeCalculation,
+      iterationLimit,
+      iterationTolerance,
     } = options
 
     if (showDeprecatedWarns) {
@@ -270,6 +284,11 @@ export class Config implements ConfigParams, ParserConfig {
     this.useRegularExpressions = configValueFromParam(useRegularExpressions, 'boolean', 'useRegularExpressions')
     this.useWildcards = configValueFromParam(useWildcards, 'boolean', 'useWildcards')
     this.matchWholeCell = configValueFromParam(matchWholeCell, 'boolean', 'matchWholeCell')
+    this.iterativeCalculation = configValueFromParam(iterativeCalculation, 'boolean', 'iterativeCalculation')
+    this.iterationLimit = configValueFromParam(iterationLimit, 'number', 'iterationLimit')
+    validateNumberToBePositiveInteger(this.iterationLimit, 'iterationLimit')
+    this.iterationTolerance = configValueFromParam(iterationTolerance, 'number', 'iterationTolerance')
+    validateNumberToBeFinitePositive(this.iterationTolerance, 'iterationTolerance')
     validateNumberToBeAtLeast(this.undoLimit, 'undoLimit', 0)
     validateNumberToBeAtLeast(this.maxPendingLazyTransformations, 'maxPendingLazyTransformations', 1)
     this.maxRows = configValueFromParam(maxRows, 'number', 'maxRows')
