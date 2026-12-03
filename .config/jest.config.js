@@ -11,7 +11,7 @@ module.exports = {
   globals: {
     __DEV__: true,
   },
-  setupFiles: ['dotenv/config'],
+  setupFiles: [require.resolve('./load-test-config')],
   reporters: ['default', require.resolve('../test/image-reporter.js')],
   ...jestPuppeteerDocker,
   testEnvironment: 'jest-environment-jsdom-fourteen',
