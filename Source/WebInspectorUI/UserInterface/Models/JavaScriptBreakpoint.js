@@ -25,7 +25,7 @@
 
 WI.JavaScriptBreakpoint = class JavaScriptBreakpoint extends WI.Breakpoint
 {
-    constructor(sourceCodeLocation, {contentIdentifier, resolved, disabled, condition, actions, ignoreCount, autoContinue} = {})
+    constructor(sourceCodeLocation, {contentIdentifier, resolved, disabled, condition, actions, ignoreCount, autoContinue, sourceMapResource = null, originalLineNumber = null, originalColumnNumber = null} = {})
     {
         console.assert(sourceCodeLocation instanceof WI.SourceCodeLocation, sourceCodeLocation);
         console.assert(!contentIdentifier || typeof contentIdentifier === "string", contentIdentifier);
@@ -35,6 +35,14 @@ WI.JavaScriptBreakpoint = class JavaScriptBreakpoint extends WI.Breakpoint
 
         this._id = null;
         this._sourceCodeLocation = sourceCodeLocation;
+
+        // For a breakpoint created from an original source map resource, keep the original
+        // resource and coordinates even though the single user breakpoint may be bound to
+        // several generated protocol locations. This identity never collapses into one
+        // generated location.
+        this._sourceMapResource = sourceMapResource || null;
+        this._originalLineNumber = originalLineNumber;
+        this._originalColumnNumber = originalColumnNumber;
 
         let sourceCode = this._sourceCodeLocation.sourceCode;
         if (sourceCode) {
@@ -107,6 +115,13 @@ WI.JavaScriptBreakpoint = class JavaScriptBreakpoint extends WI.Breakpoint
     get scriptIdentifier() { return this._scriptIdentifier; }
     get target() { return this._target; }
     get resolvedLocations() { return this._resolvedLocations; }
+
+    // Original source map identity for multi-generated-location breakpoints. Null for ordinary
+    // generated-script and URL breakpoints.
+    get sourceMapResource() { return this._sourceMapResource; }
+    get originalLineNumber() { return this._originalLineNumber; }
+    get originalColumnNumber() { return this._originalColumnNumber; }
+    get isSourceMapBreakpoint() { return !!this._sourceMapResource; }
 
     get displayName()
     {

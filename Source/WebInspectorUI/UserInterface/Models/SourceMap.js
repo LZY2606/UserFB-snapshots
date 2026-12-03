@@ -428,6 +428,68 @@ WI.SourceMap = class SourceMap
 
         return generatedPositionForOriginalLine.firstValue;
     }
+
+    // Returns every generated position that corresponds to the smallest original column on the
+    // given original line that is at or after `columnNumber`. Unlike `findGeneratedPosition`,
+    // a single original column can map to several generated copies (repeated mappings on the
+    // same generated line at different columns, or on different generated lines), so all of
+    // their positions are returned, de-duplicated and ordered by generated position.
+    //
+    // The search is strictly limited to `lineNumber`: it never advances to the next original
+    // line and never falls back to an earlier column. Mappings without an original position
+    // (the two-element generated-only fragments) are never candidates, and the nearest
+    // predecessor is not used to infer one. Indexed section offsets have already been folded
+    // into `this._mappings` by `fromJSON`, so ordinary v3 maps and indexed sections share this
+    // path. Range mapping extensions are intentionally not supported in this multi-position
+    // mode.
+    findGeneratedPositions(sourceURL, lineNumber, columnNumber = 0)
+    {
+        let resolvedSourceURL = sourceURL;
+        if (!this._generatedPositionForOriginalLineForURL.has(resolvedSourceURL)) {
+            // Callers normally pass the resolved identity of a `WI.SourceMapResource`
+            // (`resource.url`, which is the key used while decoding). Resolve a raw source
+            // string against the source mapping URL as a convenience.
+            let resolvedURL = absoluteURL(sourceURL, this._sourceMappingURL);
+            if (resolvedURL && this._generatedPositionForOriginalLineForURL.has(resolvedURL))
+                resolvedSourceURL = resolvedURL;
+        }
+
+        let matchingMappings = [];
+        let minimumOriginalColumn = Infinity;
+
+        for (let mapping of this._mappings) {
+            let [generatedLine, generatedColumn, mappingSourceURL, originalLine, originalColumn] = mapping;
+
+            // A generated-only fragment has no original position and cannot be a candidate.
+            if (!mappingSourceURL || mappingSourceURL !== resolvedSourceURL)
+                continue;
+            if (originalLine !== lineNumber || !Number.isInteger(originalColumn))
+                continue;
+            if (originalColumn < columnNumber)
+                continue;
+
+            matchingMappings.push([generatedLine, generatedColumn, originalColumn]);
+            if (originalColumn < minimumOriginalColumn)
+                minimumOriginalColumn = originalColumn;
+        }
+
+        if (!matchingMappings.length)
+            return [];
+
+        let positionsByKey = new Map;
+        for (let [generatedLine, generatedColumn, originalColumn] of matchingMappings) {
+            // Only the minimum eligible original column contributes. All mappings carrying that
+            // exact original column (including repeats across lines/columns) are retained.
+            if (originalColumn !== minimumOriginalColumn)
+                continue;
+
+            let key = generatedLine + ":" + generatedColumn;
+            if (!positionsByKey.has(key))
+                positionsByKey.set(key, [generatedLine, generatedColumn]);
+        }
+
+        return Array.from(positionsByKey.values()).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    }
 };
 
 WI.SourceMap._instances = new IterableWeakSet;

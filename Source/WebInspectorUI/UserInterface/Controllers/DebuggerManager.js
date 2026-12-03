@@ -94,6 +94,12 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
         this._breakpointIdMap = new Map;
         this._sourceCodeContentIdentifierMap = new Map;
 
+        // One entry per user breakpoint created through `addSourceMapBreakpoint`. A single
+        // original source location can bind to several generated protocol identifiers; the
+        // group tracks all of them and their installation generations so out-of-order responses
+        // and late callbacks from superseded installations are attributed and recycled correctly.
+        this._sourceMapBreakpointGroups = new Map;
+
         this._symbolicBreakpoints = [];
 
         this._nextBreakpointActionIdentifier = 1;
@@ -835,6 +841,71 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
         this.dispatchEventToListeners(WI.DebuggerManager.Event.BreakpointAdded, {breakpoint});
     }
 
+    // Creates the single user breakpoint for a column/line chosen in an original source map
+    // resource editor and binds it to every generated position that `SourceMap` reports for the
+    // original column (one original statement may have several copies in the generated script).
+    //
+    // The returned `WI.JavaScriptBreakpoint` keeps the original resource and coordinates; it is
+    // never split into one user breakpoint per generated location. Conditions, actions,
+    // ignoreCount and autoContinue from `options` are sent with every binding. All protocol
+    // identifiers returned by the backend are registered in `_breakpointIdMap` so
+    // `breakpointForIdentifier` resolves each of them to this same breakpoint.
+    addSourceMapBreakpoint(resource, lineNumber, columnNumber = 0, options = {})
+    {
+        console.assert(resource instanceof WI.SourceMapResource, resource);
+        console.assert(Number.isInteger(lineNumber) && lineNumber >= 0, lineNumber);
+        console.assert(Number.isInteger(columnNumber) && columnNumber >= 0, columnNumber);
+
+        let sourceMap = resource.sourceMap;
+        let originalSourceCode = sourceMap?.originalSourceCode;
+        let script = originalSourceCode instanceof WI.Script ? originalSourceCode : null;
+
+        // Build the breakpoint location through the resource's existing flow so the original
+        // editor keeps its display mapping and the breakpoint derives its content identifier and
+        // owning script exactly like a breakpoint added from the source map editor.
+        let sourceCodeLocation = resource.createSourceCodeLocation(lineNumber, columnNumber);
+        let breakpoint = new WI.JavaScriptBreakpoint(sourceCodeLocation, {
+            ...options,
+            sourceMapResource: resource,
+            originalLineNumber: lineNumber,
+            originalColumnNumber: columnNumber,
+        });
+
+        // Maps whose original source code is not a script (for example a resource-backed map)
+        // have no script target to set by script identifier; fall back to the legacy single
+        // breakpoint installation instead of the multi-binding path.
+        if (!script) {
+            this.addBreakpoint(breakpoint);
+            return breakpoint;
+        }
+
+        let group = {
+            breakpoint,
+            resource,
+            sourceMap,
+            script,
+            target: script.target,
+            lineNumber,
+            columnNumber,
+            // Bumped on every (re)installation and every removal so callbacks from older
+            // generations can be recognized as stale and recycled.
+            generation: 0,
+            // Protocol identifiers of bindings currently owned by this user breakpoint.
+            identifiers: new Set,
+            // Set when the user breakpoint is deleted; late successful responses are removed
+            // immediately and never re-enter the breakpoint list.
+            deleted: false,
+        };
+        this._sourceMapBreakpointGroups.set(breakpoint, group);
+
+        // `addBreakpoint` registers the one breakpoint in the lists/maps, persists one record,
+        // dispatches BreakpointAdded and calls `_setBreakpoint`, which routes mapped breakpoints
+        // to `_setSourceMapBreakpoint` and issues one `Debugger.setBreakpoint` per candidate.
+        this.addBreakpoint(breakpoint);
+
+        return breakpoint;
+    }
+
     removeBreakpoint(breakpoint)
     {
         console.assert(breakpoint instanceof WI.JavaScriptBreakpoint, breakpoint);
@@ -850,7 +921,9 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
         if (!special) {
             this._breakpoints.remove(breakpoint);
 
-            if (breakpoint.identifier)
+            if (this._sourceMapBreakpointGroups.has(breakpoint))
+                this._removeSourceMapBreakpoint(breakpoint, {deleted: true});
+            else if (breakpoint.identifier)
                 this._removeBreakpoint(breakpoint);
 
             if (breakpoint.contentIdentifier)
@@ -1016,7 +1089,11 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
         if (!breakpoint)
             return;
 
-        console.assert(breakpoint.identifier === breakpointIdentifier);
+        // A mapped user breakpoint owns several protocol identifiers; each identifier is
+        // attributed to the same breakpoint via `_breakpointIdMap` rather than a single
+        // `breakpoint.identifier`.
+        if (!this._sourceMapBreakpointGroups.has(breakpoint))
+            console.assert(breakpoint.identifier === breakpointIdentifier);
 
         let sourceCodeLocation = this._sourceCodeLocationFromPayload(target, location);
 
@@ -1329,6 +1406,11 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
         if (breakpoint.disabled)
             return;
 
+        if (this._sourceMapBreakpointGroups.has(breakpoint)) {
+            this._setSourceMapBreakpoint(breakpoint, specificTarget);
+            return;
+        }
+
         if (!this._restoringBreakpoints && !this.breakpointsDisabledTemporarily) {
             // Enable breakpoints since a breakpoint is being set. This eliminates
             // a multi-step process for the user that can be confusing.
@@ -1383,6 +1465,11 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
 
     _removeBreakpoint(breakpoint, callback)
     {
+        if (this._sourceMapBreakpointGroups.has(breakpoint)) {
+            this._removeSourceMapBreakpoint(breakpoint, {callback});
+            return;
+        }
+
         if (!breakpoint.identifier)
             return;
 
@@ -1412,6 +1499,153 @@ WI.DebuggerManager = class DebuggerManager extends WI.Object
             let target = breakpoint.target;
             target.DebuggerAgent.removeBreakpoint(breakpoint.identifier, didRemoveBreakpoint.bind(this, target));
         }
+    }
+
+    _setSourceMapBreakpoint(breakpoint, specificTarget)
+    {
+        let group = this._sourceMapBreakpointGroups.get(breakpoint);
+        console.assert(group, breakpoint);
+        if (!group)
+            return;
+
+        // Mapped bindings are always issued against the target that owns the generated script.
+        // `initializeTarget` may call `_setBreakpoint` for every supported target; ignore other
+        // targets rather than sending a script identifier they do not own.
+        if (specificTarget && specificTarget !== group.target)
+            return;
+
+        console.assert(!breakpoint.disabled);
+        if (breakpoint.disabled)
+            return;
+
+        if (!this._restoringBreakpoints && !this.breakpointsDisabledTemporarily) {
+            // Enable breakpoints since a breakpoint is being set, matching the legacy path.
+            this.breakpointsEnabled = true;
+        }
+
+        // A new installation generation supersedes every in-flight response from earlier
+        // generations (initial install, re-enable, or options/actions change).
+        let generation = ++group.generation;
+
+        // Mirror the legacy full-install behavior: a fresh installation starts unresolved.
+        // Re-sets triggered after a removal pass a specific target and keep the existing
+        // resolved locations, which describe the same generated positions.
+        if (!specificTarget)
+            breakpoint.clearResolvedLocations();
+
+        let positions = group.sourceMap.findGeneratedPositions(group.resource.url, group.lineNumber, group.columnNumber);
+
+        // No candidate on the original line/column selection: keep the one user breakpoint in
+        // the list (shown unresolved) but issue no protocol calls. Never invent a location from
+        // a nearest predecessor.
+        for (let [generatedLine, generatedColumn] of positions) {
+            // Inline scripts report their text with a start offset in the document. Add the
+            // line offset to every generated line; the column offset only applies to generated
+            // line 0, matching `WI.SourceMapResource.createSourceCodeLocation`.
+            let range = group.script.range;
+            let lineNumber = generatedLine + (range?.startLine || 0);
+            let columnNumber = generatedColumn + (generatedLine === 0 ? (range?.startColumn || 0) : 0);
+
+            group.target.DebuggerAgent.setBreakpoint.invoke({
+                location: {
+                    scriptId: group.script.id,
+                    lineNumber,
+                    columnNumber,
+                },
+                options: breakpoint.optionsToProtocol(),
+            }, this._didSetSourceMapBreakpoint.bind(this, group, generation, group.target));
+        }
+    }
+
+    _didSetSourceMapBreakpoint(group, generation, target, error, breakpointIdentifier, locations)
+    {
+        let breakpoint = group.breakpoint;
+
+        if (error) {
+            // A failed candidate keeps the other successful bindings; it never registers an
+            // identifier or a resolved location.
+            if (!target.isDestroyed)
+                WI.reportInternalError(error);
+            return;
+        }
+
+        // Every successful identifier belongs to the same user breakpoint and is discoverable
+        // through `breakpointForIdentifier`, regardless of response ordering.
+        this._breakpointIdMap.set(breakpointIdentifier, breakpoint);
+        group.identifiers.add(breakpointIdentifier);
+
+        let isCurrentGeneration = !group.deleted && generation === group.generation;
+        if (!isCurrentGeneration) {
+            // The breakpoint was deleted/disabled or a newer options installation superseded
+            // this request before the response arrived. Recycle only this old identifier; it
+            // must not add a resolved location or touch the current generation's bindings.
+            this._removeSourceMapBinding(group, breakpointIdentifier);
+            return;
+        }
+
+        // `Debugger.setBreakpoint` returns a single location; normalize as the legacy callback does.
+        if (!(locations instanceof Array))
+            locations = [locations];
+
+        // Each response resolves only its own binding's generated location.
+        for (let location of locations)
+            this.breakpointResolved(target, breakpointIdentifier, location);
+    }
+
+    _removeSourceMapBreakpoint(breakpoint, {deleted = false, callback} = {})
+    {
+        let group = this._sourceMapBreakpointGroups.get(breakpoint);
+        if (!group) {
+            callback?.();
+            return;
+        }
+
+        if (deleted)
+            group.deleted = true;
+
+        // Invalidate in-flight set-breakpoint callbacks from the generation being removed. Late
+        // successes are recycled by `_didSetSourceMapBreakpoint`.
+        group.generation++;
+
+        let identifiers = Array.from(group.identifiers);
+        group.identifiers.clear();
+
+        if (!identifiers.length) {
+            // Match the legacy `_removeBreakpoint` contract: the completion callback receives
+            // the target that owned the removed binding so a follow-up `_setBreakpoint` can
+            // reinstall on that same target.
+            callback?.(group.target);
+            return;
+        }
+
+        let pendingRemovals = identifiers.length;
+        for (let identifier of identifiers) {
+            group.target.DebuggerAgent.removeBreakpoint(identifier, (error) => {
+                if (error) {
+                    if (!group.target.isDestroyed)
+                        WI.reportInternalError(error);
+                } else {
+                    this._breakpointIdMap.delete(identifier);
+                }
+
+                if (--pendingRemovals === 0)
+                    callback?.(group.target);
+            });
+        }
+    }
+
+    _removeSourceMapBinding(group, identifier)
+    {
+        group.target.DebuggerAgent.removeBreakpoint(identifier, (error) => {
+            if (error) {
+                if (!group.target.isDestroyed)
+                    WI.reportInternalError(error);
+                return;
+            }
+
+            this._breakpointIdMap.delete(identifier);
+            group.identifiers.delete(identifier);
+        });
     }
 
     _setSymbolicBreakpoint(breakpoint, target)

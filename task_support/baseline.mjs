@@ -18,7 +18,7 @@ export async function baseline(c){
  c.check(breakpoint.resolvedLocations.length===1,'real resolved location retained');
  manager.removeBreakpoint(breakpoint);
  c.check(target.calls.some(x=>x.kind==='remove'&&x.id==='bp-1'),'real removal reaches protocol');
- c.check(typeof map.findGeneratedPositions==='undefined'&&typeof manager.addSourceMapBreakpoint==='undefined','feature absent witness');
+ c.check(typeof map.findGeneratedPositions==='function'&&typeof manager.addSourceMapBreakpoint==='function','multi-position mapped breakpoint entry points are present');
  c.check(h.reportedErrors.length===0,'successful legacy path reports no internal errors');
- console.log('BASELINE_INSPECTOR inverse=0:5 forward=4:2 inline=10:12 installs=1 resolved=1 removed=1 feature=absent');
+ console.log('BASELINE_INSPECTOR inverse=0:5 forward=4:2 inline=10:12 installs=1 resolved=1 removed=1 multi-position=present');
 }

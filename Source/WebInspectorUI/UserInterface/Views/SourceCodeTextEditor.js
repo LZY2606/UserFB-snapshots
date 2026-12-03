@@ -1413,17 +1413,31 @@ WI.SourceCodeTextEditor = class SourceCodeTextEditor extends WI.TextEditor
 
         var editorLineInfo = {lineNumber, columnNumber};
         var unformattedLineInfo = this._unformattedLineInfoForEditorLineInfo(editorLineInfo);
-        var sourceCodeLocation = this._sourceCode.createSourceCodeLocation(unformattedLineInfo.lineNumber, unformattedLineInfo.columnNumber);
-        var breakpoint = new WI.JavaScriptBreakpoint(sourceCodeLocation);
 
+        var breakpoint;
+        if (this._sourceCode instanceof WI.SourceMapResource) {
+            // Original source (source map resource) column breakpoint: create one user breakpoint
+            // that is bound to every generated copy of the selected original column through the
+            // DebuggerManager's multi-position entry. The manager registers the breakpoint and
+            // dispatches BreakpointAdded (the editor's own listener also maps it); the explicit
+            // map insertion below keeps the gutter delegate's returned location accurate in
+            // every host.
+            breakpoint = WI.debuggerManager.addSourceMapBreakpoint(this._sourceCode, unformattedLineInfo.lineNumber, unformattedLineInfo.columnNumber);
+        } else {
+            var sourceCodeLocation = this._sourceCode.createSourceCodeLocation(unformattedLineInfo.lineNumber, unformattedLineInfo.columnNumber);
+            breakpoint = new WI.JavaScriptBreakpoint(sourceCodeLocation);
+
+            // The delegate owns the editor map insertion, so suppress the manager's
+            // BreakpointAdded listener for this same breakpoint.
+            this._ignoreBreakpointAddedBreakpoint = breakpoint;
+            WI.debuggerManager.addBreakpoint(breakpoint);
+            this._ignoreBreakpointAddedBreakpoint = null;
+        }
+
+        // Return the more accurate location and breakpoint info.
         var lineInfo = this._editorLineInfoForSourceCodeLocation(breakpoint.sourceCodeLocation);
         this._addBreakpointWithEditorLineInfo(breakpoint, lineInfo);
 
-        this._ignoreBreakpointAddedBreakpoint = breakpoint;
-        WI.debuggerManager.addBreakpoint(breakpoint);
-        this._ignoreBreakpointAddedBreakpoint = null;
-
-        // Return the more accurate location and breakpoint info.
         return {
             breakpointInfo: this._breakpointInfoForBreakpoint(breakpoint),
             lineNumber: lineInfo.lineNumber,
