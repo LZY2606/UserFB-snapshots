@@ -29,6 +29,7 @@
     this.saveWrap_('removeFrameAt', true);
     this.saveWrap_('duplicateCurrentFrame', true);
     this.saveWrap_('duplicateFrameAt', true);
+    this.saveWrap_('duplicateLinkedFrameAt', true);
     this.saveWrap_('moveFrame', true);
     this.saveWrap_('createLayer', true);
     this.saveWrap_('duplicateCurrentLayer', true);
@@ -112,5 +113,50 @@
 
   ns.PublicPiskelController.prototype.replay = function (frame, replayData) {
     replayData.fn.apply(this.piskelController, replayData.args);
+  };
+
+  /**
+   * Split the current layer's current slot from its linked group.
+   *
+   * Unlike the generic saveWrap_ commands, this is a no-op (with NO history
+   * record and NO reset event) when the current cel is already independent:
+   * the spec requires unlinking an independent slot to leave history untouched.
+   * A valid unlink raises exactly one REPLAY state whose replay re-runs the
+   * raw controller method against the selection recorded before the action, so
+   * undo/redo rebuilds the group membership through the normal history path.
+   * @return {Boolean} true when a linked cel was actually unlinked.
+   */
+  ns.PublicPiskelController.prototype.unlinkCurrentCel = function () {
+    var rawController = this.piskelController;
+    var layerIndex = rawController.currentLayerIndex;
+    var frameIndex = rawController.currentFrameIndex;
+    var layer = rawController.getLayerAt(layerIndex);
+    var frame = layer ? layer.getFrameAt(frameIndex) : null;
+
+    if (!frame || !frame.linkGroup) {
+      // Independent cel (or invalid selection): nothing to split, no history.
+      return false;
+    }
+
+    var rawUnlink = rawController.unlinkCurrentCel;
+    var stateInfo = {
+      frameIndex : frameIndex,
+      layerIndex : layerIndex
+    };
+
+    rawController.unlinkCurrentCel();
+
+    $.publish(Events.PISKEL_SAVE_STATE, {
+      type : pskl.service.HistoryService.REPLAY,
+      scope : this,
+      replay : {
+        fn : rawUnlink,
+        args : []
+      },
+      state : stateInfo
+    });
+    $.publish(Events.PISKEL_RESET);
+
+    return true;
   };
 })();

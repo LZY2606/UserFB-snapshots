@@ -53,6 +53,31 @@ Help is always welcome !
 * **Issues** : Found a problem when using the application, want to request a feature, [open an issue](https://github.com/piskelapp/piskel/issues).
 * **Development** : Have a look at the [wiki](https://github.com/piskelapp/piskel/wiki) to set up the development environment
 
+## Linked cels
+
+Piskel supports **linked cels**: several time slots in the same layer can share
+one mutable pixel canvas, so drawing in one linked slot instantly updates all
+of them (this is shared memory, not periodic image copying).
+
+- In the frame list, each tile has a **linked duplicate** button (chain icon,
+  bottom-center): it inserts a new slot after the tile's slot and links the new
+  cel to that layer's cel. Every layer gets a corresponding linked slot.
+- Tiles belonging to a linked group show an **unlink** button (broken-chain
+  icon, top-center): it splits only that layer's current slot into an
+  independent cel. Unlinking an already-independent slot does nothing and adds
+  no history record.
+- The regular duplicate button (bottom-right) and duplicating a whole layer
+  always produce independent pixels; a duplicated layer keeps its internal
+  links but is unrelated to the source layer.
+- Link groups are per layer (identical pixels never auto-merge across slots or
+  layers), survive frame moves/deletions, and are preserved by undo/redo,
+  `.piskel` JSON files and the in-memory ArrayBuffer history snapshots.
+
+The file representation and compatibility rules are documented in
+[`docs/linked-cels-format.md`](docs/linked-cels-format.md). The Node harness
+covers the feature with `node task_support/run.cjs target`
+(`test/linked-cels.cjs` and `examples/linked-cels.cjs`).
+
 ## License
 
 Copyright 2017 Julian Descottes

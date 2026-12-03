@@ -4,9 +4,16 @@
   var ACTION = {
     SELECT : 'select',
     CLONE : 'clone',
+    LINK_CLONE : 'linkclone',
+    UNLINK_CEL : 'unlinkcel',
     DELETE : 'delete',
     NEW_FRAME : 'newframe'
   };
+
+  // Self-contained glyphs for the linked-cel tile actions (the editor's icon
+  // font does not ship a link glyph in every build).
+  var LINK_CLONE_ICON_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+  var UNLINK_CEL_ICON_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.84 12.25l1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M5.16 11.75l-1.72 1.71a5 5 0 0 0 7.07 7.07l1.72-1.71"/><line x1="4" y1="4" x2="20" y2="20"/></svg>';
 
   ns.FramesListController = function (piskelController, container) {
     this.piskelController = piskelController;
@@ -100,6 +107,17 @@
       var clonedTile = this.createPreviewTile_(index + 1);
       this.previewList.insertBefore(clonedTile, this.tiles[index].nextSibling);
       this.tiles.splice(index, 0, clonedTile);
+      this.updateScrollerOverflows();
+    } else if (action === ACTION.LINK_CLONE) {
+      // Insert a slot after this tile's slot and link its cel to this layer's
+      // cel at index (every layer gets a linked slot at the same time index).
+      this.piskelController.duplicateLinkedFrameAt(index);
+      this.updateScrollerOverflows();
+    } else if (action === ACTION.UNLINK_CEL) {
+      // The frame list only shows the current layer, so the tile index is the
+      // current slot once selected. Unlink splits just that layer/slot.
+      this.piskelController.setCurrentFrameIndex(index);
+      this.piskelController.unlinkCurrentCel();
       this.updateScrollerOverflows();
     } else if (action === ACTION.DELETE) {
       this.piskelController.removeFrameAt(index);
@@ -237,6 +255,9 @@
     previewTileRoot.setAttribute('data-tile-hash', currentFrame.getHash());
     previewTileRoot.setAttribute('data-tile-action', ACTION.SELECT);
     previewTileRoot.classList.add('preview-tile');
+    if (currentFrame.isLinked && currentFrame.isLinked()) {
+      previewTileRoot.classList.add('linked-cel-tile');
+    }
     if (this.piskelController.getCurrentFrame() == currentFrame) {
       previewTileRoot.classList.add('selected');
     }
@@ -266,9 +287,35 @@
     cloneFrameButton.setAttribute('data-placement', 'right');
     cloneFrameButton.setAttribute('data-tile-number', tileNumber);
     cloneFrameButton.setAttribute('data-tile-action', ACTION.CLONE);
-    cloneFrameButton.setAttribute('title', 'Duplicate this frame');
+    cloneFrameButton.setAttribute('title', 'Duplicate this frame (independent copy)');
     cloneFrameButton.className = 'tile-overlay duplicate-frame-action icon-frame-duplicate-white';
     previewTileRoot.appendChild(cloneFrameButton);
+
+    // Add linked-duplicate button: the new slot shares this layer's cel.
+    var linkCloneButton = document.createElement('button');
+    linkCloneButton.setAttribute('rel', 'tooltip');
+    linkCloneButton.setAttribute('data-placement', 'right');
+    linkCloneButton.setAttribute('data-tile-number', tileNumber);
+    linkCloneButton.setAttribute('data-tile-action', ACTION.LINK_CLONE);
+    linkCloneButton.setAttribute('title', 'Linked duplicate: insert a slot sharing this cel (edits stay in sync)');
+    linkCloneButton.setAttribute('aria-label', 'Linked duplicate frame ' + (tileNumber + 1));
+    linkCloneButton.className = 'tile-overlay link-clone-frame-action';
+    linkCloneButton.innerHTML = LINK_CLONE_ICON_SVG;
+    previewTileRoot.appendChild(linkCloneButton);
+
+    // Add unlink button only for slots that belong to a linked-cel group.
+    if (currentFrame.isLinked && currentFrame.isLinked()) {
+      var unlinkCelButton = document.createElement('button');
+      unlinkCelButton.setAttribute('rel', 'tooltip');
+      unlinkCelButton.setAttribute('data-placement', 'right');
+      unlinkCelButton.setAttribute('data-tile-number', tileNumber);
+      unlinkCelButton.setAttribute('data-tile-action', ACTION.UNLINK_CEL);
+      unlinkCelButton.setAttribute('title', 'Unlink this cel: make this slot an independent copy');
+      unlinkCelButton.setAttribute('aria-label', 'Unlink linked cel at frame ' + (tileNumber + 1));
+      unlinkCelButton.className = 'tile-overlay unlink-frame-action linked-cel-action';
+      unlinkCelButton.innerHTML = UNLINK_CEL_ICON_SVG;
+      previewTileRoot.appendChild(unlinkCelButton);
+    }
 
     // Add delete button
     var deleteButton = document.createElement('button');

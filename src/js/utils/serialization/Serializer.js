@@ -76,7 +76,40 @@
       }
 
       layerToSerialize.chunks = chunks;
+
+      // Linked-cel groups, scoped to this layer. Each entry is the ascending
+      // list of frame indices sharing one mutable cel. Groups with a single
+      // member carry no relationship and are omitted (the slot is independent
+      // on load). See docs/linked-cels-format.md for the file format.
+      layerToSerialize.linkedCels = ns.Serializer.serializeLinkedCels(layer);
+
       return JSON.stringify(layerToSerialize);
+    },
+
+    /**
+     * Collect the linked-cel groups of a layer as arrays of ascending frame
+     * indices. Frames sharing the same LinkGroup object are grouped together.
+     * Pixel equality is never used: identical but independent cels are not
+     * merged.
+     */
+    serializeLinkedCels : function (layer) {
+      var groupMembers = {};
+      var groupOrder = [];
+      layer.getFrames().forEach(function (frame, index) {
+        if (frame.linkGroup) {
+          var groupId = frame.linkGroup.id;
+          if (!groupMembers[groupId]) {
+            groupMembers[groupId] = [];
+            groupOrder.push(groupId);
+          }
+          groupMembers[groupId].push(index);
+        }
+      });
+      return groupOrder.map(function (groupId) {
+        return groupMembers[groupId];
+      }).filter(function (indices) {
+        return indices.length > 1;
+      });
     },
 
     serializeFramesToBase64 : function (frames) {

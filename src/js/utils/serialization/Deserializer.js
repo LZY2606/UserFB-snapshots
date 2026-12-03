@@ -74,6 +74,14 @@
       return deferred.promise;
     })).then(function () {
       frames.forEach(layer.addFrame.bind(layer));
+
+      // Restore linked-cel groups for this layer. Files written before this
+      // feature (or without linkedCels) simply skip this and every slot stays
+      // independent, even when several decoded images are pixel-identical.
+      if (Array.isArray(layerData.linkedCels)) {
+        layer.applyLinkedCels(layerData.linkedCels);
+      }
+
       this.layers_[index] = layer;
       this.onLayerLoaded_();
     }.bind(this)).catch(function (error) {

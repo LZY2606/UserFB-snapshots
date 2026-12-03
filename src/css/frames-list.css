@@ -149,6 +149,51 @@
    cursor: pointer;
 }
 
+/* Linked-cel actions: extra 30px slots in the free middle of the top/bottom
+   edges, between the existing count/delete (top) and drag/duplicate (bottom). */
+.preview-tile .tile-overlay.link-clone-frame-action,
+.preview-tile .tile-overlay.unlink-frame-action {
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   padding: 0;
+   cursor: pointer;
+}
+
+.preview-tile .tile-overlay.link-clone-frame-action {
+   bottom: 0;
+   left: 30px;
+   border-top-right-radius: 3px;
+   border-top-left-radius: 3px;
+}
+
+.preview-tile .tile-overlay.unlink-frame-action {
+   top: 0;
+   left: 30px;
+   border-bottom-right-radius: 3px;
+   border-bottom-left-radius: 3px;
+   background-color: rgba(46, 116, 209, 0.85);
+   /* Linked slots expose the unlink action even without hover so the group
+      membership is discoverable. */
+   opacity: 0.9;
+}
+
+.preview-tile:hover .tile-overlay.unlink-frame-action {
+   opacity: 1;
+}
+
+.preview-tile.linked-cel-tile {
+   border-color: #3d7bd6;
+}
+
+.preview-tile.linked-cel-tile:hover {
+   border-color: #6ea3ec;
+}
+
+.preview-tile.linked-cel-tile.selected {
+   border-color: var(--highlight-color);
+}
+
 .preview-tile .tile-overlay.dnd-action {
    bottom: 0;
    left: 0;

@@ -3,10 +3,16 @@
 
   ns.LayerUtils = {
     clone : function (layer) {
+      // frame.clone() gives every slot its own pixel copy (normal duplication).
       var clonedFrames = layer.getFrames().map(function (frame) {
         return frame.clone();
       });
-      return pskl.model.Layer.fromFrames(layer.getName() + ' (clone)', clonedFrames);
+      var clonedLayer = pskl.model.Layer.fromFrames(layer.getName() + ' (clone)', clonedFrames);
+      // Rebuild the layer's internal linked-cel groups among the clones. The
+      // new groups use the cloned pixel buffers, so the cloned layer keeps its
+      // linkage but is fully independent from the source layer.
+      clonedLayer.copyLinkGroupsFrom(layer);
+      return clonedLayer;
     },
 
     mergeLayers : function (layerA, layerB) {

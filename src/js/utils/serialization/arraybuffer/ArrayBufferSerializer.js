@@ -1,6 +1,60 @@
 (function () {
   var ns = $.namespace('pskl.utils.serialization.arraybuffer');
 
+  // Linked-cel trailer marker. The trailer is appended after all legacy layer
+  // regions and is addressed in Uint16 words from the cursor right after the
+  // last layer region:
+  //   word[0] = 0x4e4c ("LN" bytes 4c 4e), word[1] = 0x434b ("KC" bytes 4b 43)
+  //   word[2] = trailer version (1), word[3] = linked layer count
+  // Per linked layer: layer index word, group count word.
+  // Per group: member count word then ascending frame index words.
+  // Groups are local to a layer; groups with < 2 members are omitted.
+  var LINK_TRAILER_MAGIC_LOW = 0x4e4c;
+  var LINK_TRAILER_MAGIC_HIGH = 0x434b;
+  var LINK_TRAILER_VERSION = 1;
+
+  /**
+   * Collect the linked-cel groups of every layer that contains at least one
+   * group with 2+ members. @private
+   */
+  function collectLinkedCelLayers(piskel) {
+    var linkedLayers = [];
+    piskel.getLayers().forEach(function (layer, layerIndex) {
+      var groupMembers = {};
+      var groupOrder = [];
+      layer.getFrames().forEach(function (frame, frameIndex) {
+        if (frame.linkGroup) {
+          var groupId = frame.linkGroup.id;
+          if (!groupMembers[groupId]) {
+            groupMembers[groupId] = [];
+            groupOrder.push(groupId);
+          }
+          groupMembers[groupId].push(frameIndex);
+        }
+      });
+      var groups = groupOrder.map(function (groupId) {
+        return groupMembers[groupId];
+      }).filter(function (indices) {
+        return indices.length > 1;
+      });
+      if (groups.length) {
+        linkedLayers.push({layerIndex : layerIndex, groups : groups});
+      }
+    });
+    return linkedLayers;
+  }
+
+  function calculateLinkTrailerWordCount(linkedLayers) {
+    var words = 4; // 2 magic words + version + linked layer count
+    linkedLayers.forEach(function (linkedLayer) {
+      words += 2; // layer index + group count
+      linkedLayer.groups.forEach(function (members) {
+        words += 1 + members.length; // member count + frame indices
+      });
+    });
+    return words;
+  }
+
   /**
    * The array buffer serialization-deserialization should only be used when when backing
    * up the animation in memory. If you actually need to dump the animation to a string
@@ -81,6 +135,10 @@
           bytes++;
         }
       }
+
+      // Linked-cel trailer (always emitted so new buffers are distinguishable
+      // from legacy ones, even when there are no linked groups).
+      bytes += calculateLinkTrailerWordCount(collectLinkedCelLayers(piskel)) * 2;
 
       return bytes;
     },
@@ -176,6 +234,26 @@
 
         layerStartIndex += Math.ceil(5 + layerNameLength + (dataUriLength / 2));
       }
+
+      /********/
+      /* LINK TRAILER */
+      /********/
+      var linkedCelLayers = collectLinkedCelLayers(piskel);
+      var trailerIndex = layerStartIndex;
+      arr16[trailerIndex++] = LINK_TRAILER_MAGIC_LOW;
+      arr16[trailerIndex++] = LINK_TRAILER_MAGIC_HIGH;
+      arr16[trailerIndex++] = LINK_TRAILER_VERSION;
+      arr16[trailerIndex++] = linkedCelLayers.length;
+      linkedCelLayers.forEach(function (linkedLayer) {
+        arr16[trailerIndex++] = linkedLayer.layerIndex;
+        arr16[trailerIndex++] = linkedLayer.groups.length;
+        linkedLayer.groups.forEach(function (members) {
+          arr16[trailerIndex++] = members.length;
+          members.forEach(function (frameIndex) {
+            arr16[trailerIndex++] = frameIndex;
+          });
+        });
+      });
 
       return buffer;
     }

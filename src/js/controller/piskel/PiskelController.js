@@ -152,6 +152,45 @@
     this.setCurrentFrameIndex(index + 1);
   };
 
+  /**
+   * Linked duplicate: insert a new time slot right after index in every layer.
+   * In each layer the new slot shares the mutable cel (pixel buffer and link
+   * group) of that layer's slot at index. Groups are per layer, so the same
+   * operation creates independent groups in different layers. The new slot is
+   * selected.
+   */
+  ns.PiskelController.prototype.duplicateLinkedFrameAt = function (index) {
+    this.getLayers().forEach(function (l) {
+      l.duplicateLinkedFrameAt(index);
+    });
+    this.setCurrentFrameIndex(index + 1);
+  };
+
+  /**
+   * Split the current layer's current slot out of its linked group into an
+   * independent cel. Other layers and other group members are unchanged.
+   * @return {Boolean} true when an actual unlink happened.
+   */
+  ns.PiskelController.prototype.unlinkCurrentCel = function () {
+    var layer = this.getCurrentLayer();
+    if (!layer) {
+      return false;
+    }
+    return layer.unlinkFrameAt(this.currentFrameIndex);
+  };
+
+  /**
+   * Ascending indices of the linked slots of layerIndex containing frameIndex,
+   * scoped to that single layer. Independent slots return [frameIndex].
+   */
+  ns.PiskelController.prototype.getLinkedFrameIndices = function (layerIndex, frameIndex) {
+    var layer = this.getLayerAt(layerIndex);
+    if (!layer) {
+      return [frameIndex];
+    }
+    return layer.getLinkedFrameIndices(frameIndex);
+  };
+
   ns.PiskelController.prototype.moveFrame = function (fromIndex, toIndex) {
     this.getLayers().forEach(function (l) {
       l.moveFrame(fromIndex, toIndex);
