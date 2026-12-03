@@ -162,6 +162,32 @@ extern "C" {
     ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Du)
 
 /* ---------------------------------------------------------------------------------------------- */
+/* WatchPlan                                                                                      */
+/* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * No combination of hardware watchpoint slots within the caller-provided slot
+ * limit is able to cover all requested target bytes.
+ */
+#define ZYDIS_STATUS_WATCHPLAN_INFEASIBLE \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Eu)
+
+/**
+ * An execution record contains an instruction or addressing form that the
+ * watchpoint planner cannot evaluate offline (e.g. string-repeat prefixes,
+ * explicit segment overrides or instructions outside the supported set).
+ */
+#define ZYDIS_STATUS_WATCHPLAN_UNSUPPORTED \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Fu)
+
+/**
+ * An address computation (effective address, access end address or target
+ * range) overflowed the 64-bit address space.
+ */
+#define ZYDIS_STATUS_WATCHPLAN_OVERFLOW \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x10u)
+
+/* ---------------------------------------------------------------------------------------------- */
 
 /* ============================================================================================== */
 

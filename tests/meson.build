@@ -3,6 +3,15 @@ py_exe = pymod.find_installation('python3', required: tests)
 
 tests_req = py_exe.found()
 
+if decoder.enabled()
+  watchplan_test_exe = executable(
+    'ZydisWatchPlanTest',
+    files('WatchPlanTest.c'),
+    dependencies: [zydis_dep],
+  )
+  test('ZydisWatchPlan', watchplan_test_exe)
+endif
+
 if tests_req
   test(
     'ZydisRegression',
