@@ -1,0 +1,14 @@
+<!doctype html><html><head><link rel="stylesheet" href="/src/css/winbox.css"></head><body>
+<pre id="task-result">PENDING</pre>
+<script type="module">
+const target = new URL(location.href).searchParams.get('mode') === 'target';
+let checks = 0;
+function check(condition, message) { if (!condition) throw new Error(message || 'check failed'); ++checks; }
+try {
+  const module = await import(target ? '/test/documents.browser.js' : '/task_support/baseline.js');
+  if (typeof module.run !== 'function') throw new Error('run(check) export missing');
+  await module.run(check);
+  if (checks < (target ? 20 : 12)) throw new Error('too few executed assertions: ' + checks);
+  document.querySelector('#task-result').textContent = JSON.stringify({ok:true,checks,marker:target?'TARGET_COMPLETE':'BASELINE_COMPLETE'});
+} catch (error) { document.querySelector('#task-result').textContent = JSON.stringify({ok:false,checks,error:String(error.stack || error)}); }
+</script></body></html>

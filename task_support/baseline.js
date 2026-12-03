@@ -1,0 +1,30 @@
+import WinBox from '../src/js/winbox.js';
+export function run(check) {
+  const back = document.createElement('section');
+  const input = document.createElement('input');
+  input.value = 'keep-this'; back.append(input); document.body.append(back);
+  let received = 0; input.addEventListener('change', () => received++);
+  const a = new WinBox({title:'editor',x:40,y:50,width:320,height:240,mount:input});
+  const b = new WinBox({title:'inspector',x:400,y:70,width:280,height:220});
+  check(a.body.firstChild === input, 'actual constructor mount');
+  check(WinBox.stack().includes(a) && WinBox.stack().includes(b), 'live registry');
+  check(a.dom.ownerDocument === document, 'single document');
+  check(a.width === 320 && a.dom.style.width === '320px', 'production width field and style');
+  a.move(60,80).resize(350,260);
+  check(a.x === 60 && a.y === 80 && a.width === 350 && a.height === 260, 'ordinary geometry');
+  a.dom.querySelector('.wb-min').click();
+  check(a.min === true, 'production minimize button');
+  check(a.dom.classList.contains('min'), 'min CSS state');
+  a.restore();
+  check(!a.min && a.x === 60 && a.y === 80 && a.width === 350 && a.height === 260, 'restore normal rectangle');
+  a.onclose = () => true; a.close();
+  check(a.body.firstChild === input && WinBox.stack().includes(a), 'close veto retains instance');
+  input.dispatchEvent(new Event('change'));
+  check(received === 1 && input.value === 'keep-this', 'listener and input unchanged');
+  a.onclose = null; a.close();
+  check(back.firstChild === input && a.dom === null, 'real close returns mounted input');
+  b.close();
+  check(WinBox.stack().length === 0, 'registry cleanup');
+  check(typeof WinBox.prototype.moveToDocument === 'undefined', 'source feature gap');
+  back.remove();
+}
