@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foliate 顺序批注锚点 · annotation-anchors</title>
+<style>
+    :root {
+        --bg: #f4f1ea;
+        --panel: #fffdf7;
+        --ink: #2b2620;
+        --muted: #7a7064;
+        --accent: #b8860b;
+        --ok: #1d7a46;
+        --bad: #b3261e;
+        --line: #ddd4c4;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        font: 14px/1.6 -apple-system, "PingFang SC", "Segoe UI", Georgia, serif;
+        color: var(--ink);
+        background: var(--bg);
+    }
+    header {
+        padding: 14px 20px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+    }
+    header h1 { margin: 0 0 4px; font-size: 18px; }
+    header p { margin: 0; color: var(--muted); font-size: 13px; }
+    .toolbar {
+        display: flex; flex-wrap: wrap; gap: 8px;
+        padding: 10px 20px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        position: sticky; top: 0; z-index: 5;
+    }
+    button {
+        font: inherit; font-size: 13px;
+        padding: 6px 12px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        color: var(--ink);
+        cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { filter: brightness(1.08); color: #fff; }
+    button:disabled { opacity: .45; cursor: default; }
+    .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        gap: 16px;
+        padding: 16px 20px 28px;
+        align-items: start;
+    }
+    #reader-shell {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+        min-height: 640px;
+    }
+    #reader { width: 100%; height: 660px; }
+    foliate-view { display: block; width: 100%; height: 100%; }
+    aside { display: flex; flex-direction: column; gap: 12px; }
+    .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px 14px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: 14px; letter-spacing: .04em; color: var(--muted); }
+    .note {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px 10px;
+        margin-bottom: 8px;
+        background: #fff;
+        cursor: pointer;
+    }
+    .note:hover { border-color: var(--accent); }
+    .note .row { display: flex; align-items: center; gap: 8px; }
+    .note .id {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px; color: var(--muted);
+    }
+    .badge {
+        margin-left: auto;
+        font-size: 11px; font-weight: 600;
+        padding: 1px 8px; border-radius: 999px;
+    }
+    .badge.resolved { background: #e3f3ea; color: var(--ok); }
+    .badge.unresolved { background: #fbe4e2; color: var(--bad); }
+    .note .body { margin: 4px 0 2px; }
+    .note .exact {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px; color: #5a4a2a;
+        background: #faf3e0; border-radius: 4px; padding: 1px 5px;
+        display: inline-block; word-break: break-all;
+    }
+    .note .cfi {
+        margin-top: 4px; font-size: 11px; color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        word-break: break-all;
+    }
+    #log {
+        max-height: 240px; overflow: auto;
+        font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+        background: #2b2620; color: #e8dfcc;
+        border-radius: 6px; padding: 8px 10px;
+    }
+    #log .t { color: #9c8f76; }
+    #log .ok { color: #8fd6a8; }
+    #log .bad { color: #f0a39c; }
+    #hint {
+        display: none;
+        margin: 0 20px 16px;
+        padding: 10px 14px;
+        border: 1px solid #e0b4b0; background: #fdecea; color: #8c1d18;
+        border-radius: 8px; font-size: 13px;
+    }
+    @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+    <h1>Foliate 顺序批注组 · 精确正文锚点联合恢复</h1>
+    <p>同一章节内按正文顺序摘录的批注：章节重新生成（段前插字、内联标签拆合、栏宽变化）后，
+       由上下文分数与整组先后约束共同求解；歧义或引文消失时保留笔记但不定位、不画线。</p>
+</header>
+
+<div id="hint">
+    模块脚本未能加载。若以 <code>file://</code> 直接打开且浏览器阻止本地模块，
+    请用 <code>CHROME_BIN=/path/to/Chrome node task_support/run.mjs target</code> 运行测试，
+    或用 <code>Google Chrome --allow-file-access-from-files examples/annotation-anchors.html</code> 打开本页。
+</div>
+
+<div class="toolbar">
+    <button id="btn-capture" class="primary">① 打开章节并捕获批注组</button>
+    <button id="btn-width" disabled>② 改变栏宽</button>
+    <button id="btn-regen" disabled>③ 重新生成（插字/标签拆合）</button>
+    <button id="btn-ambiguous" disabled>④ 重复引文 → 歧义</button>
+    <button id="btn-redetermine" disabled>⑤ 上下文 → 重新确定</button>
+    <button id="btn-missing" disabled>⑥ 引文消失</button>
+    <button id="btn-delete" disabled>⑦ 删除 nA 并重算</button>
+    <button id="btn-clear" disabled>⑧ 清空批注组</button>
+    <button id="btn-auto">▶ 自动演示</button>
+</div>
+
+<div class="layout">
+    <div id="reader-shell"><div id="reader"></div></div>
+    <aside>
+        <div class="card">
+            <h2>笔记组（点击条目跳转；未确定时不导航）</h2>
+            <div id="notes"><div style="color:var(--muted)">尚未捕获批注。</div></div>
+        </div>
+        <div class="card">
+            <h2>状态日志</h2>
+            <div id="log"></div>
+        </div>
+    </aside>
+</div>
+
+<script type="module">
+import { View } from '../view.js'
+import { Overlayer } from '../overlayer.js'
+import { buildTextStream, streamSpanToRange } from '../annotation-group.js'
+
+const $ = id => document.getElementById(id)
+const logEl = $('log')
+const notesEl = $('notes')
+const hintEl = $('hint')
+
+window.addEventListener('error', event => {
+    if (String(event.message || '').includes('module') || event.target?.tagName === 'SCRIPT')
+        hintEl.style.display = 'block'
+}, true)
+
+const log = (message, kind = '') => {
+    const line = document.createElement('div')
+    const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    line.innerHTML = `<span class="t">${time}</span> <span class="${kind}">${message}</span>`
+    logEl.appendChild(line)
+    logEl.scrollTop = logEl.scrollHeight
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+// ---- 本地生成的章节（与 tests/annotation-anchors.mjs 同一叙事）----
+const chapter0 = () => `<!doctype html><html><head><meta charset="utf-8">
+<style>body{font:16px/1.7 Georgia,"PingFang SC",serif;margin:14px} p{margin:0 0 14px}</style></head>
+<body>
+<p id="p0">OPENING_MARKER sits at the start of the chapter, before the notes.</p>
+<p id="p1">At the gate the crier read <em class="q">QUOTE<span class="inner">MARK</span></em> aloud to the crowd.</p>
+<p id="p2">The square waited in silence while the bells settled.</p>
+<p id="p3"><strong>CLOSING_MARKER</strong> ends the first day of the story.</p>
+</body></html>`
+
+const chapterSame = () => `<!doctype html><html><head><meta charset="utf-8">
+<style>body{font:17px/1.8 Georgia,"PingFang SC",serif;margin:18px} p{margin:0 0 16px}</style></head>
+<body>
+<p id="p0">OPENING_MARKER sits at the start of the chapter, before the notes.</p>
+<p id="inserted">Before the old passage, the printer added a fresh paragraph and re-wrapped every line.</p>
+<p id="p1">At the gate the crier read <em class="q">QUOTE<span class="inner">MARK</span></em> aloud to the crowd after the inline tags were split again.</p>
+<p id="p2">The square waited in silence while the bells settled and the column width changed.</p>
+<p id="p3"><strong>CLOSING_MARKER</strong> ends the first day of the story.</p>
+</body></html>`
+
+const chapterAmbiguous = () => `<!doctype html><html><head><meta charset="utf-8">
+<style>body{font:16px/1.7 Georgia,"PingFang SC",serif;margin:14px} p{margin:0 0 14px}</style></head>
+<body>
+<p id="p0">OPENING_MARKER sits at the start of the chapter, before the notes.</p>
+<p id="inserted">A whole new paragraph was inserted before the old passages, adding stream text.</p>
+<p id="q1">${'X'.repeat(16)} <em>QUOTE<span>MARK</span></em> ${'Y'.repeat(16)}</p>
+<p id="q2">${'X'.repeat(16)} QUOTEMARK ${'Y'.repeat(16)}</p>
+<p id="p3"><strong>CLOSING_MARKER</strong> ends the first day of the story.</p>
+</body></html>`
+
+const chapterRedetermined = (qPrefix, qSuffix) => `<!doctype html><html><head><meta charset="utf-8">
+<style>body{font:16px/1.7 Georgia,"PingFang SC",serif;margin:14px} p{margin:0 0 14px}</style></head>
+<body>
+<p id="p0">OPENING_MARKER sits at the start of the chapter, before the notes.</p>
+<p id="qLoser">${'X'.repeat(16)} QUOTEMARK ${'Y'.repeat(16)}</p>
+<p id="qWinner">${qPrefix}<em>QUOTE<span>MARK</span></em>${qSuffix}</p>
+<p id="p3"><strong>CLOSING_MARKER</strong> ends the first day of the story.</p>
+</body></html>`
+
+const chapterMissing = () => `<!doctype html><html><head><meta charset="utf-8">
+<style>body{font:16px/1.7 Georgia,"PingFang SC",serif;margin:14px} p{margin:0 0 14px}</style></head>
+<body>
+<p id="p0">OPENING_MARKER sits at the start of the chapter, before the notes.</p>
+<p id="p1">At the gate the crier read a changed line that no longer matches the excerpt.</p>
+<p id="p2">The square waited in silence while the bells settled.</p>
+<p id="p3"><strong>CLOSING_MARKER</strong> ends the first day of the story.</p>
+</body></html>`
+
+const chapterSecond = () => `<!doctype html><html><head><meta charset="utf-8"></head>
+<body><p>第二章：仅用于强制第一章重建 Document。</p></body></html>`
+
+const urls = []
+let currentHTML = chapter0()
+const makeURL = html => {
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+    urls.push(url)
+    return url
+}
+const book = {
+    metadata: { language: 'en' },
+    toc: [],
+    sections: [
+        { id: 'chapter-0', size: 900, load: () => makeURL(currentHTML), unload() {} },
+        { id: 'chapter-1', size: 900, load: () => makeURL(chapterSecond()), unload() {} },
+    ],
+    splitTOCHref: href => [href, null],
+    getTOCFragment: (doc, id) => doc.getElementById(id),
+}
+
+const view = new View()
+$('reader').append(view)
+view.style.width = '100%'
+view.style.height = '100%'
+
+view.addEventListener('draw-annotation', e => {
+    e.detail.draw(Overlayer.highlight, { color: '#f4c95d' })
+})
+// 点击 SVG 高亮时，View 的 Overlayer 命中链路会发出 show-annotation
+// （detail.value 即组 id）。这里只记录；真正的跳转由笔记条目按钮调用
+// view.showAnnotation({ id }) 完成，避免事件回路。
+view.addEventListener('show-annotation', e => {
+    const groupIds = new Set(view.getAnnotationGroup().map(r => r.id))
+    if (groupIds.has(e.detail.value))
+        log(`命中高亮 ${e.detail.value}（可点击右侧笔记条目跳转）`)
+})
+
+const makeRange = (doc, needle) => {
+    const s = buildTextStream(doc)
+    const i = s.text.indexOf(needle)
+    if (i < 0) throw new Error('needle missing: ' + needle)
+    return streamSpanToRange(s, i, i + needle.length, doc)
+}
+
+let records = null
+let qAnchor = null
+let widthWide = true
+let readerOpened = false
+
+async function openChapter0Fresh() {
+    currentHTML = chapter0()
+    if (!readerOpened) {
+        await view.open(book)
+        readerOpened = true
+        await view.goTo(0)
+    } else {
+        // 已经在阅读器里：经第二章绕回，强制用最新 chapter0 重建 Document
+        await view.goTo(1)
+        await wait(80)
+        await view.goTo(0)
+    }
+    await wait(220)
+}
+
+function renderNotes() {
+    const snapshot = view.getAnnotationGroup()
+    if (!snapshot.length) {
+        notesEl.innerHTML = '<div style="color:var(--muted)">批注组已清空。</div>'
+        return
+    }
+    notesEl.innerHTML = ''
+    for (const note of snapshot) {
+        const el = document.createElement('div')
+        el.className = 'note'
+        el.innerHTML = `
+            <div class="row">
+                <span class="id">${note.id}</span>
+                <span class="badge ${note.status}">${note.status === 'resolved' ? '已定位' : '未确定'}</span>
+            </div>
+            <div class="body">${note.body}</div>
+            <div><span class="exact">${escapeHtml(note.anchor.exact)}</span></div>
+            <div class="cfi">${note.resolvedCFI ? escapeHtml(note.resolvedCFI) : 'resolvedCFI: null'}</div>
+        `
+        el.addEventListener('click', async () => {
+            const ok = await view.showAnnotation({ id: note.id })
+            log(`跳转 ${note.id}：${ok ? '已导航到新 CFI 范围' : '未确定，跳过导航'}`, ok ? 'ok' : 'bad')
+            renderNotes()
+        })
+        notesEl.appendChild(el)
+    }
+}
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+function overlayCount() {
+    return view.renderer?.getContents?.()[0]?.overlayer?.element?.childElementCount ?? 0
+}
+function setButtons(stage) {
+    const stages = ['capture', 'width', 'regen', 'ambiguous', 'redetermine', 'missing', 'delete', 'clear']
+    const idx = stages.indexOf(stage)
+    $('btn-capture').disabled = stage !== 'init' && stage !== 'capture' ? true : false
+    $('btn-width').disabled = idx < 1
+    $('btn-regen').disabled = idx < 2
+    $('btn-ambiguous').disabled = idx < 3
+    $('btn-redetermine').disabled = idx < 4
+    $('btn-missing').disabled = idx < 5
+    $('btn-delete').disabled = idx < 6
+    $('btn-clear').disabled = idx < 7
+}
+
+async function reloadChapter(html) {
+    currentHTML = html
+    await view.goTo(1)
+    await wait(80)
+    await view.goTo(0)
+    await wait(220) // 等待分页/ResizeObserver 重绘
+}
+
+async function captureGroup() {
+    log('打开本地生成章节（真实 Paginator + Overlayer）…')
+    await openChapter0Fresh()
+    const doc = view.renderer.getContents()[0].doc
+    records = view.captureAnnotationGroup(0, [
+        { id: 'nQ', body: '笔记 Q：重复引文「QUOTEMARK」，关注歧义恢复', range: makeRange(doc, 'QUOTEMARK') },
+        { id: 'nB', body: '笔记 B：结尾标记 CLOSING_MARKER', range: makeRange(doc, 'CLOSING_MARKER') },
+        { id: 'nA', body: '笔记 A：开篇标记 OPENING_MARKER', range: makeRange(doc, 'OPENING_MARKER') },
+    ])
+    qAnchor = records.find(r => r.id === 'nQ').anchor
+    log(`捕获 ${records.length} 条顺序摘录：${records.map(r => r.id + '#' + r.anchor.order).join(' ')}`, 'ok')
+    const snap = await view.setAnnotationGroup(records)
+    log(`首次求解：${snap.map(r => r.id + '=' + r.status).join(', ')}；覆盖层数 ${overlayCount()}`, 'ok')
+    renderNotes()
+    setButtons('capture')
+}
+
+async function changeWidth() {
+    widthWide = !widthWide
+    view.style.width = widthWide ? '820px' : '560px'
+    await wait(260)
+    log(`栏宽切换为 ${widthWide ? '820' : '560'}px：状态 ${view.getAnnotationGroup().map(r => r.status).join('/')}，覆盖层 ${overlayCount()}（布局重排不改变内容范围）`)
+    renderNotes()
+    setButtons('width')
+}
+
+async function regenerateSame() {
+    await reloadChapter(chapterSame())
+    const snap = view.getAnnotationGroup()
+    log(`重新生成（段前插字 + 标签拆合 + 字号/栏宽变化）后共同重解：${snap.map(r => r.id + '=' + r.status).join(', ')}；覆盖层 ${overlayCount()}`,
+        snap.every(r => r.status === 'resolved') ? 'ok' : 'bad')
+    renderNotes()
+    setButtons('regen')
+}
+
+async function makeAmbiguous() {
+    await reloadChapter(chapterAmbiguous())
+    const snap = view.getAnnotationGroup()
+    const q = snap.find(r => r.id === 'nQ')
+    log(`重复引文出现两个同分命中：nQ=${q.status}${q.resolvedCFI ? '' : '（resolvedCFI=null，撤线）'}；nA/nB=${snap.filter(r => r.id !== 'nQ').map(r => r.status).join('/')}；覆盖层 ${overlayCount()}`,
+        q.status === 'unresolved' && overlayCount() === 2 ? 'bad' : '')
+    renderNotes()
+    setButtons('ambiguous')
+}
+
+async function redetermine() {
+    await reloadChapter(chapterRedetermined(qAnchor.prefix, qAnchor.suffix))
+    const snap = view.getAnnotationGroup()
+    const q = snap.find(r => r.id === 'nQ')
+    log(`新章节中一处命中保留了保存的前后文：nQ=${q.status}，新 CFI 已用于画线；覆盖层 ${overlayCount()}`,
+        q.status === 'resolved' && overlayCount() === 3 ? 'ok' : 'bad')
+    renderNotes()
+    setButtons('redetermine')
+}
+
+async function makeMissing() {
+    await reloadChapter(chapterMissing())
+    const snap = view.getAnnotationGroup()
+    const q = snap.find(r => r.id === 'nQ')
+    log(`引文文字消失：nQ=${q.status}（笔记保留、不勉强定位）；覆盖层 ${overlayCount()}`,
+        q.status === 'unresolved' && overlayCount() === 2 ? 'bad' : '')
+    renderNotes()
+    setButtons('missing')
+}
+
+async function deleteOne() {
+    await view.deleteAnnotation({ id: 'nA' })
+    await wait(120)
+    const snap = view.getAnnotationGroup()
+    log(`deleteAnnotation(nA) 后重算：剩余 ${snap.map(r => r.id + '=' + r.status).join(', ')}；覆盖层 ${overlayCount()}`, 'ok')
+    renderNotes()
+    setButtons('delete')
+}
+
+async function clearGroup() {
+    await view.setAnnotationGroup([])
+    await wait(120)
+    log(`setAnnotationGroup([])：快照 ${view.getAnnotationGroup().length} 条，覆盖层 ${overlayCount()}`, 'ok')
+    renderNotes()
+    setButtons('clear')
+}
+
+$('btn-capture').addEventListener('click', captureGroup)
+$('btn-width').addEventListener('click', changeWidth)
+$('btn-regen').addEventListener('click', regenerateSame)
+$('btn-ambiguous').addEventListener('click', makeAmbiguous)
+$('btn-redetermine').addEventListener('click', redetermine)
+$('btn-missing').addEventListener('click', makeMissing)
+$('btn-delete').addEventListener('click', deleteOne)
+$('btn-clear').addEventListener('click', clearGroup)
+
+$('btn-auto').addEventListener('click', async () => {
+    const btn = $('btn-auto')
+    btn.disabled = true
+    try {
+        await captureGroup(); await wait(500)
+        await changeWidth(); await wait(400)
+        await regenerateSame(); await wait(400)
+        await makeAmbiguous(); await wait(900)
+        await redetermine(); await wait(900)
+        await makeMissing(); await wait(700)
+        await deleteOne(); await wait(400)
+        await clearGroup()
+        log('自动演示完成：确定 → 歧义 → 重新确定 → 缺失 → 删除 → 清空', 'ok')
+    } catch (e) {
+        log('演示出错：' + (e.stack || e.message), 'bad')
+        console.error(e)
+    } finally {
+        btn.disabled = false
+    }
+})
+
+setButtons('init')
+log('页面就绪：点击「① 打开章节并捕获批注组」，或直接「▶ 自动演示」。')
+</script>
+</body>
+</html>

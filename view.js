@@ -2,6 +2,11 @@ import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
+import {
+    CONTEXT_LIMIT, ANCHOR_VERSION,
+    buildTextStream, rangeToStreamSpan, streamSpanToRange,
+    solveAnnotationGroup,
+} from './annotation-group.js'
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -218,6 +223,7 @@ export class View extends HTMLElement {
     #searchResults = new Map()
     #searchDraw
     #searchDrawOptions
+    #annotationGroup = null // { index, records, results: Map<id, {status, resolvedCFI}> }
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
@@ -261,8 +267,14 @@ export class View extends HTMLElement {
         this.renderer.setAttribute('exportparts', 'head,foot,filter')
         this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
         this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
-        this.renderer.addEventListener('create-overlayer', e =>
-            e.detail.attach(this.#createOverlayer(e.detail)))
+        this.renderer.addEventListener('create-overlayer', e => {
+            const overlayer = this.#createOverlayer(e.detail)
+            e.detail.attach(overlayer)
+            // A fresh chapter Document and Overlayer were just created:
+            // re-solve the ordered group against the new text stream and
+            // redraw the records that are still uniquely located.
+            this.#onGroupOverlayer(e.detail.index, e.detail.doc, overlayer)
+        })
         this.renderer.open(book)
         this.#root.append(this.renderer)
 
@@ -301,6 +313,7 @@ export class View extends HTMLElement {
         this.#tocProgress = null
         this.#pageProgress = null
         this.#searchResults = new Map()
+        this.#annotationGroup = null
         this.lastLocation = null
         this.history.clear()
         this.tts = null
@@ -366,6 +379,8 @@ export class View extends HTMLElement {
         })
     }
     async addAnnotation(annotation, remove) {
+        if (this.#isGroupAnnotation(annotation))
+            return this.#addGroupAnnotation(annotation, remove)
         const { value } = annotation
         if (value.startsWith(SEARCH_PREFIX)) {
             const cfi = value.replace(SEARCH_PREFIX, '')
@@ -419,6 +434,8 @@ export class View extends HTMLElement {
         return overlayer
     }
     async showAnnotation(annotation) {
+        if (this.#isGroupAnnotation(annotation))
+            return this.#showGroupAnnotation(annotation)
         const { value } = annotation
         const resolved = await this.goTo(value)
         if (resolved) {
@@ -426,6 +443,180 @@ export class View extends HTMLElement {
             const { doc } =  this.#getOverlayer(index)
             const range = anchor(doc)
             this.#emit('show-annotation', { value, index, range })
+        }
+    }
+    // --- ordered annotation groups with stable exact-text anchors ---
+    //
+    // captureAnnotationGroup turns caller-provided, disjoint ranges of the
+    // chapter's current Document into JSON-serializable anchor records. The
+    // ranges are read synchronously and never retained.
+    captureAnnotationGroup(index, entries) {
+        const doc = this.renderer?.getContents?.().find(x => x.index === index)?.doc
+        if (!doc) throw new Error(`Annotation group capture: chapter ${index} is not loaded`)
+        const stream = buildTextStream(doc)
+        const captured = []
+        for (const entry of entries) {
+            const { id, body, range } = entry
+            if (typeof id !== 'string' || !id)
+                throw new Error('Annotation group entries require distinct string ids')
+            const span = rangeToStreamSpan(stream, range)
+            const exact = stream.text.slice(span.start, span.end)
+            const prefix = stream.text.slice(
+                Math.max(0, span.start - CONTEXT_LIMIT), span.start)
+            const suffix = stream.text.slice(span.end, span.end + CONTEXT_LIMIT)
+            const value = this.getCFI(index, range)
+            captured.push({
+                start: span.start,
+                record: {
+                    id, body, value,
+                    anchor: {
+                        version: ANCHOR_VERSION, index, order: 0,
+                        exact, prefix, suffix,
+                    },
+                },
+            })
+        }
+        // Body order defines `order`, independent of the input array order.
+        captured.sort((a, b) => a.start - b.start)
+        return captured.map(({ record }, order) => {
+            record.anchor.order = order
+            return record
+        })
+    }
+    // Replace the whole group and jointly solve it against the currently
+    // loaded chapter. When the chapter Document is not available yet the
+    // records stay unresolved and are solved automatically on create-overlayer.
+    async setAnnotationGroup(records) {
+        const list = Array.isArray(records) ? records : []
+        const index = list[0]?.anchor?.index ?? 0
+        const previousIds = new Set(this.#annotationGroup?.records.map(r => r.id) ?? [])
+        const nextIds = new Set(list.map(r => r.id))
+        // Drop highlights of ids that no longer belong to the group; the
+        // remaining overlays are reconciled below (remove-before-add).
+        for (const { overlayer } of this.renderer?.getContents?.() ?? [])
+            for (const id of previousIds)
+                if (!nextIds.has(id)) overlayer?.remove?.(id)
+        this.#annotationGroup = { index, records: list, results: new Map() }
+        this.#solveAnnotationGroup()
+        this.#refreshGroupOverlays()
+        return this.getAnnotationGroup()
+    }
+    // Independent JSON-safe snapshot; the original records are kept and each
+    // gets a current status and resolved CFI (null when undetermined).
+    getAnnotationGroup() {
+        const group = this.#annotationGroup
+        if (!group) return []
+        return group.records.map(record => {
+            const result = group.results.get(record.id)
+                ?? { status: 'unresolved', resolvedCFI: null }
+            return JSON.parse(JSON.stringify({
+                ...record,
+                status: result.status,
+                resolvedCFI: result.resolvedCFI,
+            }))
+        })
+    }
+    #isGroupAnnotation(annotation) {
+        if (!annotation || typeof annotation !== 'object') return false
+        if (annotation.anchor && annotation.id) return true
+        return !!annotation.id
+            && !!this.#annotationGroup?.records.some(r => r.id === annotation.id)
+    }
+    async #addGroupAnnotation(annotation, remove) {
+        const group = this.#annotationGroup
+        const { id } = annotation
+        if (remove) {
+            if (!group) return { index: annotation.anchor?.index ?? 0, id, removed: false }
+            const remaining = group.records.filter(record => record.id !== id)
+            await this.setAnnotationGroup(remaining)
+            return { index: group.index, id, removed: true }
+        }
+        if (!group || !group.records.some(record => record.id === id))
+            return { index: annotation.anchor?.index ?? 0, id, status: 'unresolved' }
+        this.#refreshGroupOverlays()
+        const result = group.results.get(id)
+        return {
+            index: group.index, id,
+            status: result?.status ?? 'unresolved',
+            resolvedCFI: result?.resolvedCFI ?? null,
+        }
+    }
+    async #showGroupAnnotation(annotation) {
+        const group = this.#annotationGroup
+        const id = annotation.id
+        const result = group?.results.get(id)
+        if (result?.status !== 'resolved' || !result.resolvedCFI) return false
+        const resolved = await this.goTo(result.resolvedCFI)
+        if (!resolved) return false
+        const { index, anchor } = resolved
+        const obj = this.#getOverlayer(index)
+        const range = obj?.doc ? anchor(obj.doc) : anchor
+        this.#emit('show-annotation', { value: id, id, index, range })
+        return true
+    }
+    #onGroupOverlayer(index, doc, overlayer) {
+        const group = this.#annotationGroup
+        if (!group || group.index !== index) return
+        this.#solveAnnotationGroup(doc)
+        this.#refreshGroupOverlays(doc, overlayer)
+    }
+    #solveAnnotationGroup(doc) {
+        const group = this.#annotationGroup
+        if (!group) return
+        const currentDoc = doc
+            ?? this.renderer?.getContents?.().find(x => x.index === group.index)?.doc
+        if (!currentDoc) {
+            group.results = new Map(group.records.map(record =>
+                [record.id, { status: 'unresolved', resolvedCFI: null }]))
+            return
+        }
+        const stream = buildTextStream(currentDoc)
+        const solved = solveAnnotationGroup(group.records, stream.text)
+        const results = new Map()
+        for (const record of group.records) {
+            const hit = solved.get(record.id)
+            if (hit?.status === 'resolved' && hit.start !== null && hit.end !== null) {
+                try {
+                    const range = streamSpanToRange(stream, hit.start, hit.end, currentDoc)
+                    const resolvedCFI = this.getCFI(group.index, range)
+                    results.set(record.id, {
+                        status: 'resolved', resolvedCFI,
+                        start: hit.start, end: hit.end,
+                    })
+                } catch (e) {
+                    console.error(e)
+                    results.set(record.id, { status: 'unresolved', resolvedCFI: null })
+                }
+            } else {
+                results.set(record.id, { status: 'unresolved', resolvedCFI: null })
+            }
+        }
+        group.results = results
+    }
+    #refreshGroupOverlays(doc, overlayer) {
+        const group = this.#annotationGroup
+        if (!group) return
+        const target = overlayer
+            ? { overlayer, doc: doc ?? this.renderer?.getContents?.()
+                .find(x => x.index === group.index)?.doc }
+            : this.#getOverlayer(group.index)
+        if (!target?.overlayer || !target.doc) return
+        const { overlayer: currentOverlayer, doc: currentDoc } = target
+        for (const record of group.records) {
+            const result = group.results.get(record.id)
+            currentOverlayer.remove(record.id)
+            if (result?.status !== 'resolved' || !result.resolvedCFI) continue
+            let range
+            try {
+                const resolved = this.resolveCFI(result.resolvedCFI)
+                range = resolved.anchor(currentDoc)
+            } catch (e) {
+                console.error(e)
+                continue
+            }
+            const draw = (func, options) =>
+                currentOverlayer.add(record.id, range, func, options)
+            this.#emit('draw-annotation', { draw, annotation: record, doc: currentDoc, range })
         }
     }
     getCFI(index, range) {
