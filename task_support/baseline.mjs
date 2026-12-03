@@ -1,0 +1,3 @@
+import assert from 'node:assert/strict';
+const vm=await import('node:vm');const fs=await import('node:fs');const document={readyState:'loading',createElement(){return {}},addEventListener(){},querySelector(){return null}};const window={document,addEventListener(){}};class XPathEvaluator{createExpression(){return {evaluate(){return {iterateNext(){return null}}}}}};const ctx={document,window,XPathEvaluator,console,setTimeout,clearTimeout,URL,location:{href:'https://example.org/',protocol:'https:',origin:'https://example.org'}};vm.runInNewContext(fs.readFileSync(new URL('../src/htmx.js',import.meta.url),'utf8'),ctx);assert.equal(ctx.htmx.parseInterval('1.5s'),1500);assert.equal(ctx.htmx.parseInterval('20ms'),20);
+console.log('PRODUCTION_BASELINE_OK');
