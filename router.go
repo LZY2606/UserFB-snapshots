@@ -15,7 +15,7 @@
 //      "log"
 //  )
 //
-//  func Index(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
+//  func Index(w http.ResponseWriter, r *http.Request, ps httprouter.Params) {
 //      fmt.Fprint(w, "Welcome!\n")
 //  }
 //
@@ -79,7 +79,6 @@ package httprouter
 import (
 	"context"
 	"net/http"
-	"strings"
 	"sync"
 )
 
@@ -136,10 +135,13 @@ func (ps Params) MatchedRoutePath() string {
 // Router is a http.Handler which can be used to dispatch requests to different
 // handler functions via configurable routes
 type Router struct {
-	trees map[string]*node
-
-	paramsPool sync.Pool
-	maxParams  uint16
+	// mu guards current. In-flight requests only hold the read lock long
+	// enough to snapshot the current generation; the generation itself is
+	// immutable and stays valid for the whole request without the lock, so
+	// requests running against a previous generation are never disturbed by
+	// a route replacement.
+	mu      sync.RWMutex
+	current *generation
 
 	// If enabled, adds the matched route path onto the http.Request context
 	// before invoking the handler.
@@ -183,9 +185,6 @@ type Router struct {
 	// The "Allowed" header is set before calling the handler.
 	GlobalOPTIONS http.Handler
 
-	// Cached value of global (*) allowed methods
-	globalAllowed string
-
 	// Configurable http.Handler which is called when no matching route is
 	// found. If it is not set, http.NotFound is used.
 	NotFound http.Handler
@@ -219,31 +218,13 @@ func New() *Router {
 	}
 }
 
-func (r *Router) getParams() *Params {
-	ps, _ := r.paramsPool.Get().(*Params)
-	*ps = (*ps)[0:0] // reset slice
-	return ps
-}
-
-func (r *Router) putParams(ps *Params) {
-	if ps != nil {
-		r.paramsPool.Put(ps)
+// generation returns the active generation, lazily creating an empty one.
+// The caller must hold mu (in either mode).
+func (r *Router) generation() *generation {
+	if r.current == nil {
+		r.current = newGeneration()
 	}
-}
-
-func (r *Router) saveMatchedRoutePath(path string, handle Handle) Handle {
-	return func(w http.ResponseWriter, req *http.Request, ps Params) {
-		if ps == nil {
-			psp := r.getParams()
-			ps = (*psp)[0:1]
-			ps[0] = Param{Key: MatchedRoutePathParam, Value: path}
-			handle(w, req, ps)
-			r.putParams(psp)
-		} else {
-			ps = append(ps, Param{Key: MatchedRoutePathParam, Value: path})
-			handle(w, req, ps)
-		}
-	}
+	return r.current
 }
 
 // GET is a shortcut for router.Handle(http.MethodGet, path, handle)
@@ -289,9 +270,11 @@ func (r *Router) DELETE(path string, handle Handle) {
 // This function is intended for bulk loading and to allow the usage of less
 // frequently used, non-standardized or custom methods (e.g. for internal
 // communication with a proxy).
+//
+// As before, invalid input (empty method, path not starting with '/', nil
+// handle) and conflicting routes panic. To swap a complete, validated set
+// of routes atomically, use ReplaceRoutes instead.
 func (r *Router) Handle(method, path string, handle Handle) {
-	varsCount := uint16(0)
-
 	if method == "" {
 		panic("method must not be empty")
 	}
@@ -302,37 +285,12 @@ func (r *Router) Handle(method, path string, handle Handle) {
 		panic("handle must not be nil")
 	}
 
-	if r.SaveMatchedRoutePath {
-		varsCount++
-		handle = r.saveMatchedRoutePath(path, handle)
-	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
-	if r.trees == nil {
-		r.trees = make(map[string]*node)
-	}
-
-	root := r.trees[method]
-	if root == nil {
-		root = new(node)
-		r.trees[method] = root
-
-		r.globalAllowed = r.allowed("*", "")
-	}
-
-	root.addRoute(path, handle)
-
-	// Update maxParams
-	if paramsCount := countParams(path); paramsCount+varsCount > r.maxParams {
-		r.maxParams = paramsCount + varsCount
-	}
-
-	// Lazy-init paramsPool alloc func
-	if r.paramsPool.New == nil && r.maxParams > 0 {
-		r.paramsPool.New = func() interface{} {
-			ps := make(Params, 0, r.maxParams)
-			return &ps
-		}
-	}
+	gen := r.generation()
+	gen.addRoute(r.SaveMatchedRoutePath, method, path, handle)
+	gen.globalAllowed = gen.allowed(r.HandleOPTIONS, "*", "")
 }
 
 // Handler is an adapter which allows the usage of an http.Handler as a
@@ -386,77 +344,35 @@ func (r *Router) recv(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// allowed evaluates the Allow header against the current generation. It is
+// an internal helper kept for in-package callers and benchmarks; request
+// dispatch goes through the generation snapshotted in ServeHTTP instead.
+func (r *Router) allowed(path, reqMethod string) string {
+	r.mu.RLock()
+	gen := r.current
+	r.mu.RUnlock()
+	if gen == nil {
+		gen = emptyGeneration
+	}
+	return gen.allowed(r.HandleOPTIONS, path, reqMethod)
+}
+
 // Lookup allows the manual lookup of a method + path combo.
 // This is e.g. useful to build a framework around this router.
 // If the path was found, it returns the handle function and the path parameter
 // values. Otherwise the third return value indicates whether a redirection to
 // the same path with an extra / without the trailing slash should be performed.
+//
+// The lookup always evaluates against the generation that is current at the
+// time of the call; it never observes a half-installed replacement.
 func (r *Router) Lookup(method, path string) (Handle, Params, bool) {
-	if root := r.trees[method]; root != nil {
-		handle, ps, tsr := root.getValue(path, r.getParams)
-		if handle == nil {
-			r.putParams(ps)
-			return nil, nil, tsr
-		}
-		if ps == nil {
-			return handle, nil, tsr
-		}
-		return handle, *ps, tsr
+	r.mu.RLock()
+	gen := r.current
+	r.mu.RUnlock()
+	if gen == nil {
+		return nil, nil, false
 	}
-	return nil, nil, false
-}
-
-func (r *Router) allowed(path, reqMethod string) (allow string) {
-	allowed := make([]string, 0, 9)
-
-	if path == "*" { // server-wide
-		// empty method is used for internal calls to refresh the cache
-		if reqMethod == "" {
-			for method := range r.trees {
-				if method == http.MethodOptions {
-					continue
-				}
-				// Add request method to list of allowed methods
-				allowed = append(allowed, method)
-			}
-		} else {
-			return r.globalAllowed
-		}
-	} else { // specific path
-		for method := range r.trees {
-			// Skip the requested method - we already tried this one
-			if method == reqMethod || method == http.MethodOptions {
-				continue
-			}
-
-			handle, _, _ := r.trees[method].getValue(path, nil)
-			if handle != nil {
-				// Add request method to list of allowed methods
-				allowed = append(allowed, method)
-			}
-		}
-	}
-
-	if len(allowed) > 0 {
-		// Add request method to list of allowed methods
-		if r.HandleOPTIONS {
-			allowed = append(allowed, http.MethodOptions)
-		}
-
-		// Sort allowed methods.
-		// sort.Strings(allowed) unfortunately causes unnecessary allocations
-		// due to allowed being moved to the heap and interface conversion
-		for i, l := 1, len(allowed); i < l; i++ {
-			for j := i; j > 0 && allowed[j] < allowed[j-1]; j-- {
-				allowed[j], allowed[j-1] = allowed[j-1], allowed[j]
-			}
-		}
-
-		// return as comma separated list
-		return strings.Join(allowed, ", ")
-	}
-
-	return allow
+	return gen.lookup(method, path)
 }
 
 // ServeHTTP makes the router implement the http.Handler interface.
@@ -465,78 +381,15 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		defer r.recv(w, req)
 	}
 
-	path := req.URL.Path
-
-	if root := r.trees[req.Method]; root != nil {
-		if handle, ps, tsr := root.getValue(path, r.getParams); handle != nil {
-			if ps != nil {
-				handle(w, req, *ps)
-				r.putParams(ps)
-			} else {
-				handle(w, req, nil)
-			}
-			return
-		} else if req.Method != http.MethodConnect && path != "/" {
-			// Moved Permanently, request with GET method
-			code := http.StatusMovedPermanently
-			if req.Method != http.MethodGet {
-				// Permanent Redirect, request with same method
-				code = http.StatusPermanentRedirect
-			}
-
-			if tsr && r.RedirectTrailingSlash {
-				if len(path) > 1 && path[len(path)-1] == '/' {
-					req.URL.Path = path[:len(path)-1]
-				} else {
-					req.URL.Path = path + "/"
-				}
-				http.Redirect(w, req, req.URL.String(), code)
-				return
-			}
-
-			// Try to fix the request path
-			if r.RedirectFixedPath {
-				fixedPath, found := root.findCaseInsensitivePath(
-					CleanPath(path),
-					r.RedirectTrailingSlash,
-				)
-				if found {
-					req.URL.Path = fixedPath
-					http.Redirect(w, req, req.URL.String(), code)
-					return
-				}
-			}
-		}
+	// Snapshot the active generation for the whole request. The replacement
+	// may swap r.current while this request is in flight; the local gen keeps
+	// the old trees, handlers, params and redirect rules alive until it is
+	// done. A request can therefore never mix two generations.
+	r.mu.RLock()
+	gen := r.current
+	r.mu.RUnlock()
+	if gen == nil {
+		gen = emptyGeneration
 	}
-
-	if req.Method == http.MethodOptions && r.HandleOPTIONS {
-		// Handle OPTIONS requests
-		if allow := r.allowed(path, http.MethodOptions); allow != "" {
-			w.Header().Set("Allow", allow)
-			if r.GlobalOPTIONS != nil {
-				r.GlobalOPTIONS.ServeHTTP(w, req)
-			}
-			return
-		}
-	} else if r.HandleMethodNotAllowed { // Handle 405
-		if allow := r.allowed(path, req.Method); allow != "" {
-			w.Header().Set("Allow", allow)
-			if r.MethodNotAllowed != nil {
-				r.MethodNotAllowed.ServeHTTP(w, req)
-			} else {
-				http.Error(w,
-					http.StatusText(http.StatusMethodNotAllowed),
-					http.StatusMethodNotAllowed,
-				)
-			}
-			return
-		}
-	}
-
-	// Handle 404
-	if r.NotFound != nil {
-		r.NotFound.ServeHTTP(w, req)
-	} else {
-		http.NotFound(w, req)
-	}
+	gen.serveHTTP(r, w, req)
 }
