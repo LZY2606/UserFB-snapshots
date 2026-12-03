@@ -1,0 +1,5 @@
+Use Node.js 24.0 or newer. No package installation is needed.
+
+`node task_support/run.mjs baseline` creates a real Gantt and checks the original SVG bars, arrows, dependency map and update behavior. `node task_support/run.mjs target` loads the new contract functions. Each function receives `c.check(condition, message)` and must execute at least one assertion. Missing files, skipped groups, zero checks and early process exit fail.
+
+Import `createDOM` from `task_support/dom.mjs` before constructing Gantt. Import Gantt from `src/index.js`. The supplied loader resolves the original extensionless imports and ignores CSS in Node. LinkeDOM is vendored under its ISC license. Browser-compatible innerText/classList setters and default scroll properties are provided; geometry and SVG text measurements are deterministic approximations. The actual task, bar, arrow and calendar production code is unchanged. This environment checks model and SVG attributes; it does not establish browser rasterization or real pointer-layout behavior. Tests needing another document may call createDOM again. The runner uses America/New_York to make DST cases reproducible.
