@@ -1,0 +1,10 @@
+{
+  "include": ["dist/linkify.cjs", "dist/linkify.mjs"],
+  "exclude": [],
+  "compilerOptions": {
+    "allowJs": true,
+    // "checkJs": true,
+    "declaration": true,
+    "emitDeclarationOnly": true
+  }
+}
