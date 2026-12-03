@@ -43,6 +43,49 @@ export interface WizardI18n {
     title: string;
 }
 
+export interface BranchWhen {
+    field: string;
+    equals: string;
+}
+
+export interface BranchEdge {
+    to: string | null;
+    when?: BranchWhen;
+}
+
+export interface BranchStep {
+    id: string;
+    dependsOn: string[];
+    next: BranchEdge[];
+}
+
+export interface BranchingOptions {
+    start: string;
+    steps: BranchStep[];
+}
+
+export interface BranchState {
+    path: string[];
+    current: string;
+    completed: string[];
+}
+
+export interface BranchCompletionRecord {
+    prefix: string[];
+    dependencies: Record<string, string>;
+}
+
+export interface BranchDraft {
+    version: 1;
+    values: Record<string, string>;
+    current: string;
+    completed: Record<string, BranchCompletionRecord>;
+}
+
+export interface WizardBranchSubmitDetail {
+    values: Record<string, string>;
+}
+
 export interface ResolvedWizardOptions {
     wz_class: string;
     wz_nav: string;
@@ -70,6 +113,7 @@ export interface ResolvedWizardOptions {
     prev: string;
     finish: string;
     before_step_change: BeforeStepChangeHook | null;
+    branching: BranchingOptions | null;
     highlight_type: HighlightTypeMap;
     i18n: WizardI18n;
 }
@@ -85,6 +129,7 @@ export interface ValidationOptions {
     highlight: boolean;
     highlight_type: HighlightTypeMap;
     highlightElement: (element: WizardField, type: string) => void;
+    resolveDependency?: (dependencyId: string) => WizardField | null;
 }
 
 export interface ValidationResult {

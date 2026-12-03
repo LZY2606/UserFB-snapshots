@@ -65,7 +65,9 @@ export function validateFields(
 
         if (requireIf) {
             const [dependencyId, expectedValue = ""] = requireIf.split(":");
-            const dependencyField = wizardContent.querySelector<WizardField>(`#${dependencyId}`);
+            const dependencyField = options.resolveDependency
+                ? options.resolveDependency(dependencyId)
+                : wizardContent.querySelector<WizardField>(`#${dependencyId}`);
 
             if (dependencyField && isConditionalRequirementMet(dependencyField, expectedValue)) {
                 isRequired = true;

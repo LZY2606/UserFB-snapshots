@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8"><title>Branching wizard</title>
+<link rel="stylesheet" href="/dist/main.min.css">
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem}
+.wizard-content label{display:block;margin:.5rem 0}
+.toolbar{margin:1rem 0;display:flex;gap:.5rem;flex-wrap:wrap}
+output,pre{display:block;background:#f6f6f6;border:1px solid #ddd;border-radius:.25rem;padding:.5rem;margin:.5rem 0;font-size:13px;white-space:pre-wrap}
+h1{font-size:1.25rem}
+</style>
+<h1>Conditional application form</h1>
+<p>Pick <em>Person</em> or <em>Company</em>: both routes join at the review step. Switching
+kind keeps the old branch values but drops it from the submit payload and from the
+completion state of the shared review step.</p>
+<form class="wizard"><div class="wizard-content">
+<section class="wizard-step" data-id="kind" data-wz-title="Applicant">
+<label>Kind
+<select data-field-id="kind" name="kind" required>
+<option value="person" selected>Person</option>
+<option value="company">Company</option>
+</select></label>
+<label>Region <input required data-field-id="region" name="region" placeholder="e.g. north"></label>
+</section>
+<section class="wizard-step" data-id="person" data-wz-title="Person">
+<label>Full name <input required data-field-id="personName" name="applicant"></label>
+<label>ID number <input required data-field-id="personId" name="idNumber"></label>
+</section>
+<section class="wizard-step" data-id="company" data-wz-title="Company">
+<label>Company name <input required data-field-id="companyName" name="applicant"></label>
+<label>Registration no. <input required data-field-id="companyReg" name="regNo"></label>
+</section>
+<section class="wizard-step" data-id="review" data-wz-title="Review">
+<p>Review the values on the left, then confirm how we can reach you.</p>
+<label>Contact email <input required type="email" data-field-id="email" name="email"></label>
+<label>VAT number (companies only) <input data-field-id="vat" name="vat" data-require-if="kind:company"></label>
+</section>
+</div></form>
+<div class="toolbar">
+<button id="save" type="button">Save draft</button>
+<button id="load" type="button">Load draft</button>
+<button id="shuffle" type="button">Reverse DOM order</button>
+<button id="reset" type="button">Reset</button>
+</div>
+<output id="status"></output>
+<pre id="submitted"></pre>
+<script type="module">
+import Wizard from '/src/core/wizard.js';
+const wizard=new Wizard({
+ branching:{
+  start:'kind',
+  steps:[
+   {id:'kind',dependsOn:['kind','region'],next:[
+    {to:'person',when:{field:'kind',equals:'person'}},
+    {to:'company'}
+   ]},
+   {id:'person',dependsOn:['personName','personId'],next:[{to:'review'}]},
+   {id:'company',dependsOn:['companyName','companyReg'],next:[{to:'review'}]},
+   {id:'review',dependsOn:['email','vat','region'],next:[{to:null}]}
+  ]
+ }
+});
+wizard.init();window.wizard=wizard;
+const form=document.querySelector('form');
+const status=document.querySelector('#status');
+const render=()=>{status.textContent='state: '+JSON.stringify(wizard.getBranchState());};
+form.addEventListener('wz.form.submit',(event)=>{
+ document.querySelector('#submitted').textContent='submitted values:\n'+JSON.stringify(event.detail.values,null,2);
+ render();
+});
+form.addEventListener('wz.error',()=>render());
+document.querySelector('#save').addEventListener('click',()=>{
+ localStorage.setItem('wizard-branch-draft',JSON.stringify(wizard.exportBranchDraft()));
+});
+document.querySelector('#load').addEventListener('click',()=>{
+ const raw=localStorage.getItem('wizard-branch-draft');
+ if(raw)wizard.importBranchDraft(JSON.parse(raw));
+ render();
+});
+document.querySelector('#shuffle').addEventListener('click',()=>{
+ const content=document.querySelector('.wizard-content');
+ [...content.children].reverse().forEach((el)=>content.appendChild(el));
+ wizard.update();
+ render();
+});
+document.querySelector('#reset').addEventListener('click',()=>{wizard.reset();render();});
+document.addEventListener('click',()=>setTimeout(render));
+document.addEventListener('input',()=>setTimeout(render));
+document.addEventListener('change',()=>setTimeout(render));
+render();
+</script>
