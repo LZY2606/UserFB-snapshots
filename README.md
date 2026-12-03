@@ -89,6 +89,48 @@ yarn add @tarekraafat/autocomplete.js
 
 <!-- * * * -->
 
+## Grouped (drill-down) mode
+
+Set `grouping: true` to turn the combobox into a drill-down directory picker.
+This mode expects `data.cache: false`, `data.keys: ["label"]` and `threshold: 0`,
+and a source function `data.src(query, { groupId })`:
+
+- `groupId` is `null` for the root scope and the entered group id inside a group.
+- The root scope returns `{ kind: "group", id, label }` and/or `{ kind: "item", id, label }`.
+- A group scope returns only `{ kind: "item", id, label }` records.
+- `id` is a non-empty string unique within its scope; `label` may repeat.
+- The source may return an array or a Promise; an empty query browses the scope.
+
+Group rows are focusable scope entries, not values: activating one (mouse,
+ArrowDown + Enter, or `select(index)`) emits `groupchange` with
+`{ groupId, query }`, clears the input, fetches the group with an empty query,
+and keeps the focus in the input. It never emits `selection` and never writes
+the group label into the input. The active group name is shown next to the list
+in a polite live region.
+
+`currentGroup` is the active group id or `null`. `leaveGroup()` (or Escape
+inside a group) restores the pre-entry root query, refetches root candidates and
+restores the active group row by id when it still exists. The public API also
+exposes `leaveGroup()`; Escape at the root keeps the existing clear-and-close
+behavior.
+
+Every new query, scope change, `close()` and `unInit()` revokes older pending
+requests by identity (never by comparing query text), so a late success or
+rejection cannot change the store, feedback, list, scope hint or reopen the
+dropdown, and cannot emit `response`, `results`, `selection` or `fetcherror`.
+IME composition invalidates in-flight work immediately; composition text does
+not start the source, keys and mouse are inert while composing, and
+`compositionend` searches once with the final text.
+
+The current request failing closes the old list, clears the active row, keeps
+the scope and input value, emits one `fetcherror` with `detail.error` set to the
+original exception, and allows a retry. `aria-busy` is set on the input while a
+request is pending and cleared on completion, failure or invalidation.
+`aria-activedescendant` only points at a real, currently rendered row.
+
+See `examples/grouped.html` for an operable demo and `tests/grouped.test.js`
+for the event-level tests.
+
 ## Documentation:
 
 -   For usage & configuration details check out **autoComplete.js** <a href="https://tarekraafat.github.io/autoComplete.js/">**docs** :notebook_with_decorative_cover:</a>

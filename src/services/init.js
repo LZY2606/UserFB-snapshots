@@ -1,7 +1,8 @@
-import { create } from "../helpers/io";
-import { getData } from "../controllers/dataController";
-import { addEvents } from "../controllers/eventController";
-import eventEmitter from "../helpers/eventEmitter";
+import { create } from "../helpers/io.js";
+import { getData } from "../controllers/dataController.js";
+import { beginRequest } from "../controllers/requestController.js";
+import { addEvents } from "../controllers/eventController.js";
+import eventEmitter from "../helpers/eventEmitter.js";
 
 /**
  * Initialization stage
@@ -39,11 +40,32 @@ export default async function (ctx) {
       ...(resultsList.class && { class: resultsList.class }),
     });
 
+  // Grouped mode shows the active scope outside the list
+  if (ctx.grouping) {
+    const hintId = ctx.name + "_group_" + ctx.id;
+
+    ctx.groupHint = create("div", {
+      id: hintId,
+      hidden: "hidden",
+      role: "status",
+      "aria-live": "polite",
+      "aria-atomic": "true",
+      ...((ctx.groupHintClass || ctx.name + "_group") && { class: ctx.groupHintClass || ctx.name + "_group" }),
+    });
+
+    // Insert the hint directly after the list, never inside it
+    if (ctx.list) ctx.list.insertAdjacentElement("afterend", ctx.groupHint);
+    else (ctx.wrapper || ctx.input).insertAdjacentElement("afterend", ctx.groupHint);
+  }
+
   // Attach Events listeners
   addEvents(ctx);
 
   // Get the data from store
-  if (ctx.data.cache) await getData(ctx);
+  if (ctx.data.cache) {
+    beginRequest(ctx);
+    await getData(ctx, null, null, ctx.requestToken);
+  }
 
   /**
    * @emit {init} event on Initialization

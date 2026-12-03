@@ -1,6 +1,7 @@
-import start from "../services/start";
-import { debounce as debouncer } from "../helpers/io";
-import { click, navigate, close } from "./listController";
+import start from "../services/start.js";
+import { debounce as debouncer } from "../helpers/io.js";
+import { click, navigate, close } from "./listController.js";
+import { invalidate } from "./requestController.js";
 
 /**
  * Manage all given events
@@ -24,7 +25,11 @@ const eventsManager = (events, callback) => {
 const addEvents = (ctx) => {
   const { events } = ctx;
 
-  const run = debouncer(() => start(ctx), ctx.debounce);
+  // Without a debounce delay the search starts synchronously so "aria-busy"
+  // reflects the pending request immediately after the event
+  const run = ctx.debounce
+    ? debouncer(() => start(ctx), ctx.debounce)
+    : () => start(ctx);
 
   // Public events listeners list
   const publicEvents = (ctx.events = {
@@ -37,7 +42,15 @@ const addEvents = (ctx) => {
   // Private events listeners list
   const privateEvents = {
     input: {
-      input() {
+      input(event) {
+        // Text produced by an active IME composition must not fetch data
+        if (ctx.composing || event.isComposing) return;
+        // A trailing input event with the already searched value is a no-op
+        if (ctx.input.value === ctx.lastInputValue) return;
+
+        // A new query immediately revokes every older in-flight request,
+        // even while the debounced search is still waiting
+        invalidate(ctx);
         run();
       },
       keydown(event) {
@@ -45,6 +58,17 @@ const addEvents = (ctx) => {
       },
       blur() {
         close(ctx);
+      },
+      compositionstart() {
+        // Entering a composition immediately revokes in-flight queries
+        ctx.composing = true;
+        invalidate(ctx);
+      },
+      compositionend() {
+        ctx.composing = false;
+        // Search once with the final composed text
+        ctx.lastInputValue = ctx.input.value;
+        start(ctx);
       },
     },
     list: {

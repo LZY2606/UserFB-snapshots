@@ -1,6 +1,7 @@
-import configure from "./services/configure";
-import extend from "./services/extend";
-import init from "./services/init";
+import configure from "./services/configure.js";
+import extend from "./services/extend.js";
+import init from "./services/init.js";
+import { enterGroup, leaveGroup } from "./controllers/scopeController.js";
 
 /**
  * @class autoComplete
@@ -63,8 +64,23 @@ export default function autoComplete(config) {
     maxResults: 5,
   };
   this.resultItem = { tag: "li" };
+  // Request identity and IME state (kept per instance)
+  this.requestToken = 0;
+  this.composing = false;
+  this.lastInputValue = "";
   // Set all Configuration options
   configure(this);
+  // Grouped mode exposes its own scope state per instance
+  if (this.grouping) {
+    this.currentGroup = null;
+    this.currentGroupLabel = null;
+    this.rootQuery = "";
+  }
+  // Scope entry/exit hooks wired to the list controller
+  this.onGroupEnter = (record) => enterGroup(this, record);
+  this.onGroupLeave = () => leaveGroup(this);
+  // Grouped instances expose leaveGroup; flat instances keep the old surface
+  if (this.grouping) this.leaveGroup = () => leaveGroup(this);
   // Stage API methods
   extend.call(this, autoComplete);
   // Initialize autoComplete.js
