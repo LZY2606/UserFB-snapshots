@@ -67,7 +67,18 @@ type RateLimiter struct {
 	onRateLimited http.HandlerFunc
 	onError       func(http.ResponseWriter, *http.Request, error)
 	headers       ResponseHeaders
+	estimator     CostEstimator
+	cancelMode    SettlementMode
+	nowFn         func() time.Time
 	mu            sync.Mutex
+}
+
+// now returns the current UTC time, honoring a clock installed with WithClock.
+func (l *RateLimiter) now() time.Time {
+	if l.nowFn != nil {
+		return l.nowFn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // OnLimit checks the rate limit for the given key and updates the response headers accordingly.
@@ -75,7 +86,7 @@ type RateLimiter struct {
 // it increments the request count and returns false. This method does not send an HTTP response,
 // so the caller must handle the response themselves or use the RespondOnLimit() method instead.
 func (l *RateLimiter) OnLimit(w http.ResponseWriter, r *http.Request, key string) bool {
-	currentWindow := l.currentWindow(time.Now().UTC())
+	currentWindow := l.currentWindow(l.now())
 	ctx := r.Context()
 
 	limit := l.requestLimit
@@ -163,7 +174,13 @@ func (l *RateLimiter) currentWindow(t time.Time) time.Time {
 }
 
 func (l *RateLimiter) calculateRate(key string, requestLimit int) (bool, float64, error) {
-	now := time.Now().UTC()
+	return l.calculateRateAt(key, requestLimit, l.now())
+}
+
+// calculateRateAt is calculateRate at an explicit instant, so reservation
+// admission and the clock used for the window come from the same time source
+// (WithClock in tests).
+func (l *RateLimiter) calculateRateAt(key string, requestLimit int, now time.Time) (bool, float64, error) {
 	currentWindow := l.currentWindow(now)
 	previousWindow := currentWindow.Add(-l.windowLength)
 

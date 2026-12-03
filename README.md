@@ -196,6 +196,62 @@ r.Post("/login", func(w http.ResponseWriter, r *http.Request) {
 })
 ```
 
+### Rate limit by estimated cost with reservations
+
+Some requests generate large results whose cost can only be estimated up front
+and is only known once the work finishes. `LimitByCost` reserves the estimated
+cost **before** the handler runs and hands it a one-shot settlement handle; the
+handler submits the actual cost when it is known. The estimate counts toward
+admission immediately, so in-flight requests reserve their share of the window:
+
+- actual cost below the estimate **refunds** the difference;
+- actual cost above it adds the overrun as extra occupancy in the same window,
+  without ever retroactively failing a request that was already admitted;
+- a request that returns after its window ended still settles against the
+  **original** window — the new window's quota is never touched.
+
+```go
+r.Use(httprate.LimitByCost(
+	100,               // request limit, now measured in cost units
+	time.Minute,
+	clientIPKey,       // same KeyFunc as LimitBy
+	func(r *http.Request) int {
+		// Estimated cost reserved before the handler runs.
+		return 10
+	},
+))
+
+r.Get("/report", func(w http.ResponseWriter, r *http.Request) {
+	// ... do the work, learning how expensive it really was ...
+
+	// Settle the actual cost exactly once. A second Settle (or a Settle after
+	// the middleware cancelled the handle) returns a typed error:
+	// ErrReservationAlreadySettled / ErrReservationCancelled /
+	// ErrReservationNotFound.
+	rsv := httprate.ReservationFromContext(r.Context())
+	if _, err := rsv.Settle(actualCost); err != nil {
+		// handle the duplicate/cancelled settlement
+	}
+})
+```
+
+If the handler never settles, the middleware closes the reservation at the full
+estimate. A panicking handler is treated the same way, so a crash cannot buy a
+refund. When the client disconnects mid-request you choose the policy with
+`WithCancelSettlement`:
+
+- `httprate.CancelChargesEstimate` (default) — keep the full estimate, so
+  dropping the connection cannot be used to bypass the limit;
+- `httprate.CancelChargesActual` — settle at the cost last reported via
+  `rsv.ReportCost(...)` (falling back to the estimate if nothing was reported).
+
+Reservations are implemented by the local in-memory counter. A custom backend
+only participates if it explicitly implements `httprate.ReservationCounter` and
+returns `true` from `SupportsReservations()`; otherwise reservation requests
+fail through the error handler with `ErrReservationsUnsupported` rather than
+silently running without limits. The fixed-deduction `LimitBy` /
+`RespondOnLimit` API is unaffected and keeps working with every counter.
+
 ### Send specific response for rate-limited requests
 
 The default response is `HTTP 429` with `Too Many Requests` body. You can override it with:
