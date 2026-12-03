@@ -38,6 +38,10 @@ type Session struct {
 	IsNew   bool
 	store   Store
 	name    string
+	// flashViews caches the confirmable FlashView obtained for each flash
+	// key in this request, so repeated FlashView calls return the same
+	// batch and never dequeue a group twice.
+	flashViews map[string]*FlashView
 }
 
 // Flashes returns a slice of flash messages from the session.

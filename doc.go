@@ -203,5 +203,45 @@ at once: it's sessions.Save(). Here's an example:
 
 This is possible because when we call Get() from a session store, it adds the
 session to a common registry. Save() uses it to save all registered sessions.
+
+Atomic batch saves and confirmable flash views
+
+When one handler updates several named sessions and needs the all-or-nothing
+guarantee -- no Set-Cookie header from the group is appended unless every
+session encodes and validates -- use SaveAtomic instead of Save:
+
+	err = sessions.SaveAtomic(r, w)
+
+SaveAtomic first prepares (validates and encodes) every session registered
+for the current request and only then appends all of the cookies to w. If any
+session holds a value that cannot be encoded, has an invalid cookie name or
+invalid options, the ResponseWriter headers are left exactly as they were and
+the returned error describes the failures. The two-phase form
+Registry.PrepareAtomic followed by AtomicBatch.Commit is available when the
+prepared cookies need to be inspected before committing.
+
+CookieStore supports preparation without touching the ResponseWriter or any
+external state (it implements AtomicPreparer). A custom Store that cannot
+prepare without side effects -- for example one that writes files or performs
+network writes during Save -- must not implement AtomicPreparer; SaveAtomic
+detects such stores in a capability scan that runs before any Store.Save and
+returns a clear error instead of pretending that writes already performed
+could be rolled back.
+
+Flashes can be read through a confirmable view with Session.FlashView:
+
+	view := session.FlashView()
+	render(view.Flashes())
+	session.AddFlash("for-the-next-request")
+	if err := sessions.SaveAtomic(r, w); err != nil {
+		// Nothing was written to w. Fix the failing session and retry the
+		// same request; the cached view still yields the original batch.
+	}
+
+The first FlashView call for a flash key dequeues that batch and repeated
+calls for the same session and key return the same view, so the batch is
+never dequeued twice. After a successful atomic save the read batch is gone
+from the cookie, while flash values appended after the read start a fresh
+group that the same save persists for the next request.
 */
 package sessions
