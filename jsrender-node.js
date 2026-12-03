@@ -2963,6 +2963,21 @@ $views.tags("clientTemplate", function(path) { // Custom tag to render a templat
 	return '<script id="' + path + '" type="text/x-jsrender">' + $templates(path).markup + '</script>';
 });
 
+// Additive integration hook for the CSP bytecode entry (./csp/jsrender-csp.js).
+// Exposes the existing render pipeline so the CSP interpreter can render its
+// validated bytecode through the same View/tag runtime as the legacy compile
+// path. This does not change the legacy templates compile path in any way.
+$.__jsrenderCsp = {
+	renderContent: renderContent,
+	renderWithViews: renderWithViews,
+	tmplFn: tmplFn,
+	buildCode: buildCode,
+	parseParams: parseParams,
+	View: View,
+	topView: topView,
+	version: versionNumber
+};
+
 module.exports = $;
 // END NODE.JS-SPECIFIC CODE
 }(this));

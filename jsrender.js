@@ -3017,6 +3017,21 @@ if (!(jsr || $ && $.render)) {
 $subSettings = $sub.settings;
 $viewsSettings.delimiters("{{", "}}", "^");
 
+// Additive integration hook for the CSP bytecode entry (./csp/jsrender-csp.js).
+// Exposes the existing render pipeline so the CSP interpreter can render its
+// validated bytecode through the same View/tag runtime as the legacy compile
+// path. This does not change the legacy templates compile path in any way.
+$.__jsrenderCsp = {
+	renderContent: renderContent,
+	renderWithViews: renderWithViews,
+	tmplFn: tmplFn,
+	buildCode: buildCode,
+	parseParams: parseParams,
+	View: View,
+	topView: topView,
+	version: versionNumber
+};
+
 if (jsrToJq) { // Moving from jsrender namespace to jQuery namepace - copy over the stored items (templates, converters, helpers...)
 	jsr.views.sub._jq($);
 }
