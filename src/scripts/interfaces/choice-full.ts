@@ -28,4 +28,10 @@ export interface ChoiceFull {
   value: string;
   score: number;
   rank: number;
+  /** Stable tree nodeId (stringified) when this choice is a tree leaf. */
+  treeNodeId?: string;
+  /** Ancestor branch labels for tree leaves, used for path display/search. */
+  treePath?: string[];
+  /** Tree depth (root leaves are depth 0) for tree leaves. */
+  treeDepth?: number;
 }

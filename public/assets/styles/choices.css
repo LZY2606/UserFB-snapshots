@@ -333,4 +333,105 @@
   opacity: var(--choices-placeholder-opacity, 0.5);
 }
 
+/* ===============================
+=         Tree mode            =
+=============================== */
+.choices__tree .choices__tree-node {
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}
+.choices__tree .choices__tree-node.is-highlighted, .choices__tree .choices__tree-node.is-selected {
+  background-color: var(--choices-highlighted-color, #f2f2f2);
+}
+.choices__tree .choices__tree-node[aria-disabled=true] {
+  cursor: not-allowed;
+}
+.choices__tree .choices__tree-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+  color: var(--choices-text-color, #333);
+  opacity: 0.65;
+}
+.choices__tree .choices__tree-toggle::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 4px 0 4px 6px;
+  border-color: transparent transparent transparent currentcolor;
+  transition: transform 0.12s ease-in-out;
+}
+.choices__tree .choices__tree-toggle--empty {
+  visibility: hidden;
+}
+.choices__tree .choices__tree-branch[aria-expanded=true] .choices__tree-toggle::before {
+  transform: rotate(90deg);
+}
+[dir=rtl] .choices__tree .choices__tree-toggle::before {
+  border-width: 4px 6px 4px 0;
+  border-color: transparent currentcolor transparent transparent;
+}
+[dir=rtl] .choices__tree .choices__tree-branch[aria-expanded=true] .choices__tree-toggle::before {
+  transform: rotate(-90deg);
+}
+.choices__tree .choices__tree-checkbox {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  border: 1px solid var(--choices-keyline-color, #ddd);
+  border-radius: 3px;
+  background-color: var(--choices-bg-color-dropdown, #fff);
+}
+.choices__tree .choices__tree-node[data-tree-state=checked] .choices__tree-checkbox,
+.choices__tree .choices__tree-node[data-tree-state=mixed] .choices__tree-checkbox {
+  border-color: var(--choices-primary-color, #005F75);
+  background-color: var(--choices-primary-color, #005F75);
+}
+.choices__tree .choices__tree-node[data-tree-state=checked] .choices__tree-checkbox::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--choices-item-color, #fff);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.choices__tree .choices__tree-node[data-tree-state=mixed] .choices__tree-checkbox::after {
+  content: "";
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--choices-item-color, #fff);
+}
+.choices__tree .choices__tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.choices__tree .choices__tree-path {
+  flex: 0 1 auto;
+  margin-left: 8px;
+  font-size: var(--choices-font-size-sm, 12px);
+  color: #888;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choices__tree .choices__tree-node[aria-disabled=true] .choices__tree-checkbox {
+  background-color: var(--choices-bg-color-disabled, #eaeaea);
+}
+
 /* =====  End of Choices  ====== */

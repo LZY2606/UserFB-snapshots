@@ -34,6 +34,13 @@ export const DEFAULT_CLASSNAMES: ClassNames = {
   addChoice: ['choices__item--selectable', 'add-choice'],
   noResults: ['has-no-results'],
   noChoices: ['has-no-choices'],
+  tree: ['choices__tree'],
+  treeNode: ['choices__tree-node'],
+  treeBranch: ['choices__tree-branch'],
+  treeLeaf: ['choices__tree-leaf'],
+  treeToggle: ['choices__tree-toggle'],
+  treeCheckbox: ['choices__tree-checkbox'],
+  treePath: ['choices__tree-path'],
 } as const;
 
 export const DEFAULT_CONFIG: Options = {
@@ -95,4 +102,5 @@ export const DEFAULT_CONFIG: Options = {
   callbackOnCreateTemplates: null,
   classNames: DEFAULT_CLASSNAMES,
   appendGroupInSearch: false,
+  tree: null,
 } as const;

@@ -60,4 +60,18 @@ export interface ClassNames {
     noResults: string | Array<string>;
     /** @default ['has-no-choices'] */
     noChoices: string | Array<string>;
+    /** @default ['choices__tree'] */
+    tree: string | Array<string>;
+    /** @default ['choices__tree-node'] */
+    treeNode: string | Array<string>;
+    /** @default ['choices__tree-branch'] */
+    treeBranch: string | Array<string>;
+    /** @default ['choices__tree-leaf'] */
+    treeLeaf: string | Array<string>;
+    /** @default ['choices__tree-toggle'] */
+    treeToggle: string | Array<string>;
+    /** @default ['choices__tree-checkbox'] */
+    treeCheckbox: string | Array<string>;
+    /** @default ['choices__tree-path'] */
+    treePath: string | Array<string>;
 }

@@ -10,6 +10,8 @@ import { EventChoiceValueType, PassedElementType } from './interfaces';
 import { EventChoice } from './interfaces/event-choice';
 import { NoticeType, Templates } from './interfaces/templates';
 import { Searcher } from './interfaces/search';
+import { TreeModel } from './tree/tree-model';
+import type { TreeConfig, TreeDataNode, TreeOptions } from './tree/types';
 /**
  * Choices
  * @author Josh Johnson<josh@joshuajohnson.co.uk>
@@ -62,6 +64,15 @@ declare class Choices {
         text: string;
     };
     _docRoot: ShadowRoot | HTMLElement;
+    /** Tree presentation model when the optional tree mode is enabled. */
+    _tree: TreeModel | null;
+    /** Normalised tree config used to build the tree model. */
+    _treeOptions: TreeOptions | null;
+    /** Key of the currently highlighted tree row (roving highlight). */
+    _treeHighlightKey: string | null;
+    /** Stable DOM ids for tree rows keyed by tree node key. */
+    _treeRowIds: Map<string, string>;
+    _treeRowIdCounter: number;
     constructor(element?: string | Element | HTMLInputElement | HTMLSelectElement, userConfig?: Partial<Options>);
     init(): void;
     destroy(): void;
@@ -79,6 +90,15 @@ declare class Choices {
     getValue<B extends boolean = false>(valueOnly?: B): EventChoiceValueType<B> | EventChoiceValueType<B>[];
     setValue(items: string[] | InputChoice[]): this;
     setChoiceByValue(value: string | string[]): this;
+    /**
+     * Replace the tree data of a tree-mode instance after initialisation.
+     * Rebuilds the tree presentation model and the leaf choices registered with
+     * the store, keeping the same Choices instance, event wiring and backing
+     * `<select>` element.
+     *
+     * **Input types affected:** select-multiple (with the `tree` option)
+     */
+    setTree(tree: TreeConfig): this;
     /**
      * Set choices of select input via an array of objects (or function that returns array of object or promise of it),
      * a value field name and a label field name.
@@ -151,6 +171,52 @@ declare class Choices {
     _validateConfig(): void;
     _render(changes?: StateChangeSet): void;
     _renderChoices(): void;
+    /**
+     * Render the collapsible ARIA tree into the dropdown list. Tree structure,
+     * expansion and search visibility come from {@link TreeModel}; tri-state
+     * selection is derived from the store items (the authoritative leaf set).
+     */
+    _renderTree(): void;
+    /** Stable element id for a tree row key (kept across re-renders). */
+    _getTreeRowId(key: string): string;
+    /** Re-apply the roving highlight after a full tree re-render. */
+    _restoreTreeHighlight(): void;
+    _findTreeRowElement(key: string): HTMLElement | null;
+    /** Highlight a tree row (roving focus) and expose it via aria-activedescendant. */
+    _highlightTreeRow(el: HTMLElement | null, runEvent?: boolean): void;
+    _currentTreeRow(): HTMLElement | null;
+    /**
+     * Handle a mousedown/click on a tree row. The expand toggle only changes
+     * presentation; any other activation toggles the node's selection
+     * (leaves toggle themselves, branches batch-toggle their scope).
+     */
+    _handleTreeNodeAction(row: HTMLElement, target?: EventTarget | null): void;
+    _treeToggleExpand(key: string): void;
+    /** Toggle a single selectable leaf through the store (events + form sync). */
+    _treeToggleLeaf(key: string): void;
+    /**
+     * Toggle a branch's batch selection. In full-tree view this targets every
+     * selectable descendant leaf; while searching it targets only the
+     * currently matching selectable leaves. Disabled leaves are never touched.
+     */
+    _treeToggleBranch(key: string): void;
+    /** Tree-specific search: filter the model instead of the flat choice store. */
+    _handleTreeSearch(value?: string): void;
+    /** Clear the tree search and recompute states over the full tree. */
+    _stopTreeSearch(): void;
+    /**
+     * Route tree keyboard interaction. Returns true when the key was handled by
+     * the tree (so the generic flat-choice key handling is skipped).
+     */
+    _onTreeKeyDown(event: KeyboardEvent): boolean;
+    /** Up/Down (and PageUp/PageDown) traverse the currently visible tree rows. */
+    _onTreeDirectionKey(event: KeyboardEvent): void;
+    /** Right expands a collapsed branch (or moves to its first child); Left collapses or moves to the parent. */
+    _onTreeExpandKey(event: KeyboardEvent): void;
+    /** Space/Enter toggles the highlighted tree node (or the row owning the event target). */
+    _onTreeToggleKey(event: KeyboardEvent): void;
+    /** Restore the initial leaf selection on form reset without rebuilding the tree data. */
+    _onTreeFormReset(): void;
     _renderItems(): void;
     _displayNotice(text: string, type: NoticeType, openDropdown?: boolean): void;
     _clearNotice(): void;
@@ -165,6 +231,21 @@ declare class Choices {
     _handleChoiceAction(element: HTMLElement): boolean;
     _handleBackspace(items: ChoiceFull[]): void;
     _loadChoices(): void;
+    /**
+     * Resolve the tree config option, accepting the primary `tree` key as well
+     * as `treeData`/`treeChoices` aliases for convenience.
+     */
+    _resolveTreeOptions(userConfig: Partial<Options>): TreeOptions | null;
+    /**
+     * Convert every tree leaf into a regular store `ChoiceFull` so the existing
+     * store, item tags, events and native `<select>` form sync keep working.
+     * Branch nodes are intentionally not registered as choices.
+     * Pre-selected `<option>` elements already present in the backing select are
+     * reconciled by value (using `valueComparer`) and reused as the choice element.
+     */
+    _loadTreeChoices(): ChoiceFull[];
+    /** Find the original supplied data node for a stable nodeId. */
+    _findTreeDataNode(nodes: TreeDataNode[], nodeId: string | number): TreeDataNode | undefined;
     _handleLoadingState(setLoading?: boolean): void;
     _handleSearch(value?: string): void;
     _canAddItems(): boolean;

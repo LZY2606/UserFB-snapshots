@@ -5,6 +5,7 @@ import { PositionOptionsType } from './position-options-type';
 import { Types } from './types';
 // eslint-disable-next-line import/no-cycle
 import { CallbackOnCreateTemplatesFn } from './templates';
+import { TreeConfig } from '../tree/types';
 
 export const ObjectsInConfig: string[] = ['fuseOptions', 'classNames'];
 
@@ -634,4 +635,44 @@ export interface Options {
   callbackOnCreateTemplates: CallbackOnCreateTemplatesFn | null;
 
   appendGroupInSearch: boolean;
+
+  /**
+   * Enable the optional tree multi-select mode by supplying a tree of nodes
+   * with stable, globally unique `nodeId`s, `label`s, optional `children` and
+   * `disabled` flags. Branch nodes only provide hierarchy (no `value`); only
+   * leaf nodes carry the submitted `value` (compared with `valueComparer`).
+   *
+   * When set, the dropdown renders a collapsible ARIA tree: checking a
+   * branch selects all of its selectable descendant leaves (with a `mixed`
+   * state for partial selection), search filters leaves while showing their
+   * full ancestor path and branch toggles in filtered results only affect the
+   * matching selectable leaves. Expansion and search state never remove
+   * selected leaves; selection stays synchronised with the store, events and
+   * the backing `<select>` form control.
+   *
+   * Pass an array of {@link TreeDataNode} or a `{ data, defaultExpanded }`
+   * object. The default flat `choices` interface is unaffected when this is
+   * `null` (the default).
+   *
+   * **Input types affected:** select-multiple
+   *
+   * @default null
+   *
+   * @example
+   * ```js
+   * new Choices('#tree-select', {
+   *   tree: [
+   *     {
+   *       nodeId: 'engineering',
+   *       label: 'Engineering',
+   *       children: [
+   *         { nodeId: 'frontend', label: 'Frontend', value: 'fe' },
+   *         { nodeId: 'backend', label: 'Backend', value: 'be', disabled: true },
+   *       ],
+   *     },
+   *   ],
+   * });
+   * ```
+   */
+  tree: TreeConfig | null;
 }

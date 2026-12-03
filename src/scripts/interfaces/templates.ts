@@ -5,6 +5,7 @@ import { GroupFull } from './group-full';
 // eslint-disable-next-line import/no-cycle
 import { Options } from './options';
 import { Types } from './types';
+import { TreeVisibleRow } from '../tree/types';
 
 export type TemplateOptions = Pick<
   Options,
@@ -55,6 +56,8 @@ export interface Templates {
   choiceGroup(options: TemplateOptions, group: GroupFull): HTMLDivElement;
 
   choice(options: TemplateOptions, choice: ChoiceFull, selectText: string, groupText?: string): HTMLDivElement;
+
+  treeNode(options: TemplateOptions, row: TreeVisibleRow): HTMLDivElement;
 
   input(options: TemplateOptions, placeholderValue: string | null): HTMLInputElement;
 

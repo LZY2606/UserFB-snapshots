@@ -20,6 +20,13 @@ import {
 } from './lib/utils';
 import { NoticeType, NoticeTypes, TemplateOptions, Templates as TemplatesInterface } from './interfaces/templates';
 import { StringUntrusted } from './interfaces/string-untrusted';
+import { TreeCheckState, TreeVisibleRow } from './tree/types';
+
+const ARIA_CHECKED_STATE: Record<TreeCheckState, string> = {
+  checked: 'true',
+  mixed: 'mixed',
+  unchecked: 'false',
+};
 
 const isEmptyObject = (obj: object): boolean => {
   // eslint-disable-next-line no-restricted-syntax
@@ -323,6 +330,98 @@ const templates: TemplatesInterface = {
       addClassesToElement(div, itemSelectable);
       div.dataset.choiceSelectable = '';
       div.setAttribute('aria-selected', choice.selected ? 'true' : 'false');
+    }
+
+    return div;
+  },
+
+  treeNode(
+    {
+      allowHTML,
+      classNames: {
+        item,
+        itemChoice,
+        itemSelectable,
+        itemDisabled,
+        selectedState,
+        treeNode: treeNodeClass,
+        treeBranch,
+        treeLeaf,
+        treeToggle,
+        treeCheckbox,
+        treePath,
+      },
+    }: TemplateOptions,
+    row: TreeVisibleRow,
+  ): HTMLDivElement {
+    const div = document.createElement('div');
+    if (row.elementId) {
+      div.id = row.elementId;
+    }
+
+    addClassesToElement(div, item);
+    addClassesToElement(div, itemChoice);
+    addClassesToElement(div, treeNodeClass);
+    addClassesToElement(div, row.kind === 'branch' ? treeBranch : treeLeaf);
+
+    div.dataset.treeNode = '';
+    div.dataset.treeKey = row.key;
+    div.dataset.treeKind = row.kind;
+    div.dataset.treeState = row.checkState;
+    if (row.choiceId !== undefined) {
+      div.dataset.id = row.choiceId as unknown as string;
+    }
+
+    // ARIA tree semantics: every row is a treeitem at its depth level;
+    // branches expose expansion state and every checkable row exposes the
+    // tri-state selection via aria-checked (including "mixed").
+    div.setAttribute('role', 'treeitem');
+    div.setAttribute('aria-level', String(row.depth + 1));
+    div.setAttribute('aria-checked', ARIA_CHECKED_STATE[row.checkState]);
+
+    div.style.paddingLeft = `${10 + row.depth * 18}px`;
+
+    if (row.kind === 'branch') {
+      div.setAttribute('aria-expanded', row.expanded ? 'true' : 'false');
+    }
+
+    if (row.disabled) {
+      addClassesToElement(div, itemDisabled);
+      div.setAttribute('aria-disabled', 'true');
+    } else {
+      addClassesToElement(div, itemSelectable);
+      div.dataset.treeSelectable = '';
+    }
+
+    if (row.checkState === 'checked') {
+      addClassesToElement(div, selectedState);
+    }
+
+    const toggle = document.createElement('span');
+    addClassesToElement(toggle, treeToggle);
+    toggle.dataset.treeToggle = '';
+    toggle.setAttribute('aria-hidden', 'true');
+    if (row.kind === 'leaf') {
+      toggle.classList.add('choices__tree-toggle--empty');
+    }
+    div.appendChild(toggle);
+
+    const checkbox = document.createElement('span');
+    addClassesToElement(checkbox, treeCheckbox);
+    checkbox.dataset.treeCheckbox = '';
+    checkbox.setAttribute('aria-hidden', 'true');
+    div.appendChild(checkbox);
+
+    const label = document.createElement('span');
+    label.classList.add('choices__tree-label');
+    setElementHtml(label, allowHTML, row.label);
+    div.appendChild(label);
+
+    if (row.pathLabels.length > 0) {
+      const path = document.createElement('span');
+      addClassesToElement(path, treePath);
+      setElementHtml(path, allowHTML, row.pathLabels.join(' / '));
+      div.appendChild(path);
     }
 
     return div;

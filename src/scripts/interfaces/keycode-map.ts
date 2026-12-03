@@ -6,8 +6,11 @@ export const KeyCodeMap = {
   ENTER_KEY: 13,
   A_KEY: 65,
   ESC_KEY: 27,
+  LEFT_KEY: 37,
   UP_KEY: 38,
+  RIGHT_KEY: 39,
   DOWN_KEY: 40,
+  SPACE_KEY: 32,
   PAGE_UP_KEY: 33,
   PAGE_DOWN_KEY: 34,
 } as const;

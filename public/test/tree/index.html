@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Choices — Tree multi-select</title>
+    <link rel="stylesheet" href="../../assets/styles/choices.min.css" />
+    <script src="../../assets/scripts/choices.js"></script>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+          Helvetica, Arial, sans-serif;
+        color: #222;
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 24px 16px 64px;
+        line-height: 1.5;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      h2 {
+        font-size: 18px;
+        margin-top: 0;
+      }
+      .section {
+        border: 1px solid #e3e3e3;
+        border-radius: 8px;
+        padding: 20px;
+        margin-bottom: 32px;
+        background: #fff;
+      }
+      .section label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      .actions {
+        margin-top: 12px;
+        display: flex;
+        gap: 8px;
+      }
+      .actions button {
+        padding: 8px 16px;
+        border-radius: 4px;
+        border: 1px solid #005f75;
+        background: #005f75;
+        color: #fff;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .actions button[type='reset'],
+      .actions button.secondary {
+        background: #fff;
+        color: #005f75;
+      }
+      pre.output {
+        margin: 12px 0 0;
+        padding: 12px;
+        background: #f6f8fa;
+        border-radius: 6px;
+        font-size: 12px;
+        overflow-x: auto;
+        min-height: 20px;
+      }
+      .hint {
+        color: #666;
+        font-size: 13px;
+        margin: 8px 0 0;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>Choices tree multi-select</h1>
+    <p class="hint">
+      Optional tree mode: stable <code>nodeId</code> / <code>label</code> /
+      <code>children</code> / <code>disabled</code> nodes. Branches batch-select
+      their selectable leaves; partial branches show a mixed state. Use
+      <kbd>←</kbd>/<kbd>→</kbd> to collapse/expand, <kbd>↑</kbd>/<kbd>↓</kbd> to
+      move and <kbd>Space</kbd> to toggle.
+    </p>
+
+    <div class="section" data-test-hook="tree-three-level">
+      <h2>Three-level tree · duplicate labels · disabled subtree</h2>
+      <form id="tree-three-form">
+        <label for="tree-three-select">Organization</label>
+        <select id="tree-three-select" name="organization" multiple></select>
+        <div class="actions">
+          <button type="submit" data-test-hook="tree-submit">Submit form</button>
+          <button type="reset" data-test-hook="tree-reset">Reset</button>
+          <button type="button" class="secondary" id="tree-show-values">
+            Show values
+          </button>
+        </div>
+      </form>
+      <pre class="output" id="tree-three-output" data-test-hook="tree-output">[]</pre>
+    </div>
+
+    <div class="section" data-test-hook="tree-duplicate-labels">
+      <h2>Duplicate labels (distinct nodeId and value)</h2>
+      <label for="tree-duplicate-select">Catalog</label>
+      <select id="tree-duplicate-select" name="duplicate" multiple></select>
+      <pre class="output" id="tree-duplicate-output" data-test-hook="tree-duplicate-output">[]</pre>
+    </div>
+
+    <div class="section" data-test-hook="tree-disabled-subtree">
+      <h2>Disabled leaf and fully disabled branch subtree</h2>
+      <label for="tree-disabled-select">Services</label>
+      <select id="tree-disabled-select" name="disabled" multiple></select>
+      <pre class="output" id="tree-disabled-output" data-test-hook="tree-disabled-output">[]</pre>
+    </div>
+
+    <script>
+      // Three-level tree with duplicate "Design" labels and disabled nodes.
+      var threeLevelTree = [
+        {
+          nodeId: 'northwind',
+          label: 'Northwind',
+          children: [
+            {
+              nodeId: 'engineering',
+              label: 'Engineering',
+              children: [
+                { nodeId: 'eng-frontend', label: 'Frontend', value: 'frontend' },
+                { nodeId: 'eng-backend', label: 'Backend', value: 'backend' },
+                {
+                  nodeId: 'eng-qa',
+                  label: 'QA (disabled leaf)',
+                  value: 'qa',
+                  disabled: true,
+                },
+              ],
+            },
+            {
+              nodeId: 'design-dept',
+              label: 'Design',
+              children: [
+                { nodeId: 'design-web', label: 'Web Design', value: 'web-design' },
+                {
+                  nodeId: 'design-brand',
+                  label: 'Brand Design',
+                  value: 'brand-design',
+                },
+              ],
+            },
+            {
+              nodeId: 'operations',
+              label: 'Operations',
+              children: [
+                { nodeId: 'ops-logistics', label: 'Logistics', value: 'logistics' },
+                { nodeId: 'ops-support', label: 'Support', value: 'support' },
+              ],
+            },
+            {
+              nodeId: 'archived-dept',
+              label: 'Archived Department (disabled branch)',
+              disabled: true,
+              children: [
+                {
+                  nodeId: 'archived-a',
+                  label: 'Legacy System A',
+                  value: 'legacy-a',
+                },
+                {
+                  nodeId: 'archived-b',
+                  label: 'Legacy System B (disabled leaf)',
+                  value: 'legacy-b',
+                  disabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          nodeId: 'other-divisions',
+          label: 'Other Divisions',
+          children: [
+            {
+              nodeId: 'dup-design-leaf',
+              label: 'Design',
+              value: 'design-dup-leaf',
+              selected: true,
+            },
+            {
+              nodeId: 'dup-design-branch',
+              label: 'Design',
+              children: [
+                { nodeId: 'dup-design-child', label: 'Design', value: 'design-dup-child' },
+              ],
+            },
+            { nodeId: 'marketing', label: 'Marketing', value: 'marketing' },
+          ],
+        },
+      ];
+
+      // Focused duplicate-label tree: three leaves all named "Red".
+      var duplicateLabelTree = [
+        {
+          nodeId: 'catalog',
+          label: 'Catalog',
+          children: [
+            { nodeId: 'red-flat', label: 'Red', value: 'red-flat' },
+            {
+              nodeId: 'color-group',
+              label: 'Colors',
+              children: [
+                { nodeId: 'red-color', label: 'Red', value: 'red-color' },
+                { nodeId: 'blue-color', label: 'Blue', value: 'blue' },
+              ],
+            },
+            {
+              nodeId: 'apparel-group',
+              label: 'Apparel',
+              children: [{ nodeId: 'red-apparel', label: 'Red', value: 'red-apparel' }],
+            },
+          ],
+        },
+      ];
+
+      // Focused disabled-subtree tree.
+      var disabledSubtreeTree = [
+        {
+          nodeId: 'services',
+          label: 'Services',
+          children: [
+            { nodeId: 'active-a', label: 'Active Service A', value: 'active-a' },
+            { nodeId: 'active-b', label: 'Active Service B', value: 'active-b' },
+            {
+              nodeId: 'suspended-branch',
+              label: 'Suspended Services (disabled)',
+              disabled: true,
+              children: [
+                { nodeId: 'suspended-1', label: 'Suspended One', value: 'suspended-1' },
+                { nodeId: 'suspended-2', label: 'Suspended Two', value: 'suspended-2' },
+              ],
+            },
+            {
+              nodeId: 'partial-branch',
+              label: 'Partial Availability',
+              children: [
+                { nodeId: 'available-leaf', label: 'Available Leaf', value: 'available' },
+                {
+                  nodeId: 'unavailable-leaf',
+                  label: 'Unavailable Leaf (disabled)',
+                  value: 'unavailable',
+                  disabled: true,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      window.__treeInstances = {};
+
+      function renderOutput(instance, element) {
+        element.textContent = JSON.stringify(instance.getValue(true), null, 2);
+      }
+
+      document.addEventListener('DOMContentLoaded', function () {
+        var three = new Choices('#tree-three-select', {
+          tree: threeLevelTree,
+          removeItemButton: true,
+          placeholderValue: 'Search the tree…',
+          searchPlaceholderValue: 'Search the tree…',
+        });
+        window.__treeInstances.three = three;
+
+        var threeOutput = document.getElementById('tree-three-output');
+        renderOutput(three, threeOutput);
+        three.passedElement.element.addEventListener('change', function () {
+          renderOutput(three, threeOutput);
+        });
+        three.passedElement.element.addEventListener('addItem', function () {
+          renderOutput(three, threeOutput);
+        });
+        three.passedElement.element.addEventListener('removeItem', function () {
+          renderOutput(three, threeOutput);
+        });
+
+        document.getElementById('tree-show-values').addEventListener('click', function () {
+          renderOutput(three, threeOutput);
+        });
+
+        document.getElementById('tree-three-form').addEventListener('submit', function (event) {
+          event.preventDefault();
+          var values = new FormData(event.target).getAll('organization');
+          threeOutput.textContent = 'FORM DATA: ' + JSON.stringify(values, null, 2);
+        });
+        document.getElementById('tree-three-form').addEventListener('reset', function () {
+          // Choices restores the initial selection; refresh the readout after.
+          setTimeout(function () {
+            renderOutput(three, threeOutput);
+          }, 0);
+        });
+
+        var duplicate = new Choices('#tree-duplicate-select', {
+          tree: duplicateLabelTree,
+          removeItemButton: true,
+          placeholderValue: 'Search duplicate labels…',
+        });
+        window.__treeInstances.duplicate = duplicate;
+        var duplicateOutput = document.getElementById('tree-duplicate-output');
+        renderOutput(duplicate, duplicateOutput);
+        duplicate.passedElement.element.addEventListener('change', function () {
+          renderOutput(duplicate, duplicateOutput);
+        });
+
+        var disabled = new Choices('#tree-disabled-select', {
+          tree: disabledSubtreeTree,
+          removeItemButton: true,
+          placeholderValue: 'Search services…',
+        });
+        window.__treeInstances.disabled = disabled;
+        var disabledOutput = document.getElementById('tree-disabled-output');
+        renderOutput(disabled, disabledOutput);
+        disabled.passedElement.element.addEventListener('change', function () {
+          renderOutput(disabled, disabledOutput);
+        });
+      });
+    </script>
+  </body>
+</html>

@@ -4,6 +4,7 @@ import { ChoiceFull } from './choice-full';
 import { GroupFull } from './group-full';
 import { Options } from './options';
 import { Types } from './types';
+import { TreeVisibleRow } from '../tree/types';
 export type TemplateOptions = Pick<Options, 'classNames' | 'allowHTML' | 'removeItemButtonAlignLeft' | 'removeItemIconText' | 'removeItemLabelText' | 'searchEnabled' | 'labelId'>;
 export declare const NoticeTypes: {
     readonly noChoices: "no-choices";
@@ -22,6 +23,7 @@ export interface Templates {
     choiceList(options: TemplateOptions, isSelectOneElement: boolean): HTMLDivElement;
     choiceGroup(options: TemplateOptions, group: GroupFull): HTMLDivElement;
     choice(options: TemplateOptions, choice: ChoiceFull, selectText: string, groupText?: string): HTMLDivElement;
+    treeNode(options: TemplateOptions, row: TreeVisibleRow): HTMLDivElement;
     input(options: TemplateOptions, placeholderValue: string | null): HTMLInputElement;
     dropdown(options: TemplateOptions, passedElementType: PassedElementType): HTMLDivElement;
     notice(options: TemplateOptions, innerText: string, type: NoticeType): HTMLDivElement;
