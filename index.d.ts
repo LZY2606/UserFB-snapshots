@@ -31,7 +31,7 @@ type NonEmptyString<T> = T extends "" ? never : T
 declare module "hyperapp" {
   // `app()` initiates a Hyperapp instance. Only `app()`'s `node:` property and
   // effecters and subscribers are allowed to have side effects.
-  function app<S>(props: App<S>): Dispatch<S>
+  function app<S>(props: App<S>): Dispatch<S> & AppTeardown
 
   // `h()` builds a virtual DOM node.
   function h<S, C = unknown, T extends string = string>(
@@ -84,6 +84,9 @@ declare module "hyperapp" {
 
       // Dispatching can be augmented to do custom processing.
       dispatch: (dispatch: Dispatch<S>) => Dispatch<S>
+
+      // Errors thrown by effect and subscription cleanups are reported here.
+      onError: (error: unknown) => void
     }, {
       // The top-level view can build a virtual DOM node depending on the state.
       view: (state: S) => VNode<S>
@@ -91,6 +94,14 @@ declare module "hyperapp" {
       // The mount node is where a Hyperapp instance will get placed.
       node: Node
     }>>
+
+  // The dispatch returned by `app()` also exposes `teardown()`, which
+  // idempotently destroys the app: it cancels any scheduled render, runs the
+  // cleanup functions of every active effect and subscription, and leaves
+  // the dispatch inert.
+  type AppTeardown = {
+    teardown: () => void
+  }
 
   // The `class` property represents an HTML class attribute string.
   type ClassProp =
@@ -120,11 +131,15 @@ declare module "hyperapp" {
     | Action<S, P>
     | readonly [action: Action<S, P>, payload: P]
 
-  // An effecter is the function that runs an effect.
+  // An effecter is the function that runs an effect. It may return a cleanup
+  // function which will be run when the app is torn down.
   type Effecter<S, P = any> = (
     dispatch: Dispatch<S>,
     payload: P
-  ) => void | Promise<void>
+  ) => void | Promise<void> | EffectCleanup
+
+  // A cleanup function releases resources held by a running effect.
+  type EffectCleanup = () => void
 
   // An effect is where side effects and any additional dispatching may occur.
   type Effect<S, P = any> =

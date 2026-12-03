@@ -3,7 +3,7 @@
 Initializes and mounts a Hyperapp application.
 
 ```elm
-app : ({ Init, View, Node, Subscriptions?, Dispatch? }) -> DispatchFn
+app : ({ Init, View, Node, Subscriptions?, Dispatch?, OnError? }) -> DispatchFn
 ```
 
 | Prop                             | Type                                                                        | Required?                        |
@@ -13,6 +13,7 @@ app : ({ Init, View, Node, Subscriptions?, Dispatch? }) -> DispatchFn
 | [node:](#node)                   | DOM element                                                                 | **Yes when `view:` is present.** |
 | [subscriptions:](#subscriptions) | Function                                                                    | No                               |
 | [dispatch:](#dispatch)           | [Dispatch Initializer](../architecture/dispatch.md#dispatch-initializer)    | No                               |
+| [onError:](#onerror)             | Function                                                                    | No                               |
 
 | Return Value                            | Type     |
 | --------------------------------------- | -------- |
@@ -150,11 +151,35 @@ app({
 
 A [dispatch initializer](../architecture/dispatch.md#dispatch-initializer) that can create a [custom dispatch function](../architecture/dispatch.md#custom-dispatching) to use instead of the default dispatch. Allows tapping into dispatches for debugging, testing, telemetry etc.
 
+## `onError:`
+
+_(default value: rethrows the error)_
+
+A function that receives errors thrown by [effect cleanups](../architecture/effects.md#effect-cleanups) and subscription cleanups while the app is being torn down. Every cleanup runs even if some of them throw; the errors are handed here afterwards, one call per error.
+
+```js
+app({
+  // ...
+  onError: (error) => console.error("cleanup failed:", error),
+})
+```
+
 ## Return Value
 
 `app()` returns the [dispatch](../architecture/dispatch.md) function your app uses. This can be handy if you want to control your app externally, ie where only a subsection of your app is implemented with Hyperapp.
 
-Calling the dispatch function with no arguments frees the app's resources and runs every active subscription's cleanup function.
+The returned dispatch carries a `teardown()` function that destroys the app. Tearing down cancels any render that was scheduled but hasn't run yet, runs the cleanup functions of every active effect and subscription, and renders the dispatch inert: neither the dispatch held by the host page nor one captured inside a previously run effect can change the state or mount DOM ever again. `teardown()` is idempotent — calling it more than once has no further effect.
+
+```js
+const dispatch = app({
+  // ...
+})
+
+// Later, when the host page is done with the app:
+dispatch.teardown()
+```
+
+Dispatching a `null` (or `undefined`) state, e.g. calling the dispatch function with no arguments, terminates the app in the same way: every registered cleanup still runs.
 
 ## Other Considerations
 

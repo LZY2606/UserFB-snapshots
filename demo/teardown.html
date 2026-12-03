@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hyperapp — repeated mount &amp; teardown</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem;
+        display: grid;
+        gap: 1rem;
+        max-width: 40rem;
+      }
+      #controls {
+        display: flex;
+        gap: 0.5rem;
+      }
+      #host {
+        border: 1px dashed #999;
+        padding: 1rem;
+        min-height: 3rem;
+      }
+      #host:empty::after {
+        content: "(no app mounted)";
+        color: #999;
+      }
+      #log {
+        background: #111;
+        color: #0f0;
+        padding: 1rem;
+        height: 16rem;
+        overflow: auto;
+        white-space: pre-wrap;
+        margin: 0;
+      }
+      .error {
+        color: #f66;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Repeatedly mount &amp; unmount a Hyperapp instance</h1>
+    <p>
+      Each mount starts an independent app with an interval subscription and
+      two effects that register cleanup functions (one of them throws on
+      purpose). <code>dispatch.teardown()</code> releases everything; watch the
+      log for cleanup counts and order. Serve this directory over HTTP, e.g.
+      <code>python3 -m http.server</code>, then open
+      <code>/demo/teardown.html</code>.
+    </p>
+    <div id="controls">
+      <button id="mount">Mount</button>
+      <button id="unmount">Unmount</button>
+      <button id="auto">Auto loop: off</button>
+      <button id="clear">Clear log</button>
+    </div>
+    <div id="host"></div>
+    <pre id="log"></pre>
+
+    <script type="module">
+      import { app, h, text } from "../index.js"
+
+      const logEl = document.getElementById("log")
+      const host = document.getElementById("host")
+      const log = (msg, isError) => {
+        const line = document.createElement("div")
+        if (isError) line.className = "error"
+        line.textContent = msg
+        logEl.append(line)
+        logEl.scrollTop = logEl.scrollHeight
+      }
+
+      // A recording subscription: ticks once a second, logs start/stop.
+      const everySecond = (dispatch, props) => {
+        log(`  sub start  #${props.id}`)
+        const timer = setInterval(() => dispatch(props.action), 1000)
+        return () => {
+          clearInterval(timer)
+          log(`  sub stop   #${props.id}`)
+        }
+      }
+
+      let mounted = null // { dispatch, container, id }
+      let mountCount = 0
+
+      const mount = () => {
+        if (mounted) return
+        const id = ++mountCount
+        const container = document.createElement("div")
+        host.append(container)
+        log(`mount #${id}`)
+
+        const dispatch = app({
+          node: container,
+          init: [
+            { count: 0 },
+            // An effect whose resources are released at teardown.
+            () => {
+              log(`  fx run     #${id} (worker)`)
+              return () => log(`  fx clean   #${id} (worker)`)
+            },
+            // An effect whose cleanup throws, routed to onError below.
+            () => {
+              log(`  fx run     #${id} (fragile)`)
+              return () => {
+                throw Error(`fragile cleanup #${id} blew up`)
+              }
+            },
+          ],
+          view: (state) =>
+            h("main", {}, [
+              h("strong", {}, text(`app #${id} — count: ${state.count} `)),
+              h("button", { onclick: (s) => ({ ...s, count: s.count + 1 }) }, text("+1")),
+              h("button", { onclick: () => null }, text("self-terminate (dispatch null)")),
+            ]),
+          subscriptions: () => [
+            [everySecond, { id, action: (s) => ({ ...s, count: s.count + 1 }) }],
+          ],
+          onError: (error) => log(`  onError    #${id} ${error.message}`, true),
+        })
+
+        mounted = { dispatch, container, id }
+      }
+
+      const unmount = () => {
+        if (!mounted) return
+        const { dispatch, container, id } = mounted
+        mounted = null
+        dispatch.teardown()
+        dispatch.teardown() // idempotent: nothing extra is logged
+        container.remove()
+        log(`unmount #${id}`)
+      }
+
+      let auto = null
+      document.getElementById("mount").onclick = mount
+      document.getElementById("unmount").onclick = unmount
+      document.getElementById("clear").onclick = () => (logEl.textContent = "")
+      document.getElementById("auto").onclick = (e) => {
+        auto = auto
+          ? (clearInterval(auto), null)
+          : setInterval(() => (mounted ? unmount() : mount()), 1500)
+        e.target.textContent = `Auto loop: ${auto ? "on" : "off"}`
+      }
+
+      mount()
+    </script>
+  </body>
+</html>

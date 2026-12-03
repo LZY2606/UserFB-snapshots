@@ -360,43 +360,80 @@ export var h = (tag, { class: c, ...props }, children = EMPTY_ARR) =>
     isArray(children) ? children : [children]
   )
 
+var rethrow = (error) => {
+  throw error
+}
+
 export var app = ({
   node,
   view,
   subscriptions,
   dispatch = id,
   init = EMPTY_OBJ,
+  onError = rethrow,
 }) => {
   var vdom = node && recycleNode(node)
   var subs = []
+  var fxs = []
   var state
   var busy
+  var done
 
   var update = (newState) => {
-    if (state !== newState) {
-      if ((state = newState) == null) dispatch = subscriptions = render = id
-      if (subscriptions) subs = patchSubs(subs, subscriptions(state), dispatch)
-      if (view && !busy) requestAnimationFrame(render, (busy = true))
+    if (!done && state !== newState) {
+      if ((state = newState) == null) {
+        teardown()
+      } else {
+        if (subscriptions) subs = patchSubs(subs, subscriptions(state), dispatch)
+        if (view && !busy) busy = requestAnimationFrame(render)
+      }
     }
   }
 
-  var render = () =>
-    (node = patch(
-      node.parentNode,
-      node,
-      vdom,
-      (vdom = view(state)),
-      listener,
-      (busy = false)
-    ))
+  var render = () => {
+    busy = false
+    if (!done) {
+      node = patch(node.parentNode, node, vdom, (vdom = view(state)), listener)
+    }
+  }
 
   var listener = function (event) {
     dispatch(this.events[event.type], event)
   }
 
+  var effect = (cleanup) => {
+    if (typeof cleanup === "function") fxs.push(cleanup)
+  }
+
+  var teardown = () => {
+    if (!done) {
+      done = true
+
+      if (busy) cancelAnimationFrame(busy)
+      busy = false
+
+      var errors = []
+      var cleanup = (fn) => {
+        try {
+          fn()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+
+      fxs.map(cleanup)
+      subs.map((sub) => sub && sub[2] && cleanup(sub[2]))
+      fxs = subs = []
+
+      errors.map((error) => onError(error))
+    }
+  }
+
   return (
     (dispatch = dispatch((action, props) =>
-      typeof action === "function"
+      done
+        ? undefined
+        : typeof action === "function"
         ? dispatch(action(state, props))
         : isArray(action)
         ? typeof action[0] === "function"
@@ -404,11 +441,12 @@ export var app = ({
           : action
               .slice(1)
               .map(
-                (fx) => fx && fx !== true && (fx[0] || fx)(dispatch, fx[1]),
+                (fx) => fx && fx !== true && effect((fx[0] || fx)(dispatch, fx[1])),
                 update(action[0])
               )
         : update(action)
     ))(init),
+    (dispatch.teardown = teardown),
     dispatch
   )
 }

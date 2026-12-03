@@ -177,6 +177,24 @@ const runGetElement = (dispatch, payload) =>
 
 A well-formed effecter is as generic as it can be.
 
+### Effect Cleanups
+
+An effecter may return a **cleanup function** that releases whatever resources the effect acquired — an open WebSocket, a pending request, a worker, and so on. Hyperapp collects these functions and runs them when the app is [torn down](../api/app.md#return-value), whether that happens through `dispatch.teardown()` or by dispatching a `null` state.
+
+```js
+const connectSocket = (dispatch, payload) => {
+  const socket = new WebSocket(payload.url)
+  socket.onmessage = ({ data }) => dispatch(payload.action, data)
+
+  // Returned to Hyperapp: runs when the app is torn down.
+  return () => socket.close()
+}
+```
+
+Every effect instance gets its own cleanup — two effects using the same effecter and an equal payload are still two independent effects and are each cleaned up on their own. A cleanup that throws neither prevents the remaining cleanups from running nor goes unnoticed: the error is handed to the app's [`onError:`](../api/app.md#onerror) function.
+
+Effect cleanups are distinct from [subscription cleanups](subscriptions.md): subscriptions come and go as the state changes, while an effect's cleanup belongs to that one effect run and only runs when the app itself is destroyed.
+
 ### Synchronization
 
 Effecters which run some asynchronous operation and wish to report the results of it back to your app will need to ensure that the timing of their communication dispatch happens in alignment with Hyperapp's repaint cycle. This is important to ensure the state is set correctly.
