@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import i18next from '../src/index.js';
+const i=i18next.createInstance();
+await i.init({lng:'ru',fallbackLng:'en',initAsync:false,resources:{ru:{translation:{item_few:'{{count}} товара',outer:'Сумма $t(label)',notice_few:{$rich:[{ref:'label'},{slot:'link',children:[{text:'перейти'}]}]}}},en:{translation:{item_other:'{{count}} items',label:'label',notice_other:{$rich:[{text:'English notice'}]}}}}});
+assert.equal(i.t('item',{count:3}),'3 товара');assert.equal(i.t('outer'),'Сумма label');assert.equal(i.t('item',{count:8,lng:'fr'}),'8 items');
+const r=i.translator.resolve('notice',{count:3});assert.equal(r.usedLng,'ru');assert.equal(r.exactUsedKey,'notice_few');assert.deepEqual(r.res.$rich[0],{ref:'label'});
+assert.equal(i.getResource('ru','translation','label'),undefined);assert.equal(i.getResource('en','translation','label'),'label');assert.equal(typeof i.tRich,'undefined');assert.equal(typeof i.getFixedT('en').rich,'undefined');
+const clone=i.cloneInstance({lng:'en'});assert.equal(clone.t('item',{count:3}),'3 items');assert.equal(i.language,'ru');
+console.log('NORMAL_OK ru_few=3 товара nested=Сумма label fallback=8 items clone=3 items');
+console.log('GAP_OK root=ru/notice_few missing=ru/label tRich=missing fixed.rich=missing');
