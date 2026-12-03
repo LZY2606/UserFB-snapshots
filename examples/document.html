@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Local manuscript</title>
+<link rel="stylesheet" href="/build/content-tools.min.css">
+<style>body{max-width:800px;margin:50px auto;font:18px sans-serif} [data-editable]{padding:1em;border:1px solid #bbb;margin:1em 0}</style>
+<h1>Manuscript editor</h1>
+<div data-editable data-name="body"><p><b>red</b> <i>blue</i></p><p><a href="/x">green</a></p><h2>Appendix</h2><p>red blue</p></div>
+<div data-editable data-name="summary"><p>Short summary.</p></div>
+<script src="/build/content-tools.js"></script>
+<script>window.editor=ContentTools.EditorApp.get(); editor.init('[data-editable]','data-name'); editor.start();</script>
