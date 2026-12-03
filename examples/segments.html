@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>业务流程编排 · 片段 (Segment) 拖动演示</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: #1b1b1d;
+      color: #d5d5d5;
+    }
+    header {
+      padding: 10px 14px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      border-bottom: 1px solid #333;
+    }
+    header h1 {
+      font-size: 15px;
+      margin: 0 12px 0 0;
+      font-weight: 600;
+    }
+    button {
+      background: #094771;
+      color: #fff;
+      border: 1px solid #1a6aa3;
+      border-radius: 4px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 12px;
+      padding: 12px;
+      height: calc(100% - 110px);
+      box-sizing: border-box;
+    }
+    #timeline {
+      width: 100%;
+      height: 100%;
+      min-height: 320px;
+      border: 1px solid #333;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    aside {
+      border: 1px solid #333;
+      border-radius: 6px;
+      padding: 10px;
+      overflow: auto;
+      background: #202022;
+    }
+    aside h2 {
+      font-size: 13px;
+      margin: 4px 0 8px;
+    }
+    label.step {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 2px;
+      font-size: 12px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+      margin-top: 8px;
+    }
+    th,
+    td {
+      border: 1px solid #333;
+      padding: 3px 5px;
+      text-align: left;
+    }
+    .hint {
+      font-size: 11px;
+      color: #9a9a9a;
+      line-height: 1.6;
+    }
+    #status {
+      font-size: 12px;
+      color: #7fd17f;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>业务流程编排（每条轨道是不同持续时间的步骤片段）</h1>
+    <button id="undoBtn" type="button">撤销 (Undo)</button>
+    <button id="redoBtn" type="button">重做 (Redo)</button>
+    <button id="cancelBtn" type="button">取消本次拖动 (Escape)</button>
+    <span id="status"></span>
+  </header>
+  <main>
+    <div id="timeline"></div>
+    <aside>
+      <h2>跨轨道选择（勾选后一起拖动）</h2>
+      <div id="stepList"></div>
+      <h2 style="margin-top: 14px">当前片段端点</h2>
+      <table>
+        <thead>
+          <tr><th>轨道</th><th>步骤</th><th>start</th><th>end</th><th>状态</th></tr>
+        </thead>
+        <tbody id="snapshotBody"></tbody>
+      </table>
+      <p class="hint">
+        · 勾选多个步骤（可跨轨道），在任意一个已选片段上按下并拖动，所有选中片段按同一时间位移移动，挡路的步骤只会向右让位。<br />
+        · 锁定片段（审计闸门）不能选择、不能移动；需要移动它时整个候选不可行。<br />
+        · 松开鼠标提交，选中与被动让位作为一条历史，可用“撤销”整体回退。<br />
+        · 拖动过程中按 Escape 或点“取消本次拖动”恢复按下时的全部端点。<br />
+        · 普通 keyframe 与未标记 group 的原有交互保持不变。
+      </p>
+    </aside>
+  </main>
+
+  <!-- 随包构建产物：node task_support/build.cjs 生成，暴露全局 timelineModule。 -->
+  <script src="../.task-build/browser/timeline.js"></script>
+  <script>
+    const tracks = [
+      {
+        name: '数据准备',
+        steps: [
+          { id: 'S1', start: 0, end: 300 },
+          { id: 'S2', start: 600, end: 1100 },
+          { id: 'S3', start: 1400, end: 1700 },
+        ],
+      },
+      {
+        name: '流程编排',
+        steps: [
+          { id: 'P1', start: 0, end: 500 },
+          { id: 'P2', start: 900, end: 1300 },
+          { id: 'P3', start: 1500, end: 2000 },
+        ],
+      },
+      {
+        name: '通知与审计',
+        steps: [
+          { id: 'N1', start: 200, end: 450 },
+          { id: 'N2', start: 800, end: 1200 },
+          { id: 'GATE', start: 1600, end: 1900, locked: true },
+        ],
+      },
+    ];
+
+    const palette = ['#2d7d46', '#094771', '#7a3f9d'];
+    const rows = tracks.map((track, rowIndex) => {
+      const keyframes = [];
+      track.steps.forEach((step) => {
+        const group = {
+          style: { fillColor: step.locked ? '#5a2d2d' : palette[rowIndex] },
+          segment: { id: step.id, locked: step.locked === true },
+        };
+        // 同一个组恰有两个 keyframe：较小值是起点，较大值是终点。
+        keyframes.push({ val: step.start, group });
+        keyframes.push({ val: step.end, group });
+      });
+      return { keyframes };
+    });
+
+    const timeline = new timelineModule.Timeline({ id: 'timeline' });
+    timeline.setModel({ rows });
+    timeline.setOptions({ min: 0, max: 5000, snapEnabled: false });
+    // 启用片段编辑：吸附半径 6px，模型不合法时这里会抛错且不改模型。
+    timeline.enableSegmentEditing({ snapPixels: 6 });
+
+    const selectedIds = new Set();
+    const statusEl = document.getElementById('status');
+    const stepListEl = document.getElementById('stepList');
+    const snapshotBodyEl = document.getElementById('snapshotBody');
+    const undoBtn = document.getElementById('undoBtn');
+    const redoBtn = document.getElementById('redoBtn');
+    const cancelBtn = document.getElementById('cancelBtn');
+
+    function renderStepList() {
+      stepListEl.innerHTML = '';
+      tracks.forEach((track, rowIndex) => {
+        track.steps.forEach((step) => {
+          const label = document.createElement('label');
+          label.className = 'step';
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = selectedIds.has(step.id);
+          checkbox.disabled = step.locked === true;
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) {
+              selectedIds.add(step.id);
+            } else {
+              selectedIds.delete(step.id);
+            }
+            // 走组件提供的选区事务，锁定片段无法进入选区。
+            timeline.setSegmentSelection([...selectedIds]);
+            refresh();
+          });
+          const swatch = document.createElement('span');
+          swatch.className = 'swatch';
+          swatch.style.background = step.locked ? '#5a2d2d' : palette[rowIndex];
+          label.appendChild(checkbox);
+          label.appendChild(swatch);
+          label.appendChild(document.createTextNode(`${track.name} / ${step.id}${step.locked ? '（锁定）' : ''}`));
+          stepListEl.appendChild(label);
+        });
+      });
+    }
+
+    function refresh() {
+      const snapshot = timeline.segmentSnapshot();
+      snapshotBodyEl.innerHTML = '';
+      snapshot.segments.forEach((entry) => {
+        const tr = document.createElement('tr');
+        [entry.row, entry.id, entry.start, entry.end, entry.locked ? '锁定' : entry.selected ? '已选' : ''].forEach((value) => {
+          const td = document.createElement('td');
+          td.textContent = String(value);
+          tr.appendChild(td);
+        });
+        snapshotBodyEl.appendChild(tr);
+      });
+      undoBtn.disabled = snapshot.undoDepth === 0;
+      redoBtn.disabled = snapshot.redoDepth === 0;
+      cancelBtn.disabled = !snapshot.active;
+      statusEl.textContent = snapshot.active
+        ? `拖动中 delta=${snapshot.delta}${snapshot.snap ? ' 已吸附 ' + snapshot.snap.movingId + '→' + snapshot.snap.guideId : ''}`
+        : `undo=${snapshot.undoDepth} redo=${snapshot.redoDepth}`;
+    }
+
+    undoBtn.addEventListener('click', () => {
+      timeline.undoSegmentEdit();
+      refresh();
+    });
+    redoBtn.addEventListener('click', () => {
+      timeline.redoSegmentEdit();
+      refresh();
+    });
+    cancelBtn.addEventListener('click', () => {
+      timeline.endSegmentDrag(true);
+      refresh();
+    });
+
+    // 鼠标事务与吸附/让位都会经过组件的 keyframe 变更事件。
+    timeline.on(timelineModule.TimelineEvents.KeyframeChanged, refresh);
+    timeline.on(timelineModule.TimelineEvents.DragFinished, refresh);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        // 组件内部同样会处理 Escape；这里保证按钮状态同步。
+        refresh();
+      }
+    });
+
+    renderStepList();
+    refresh();
+  </script>
+</body>
+</html>

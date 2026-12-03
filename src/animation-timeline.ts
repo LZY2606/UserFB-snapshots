@@ -8,6 +8,7 @@ export * from './models/timelineRanged';
 export * from './models/timelineModel';
 export * from './models/timelineRow';
 export * from './models/timelineKeyframe';
+export * from './models/timelineGroup';
 
 // @public styles
 export * from './settings/timelineOptions';
@@ -19,6 +20,8 @@ export * from './settings/styles/timelineGroupStyle';
 export * from './utils/timelineStyleUtils';
 export * from './utils/timelineUtils';
 export * from './utils/timelineElement';
+export * from './utils/timelineSegmentEngine';
+export * from './utils/timelineSegmentController';
 
 // @private helper containers.
 export * from './utils/timelineSelectable';

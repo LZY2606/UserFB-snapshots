@@ -9,6 +9,7 @@ import { TimelineRanged } from './models/timelineRanged';
 import { TimelineModel } from './models/timelineModel';
 import { TimelineRow } from './models/timelineRow';
 import { TimelineKeyframe } from './models/timelineKeyframe';
+import { TimelineGroup } from './models/timelineGroup';
 // @public styles
 import { TimelineOptions } from './settings/timelineOptions';
 
@@ -51,6 +52,8 @@ import { TimelineEvents } from './enums/timelineEvents';
 import { TimelineScrollSource } from './enums/timelineScrollSource';
 import { defaultTimelineConsts } from './settings/defaults/defaultTimelineConsts';
 import { defaultTimelineOptions } from './settings/defaults/defaultTimelineOptions';
+import { TimelineSegmentController } from './utils/timelineSegmentController';
+import { SegmentPreviewResult, SegmentSnap, SegmentSnapshotEntry } from './utils/timelineSegmentEngine';
 
 export class Timeline extends TimelineEventsEmitter {
   /**
@@ -151,10 +154,24 @@ export class Timeline extends TimelineEventsEmitter {
 
   _lastUsedArgs: MouseEvent | TouchEvent | null = null;
   /**
+   * Private. Whether the current mouse press drives a segment ripple drag.
+   */
+  _segmentPointerActive = false;
+  /**
+   * Private. Whether the current press on a segment endpoint keyframe must
+   * not run the ordinary click selection.
+   */
+  _segmentSuppressClick = false;
+  /**
    * Private.
    * Current set timeline model.
    */
   _model: TimelineModel | null = null;
+  /**
+   * Private.
+   * Segment (marked group) selection, ripple drag and history controller.
+   */
+  _segmentController: TimelineSegmentController = new TimelineSegmentController(this);
   /**
    * Private.
    * Indication when scroll are drag or click is started.
@@ -362,6 +379,13 @@ export class Timeline extends TimelineEventsEmitter {
    * On key down is received.
    */
   _handleKeyDown = (event: KeyboardEvent): void => {
+    // Escape cancels an active segment drag and restores every press endpoint.
+    if (event.key === 'Escape' && this._segmentController.isActive()) {
+      this._segmentController.endSegmentDrag(true);
+      this._cleanUpSelection(true);
+      this.redraw();
+      return;
+    }
     if (this._interactionMode === TimelineInteractionMode.Zoom) {
       this._setZoomCursor(event);
     }
@@ -616,6 +640,34 @@ export class Timeline extends TimelineEventsEmitter {
 
     this._currentPos = this._startPosMouseArgs;
 
+    // Segment (marked group) gesture takes over the whole group: endpoints can
+    // no longer be pulled apart individually and locked segments never move.
+    if (target && this._interactionMode !== TimelineInteractionMode.Zoom && this._segmentController.isEnabled()) {
+      const segmentGroup = this._getSegmentGroup(target);
+      if (segmentGroup && segmentGroup.segment) {
+        if (segmentGroup.segment.locked === true) {
+          // Locked segment: ignore the press, no ordinary drag or click selection.
+          this._segmentSuppressClick = true;
+          this.redraw();
+          return;
+        }
+        const drag = new TimelineDraggableData();
+        drag.type = TimelineElementType.Group;
+        drag.val = this._startPosMouseArgs.originalVal;
+        drag.target = this._setElementDragState(target, target.val);
+        const keyframes = target.keyframes || [];
+        drag.elements = keyframes.map((keyframe) => {
+          return this._setElementDragState(this._convertToTimelineElement(target.row || null, keyframe), keyframe.val);
+        });
+        this._drag = drag;
+        this._segmentController.beginFromPointer(String(segmentGroup.segment.id), this._startPosMouseArgs.originalVal);
+        this._segmentPointerActive = true;
+        this._segmentSuppressClick = true;
+        this.redraw();
+        return;
+      }
+    }
+
     // Select keyframes on mouse down
     if (target && this._interactionMode !== TimelineInteractionMode.Zoom) {
       this._drag = new TimelineDraggableData();
@@ -703,6 +755,31 @@ export class Timeline extends TimelineEventsEmitter {
     if (this._startPosMouseArgs) {
       // On left button is on hold by the user
       if (isLeftClicked || isTouch) {
+        // Segment ripple drag: delta is derived from the press time coordinate,
+        // going through the same drag events/transactions as the ordinary flow.
+        if (this._segmentPointerActive && this._segmentController.isActive()) {
+          const result = this._segmentController.pointerMove(this._currentPos.originalVal);
+          if (!result.blocked && result.delta !== 0) {
+            if (!this._drag.changed) {
+              this._drag.prevVal = this._drag.val;
+              const eventArgs = this._emitDragStartedEvent(this._drag);
+              if (!eventArgs || eventArgs.isPrevented()) {
+                this._segmentController.endSegmentDrag(true);
+                this._segmentPointerActive = false;
+                this._segmentSuppressClick = false;
+                this._cleanUpSelection(true);
+                return;
+              }
+            }
+            this._drag.changed = true;
+            this._emitDragEvent(this._drag);
+          }
+          if (this._interactionMode !== TimelineInteractionMode.None) {
+            this._scrollBySelectionOutOfBounds(this._currentPos.pos);
+          }
+          this.redraw();
+          return;
+        }
         if (this._drag && !this._startedDragWithCtrl) {
           const convertedVal = this._currentPos.val;
           if (this._drag.type === TimelineElementType.Timeline) {
@@ -861,6 +938,17 @@ export class Timeline extends TimelineEventsEmitter {
     if (this._startPosMouseArgs) {
       //window.releaseCapture();
       const pos = this._trackMousePos(this._canvas, args);
+
+      // Segment gesture: commit the last feasible preview (selected and ripple
+      // moves become one history entry) and skip ordinary click selection.
+      if (this._segmentPointerActive || this._segmentSuppressClick) {
+        if (this._segmentController.isActive()) {
+          this._segmentController.endSegmentDrag(false);
+        }
+        this._cleanUpSelection();
+        this.redraw();
+        return;
+      }
 
       // Click detection.
       if (this._clickAllowed || !this._clickTimeoutIsOver() || (this._drag && (this._startedDragWithCtrl || this._startedDragWithShiftKey))) {
@@ -1257,6 +1345,8 @@ export class Timeline extends TimelineEventsEmitter {
     this._scrollStartPos = null;
     this._isPanStarted = false;
     this._clickAllowed = false;
+    this._segmentPointerActive = false;
+    this._segmentSuppressClick = false;
     this._stopAutoPan();
   }
 
@@ -1276,6 +1366,10 @@ export class Timeline extends TimelineEventsEmitter {
    * Automatically pan. Scroll canvas when selection is made and mouse outside of the bounds.
    */
   _startAutoPan = (): void => {
+    if (typeof window === 'undefined') {
+      // No timer loop in headless environments.
+      return;
+    }
     if (this._consts.autoPanSpeed) {
       if (!this._intervalRef) {
         // Repeat move calls to
@@ -2210,11 +2304,12 @@ export class Timeline extends TimelineEventsEmitter {
   };
 
   redraw = (): void => {
-    if (window?.requestAnimationFrame) {
+    if (typeof window !== 'undefined' && window.requestAnimationFrame) {
       window.requestAnimationFrame(this._redrawInternal);
-    } else {
-      this._redrawInternal();
+    } else if (typeof requestAnimationFrame !== 'undefined') {
+      requestAnimationFrame(this._redrawInternal);
     }
+    // Headless environments (unit tests) have no canvas to paint.
   };
 
   /**
@@ -2399,9 +2494,140 @@ export class Timeline extends TimelineEventsEmitter {
    * @param data
    */
   public setModel = (data: TimelineModel): void => {
+    // A new model object invalidates any running gesture, segment selection and history.
+    this._segmentController.onModelReplaced();
+    this._segmentPointerActive = false;
+    this._segmentSuppressClick = false;
     this._model = data;
     this.rescale();
     this.redraw();
+  };
+
+  /**
+   * Enable segment editing on the current model. Throws and leaves the model
+   * untouched when a marked group violates the segment rules.
+   */
+  public enableSegmentEditing = (options?: { snapPixels?: number } | null): void => {
+    this._segmentController.enableSegmentEditing(options);
+    this.redraw();
+  };
+
+  /**
+   * Replace the segment selection. Locked segments cannot enter the selection.
+   */
+  public setSegmentSelection = (ids: string[]): void => {
+    this._segmentController.setSegmentSelection(ids);
+    this.redraw();
+  };
+
+  /**
+   * Begin a programmatic segment drag.
+   */
+  public beginSegmentDrag = (id: string): void => {
+    this._segmentController.beginSegmentDrag(id);
+  };
+
+  /**
+   * Preview moving all selected segments by a time delta relative to the press snapshot.
+   */
+  public previewSegmentDrag = (delta: number): SegmentPreviewResult => {
+    return this._segmentController.previewSegmentDrag(delta);
+  };
+
+  /**
+   * Finish the active segment drag. Cancel restores all press endpoints.
+   */
+  public endSegmentDrag = (cancel = false): SegmentPreviewResult | null => {
+    const result = this._segmentController.endSegmentDrag(cancel);
+    this.redraw();
+    return result;
+  };
+
+  /**
+   * Undo the last committed segment edit (selected and passive ripple moves together).
+   */
+  public undoSegmentEdit = (): boolean => {
+    return this._segmentController.undoSegmentEdit();
+  };
+
+  /**
+   * Redo the last undone segment edit.
+   */
+  public redoSegmentEdit = (): boolean => {
+    return this._segmentController.redoSegmentEdit();
+  };
+
+  /**
+   * Snapshot of the current segment state.
+   */
+  public segmentSnapshot = (): {
+    active: boolean;
+    delta: number;
+    snap: SegmentSnap | null;
+    undoDepth: number;
+    redoDepth: number;
+    segments: SegmentSnapshotEntry[];
+  } => {
+    return this._segmentController.segmentSnapshot();
+  };
+
+  /**
+   * Find the row model containing a keyframe.
+   */
+  _findRowOfKeyframe = (keyframe: TimelineKeyframe): TimelineRow | null => {
+    const rows = this._model?.rows;
+    if (!rows) {
+      return null;
+    }
+    for (const row of rows) {
+      if (row.keyframes && row.keyframes.indexOf(keyframe) >= 0) {
+        return row;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Return the marked segment group behind a hit tested group or keyframe element.
+   */
+  _getSegmentGroup = (target: TimelineElement | null): TimelineGroup | null => {
+    if (!target) {
+      return null;
+    }
+    const group = target.type === TimelineElementType.Group ? target.group : target.keyframe?.group;
+    if (group && typeof group === 'object' && (group as TimelineGroup).segment) {
+      return group as TimelineGroup;
+    }
+    return null;
+  };
+
+  /**
+   * Segment transaction endpoint: go through the same keyframe change event
+   * flow as ordinary drags, including prevention and rollback support.
+   */
+  setSegmentKeyframeVal = (keyframe: TimelineKeyframe, value: number, source: TimelineEventSource): void => {
+    if (!keyframe) {
+      return;
+    }
+    value = Math.round(value);
+    if (keyframe.val === value) {
+      return;
+    }
+    const prevVal = keyframe.val;
+    keyframe.val = value;
+    const element = {
+      type: TimelineElementType.Keyframe,
+      val: value,
+      prevVal,
+      startedVal: prevVal,
+      keyframe,
+      row: this._findRowOfKeyframe(keyframe),
+    } as TimelineElementDragState;
+    const event = this._emitKeyframeChanged(element, source);
+    if (event.isPrevented()) {
+      keyframe.val = prevVal;
+      element.val = prevVal;
+    }
   };
 
   _getMousePos = (canvas: HTMLCanvasElement, e: TouchEvent | MouseEvent | any): TimelineMouseData => {

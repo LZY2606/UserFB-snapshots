@@ -185,7 +185,8 @@ export class TimelineUtils {
    * Clear browser text selection.
    */
   static clearBrowserSelection(): void {
-    if (!window) {
+    if (typeof window === 'undefined') {
+      // Headless environment: nothing to clear.
       return;
     }
     if (window.getSelection) {
