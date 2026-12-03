@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -17,6 +18,8 @@ type Cron struct {
 	add       chan *Entry
 	remove    chan EntryID
 	snapshot  chan chan []Entry
+	trigger   chan triggerRequest
+	runs      *runRegistry
 	running   bool
 	logger    Logger
 	runningMu sync.Mutex
@@ -118,6 +121,8 @@ func New(opts ...Option) *Cron {
 		stop:      make(chan struct{}),
 		snapshot:  make(chan chan []Entry),
 		remove:    make(chan EntryID),
+		trigger:   make(chan triggerRequest),
+		runs:      newRunRegistry(),
 		running:   false,
 		runningMu: sync.Mutex{},
 		logger:    DefaultLogger,
@@ -247,6 +252,9 @@ func (c *Cron) run() {
 	}
 
 	for {
+		// Drop finished runs whose identity can no longer be joined.
+		c.runs.sweep()
+
 		// Determine the next entry to run.
 		sort.Sort(byTime(c.entries))
 
@@ -265,13 +273,20 @@ func (c *Cron) run() {
 				now = now.In(c.location)
 				c.logger.Info("wake", "now", now)
 
-				// Run every entry whose next time was less than now
+				// Run every entry whose next time was less than now. Each
+				// firing gets the stable identity (entry ID, planned time)
+				// so a manual TriggerAt merged into this moment shares the
+				// same Run and never starts a second execution.
 				for _, e := range c.entries {
 					if e.Next.After(now) || e.Next.IsZero() {
 						break
 					}
-					c.startJob(e.WrappedJob)
-					e.Prev = e.Next
+					planned := e.Next
+					key := runKey{entry: e.ID, at: planned}
+					run := c.runs.acquire(key)
+					run.markTickSeen()
+					run.launch(c, e.WrappedJob)
+					e.Prev = planned
 					e.Next = e.Schedule.Next(now)
 					c.logger.Info("run", "now", now, "entry", e.ID, "next", e.Next)
 				}
@@ -287,8 +302,17 @@ func (c *Cron) run() {
 				replyChan <- c.entrySnapshot()
 				continue
 
+			case req := <-c.trigger:
+				timer.Stop()
+				now = c.now()
+				c.handleTrigger(req)
+
 			case <-c.stop:
 				timer.Stop()
+				// Pending (never started) admissions are rejected; runs that
+				// already started keep running and are covered by jobWaiter,
+				// which Stop's returned context waits on.
+				c.runs.rejectAllPending(ErrSchedulerStopped)
 				c.logger.Info("stop")
 				return
 
@@ -296,21 +320,15 @@ func (c *Cron) run() {
 				timer.Stop()
 				now = c.now()
 				c.removeEntry(id)
+				// Reject runs admitted for this entry that have not started
+				// yet; already-started runs are intentionally left to finish.
+				c.runs.rejectEntry(id, fmt.Errorf("%w: %d", ErrRunRemoved, id))
 				c.logger.Info("removed", "entry", id)
 			}
 
 			break
 		}
 	}
-}
-
-// startJob runs the given job in a new goroutine.
-func (c *Cron) startJob(j Job) {
-	c.jobWaiter.Add(1)
-	go func() {
-		defer c.jobWaiter.Done()
-		j.Run()
-	}()
 }
 
 // now returns current time in c location

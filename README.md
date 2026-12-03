@@ -21,6 +21,28 @@ http://godoc.org/github.com/robfig/cron
 The rest of this document describes the the advances in v3 and a list of
 breaking changes for users that wish to upgrade from an earlier version.
 
+## Manual triggering ("Run now")
+
+A registered job can be triggered immediately with `Cron.Trigger`, which
+returns a `Run` handle carrying the final error. Manual runs go through the
+configured `Chain` (recovery, skip/delay-if-still-running, ...), and jobs
+may optionally return an error via `Run() error` / `AddFuncWithError`.
+
+```go
+id, _ := c.AddFunc("@every 5m", report)
+
+h, err := c.Trigger(id)          // run now through the chain
+if err != nil { /* unknown id / scheduler stopped */ }
+if err := h.Wait(ctx); err != nil { /* job error or escaped panic */ }
+```
+
+`TriggerAt(id, scheduledTime)` binds a manual request to the stable identity
+`(EntryID, scheduledTime)`; multiple requests and the scheduled tick for that
+moment share one execution and the same result. Canceling a waiter does not
+cancel the shared run; `Remove` rejects not-yet-started runs but lets started
+ones finish; and the context returned by `Stop` waits for admitted manual runs.
+See the package documentation (`doc.go`) for the full semantics.
+
 ## Upgrading to v3 (June 2019)
 
 cron v3 is a major upgrade to the library that addresses all outstanding bugs,

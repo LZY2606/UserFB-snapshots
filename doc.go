@@ -192,6 +192,47 @@ Install wrappers for individual jobs by explicitly wrapping them:
 		cron.SkipIfStillRunning(logger),
 	).Then(job)
 
+Manual Triggering
+
+A registered job may be run immediately, for example from an application's
+"Run now" button, instead of waiting for its next schedule. Trigger returns
+a Run handle that exposes completion and the final error:
+
+	id, _ := c.AddFunc("@every 5m", report)
+
+	handle, err := c.Trigger(id)
+	if err != nil {
+		// Unknown entry ID, or the scheduler is not running.
+		return err
+	}
+	if err := handle.Wait(ctx); err != nil {
+		// The job returned an error, or panicked outside a Recover wrapper.
+		log.Printf("run failed: %v", err)
+	}
+
+Manual runs pass through the configured Chain, so Recover,
+SkipIfStillRunning, DelayIfStillRunning and custom wrappers apply to them
+exactly as they do to scheduled runs. A job may optionally implement
+Run() error (or use FuncJobWithError / AddFuncWithError); the returned
+error becomes the Run handle's final error. The legacy Job interface and
+AddFunc remain supported unchanged.
+
+Every execution has a stable identity of (EntryID, planned trigger time).
+A scheduled tick uses the entry's planned Next time. TriggerAt binds a
+manual request to that same moment, so concurrent requests and the
+competing tick coalesce into one execution whose handles all observe the
+same result:
+
+	next := c.Entry(id).Next
+	h1, _ := c.TriggerAt(id, next)
+	h2, _ := c.TriggerAt(id, next) // h1 == h2; one execution, one result
+
+Canceling the context passed to Run.Wait only stops that waiter; it never
+cancels the shared execution. Remove deletes the entry and rejects runs
+that have not started yet (their handles fail with ErrRunRemoved), while
+already-started runs are allowed to finish. The context returned by Stop
+waits for every admitted manual run as well as scheduled jobs.
+
 Thread safety
 
 Since the Cron service runs concurrently with the calling code, some amount of
