@@ -1,0 +1,46 @@
+{
+  "name": "jsrender",
+  "version": "v1.2.0",
+  "description": "Best-of-breed templating in browser or on Node.js (with Express 4, Hapi and Browserify integration)",
+  "main": "./jsrender-node.js",
+  "browser": "./jsrender.js",
+  "author": {
+    "name": "Boris Moore",
+    "url": "https://github.com/borismoore"
+  },
+  "homepage": "http://www.jsviews.com/#jsrender",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/borismoore/jsrender.git"
+  },
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/borismoore/jsrender/issues"
+  },
+  "scripts": {
+    "test": "node ./test/unit-tests-node-runner.js"
+  },
+  "types": "./typescript/jsrender/index.d.ts",
+  "keywords": [
+    "jsrender",
+    "node",
+    "express",
+    "hapi",
+    "browserify",
+    "templates",
+    "template",
+    "jquery-plugin",
+    "ecosystem:jquery"
+  ],
+  "devDependencies": {
+    "@types/jquery": "^3.5.34",
+    "browserify": "^17.0.1",
+    "gulp": "^5.0.1",
+    "glob-stream": "^8.0.3",
+    "jquery": "^3.7.1",
+    "qunit": "^2.26.0"
+  },
+  "dependencies": {
+    "through2": "^5.0.1"
+  }
+}
