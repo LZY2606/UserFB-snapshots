@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Reader checks</title>
+<style>foliate-view {display:block;width:760px;height:460px}</style>
+<body><pre id="report">Running</pre><script type="module">
+import {runChecked} from './check.mjs'
+const mode = new URL(location.href).searchParams.get('mode')
+const expected = mode === 'target' ? ['capture','global-candidates','view-lifecycle'] : ['cfi','reader']
+const result = await runChecked(() => import(mode === 'target' ? '../tests/annotation-anchors.mjs' : './browser-baseline.mjs'), expected)
+document.getElementById('report').textContent = JSON.stringify(result, null, 2)
+document.body.dataset.result = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(result))))
+</script>
