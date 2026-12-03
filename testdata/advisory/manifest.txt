@@ -1,0 +1,18 @@
+# 离线安装清单（固定测试夹具）
+# 每行一条安装记录，顺序即安装输入顺序；# 开头为注释，空行忽略。
+# 两种渠道（stable/edge）发行同名包 acme-lib；qualifier 顺序与通告侧刻意不同。
+pkg:generic/acme-lib@1.5.0?channel=stable&arch=amd64
+pkg:generic/acme-lib@1.9.0?channel=stable&arch=amd64
+pkg:generic/acme-lib@2.0.0?channel=stable&arch=amd64
+pkg:generic/acme-lib@0.9.0?channel=stable&arch=amd64
+pkg:generic/acme-lib@1.5.0?channel=edge&arch=amd64
+pkg:generic/acme-lib@1.5.0?channel=stable&arch=arm64
+pkg:generic/acme-lib@1.5.0?channel=stable
+pkg:generic/acme-lib?channel=stable&arch=amd64
+pkg:generic/acme-lib@1.5.0?channel=stable&arch=amd64#vendor/bundle
+pkg:generic/acme-lib@1.10.0?channel=stable&arch=amd64
+pkg:generic/acme-lib@1.0.0-rc1?channel=stable&arch=amd64
+pkg:generic/acme-lib@1.4.2?channel=stable&arch=amd64
+pkg:DEB/Book/OpenSSL@3.0.12?arch=amd64&channel=stable
+pkg:deb/book/openssl@1.1.1?arch=amd64&channel=stable
+pkg:generic/hover-widget@2.4.1?channel=stable
