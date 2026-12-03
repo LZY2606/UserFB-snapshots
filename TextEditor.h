@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <map>
 #include <regex>
+#include <cstdint>
 #include "imgui.h"
 
 class TextEditor
@@ -215,6 +216,30 @@ public:
 	bool IsColorizerEnabled() const { return mColorizerEnabled; }
 	void SetColorizerEnable(bool aValue);
 
+	// Pausable, frame-budgeted lexical scan for the current coloring generation.
+	// The scan walks the document as a byte stream (lines joined by '\n'); every
+	// processed document byte counts towards the budget, the newline separator
+	// included. A call never advances more than byteBudget bytes; a budget of 0
+	// does not advance the scan at all.
+	struct LexicalProgress
+	{
+		size_t consumedBytes = 0;	// document bytes consumed by this call only
+		int firstPendingLine = -1;	// first line whose generation result is not published yet; -1 when finished
+		bool done = true;			// true once the whole document has been scanned for this generation
+	};
+
+	LexicalProgress ProcessLexicalWork(size_t byteBudget);
+
+	// Read-only queries. They never advance the scan. A line that has not been
+	// published by the current generation is reported as Default. byteIndex is a
+	// UTF-8 byte offset inside the line (Glyphs are stored one per byte).
+	bool IsLineColorCurrent(int line) const;
+	PaletteIndex GetLexicalColor(int line, int byteIndex) const;
+
+	// Per-frame budget used by Render() when it drives ProcessLexicalWork().
+	void SetLexicalByteBudget(size_t aByteBudget);
+	size_t GetLexicalByteBudget() const { return mLexicalByteBudget; }
+
 	Coordinates GetCursorPosition() const { return GetActualCursorCoordinates(); }
 	void SetCursorPosition(const Coordinates& aPosition);
 
@@ -315,6 +340,35 @@ private:
 	void Colorize(int aFromLine = 0, int aCount = -1);
 	void ColorizeRange(int aFromLine = 0, int aToLine = 0);
 	void ColorizeInternal();
+
+	// Incremental lexical scanning (line/block comments, ordinary strings, C++ raw strings).
+	enum class LexState : unsigned char
+	{
+		Normal,			// ordinary code; the language tokenizer provides the token color
+		LineComment,	// mSingleLineComment (e.g. "//") to end of line (plus backslash continuation)
+		BlockComment,	// mCommentStart ... mCommentEnd (e.g. "/*" ... "*/"), may span lines
+		String,			// ordinary double-quoted string with backslash escapes
+		CharLiteral,	// ordinary single-quoted character literal
+		RawString		// C++ R"tag(...)tag" / u8R"..." / uR"..." / UR"..." / LR"..."
+	};
+
+	void InvalidateLexicalGeneration();
+	void PublishLexicalLine(int aLine);
+	void ScanLexicalByte(int aLine, int aIndex, char aChar);
+	void ScanNormalByte(int aLine, int aIndex, char aChar);
+	void ScanCommentByte(int aLine, int aIndex, char aChar);
+	void ScanStringByte(int aLine, int aIndex, char aChar, LexState aStringState);
+	void ScanRawByte(int aLine, int aIndex, char aChar);
+	void StartRawProbe(int aLine, int aIndex, char aChar);
+	bool StepRawProbe(int aLine, int aIndex, char aChar);
+	void FinishLexicalLineBoundary(int aLine);
+	void BeginLexicalLine(int aLine);
+	bool MarkerAt(int aLine, int aIndex, const std::string& aMarker) const;
+	bool IsRawPrefixFirstChar(char aChar) const;
+	bool IsIdentifierByte(char aChar) const;
+	bool IsAsciiWhitespace(char aChar) const;
+	bool IsValidRawDelimiterByte(char aChar) const;
+	ImU32 GetDisplayGlyphColor(int aLine, const Glyph& aGlyph) const;
 	float TextDistanceToLineStart(const Coordinates& aFrom) const;
 	void EnsureCursorVisible();
 	int GetPageSize() const;
@@ -378,6 +432,47 @@ private:
 	RegexList mRegexList;
 
 	bool mCheckComments;
+
+	// ---- Incremental lexical coloring generation ----
+	// Every text change / language switch / colorizer re-enable bumps mLexGenerationId
+	// and restarts the scan from line 0. Lines carry the generation id whose results
+	// are currently published in their Glyphs / mLexFinal. Old generations' partial
+	// match state and colors are never written into the new generation.
+	uint64_t mLexGenerationId = 0;
+	size_t mLexicalByteBudget = 4096;	// budget used by Render's per-frame ProcessLexicalWork call
+	bool mLexDone = true;
+	int mLexLine = 0;					// line containing the next unprocessed byte
+	int mLexIndex = 0;					// byte index inside mLexLine
+	int mLexFirstPendingLine = -1;		// first line without a published result for the current generation
+
+	LexState mLexState = LexState::Normal;	// cross-line lexical state
+	int mLexMarkerMatch = 0;				// incremental match length of the active block-comment end marker
+	int mLexMarkerPrefixRemaining = 0;		// start-marker bytes still to consume as opener (no end matching)
+	bool mLexStringEscape = false;			// previous byte was a backslash inside String/CharLiteral
+	int mLexRawCloseMatch = 0;				// matched prefix length of ")delimiter\""
+	std::string mLexRawDelim;				// validated delimiter of the active raw string (may be empty)
+	std::string mLexRawCloseSeq;			// ")" + delimiter + "\"" for the active raw string
+
+	// Raw opener probe (incremental recognition of R / u8R / uR / UR / LR + " + delimiter + "(")
+	bool mLexProbeActive = false;
+	int mLexProbePhase = 0;					// see StepRawProbe for the phase table
+	std::string mLexProbeDelim;
+	int mLexProbeStartLine = 0;
+	int mLexProbeStartIndex = 0;
+
+	// Legacy-compatible preprocessor tracking (first non-whitespace '#' plus backslash continuation)
+	bool mLexPreproc = false;
+	bool mLexFirstChar = true;
+	bool mLexLineContinuation = false;
+
+	// Per-line scan output for the current generation, indexed by UTF-8 byte index.
+	// Values are LexState values; Normal means "use the language tokenizer color".
+	std::vector<std::vector<unsigned char>> mLexLineKinds;
+	// Final published PaletteIndex per byte (comment priority already applied).
+	std::vector<std::vector<PaletteIndex>> mLexFinal;
+	// Generation id whose result is published in each line's Glyphs and mLexFinal.
+	std::vector<uint64_t> mLinePublishedGen;
+
 	Breakpoints mBreakpoints;
 	ErrorMarkers mErrorMarkers;
 	ImVec2 mCharAdvance;
@@ -387,3 +482,6 @@ private:
 
 	float mLastClick;
 };
+
+// Convenience alias for callers that refer to the progress type by its short name.
+using LexicalProgress = TextEditor::LexicalProgress;

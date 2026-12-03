@@ -8,7 +8,7 @@ if [[ ! -f .task-build/editor.o || TextEditor.cpp -nt .task-build/editor.o || Te
 for src in imgui imgui_draw imgui_tables imgui_widgets; do if [[ ! -f .task-build/$src.o || vendor/imgui/$src.cpp -nt .task-build/$src.o || vendor/imgui/imgui.h -nt .task-build/$src.o ]]; then c++ -std=c++17 -O0 -Ivendor/imgui -c vendor/imgui/$src.cpp -o .task-build/$src.o; fi; done
 if [[ $mode == target ]]; then
   c++ -std=c++17 -O0 -I. -Ivendor/imgui task_support/driver.c tests/lexical.cpp .task-build/*.o -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp .task-build/target-output.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
@@ -22,5 +22,5 @@ if [[ $mode == target ]]; then
   grep -Eq '^TARGET_COMPLETE cases=[1-9][0-9]*$' "$output_log"
 fi
 baseline_flags=(); if [[ $mode == baseline ]]; then baseline_flags=(-DSTARTING_POINT); fi
-c++ -std=c++17 -O0 -I. -Ivendor/imgui "${baseline_flags[@]}" task_support/baseline.cpp .task-build/*.o -o .task-build/baseline
+c++ -std=c++17 -O0 -I. -Ivendor/imgui ${baseline_flags[@]+"${baseline_flags[@]}"} task_support/baseline.cpp .task-build/*.o -o .task-build/baseline
 .task-build/baseline

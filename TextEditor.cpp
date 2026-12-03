@@ -3,6 +3,8 @@
 #include <string>
 #include <regex>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 #include "TextEditor.h"
 
@@ -1008,14 +1010,17 @@ void TextEditor::Render()
 				}
 			}
 
-			// Render colorized text
-			auto prevColor = line.empty() ? mPalette[(int)PaletteIndex::Default] : GetGlyphColor(line[0]);
+			// Render colorized text. A line only uses its published generation results;
+			// lines not yet published by the current generation are drawn as Default so
+			// stale colors from a previous generation can never leak into the frame.
+			auto prevColor = line.empty() ? mPalette[(int)PaletteIndex::Default]
+				: GetDisplayGlyphColor(lineNo, line[0]);
 			ImVec2 bufferOffset;
 
 			for (int i = 0; i < line.size();)
 			{
 				auto& glyph = line[i];
-				auto color = GetGlyphColor(glyph);
+				auto color = GetDisplayGlyphColor(lineNo, glyph);
 
 				if ((color != prevColor || glyph.mChar == '\t' || glyph.mChar == ' ') && !mLineBuffer.empty())
 				{
@@ -1137,7 +1142,8 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 	if (mHandleMouseInputs)
 		HandleMouseInputs();
 
-	ColorizeInternal();
+	// Drive the pausable lexical scan exactly once per frame with the configured budget.
+	ProcessLexicalWork(mLexicalByteBudget);
 	Render();
 
 	if (mHandleKeyboardInputs)
@@ -1390,7 +1396,15 @@ void TextEditor::SetReadOnly(bool aValue)
 
 void TextEditor::SetColorizerEnable(bool aValue)
 {
+	// Re-enabling starts a fresh generation so the current text is processed again.
+	if (aValue && !mColorizerEnabled)
+		InvalidateLexicalGeneration();
 	mColorizerEnabled = aValue;
+}
+
+void TextEditor::SetLexicalByteBudget(size_t aByteBudget)
+{
+	mLexicalByteBudget = aByteBudget;
 }
 
 void TextEditor::SetCursorPosition(const Coordinates & aPosition)
@@ -2132,12 +2146,18 @@ void TextEditor::ProcessInputs()
 
 void TextEditor::Colorize(int aFromLine, int aLines)
 {
+	// Every content change / language switch starts a fresh coloring generation that
+	// is rebuilt from line 0 under the lexical byte budget. The old range bookkeeping
+	// is retained (and the legacy mCheckComments flag) for compatibility with callers
+	// and the synchronous ColorizeInternal() entry point.
 	int toLine = aLines == -1 ? (int)mLines.size() : std::min((int)mLines.size(), aFromLine + aLines);
 	mColorRangeMin = std::min(mColorRangeMin, aFromLine);
 	mColorRangeMax = std::max(mColorRangeMax, toLine);
 	mColorRangeMin = std::max(0, mColorRangeMin);
 	mColorRangeMax = std::max(mColorRangeMin, mColorRangeMax);
 	mCheckComments = true;
+
+	InvalidateLexicalGeneration();
 }
 
 void TextEditor::ColorizeRange(int aFromLine, int aToLine)
@@ -2250,142 +2270,643 @@ void TextEditor::ColorizeInternal()
 	if (mLines.empty() || !mColorizerEnabled)
 		return;
 
-	if (mCheckComments)
+	// Synchronous compatibility entry point (used by callers/tests that want the
+	// whole document colored immediately). Render() instead drives the same
+	// pausable state machine one budgeted step per frame via ProcessLexicalWork().
+	for (int guard = 0; guard < 1000000; ++guard)
 	{
-		auto endLine = mLines.size();
-		auto endIndex = 0;
-		auto commentStartLine = endLine;
-		auto commentStartIndex = endIndex;
-		auto withinString = false;
-		auto withinSingleLineComment = false;
-		auto withinPreproc = false;
-		auto firstChar = true;			// there is no other non-whitespace characters in the line before
-		auto concatenate = false;		// '\' on the very end of the line
-		auto currentLine = 0;
-		auto currentIndex = 0;
-		while (currentLine < endLine || currentIndex < endIndex)
+		LexicalProgress progress = ProcessLexicalWork(std::numeric_limits<size_t>::max());
+		if (progress.done)
+			break;
+		if (progress.consumedBytes == 0)
+			break;
+	}
+	mCheckComments = false;
+}
+
+void TextEditor::InvalidateLexicalGeneration()
+{
+	// Start a brand new coloring generation from line 0. Only the generation id and
+	// the scanner cursor/state are reset: existing Glyph colors are left in place and
+	// Render hides them for lines whose published generation no longer matches.
+	++mLexGenerationId;
+	mLexDone = false;
+	mLexLine = 0;
+	mLexIndex = 0;
+	mLexFirstPendingLine = mLines.empty() ? -1 : 0;
+
+	mLexState = LexState::Normal;
+	mLexMarkerMatch = 0;
+	mLexMarkerPrefixRemaining = 0;
+	mLexStringEscape = false;
+	mLexRawCloseMatch = 0;
+	mLexRawCloseSeq.clear();
+	mLexRawDelim.clear();
+
+	mLexProbeActive = false;
+	mLexProbePhase = 0;
+	mLexProbeDelim.clear();
+	mLexProbeStartLine = 0;
+	mLexProbeStartIndex = 0;
+
+	mLexPreproc = false;
+	mLexFirstChar = true;
+	mLexLineContinuation = false;
+
+	mLexLineKinds.clear();
+	mLexLineKinds.resize(mLines.size());
+	mLexFinal.clear();
+	mLexFinal.resize(mLines.size());
+	if (mLinePublishedGen.size() < mLines.size())
+		mLinePublishedGen.resize(mLines.size(), 0);
+
+	mCheckComments = true;
+}
+
+bool TextEditor::IsLineColorCurrent(int line) const
+{
+	if (line < 0 || line >= (int)mLines.size())
+		return false;
+	return (size_t)line < mLinePublishedGen.size() && mLinePublishedGen[line] == mLexGenerationId;
+}
+
+TextEditor::PaletteIndex TextEditor::GetLexicalColor(int line, int byteIndex) const
+{
+	if (line < 0 || line >= (int)mLines.size())
+		throw std::out_of_range("TextEditor::GetLexicalColor: line index out of range");
+
+	const Line& lineRef = mLines[line];
+	if (byteIndex < 0 || byteIndex >= (int)lineRef.size())
+		throw std::out_of_range("TextEditor::GetLexicalColor: byteIndex out of range");
+
+	// Lines not yet published by the current generation draw (and report) Default.
+	if (!IsLineColorCurrent(line))
+		return PaletteIndex::Default;
+
+	return mLexFinal[line][byteIndex];
+}
+
+ImU32 TextEditor::GetDisplayGlyphColor(int aLine, const Glyph& aGlyph) const
+{
+	if (!mColorizerEnabled || !IsLineColorCurrent(aLine))
+		return mPalette[(int)PaletteIndex::Default];
+	return GetGlyphColor(aGlyph);
+}
+
+bool TextEditor::IsIdentifierByte(char aChar) const
+{
+	return (aChar >= 'a' && aChar <= 'z') ||
+		(aChar >= 'A' && aChar <= 'Z') ||
+		(aChar >= '0' && aChar <= '9') ||
+		aChar == '_';
+}
+
+bool TextEditor::IsAsciiWhitespace(char aChar) const
+{
+	return aChar == ' ' || aChar == '\t' || aChar == '\n' || aChar == '\r' || aChar == '\v' || aChar == '\f';
+}
+
+bool TextEditor::IsValidRawDelimiterByte(char aChar) const
+{
+	const unsigned char uc = (unsigned char)aChar;
+	if (uc >= 0x80)
+		return false;						// delimiter is ASCII only
+	if (uc < 0x20 || uc == 0x7f)
+		return false;						// control characters
+	if (IsAsciiWhitespace(aChar))
+		return false;						// whitespace
+	switch (aChar)
+	{
+	case '(': case ')':
+	case '[': case ']':
+	case '{': case '}':
+	case '\\':
+		return false;						// brackets / backslash
+	default:
+		return true;
+	}
+}
+
+bool TextEditor::IsRawPrefixFirstChar(char aChar) const
+{
+	return aChar == 'R' || aChar == 'u' || aChar == 'U' || aChar == 'L';
+}
+
+bool TextEditor::MarkerAt(int aLine, int aIndex, const std::string& aMarker) const
+{
+	if (aMarker.empty() || aLine < 0 || aLine >= (int)mLines.size())
+		return false;
+	const Line& line = mLines[aLine];
+	if (aIndex < 0 || aIndex + (int)aMarker.size() > (int)line.size())
+		return false;
+	for (size_t k = 0; k < aMarker.size(); ++k)
+	{
+		if (line[aIndex + (int)k].mChar != aMarker[k])
+			return false;
+	}
+	return true;
+}
+
+TextEditor::LexicalProgress TextEditor::ProcessLexicalWork(size_t byteBudget)
+{
+	LexicalProgress progress;
+	progress.consumedBytes = 0;
+	progress.firstPendingLine = mLexFirstPendingLine;
+	progress.done = mLexDone;
+
+	// A completed generation stays completed: further calls are free and report 0.
+	if (mLexDone)
+	{
+		progress.consumedBytes = 0;
+		progress.firstPendingLine = -1;
+		progress.done = true;
+		return progress;
+	}
+
+	size_t consumed = 0;
+	while (consumed < byteBudget && !mLexDone)
+	{
+		if (mLexLine < 0 || mLexLine >= (int)mLines.size())
 		{
-			auto& line = mLines[currentLine];
+			mLexDone = true;
+			mLexFirstPendingLine = -1;
+			break;
+		}
 
-			if (currentIndex == 0 && !concatenate)
+		Line& line = mLines[mLexLine];
+
+		if (mLexIndex < (int)line.size())
+		{
+			// One document byte per step. All cross-byte matches (comment ends, raw
+			// terminator, opener probe) keep their partial state in members, so a
+			// budget cut may land in the middle of any token without a rescan.
+			if ((int)mLexLineKinds.size() <= mLexLine)
+				mLexLineKinds.resize(mLines.size());
+			if ((int)mLexLineKinds[mLexLine].size() != (int)line.size())
+				mLexLineKinds[mLexLine].assign(line.size(), (unsigned char)LexState::Normal);
+
+			char c = line[mLexIndex].mChar;
+			ScanLexicalByte(mLexLine, mLexIndex, c);
+			++mLexIndex;
+			++consumed;
+
+			if (mLexIndex >= (int)line.size())
 			{
-				withinSingleLineComment = false;
-				withinPreproc = false;
-				firstChar = true;
+				// The whole line is scanned: publish its complete generation result.
+				PublishLexicalLine(mLexLine);
+
+				if (mLexLine + 1 >= (int)mLines.size())
+				{
+					// Last physical line: the document byte stream is exhausted.
+					mLexDone = true;
+					mLexFirstPendingLine = -1;
+				}
+				// Otherwise the newline separator is consumed by the next loop unit so
+				// the budget is never overshot and the boundary transition runs once.
 			}
+		}
+		else
+		{
+			// Empty line, or the boundary unit after a fully consumed line.
+			PublishLexicalLine(mLexLine);
 
-			concatenate = false;
-
-			if (!line.empty())
+			if (mLexLine + 1 >= (int)mLines.size())
 			{
-				auto& g = line[currentIndex];
-				auto c = g.mChar;
-
-				if (c != mLanguageDefinition.mPreprocChar && !isspace(c))
-					firstChar = false;
-
-				if (currentIndex == (int)line.size() - 1 && line[line.size() - 1].mChar == '\\')
-					concatenate = true;
-
-				bool inComment = (commentStartLine < currentLine || (commentStartLine == currentLine && commentStartIndex <= currentIndex));
-
-				if (withinString)
-				{
-					line[currentIndex].mMultiLineComment = inComment;
-
-					if (c == '\"')
-					{
-						if (currentIndex + 1 < (int)line.size() && line[currentIndex + 1].mChar == '\"')
-						{
-							currentIndex += 1;
-							if (currentIndex < (int)line.size())
-								line[currentIndex].mMultiLineComment = inComment;
-						}
-						else
-							withinString = false;
-					}
-					else if (c == '\\')
-					{
-						currentIndex += 1;
-						if (currentIndex < (int)line.size())
-							line[currentIndex].mMultiLineComment = inComment;
-					}
-				}
-				else
-				{
-					if (firstChar && c == mLanguageDefinition.mPreprocChar)
-						withinPreproc = true;
-
-					if (c == '\"')
-					{
-						withinString = true;
-						line[currentIndex].mMultiLineComment = inComment;
-					}
-					else
-					{
-						auto pred = [](const char& a, const Glyph& b) { return a == b.mChar; };
-						auto from = line.begin() + currentIndex;
-						auto& startStr = mLanguageDefinition.mCommentStart;
-						auto& singleStartStr = mLanguageDefinition.mSingleLineComment;
-
-						if (singleStartStr.size() > 0 &&
-							currentIndex + singleStartStr.size() <= line.size() &&
-							equals(singleStartStr.begin(), singleStartStr.end(), from, from + singleStartStr.size(), pred))
-						{
-							withinSingleLineComment = true;
-						}
-						else if (!withinSingleLineComment && currentIndex + startStr.size() <= line.size() &&
-							equals(startStr.begin(), startStr.end(), from, from + startStr.size(), pred))
-						{
-							commentStartLine = currentLine;
-							commentStartIndex = currentIndex;
-						}
-
-						inComment = inComment = (commentStartLine < currentLine || (commentStartLine == currentLine && commentStartIndex <= currentIndex));
-
-						line[currentIndex].mMultiLineComment = inComment;
-						line[currentIndex].mComment = withinSingleLineComment;
-
-						auto& endStr = mLanguageDefinition.mCommentEnd;
-						if (currentIndex + 1 >= (int)endStr.size() &&
-							equals(endStr.begin(), endStr.end(), from + 1 - endStr.size(), from + 1, pred))
-						{
-							commentStartIndex = endIndex;
-							commentStartLine = endLine;
-						}
-					}
-				}
-				line[currentIndex].mPreprocessor = withinPreproc;
-				currentIndex += UTF8CharLength(c);
-				if (currentIndex >= (int)line.size())
-				{
-					currentIndex = 0;
-					++currentLine;
-				}
+				mLexDone = true;
+				mLexFirstPendingLine = -1;
 			}
 			else
 			{
-				currentIndex = 0;
-				++currentLine;
+				FinishLexicalLineBoundary(mLexLine);
+				++mLexLine;
+				mLexIndex = 0;
+				BeginLexicalLine(mLexLine);
+				++consumed;	// the '\n' separator counts as one document byte
 			}
 		}
-		mCheckComments = false;
 	}
 
-	if (mColorRangeMin < mColorRangeMax)
-	{
-		const int increment = (mLanguageDefinition.mTokenize == nullptr) ? 10 : 10000;
-		const int to = std::min(mColorRangeMin + increment, mColorRangeMax);
-		ColorizeRange(mColorRangeMin, to);
-		mColorRangeMin = to;
+	progress.consumedBytes = consumed;
+	progress.done = mLexDone;
+	progress.firstPendingLine = mLexDone ? -1 : mLexFirstPendingLine;
+	return progress;
+}
 
-		if (mColorRangeMax == mColorRangeMin)
+void TextEditor::StartRawProbe(int aLine, int aIndex, char aChar)
+{
+	(void)aLine;
+	(void)aIndex;
+	mLexProbeActive = true;
+	mLexProbeDelim.clear();
+	mLexProbeStartLine = mLexLine;
+	mLexProbeStartIndex = mLexIndex;
+	switch (aChar)
+	{
+	case 'R':	mLexProbePhase = 1; break;	// matched "R", expect '"'
+	case 'u':	mLexProbePhase = 2; break;	// matched "u", expect '8' or 'R'
+	case 'U':	mLexProbePhase = 6; break;	// matched "U", expect 'R'
+	case 'L':	mLexProbePhase = 8; break;	// matched "L", expect 'R'
+	default:
+		mLexProbeActive = false;
+		mLexProbePhase = 0;
+		break;
+	}
+}
+
+// Returns true when the probe consumed the byte (candidate still alive or accepted);
+// false when the candidate is invalid and the caller must classify the byte normally.
+bool TextEditor::StepRawProbe(int aLine, int aIndex, char aChar)
+{
+	auto fail = [this]() -> bool
+	{
+		mLexProbeActive = false;
+		mLexProbePhase = 0;
+		mLexProbeDelim.clear();
+		return false;
+	};
+
+	// Tentative code color for probe bytes; the whole opener span is recolored to
+	// RawString atomically once the opener validates.
+	mLexLineKinds[aLine][aIndex] = (unsigned char)LexState::Normal;
+
+	switch (mLexProbePhase)
+	{
+	case 1: // "R" seen
+		if (aChar == '"') { mLexProbePhase = 10; }
+		else return fail();
+		return true;
+	case 2: // "u" seen
+		if (aChar == '8') mLexProbePhase = 3;
+		else if (aChar == 'R') mLexProbePhase = 5;
+		else return fail();
+		return true;
+	case 3: // "u8" seen
+		if (aChar == 'R') mLexProbePhase = 4;
+		else return fail();
+		return true;
+	case 4: // "u8R" seen
+		if (aChar == '"') mLexProbePhase = 10;
+		else return fail();
+		return true;
+	case 5: // "uR" seen
+		if (aChar == '"') mLexProbePhase = 10;
+		else return fail();
+		return true;
+	case 6: // "U" seen
+		if (aChar == 'R') mLexProbePhase = 7;
+		else return fail();
+		return true;
+	case 7: // "UR" seen
+		if (aChar == '"') mLexProbePhase = 10;
+		else return fail();
+		return true;
+	case 8: // "L" seen
+		if (aChar == 'R') mLexProbePhase = 9;
+		else return fail();
+		return true;
+	case 9: // "LR" seen
+		if (aChar == '"') mLexProbePhase = 10;
+		else return fail();
+		return true;
+	case 10: // opening quote matched; collecting the delimiter until '('
+		if (aChar == '(')
 		{
-			mColorRangeMin = std::numeric_limits<int>::max();
-			mColorRangeMax = 0;
+			if (mLexProbeDelim.size() > 16)
+				return fail();
+
+			for (int k = mLexProbeStartIndex; k <= aIndex; ++k)
+				mLexLineKinds[mLexProbeStartLine][k] = (unsigned char)LexState::RawString;
+
+			mLexState = LexState::RawString;
+			mLexRawDelim = mLexProbeDelim;
+			mLexRawCloseSeq = std::string(")") + mLexProbeDelim + "\"";
+			mLexRawCloseMatch = 0;
+
+			mLexProbeActive = false;
+			mLexProbePhase = 0;
+			mLexProbeDelim.clear();
+			return true;
 		}
+		if (IsValidRawDelimiterByte(aChar) && mLexProbeDelim.size() < 16)
+		{
+			mLexProbeDelim.push_back(aChar);
+			return true;
+		}
+		return fail();
+	default:
+		return fail();
+	}
+}
+
+void TextEditor::ScanLexicalByte(int aLine, int aIndex, char aChar)
+{
+	if (mLexProbeActive)
+	{
+		if (StepRawProbe(aLine, aIndex, aChar))
+			return;
+		// Invalid raw opener: fall back to ordinary C++ coloring for this byte.
+		mLexProbeActive = false;
+	}
+
+	switch (mLexState)
+	{
+	case LexState::LineComment:
+	case LexState::BlockComment:
+		ScanCommentByte(aLine, aIndex, aChar);
+		break;
+	case LexState::String:
+		ScanStringByte(aLine, aIndex, aChar, LexState::String);
+		break;
+	case LexState::CharLiteral:
+		ScanStringByte(aLine, aIndex, aChar, LexState::CharLiteral);
+		break;
+	case LexState::RawString:
+		ScanRawByte(aLine, aIndex, aChar);
+		break;
+	case LexState::Normal:
+	default:
+		ScanNormalByte(aLine, aIndex, aChar);
+		break;
+	}
+}
+
+void TextEditor::ScanNormalByte(int aLine, int aIndex, char aChar)
+{
+	std::vector<unsigned char>& kinds = mLexLineKinds[aLine];
+
+	// Legacy-compatible preprocessor tracking: the preprocessor char must be the
+	// first non-whitespace byte of the line (across backslash continuations).
+	if (aChar != mLanguageDefinition.mPreprocChar && !IsAsciiWhitespace(aChar))
+		mLexFirstChar = false;
+	if (mLexFirstChar && aChar == mLanguageDefinition.mPreprocChar)
+		mLexPreproc = true;
+
+	// C++ raw string prefixes only for the built-in C++ language. The prefix must
+	// not be immediately preceded by an identifier character (e.g. "xR\"" is one
+	// identifier followed by an ordinary string).
+	if (mLanguageDefinition.mName == "C++" && IsRawPrefixFirstChar(aChar) &&
+		!(aIndex > 0 && IsIdentifierByte(mLines[aLine][aIndex - 1].mChar)))
+	{
+		StartRawProbe(aLine, aIndex, aChar);
+		kinds[aIndex] = (unsigned char)LexState::Normal;
 		return;
 	}
+
+	// Block comment start first so multi-character markers that prefix a line
+	// marker (Lua "--[[") are handled as block comments.
+	const std::string& blockStart = mLanguageDefinition.mCommentStart;
+	if (!blockStart.empty() && MarkerAt(aLine, aIndex, blockStart))
+	{
+		kinds[aIndex] = (unsigned char)LexState::BlockComment;
+		mLexState = LexState::BlockComment;
+		mLexMarkerPrefixRemaining = (int)blockStart.size() - 1;
+		mLexMarkerMatch = 0;
+		return;
+	}
+
+	const std::string& singleStart = mLanguageDefinition.mSingleLineComment;
+	if (!singleStart.empty() && MarkerAt(aLine, aIndex, singleStart))
+	{
+		kinds[aIndex] = (unsigned char)LexState::LineComment;
+		mLexState = LexState::LineComment;
+		mLexMarkerPrefixRemaining = (int)singleStart.size() - 1;
+		mLexMarkerMatch = 0;
+		return;
+	}
+
+	if (aChar == '"')
+	{
+		kinds[aIndex] = (unsigned char)LexState::String;
+		mLexState = LexState::String;
+		mLexStringEscape = false;
+		return;
+	}
+
+	if (aChar == '\'')
+	{
+		// Track character literals too, so a quote inside one (e.g. '"') is literal.
+		kinds[aIndex] = (unsigned char)LexState::CharLiteral;
+		mLexState = LexState::CharLiteral;
+		mLexStringEscape = false;
+		return;
+	}
+
+	kinds[aIndex] = (unsigned char)LexState::Normal;
+}
+
+void TextEditor::ScanCommentByte(int aLine, int aIndex, char aChar)
+{
+	std::vector<unsigned char>& kinds = mLexLineKinds[aLine];
+	kinds[aIndex] = (unsigned char)(mLexState == LexState::BlockComment
+		? LexState::BlockComment : LexState::LineComment);
+
+	// Remaining bytes of the start marker are opener bytes; do not run end matching
+	// against them (this also keeps a budget cut inside the marker well-defined).
+	if (mLexMarkerPrefixRemaining > 0)
+	{
+		--mLexMarkerPrefixRemaining;
+		return;
+	}
+
+	if (mLexState != LexState::BlockComment)
+		return;
+
+	// Incremental match of the block-comment end marker. Partial match state survives
+	// budget pauses and budget cuts inside the marker.
+	const std::string& end = mLanguageDefinition.mCommentEnd;
+	if (end.empty())
+		return;
+
+	if (mLexMarkerMatch < (int)end.size() && aChar == end[mLexMarkerMatch])
+	{
+		++mLexMarkerMatch;
+		if (mLexMarkerMatch == (int)end.size())
+		{
+			mLexState = LexState::Normal;
+			mLexMarkerMatch = 0;
+		}
+	}
+	else
+	{
+		mLexMarkerMatch = (aChar == end[0]) ? 1 : 0;
+	}
+}
+
+void TextEditor::ScanStringByte(int aLine, int aIndex, char aChar, LexState aStringState)
+{
+	std::vector<unsigned char>& kinds = mLexLineKinds[aLine];
+	kinds[aIndex] = (unsigned char)aStringState;
+
+	// Backslash escapes the next byte (including an escaped quote); the escaped byte
+	// is classified as part of the literal but never changes the string state.
+	if (mLexStringEscape)
+	{
+		mLexStringEscape = false;
+		return;
+	}
+	if (aChar == '\\')
+	{
+		mLexStringEscape = true;
+		return;
+	}
+
+	const char closer = (aStringState == LexState::CharLiteral) ? '\'' : '"';
+	if (aChar == closer)
+		mLexState = LexState::Normal;
+}
+
+void TextEditor::ScanRawByte(int aLine, int aIndex, char aChar)
+{
+	std::vector<unsigned char>& kinds = mLexLineKinds[aLine];
+	// Every raw content byte, including the tentative terminator and its closing
+	// quote, is colored as String until the complete ")delimiter\"" sequence matches.
+	kinds[aIndex] = (unsigned char)LexState::RawString;
+
+	const std::string& seq = mLexRawCloseSeq;
+	if (mLexRawCloseMatch < (int)seq.size() && aChar == seq[mLexRawCloseMatch])
+	{
+		++mLexRawCloseMatch;
+		if (mLexRawCloseMatch == (int)seq.size())
+		{
+			// Only the exact )delimiter" closes; the closing quote is a String byte.
+			mLexState = LexState::Normal;
+			mLexRawCloseMatch = 0;
+			mLexRawDelim.clear();
+		}
+	}
+	else
+	{
+		// A mismatched byte breaks the candidate; a leading ')' may start a new one.
+		mLexRawCloseMatch = (aChar == seq[0]) ? 1 : 0;
+	}
+}
+
+void TextEditor::FinishLexicalLineBoundary(int aLine)
+{
+	const Line& line = mLines[aLine];
+	const bool trailingBackslash = !line.empty() && line.back().mChar == '\\';
+
+	switch (mLexState)
+	{
+	case LexState::LineComment:
+		// Existing behavior: a backslash as the last byte splices the line comment
+		// onto the next physical line.
+		if (!trailingBackslash)
+			mLexState = LexState::Normal;
+		mLexLineContinuation = trailingBackslash;
+		break;
+	case LexState::String:
+	case LexState::CharLiteral:
+		// A trailing backslash escapes the line break (line splicing); an
+		// unterminated literal also stays open across lines, matching the previous
+		// persistent string scan.
+		mLexStringEscape = false;
+		mLexLineContinuation = false;
+		break;
+	case LexState::BlockComment:
+	case LexState::RawString:
+		// These states already span lines by definition.
+		mLexLineContinuation = false;
+		break;
+	case LexState::Normal:
+	default:
+		// Backslash continuation keeps preprocessor/first-char state on the next line.
+		mLexLineContinuation = trailingBackslash;
+		break;
+	}
+}
+
+void TextEditor::BeginLexicalLine(int /*aLine*/)
+{
+	if (!mLexLineContinuation)
+	{
+		mLexPreproc = false;
+		mLexFirstChar = true;
+	}
+	mLexLineContinuation = false;
+}
+
+void TextEditor::PublishLexicalLine(int aLine)
+{
+	if (aLine < 0 || aLine >= (int)mLines.size())
+		return;
+	if ((size_t)aLine < mLinePublishedGen.size() && mLinePublishedGen[aLine] == mLexGenerationId)
+		return;	// already published for this generation
+
+	Line& line = mLines[aLine];
+
+	if ((int)mLexLineKinds.size() <= aLine)
+		mLexLineKinds.resize(mLines.size());
+	if (mLexLineKinds[aLine].size() != line.size())
+		mLexLineKinds[aLine].assign(line.size(), (unsigned char)LexState::Normal);
+	if ((int)mLexFinal.size() <= aLine)
+		mLexFinal.resize(mLines.size());
+	mLexFinal[aLine].assign(line.size(), PaletteIndex::Default);
+	if (mLinePublishedGen.size() < mLines.size())
+		mLinePublishedGen.resize(mLines.size(), 0);
+
+	// Reset the lexical bit flags; the language tokenizer/regex pass below refreshes
+	// mColorIndex exactly as the existing ColorizeRange did (its work is not budgeted).
+	for (Glyph& glyph : line)
+	{
+		glyph.mComment = false;
+		glyph.mMultiLineComment = false;
+		glyph.mPreprocessor = false;
+	}
+
+	// Ordinary token recognition stays provided by the current LanguageDefinition.
+	ColorizeRange(aLine, aLine + 1);
+
+	const std::vector<unsigned char>& kinds = mLexLineKinds[aLine];
+	std::vector<PaletteIndex>& finalColors = mLexFinal[aLine];
+	for (int i = 0; i < (int)line.size(); ++i)
+	{
+		const LexState kind = (LexState)kinds[i];
+		PaletteIndex color = line[i].mColorIndex;
+
+		switch (kind)
+		{
+		case LexState::LineComment:
+			color = PaletteIndex::Comment;
+			line[i].mComment = true;
+			break;
+		case LexState::BlockComment:
+			color = PaletteIndex::MultiLineComment;
+			line[i].mMultiLineComment = true;
+			break;
+		case LexState::RawString:
+		case LexState::String:
+			color = PaletteIndex::String;
+			line[i].mColorIndex = PaletteIndex::String;
+			break;
+		case LexState::CharLiteral:
+			color = PaletteIndex::CharLiteral;
+			line[i].mColorIndex = PaletteIndex::CharLiteral;
+			break;
+		case LexState::Normal:
+		default:
+			color = line[i].mColorIndex;
+			break;
+		}
+
+		// Keep the legacy preprocessor blend for ordinary code/string bytes. Raw
+		// content always renders as the pure String category.
+		if (mLexPreproc &&
+			kind != LexState::RawString &&
+			kind != LexState::LineComment &&
+			kind != LexState::BlockComment)
+		{
+			line[i].mPreprocessor = true;
+		}
+
+		finalColors[i] = color;
+	}
+
+	// Atomic line publication for this generation: Render and GetLexicalColor now see
+	// the complete new result for this line together.
+	mLinePublishedGen[aLine] = mLexGenerationId;
+	if (mLexFirstPendingLine == aLine)
+		mLexFirstPendingLine = aLine + 1;
 }
 
 float TextEditor::TextDistanceToLineStart(const Coordinates& aFrom) const
