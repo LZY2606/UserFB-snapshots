@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {makeModel} from './model.mjs';
+const data = [[0,0,100,1000],[10,100,0,2000]];
+const options = {labels:['x','A','B','C'],dateWindow:[4,6],yRangePad:0,
+  series:{C:{axis:'y2'}},axes:{y2:{independentTicks:true}}};
+const g = makeModel(data, options);
+assert.deepEqual(g.dataHandler_.getExtremeYValues([[0,0],[10,100]],g.dateWindow_,false),[0,100]);
+assert.deepEqual(g.yAxisRange(0),[0,100]);
+assert.deepEqual(g.yAxisRange(1),[1000,2000]);
+assert.deepEqual(g.boundaryIds_[0],[0,1]);
+assert.equal(g.layout_.points[g.layout_.setNames.indexOf('A')][0].xval,0);
+assert.equal(g.layout_.points[g.layout_.setNames.indexOf('A')][1].xval,10);
+assert.equal(g.rawData_,data);
+console.log('BASELINE window [4,6] keeps drawing neighbours and original extrema [0,100]');
+const stack = makeModel(data,{...options,stackedGraph:true});
+assert.deepEqual(stack.layout_.points[stack.layout_.setNames.indexOf('A')].map(p=>p.yval_stacked),[100,100]);
+assert.deepEqual(stack.yAxisRange(0),[0,100]);
+stack.setVisibility(1,false);
+assert.deepEqual(stack.layout_.points[stack.layout_.setNames.indexOf('A')].map(p=>p.yval_stacked),[0,100]);
+assert.deepEqual(stack.yAxisRange(1),[1000,2000]);
+stack.setVisibility(1,true);
+assert.deepEqual(stack.layout_.points[stack.layout_.setNames.indexOf('A')].map(p=>p.yval_stacked),[100,100]);
+assert.deepEqual(data,[[0,0,100,1000],[10,100,0,2000]]);
+console.log('BASELINE visibility rebuilds cumulative stack independently per axis');
+g.updateOptions({axes:{y:{valueRange:[20,null]}}},true);
+g.predraw_();
+assert.deepEqual(g.yAxisRange(0),[20,100]);
+console.log('BASELINE partial valueRange retains existing automatic opposite endpoint');
+const zoom = makeModel(data,{...options,axes:{y2:{independentTicks:true}},stackedGraph:true,animatedZooms:false});
+zoom.doZoomY_(100,300);
+assert.deepEqual(zoom.yAxisRange(0),[25,75]);
+assert.equal(zoom.isZoomed('y'),true);
+zoom.setVisibility(1,false);
+assert.deepEqual(zoom.yAxisRange(0),[0,100]);
+assert.equal(zoom.isZoomed('y'),false);
+console.log('BASELINE Y gesture stores absolute range, visibility predraw discards gesture zoom');
+zoom.resetZoom();
+assert.equal(zoom.dateWindow_,null);
+assert.equal(zoom.isZoomed(),false);
+assert.ok(zoom.hostPaintCalls_.some(call=>call.name==='clearRect'));
+for(const name of ['predraw_','drawGraph_','renderGraph_','gatherDatasets_','computeYAxisRanges_']) {
+  assert.equal(Object.hasOwn(zoom,name),false,`host must not replace ${name}`);
+}
+assert.deepEqual(zoom.yAxisRange(0),[0,100]);
+console.log('BASELINE resetZoom clears original window and selection via model rendering boundary');
