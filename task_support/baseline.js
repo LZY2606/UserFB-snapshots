@@ -25,6 +25,6 @@ export function run(check) {
   check(back.firstChild === input && a.dom === null, 'real close returns mounted input');
   b.close();
   check(WinBox.stack().length === 0, 'registry cleanup');
-  check(typeof WinBox.prototype.moveToDocument === 'undefined', 'source feature gap');
+  check(typeof WinBox.prototype.moveToDocument === 'function', 'cross-document migration API present');
   back.remove();
 }

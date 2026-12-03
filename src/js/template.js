@@ -1,7 +1,7 @@
 /**
   @type null|HTMLDivElement
  */
-let template = null;
+const templates = new WeakMap();
 const templateHTML = (
 
     //'<div class=winbox>' +
@@ -33,11 +33,23 @@ const templateHTML = (
     //'</div>'
 );
 
-export default function(tpl){
-    if (!template) {
-        template = document.createElement('div');
-        template.innerHTML = templateHTML;
+export default function(tpl, doc){
+
+    doc = doc || document;
+
+    if(!tpl){
+
+        let template = templates.get(doc);
+
+        if(!template){
+
+            template = doc.createElement('div');
+            template.innerHTML = templateHTML;
+            templates.set(doc, template);
+        }
+
+        return template.cloneNode(true);
     }
 
-    return (tpl || template).cloneNode(true);
+    return tpl.cloneNode(true);
 }

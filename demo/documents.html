@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinBox — cross-document migration demo</title>
+<link rel="stylesheet" href="../src/css/winbox.css">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    font-family: Arial, Helvetica, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+  }
+  #toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+  }
+  #toolbar strong { font-size: 15px; margin-right: 8px; }
+  #toolbar button {
+    padding: 7px 12px;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    background: #21262d;
+    color: #e6edf3;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  #toolbar button:hover { background: #30363d; }
+  #status {
+    margin-left: auto;
+    font-size: 12px;
+    color: #8b949e;
+    font-variant-numeric: tabular-nums;
+  }
+  #frames {
+    display: flex;
+    gap: 14px;
+    padding: 14px;
+    box-sizing: border-box;
+    align-items: flex-start;
+  }
+  .frame-wrap {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #010409;
+  }
+  .frame-wrap header {
+    padding: 6px 10px;
+    font-size: 12px;
+    background: #161b22;
+    color: #8b949e;
+    border-bottom: 1px solid #30363d;
+  }
+  .frame-wrap iframe { border: 0; display: block; background: #fff; }
+  #wrap-a { width: 940px; }
+  #wrap-b { width: 460px; }
+  #frame-a { width: 900px; height: 600px; }
+  #frame-b { width: 420px; height: 320px; }
+  .frame-body {
+    position: relative;
+  }
+  .hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #8b949e;
+    font-size: 13px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div id="toolbar">
+    <strong>WinBox document migration</strong>
+    <button id="to-main">Move to main page</button>
+    <button id="to-a">Move to frame A (large)</button>
+    <button id="to-b">Move to frame B (small)</button>
+    <button id="close">Close (returns mounted node)</button>
+    <span id="status">starting…</span>
+  </div>
+  <div id="frames">
+    <div class="frame-wrap" id="wrap-a">
+      <header>Frame A — same-origin iframe, 900 × 600 viewport</header>
+      <div class="frame-body">
+        <iframe id="frame-a" title="frame A" width="900" height="600"></iframe>
+        <div class="hint">background of frame A — clicking here only blurs windows inside A</div>
+      </div>
+    </div>
+    <div class="frame-wrap" id="wrap-b">
+      <header>Frame B — same-origin iframe, 420 × 320 viewport</header>
+      <div class="frame-body">
+        <iframe id="frame-b" title="frame B" width="420" height="320"></iframe>
+        <div class="hint">background of frame B</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- a node borrowed by the tool window; a real close returns it here -->
+  <div id="backstore" hidden>
+    <label>returned input: <input id="borrowed" value="type in the tool window…"></label>
+  </div>
+
+<script type="module">
+  import WinBox from "../src/js/winbox.js";
+
+  const frameA = document.getElementById("frame-a");
+  const frameB = document.getElementById("frame-b");
+  const status = document.getElementById("status");
+
+  // frameless same-origin about:blank documents keep a stable identity and
+  // inherit the parent origin, so both iframes are accessible same-origin hosts
+  const docs = [document, frameA.contentDocument, frameB.contentDocument];
+
+  // every hosting document needs the WinBox stylesheet for the migrated window
+  const cssHref = new URL("../src/css/winbox.css", import.meta.url).href;
+  for(const d of docs){
+
+    if(d === document) continue;
+    const link = d.createElement("link");
+    link.rel = "stylesheet";
+    link.href = cssHref;
+    d.head.appendChild(link);
+
+    const bg = d.createElement("style");
+    bg.textContent = "html,body{margin:0;height:100%;background:#f6f8fa;}";
+    d.head.appendChild(bg);
+  }
+
+  const borrowed = document.getElementById("borrowed");
+  let inputEvents = 0;
+  borrowed.addEventListener("input", () => { inputEvents++; render(); });
+
+  const tool = new WinBox({
+    title: "Editable tool — same window across documents",
+    width: 380,
+    height: 280,
+    x: 60,
+    y: 60,
+    mount: borrowed,
+    class: "no-max"
+  });
+
+  // extra editable content lives inside the window body and travels with it
+  const note = document.createElement("p");
+  note.style.cssText = "margin:10px;font-size:12px;color:#555;";
+  note.textContent = "Drag the title bar, use the resize handles and the min/close controls in whichever document hosts the window. Inputs, listeners and this DOM node keep their identity.";
+  tool.body.appendChild(note);
+
+  function labelFor(d){
+
+    if(d === document) return "main page";
+    if(d === frameA.contentDocument) return "frame A";
+    if(d === frameB.contentDocument) return "frame B";
+    return "unknown";
+  }
+
+  function render(){
+
+    status.textContent =
+      "host: " + labelFor(tool.dom.ownerDocument) +
+      "  |  x:" + tool.x + " y:" + tool.y +
+      "  w:" + tool.width + " h:" + tool.height +
+      "  |  input events: " + inputEvents +
+      "  |  value: \"" + borrowed.value + "\"";
+  }
+
+  function move(d){
+
+    try{
+
+      tool.moveToDocument(d);
+      render();
+    }
+    catch(err){
+
+      status.textContent = "migration refused: " + err.message;
+    }
+  }
+
+  document.getElementById("to-main").addEventListener("click", () => move(document));
+  document.getElementById("to-a").addEventListener("click", () => move(frameA.contentDocument));
+  document.getElementById("to-b").addEventListener("click", () => move(frameB.contentDocument));
+  document.getElementById("close").addEventListener("click", () => {
+
+    tool.close();
+    document.getElementById("backstore").hidden = false;
+    status.textContent = "closed — the input returned to its original backstore with its value and listener";
+  });
+
+  tool.onmove = render;
+  tool.onresize = render;
+  tool.onfocus = render;
+  tool.onblur = render;
+  render();
+</script>
+</body>
+</html>

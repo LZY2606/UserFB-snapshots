@@ -1,6 +1,6 @@
 /**
  * WinBox.js
- * Author and Copyright: Thomas Wilkerling
+ * Author and Copyright: Thomas Wilker Wilkerling
  * Licence: Apache-2.0
  * Hosted by Nextapps GmbH
  * https://github.com/nextapps-de/winbox
@@ -14,19 +14,16 @@ import { addListener, removeListener, setStyle, setText, getByClass, addClass, r
 //const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window["MSStream"];
 
 const use_raf = false;
-const stack_min = [];
+// all live windows, independent of the hosting document (legacy global stack)
 const stack_win = [];
+// per-document environments (viewport, focus stack, minimize bar, background handling)
+const environments = new WeakMap();
 // use passive for touch and mouse wheel
 const eventOptions = { "capture": true, "passive": false };
 const eventOptionsPassive = { "capture": true, "passive": true };
-let body;
 let id_counter = 0;
 let index_counter = 10;
 let is_fullscreen;
-let prefix_request;
-let prefix_exit;
-let root_w, root_h;
-let window_clicked;
 
 /**
  * @param {string|Object=} params
@@ -42,8 +39,6 @@ function WinBox(params, _title){
         return new WinBox(params);
     }
 
-    body || setup();
-
     let id,
         index,
         root,
@@ -53,6 +48,7 @@ function WinBox(params, _title){
         mount,
         html,
         url,
+        doc,
 
         width,
         height,
@@ -112,6 +108,7 @@ function WinBox(params, _title){
             id = params["id"];
             index = params["index"];
             root = params["root"];
+            doc = params["document"];
             tpl = params["template"];
             title = title || params["title"];
             icon = params["icon"];
@@ -162,7 +159,22 @@ function WinBox(params, _title){
         }
     }
 
-    this.dom = template(tpl);
+    doc = doc || document;
+
+    if(!is_valid_document(doc)){
+
+        throw new TypeError("WinBox: the document option must be a same-origin HTML document with a live defaultView and body");
+    }
+
+    const env = setup(doc);
+
+    // a custom root container must live in the same document as the window
+    if(root && root.ownerDocument !== doc){
+
+        throw new TypeError("WinBox root container must belong to the target document");
+    }
+
+    this.dom = template(tpl, doc);
     this.dom.id = this.id = id || ("winbox-" + (++id_counter));
     this.dom.className = "winbox" + (classname ? " " + (typeof classname === "string" ? classname : classname.join(" ")) : "") + (modal ? " modal" : "");
     this.dom["winbox"] = this;
@@ -171,6 +183,16 @@ function WinBox(params, _title){
     this.header = header || 35;
     //this.plugins = [];
 
+    // owning document environment; follows the window across migrations
+    this._env = env;
+    // ordinary rectangle remembered per visited document
+    this._states = new Map();
+    // active drag/resize gestures, one per handle
+    this._gestures = [];
+    // the document the window is currently attached to
+    this._doc = doc;
+
+    env.stack.push(this);
     stack_win.push(this);
 
     if(background){
@@ -218,13 +240,13 @@ function WinBox(params, _title){
         this.setUrl(url, onload);
     }
 
-    top = top ? parse(top, root_h) : 0;
-    bottom = bottom ? parse(bottom, root_h) : 0;
-    left = left ? parse(left, root_w) : 0;
-    right = right ? parse(right, root_w) : 0;
+    top = top ? parse(top, env.root_h) : 0;
+    bottom = bottom ? parse(bottom, env.root_h) : 0;
+    left = left ? parse(left, env.root_w) : 0;
+    right = right ? parse(right, env.root_w) : 0;
 
-    const viewport_w = root_w - left - right;
-    const viewport_h = root_h - top - bottom;
+    const viewport_w = env.root_w - left - right;
+    const viewport_h = env.root_h - top - bottom;
 
     maxwidth = maxwidth ? parse(maxwidth, viewport_w) : viewport_w;
     maxheight = maxheight ? parse(maxheight, viewport_h) : viewport_h;
@@ -233,7 +255,7 @@ function WinBox(params, _title){
 
     if(autosize){
 
-        (root || body).appendChild(this.body);
+        (root || env.body).appendChild(this.body);
 
         width = Math.max(Math.min(this.body.clientWidth + border * 2 + 1, maxwidth), minwidth);
         height = Math.max(Math.min(this.body.clientHeight + this.header + border + 1, maxheight), minheight);
@@ -247,7 +269,7 @@ function WinBox(params, _title){
     }
 
     x = x ? parse(x, viewport_w, width) : left;
-    y = y ? parse(y, viewport_h, height) : top;
+    y = y ? parse(y, viewport_h, height) : 0;
 
     this.x = x;
     this.y = y;
@@ -282,6 +304,9 @@ function WinBox(params, _title){
     this.onhide = onhide;
     this.onshow = onshow;
 
+    // remember the ordinary rectangle of the first document
+    this._states.set(doc, { x, y, width, height });
+
     if(hidden){
 
         this.hide();
@@ -312,7 +337,7 @@ function WinBox(params, _title){
     }
 
     register(this);
-    (root || body).appendChild(this.dom);
+    (root || env.body).appendChild(this.dom);
     oncreate && oncreate.call(this, params);
 }
 
@@ -321,7 +346,21 @@ WinBox["new"] = function(params){
     return new WinBox(params);
 };
 
-WinBox["stack"] = function(){
+/**
+ * Live windows of one document (a fresh array), or every live window when
+ * called without an argument (the legacy global registry).
+ *
+ * @param {Document=} doc
+ * @return {WinBox[]}
+ */
+
+WinBox["stack"] = function(doc){
+
+    if(doc){
+
+        const env = environments.get(doc);
+        return env ? env.stack.slice() : [];
+    }
 
     return stack_win;
 };
@@ -366,53 +405,97 @@ function parse(num, base, center){
     return num;
 }
 
-function setup(){
+/**
+ * Per-document environment: viewport size, focus candidate stack, the
+ * minimize bar and the background click handling.
+ *
+ * @param {Document} doc
+ * @return {Object}
+ */
 
-    body = document.body;
+function setup(doc){
 
-    body[prefix_request = "requestFullscreen"] ||
-    body[prefix_request = "msRequestFullscreen"] ||
-    body[prefix_request = "webkitRequestFullscreen"] ||
-    body[prefix_request = "mozRequestFullscreen"] ||
-    (prefix_request = "");
+    let env = environments.get(doc);
 
-    prefix_exit = prefix_request && (
+    if(env){
 
-        prefix_request.replace("request", "exit")
-                      .replace("mozRequest", "mozCancel")
-                      .replace("Request", "Exit")
+        return env;
+    }
+
+    const win = doc.defaultView;
+    const body = doc.body;
+
+    env = {
+        doc,
+        win,
+        body,
+        root_w: 0,
+        root_h: 0,
+        stack: [],
+        min: [],
+        prefix_request: "",
+        prefix_exit: ""
+    };
+
+    body[env.prefix_request = "requestFullscreen"] ||
+    body[env.prefix_request = "msRequestFullscreen"] ||
+    body[env.prefix_request = "webkitRequestFullscreen"] ||
+    body[env.prefix_request = "mozRequestFullscreen"] ||
+    (env.prefix_request = "");
+
+    env.prefix_exit = env.prefix_request && (
+
+        env.prefix_request.replace("request", "exit")
+                          .replace("mozRequest", "mozCancel")
+                          .replace("Request", "Exit")
     );
 
-    addListener(window, "resize", function(){
+    init(env);
 
-        init();
-        update_min_stack();
+    addListener(win, "resize", function(){
+
+        init(env);
+        update_min_stack(env);
+
+        // maximized windows follow the new viewport, ordinary windows keep their rectangle
+        for(let i = 0; i < env.stack.length; i++){
+
+            const self = env.stack[i];
+
+            if(self.max && !self.min){
+
+                self.resize(
+
+                    env.root_w - self.left - self.right,
+                    env.root_h - self.top - self.bottom,
+                    true
+
+                ).move(self.left, self.top, true);
+            }
+        }
 
         // TODO adjust window sizes #151
-
-        // for(let i = 0; i < stack_win.length; i++){
-        //
-        //     stack_win[i].resize().move();
-        // }
     });
 
-    addListener(body, "mousedown", function(event){
+    // capture phase: a window mousedown marks the click as consumed
+    addListener(body, "mousedown", function(){
 
-        window_clicked = false;
+        env.window_clicked = false;
 
     }, true);
 
-    addListener(body, "mousedown", function(event){
+    // bubble phase: a click on the bare background blurs the focused window
+    addListener(body, "mousedown", function(){
 
-        if(!window_clicked){
+        if(!env.window_clicked){
 
-            const stack_length = stack_win.length;
+            const stack_length = env.stack.length;
 
             if(stack_length){
 
                 for(let i = stack_length - 1; i >= 0; i--){
 
-                    const last_focus = stack_win[i];
+                    const last_focus = env.stack[i];
 
                     if(last_focus.focused){
 
@@ -424,7 +507,32 @@ function setup(){
         }
     });
 
-    init();
+    environments.set(doc, env);
+    return env;
+}
+
+function init(env){
+
+    // TODO: the window height of iOS isn't determined correctly when the bottom toolbar disappears
+
+    // the bounding rect provides more precise dimensions (float values)
+    // //const rect = doc.getBoundingClientRect();
+    // this.root_w = doc.clientWidth; //rect.width || (rect.right - rect.left);
+    // this.root_h = doc.clientHeight; //rect.height || (rect.top - rect.bottom);
+
+    // if(ios){
+    //     this.root_h = window.innerHeight * (this.root_w / window.innerWidth);
+    // }
+
+    // root_w = doc.clientWidth;
+    // root_h = doc.clientHeight;
+
+    // root_w = body.clientWidth;
+    // root_h = body.clientHeight;
+
+    const docEl = env.doc.documentElement;
+    env.root_w = docEl.clientWidth;
+    env.root_h = docEl.clientHeight;
 }
 
 /**
@@ -455,7 +563,7 @@ function register(self){
         self.max ? self.restore().focus() : self.maximize().focus();
     });
 
-    if(prefix_request){
+    if(self._env.prefix_request){
 
         addListener(getByClass(self.dom, "wb-full"), "click", function(event){
 
@@ -474,13 +582,13 @@ function register(self){
         self.close() || (self = null);
     });
 
-    addListener(self.dom, "mousedown", function(event){
+    addListener(self.dom, "mousedown", function(){
 
-        window_clicked = true;
+        self._env.window_clicked = true;
 
     }, true);
 
-    addListener(self.body, "mousedown", function(event){
+    addListener(self.body, "mousedown", function(){
 
         // stop propagation would disable global listeners used inside window contents
         // use event bubbling for this listener to skip this handler by the other click listeners
@@ -495,15 +603,21 @@ function register(self){
 
 function remove_min_stack(self){
 
+    const env = self._env;
+    const stack_min = env.min;
+
     stack_min.splice(stack_min.indexOf(self), 1);
-    update_min_stack();
+    update_min_stack(env);
     self.removeClass("min");
     self.min = false;
     self.dom.title = "";
 }
 
-function update_min_stack(){
+function update_min_stack(env){
 
+    const stack_min = env.min;
+    const root_w = env.root_w;
+    const root_h = env.root_h;
     const length = stack_min.length;
     const splitscreen_index = {};
     const splitscreen_length = {};
@@ -548,13 +662,28 @@ function addWindowListener(self, dir){
     let touch, x, y;
     let raf_timer, raf_move, raf_resize;
     let dblclick_timer = 0;
+    // the gesture lifecycle is independent of the closure so an in-flight
+    // gesture can be cancelled while the window lives in another document
+    let active = false;
+
+    const gesture = {
+
+        cancel(){
+
+            if(!active) return;
+            active = false;
+            removeListeners();
+            use_raf && cancelAnimationFrame(raf_timer);
+            removeClass(self._env.body, "wb-lock");
+        }
+    };
 
     addListener(node, "mousedown", mousedown, eventOptions);
     addListener(node, "touchstart", mousedown, eventOptions);
 
     function loop(){
 
-        raf_timer = requestAnimationFrame(loop);
+        raf_timer = self._env.win.requestAnimationFrame(loop);
 
         if(raf_resize){
 
@@ -570,6 +699,10 @@ function addWindowListener(self, dir){
     }
 
     function mousedown(event){
+
+        // a new gesture takes effect exactly once; cancelled or finished
+        // gestures must not be revived by late events from an old host
+        if(active) return;
 
         // prevent the full iteration through the fallback chain of a touch event (touch > mouse > click)
         preventEvent(event, true);
@@ -601,7 +734,9 @@ function addWindowListener(self, dir){
 
         if(/*!self.max &&*/ !self.min){
 
-            addClass(body, "wb-lock");
+            active = true;
+            self._gestures.push(gesture);
+            addClass(self._env.body, "wb-lock");
             use_raf && loop();
 
             if((touch = event.touches) && (touch = touch[0])){
@@ -610,14 +745,14 @@ function addWindowListener(self, dir){
 
                 // TODO: fix when touch events bubbles up to the document body
                 //addListener(self.dom, "touchmove", preventEvent);
-                addListener(window, "touchmove", handler_mousemove, eventOptionsPassive);
-                addListener(window, "touchend", handler_mouseup, eventOptionsPassive);
+                addListener(self._env.win, "touchmove", handler_mousemove, eventOptionsPassive);
+                addListener(self._env.win, "touchend", handler_mouseup, eventOptionsPassive);
             }
             else{
 
                 //addListener(this, "mouseleave", handler_mouseup);
-                addListener(window, "mousemove", handler_mousemove, eventOptionsPassive);
-                addListener(window, "mouseup", handler_mouseup, eventOptionsPassive);
+                addListener(self._env.win, "mousemove", handler_mousemove, eventOptionsPassive);
+                addListener(self._env.win, "mouseup", handler_mouseup, eventOptionsPassive);
             }
 
             x = event.pageX;
@@ -631,7 +766,32 @@ function addWindowListener(self, dir){
         }
     }
 
+    function removeListeners(){
+
+        const win = self._env.win;
+
+        if(touch){
+
+            //removeListener(self.dom, "touchmove", preventEvent);
+            removeListener(win, "touchmove", handler_mousemove, eventOptionsPassive);
+            removeListener(win, "touchend", handler_mouseup, eventOptionsPassive);
+        }
+        else{
+
+            //removeListener(this, "mouseleave", handler_mouseup);
+            removeListener(win, "mousemove", handler_mousemove, eventOptionsPassive);
+            removeListener(win, "mouseup", handler_mouseup, eventOptionsPassive);
+        }
+    }
+
     function handler_mousemove(event){
+
+        // late events from a previous host must never touch the window again
+        if(!active || self._gestures.indexOf(gesture) === -1) return;
+
+        const env = self._env;
+        const root_w = env.root_w;
+        const root_h = env.root_h;
 
         preventEvent(event);
 
@@ -763,47 +923,17 @@ function addWindowListener(self, dir){
 
     function handler_mouseup(event){
 
+        if(!active) return;
+        active = false;
+
         preventEvent(event);
-        removeClass(body, "wb-lock");
+        removeListeners();
         use_raf && cancelAnimationFrame(raf_timer);
+        removeClass(self._env.body, "wb-lock");
 
-        if(touch){
-
-            //removeListener(self.dom, "touchmove", preventEvent);
-            removeListener(window, "touchmove", handler_mousemove, eventOptionsPassive);
-            removeListener(window, "touchend", handler_mouseup, eventOptionsPassive);
-        }
-        else{
-
-            //removeListener(this, "mouseleave", handler_mouseup);
-            removeListener(window, "mousemove", handler_mousemove, eventOptionsPassive);
-            removeListener(window, "mouseup", handler_mouseup, eventOptionsPassive);
-        }
+        const index = self._gestures.indexOf(gesture);
+        if(index !== -1) self._gestures.splice(index, 1);
     }
-}
-
-function init(){
-
-    // TODO: the window height of iOS isn't determined correctly when the bottom toolbar disappears
-
-    // the bounding rect provides more precise dimensions (float values)
-    // //const rect = doc.getBoundingClientRect();
-    // this.root_w = doc.clientWidth; //rect.width || (rect.right - rect.left);
-    // this.root_h = doc.clientHeight; //rect.height || (rect.top - rect.bottom);
-
-    // if(ios){
-    //     this.root_h = window.innerHeight * (this.root_w / window.innerWidth);
-    // }
-
-    // root_w = doc.clientWidth;
-    // root_h = doc.clientHeight;
-
-    // root_w = body.clientWidth;
-    // root_h = body.clientHeight;
-
-    const doc = document.documentElement;
-    root_w = doc.clientWidth;
-    root_h = doc.clientHeight;
 }
 
 /**
@@ -912,18 +1042,20 @@ WinBox.prototype.focus = function(state){
 
     if(!this.focused){
 
-        const stack_length = stack_win.length;
+        const env = this._env;
+        const stack = env.stack;
+        const stack_length = stack.length;
 
         if(stack_length > 1){
 
             for(let i = 1; i <= stack_length; i++){
 
-                const last_focus = stack_win[stack_length - i];
+                const last_focus = stack[stack_length - i];
 
                 if(last_focus.focused /*&& last_focus !== this*/){
 
                     last_focus.blur();
-                    stack_win.push(stack_win.splice(stack_win.indexOf(this), 1)[0]);
+                    stack.push(stack.splice(stack.indexOf(this), 1)[0]);
 
                     break;
                 }
@@ -1016,7 +1148,7 @@ WinBox.prototype.minimize = function(state){
 
     if(is_fullscreen){
 
-        cancel_fullscreen();
+        cancel_fullscreen(this._env);
     }
 
     if(this.max){
@@ -1027,8 +1159,8 @@ WinBox.prototype.minimize = function(state){
 
     if(!this.min){
 
-        stack_min.push(this);
-        update_min_stack();
+        this._env.min.push(this);
+        update_min_stack(this._env);
         this.dom.title = this.title;
         this.addClass("min");
         this.min = true;
@@ -1036,7 +1168,7 @@ WinBox.prototype.minimize = function(state){
         if(this.focused){
 
             this.blur();
-            focus_next();
+            focus_next(this._env);
         }
 
         this.onminimize && this.onminimize();
@@ -1045,15 +1177,16 @@ WinBox.prototype.minimize = function(state){
     return this;
 };
 
-function focus_next(){
+function focus_next(env){
 
-    const stack_length = stack_win.length;
+    const stack = env.stack;
+    const stack_length = stack.length;
 
     if(stack_length){
 
         for(let i = stack_length - 1; i >= 0; i--){
 
-            const last_focus = stack_win[i];
+            const last_focus = stack[i];
 
             if(!last_focus.min /*&& last_focus !== this*/){
 
@@ -1072,7 +1205,7 @@ WinBox.prototype.restore = function(){
 
     if(is_fullscreen){
 
-        cancel_fullscreen();
+        cancel_fullscreen(this._env);
     }
 
     if(this.min){
@@ -1106,7 +1239,7 @@ WinBox.prototype.maximize = function(state){
 
     if(is_fullscreen){
 
-        cancel_fullscreen();
+        cancel_fullscreen(this._env);
     }
 
     if(this.min){
@@ -1116,10 +1249,12 @@ WinBox.prototype.maximize = function(state){
 
     if(!this.max){
 
+        const env = this._env;
+
         this.addClass("max").resize(
 
-            root_w - this.left - this.right,
-            root_h - this.top - this.bottom /* - 1 */,
+            env.root_w - this.left - this.right,
+            env.root_h - this.top - this.bottom /* - 1 */,
             true
 
         ).move(
@@ -1151,13 +1286,13 @@ WinBox.prototype.fullscreen = function(state){
 
     // fullscreen could be changed by user manually!
 
-    if(!is_fullscreen || !cancel_fullscreen()){
+    if(!is_fullscreen || !cancel_fullscreen(this._env)){
 
         // requestFullscreen is executed as async and returns promise.
         // in this case it is better to set the state to "this.full" after the requestFullscreen was fired,
         // because it may break when browser does not support fullscreen properly and bypass it silently.
 
-        this.body[prefix_request]();
+        this.body[this._env.prefix_request]();
         is_fullscreen = this;
         this.full = true;
         this.onfullscreen && this.onfullscreen();
@@ -1170,14 +1305,16 @@ WinBox.prototype.fullscreen = function(state){
     return this;
 };
 
-function has_fullscreen(){
+function has_fullscreen(env){
+
+    const doc = env.doc;
 
     return (
 
-        document["fullscreen"] ||
-        document["fullscreenElement"] ||
-        document["webkitFullscreenElement"] ||
-        document["mozFullScreenElement"]
+        doc["fullscreen"] ||
+        doc["fullscreenElement"] ||
+        doc["webkitFullscreenElement"] ||
+        doc["mozFullScreenElement"]
     );
 }
 
@@ -1185,16 +1322,16 @@ function has_fullscreen(){
  * @return {boolean|void}
  */
 
-function cancel_fullscreen(){
+function cancel_fullscreen(env){
 
     is_fullscreen.full = false;
 
-    if(has_fullscreen()){
+    if(has_fullscreen(env)){
 
         // exitFullscreen is executed as async and returns promise.
         // the important part is that the promise callback runs before the event "onresize" was fired!
 
-        document[prefix_exit]();
+        env.doc[env.prefix_exit]();
         return true;
     }
 }
@@ -1211,11 +1348,16 @@ WinBox.prototype.close = function(force) {
         return true;
     }
 
+    // tear down any gesture still bound to the current host
+    cancel_gestures(this);
+
     if(this.min){
 
         remove_min_stack(this);
     }
 
+    const env = this._env;
+    env.stack.splice(env.stack.indexOf(this), 1);
     stack_win.splice(stack_win.indexOf(this), 1);
 
     this.unmount();
@@ -1224,8 +1366,264 @@ WinBox.prototype.close = function(force) {
     this.dom["winbox"] = null;
     this.body = null;
     this.dom = null;
-    this.focused && focus_next();
+    this._gestures.length = 0;
+    this._states = null;
+    this._env = null;
+    this._doc = null;
+    this.focused && focus_next(env);
 };
+
+/**
+ * Relocate the very same window (its dom, body, mounted content, input state
+ * and listeners) onto another same-origin document's body.
+ *
+ * @param {Document} target
+ * @this WinBox
+ * @return {WinBox}
+ */
+
+WinBox.prototype.moveToDocument = function(target){
+
+    if(!this.dom){
+
+        throw new Error("WinBox: cannot move a closed window");
+    }
+
+    const source = this._doc;
+
+    // all validation happens before any DOM, geometry, stack or focus change
+    if(!is_valid_document(target)){
+
+        throw new TypeError("WinBox.moveToDocument: target must be a same-origin HTML document with a live defaultView and body");
+    }
+
+    if(target === source){
+
+        return this;
+    }
+
+    if(this.hasClass("modal")){
+
+        throw new Error("WinBox: modal windows cannot move across documents");
+    }
+
+    if(this.full || has_fullscreen(this._env)){
+
+        throw new Error("WinBox: a window in browser fullscreen cannot move across documents");
+    }
+
+    const source_env = this._env;
+    const target_env = setup(target);
+    const was_min = this.min;
+    const was_max = this.max;
+    const was_focused = this.focused;
+    const was_hidden = this.hidden;
+
+    // an unfinished drag or resize on the old host is cancelled immediately,
+    // together with any move it still has queued
+    cancel_gestures(this);
+
+    // remember the ordinary rectangle of the document we are leaving
+    this._states.set(source, {
+        x: this.x,
+        y: this.y,
+        width: this.width,
+        height: this.height
+    });
+
+    // leave the source document registry (it also orders its focus candidates)
+    const at = source_env.stack.indexOf(this);
+    if(at !== -1) source_env.stack.splice(at, 1);
+
+    if(was_focused){
+
+        this.focused = false;
+        this.removeClass("focus");
+    }
+
+    if(was_min){
+
+        const at = source_env.min.indexOf(this);
+        if(at !== -1) source_env.min.splice(at, 1);
+    }
+
+    // the single window node changes ownerDocument; content, inputs and
+    // listeners travel with it and are never copied or unmounted
+    target_env.body.appendChild(this.dom);
+
+    this._doc = target;
+    this._env = target_env;
+
+    if(was_min){
+
+        target_env.min.push(this);
+    }
+
+    target_env.stack.push(this);
+
+    // ordinary rectangle of the destination: restore a remembered one or
+    // seed it from the rectangle most recently used in the source document
+    const rect = this._states.get(target) || this._states.get(source);
+    const clamped = clamp_rect(rect, this, target_env);
+
+    this.x = clamped.x;
+    this.y = clamped.y;
+    this.width = clamped.width;
+    this.height = clamped.height;
+    this._states.set(target, {
+        x: this.x,
+        y: this.y,
+        width: this.width,
+        height: this.height
+    });
+
+    // temporary states keep their temporary rectangles out of the ordinary record
+    if(was_min){
+
+        apply_minimized(this, target_env);
+    }
+    else if(was_max){
+
+        this.resize(
+
+            target_env.root_w - this.left - this.right,
+            target_env.root_h - this.top - this.bottom,
+            true
+
+        ).move(this.left, this.top, true);
+    }
+    else{
+
+        this.resize().move();
+    }
+
+    // both minimize bars are re-laid-out immediately
+    update_min_stack(source_env);
+    update_min_stack(target_env);
+
+    // hidden and minimized windows never steal the focus of the destination
+    if(was_focused && !was_hidden && !was_min){
+
+        this.focused = false;
+        this.focus();
+    }
+
+    if(was_focused){
+
+        focus_next(source_env);
+    }
+
+    return this;
+};
+
+/**
+ * @param {Object} candidate
+ * @return {boolean}
+ */
+
+function is_valid_document(candidate){
+
+    // an HTML document node, still attached to a live, same-origin window
+    if(!candidate || candidate.nodeType !== 9 || !candidate.defaultView || !candidate.body){
+
+        return false;
+    }
+
+    const win = candidate.defaultView;
+
+    // cross-origin documents throw when their view is touched
+    try{
+
+        if(win.closed){
+
+            return false;
+        }
+
+        void candidate.body.tagName;
+        void win.location.href;
+    }
+    catch(e){
+
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * @param {WinBox} self
+ */
+
+function cancel_gestures(self){
+
+    const gestures = self._gestures;
+
+    for(let i = gestures.length - 1; i >= 0; i--){
+
+        gestures[i].cancel();
+    }
+
+    gestures.length = 0;
+}
+
+/**
+ * Clamp an ordinary rectangle into the destination viewport while keeping
+ * the window's own min/max constraints. When the viewport is smaller than the
+ * minimum size the window shows at its minimum size at x/y = 0.
+ *
+ * @param {{x:number,y:number,width:number,height:number}} rect
+ * @param {WinBox} self
+ * @param {Object} env
+ * @return {{x:number,y:number,width:number,height:number}}
+ */
+
+function clamp_rect(rect, self, env){
+
+    const avail_w = env.root_w - self.left - self.right;
+    const avail_h = env.root_h - self.top - self.bottom;
+
+    let width = rect.width;
+    let height = rect.height;
+
+    width = Math.max(Math.min(width, self.maxwidth, avail_w), self.minwidth);
+    height = Math.max(Math.min(height, self.maxheight, avail_h), self.minheight);
+
+    let x, y;
+
+    if(avail_w <= self.minwidth){
+
+        x = 0;
+    }
+    else{
+
+        // keep the whole outer frame visible within the destination viewport
+        x = Math.max(Math.min(rect.x, env.root_w - self.right - width), self.left);
+    }
+
+    if(avail_h <= self.minheight){
+
+        y = 0;
+    }
+    else{
+
+        y = Math.max(Math.min(rect.y, env.root_h - self.bottom - height), self.top);
+    }
+
+    return { x, y, width, height };
+}
+
+/**
+ * @param {WinBox} self
+ * @param {Object} env
+ */
+
+function apply_minimized(self, env){
+
+    // keep the same split geometry the minimize bar will assign
+    const width = Math.min((env.root_w - self.left - self.right), 250);
+    self.resize((width + 1) | 0, self.header, true)
+        .move(self.left, env.root_h - self.bottom - self.header, true);
+}
 
 /**
  * @param {number|string=} x
@@ -1236,6 +1634,8 @@ WinBox.prototype.close = function(force) {
 
 WinBox.prototype.move = function(x, y, _skip_update){
 
+    const env = this._env;
+
     if(!x && (x !== 0)){
 
         x = this.x;
@@ -1243,8 +1643,9 @@ WinBox.prototype.move = function(x, y, _skip_update){
     }
     else if(!_skip_update){
 
-        this.x = x ? x = parse(x, root_w - this.left - this.right, this.width) : 0;
-        this.y = y ? y = parse(y, root_h - this.top - this.bottom, this.height) : 0;
+        this.x = x ? x = parse(x, env.root_w - this.left - this.right, this.width) : 0;
+        this.y = y ? y = parse(y, env.root_h - this.top - this.bottom, this.height) : 0;
+        remember_rect(this);
     }
 
     //setStyle(this.dom, "transform", "translate(" + x + "px," + y + "px)");
@@ -1276,6 +1677,7 @@ WinBox.prototype.resize = function(w, h, _skip_update){
 
         w = Math.max(w, this.minwidth);
         h = Math.max(h, this.minheight);
+        remember_rect(this);
     }
 
     setStyle(this.dom, "width", w + "px");
@@ -1284,6 +1686,26 @@ WinBox.prototype.resize = function(w, h, _skip_update){
     this.onresize && this.onresize(w, h);
     return this;
 };
+
+/**
+ * Ordinary move/resize only updates the rectangle remembered for the
+ * document the window currently lives in.
+ *
+ * @param {WinBox} self
+ */
+
+function remember_rect(self){
+
+    if(!self.min && !self.max){
+
+        self._states.set(self._doc, {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height
+        });
+    }
+}
 
 /**
  * @param {{ class:string?, image:string?, click:Function?, index:number? }} control
@@ -1296,7 +1718,7 @@ WinBox.prototype.addControl = function(control){
     const image = control.image;
     const click = control.click;
     const index = control.index;
-    const node = document.createElement("span");
+    const node = this._doc.createElement("span");
     const icons = getByClass(this.dom, "wb-control");
     const self = this;
 
@@ -1370,5 +1792,5 @@ WinBox.prototype.use = function(plugin){
 
     this.plugins.push(plugin);
     return this;
-};
+}
 */
