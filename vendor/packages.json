@@ -1,0 +1,46 @@
+[
+  {
+    "name": "@material/material-color-utilities",
+    "version": "0.4.0",
+    "license": "Apache-2.0",
+    "archive": "material-material-color-utilities-0.4.0.tgz",
+    "url": "https://registry.npmjs.org/@material/material-color-utilities/-/material-color-utilities-0.4.0.tgz",
+    "sha256": "2f0b759749846357dd2d9ce0e1d5e8071e5b51bda24178b3d24ba75afa7f723d",
+    "integrity": "sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==",
+    "dependencies": {},
+    "purpose": "app runtime"
+  },
+  {
+    "name": "idb",
+    "version": "8.0.3",
+    "license": "ISC",
+    "archive": "idb-8.0.3.tgz",
+    "url": "https://registry.npmjs.org/idb/-/idb-8.0.3.tgz",
+    "sha256": "bb775ec42726f743720ad9709cf778c33a835233355cef840676f34be6965f92",
+    "integrity": "sha512-LtwtVyVYO5BqRvcsKuB2iUMnHwPVByPCXFXOpuU96IZPPoPN6xjOGxZQ74pgSVVLQWtUOYgyeL4GE98BY5D3wg==",
+    "dependencies": {},
+    "purpose": "app runtime"
+  },
+  {
+    "name": "smol-toml",
+    "version": "1.9.0",
+    "license": "BSD-3-Clause",
+    "archive": "smol-toml-1.9.0.tgz",
+    "url": "https://registry.npmjs.org/smol-toml/-/smol-toml-1.9.0.tgz",
+    "sha256": "4909da857f775ea729461e552fdc85966e7825c1020605066b3a9ad29642dbdc",
+    "integrity": "sha512-hpd+HLON7HdZXqYchMM/+LaTTbdK0AU3NngIJ4KVyWbY9bfQqdL9cD+4yf6dUoU2Ap4VsU0JkQi6FxAI1B2mXQ==",
+    "dependencies": {},
+    "purpose": "app runtime"
+  },
+  {
+    "name": "esbuild-wasm",
+    "version": "0.28.0",
+    "license": "MIT",
+    "archive": "esbuild-wasm-0.28.0.tgz",
+    "url": "https://registry.npmjs.org/esbuild-wasm/-/esbuild-wasm-0.28.0.tgz",
+    "sha256": "83b1d57542ab703328aef03a6d69b769afb58026eec43e8af4e127a40ad530cc",
+    "integrity": "sha512-5TRVKExcEmeMkccIZMzUq+Az6X2RoMAJyfl6SMMO1dMVhmvt0I2mx7gAb6zYi42n4d1ETcatFXazGKzA+aW7fg==",
+    "dependencies": {},
+    "purpose": "portable offline JSX/TypeScript build tool; replaces native dev esbuild only"
+  }
+]
