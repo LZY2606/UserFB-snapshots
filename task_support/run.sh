@@ -8,7 +8,7 @@ cc -std=c99 -O2 -I. task_support/baseline.c haloo3d_3d.c haloo3d_ex.c -lm -o .ta
 if [[ $mode == target ]]; then
   set --; for f in h3d_reyes.c; do if [[ -f $f ]]; then set -- "$@" "$f"; fi; done
 cc -std=c99 -O2 -I. tests/reyes.c task_support/driver.c haloo3d_3d.c haloo3d_ex.c "$@" -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp -t reyes_run.XXXXXX 2>/dev/null || echo .task-build/reyes_run.log)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

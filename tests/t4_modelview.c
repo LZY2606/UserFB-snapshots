@@ -19,20 +19,6 @@
 #define OUTFILE "t4_modelview.ppm"
 #define NUMINTERPOLANTS 3
 
-// simple perspective-correct texture mapped triangle with depth buffer
-void triangle(h3d_rastervert *rv, h3d_fb *buf, h3d_fb *tex) {
-  H3DTRI_EASY_BEGIN(rv, buf->width, buf->height, linpol, 3, bufi) {
-    if (linpol[2] > buf->dbuffer[bufi]) {
-      buf->dbuffer[bufi] = linpol[2];
-      // 1/z is linear across triangle, need z for uv
-      hfloat_t z = 1 / linpol[2];
-      buf->buffer[bufi] = H3D_FB_GETUV(tex, linpol[0] * z, linpol[1] * z);
-    }
-    H3DTRI_LINPOL3(linpol);
-  }
-  H3DTRI_SCAN_END(buf->width);
-}
-
 int main(int argc, char **argv) {
 
   if (argc != 7) {
@@ -116,7 +102,7 @@ int main(int argc, char **argv) {
                sizeof(hfloat_t) * NUMINTERPOLANTS);
         h3d_viewport(clipfaces[ti][v].pos, WIDTH, HEIGHT, rface[v].pos);
       }
-      triangle(rface, &fb, &_tex);
+      h3d_3dface_submit_texdepth(rface, &fb, &_tex);
     }
   }
 

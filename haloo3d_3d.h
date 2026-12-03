@@ -437,6 +437,29 @@ static inline void h3d_viewport(hfloat_t *v, int width, int height,
   out[H3DY] = round((H3DVF(1.0) - v[H3DY]) * 0.5 * height);
 }
 
+// Submit one already-viewport-mapped triangle using the library's standard
+// production coverage/interpolation rules. The interpolants must be
+// [0] = uv_u / d, [1] = uv_v / d, [2] = 1 / d (perspective-correct texture
+// mapping with reciprocal depth). Depth is kept as 1/d, so nearer wins; equal
+// depth keeps the first submitted triangle (strict greater comparison).
+// Texture sampling is nearest-neighbour via H3D_FB_GETUV and the destination
+// pixel is an A1R5G5B5 value, exactly as written. This is the single shared
+// texture/depth submission used by tests/t4_modelview.c, the static baseline
+// and h3d_reyes.c.
+static inline void h3d_3dface_submit_texdepth(h3d_rastervert *rv, h3d_fb *fb,
+                                               h3d_fb *tex) {
+  H3DTRI_EASY_BEGIN(rv, fb->width, fb->height, linpol, 3, bufi) {
+    if (linpol[2] > fb->dbuffer[bufi]) {
+      fb->dbuffer[bufi] = linpol[2];
+      // 1/d is linear in screen space; recover d for the uv divide.
+      hfloat_t d = H3DVF(1.0) / linpol[2];
+      fb->buffer[bufi] = H3D_FB_GETUV(tex, linpol[0] * d, linpol[1] * d);
+    }
+    H3DTRI_LINPOL3(linpol);
+  }
+  H3DTRI_SCAN_END(fb->width);
+}
+
 // Take a translated, potentially clipped single face and fix all the points
 // to be normalized to w = 1 again. Returns whether the triangle is facing
 // the camera (?)

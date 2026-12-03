@@ -58,6 +58,7 @@ I also include:
 - A 3d math library: [haloo3d_3d.h](haloo3d_3d.h), [haloo3d_3d.c](haloo3d_3d.c)
 - An .obj loading library: [haloo3d_obj.h](haloo3d_obj.h)
 - A helper library for ppm textures, some memory management, etc: [haloo3d_ex.h](haloo3d_ex.h), [haloo3d_ex.c](haloo3d_ex.c)
+- A Reyes-style moving / defocused surface preview: [h3d_reyes.h](h3d_reyes.h), [h3d_reyes.c](h3d_reyes.c)
 - A library to connect haloo3d with [unigi](https://git.lumen.sh/Fierelier/unigi),
   an intermediary graphics frontend: [haloo3d_unigi.h](haloo3d_unigi.h), [haloo3d_unigi.c](haloo3d_unigi.c)
   - Not required if you're using SDL/etc
@@ -241,6 +242,86 @@ particular, you may want to look at
 [tests/speedtests/simple3dtest.c](tests/speedtests/simple3dtest.c)
 for many such triangle rendering functions. Feel free to copy any of
 them you want. Building and running the code will show you the output
+
+## Moving, defocused surface preview (REYES)
+
+`h3d_reyes.h` / `h3d_reyes.c` provide an ownable, freeable plan plus an
+offscreen render entry for a bicubic Bézier surface patch that moves linearly
+between two shutter endpoints while being viewed through a thin lens.
+
+### Inputs
+
+A `h3d_reyes_patch` is a pair of `[v][u][xyz]` control nets, `open` and
+`close`; at shutter time `t` the net is `open + t * (close - open)`. The surface
+is a cubic Bernstein tensor product and the four corner uvs (in `(0,0), (1,0),
+(1,1), (0,1)` order) are bilinearly interpolated.
+
+A `h3d_reyes_camera` supplies `width`, `height`, `focal_pixels`,
+`focus_distance`, `lens_radius`, `near_distance` and `far_distance`. Camera-space
+coordinates are x right, y up, looking down -z, with `d = -z`. The thin-lens
+projection is
+
+```
+sx = width/2  + F * ((x - lx)/d + lx/focus_distance)
+sy = height/2 - F * ((y - ly)/d + ly/focus_distance)
+```
+
+with `F = focal_pixels` and `lx^2 + ly^2 <= lens_radius^2`. All control points
+of both endpoint nets have their `d` inside `[near_distance, far_distance]`.
+
+`h3d_reyes_limits` gives `max_edge_pixels`, `max_vertices` and `max_level`.
+
+### Planning
+
+`h3d_reyes_plan_create()` plans once over the whole continuous shutter interval
+`t in [0,1]` and the entire lens disk, and can be reused for any number of
+later exposures. The plan owns copies of the geometry, camera and limits, so
+the caller may free the input control-net arrays immediately after success; the
+`h3d_fb` texture is only borrowed and must stay alive until the plan is freed.
+
+Each block gets a uniform `nu x nv` parametric grid (both powers of two, each
+at most `2^max_level`). Every cell is split along the `(0,0)` to `(1,1)`
+diagonal into two triangles, and every generated micro-triangle edge is reported
+by `h3d_reyes_plan_edge_count()` / `h3d_reyes_plan_edge_get()` with an
+`upper_bound` that is >= its true maximum projected length and <=
+`max_edge_pixels * (1 + 1e-6)`. Both endpoints of that maximum share one `t`,
+one `lx` and one `ly`.
+
+The bound is analytic: it bounds the projected difference with `d >= dmin`,
+`|x - lx| <= Xmax + R`, and the Bernstein-hull derivative maxima; because each
+control coordinate is affine in `t`, checking the two endpoint nets covers the
+continuous shutter. A point that sweeps dozens of pixels due to defocus does not
+by itself trigger finer subdivision, since only the *same-time, same-lens*
+endpoint difference matters. A moving planar patch and the same patch at rest
+therefore receive the same micro-edge scale (the example's 128x128, F=64,
+focus=4, lens=.4, max_edge=8 case uses 81 vertices in both).
+
+### Rendering
+
+`h3d_reyes_render()` takes an array of `h3d_reyes_sample` (`time`, `lens_x`,
+`lens_y`), all of which must lie in the planning domain. Each sample is
+rasterized independently through the library's production `h3d_3dface_clip`,
+`h3d_3dface_normalize`, `h3d_viewport` and `H3DTRI` path (the shared
+perspective-UV / reciprocal-depth / texture submission used by
+[tests/t4_modelview.c](tests/t4_modelview.c) lives in
+`h3d_3dface_submit_texdepth`). Nearer surfaces win; equal depth is won by the
+first submission (strict `>` comparison), preserving block and in-block
+triangle order. Texture sampling stays nearest-neighbour with A1R5G5B5 and no
+alpha blending.
+
+The visible per-sample 5-bit RGB values are divided by 31 and averaged equally
+over samples; only at the end is the average rounded to the nearest integer and
+written once into the plan's owned A1R5G5B5 framebuffer (also exposed by
+`h3d_reyes_plan_framebuffer()`). The `width*height*3` double image returned to
+the caller is the pre-quantization average. Uncovered pixels contribute the
+caller-supplied continuous background RGB in `[0,1]` (not a per-sample quantized
+value). Invalid samples or parameters fail before either output is touched, so
+a bad call never leaves a half-rendered image, and plans never share state
+(re-rendering or interleaving two plans is bit-reproducible).
+
+See [examples/reyes.c](examples/reyes.c) for planning once and writing
+`pinhole.ppm`, `exposure.ppm` and a text report of the actual `nu`/`nv`,
+largest bound and vertex count.
 
 ## What is the "v1" folder?
 

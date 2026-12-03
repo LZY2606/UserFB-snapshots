@@ -44,7 +44,7 @@ int main(void) {
   for(int i=0;i<4;i++)tex.buffer[i]=0x801f;
   for(int i=0;i<32*24;i++)fb.dbuffer[i]=0;
   for(int i=0;i<3;i++){rv[i].interpolants[0]=0.125f;rv[i].interpolants[1]=0.125f;rv[i].interpolants[2]=0.5f;}
-  triangle(rv,&fb,&tex);
+  h3d_3dface_submit_texdepth(rv,&fb,&tex);
   unsigned textured=0;for(int i=0;i<32*24;i++)if(fb.dbuffer[i]>0){textured++;REQUIRE(fb.buffer[i]==0x801f);REQUIRE(fb.dbuffer[i]==0.5f);}
   REQUIRE(textured==covered);H3D_FB_FREE(&tex);
   h3d_fb_writeppmfile(&fb,".task-build/baseline.ppm",h3d_fb_out_A1R5G5B5);
