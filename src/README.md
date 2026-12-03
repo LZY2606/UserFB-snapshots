@@ -27,3 +27,7 @@ The following functions are [commands](/docs/guide/#commands) and utilities:
 @splitListItemKeepMarks
 @liftListItem
 @sinkListItem
+@sinkSelectedListItems
+@liftSelectedListItems
+
+@ListItemSelection

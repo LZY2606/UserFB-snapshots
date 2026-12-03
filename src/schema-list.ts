@@ -3,6 +3,8 @@ import {Slice, Fragment, NodeSpec, DOMOutputSpec, NodeType, Attrs, NodeRange} fr
 import OrderedMap from "orderedmap"
 import {Command, EditorState, Transaction, NodeSelection, Selection} from "prosemirror-state"
 
+export * from "./list-items"
+
 const olDOM: DOMOutputSpec = ["ol", 0], ulDOM: DOMOutputSpec = ["ul", 0], liDOM: DOMOutputSpec = ["li", 0]
 
 /// An ordered list [node spec](#model.NodeSpec). Has a single
