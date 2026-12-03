@@ -180,6 +180,11 @@ type Task struct {
 	// until StartAfter before starting its recurring interval timer.
 	StartAfter time.Time
 
+	// Groups lists the scheduler groups whose capacity this task must acquire before execution. A task acquires all
+	// of its groups atomically at the moment it is granted. Groups are declared with Scheduler.SetGroupLimit and a
+	// task cannot reference an undeclared group. An empty list means the task is not subject to group limits.
+	Groups []string
+
 	// TaskFunc is the user defined function to execute as part of this task.
 	// Panics with non-nil recovered values are surfaced as ErrTaskPanic.
 	//
@@ -225,6 +230,14 @@ type Task struct {
 	// cancel is used to cancel tasks gracefully. This will not interrupt a task function that has already been
 	// triggered.
 	cancel context.CancelFunc
+
+	// waiting is the task's current waiting ticket, at most one per task. It is owned by the scheduler and guarded
+	// by Scheduler.mu.
+	waiting *waitingTicket
+
+	// active counts granted executions for this task instance that have not completed yet. It is owned by the
+	// scheduler and guarded by Scheduler.mu.
+	active int
 }
 
 // TaskContext stores the user-defined context passed to task callbacks.
@@ -250,6 +263,15 @@ type Scheduler struct {
 
 	// tasks is the internal task list used to store tasks that are currently scheduled.
 	tasks map[string]*Task
+
+	// groups holds the declared group capacity state.
+	groups map[string]*groupState
+
+	// waiting holds ungranted due executions in admission order.
+	waiting []*waitingTicket
+
+	// nextSeq is the sequence number assigned to the next waiting ticket.
+	nextSeq uint64
 }
 
 var (
@@ -279,6 +301,7 @@ var (
 func New() *Scheduler {
 	s := &Scheduler{}
 	s.tasks = make(map[string]*Task)
+	s.groups = make(map[string]*groupState)
 	return s
 }
 
@@ -352,11 +375,21 @@ func (schd *Scheduler) AddWithID(id string, t *Task) error {
 		return ErrInvalidID
 	}
 
+	// Validate group names before touching scheduler state.
+	if err := validateGroupConfig(t.Groups); err != nil {
+		return err
+	}
+
 	// Check id is not in use, then add to task list and start background task
 	schd.mu.Lock()
 	defer schd.mu.Unlock()
 	if _, ok := schd.tasks[id]; ok {
 		return ErrIDInUse
+	}
+	for _, group := range t.Groups {
+		if _, ok := schd.groups[group]; !ok {
+			return fmt.Errorf("%w: %s", ErrGroupUnknown, group)
+		}
 	}
 
 	task := t.cloneForScheduling(id)
@@ -382,6 +415,7 @@ func (schd *Scheduler) del(name string, expected *Task) {
 		return
 	}
 	delete(schd.tasks, name)
+	schd.removeAllWaitingLocked(t)
 	schd.mu.Unlock()
 
 	// Stop the task
@@ -395,6 +429,20 @@ func (schd *Scheduler) del(name string, expected *Task) {
 	if t.timer != nil {
 		t.timer.Stop()
 	}
+}
+
+// removeAllWaitingLocked discards every ungranted ticket owned by the task. Granted executions are never touched.
+func (schd *Scheduler) removeAllWaitingLocked(t *Task) {
+	if t.waiting == nil {
+		return
+	}
+	for i, ticket := range schd.waiting {
+		if ticket == t.waiting {
+			schd.waiting = append(schd.waiting[:i], schd.waiting[i+1:]...)
+			break
+		}
+	}
+	t.waiting = nil
 }
 
 // Lookup will find the specified task from the internal task list using the task ID provided. It returns
@@ -429,15 +477,28 @@ func (schd *Scheduler) Tasks() map[string]*Task {
 // Stop is used to unschedule and delete all tasks owned by the scheduler instance. Stop prevents delayed or future
 // invocations, but does not interrupt task functions that have already started.
 func (schd *Scheduler) Stop() {
-	schd.mu.RLock()
+	schd.mu.Lock()
 	ids := make([]string, 0, len(schd.tasks))
-	for id := range schd.tasks {
+	victims := make([]*Task, 0, len(schd.tasks))
+	for id, t := range schd.tasks {
 		ids = append(ids, id)
+		victims = append(victims, t)
+		delete(schd.tasks, id)
 	}
-	schd.mu.RUnlock()
+	schd.waiting = nil
+	schd.mu.Unlock()
 
-	for _, id := range ids {
-		schd.Del(id)
+	for _, t := range victims {
+		if t.cancel != nil {
+			t.cancel()
+		}
+	}
+	for _, t := range victims {
+		t.safeOps(func() {
+			if t.timer != nil {
+				t.timer.Stop()
+			}
+		})
 	}
 }
 
@@ -476,27 +537,8 @@ func (schd *Scheduler) execTask(t *Task) {
 		return
 	}
 
-	go func() {
-		if t.RunOnce {
-			defer schd.del(t.id, t)
-		}
-
-		if t.RunSingleInstance {
-			if !t.running.TryLock() {
-				// Skip execution if task is already running
-				return
-			}
-			defer t.running.Unlock()
-		}
-
-		// Execute task and recover panics from user code.
-		err := runTask(t)
-		if err != nil && (t.ErrFunc != nil || t.ErrFuncWithTaskContext != nil) {
-			runTaskErrorHandler(t, err)
-		}
-	}()
-
-	// Reschedule task for next execution
+	// Reschedule task for next execution. This happens before admission so recurring tasks are not held up by
+	// waiting tickets.
 	if !t.RunOnce {
 		t.safeOps(func() {
 			if t.ctx.Err() != nil || t.timer == nil {
@@ -505,6 +547,25 @@ func (schd *Scheduler) execTask(t *Task) {
 			t.timer.Reset(t.Interval)
 		})
 	}
+
+	// Admission is decided under the scheduler lock in due order. The returned tickets are executed after the
+	// lock is released so user callbacks never run under the scheduler lock.
+	schd.mu.Lock()
+	if current, ok := schd.tasks[t.id]; !ok || current != t {
+		// The task was deleted or replaced before this due event was admitted.
+		schd.mu.Unlock()
+		return
+	}
+	schd.nextSeq++
+	seq := schd.nextSeq
+	immediate := schd.admitLocked(t, seq)
+	granted := schd.grantWaitingLocked()
+	if immediate != nil {
+		granted = append([]*grantedExecution{immediate}, granted...)
+	}
+	schd.mu.Unlock()
+
+	schd.launchGranted(granted)
 }
 
 func runTask(t *Task) (err error) {
@@ -536,6 +597,15 @@ func runTaskErrorHandler(t *Task, err error) {
 	}
 }
 
+// runTaskCycle runs the task function and its error handler. It returns once the whole execution lifecycle, including
+// error handling, has completed.
+func runTaskCycle(t *Task) {
+	err := runTask(t)
+	if err != nil && (t.ErrFunc != nil || t.ErrFuncWithTaskContext != nil) {
+		runTaskErrorHandler(t, err)
+	}
+}
+
 // ID will return the task ID. This is the same as the ID generated by the scheduler when adding a task.
 // If the task was added with AddWithID, this will be the same as the ID provided.
 func (ctx TaskContext) ID() string {
@@ -555,6 +625,7 @@ func (t *Task) Clone() *Task {
 		task.StartAfter = t.StartAfter
 		task.RunOnce = t.RunOnce
 		task.RunSingleInstance = t.RunSingleInstance
+		task.Groups = append([]string(nil), t.Groups...)
 		task.TaskContext = t.TaskContext
 		task.TaskContext.id = ""
 	})

@@ -49,6 +49,8 @@ Scheduler validation and lookup errors are exposed as sentinel errors so callers
 - `ErrInvalidInterval`
 - `ErrTaskNotFound`
 - `ErrTaskPanic`
+- `ErrInvalidGroup`
+- `ErrGroupUnknown`
 
 ```go
 if errors.Is(err, tasks.ErrIDInUse) {
@@ -191,6 +193,46 @@ if err != nil {
   // Handle error
 }
 ```
+
+### Scheduled task groups
+
+A task can be limited by more than one kind of capacity at the same time. Declare each group with `SetGroupLimit` and
+list the groups a task needs in `Task.Groups`. An execution acquires every one of its groups atomically, so it never
+holds a tenant slot while waiting for a work-type slot.
+
+```go
+// Per-tenant concurrency: at most 2 jobs for tenant-red at once.
+err := scheduler.SetGroupLimit("tenant-red", 2)
+if err != nil {
+  // Handle error
+}
+
+// Work-type concurrency: at most 3 exports at once.
+err = scheduler.SetGroupLimit("export", 3)
+if err != nil {
+  // Handle error
+}
+
+// Background callback constrained by both a tenant quota and a work-type quota.
+err = scheduler.AddWithID("tenant-red-export", &tasks.Task{
+  Interval: 5 * time.Minute,
+  Groups:   []string{"tenant-red", "export"},
+  FuncWithTaskContext: func(taskCtx tasks.TaskContext) error {
+    // Run an export for tenant-red. This starts only when both groups have capacity.
+    return exportForTenant(taskCtx)
+  },
+})
+if err != nil {
+  // Handle error
+}
+```
+
+Executions that cannot get all of their groups become waiting tickets in arrival order. When capacity changes, a task
+is regrouped or canceled, or an execution completes, the scheduler grants the oldest waiting execution whose full
+group set now fits. A blocked head ticket does not stop later tickets that can already run. A `limit` of zero pauses
+new grants without interrupting running executions. `SetTaskGroups` changes the groups for a task's pending ticket and
+future executions; an execution that has already been granted keeps the groups it acquired until its callback and
+error handler finish.
 
 ### Custom Task IDs
 
