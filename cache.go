@@ -32,14 +32,17 @@ func newCache(lifetime time.Duration) *cache {
 	}
 }
 
-func (c *cache) encode(key [32]byte) (string, error) {
+func (c *cache) encode(codec TokenCodec, key [32]byte) (string, error) {
 	var b bytes.Buffer
 	err := gob.NewEncoder(&b).Encode(c)
 	if err != nil {
 		return "", err
 	}
 
-	return encrypt(b.Bytes(), key)
+	// Pass an independent copy: codec implementations (including test
+	// wrappers) must never be able to mutate the encoder's backing bytes.
+	plain := append([]byte(nil), b.Bytes()...)
+	return codec.Seal(plain, key)
 }
 
 func (c *cache) decode(token string, keys [][32]byte) error {
@@ -47,7 +50,14 @@ func (c *cache) decode(token string, keys [][32]byte) error {
 	if err != nil {
 		return err
 	}
+	return c.decodeBytes(b)
+}
 
+// decodeBytes fills c from gob-encoded cache bytes. Each call decodes into
+// the receiver's own maps and slices, so several requests sharing one
+// authenticated plaintext get fully independent caches (including []byte
+// values held inside Data).
+func (c *cache) decodeBytes(b []byte) error {
 	r := bytes.NewReader(b)
 	return gob.NewDecoder(r).Decode(c)
 }

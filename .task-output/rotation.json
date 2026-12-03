@@ -1,0 +1,6 @@
+{
+  "isolatedWrites": true,
+  "readResponses": 2,
+  "sharedOpenCalls": 1,
+  "sharedSealCalls": 1
+}

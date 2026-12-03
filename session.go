@@ -3,6 +3,7 @@
 // nacl/secretbox.
 //
 // Example usage:
+//
 //	package main
 //
 //	import (
@@ -34,7 +35,6 @@
 //		msg := session.GetString(r, "msg")
 //		w.Write([]byte(msg))
 //	}
-//
 package sessions
 
 import (
@@ -44,6 +44,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -95,7 +96,20 @@ type Session struct {
 	// is logged using the standard logger. If a custom ErrorHandler function is
 	// provided then control will be passed to this instead.
 	ErrorHandler func(http.ResponseWriter, *http.Request, error)
-	keys         [][32]byte
+
+	// Codec is the token encryption/authentication implementation used for
+	// session cookies. If nil the default SecretboxCodec (the original
+	// nacl/secretbox format) is used. Configure Codec before serving
+	// requests; at runtime only RotateKeys changes key state.
+	Codec TokenCodec
+
+	// genMu protects currentGen and genID. The published *keyGeneration is
+	// immutable and may be used without the lock once snapshotted.
+	genMu      sync.RWMutex
+	genID      uint64
+	currentGen *keyGeneration
+	groupMu    sync.Mutex
+	groups     map[groupKey]*readGroup
 }
 
 // New initializes a new Session object to hold the configuration settings for
@@ -106,7 +120,8 @@ type Session struct {
 //
 // Optionally, the variadic oldKeys parameter can be used to provide an arbitrary
 // number of old Keys. This can be used to ensure that valid cookies continue
-// to work correctly after key rotation.
+// to work correctly after key rotation. For live, non-restarting key rotation
+// use (*Session).RotateKeys after the Session is serving traffic.
 func New(key []byte, oldKeys ...[]byte) *Session {
 	keys := make([][32]byte, 1)
 	copy(keys[0][:], key)
@@ -126,7 +141,9 @@ func New(key []byte, oldKeys ...[]byte) *Session {
 		Secure:       false,
 		SameSite:     http.SameSiteLaxMode,
 		ErrorHandler: defaultErrorHandler,
-		keys:         keys,
+		genID:        1,
+		currentGen:   &keyGeneration{id: 1, keys: keys},
+		groups:       make(map[groupKey]*readGroup),
 	}
 }
 
@@ -136,26 +153,56 @@ func New(key []byte, oldKeys ...[]byte) *Session {
 // servemux.
 //
 // Note that session cookies are only sent to the client when the session data
-// has been modified.
+// has been modified, or when a read-only cookie is reissued because it was
+// authenticated with a non-primary key after an online key rotation.
+//
+// Nested Enable calls on the same Session reuse the request's cache and share
+// the outermost call's group and single commit; nested calls on other Session
+// instances behave as independent middleware layers.
 func (s *Session) Enable(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-
-		c, ok := r.Context().Value(contextKeyCache).(*cache)
-		if !ok {
-			c, err = s.load(r)
-			if err != nil {
-				s.ErrorHandler(w, r, err)
-				return
-			}
-			r = addCacheToRequestContext(r, c)
+		// Same-instance nested Enable: the outermost layer owns loading,
+		// the shared group, buffering and the single commit.
+		if sc, ok := scopeFromContext(r); ok && sc.session == s {
+			next.ServeHTTP(w, r)
+			return
 		}
+
+		// Take the complete key-generation snapshot at the outermost entry.
+		gen := s.snapshotGeneration()
+		codec := s.codecOrDefault()
+
+		c, g, rekeyEligible, err := s.loadShared(r, gen, codec)
+		if g != nil {
+			// Every membership (including a request whose authentication or
+			// decoding failed) is released when Enable returns; the registry
+			// record is removed once the last member leaves so a later
+			// request re-authenticates instead of reusing a failed result.
+			defer s.releaseGroup(g)
+		}
+		if err != nil {
+			s.ErrorHandler(w, r, err)
+			return
+		}
+
+		sc := &requestScope{
+			session:       s,
+			cache:         c,
+			group:         g,
+			readGen:       gen,
+			rekeyEligible: rekeyEligible,
+		}
+		r = addCacheToRequestContext(r, c)
+		r = addScopeToContext(r, sc)
 
 		bw := &bufferedResponseWriter{ResponseWriter: w}
 		next.ServeHTTP(bw, r)
 
-		err = s.save(w, c)
+		err = s.commit(w, c, sc, codec)
 		if err != nil {
+			// The business body was written only into bw's buffer and is
+			// never flushed on the error path; the ErrorHandler owns the
+			// response from here.
 			s.ErrorHandler(w, r, err)
 			return
 		}
@@ -165,80 +212,6 @@ func (s *Session) Enable(next http.Handler) http.Handler {
 		}
 		w.Write(bw.buf.Bytes())
 	})
-}
-
-func (s *Session) load(r *http.Request) (*cache, error) {
-	cookie, err := r.Cookie(cookieName)
-	if err == http.ErrNoCookie {
-		return newCache(s.Lifetime), nil
-	} else if err != nil {
-		return nil, err
-	}
-
-	c := &cache{}
-	err = c.decode(cookie.Value, s.keys)
-	if err == errInvalidToken {
-		return newCache(s.Lifetime), nil
-	} else if err != nil {
-		return nil, err
-	}
-
-	if time.Now().After(c.Expiry) {
-		return newCache(s.Lifetime), nil
-	}
-
-	return c, nil
-}
-
-func (s *Session) save(w http.ResponseWriter, c *cache) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if !c.modified {
-		return nil
-	}
-
-	if c.destroyed {
-		http.SetCookie(w, &http.Cookie{
-			Name:     cookieName,
-			Value:    "",
-			Path:     s.Path,
-			Domain:   s.Domain,
-			Secure:   s.Secure,
-			HttpOnly: s.HttpOnly,
-			SameSite: s.SameSite,
-			Expires:  time.Unix(1, 0),
-			MaxAge:   -1,
-		})
-		return nil
-	}
-
-	token, err := c.encode(s.keys[0])
-	if err != nil {
-		return err
-	}
-
-	cookie := &http.Cookie{
-		Name:     cookieName,
-		Value:    token,
-		Path:     s.Path,
-		Domain:   s.Domain,
-		Secure:   s.Secure,
-		HttpOnly: s.HttpOnly,
-		SameSite: s.SameSite,
-	}
-	if s.Persist {
-		cookie.Expires = time.Unix(c.Expiry.Unix()+1, 0)        // Round up to the nearest second.
-		cookie.MaxAge = int(time.Until(c.Expiry).Seconds() + 1) // Round up to the nearest second.
-	}
-
-	if len(cookie.String()) > 4096 {
-		return ErrCookieTooLong
-	}
-	w.Header().Add("Vary", "Cookie")
-	http.SetCookie(w, cookie)
-
-	return nil
 }
 
 type bufferedResponseWriter struct {
