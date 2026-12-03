@@ -128,4 +128,15 @@ const hydrate = (dom, f) => {
   return van.hydrate(dom, withResultValidation(f))
 }
 
-export default {add, tags, state, derive, hydrate, startCapturingErrors, stopCapturingErrors, get capturedErrors() { return capturedErrors }}
+const scope = () => {
+  const s = van.scope()
+  return {
+    run: f => {
+      expect(typeof(f) === "function", "Must pass-in a function to `scope.run`")
+      return s.run(f)
+    },
+    retain: s.retain,
+  }
+}
+
+export default {add, tags, state, derive, hydrate, scope, startCapturingErrors, stopCapturingErrors, get capturedErrors() { return capturedErrors }}

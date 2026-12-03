@@ -60,6 +60,38 @@ const runTests = async (van: VanForTesting, msgDom: Element, {debug}: BundleOpti
     }
   }
 
+  // Runs `func` with a controllable clock: `window.setTimeout` (which VanJS uses to
+  // schedule its GC cycle) is replaced with a manually advanced timer queue, while
+  // microtask-scheduled DOM updates are flushed with `flush`.
+  const withFakeClock = (func: (clock: {
+    advance: (ms: number) => Promise<void>,
+    flush: () => Promise<void>,
+  }) => void | Promise<void>) => async () => {
+    const realSetTimeout = window.setTimeout
+    const realClearTimeout = window.clearTimeout
+    let now = 0, nextId = 1
+    const timers = new Map<number, {f: () => void, runAt: number}>()
+    window.setTimeout = <typeof setTimeout>((f: () => void, ms = 0) =>
+      (timers.set(nextId, {f, runAt: now + ms}), nextId++))
+    window.clearTimeout = <typeof clearTimeout>((id: number) => void timers.delete(id))
+    const flush = async () => { for (let i = 0; i < 10; ++i) await Promise.resolve() }
+    const advance = async (ms: number) => {
+      now += ms
+      for (const [id, t] of [...timers])
+        if (t.runAt <= now) {
+          timers.delete(id)
+          t.f()
+        }
+      await flush()
+    }
+    try {
+      await func({advance, flush})
+    } finally {
+      window.setTimeout = realSetTimeout
+      window.clearTimeout = realClearTimeout
+    }
+  }
+
   const capturingErrors = async (
     msg: string | RegExp, numErrors: Number, func: (() => void) | (() => Promise<void>)) => {
     van.startCapturingErrors()
@@ -2249,6 +2281,38 @@ const runTests = async (van: VanForTesting, msgDom: Element, {debug}: BundleOpti
       await Promise.resolve()
       assertEq(hiddenDom.innerHTML, '<p>Your name is: <input type="text"></p><div><p>Hello <b>Xin</b></p><p><i>The &lt;p&gt; element has been rendered 8 time(s).</i></p></div><div><p>Hello <b>Xin</b></p><p><i>The &lt;p&gt; element has been rendered 4 time(s).</i></p></div>')
     }),
+
+    keepAliveScope: withHiddenDom(async hiddenDom => {
+      // A panel built in a retained scope keeps its bindings alive while it is
+      // stashed away from the document, e.g. in a `DocumentFragment` cache.
+      const count = van.state(0)
+      const panelScope = van.scope()
+      const handle = panelScope.retain()
+      const panel = <Element>panelScope.run(() => div(
+        button({onclick: () => ++count.val}, "👍"),
+        () => span(` ❤️: ${count.val}`),
+      ))
+      const stash = new DocumentFragment()
+
+      van.add(hiddenDom, panel)
+      panel.querySelector("button")!.click()
+      await Promise.resolve()
+      assertEq(panel.textContent, "👍 ❤️: 1")
+
+      // Stash the panel away; it still reacts to state changes while detached
+      stash.append(panel)
+      ++count.val
+      await Promise.resolve()
+      assertEq(panel.textContent, "👍 ❤️: 2")
+
+      // Put the panel back; the original nodes show the current state
+      van.add(hiddenDom, panel)
+      assertEq(panel.textContent, "👍 ❤️: 2")
+      panel.querySelector("button")!.click()
+      await Promise.resolve()
+      assertEq(panel.textContent, "👍 ❤️: 3")
+      handle.release()
+    }),
   }
 
   // In a VanJS app, there could be many derived DOM nodes, states and side effects created on-the-fly.
@@ -2443,8 +2507,215 @@ const runTests = async (van: VanForTesting, msgDom: Element, {debug}: BundleOpti
     },
   }
 
+  // Tests for explicit keep-alive scopes: bindings and listeners owned by a retained
+  // scope survive their DOM being disconnected from the document (e.g. stashed in a
+  // `DocumentFragment`), and are only open to GC after the last retain handle is
+  // released. A controllable clock is used to advance through GC cycles.
+  const scopeTests = {
+    stashAndRestore: withFakeClock(({advance, flush}) => withHiddenDom(async hiddenDom => {
+      const text = van.state("A")
+      let bindCalls = 0
+      const panelScope = van.scope()
+      const handle = panelScope.retain()
+      const panel = <Element>panelScope.run(() => div(() => (bindCalls++, span(`Text: ${text.val}`))))
+      van.add(hiddenDom, panel)
+      assertEq(bindCalls, 1)
+
+      text.val = "B"
+      await flush()
+      assertEq(panel.textContent, "Text: B")
+      assertEq(bindCalls, 2)
+
+      // Stash the panel into a DocumentFragment, along with an unscoped control panel
+      const stash = new DocumentFragment()
+      stash.append(panel)
+      assert(!panel.isConnected)
+      const text2 = van.state("x")
+      const plainPanel = div(() => `Plain: ${text2.val}`)
+      van.add(hiddenDom, plainPanel)
+      const stash2 = new DocumentFragment()
+      stash2.append(plainPanel)
+
+      // Let more than one GC cycle pass while both panels are detached
+      await advance(1000)
+      await advance(1000)
+
+      // The scoped panel is still reactive while stashed; the unscoped one was GC'd
+      text.val = "C"
+      text2.val = "y"
+      await flush()
+      assertEq(panel.textContent, "Text: C")
+      assertEq(bindCalls, 3)
+      assertEq(plainPanel.textContent, "Plain: x")
+
+      // Re-insert after spending more than a GC cycle outside the document:
+      // the original nodes and bindings still show the current state
+      van.add(hiddenDom, panel)
+      van.add(hiddenDom, plainPanel)
+      assertEq(panel.textContent, "Text: C")
+      text.val = "D"
+      text2.val = "z"
+      await flush()
+      assertEq(panel.textContent, "Text: D")
+      assertEq(bindCalls, 4)
+      assertEq(plainPanel.textContent, "Plain: x")
+      handle.release()
+    })()),
+
+    multipleRetains: withFakeClock(({advance, flush}) => withHiddenDom(async hiddenDom => {
+      const text = van.state("A")
+      let bindCalls = 0
+      const panelScope = van.scope()
+      // The same panel is held by two independent pieces of code
+      const handle1 = panelScope.retain(), handle2 = panelScope.retain()
+      const panel = <Element>panelScope.run(() => div(() => (bindCalls++, span(text.val))))
+      van.add(hiddenDom, panel)
+      const stash = new DocumentFragment()
+      stash.append(panel)
+      await advance(1000)
+
+      text.val = "B"
+      await flush()
+      assertEq(panel.textContent, "B")
+      assertEq(bindCalls, 2)
+
+      // Releasing the first handle doesn't open the scope to GC
+      handle1.release()
+      text.val = "C"
+      await flush()
+      assertEq(panel.textContent, "C")
+      await advance(1000)
+      text.val = "D"
+      await flush()
+      assertEq(panel.textContent, "D")
+      assertEq(bindCalls, 4)
+
+      // `release` is idempotent: releasing the same handle again must not
+      // decrement the retain count held by the other handle
+      handle1.release()
+      text.val = "E"
+      await flush()
+      assertEq(panel.textContent, "E")
+      assertEq(bindCalls, 5)
+
+      // Only the last holder releasing allows GC
+      handle2.release()
+      handle2.release()
+      text.val = "F"
+      await flush()
+      assertEq(panel.textContent, "E")
+      assertEq(bindCalls, 5)
+      await advance(1000)
+      text.val = "G"
+      await flush()
+      assertEq(panel.textContent, "E")
+      assertEq(bindCalls, 5)
+    })()),
+
+    fullRelease: withFakeClock(({advance, flush}) => withHiddenDom(async hiddenDom => {
+      const text = van.state("A")
+      let deriveCalls = 0, bindCalls = 0
+      const panelScope = van.scope()
+      const handle = panelScope.retain()
+      const panel = <Element>panelScope.run(() => {
+        van.derive(() => (deriveCalls++, text.val))
+        return div(() => (bindCalls++, span(text.val)))
+      })
+      van.add(hiddenDom, panel)
+      assertEq(deriveCalls, 1)
+      assertEq(bindCalls, 1)
+
+      text.val = "B"
+      await flush()
+      assertEq(deriveCalls, 2)
+      assertEq(bindCalls, 2)
+      assertEq(panel.textContent, "B")
+
+      // After the final release, subsequent state changes no longer call the
+      // derive and DOM update functions of this subtree, and the subscriptions
+      // are collected in the following GC cycle
+      handle.release()
+      text.val = "C"
+      await flush()
+      assertEq(deriveCalls, 2)
+      assertEq(bindCalls, 2)
+      assertEq(panel.textContent, "B")
+
+      await advance(1000)
+      const subscriptions = Object.values(text).filter(Array.isArray)
+      assertEq(subscriptions.length, 2)
+      for (const entries of subscriptions) assertEq(entries.length, 0)
+
+      text.val = "D"
+      await flush()
+      assertEq(deriveCalls, 2)
+      assertEq(bindCalls, 2)
+    })()),
+
+    nestedScopes: withFakeClock(({advance, flush}) => withHiddenDom(async hiddenDom => {
+      const outer = van.state("O0"), inner = van.state("I0")
+      const parent = van.scope()
+      const parentHandle = parent.retain()
+      let childScope!: ReturnType<typeof van.scope>, childHandle!: ReturnType<ReturnType<typeof van.scope>["retain"]>
+      let innerPanel!: Element
+      const panel = <Element>parent.run(() => {
+        childScope = van.scope()
+        childHandle = childScope.retain()
+        return div(
+          () => span(`outer:${outer.val}`),
+          innerPanel = <Element>childScope.run(() => div(() => span(`inner:${inner.val}`))),
+        )
+      })
+      van.add(hiddenDom, panel)
+      outer.val = "O1"
+      inner.val = "I1"
+      await flush()
+      assertEq(panel.textContent, "outer:O1inner:I1")
+
+      // Releasing the parent scope must not kill the child scope that is
+      // still held externally
+      parentHandle.release()
+      outer.val = "O2"
+      inner.val = "I2"
+      await flush()
+      assertEq(panel.textContent, "outer:O1inner:I2")
+
+      childHandle.release()
+      inner.val = "I3"
+      await flush()
+      assertEq(panel.textContent, "outer:O1inner:I2")
+
+      // A child scope that is not retained externally is kept alive by its
+      // parent, and is collected together with the parent
+      const outer2 = van.state("O0"), inner2 = van.state("I0")
+      const parent2 = van.scope()
+      const parent2Handle = parent2.retain()
+      const panel2 = <Element>parent2.run(() => {
+        const child = van.scope()
+        return div(
+          () => span(`o:${outer2.val}`),
+          child.run(() => div(() => span(`i:${inner2.val}`))),
+        )
+      })
+      van.add(hiddenDom, panel2)
+      const stash = new DocumentFragment()
+      stash.append(panel2)
+      await advance(1000)
+      outer2.val = "O1"
+      inner2.val = "I1"
+      await flush()
+      assertEq(panel2.textContent, "o:O1i:I1")
+
+      parent2Handle.release()
+      outer2.val = "O2"
+      inner2.val = "I2"
+      await flush()
+      assertEq(panel2.textContent, "o:O1i:I1")
+    })()),
+  }
+
   type Suite = Record<string, () => void | Promise<void>>
-  const suites: Record<string, Suite> = {tests, examples, gcTests}
+  const suites: Record<string, Suite> = {tests, examples, gcTests, scopeTests}
   const skipLong = new URL(location.href).searchParams.has("skiplong")
   if (debug) suites.debugTests = debugTests
 

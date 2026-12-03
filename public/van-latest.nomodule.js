@@ -12,6 +12,8 @@
   var objProto = protoOf(alwaysConnectedDom);
   var funcProto = protoOf(protoOf);
   var _undefined;
+  var curScope;
+  var retiredDoms = /* @__PURE__ */ new WeakSet();
   var addAndScheduleOnFirst = (set, s, f, waitMs) => (set ?? (waitMs ? setTimeout(f, waitMs) : queueMicrotask(f), /* @__PURE__ */ new Set())).add(s);
   var runAndCaptureDeps = (f, deps, arg) => {
     let prevDeps = curDeps;
@@ -25,7 +27,24 @@
       curDeps = prevDeps;
     }
   };
-  var keepConnected = (l) => l.filter((b) => b._dom?.isConnected);
+  var withScope = (s, f) => {
+    let prevScope = curScope;
+    curScope = s;
+    try {
+      return f();
+    } finally {
+      curScope = prevScope;
+    }
+  };
+  var scopeAlive = (s) => s._refs > 0 || !!s._parent && scopeAlive(s._parent);
+  var keepConnected = (l) => l.filter((b) => {
+    let d = b._dom;
+    if (!d || b._scope && !scopeAlive(b._scope)) return false;
+    if (d.isConnected) return true;
+    if (!b._scope) return false;
+    for (let n = d; n; n = n.parentNode) if (retiredDoms.has(n)) return false;
+    return true;
+  });
   var addStatesToGc = (d) => statesToGc = addAndScheduleOnFirst(statesToGc, d, () => {
     for (let s of statesToGc)
       s._bindings = keepConnected(s._bindings), s._listeners = keepConnected(s._listeners);
@@ -56,7 +75,7 @@
     _listeners: []
   });
   var bind = (f, dom) => {
-    let deps = { _getters: /* @__PURE__ */ new Set(), _setters: /* @__PURE__ */ new Set() }, binding = { f }, prevNewDerives = curNewDerives;
+    let deps = { _getters: /* @__PURE__ */ new Set(), _setters: /* @__PURE__ */ new Set() }, binding = { f, _scope: curScope }, prevNewDerives = curNewDerives;
     curNewDerives = [];
     let newDom = runAndCaptureDeps(f, deps, dom);
     newDom = (newDom ?? document).nodeType ? newDom : new Text(newDom);
@@ -67,7 +86,7 @@
     return binding._dom = newDom;
   };
   var derive = (f, s = state(), dom) => {
-    let deps = { _getters: /* @__PURE__ */ new Set(), _setters: /* @__PURE__ */ new Set() }, listener = { f, s };
+    let deps = { _getters: /* @__PURE__ */ new Set(), _setters: /* @__PURE__ */ new Set() }, listener = { f, s, _scope: curScope };
     listener._dom = dom ?? curNewDerives?.push(listener) ?? alwaysConnectedDom;
     s.val = runAndCaptureDeps(f, deps, s.rawVal);
     for (let d of deps._getters)
@@ -101,26 +120,38 @@
     return add(dom, children);
   };
   var handler = (ns) => ({ get: (_, name) => tag.bind(_undefined, ns, name) });
-  var update = (dom, newDom) => newDom ? newDom !== dom && dom.replaceWith(newDom) : dom.remove();
+  var update = (dom, newDom) => newDom ? newDom !== dom && (retiredDoms.add(dom), dom.replaceWith(newDom)) : (retiredDoms.add(dom), dom.remove());
   var updateDoms = () => {
     let iterationsLeft = 100, derivedStatesArray = [...changedStates].filter((s) => s.rawVal !== s._oldVal);
     do {
       derivedStates = /* @__PURE__ */ new Set();
       for (let l of new Set(derivedStatesArray.flatMap((s) => s._listeners = keepConnected(s._listeners))))
-        derive(l.f, l.s, l._dom), l._dom = _undefined;
+        withScope(l._scope, () => derive(l.f, l.s, l._dom)), l._dom = _undefined;
     } while (--iterationsLeft && (derivedStatesArray = [...derivedStates]).length);
     let changedStatesArray = [...changedStates].filter((s) => s.rawVal !== s._oldVal);
     changedStates = _undefined;
     for (let b of new Set(changedStatesArray.flatMap((s) => s._bindings = keepConnected(s._bindings))))
-      update(b._dom, bind(b.f, b._dom)), b._dom = _undefined;
+      withScope(b._scope, () => update(b._dom, bind(b.f, b._dom))), b._dom = _undefined;
     for (let s of changedStatesArray) s._oldVal = s.rawVal;
+  };
+  var scope = () => {
+    let s = { _refs: 0, _parent: curScope };
+    return {
+      run: (f) => withScope(s, f),
+      retain: () => {
+        ++s._refs;
+        let released;
+        return { release: () => released || (released = 1, --s._refs) };
+      }
+    };
   };
   var van_default = {
     tags: new Proxy((ns) => new Proxy(tag, handler(ns)), handler()),
     hydrate: (dom, f) => update(dom, bind(f, dom)),
     add,
     state,
-    derive
+    derive,
+    scope
   };
 
   // van.forbundle.js

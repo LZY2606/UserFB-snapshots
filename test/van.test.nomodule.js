@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  // ../test/van.test.js
+  // test/van.test.js
   window.numTests = 0;
   var runTests = async (van2, msgDom2, { debug }) => {
     const { a, b, button, div: div2, h2: h22, i, input, li, option, p, pre, select, span, sup, table, tbody, td, th, thead, tr, ul } = van2.tags;
@@ -44,6 +44,33 @@
         await func(dom);
       } finally {
         dom.remove();
+      }
+    };
+    const withFakeClock = (func) => async () => {
+      const realSetTimeout = window.setTimeout;
+      const realClearTimeout = window.clearTimeout;
+      let now = 0, nextId = 1;
+      const timers = /* @__PURE__ */ new Map();
+      window.setTimeout = (f, ms = 0) => (timers.set(nextId, { f, runAt: now + ms }), nextId++);
+      window.clearTimeout = (id) => void timers.delete(id);
+      const flush = async () => {
+        for (let i2 = 0; i2 < 10; ++i2)
+          await Promise.resolve();
+      };
+      const advance = async (ms) => {
+        now += ms;
+        for (const [id, t2] of [...timers])
+          if (t2.runAt <= now) {
+            timers.delete(id);
+            t2.f();
+          }
+        await flush();
+      };
+      try {
+        await func({ advance, flush });
+      } finally {
+        window.setTimeout = realSetTimeout;
+        window.clearTimeout = realClearTimeout;
       }
     };
     const capturingErrors = async (msg, numErrors, func) => {
@@ -1609,6 +1636,27 @@
         await Promise.resolve();
         await Promise.resolve();
         assertEq(hiddenDom.innerHTML, '<p>Your name is: <input type="text"></p><div><p>Hello <b>Xin</b></p><p><i>The &lt;p&gt; element has been rendered 8 time(s).</i></p></div><div><p>Hello <b>Xin</b></p><p><i>The &lt;p&gt; element has been rendered 4 time(s).</i></p></div>');
+      }),
+      keepAliveScope: withHiddenDom(async (hiddenDom) => {
+        const count = van2.state(0);
+        const panelScope = van2.scope();
+        const handle = panelScope.retain();
+        const panel = panelScope.run(() => div2(button({ onclick: () => ++count.val }, "\u{1F44D}"), () => span(` \u2764\uFE0F: ${count.val}`)));
+        const stash = new DocumentFragment();
+        van2.add(hiddenDom, panel);
+        panel.querySelector("button").click();
+        await Promise.resolve();
+        assertEq(panel.textContent, "\u{1F44D} \u2764\uFE0F: 1");
+        stash.append(panel);
+        ++count.val;
+        await Promise.resolve();
+        assertEq(panel.textContent, "\u{1F44D} \u2764\uFE0F: 2");
+        van2.add(hiddenDom, panel);
+        assertEq(panel.textContent, "\u{1F44D} \u2764\uFE0F: 2");
+        panel.querySelector("button").click();
+        await Promise.resolve();
+        assertEq(panel.textContent, "\u{1F44D} \u2764\uFE0F: 3");
+        handle.release();
       })
     };
     const gcTests = {
@@ -1748,7 +1796,167 @@
         allStates.forEach((s) => assertBetween(s[listenersPropKey].length, 0, 3));
       }
     };
-    const suites = { tests, examples, gcTests };
+    const scopeTests = {
+      stashAndRestore: withFakeClock(({ advance, flush }) => withHiddenDom(async (hiddenDom) => {
+        const text = van2.state("A");
+        let bindCalls = 0;
+        const panelScope = van2.scope();
+        const handle = panelScope.retain();
+        const panel = panelScope.run(() => div2(() => (bindCalls++, span(`Text: ${text.val}`))));
+        van2.add(hiddenDom, panel);
+        assertEq(bindCalls, 1);
+        text.val = "B";
+        await flush();
+        assertEq(panel.textContent, "Text: B");
+        assertEq(bindCalls, 2);
+        const stash = new DocumentFragment();
+        stash.append(panel);
+        assert(!panel.isConnected);
+        const text2 = van2.state("x");
+        const plainPanel = div2(() => `Plain: ${text2.val}`);
+        van2.add(hiddenDom, plainPanel);
+        const stash2 = new DocumentFragment();
+        stash2.append(plainPanel);
+        await advance(1e3);
+        await advance(1e3);
+        text.val = "C";
+        text2.val = "y";
+        await flush();
+        assertEq(panel.textContent, "Text: C");
+        assertEq(bindCalls, 3);
+        assertEq(plainPanel.textContent, "Plain: x");
+        van2.add(hiddenDom, panel);
+        van2.add(hiddenDom, plainPanel);
+        assertEq(panel.textContent, "Text: C");
+        text.val = "D";
+        text2.val = "z";
+        await flush();
+        assertEq(panel.textContent, "Text: D");
+        assertEq(bindCalls, 4);
+        assertEq(plainPanel.textContent, "Plain: x");
+        handle.release();
+      })()),
+      multipleRetains: withFakeClock(({ advance, flush }) => withHiddenDom(async (hiddenDom) => {
+        const text = van2.state("A");
+        let bindCalls = 0;
+        const panelScope = van2.scope();
+        const handle1 = panelScope.retain(), handle2 = panelScope.retain();
+        const panel = panelScope.run(() => div2(() => (bindCalls++, span(text.val))));
+        van2.add(hiddenDom, panel);
+        const stash = new DocumentFragment();
+        stash.append(panel);
+        await advance(1e3);
+        text.val = "B";
+        await flush();
+        assertEq(panel.textContent, "B");
+        assertEq(bindCalls, 2);
+        handle1.release();
+        text.val = "C";
+        await flush();
+        assertEq(panel.textContent, "C");
+        await advance(1e3);
+        text.val = "D";
+        await flush();
+        assertEq(panel.textContent, "D");
+        assertEq(bindCalls, 4);
+        handle1.release();
+        text.val = "E";
+        await flush();
+        assertEq(panel.textContent, "E");
+        assertEq(bindCalls, 5);
+        handle2.release();
+        handle2.release();
+        text.val = "F";
+        await flush();
+        assertEq(panel.textContent, "E");
+        assertEq(bindCalls, 5);
+        await advance(1e3);
+        text.val = "G";
+        await flush();
+        assertEq(panel.textContent, "E");
+        assertEq(bindCalls, 5);
+      })()),
+      fullRelease: withFakeClock(({ advance, flush }) => withHiddenDom(async (hiddenDom) => {
+        const text = van2.state("A");
+        let deriveCalls = 0, bindCalls = 0;
+        const panelScope = van2.scope();
+        const handle = panelScope.retain();
+        const panel = panelScope.run(() => {
+          van2.derive(() => (deriveCalls++, text.val));
+          return div2(() => (bindCalls++, span(text.val)));
+        });
+        van2.add(hiddenDom, panel);
+        assertEq(deriveCalls, 1);
+        assertEq(bindCalls, 1);
+        text.val = "B";
+        await flush();
+        assertEq(deriveCalls, 2);
+        assertEq(bindCalls, 2);
+        assertEq(panel.textContent, "B");
+        handle.release();
+        text.val = "C";
+        await flush();
+        assertEq(deriveCalls, 2);
+        assertEq(bindCalls, 2);
+        assertEq(panel.textContent, "B");
+        await advance(1e3);
+        const subscriptions = Object.values(text).filter(Array.isArray);
+        assertEq(subscriptions.length, 2);
+        for (const entries of subscriptions)
+          assertEq(entries.length, 0);
+        text.val = "D";
+        await flush();
+        assertEq(deriveCalls, 2);
+        assertEq(bindCalls, 2);
+      })()),
+      nestedScopes: withFakeClock(({ advance, flush }) => withHiddenDom(async (hiddenDom) => {
+        const outer = van2.state("O0"), inner = van2.state("I0");
+        const parent = van2.scope();
+        const parentHandle = parent.retain();
+        let childScope, childHandle;
+        let innerPanel;
+        const panel = parent.run(() => {
+          childScope = van2.scope();
+          childHandle = childScope.retain();
+          return div2(() => span(`outer:${outer.val}`), innerPanel = childScope.run(() => div2(() => span(`inner:${inner.val}`))));
+        });
+        van2.add(hiddenDom, panel);
+        outer.val = "O1";
+        inner.val = "I1";
+        await flush();
+        assertEq(panel.textContent, "outer:O1inner:I1");
+        parentHandle.release();
+        outer.val = "O2";
+        inner.val = "I2";
+        await flush();
+        assertEq(panel.textContent, "outer:O1inner:I2");
+        childHandle.release();
+        inner.val = "I3";
+        await flush();
+        assertEq(panel.textContent, "outer:O1inner:I2");
+        const outer2 = van2.state("O0"), inner2 = van2.state("I0");
+        const parent2 = van2.scope();
+        const parent2Handle = parent2.retain();
+        const panel2 = parent2.run(() => {
+          const child = van2.scope();
+          return div2(() => span(`o:${outer2.val}`), child.run(() => div2(() => span(`i:${inner2.val}`))));
+        });
+        van2.add(hiddenDom, panel2);
+        const stash = new DocumentFragment();
+        stash.append(panel2);
+        await advance(1e3);
+        outer2.val = "O1";
+        inner2.val = "I1";
+        await flush();
+        assertEq(panel2.textContent, "o:O1i:I1");
+        parent2Handle.release();
+        outer2.val = "O2";
+        inner2.val = "I2";
+        await flush();
+        assertEq(panel2.textContent, "o:O1i:I1");
+      })())
+    };
+    const suites = { tests, examples, gcTests, scopeTests };
     const skipLong = new URL(location.href).searchParams.has("skiplong");
     if (debug)
       suites.debugTests = debugTests;
@@ -1790,6 +1998,6 @@
     await runTests(van, msgDom, { debug: path.includes(".debug") });
   };
 
-  // ../test/van.test.forbundle.js
+  // test/van.test.forbundle.js
   window.testVanFile = testVanFile;
 })();

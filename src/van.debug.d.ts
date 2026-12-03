@@ -35,12 +35,27 @@ type Tags = Readonly<Record<string, TagFunc<Element>>> & {
 declare function state<T>(): State<T>
 declare function state<T>(initVal: T): State<T>
 
+export interface ScopeHandle {
+  /** Idempotently releases this retain handle. */
+  readonly release: () => void
+}
+
+export interface Scope {
+  /** Runs `f` with this scope current, so that all bindings and listeners created
+   * inside (including ones re-created by later re-renders) are owned by the scope. */
+  readonly run: <T>(f: () => T) => T
+  /** Retains the scope, returning a handle whose `release` is idempotent. The scope's
+   * bindings and listeners are only open to GC after the last handle is released. */
+  readonly retain: () => ScopeHandle
+}
+
 export interface Van {
   readonly state: typeof state
   readonly derive: <T>(f: () => T) => State<T>
   readonly add: (dom: Element | DocumentFragment, ...children: readonly ChildDom[]) => Element
   readonly tags: Tags & ((namespaceURI: string) => Readonly<Record<string, TagFunc<Element>>>)
   readonly hydrate: <T extends Node>(dom: T, f: (dom: T) => T | null | undefined) => void
+  readonly scope: () => Scope
 }
 
 declare const van: Van
