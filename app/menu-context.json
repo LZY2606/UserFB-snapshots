@@ -1,0 +1,43 @@
+[
+    {
+        "labelKey": "menu-undo",
+        "accelerator": "CmdOrCtrl+Z",
+        "role": "undo"
+    },
+    {
+        "labelKey": "menu-redo",
+        "accelerator": "CmdOrCtrl+Y",
+        "role": "redo"
+    },
+    {
+        "type": "separator"
+    },
+    {
+        "labelKey": "menu-cut",
+        "role": "cut"
+    },
+    {
+        "labelKey": "menu-copy",
+        "role": "copy"
+    },
+    {
+        "labelKey": "menu-copy-with-formatting",
+        "command": "copyRTF"
+    },
+    {
+        "labelKey": "menu-copy-html",
+        "command": "copyHtml"
+    },
+    {
+        "labelKey": "menu-paste",
+        "role": "paste"
+    },
+    {
+        "type": "separator"
+    },
+    {
+        "labelKey": "menu-selectAll",
+        "accelerator": "CmdOrCtrl+A",
+        "role": "selectall"
+    }
+]
