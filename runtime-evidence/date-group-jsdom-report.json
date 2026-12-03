@@ -1,0 +1,1022 @@
+{
+  "results": [
+    {
+      "name": "7. 求解器最小移动与字典序并列（纯函数）",
+      "ok": true,
+      "checks": [
+        {
+          "name": "civil ordinal epoch",
+          "ok": true,
+          "detail": "0 !== 0"
+        },
+        {
+          "name": "tie case feasible",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "tie-break picks lexicographic earliest",
+          "ok": true,
+          "detail": "[0,10,20] !== [0,10,20]"
+        },
+        {
+          "name": "contradictory fixed+lock rejected",
+          "ok": true,
+          "detail": "fixed-point-conflict"
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "1. 中间边界向前移动（锁定段联动 + 事件完整状态）",
+      "ok": true,
+      "checks": [
+        {
+          "name": "setDate returns committed result",
+          "ok": true,
+          "detail": "{ok=true}"
+        },
+        {
+          "name": "forward group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "forward group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "forward every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "forward every input value",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "forward p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":10}"
+        },
+        {
+          "name": "forward p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":20}"
+        },
+        {
+          "name": "forward p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":5}"
+        },
+        {
+          "name": "forward p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "exactly one group change event",
+          "ok": true,
+          "detail": "1 !== 1"
+        },
+        {
+          "name": "group event seq/reason/source",
+          "ok": true,
+          "detail": "[1,\"select\",1] !== [1,\"select\",1]"
+        },
+        {
+          "name": "group event carries complete days",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "group event carries complete Date values",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "group event changed flags",
+          "ok": true,
+          "detail": "[true,true,true,false] !== [true,true,true,false]"
+        },
+        {
+          "name": "group event changed indexes order",
+          "ok": true,
+          "detail": "[0,1,2] !== [0,1,2]"
+        },
+        {
+          "name": "group event moves",
+          "ok": true,
+          "detail": "[5,5,5,0] !== [5,5,5,0]"
+        },
+        {
+          "name": "onSelect order/dates",
+          "ok": true,
+          "detail": "[\"0:2024-02-10\",\"1:2024-02-20\",\"2:2024-03-05\"] !== [\"0:2024-02-10\",\"1:2024-02-20\",\"2:2024-03-05\"]"
+        },
+        {
+          "name": "onSelect p0 saw complete final state",
+          "ok": true,
+          "detail": "2024-02-10|2024-02-20|2024-03-05|2024-06-30"
+        },
+        {
+          "name": "onSelect p1 saw complete final state",
+          "ok": true,
+          "detail": "2024-02-10|2024-02-20|2024-03-05|2024-06-30"
+        },
+        {
+          "name": "onSelect p2 saw complete final state",
+          "ok": true,
+          "detail": "2024-02-10|2024-02-20|2024-03-05|2024-06-30"
+        },
+        {
+          "name": "fixed endpoint Jun30 cell is selected",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "fixed endpoint Jun15 cell is group-disabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "fixed endpoint Jun1 cell is group-disabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "fixed endpoint Jun30 is the only enabled June day",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "B1 Jun1 enabled by group domain",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "B1 Jun20 disabled by group domain",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "B1 Jun9 enabled at domain edge",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "B1 Jun10 disabled just past edge",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "2. 中间边界后退、跨月底闰日与键盘入口",
+      "ok": true,
+      "checks": [
+        {
+          "name": "feb28 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"] !== [\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"]"
+        },
+        {
+          "name": "feb28 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"] !== [\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"]"
+        },
+        {
+          "name": "feb28 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"] !== [\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"]"
+        },
+        {
+          "name": "feb28 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"] !== [\"2024-02-18\",\"2024-02-28\",\"2024-03-13\",\"2024-06-30\"]"
+        },
+        {
+          "name": "feb28 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":18}"
+        },
+        {
+          "name": "feb28 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":28}"
+        },
+        {
+          "name": "feb28 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":13}"
+        },
+        {
+          "name": "feb28 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "after ArrowRight #1 B1 is leap day 2024-02-29",
+          "ok": true,
+          "detail": "\"2024-02-29\" !== \"2024-02-29\""
+        },
+        {
+          "name": "lock keeps B2 = B1+14 = 2024-03-14",
+          "ok": true,
+          "detail": "\"2024-03-14\" !== \"2024-03-14\""
+        },
+        {
+          "name": "lock keeps B0 = B1-10 = 2024-02-19",
+          "ok": true,
+          "detail": "\"2024-02-19\" !== \"2024-02-19\""
+        },
+        {
+          "name": "after ArrowRight #2 B1 crosses month-end to 2024-03-01",
+          "ok": true,
+          "detail": "\"2024-03-01\" !== \"2024-03-01\""
+        },
+        {
+          "name": "mar1 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mar1 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mar1 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mar1 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mar1 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":20}"
+        },
+        {
+          "name": "mar1 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":1}"
+        },
+        {
+          "name": "mar1 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":15}"
+        },
+        {
+          "name": "mar1 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "civil gap Feb28->Mar1 is 2 days",
+          "ok": true,
+          "detail": "2 !== 2"
+        },
+        {
+          "name": "civil gap Feb28->Feb29 is 1 day",
+          "ok": true,
+          "detail": "1 !== 1"
+        },
+        {
+          "name": "B2 Feb10 button exists and is enabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "mousedown dispatched",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "mouse-b2-feb10 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"] !== [\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mouse-b2-feb10 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"] !== [\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mouse-b2-feb10 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"] !== [\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mouse-b2-feb10 every input value",
+          "ok": true,
+          "detail": "[\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"] !== [\"2024-01-17\",\"2024-01-27\",\"2024-02-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "mouse-b2-feb10 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":0,\"d\":17}"
+        },
+        {
+          "name": "mouse-b2-feb10 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":0,\"d\":27}"
+        },
+        {
+          "name": "mouse-b2-feb10 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":10}"
+        },
+        {
+          "name": "mouse-b2-feb10 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "mouse click produced the fourth group change",
+          "ok": true,
+          "detail": "4 !== 4"
+        },
+        {
+          "name": "mouse transaction source is B2",
+          "ok": true,
+          "detail": "2 !== 2"
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "3. 无解整组拒绝与发起输入框回退",
+      "ok": true,
+      "checks": [
+        {
+          "name": "reject event emitted",
+          "ok": true,
+          "detail": "1 !== 1"
+        },
+        {
+          "name": "reject reason is infeasible",
+          "ok": true,
+          "detail": "\"infeasible-constraints\" !== \"infeasible-constraints\""
+        },
+        {
+          "name": "reject payload keeps complete previous state",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback every input value",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":5}"
+        },
+        {
+          "name": "rollback p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "rollback p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":29}"
+        },
+        {
+          "name": "rollback p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "initiating input restored to committed value",
+          "ok": true,
+          "detail": "\"2024-02-15\" !== \"2024-02-15\""
+        },
+        {
+          "name": "no group change event on rejection",
+          "ok": true,
+          "detail": "0 !== 0"
+        },
+        {
+          "name": "no onSelect fired on rejection",
+          "ok": true,
+          "detail": "0 !== 0"
+        },
+        {
+          "name": "group days untouched",
+          "ok": true,
+          "detail": "[19758,19768,19782,19904] !== [19758,19768,19782,19904]"
+        },
+        {
+          "name": "public setDate reports rejection",
+          "ok": true,
+          "detail": "{ok=false,reason=infeasible-constraints}"
+        },
+        {
+          "name": "rollback-public group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback-public group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback-public every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback-public every input value",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "rollback-public p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":5}"
+        },
+        {
+          "name": "rollback-public p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "rollback-public p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":29}"
+        },
+        {
+          "name": "rollback-public p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "still no change events",
+          "ok": true,
+          "detail": "0 !== 0"
+        },
+        {
+          "name": "two reject events total",
+          "ok": true,
+          "detail": "2 !== 2"
+        },
+        {
+          "name": "recovery group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"] !== [\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "recovery group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"] !== [\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "recovery every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"] !== [\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "recovery every input value",
+          "ok": true,
+          "detail": "[\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"] !== [\"2024-01-22\",\"2024-02-01\",\"2024-02-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "recovery p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":0,\"d\":22}"
+        },
+        {
+          "name": "recovery p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":1}"
+        },
+        {
+          "name": "recovery p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "recovery p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "4. 监听器重入作为下一笔完整事务",
+      "ok": true,
+      "checks": [
+        {
+          "name": "two complete group transactions",
+          "ok": true,
+          "detail": "2 !== 2"
+        },
+        {
+          "name": "outer event state",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "inner event state",
+          "ok": true,
+          "detail": "[\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"] !== [\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "reentry-final group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"] !== [\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "reentry-final group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"] !== [\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "reentry-final every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"] !== [\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "reentry-final every input value",
+          "ok": true,
+          "detail": "[\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"] !== [\"2024-02-15\",\"2024-02-25\",\"2024-03-10\",\"2024-06-30\"]"
+        },
+        {
+          "name": "reentry-final p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "reentry-final p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":25}"
+        },
+        {
+          "name": "reentry-final p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":10}"
+        },
+        {
+          "name": "reentry-final p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "reentrant submission was queued behind outer transaction",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "state immediately after reentrant call stays outer",
+          "ok": true,
+          "detail": "\"2024-02-10|2024-02-20|2024-03-05|2024-06-30\" !== \"2024-02-10|2024-02-20|2024-03-05|2024-06-30\""
+        },
+        {
+          "name": "outer B2 onSelect recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "outer B2 onSelect saw outer full state",
+          "ok": true,
+          "detail": "\"2024-02-10|2024-02-20|2024-03-05|2024-06-30\" !== \"2024-02-10|2024-02-20|2024-03-05|2024-06-30\""
+        },
+        {
+          "name": "inner B0 onSelect recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "inner B0 onSelect saw inner full state",
+          "ok": true,
+          "detail": "\"2024-02-15|2024-02-25|2024-03-10|2024-06-30\" !== \"2024-02-15|2024-02-25|2024-03-10|2024-06-30\""
+        },
+        {
+          "name": "outer group event precedes B1 onSelect trace",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "inner group event emitted (seq 2)",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "outer B2 callback happened before inner commit",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "5. 整组撤销最近一次成功变更",
+      "ok": true,
+      "checks": [
+        {
+          "name": "edit1 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit1 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit1 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit1 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit1 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":10}"
+        },
+        {
+          "name": "edit1 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":20}"
+        },
+        {
+          "name": "edit1 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":5}"
+        },
+        {
+          "name": "edit1 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "edit2 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit2 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit2 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit2 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"] !== [\"2024-02-20\",\"2024-03-01\",\"2024-03-15\",\"2024-06-30\"]"
+        },
+        {
+          "name": "edit2 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":20}"
+        },
+        {
+          "name": "edit2 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":1}"
+        },
+        {
+          "name": "edit2 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":15}"
+        },
+        {
+          "name": "edit2 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "undo depth is 2",
+          "ok": true,
+          "detail": "2 !== 2"
+        },
+        {
+          "name": "first undo returns ok",
+          "ok": true,
+          "detail": "{ok=true}"
+        },
+        {
+          "name": "undo1 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo1 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo1 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo1 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo1 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":10}"
+        },
+        {
+          "name": "undo1 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":20}"
+        },
+        {
+          "name": "undo1 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":2,\"d\":5}"
+        },
+        {
+          "name": "undo1 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "one undo group event",
+          "ok": true,
+          "detail": "1 !== 1"
+        },
+        {
+          "name": "undo event changed indexes",
+          "ok": true,
+          "detail": "[0,1,2] !== [0,1,2]"
+        },
+        {
+          "name": "undo event carries restored state",
+          "ok": true,
+          "detail": "[\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"] !== [\"2024-02-10\",\"2024-02-20\",\"2024-03-05\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo onSelect reached changed instances in order",
+          "ok": true,
+          "detail": "[\"0:2024-02-10\",\"1:2024-02-20\",\"2:2024-03-05\"] !== [\"0:2024-02-10\",\"1:2024-02-20\",\"2:2024-03-05\"]"
+        },
+        {
+          "name": "undo2 group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo2 group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo2 every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo2 every input value",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo2 p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":5}"
+        },
+        {
+          "name": "undo2 p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "undo2 p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":29}"
+        },
+        {
+          "name": "undo2 p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "undo depth exhausted",
+          "ok": true,
+          "detail": "false !== false"
+        },
+        {
+          "name": "third undo reports nothing-to-undo",
+          "ok": true,
+          "detail": "{ok=false,reason=nothing-to-undo}"
+        },
+        {
+          "name": "undo-stable group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo-stable group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo-stable every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo-stable every input value",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "undo-stable p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":5}"
+        },
+        {
+          "name": "undo-stable p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "undo-stable p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":29}"
+        },
+        {
+          "name": "undo-stable p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "6. 加入/移除实例、更新固定点与旧回调隔离",
+      "ok": true,
+      "checks": [
+        {
+          "name": "remove returns ok",
+          "ok": true,
+          "detail": "{ok=true,action=remove}"
+        },
+        {
+          "name": "removed picker detaches group reference",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "group now has 3 members",
+          "ok": true,
+          "detail": "3 !== 3"
+        },
+        {
+          "name": "group state length 3",
+          "ok": true,
+          "detail": "3 !== 3"
+        },
+        {
+          "name": "group no longer owns removed picker",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "removed picker still updates standalone",
+          "ok": true,
+          "detail": "\"2024-06-01\" !== \"2024-06-01\""
+        },
+        {
+          "name": "removed picker onSelect fired once",
+          "ok": true,
+          "detail": "1 !== 1"
+        },
+        {
+          "name": "group still tracks 3 boundaries",
+          "ok": true,
+          "detail": "3 !== 3"
+        },
+        {
+          "name": "no group change event from standalone edit",
+          "ok": true,
+          "detail": "0 !== 0"
+        },
+        {
+          "name": "removed calendar render has no group-disabled cells in June",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "stale submission falls back standalone",
+          "ok": true,
+          "detail": "{ok=true,fallback=standalone}"
+        },
+        {
+          "name": "removed picker took fallback date",
+          "ok": true,
+          "detail": "\"2024-06-02\" !== \"2024-06-02\""
+        },
+        {
+          "name": "re-add returns ok",
+          "ok": true,
+          "detail": "{ok=true,action=add}"
+        },
+        {
+          "name": "re-added picker reattached",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "group has 4 members again",
+          "ok": true,
+          "detail": "4 !== 4"
+        },
+        {
+          "name": "setFixed returns committed",
+          "ok": true,
+          "detail": "{ok=true}"
+        },
+        {
+          "name": "lifecycle-restored group.getDays()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "lifecycle-restored group.getDates()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "lifecycle-restored every picker.getDate()",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "lifecycle-restored every input value",
+          "ok": true,
+          "detail": "[\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"] !== [\"2024-02-05\",\"2024-02-15\",\"2024-02-29\",\"2024-06-30\"]"
+        },
+        {
+          "name": "lifecycle-restored p0 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":5}"
+        },
+        {
+          "name": "lifecycle-restored p1 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":15}"
+        },
+        {
+          "name": "lifecycle-restored p2 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":1,\"d\":29}"
+        },
+        {
+          "name": "lifecycle-restored p3 selected cell",
+          "ok": true,
+          "detail": "{\"y\":2024,\"m\":5,\"d\":30}"
+        },
+        {
+          "name": "fixed point updated in state",
+          "ok": true,
+          "detail": "\"2024-06-30\" !== \"2024-06-30\""
+        }
+      ],
+      "error": null
+    }
+  ],
+  "scenarioCount": 7,
+  "checkCount": 193,
+  "failedChecks": 0,
+  "allPassed": true
+}

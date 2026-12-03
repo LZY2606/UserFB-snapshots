@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pikaday 共享日期组 · 发布计划阶段边界</title>
+    <link rel="stylesheet" href="../css/pikaday.css">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 24px 28px 60px;
+            color: #222;
+            background: #f4f6f8;
+            font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+            line-height: 1.55;
+        }
+        h1 { font-size: 24px; margin: 0 0 6px; }
+        h2 { font-size: 18px; margin: 28px 0 10px; border-left: 4px solid #33aaff; padding-left: 10px; }
+        .lead { color: #555; max-width: 980px; margin: 0 0 18px; }
+        a { color: #178fe5; }
+        .constraints {
+            display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px;
+        }
+        .chip {
+            background: #fff; border: 1px solid #d7dee6; border-radius: 999px;
+            padding: 4px 12px; font-size: 13px; color: #33414f;
+        }
+        .chip b { color: #0b63a8; }
+        .board {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(288px, 1fr));
+            gap: 16px; align-items: start;
+        }
+        .stage {
+            background: #fff; border: 1px solid #dde3ea; border-radius: 10px;
+            padding: 14px 14px 10px; box-shadow: 0 1px 3px rgba(20, 40, 70, .06);
+        }
+        .stage h3 { margin: 0 0 4px; font-size: 15px; }
+        .stage .hint { font-size: 12px; color: #7a8794; min-height: 32px; margin: 2px 0 8px; }
+        .stage .hint .lock { color: #b06a00; font-weight: 600; }
+        .stage .hint .fix { color: #c0392b; font-weight: 600; }
+        .field-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+        .field-row label { font-size: 13px; color: #555; white-space: nowrap; }
+        .field-row input[type="text"] {
+            width: 100%; padding: 7px 9px; border: 1px solid #c4ced8; border-radius: 6px;
+            font-size: 14px; font-variant-numeric: tabular-nums;
+        }
+        .field-row input[type="text"]:focus { outline: 2px solid #9fd4ff; border-color: #33aaff; }
+        .dg-cal { margin: 0 -6px; }
+        .dg-cal .pika-single { border: none; box-shadow: none; }
+        .toolbar {
+            display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+            background: #fff; border: 1px solid #dde3ea; border-radius: 10px;
+            padding: 12px 14px; margin: 18px 0;
+        }
+        .toolbar button {
+            border: 1px solid #2f8fd6; background: #33aaff; color: #fff;
+            border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer;
+        }
+        .toolbar button.secondary { background: #fff; color: #2f8fd6; }
+        .toolbar button:disabled { opacity: .45; cursor: default; }
+        .toolbar input[type="text"] {
+            padding: 7px 9px; border: 1px solid #c4ced8; border-radius: 6px;
+            font-size: 14px; width: 130px; font-variant-numeric: tabular-nums;
+        }
+        #dg-status { font-size: 13px; color: #33414f; margin-left: auto; max-width: 46%; }
+        #dg-status.bad { color: #c0392b; font-weight: 600; }
+        #dg-status.good { color: #1e8e4e; font-weight: 600; }
+        .panels { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.2fr); gap: 16px; align-items: start; }
+        @media (max-width: 980px) { .panels { grid-template-columns: 1fr; } #dg-status { margin-left: 0; max-width: 100%; } }
+        .panel {
+            background: #fff; border: 1px solid #dde3ea; border-radius: 10px; padding: 14px 16px;
+        }
+        .panel h2 { margin-top: 0; }
+        #dg-log {
+            max-height: 420px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px; background: #0f2233; color: #cfe6ff; border-radius: 8px; padding: 10px 12px;
+        }
+        .log-row { padding: 3px 0; border-bottom: 1px dashed rgba(255,255,255,.12); white-space: pre-wrap; word-break: break-all; }
+        .log-row .tag { display: inline-block; min-width: 92px; color: #7fd0ff; }
+        .log-row.reject .tag { color: #ff9a8b; }
+        .log-row.select .tag { color: #9be7b4; }
+        #dg-test-summary { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+        #dg-test-summary.pass { color: #1e8e4e; }
+        #dg-test-summary.fail { color: #c0392b; }
+        .dg-scenario { border: 1px solid #e3e8ee; border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+        .dg-scenario > .dg-scenario-head {
+            padding: 8px 12px; background: #f0f4f8; font-weight: 600; font-size: 13px;
+            display: flex; justify-content: space-between; gap: 8px;
+        }
+        .dg-scenario.pass > .dg-scenario-head { background: #e8f7ee; }
+        .dg-scenario.fail > .dg-scenario-head { background: #fdecea; }
+        .dg-checks { list-style: none; margin: 0; padding: 6px 12px; max-height: 230px; overflow: auto; }
+        .dg-checks li { font-size: 12.5px; padding: 2px 0; color: #33414f; }
+        .dg-checks li.pass::before { content: "✓ "; color: #1e8e4e; font-weight: 700; }
+        .dg-checks li.fail::before { content: "✗ "; color: #c0392b; font-weight: 700; }
+        .dg-checks li.fail { color: #c0392b; }
+        .manual { font-size: 13px; color: #555; background: #fff8e6; border: 1px solid #f0dfa8; border-radius: 8px; padding: 10px 14px; margin: 14px 0; }
+        footer { margin-top: 30px; color: #8a97a5; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <h1>共享日期组：发布计划四个阶段边界</h1>
+    <p class="lead">
+        四个 Pikaday 实例按顺序组成一个 <strong>PikadayDateGroup</strong>：每次拖动、输入或调用
+        <code>setDate</code> 都作为一笔整组事务提交；协调器在全组 minDate/maxDate、固定点、最短民用日数与锁定段长
+        全部满足的前提下，选择其他边界总移动天数最小的方案，并列时按边界顺序取字典序较早者。
+        无解则整组拒绝并回退发起输入框；成功后所有实例的选中值、输入框与可选日期样式一起更新，
+        只发一次组变更事件，随后按实例顺序发送实际改变的 <code>onSelect</code>。日期全部按民用日整数计算，不使用日期库。
+    </p>
+
+    <div class="constraints" id="dg-constraints">
+        <span class="chip">全组范围 <b>2024-01-01 ~ 2024-12-31</b></span>
+        <span class="chip">段 ①→② <b>锁定 10 个民用日</b></span>
+        <span class="chip">段 ②→③ <b>锁定 14 个民用日</b></span>
+        <span class="chip">段 ③→④ <b>最短 7 个民用日</b></span>
+        <span class="chip">终点 ④ <b>固定 2024-06-30</b></span>
+    </div>
+
+    <div class="board" id="dg-board">
+        <section class="stage" data-stage="0">
+            <h3>阶段边界 ① · 需求冻结</h3>
+            <div class="hint">与 ② 为<span class="lock">锁定 10 天</span>：移动 ① 会刚性带动 ②③。</div>
+            <div class="field-row">
+                <label for="dg-input-0">日期</label>
+                <input id="dg-input-0" type="text" autocomplete="off" value="2024-02-05" data-dg-input="0">
+            </div>
+            <div class="dg-cal" id="dg-cal-0" data-dg-cal="0"></div>
+        </section>
+
+        <section class="stage" data-stage="1">
+            <h3>阶段边界 ② · 设计评审（中间边界）</h3>
+            <div class="hint">与 ① <span class="lock">锁 10 天</span>，与 ③ <span class="lock">锁 14 天</span>；前后移动可观察整组联动与闰日。</div>
+            <div class="field-row">
+                <label for="dg-input-1">日期</label>
+                <input id="dg-input-1" type="text" autocomplete="off" value="2024-02-15" data-dg-input="1">
+            </div>
+            <div class="dg-cal" id="dg-cal-1" data-dg-cal="1"></div>
+        </section>
+
+        <section class="stage" data-stage="2">
+            <h3>阶段边界 ③ · 开发完成（中间边界）</h3>
+            <div class="hint">初始恰为闰日 <b>2024-02-29</b>；与 ④ 之间要求<span style="color:#0b63a8;font-weight:600">至少 7 天</span>。</div>
+            <div class="field-row">
+                <label for="dg-input-2">日期</label>
+                <input id="dg-input-2" type="text" autocomplete="off" value="2024-02-29" data-dg-input="2">
+            </div>
+            <div class="dg-cal" id="dg-cal-2" data-dg-cal="2"></div>
+        </section>
+
+        <section class="stage" data-stage="3">
+            <h3>阶段边界 ④ · 发布终点（固定点）</h3>
+            <div class="hint"><span class="fix">固定日期 2024-06-30</span>：日历中仅该日可选，其余日期按整组可行性置灰。</div>
+            <div class="field-row">
+                <label for="dg-input-3">日期</label>
+                <input id="dg-input-3" type="text" autocomplete="off" value="2024-06-30" data-dg-input="3" readonly>
+            </div>
+            <div class="dg-cal" id="dg-cal-3" data-dg-cal="3"></div>
+        </section>
+    </div>
+
+    <div class="toolbar">
+        <button id="dg-undo" type="button" class="secondary" data-testid="dg-undo">↶ 整组撤销</button>
+        <button id="dg-reset" type="button" class="secondary" data-testid="dg-reset">重置初始计划</button>
+        <label for="dg-fixed-value" style="font-size:13px;color:#555">更新固定终点：</label>
+        <input id="dg-fixed-value" type="text" value="2024-06-30" data-testid="dg-fixed-input">
+        <button id="dg-apply-fixed" type="button" data-testid="dg-apply-fixed">应用固定点</button>
+        <button id="dg-unpin-fixed" type="button" class="secondary" data-testid="dg-unpin-fixed">解除固定</button>
+        <button id="dg-run-tests" type="button" class="secondary" data-testid="dg-run-tests">重新运行自检</button>
+        <span id="dg-status" role="status" aria-live="polite">就绪：对任意日历或输入发起修改。</span>
+    </div>
+
+    <div class="manual">
+        手动验证建议：① 把边界 ② 改为 <code>2024-03-01</code>（跨月底闰日，锁定段联动）；
+        ② 把边界 ② 输入 <code>2024-06-20</code> 并回车/失焦——固定终点与最短段长会挡住，整组拒绝且输入框回退；
+        ③ 在事件日志中观察一次组事件后按 ①②③ 顺序的 onSelect；
+        ④ 点击“整组撤销”逐步回退。页面加载时已自动运行下方 7 组、190+ 项逐项自检（使用独立夹具，不影响上方演示组）。
+    </div>
+
+    <div class="panels">
+        <section class="panel">
+            <h2>组事件 / onSelect 日志</h2>
+            <div id="dg-log" data-testid="dg-log"><div class="log-row">等待事件…</div></div>
+        </section>
+        <section class="panel">
+            <h2>逐项自检结果（真实 Pikaday + DOM 事件）</h2>
+            <div id="dg-test-summary" data-testid="dg-test-summary">正在运行…</div>
+            <div id="dg-report" data-testid="dg-report"></div>
+        </section>
+    </div>
+
+    <footer>
+        Pikaday 1.8.2 + pikaday-group.js（独立日期组协调模块）· 民用日整数运算（Howard Hinnant civil-date 算法）·
+        无 moment / 无任何日期库 · 配套验证：<code>node scripts/run-date-group-tests.cjs</code> 与
+        <code>node scripts/verify-date-group.cjs</code>。
+    </footer>
+
+    <script src="../pikaday.js"></script>
+    <script src="../pikaday-group.js"></script>
+    <script src="../tests/date-group-scenarios.js"></script>
+    <script>
+    (function () {
+        'use strict';
+
+        var DG = window.PikadayDateGroup;
+        var PikadayCtor = window.Pikaday;
+        var Scenarios = window.DateGroupScenarios;
+
+        var STAGE_INITIAL = ['2024-02-05', '2024-02-15', '2024-02-29', '2024-06-30'];
+        var LOG_LIMIT = 60;
+
+        var logEl = document.getElementById('dg-log');
+        var statusEl = document.getElementById('dg-status');
+        var undoBtn = document.getElementById('dg-undo');
+        var live = null;
+        var logCount = 0;
+
+        function isoDay(day) { return DG.formatISO(DG.civilFromDays(day)); }
+        function isoDays(days) { return days.map(isoDay).join('  '); }
+
+        function setStatus(message, kind) {
+            statusEl.textContent = message;
+            statusEl.className = kind || '';
+        }
+
+        function appendLog(tag, text, kind) {
+            logCount++;
+            var row = document.createElement('div');
+            row.className = 'log-row' + (kind ? ' ' + kind : '');
+            var tagEl = document.createElement('span');
+            tagEl.className = 'tag';
+            tagEl.textContent = tag;
+            row.appendChild(tagEl);
+            row.appendChild(document.createTextNode(text));
+            logEl.appendChild(row);
+            while (logEl.children.length > LOG_LIMIT) {
+                logEl.removeChild(logEl.firstChild);
+            }
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function clearLog() {
+            logEl.innerHTML = '';
+            logCount = 0;
+        }
+
+        function refreshUndoButton() {
+            undoBtn.disabled = !live || !live.group.canUndo();
+            undoBtn.textContent = '↶ 整组撤销' + (live && live.group.undoCount() ? '（' + live.group.undoCount() + ' 步）' : '');
+        }
+
+        function destroyLive() {
+            if (!live) { return; }
+            live.pickers.forEach(function (p) {
+                try { p.destroy(); } catch (e) { /* noop */ }
+            });
+            live.pickers.forEach(function (p, i) {
+                var cal = document.getElementById('dg-cal-' + i);
+                if (cal) { cal.innerHTML = ''; }
+            });
+            live = null;
+        }
+
+        function buildLive() {
+            destroyLive();
+            clearLog();
+
+            var pickers = STAGE_INITIAL.map(function (initial, i) {
+                var input = document.getElementById('dg-input-' + i);
+                var cal = document.getElementById('dg-cal-' + i);
+                input.value = initial;
+                var picker = new PikadayCtor({
+                    field: input,
+                    container: cal,
+                    bound: false,
+                    firstDay: 1,
+                    format: 'YYYY-MM-DD',
+                    toString: function (date) { return DG.formatISO(date); },
+                    parse: function (value) { return DG.parseISO(value); },
+                    onSelect: function (date) {
+                        if (!live) { return; }
+                        appendLog('onSelect p' + i,
+                            DG.formatISO(date) + ' ｜ 组内完整状态: ' + isoDays(live.group.getDays()), 'select');
+                    }
+                });
+                return picker;
+            });
+
+            var group = new DG({
+                name: 'release-plan-live',
+                instances: pickers,
+                minDate: new Date(2024, 0, 1),
+                maxDate: new Date(2024, 11, 31),
+                fixedDates: [null, null, null, new Date(2024, 5, 30)],
+                segments: [{ lock: 10 }, { lock: 14 }, { min: 7 }],
+                onChange: function (ev) {
+                    appendLog('group-change #' + ev.seq + ' ' + ev.reason,
+                        'source=' + (ev.sourceIndex === null ? '-' : ev.sourceIndex) +
+                        ' ｜ 状态: ' + isoDays(ev.days) +
+                        ' ｜ 改变: [' + ev.changedIndexes.join(',') + ']' +
+                        ' ｜ 总移动 ' + ev.totalMoved + ' 民日', 'select');
+                    refreshUndoButton();
+                },
+                onReject: function (ev) {
+                    appendLog('reject ' + ev.reason,
+                        'source=p' + (ev.sourceIndex === null ? '-' : ev.sourceIndex) +
+                        ' ｜ 保持状态: ' + isoDays(ev.days), 'reject');
+                    setStatus('整组拒绝：' + ev.reason + '，发起输入框已回退到原值。', 'bad');
+                }
+            });
+
+            live = { pickers: pickers, group: group };
+            window.__DG_DEMO__ = live;
+            refreshUndoButton();
+            setStatus('就绪：对任意日历或输入发起修改。', 'good');
+            appendLog('group-ready', '4 个边界已加入日期组；配置: 锁10 / 锁14 / 最短7；终点固定 2024-06-30');
+        }
+
+        /* ---------------- controls ---------------- */
+
+        document.getElementById('dg-undo').addEventListener('click', function () {
+            if (!live) { return; }
+            var r = live.group.undo();
+            if (r && r.ok) {
+                setStatus('已撤销最近一次成功变更，整组恢复到上一事务前状态。', 'good');
+            } else {
+                setStatus('没有可撤销的成功变更。', 'bad');
+            }
+            refreshUndoButton();
+        });
+
+        document.getElementById('dg-reset').addEventListener('click', function () {
+            buildLive();
+            setStatus('已重置为初始发布计划。', 'good');
+        });
+
+        document.getElementById('dg-apply-fixed').addEventListener('click', function () {
+            if (!live) { return; }
+            var raw = document.getElementById('dg-fixed-value').value;
+            var date = DG.parseISO(raw);
+            if (!date) {
+                setStatus('固定点日期格式应为 YYYY-MM-DD。', 'bad');
+                return;
+            }
+            var r = live.group.setFixed(3, date);
+            if (r && r.ok) {
+                setStatus('固定终点已更新为 ' + DG.formatISO(date) + '，其余边界已按最小移动协调。', 'good');
+            } else {
+                setStatus('固定点更新失败（' + (r && r.reason ? r.reason : 'unknown') + '），原配置保留。', 'bad');
+            }
+            refreshUndoButton();
+        });
+
+        document.getElementById('dg-unpin-fixed').addEventListener('click', function () {
+            if (!live) { return; }
+            var r = live.group.setFixed(3, null);
+            if (r && r.ok) {
+                setStatus('已解除终点固定，组按最短段长重新协调。', 'good');
+            } else {
+                setStatus('解除固定失败：' + (r && r.reason ? r.reason : 'unknown'), 'bad');
+            }
+            refreshUndoButton();
+        });
+
+        /* ---------------- self-test report ---------------- */
+
+        function renderReport(report) {
+            var summary = document.getElementById('dg-test-summary');
+            var reportEl = document.getElementById('dg-report');
+            summary.textContent = report.allPassed
+                ? '全部通过：' + report.scenarioCount + ' 组场景 / ' + report.checkCount + ' 项核对（0 失败）'
+                : '存在失败：' + report.failedChecks + ' 项检查未通过';
+            summary.className = report.allPassed ? 'pass' : 'fail';
+
+            reportEl.innerHTML = '';
+            report.results.forEach(function (scenario) {
+                var block = document.createElement('div');
+                block.className = 'dg-scenario ' + (scenario.ok ? 'pass' : 'fail');
+                block.setAttribute('data-scenario', scenario.name);
+
+                var head = document.createElement('div');
+                head.className = 'dg-scenario-head';
+                var title = document.createElement('span');
+                title.textContent = scenario.name;
+                var count = document.createElement('span');
+                var failed = scenario.checks.filter(function (c) { return !c.ok; }).length;
+                count.textContent = scenario.ok ? '通过 ' + scenario.checks.length + ' 项'
+                    : '失败 ' + failed + ' / ' + scenario.checks.length + ' 项' + (scenario.error ? '（场景异常）' : '');
+                head.appendChild(title);
+                head.appendChild(count);
+                block.appendChild(head);
+
+                var ul = document.createElement('ul');
+                ul.className = 'dg-checks';
+                scenario.checks.forEach(function (check) {
+                    var li = document.createElement('li');
+                    li.className = check.ok ? 'pass' : 'fail';
+                    li.setAttribute('data-pass', check.ok ? 'true' : 'false');
+                    li.textContent = check.name + (check.ok ? '' : '  → ' + (check.detail || ''));
+                    ul.appendChild(li);
+                });
+                if (scenario.error) {
+                    var errLi = document.createElement('li');
+                    errLi.className = 'fail';
+                    errLi.textContent = '场景异常: ' + scenario.error.split('\n')[0];
+                    ul.appendChild(errLi);
+                }
+                block.appendChild(ul);
+                reportEl.appendChild(block);
+            });
+        }
+
+        function runTests() {
+            var summary = document.getElementById('dg-test-summary');
+            summary.textContent = '正在运行自检…';
+            summary.className = '';
+            try {
+                var report = Scenarios.runScenarios({
+                    Pikaday: PikadayCtor,
+                    DateGroup: DG,
+                    document: document,
+                    window: window
+                });
+                window.__DG_SCENARIO_REPORT__ = report;
+                renderReport(report);
+                return report;
+            } catch (e) {
+                summary.textContent = '自检运行异常：' + (e && e.message ? e.message : e);
+                summary.className = 'fail';
+                window.__DG_SCENARIO_REPORT__ = { allPassed: false, error: String(e) };
+                return null;
+            }
+        }
+
+        document.getElementById('dg-run-tests').addEventListener('click', runTests);
+
+        /* ---------------- boot ---------------- */
+
+        buildLive();
+        // Auto-run the item-by-item verification suite against real DOM/Pikaday.
+        runTests();
+
+        // Automation hook for local/Playwright verification.
+        window.__DG_PAGE__ = {
+            get group() { return live ? live.group : null; },
+            get pickers() { return live ? live.pickers : []; },
+            runTests: runTests,
+            getReport: function () { return window.__DG_SCENARIO_REPORT__; }
+        };
+    })();
+    </script>
+</body>
+</html>

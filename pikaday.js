@@ -544,6 +544,16 @@
 
             if (self.isVisible()) {
 
+                // Several calendars may live on one page (and inline
+                // containers stay visible). Each instance listens on
+                // document, so only the picker whose field/trigger or
+                // calendar surface is the event target should react.
+                var keyTarget = e.target || e.srcElement;
+                if (keyTarget && keyTarget !== opts.field && keyTarget !== opts.trigger &&
+                    !(self.el && self.el.contains && self.el.contains(keyTarget))) {
+                    return;
+                }
+
                 switch(e.keyCode){
                     case 13:
                     case 27:
@@ -814,8 +824,31 @@
 
         /**
          * set the current selection
+         *
+         * When this instance belongs to a PikadayDateGroup (see
+         * pikaday-group.js), every public selection entry point — this
+         * method, keyboard adjustment, field input and mouse selection — is
+         * submitted to the group's atomic transaction instead of mutating
+         * this calendar alone. Instances outside a group keep the original
+         * behaviour exactly.
          */
         setDate: function(date, preventOnSelect)
+        {
+            if (this._dateGroup && typeof this._dateGroup.submitFromPikaday === 'function' &&
+                this._dateGroup.ownsInstance && this._dateGroup.ownsInstance(this)) {
+                return this._dateGroup.submitFromPikaday(this, date, preventOnSelect);
+            }
+            return this._setDateRaw(date, preventOnSelect);
+        },
+
+        /**
+         * Raw selection application without group routing. The date group
+         * coordinator uses this to write a resolved plan (with
+         * preventOnSelect=true); it updates the selected value, the field and
+         * the rendered styles, while the group emits onSelect itself in
+         * instance order.
+         */
+        _setDateRaw: function(date, preventOnSelect)
         {
             if (!date) {
                 this._d = null;
@@ -901,15 +934,15 @@
         adjustDate: function(sign, days) {
 
             var day = this.getDate() || new Date();
-            var difference = parseInt(days)*24*60*60*1000;
-
-            var newDay;
-
-            if (sign === 'add') {
-                newDay = new Date(day.valueOf() + difference);
-            } else if (sign === 'subtract') {
-                newDay = new Date(day.valueOf() - difference);
+            var step = parseInt(days, 10);
+            if (sign === 'subtract') {
+                step = -step;
             }
+
+            // Advance by civil calendar days via Date normalization instead of
+            // adding 24h milliseconds: the latter is wrong across DST
+            // transitions and the group coordinates on civil-day ordinals.
+            var newDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + step);
 
             this.setDate(newDay);
         },
@@ -1179,10 +1212,21 @@
                     isStartRange = opts.startRange && compareDates(opts.startRange, day),
                     isEndRange = opts.endRange && compareDates(opts.endRange, day),
                     isInRange = opts.startRange && opts.endRange && opts.startRange < day && day < opts.endRange,
-                    isDisabled = (opts.minDate && day < opts.minDate) ||
+                    isGroupDisabled = false;
+
+                // Date-group coordination: a cell is disabled when pinning that
+                // civil day for this boundary makes the whole group infeasible.
+                if (this._dateGroup && this._dateGroup.ownsInstance &&
+                    this._dateGroup.ownsInstance(this) &&
+                    typeof this._dateGroup.isDayDisabled === 'function') {
+                    isGroupDisabled = this._dateGroup.isDayDisabled(this, day);
+                }
+
+                var isDisabled = (opts.minDate && day < opts.minDate) ||
                                  (opts.maxDate && day > opts.maxDate) ||
                                  (opts.disableWeekends && isWeekend(day)) ||
-                                 (opts.disableDayFn && opts.disableDayFn(day));
+                                 (opts.disableDayFn && opts.disableDayFn(day)) ||
+                                 isGroupDisabled;
 
                 if (isEmpty) {
                     if (i < before) {

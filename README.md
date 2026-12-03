@@ -374,6 +374,111 @@ i18n: {
 You must provide 12 months and 7 weekdays (with abbreviations). Always specify weekdays in this order with Sunday first. You can change the `firstDay` option to reorder if necessary (0: Sunday, 1: Monday, etc). You can also set `isRTL` to `true` for languages that are read right-to-left.
 
 
+## Date Groups (coordinated stage boundaries)
+
+`pikaday-group.js` is an optional, dependency-free coordinator for several
+Pikaday instances that represent ordered boundaries (for example the stage
+boundaries of a release plan). Instead of listening to each `onSelect` and
+patching the other calendars one by one, the group solves the whole set as one
+atomic transaction.
+
+A runnable page with four stage boundaries, two locked segments and one fixed
+endpoint is included at [`examples/date-group.html`](examples/date-group.html)
+(open it directly or serve the repository root). The page runs a 193-check
+item-by-item self-test in the browser.
+
+### Usage
+
+```html
+<link rel="stylesheet" href="css/pikaday.css">
+<script src="pikaday.js"></script>
+<script src="pikaday-group.js"></script>
+<script>
+var pickers = [p0, p1, p2, p3]; // Pikaday instances, in boundary order
+
+var group = new PikadayDateGroup({
+    instances: pickers,
+    minDate: new Date(2024, 0, 1),   // group-wide civil-day bounds (optional)
+    maxDate: new Date(2024, 11, 31),
+    fixedDates: [null, null, null, new Date(2024, 5, 30)], // pinned boundaries
+    segments: [
+        { lock: 10 },          // B1 - B0 must be exactly 10 civil days
+        { lock: 14 },          // B2 - B1 must be exactly 14 civil days
+        { min: 7 }             // B3 - B2 must be at least 7 civil days
+    ],
+    onChange: function (event) { /* one group event per committed transaction */ },
+    onReject: function (event) { /* infeasible request: whole group rolled back */ }
+});
+</script>
+```
+
+In CommonJS: `var PikadayDateGroup = require('./pikaday-group.js');`.
+
+Every selection path of a member calendar — the public `setDate`, keyboard
+arrows (`adjustDate`), field input `change` and mouse day clicks — is routed
+through `group.submitFromPikaday` by the hooks inside `pikaday.js`. Instances
+not added to a group keep the original Pikaday behaviour unchanged. The
+calendar render path also consults the group, so days that would make the
+whole constraint set infeasible are rendered with the normal `is-disabled`
+style (and mouse clicks on them are already blocked by Pikaday).
+
+### Solver semantics
+
+* Dates are converted to integer **civil-day ordinals** with pure Gregorian
+  arithmetic; gaps are ordinal differences, never `getTime() / 86400000`, so
+  DST transitions and month/leap-day boundaries are exact.
+* The submitted boundary value is a required constraint. Among all feasible
+  plans satisfying group/instance `minDate`/`maxDate`, fixed points, minimum
+  gaps and locked lengths, the solver minimises the total civil days moved by
+  the other boundaries.
+* Equal-cost plans are tie-broken lexicographically in boundary order (the
+  earliest date vector wins). The solver is an exact convex piecewise-linear
+  dynamic program over lock-collapsed blocks; it is cross-checked against
+  exhaustive enumeration in `tests/date-group.js` (4000 random cases).
+* If no feasible plan exists, **nothing is mutated**: all calendars, inputs
+  and styles stay at the committed state and the initiating input is rewritten
+  to its previous formatted value. A `reject` event is emitted.
+* On success all instances are written first (value, field, view and styles),
+  then exactly one `change` event is emitted with the complete new state
+  (`days`, `values`, `previousDays`, `changed`, `changedIndexes`, `moves`,
+  `totalMoved`, `otherMoved`, `seq`, `reason`), followed by the `onSelect`
+  callback of every actually changed instance in instance order.
+* A submission triggered from inside a group listener or an `onSelect` is
+  queued and executed as the next complete transaction after the outer one
+  fully finishes; it can never overwrite the outer plan while it is still
+  being dispatched.
+
+### Group API
+
+| Method | Description |
+| --- | --- |
+| `new PikadayDateGroup(options)` | `instances` ordered array; `segments` (`{min, lock}` or plain minimum numbers, plus `minGaps`/`lockedLengths` shorthands); `minDate`/`maxDate`; `fixedDates`; `onChange`/`onReject`. |
+| `group.addInstance(picker, index?)` | Add a Pikaday instance at `index` (default append); wires the hooks and refreshes styles. |
+| `group.removeInstance(picker)` | Detach an instance; its `_dateGroup` reference is cleared so later callbacks/`setDate` use standalone Pikaday behaviour and can no longer write through the group. |
+| `group.setFixed(index, date \| null)` | Update a fixed point and reconcile the whole group (infeasible updates are rejected and the old configuration is kept). |
+| `group.setSegment(index, {min, lock})` | Update one adjacent segment. |
+| `group.setMinDate(date)` / `group.setMaxDate(date)` | Update group-wide bounds. |
+| `group.submit(index, date)` | Submit a boundary value programmatically. |
+| `group.undo()` | Restore the state before the most recent successful transaction (emits a `change` event with `reason: 'undo'` and the ordered changed `onSelect`s). |
+| `group.canUndo()` / `group.undoCount()` | Undo stack state. |
+| `group.getDates()` / `group.getDays()` / `group.getState()` | Current committed state (`Date` copies / civil ordinals / full snapshot). |
+| `group.on('change' \| 'reject', fn)` / `group.off(...)` | Event subscription. |
+| `PikadayDateGroup.solvePlan(spec)` | Pure solver (`spec` uses integer civil ordinals) for testing or custom UIs. |
+| `PikadayDateGroup.civilDay(y,m,d)` / `civilFromDays(z)` / `formatISO(d)` / `parseISO(s)` | Civil-date helpers, no date library. |
+
+### Verification
+
+```bash
+node scripts/run-date-group-tests.cjs   # solver + coordinator, incl. 4000-case brute force
+node scripts/verify-date-group.cjs      # jsdom + real Pikaday: 7 scenarios / 193 checks
+node scripts/verify-page.cjs            # loads examples/date-group.html and drives its controls
+node scripts/verify-baseline.cjs        # ungrouped Pikaday regression checks
+npm run lint                            # jshint over pikaday.js, pikaday-group.js and tests
+```
+
+The same scenario suite used by the jsdom verifier is embedded in
+`examples/date-group.html` and runs automatically in the browser.
+
 ## Extensions
 
 ### Timepicker
