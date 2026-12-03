@@ -64,6 +64,16 @@ declare namespace Pickr {
         lockOpacity?: boolean;
         outputPrecision?: number;
         comparison?: boolean;
+
+        /**
+         * When true, opening the picker starts an explicit edit-session:
+         * sliders, swatches and the text field all edit a single draft which
+         * is only committed via Save, while Cancel (or closing the panel)
+         * restores the value present when the panel opened. External
+         * setColor calls during a session replace the committed baseline but
+         * leave the uncommitted draft untouched.
+         */
+        draft?: boolean;
         default?: string;
         swatches?: Array<string> | null;
         defaultRepresentation?: Representation;

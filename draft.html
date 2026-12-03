@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Pickr — Draft mode</title>
+
+    <link rel="icon" href="www/favicon.png"/>
+    <link href="src/scss/themes/classic.scss" rel="stylesheet"/>
+    <link href="www/index.css" rel="stylesheet"/>
+    <link href="www/draft.css" rel="stylesheet"/>
+</head>
+<body>
+<header>
+    <h1>Pickr. Draft mode.</h1>
+    <p>One open panel is a single edit-session. Save commits once, Cancel restores the opening value.</p>
+</header>
+
+<main class="draft-demo">
+    <section class="panel">
+        <h2>Color field</h2>
+        <div class="draft-picker"></div>
+        <p class="hint">
+            Open the panel and drag the sliders, pick a swatch or type a value — the button color
+            only changes once you press <strong>Save</strong>. <strong>Cancel</strong> (or closing
+            the panel) restores the value it opened with.
+        </p>
+    </section>
+
+    <section class="panel">
+        <h2>External theme switching</h2>
+        <p class="hint">
+            These buttons call <code>pickr.setColor(...)</code> from outside. Try it
+            <em>while the panel is open</em>: the committed baseline (and the comparison preview)
+            moves to the new theme, while your uncommitted draft stays on screen. Canceling then
+            restores the externally applied theme.
+        </p>
+        <div class="themes"></div>
+    </section>
+
+    <section class="panel">
+        <h2>Event log</h2>
+        <pre class="log"></pre>
+    </section>
+</main>
+
+<script src="www/draft.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+.draft-demo {
+    gap: 1.5em;
+}
+
+.panel {
+    width: 34em;
+    max-width: 92vw;
+    background: #fff;
+    border-radius: 0.6em;
+    box-shadow: 0 0.2em 0.8em rgba(66, 133, 244, 0.18);
+    padding: 1.25em 1.5em;
+
+    h2 {
+        color: #36425b;
+        font-size: 1.05em;
+        margin-bottom: 0.75em;
+    }
+
+    .hint {
+        margin-top: 0.9em;
+        font-size: 0.85em;
+        line-height: 1.5;
+        color: #42445a;
+
+        code {
+            background: #eef4ff;
+            padding: 0.1em 0.35em;
+            border-radius: 0.3em;
+        }
+    }
+}
+
+.themes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6em;
+
+    button {
+        font-family: 'Montserrat', sans-serif;
+        font-size: 0.85em;
+        padding: 0.55em 0.9em;
+        border-radius: 50em;
+        cursor: pointer;
+        border: 1px solid rgba(66, 133, 244, 0.35);
+        background: #e4f1ff;
+        color: #36425b;
+        transition: filter 0.2s;
+
+        &:hover {
+            filter: brightness(0.97);
+        }
+
+        &.theme-color::before {
+            content: '';
+            display: inline-block;
+            width: 0.8em;
+            height: 0.8em;
+            margin-right: 0.45em;
+            border-radius: 100%;
+            vertical-align: -0.1em;
+            background: var(--theme-color);
+            border: 1px solid rgba(0, 0, 0, 0.15);
+        }
+
+        &.theme-clear {
+            border-color: rgba(229, 57, 53, 0.4);
+            background: #fdecea;
+        }
+    }
+}
+
+.log {
+    max-height: 16em;
+    overflow: auto;
+    background: #1f2430;
+    color: #d7e0ff;
+    border-radius: 0.5em;
+    padding: 0.9em 1em;
+    font-size: 0.78em;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-all;
+    text-align: left;
+}

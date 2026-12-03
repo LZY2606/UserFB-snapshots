@@ -47,6 +47,11 @@ export default class Pickr {
         closeOnScroll: false,
         outputPrecision: 0,
         lockOpacity: false,
+
+        // When enabled, opening the picker starts an explicit edit-session:
+        // every control edits a single draft which only gets committed via
+        // Save, while Cancel restores the value present when the panel opened.
+        draft: false,
         autoReposition: true,
         container: 'body',
 
@@ -82,6 +87,23 @@ export default class Pickr {
     _color = HSVaColor();
     _lastColor = HSVaColor();
     _swatchColors = [];
+
+    // Draft-mode edit-session state.
+    // _draftActive marks an open session, _draftBaseline is the committed
+    // value the panel opened with (a HSVaColor or null if the color was
+    // cleared) and which Cancel restores.
+    _draftActive = false;
+    _draftBaseline = null;
+
+    // Whether the draft currently represents a pending "clear" instead of a
+    // color. The working color is kept around so sliders stay usable, but
+    // Save will commit null until a color is edited again.
+    _draftCleared = false;
+
+    // Text typed into the input field which could not be parsed to a color.
+    // As long as it is set the text stays untouched and sliders, preview and
+    // the committed value keep working with the last valid color.
+    _invalidInput = null;
 
     // Animation frame used for setup.
     // Will be cancelled in case of destruction.
@@ -296,12 +318,12 @@ export default class Pickr {
                     `;
 
                     // Check if color is locked
-                    if (!options.comparison) {
+                    if (!options.comparison && !inst._draftActive) {
                         _root.button.style.setProperty('--pcr-color', cssRGBaString);
 
                         // If the user changes the color, remove the cleared icon
                         _root.button.classList.remove('clear');
-                    } else if (!options.useAsButton && !inst._lastColor) {
+                    } else if (!options.useAsButton && !inst._lastColor && !inst._draftActive) {
 
                         // Apply color to both the last and current color since the current state is cleared
                         lastColor.style.setProperty('--pcr-color', cssRGBaString);
@@ -313,8 +335,13 @@ export default class Pickr {
                         el.classList[hexa === color.toHEXA().toString() ? 'add' : 'remove']('pcr-active');
                     }
 
-                    // Change current color
-                    currentColor.style.setProperty('--pcr-color', cssRGBaString);
+                    // Change current color. In a draft-session the preview is
+                    // driven by the draft state so a pending clear stays visible
+                    if (inst._draftActive) {
+                        inst._refreshDraftPreview();
+                    } else {
+                        currentColor.style.setProperty('--pcr-color', cssRGBaString);
+                    }
                 }
             }),
 
@@ -386,27 +413,51 @@ export default class Pickr {
         const eventBindings = [
 
             // Clear color
-            _.on(_root.interaction.clear, 'click', () => this._clearColor()),
+            _.on(_root.interaction.clear, 'click', () => {
+                if (this._draftActive) {
+                    this._draftClear();
+                } else {
+                    this._clearColor();
+                }
+            }),
 
             // Select last color on click
             _.on([
                 _root.interaction.cancel,
                 _root.preview.lastColor
             ], 'click', () => {
-                this.setHSVA(...(this._lastColor || this._color).toHSVA(), true);
-                this._emit('cancel');
+                if (this._draftActive) {
+                    this._draftCancel();
+                } else {
+                    this.setHSVA(...(this._lastColor || this._color).toHSVA(), true);
+                    this._emit('cancel');
+                }
             }),
 
             // Save color
             _.on(_root.interaction.save, 'click', () => {
-                !this.applyColor() && !options.showAlways && this.hide();
+                if (this._draftActive) {
+                    this._draftSave();
+                } else {
+                    !this.applyColor() && !options.showAlways && this.hide();
+                }
             }),
 
             // User input
             _.on(_root.interaction.result, ['keyup', 'input'], e => {
 
-                // Fire listener if initialization is finished and changed color was valid
-                if (this.setColor(e.target.value, true) && !this._initializingActive) {
+                if (this._draftActive) {
+
+                    // In a draft-session a valid entry updates the draft, while an
+                    // invalid one is kept in the input field without touching the
+                    // sliders, the preview or any committed value.
+                    if (this._setDraftFromInput(e.target.value) && !this._initializingActive) {
+                        this._emit('change', this._color, 'input', this);
+                        this._emit('changestop', 'input', this);
+                    }
+                } else if (this.setColor(e.target.value, true) && !this._initializingActive) {
+
+                    // Fire listener if initialization is finished and changed color was valid
                     this._emit('change', this._color, 'input', this);
                     this._emit('changestop', 'input', this);
                 }
@@ -417,7 +468,11 @@ export default class Pickr {
             // Detect user input and disable auto-recalculation
             _.on(_root.interaction.result, ['focus', 'blur'], e => {
                 this._recalc = e.type === 'blur';
-                this._recalc && this._updateOutput(null);
+
+                // Keep an invalid entry editable instead of overwriting it
+                if (this._recalc && !this._invalidInput) {
+                    this._updateOutput(null);
+                }
             }),
 
             // Cancel input detection on color change
@@ -431,7 +486,13 @@ export default class Pickr {
             ], ['mousedown', 'touchstart'], () => {
                 // Using the inputs will change the value of it
                 this._root.interaction.result.blur();
-                this._recalc = true
+                this._recalc = true;
+
+                // Any slider interaction works with the last valid color again,
+                // so a temporarily invalid text entry is dropped and the field
+                // is refreshed with the working color
+                this._invalidInput = null;
+                this._renderResultInput();
             }, {passive: true})
         ];
 
@@ -535,21 +596,46 @@ export default class Pickr {
         }
     }
 
-    _updateOutput(eventSource) {
+    /**
+     * Writes the working color in the currently active representation
+     * into the text field. A temporarily invalid entry is left untouched.
+     */
+    _renderResultInput() {
         const {_root, _color, options} = this;
 
-        // Check if component is present
-        if (_root.interaction.type()) {
+        if (this._invalidInput || !_root.interaction.type()) {
+            return;
+        }
 
-            // Construct function name and call if present
-            const method = `to${_root.interaction.type().getAttribute('data-type')}`;
-            _root.interaction.result.value = typeof _color[method] === 'function' ?
-                _color[method]().toString(options.outputPrecision) : '';
+        // Construct function name and call if present
+        const method = `to${_root.interaction.type().getAttribute('data-type')}`;
+        _root.interaction.result.value = typeof _color[method] === 'function' ?
+            _color[method]().toString(options.outputPrecision) : '';
+    }
+
+    _updateOutput(eventSource) {
+        this._renderResultInput();
+
+        if (this._draftActive) {
+
+            // Only slider edits move the live draft-preview. Representation
+            // switches and programmatic control-syncs merely refresh the text
+            // so they can neither reset a pending clear nor fire change-events.
+            if (eventSource === 'slider') {
+                this._draftCleared = false;
+                this._refreshDraftPreview();
+
+                if (!this._initializingActive && this._recalc) {
+                    this._emit('change', this._color, 'slider', this);
+                }
+            }
+
+            return;
         }
 
         // Fire listener if initialization is finished
         if (!this._initializingActive && this._recalc) {
-            this._emit('change', _color, eventSource, this);
+            this._emit('change', this._color, eventSource, this);
         }
     }
 
@@ -567,7 +653,12 @@ export default class Pickr {
             this.hide();
         }
 
-        this._lastColor = null;
+        // Outside of a draft-session clearing is a committed state:
+        // there is no baseline a Cancel could restore to anymore
+        if (!this._draftActive) {
+            this._lastColor = null;
+        }
+
         if (!this._initializingActive && !silent) {
 
             // Fire listener
@@ -674,20 +765,32 @@ export default class Pickr {
         return false;
     }
 
-    applyColor(silent = false) {
+    /**
+     * Applies the working color to the committed button and comparison preview
+     */
+    _commitColorVisuals() {
         const {preview, button} = this._root;
-
-        // Change preview and current color
         const cssRGBaString = this._color.toRGBA().toString(0);
+
         preview.lastColor.style.setProperty('--pcr-color', cssRGBaString);
 
-        // Change only the button color if it isn't customized
         if (!this.options.useAsButton) {
             button.style.setProperty('--pcr-color', cssRGBaString);
         }
 
-        // User changed the color so remove the clear class
         button.classList.remove('clear');
+    }
+
+    applyColor(silent = false) {
+
+        // During a draft-session applying the current state commits the draft,
+        // a pending clear is committed as null instead of a color
+        if (this._draftActive) {
+            return this._draftSave(silent);
+        }
+
+        // Change preview and current color
+        this._commitColorVisuals();
 
         // Save last color
         this._lastColor = this._color.clone();
@@ -745,6 +848,14 @@ export default class Pickr {
      */
     hide() {
         if (this.isOpen()) {
+
+            // Closing an open draft-session discards an uncommitted draft and
+            // restores the committed baseline (which may have been replaced by
+            // an external setColor call during the session).
+            if (this._draftActive) {
+                this._draftCancel(true);
+            }
+
             this._root.app.classList.remove('visible');
             this._emit('hide');
             return true;
@@ -760,6 +871,11 @@ export default class Pickr {
         if (!this.options.disabled && !this.isOpen()) {
             this._root.app.classList.add('visible');
             this._rePositioningPicker();
+
+            if (this.options.draft) {
+                this._beginDraftSession();
+            }
+
             this._emit('show', this._color);
             return this;
         }
@@ -796,6 +912,25 @@ export default class Pickr {
 
         // Override current color and re-active color calculation
         this._color = HSVaColor(h, s, v, a);
+
+        if (this._draftActive) {
+
+            // The working color changed without a slider gesture: a pending
+            // clear is resolved and any invalid text is superseded. Resetting
+            // the flags before syncing the controls makes the palette callback
+            // refresh the preview with the new working color.
+            this._draftCleared = false;
+            this._invalidInput = null;
+
+            // Sliders, text and swatches edit the same draft only, the
+            // committed baseline and the button color stay untouched. The text
+            // field is always refreshed so it stays in sync even while focused
+            this._syncControlsToColor();
+            this._renderResultInput();
+
+            this._recalc = recalc;
+            return true;
+        }
 
         // Update slider and palette
         if (this._components) {
@@ -836,6 +971,12 @@ export default class Pickr {
             this.options.default = string;
         }
 
+        // While a draft-session is open an external setColor call replaces the
+        // committed baseline without touching the uncommitted draft
+        if (this._draftActive) {
+            return this._setExternalBaseline(string);
+        }
+
         // Check if null
         if (string === null) {
             this._clearColor(silent);
@@ -869,6 +1010,277 @@ export default class Pickr {
         }
 
         return false;
+    }
+
+    /**
+     * Moves the hue / opacity / palette controls to the working color
+     */
+    _syncControlsToColor() {
+        if (this._components) {
+            const {h, s, v, a} = this._color;
+            const {hue, opacity, palette} = this._components;
+            hue.update(h / 360);
+            opacity.update(a);
+            palette.update(s / 100, 1 - (v / 100));
+        }
+    }
+
+    /**
+     * Reflects the draft in the current-color preview. A pending clear is
+     * shown with the same placeholder as a cleared button.
+     */
+    _refreshDraftPreview() {
+        const {currentColor} = this._root.preview;
+        currentColor.style.setProperty(
+            '--pcr-color',
+            this._draftCleared ? 'rgba(0, 0, 0, 0.15)' : this._color.toRGBA().toString(0)
+        );
+    }
+
+    /**
+     * Opens a draft edit-session, snapshotting the committed value as the
+     * baseline Cancel will restore.
+     */
+    _beginDraftSession() {
+        this._draftActive = true;
+        this._draftBaseline = this._lastColor ? this._lastColor.clone() : null;
+        this._draftCleared = this._lastColor === null;
+        this._invalidInput = null;
+
+        // Control-sync triggers slider callbacks, keep recalculation disabled
+        // for it so opening the panel neither emits change-events nor resets
+        // the cleared-state
+        const recalc = this._recalc;
+        this._recalc = false;
+
+        // Start from the committed color, sliders and text included
+        if (this._draftBaseline) {
+            this._color = this._draftBaseline.clone();
+            this._syncControlsToColor();
+        }
+
+        this._recalc = recalc;
+
+        if (this._draftBaseline) {
+            this._renderResultInput();
+        } else {
+
+            // A cleared baseline opens with an empty field and a placeholder
+            // preview until the user picks a color again
+            this._root.interaction.result.value = '';
+        }
+
+        this._refreshDraftPreview();
+    }
+
+    /**
+     * Commits the draft: a pending clear is committed as null, otherwise the
+     * working color becomes the new committed value.
+     */
+    _draftSave(silent = false) {
+        const wasCleared = this._draftCleared;
+
+        if (this.options.showAlways) {
+
+            // The panel can not close, keep the session alive and make the
+            // committed draft the new baseline
+            this._draftBaseline = wasCleared ? null : this._color.clone();
+            this._draftCleared = false;
+            this._invalidInput = null;
+
+            if (wasCleared) {
+                this._lastColor = null;
+                this._root.button.classList.add('clear');
+            } else {
+                this._lastColor = this._color.clone();
+                this._commitColorVisuals();
+            }
+
+            if (!this._initializingActive && !silent) {
+                this._emit('save', wasCleared ? null : this._color);
+                wasCleared && this._emit('clear');
+            }
+
+            return this;
+        }
+
+        this._draftActive = false;
+        this._draftBaseline = null;
+        this._draftCleared = false;
+        this._invalidInput = null;
+
+        if (wasCleared) {
+
+            // _clearColor hides the panel and fires save(null) / clear
+            this._clearColor(silent);
+        } else {
+            this.applyColor(silent);
+
+            if (!silent) {
+                this.hide();
+            }
+        }
+
+        return this;
+    }
+
+    /**
+     * Discards the draft and restores the committed baseline, which may have
+     * been replaced by an external setColor call while the panel was open.
+     */
+    _draftCancel(keepOpen = false) {
+        const baseline = this._draftBaseline;
+
+        // With an always-visible panel there is no open/close cycle, so the
+        // session stays alive and simply resets to the committed baseline
+        const persistSession = this.options.showAlways;
+
+        if (!persistSession) {
+            this._draftActive = false;
+            this._draftBaseline = null;
+            this._draftCleared = false;
+        }
+
+        this._invalidInput = null;
+
+        if (baseline) {
+            this._color = baseline.clone();
+
+            if (!persistSession) {
+                this._lastColor = baseline.clone();
+            } else {
+                this._draftCleared = false;
+            }
+
+            // Control-sync must neither emit change-events nor reset the state
+            const recalc = this._recalc;
+            this._recalc = false;
+            this._syncControlsToColor();
+            this._recalc = recalc;
+
+            this._renderResultInput();
+        } else {
+
+            // The baseline is a committed clear
+            if (!persistSession) {
+                this._lastColor = null;
+            } else {
+                this._draftCleared = true;
+            }
+
+            this._root.interaction.result.value = '';
+        }
+
+        if (persistSession) {
+            this._refreshDraftPreview();
+        }
+
+        if (!this._initializingActive) {
+            this._emit('cancel');
+        }
+
+        if (!keepOpen && !persistSession) {
+            this.hide();
+        }
+
+        return this;
+    }
+
+    /**
+     * Marks the draft as a pending clear. The working color remains available
+     * on the sliders, but Save will commit null until a color is edited again.
+     */
+    _draftClear() {
+        this._draftCleared = true;
+        this._invalidInput = null;
+
+        // No color is selected, the empty field mirrors the placeholder preview
+        this._root.interaction.result.value = '';
+        this._refreshDraftPreview();
+    }
+
+    /**
+     * Applies text typed into the input field to the draft. Invalid text is
+     * retained in the field and never reaches sliders, preview or saved value.
+     * @returns {boolean} whether the entry could be parsed
+     */
+    _setDraftFromInput(str) {
+        const {values, type} = this._parseLocalColor(str);
+
+        if (!values) {
+            this._invalidInput = str;
+            return false;
+        }
+
+        this._invalidInput = null;
+
+        // Change selected color format, mirroring setColor
+        const utype = type.toUpperCase();
+        const {options} = this._root.interaction;
+        const target = options.find(el => el.getAttribute('data-type') === utype);
+
+        if (target && !target.hidden) {
+            for (const el of options) {
+                el.classList[el === target ? 'add' : 'remove']('active');
+            }
+        }
+
+        if (!this.setHSVA(...values, true)) {
+            return false;
+        }
+
+        // Refresh the text in the chosen representation
+        this.setColorRepresentation(utype);
+
+        // A valid entry resolves a pending clear and updates the live preview
+        this._draftCleared = false;
+        this._refreshDraftPreview();
+        return true;
+    }
+
+    /**
+     * Handles an external setColor call during an open draft-session: the
+     * external value becomes the new committed baseline while the uncommitted
+     * draft stays on screen.
+     */
+    _setExternalBaseline(string) {
+        const {button, preview} = this._root;
+
+        if (string === null) {
+            this._draftBaseline = null;
+            this._lastColor = null;
+
+            // The committed value is now a clear, reflect it on the button
+            if (!this.options.useAsButton) {
+                button.style.setProperty('--pcr-color', 'rgba(0, 0, 0, 0.15)');
+            }
+
+            button.classList.add('clear');
+            return true;
+        }
+
+        const {values} = this._parseLocalColor(string);
+
+        if (!values) {
+            return false;
+        }
+
+        this._draftBaseline = HSVaColor(...values);
+        this._lastColor = this._draftBaseline.clone();
+
+        // The external value is the new committed value: update button and the
+        // comparison preview while the draft (working color, sliders and text)
+        // remains untouched on screen
+        const workingColor = this._color;
+        this._color = this._draftBaseline.clone();
+        this._commitColorVisuals();
+        preview.lastColor.style.setProperty(
+            '--pcr-color',
+            this._draftBaseline.toRGBA().toString(0)
+        );
+        this._color = workingColor;
+
+        return true;
     }
 
     /**

@@ -275,6 +275,16 @@ const pickr = new Pickr({
     //   (from picker or palette), set to `false`.
     comparison: true,
 
+    // When enabled, opening the picker starts an explicit edit-session (draft mode):
+    // the sliders, swatches and the text field all edit a single, uncommitted draft
+    // while the committed color (and the button) stays untouched.
+    // - Save commits the draft exactly once,
+    // - Cancel (or closing the panel) restores the value present when the panel opened,
+    // - a setColor() call arriving while the panel is open only replaces the committed
+    //   baseline, the uncommitted draft remains visible and Cancel restores that baseline.
+    // When false, pickr keeps its original, immediate behavior.
+    draft: false,
+
     // Default color. If you're using a named color such as red, white ... set
     // a value for defaultRepresentation too as there is no button for named-colors.
     default: '#42445a',
@@ -363,6 +373,32 @@ const pickr = new Pickr({
     }
 });
 ```
+
+## Draft mode
+Set `draft: true` to treat every open panel as one explicit edit-session instead of
+applying each interaction to the saved color right away.
+
+* On open, the committed value is remembered as the session **baseline** and every
+  control — palette, hue / opacity sliders, swatches and the text field — edits the
+  same **draft** color. The button and the committed value do not change.
+* **Save** commits the draft once (`save` event) and closes the panel.
+* **Cancel**, pressing `Escape`, tapping outside or otherwise closing the panel
+  discards the draft and restores the baseline (`cancel` event).
+* A `setColor()` call while the panel is open (for example a theme switch from the
+  host application) replaces the committed **baseline** but leaves the uncommitted
+  draft on screen; a later Cancel restores that new baseline.
+* Switching between `HEX`, `RGBA`, `HSLA`, `HSVA` and `CMYK` only changes how the same
+  underlying color is displayed, so rounding never degrades the stored color.
+* Text that can not yet be parsed stays in the input field so it can be finished; it
+  never reaches the sliders, the preview or the saved value. Typing a valid color or
+  touching a slider resumes normal editing.
+* **Clear** marks a pending clear without closing: the field empties and Save commits
+  `null`, while picking or typing any color resolves it. Transparency works on the same
+  draft, and with `lockOpacity` the alpha channel stays at `1` and alpha-bearing input
+  is rejected.
+
+A runnable example including external theme switching lives in [`draft.html`](draft.html)
+(`www/draft.js`).
 
 ## Selection through a Shadow-DOM
 Example setup:
