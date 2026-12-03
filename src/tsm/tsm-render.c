@@ -75,7 +75,7 @@ tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 	iter = con->sb_pos;
 	k = 0;
 
-	if (con->sel_active) {
+	if (con->sel_active && !con->sel_tracking) {
 		if (!con->sel_start.line && con->sel_start.y == SELECTION_TOP)
 			in_sel = !in_sel;
 		if (!con->sel_end.line && con->sel_end.y == SELECTION_TOP)
@@ -98,7 +98,7 @@ tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 			k++;
 		}
 
-		if (con->sel_active) {
+		if (con->sel_active && !con->sel_tracking) {
 			if (con->sel_start.line == line ||
 			    (!con->sel_start.line &&
 			     con->sel_start.y == k - 1))
@@ -116,6 +116,8 @@ tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 		}
 
 		for (j = 0; j < con->size_x; ++j) {
+			bool track_sel = false;
+
 			if (j < line->size)
 				cell = &line->cells[j];
 			else
@@ -123,7 +125,19 @@ tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 
 			memcpy(&attr, &cell->attr, sizeof(attr));
 
-			if (con->sel_active) {
+			if (con->sel_active && con->sel_tracking) {
+				unsigned int lead = j;
+
+				/* a continuation cell shares the selection of
+				 * its wide glyph's leading cell */
+				if (j > 0 && j < line->size &&
+				    line->cells[j].width == 0 &&
+				    line->cells[j - 1].width == 2)
+					lead = j - 1;
+
+				track_sel = track_is_selected(con, line,
+							      lead);
+			} else if (con->sel_active) {
 				if (sel_start &&
 				    j == con->sel_start.x) {
 					was_sel = in_sel;
@@ -147,7 +161,7 @@ tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 			if (con->flags & TSM_SCREEN_INVERSE)
 				attr.inverse = !attr.inverse;
 
-			if (in_sel || was_sel) {
+			if (track_sel || in_sel || was_sel) {
 				was_sel = false;
 				attr.inverse = !attr.inverse;
 			}

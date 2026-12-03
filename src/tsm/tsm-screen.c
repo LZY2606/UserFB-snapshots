@@ -115,6 +115,7 @@ void screen_cell_init_generic(struct tsm_screen *con, struct cell *cell, struct 
 	cell->ch = 0;
 	cell->width = 1;
 	cell->age = con->age_cnt;
+	cell->track = 0;
 
 	memcpy(&cell->attr, attr, sizeof(cell->attr));
 }
@@ -122,6 +123,88 @@ void screen_cell_init_generic(struct tsm_screen *con, struct cell *cell, struct 
 void screen_cell_init(struct tsm_screen *con, struct cell *cell)
 {
 	screen_cell_init_generic(con, cell, &con->def_attr);
+}
+
+/* column of the leading cell of the glyph occupying @x */
+static unsigned int glyph_lead_col(struct line *line, unsigned int x)
+{
+	if (x > 0 && line->cells[x].width == 0 &&
+	    line->cells[x - 1].width == 2)
+		return x - 1;
+
+	return x;
+}
+
+/*
+ * Blank a single cell for erase/overwrite operations. If the cell belongs to
+ * a double-width glyph, the whole glyph is collapsed into two unwritten
+ * cells: the two display cells of a glyph must never survive an edit in a
+ * split state. Selection membership on the glyph is dropped as well.
+ */
+static void cell_blank(struct tsm_screen *con, struct line *line,
+		       unsigned int x)
+{
+	unsigned int lead;
+
+	if (x >= line->size)
+		return;
+
+	lead = glyph_lead_col(line, x);
+	if (lead != x || line->cells[x].width == 2) {
+		track_remove_at(con, line, lead);
+		screen_cell_init(con, &line->cells[lead]);
+		if (lead + 1 < line->size)
+			screen_cell_init(con, &line->cells[lead + 1]);
+		return;
+	}
+
+	track_remove_at(con, line, x);
+	screen_cell_init(con, &line->cells[x]);
+}
+
+/* invalidate a double-width glyph only if @x really belongs to one */
+static void wide_glyph_blank(struct tsm_screen *con, struct line *line,
+			     unsigned int x)
+{
+	if (x >= line->size)
+		return;
+
+	if (line->cells[x].width == 2 ||
+	    (x > 0 && line->cells[x].width == 0 &&
+	     line->cells[x - 1].width == 2))
+		cell_blank(con, line, x);
+}
+
+/*
+ * Shrink semantics keep the original clipping behavior (no line reflow), but
+ * every glyph cut by the new right edge is invalidated as a whole and its
+ * selection membership dies with it. Widening again does not resurrect it.
+ */
+static void screen_clip_width(struct tsm_screen *con, unsigned int width)
+{
+	struct line *line;
+	unsigned int j;
+
+	for (j = 0; j < con->line_num; ++j) {
+		line = con->main_lines[j];
+		if (width > 0 && width <= line->size)
+			wide_glyph_blank(con, line, width - 1);
+		track_line_clip(con, line, width);
+	}
+	for (j = 0; j < con->line_num; ++j) {
+		line = con->alt_lines[j];
+		if (width > 0 && width <= line->size)
+			wide_glyph_blank(con, line, width - 1);
+		track_line_clip(con, line, width);
+	}
+
+	line = con->sb_first;
+	while (line) {
+		if (width > 0 && width <= line->size)
+			wide_glyph_blank(con, line, width - 1);
+		track_line_clip(con, line, width);
+		line = line->next;
+	}
 }
 
 static int line_new(struct tsm_screen *con, struct line **out,
@@ -203,6 +286,9 @@ static void link_to_scrollback(struct tsm_screen *con, struct line *line)
 				con->sel_end.y = SELECTION_TOP;
 			}
 		}
+		/* the line object is destroyed, its identities must not leak
+		 * onto whatever cell memory is reused later */
+		track_forget_line(con, line);
 		line_free(line);
 		return;
 	}
@@ -250,6 +336,7 @@ static void link_to_scrollback(struct tsm_screen *con, struct line *line)
 				con->sel_end.y = SELECTION_TOP;
 			}
 		}
+		track_forget_line(con, tmp);
 		line_free(tmp);
 	}
 
@@ -306,6 +393,8 @@ static void screen_scroll_up(struct tsm_screen *con, unsigned int num)
 			link_to_scrollback(con, con->lines[pos]);
 		} else {
 			cache[i] = con->lines[pos];
+			/* the line is recycled as a blank bottom row */
+			track_forget_line(con, cache[i]);
 			for (j = 0; j < con->size_x; ++j)
 				screen_cell_init(con, &cache[i]->cells[j]);
 		}
@@ -365,6 +454,8 @@ static void screen_scroll_down(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->margin_bottom - i];
+		/* these line objects re-enter at the top as blank rows */
+		track_forget_line(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -405,19 +496,53 @@ static void screen_write(struct tsm_screen *con, unsigned int x,
 
 	if ((con->flags & TSM_SCREEN_INSERT_MODE) &&
 	    (int)x < ((int)con->size_x - len)) {
+		unsigned int mv = con->size_x - len - x;
+
+		/* a glyph whose continuation is the insertion point would be
+		 * split by the move, so collapse it first; a glyph starting at
+		 * the insertion point is moved whole */
+		if (x > 0 && line->cells[x].width == 0 &&
+		    line->cells[x - 1].width == 2)
+			cell_blank(con, line, x);
+
+		/* a wide glyph whose continuation would be pushed beyond the
+		 * right edge is invalidated as a whole */
+		for (i = x; i < x + mv; ++i) {
+			if (line->cells[i].width == 2 &&
+			    i + len + 1 >= con->size_x)
+				cell_blank(con, line, i);
+		}
+
 		line->age = con->age_cnt;
 		memmove(&line->cells[x + len], &line->cells[x],
-			sizeof(struct cell) * (con->size_x - len - x));
+			sizeof(struct cell) * mv);
+		track_line_insert(con, line, x, len, con->size_x);
+
+		/* the moved cells carry their identities along; the vacated
+		 * cells become unwritten */
+		for (i = 0; i < len; ++i)
+			screen_cell_init(con, &line->cells[x + i]);
 	}
+
+	/* overwriting any cell of an old wide glyph destroys the whole glyph;
+	 * the freshly written glyph never inherits an old selection */
+	if (x > 0 && line->cells[x].width == 0 &&
+	    line->cells[x - 1].width == 2)
+		cell_blank(con, line, x);
+	if (len == 2 && x + 1 < line->size && line->cells[x + 1].width == 2)
+		cell_blank(con, line, x + 1);
+	track_remove_at(con, line, glyph_lead_col(line, x));
 
 	line->cells[x].age = con->age_cnt;
 	line->cells[x].ch = ch;
 	line->cells[x].width = len;
+	line->cells[x].track = track_new_id(con);
 	memcpy(&line->cells[x].attr, attr, sizeof(*attr));
 
 	for (i = 1; i < len && i + x < con->size_x; ++i) {
 		line->cells[x + i].age = con->age_cnt;
 		line->cells[x + i].width = 0;
+		line->cells[x + i].track = 0;
 	}
 }
 
@@ -454,7 +579,7 @@ static void screen_erase_region(struct tsm_screen *con,
 			if (protect && line->cells[x_from].attr.protect)
 				continue;
 
-			screen_cell_init(con, &line->cells[x_from]);
+			cell_blank(con, line, x_from);
 		}
 		x_from = 0;
 	}
@@ -542,6 +667,10 @@ void tsm_screen_unref(struct tsm_screen *con)
 
 	llog_debug(con, "destroying screen");
 
+	/* tracking members reference line objects; drop them before any
+	 * line memory is freed */
+	track_clear(con);
+
 	for (i = 0; i < con->line_num; ++i) {
 		line_free(con->main_lines[i]);
 		line_free(con->alt_lines[i]);
@@ -550,6 +679,7 @@ void tsm_screen_unref(struct tsm_screen *con)
 	free(con->main_lines);
 	free(con->alt_lines);
 	free(con->tab_ruler);
+	free(con->track_members);
 	tsm_symbol_table_unref(con->sym_table);
 	tsm_screen_clear_sb(con);
 	free(con);
@@ -682,6 +812,12 @@ int tsm_screen_resize(struct tsm_screen *con, unsigned int x,
 
 	screen_inc_age(con);
 
+	/* shrink first, while the old geometry still describes the cells, so
+	 * glyphs cut by the new right edge and their selection membership are
+	 * invalidated before the padding area is cleared */
+	if (x < con->size_x)
+		screen_clip_width(con, x);
+
 	/* clear expansion/padding area */
 	start = x;
 	if (x > con->size_x)
@@ -811,6 +947,7 @@ void tsm_screen_set_max_sb(struct tsm_screen *con,
 				con->sel_end.y = SELECTION_TOP;
 			}
 		}
+		track_forget_line(con, line);
 		line_free(line);
 	}
 
@@ -833,6 +970,7 @@ void tsm_screen_clear_sb(struct tsm_screen *con)
 	for (iter = con->sb_first; iter; ) {
 		tmp = iter;
 		iter = iter->next;
+		track_forget_line(con, tmp);
 		line_free(tmp);
 	}
 
@@ -1005,6 +1143,14 @@ void tsm_screen_set_flags(struct tsm_screen *con, unsigned int flags)
 
 		/* save attributes of main screen when we switch to alt screen */
 		memcpy(&con->def_attr_main, &con->def_attr, sizeof(con->def_attr));
+
+		/* entering the alternate screen discards every selection; the
+		 * tracking mode itself stays enabled */
+		con->sel_active = false;
+		memset(&con->sel_start, 0, sizeof(con->sel_start));
+		memset(&con->sel_end, 0, sizeof(con->sel_end));
+		if (con->sel_tracking)
+			track_clear(con);
 	}
 
 	if (!(old & TSM_SCREEN_HIDE_CURSOR) &&
@@ -1034,6 +1180,14 @@ void tsm_screen_reset_flags(struct tsm_screen *con, unsigned int flags)
 	if ((old & TSM_SCREEN_ALTERNATE) && (flags & TSM_SCREEN_ALTERNATE)) {
 		con->age = con->age_cnt;
 		con->lines = con->main_lines;
+
+		/* leaving the alternate screen discards every selection; the
+		 * tracking mode itself stays enabled */
+		con->sel_active = false;
+		memset(&con->sel_start, 0, sizeof(con->sel_start));
+		memset(&con->sel_end, 0, sizeof(con->sel_end));
+		if (con->sel_tracking)
+			track_clear(con);
 	}
 
 	if ((old & TSM_SCREEN_HIDE_CURSOR) &&
@@ -1398,6 +1552,8 @@ void tsm_screen_insert_lines(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->margin_bottom - i];
+		/* the recycled line objects re-enter the region as blank rows */
+		track_forget_line(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -1438,6 +1594,8 @@ void tsm_screen_delete_lines(struct tsm_screen *con, unsigned int num)
 
 	for (i = 0; i < num; ++i) {
 		cache[i] = con->lines[con->cursor_y + i];
+		/* the recycled line objects re-enter the region as blank rows */
+		track_forget_line(con, cache[i]);
 		for (j = 0; j < con->size_x; ++j)
 			screen_cell_init(con, &cache[i]->cells[j]);
 	}
@@ -1458,7 +1616,8 @@ SHL_EXPORT
 void tsm_screen_insert_chars(struct tsm_screen *con, unsigned int num)
 {
 	struct cell *cells;
-	unsigned int max, mv, i;
+	struct line *line;
+	unsigned int max, mv, i, x;
 
 	if (!con || !num || !con->size_y || !con->size_x)
 		return;
@@ -1472,26 +1631,43 @@ void tsm_screen_insert_chars(struct tsm_screen *con, unsigned int num)
 	if (con->cursor_y >= con->size_y)
 		con->cursor_y = con->size_y - 1;
 
-	max = con->size_x - con->cursor_x;
+	x = con->cursor_x;
+	max = con->size_x - x;
 	if (num > max)
 		num = max;
 	mv = max - num;
 
-	cells = con->lines[con->cursor_y]->cells;
+	line = con->lines[con->cursor_y];
+	cells = line->cells;
+
+	/* an insertion point on a continuation cell would split the wide
+	 * glyph to its left; an insertion on its lead moves the whole glyph */
+	if (x > 0 && cells[x].width == 0 && cells[x - 1].width == 2)
+		cell_blank(con, line, x);
+
+	/* wide glyphs pushed partially beyond the right edge are invalidated
+	 * completely instead of leaving a width-2 lead without a continuation */
+	for (i = x; i < x + mv; ++i) {
+		if (cells[i].width == 2 && i + num + 1 >= con->size_x)
+			cell_blank(con, line, i);
+	}
+
 	if (mv)
-		memmove(&cells[con->cursor_x + num],
-			&cells[con->cursor_x],
+		memmove(&cells[x + num], &cells[x],
 			mv * sizeof(*cells));
 
+	track_line_insert(con, line, x, num, con->size_x);
+
 	for (i = 0; i < num; ++i)
-		screen_cell_init(con, &cells[con->cursor_x + i]);
+		screen_cell_init(con, &cells[x + i]);
 }
 
 SHL_EXPORT
 void tsm_screen_delete_chars(struct tsm_screen *con, unsigned int num)
 {
 	struct cell *cells;
-	unsigned int max, mv, i;
+	struct line *line;
+	unsigned int max, mv, i, x;
 
 	if (!con || !num || !con->size_y || !con->size_x)
 		return;
@@ -1505,19 +1681,28 @@ void tsm_screen_delete_chars(struct tsm_screen *con, unsigned int num)
 	if (con->cursor_y >= con->size_y)
 		con->cursor_y = con->size_y - 1;
 
-	max = con->size_x - con->cursor_x;
+	x = con->cursor_x;
+	max = con->size_x - x;
 	if (num > max)
 		num = max;
 	mv = max - num;
 
-	cells = con->lines[con->cursor_y]->cells;
+	line = con->lines[con->cursor_y];
+	cells = line->cells;
+
+	/* any wide glyph touching the deleted range collapses entirely; this
+	 * also catches a glyph whose continuation is the first deleted cell */
+	for (i = x; i < x + num; ++i)
+		wide_glyph_blank(con, line, i);
+
 	if (mv)
-		memmove(&cells[con->cursor_x],
-			&cells[con->cursor_x + num],
+		memmove(&cells[x], &cells[x + num],
 			mv * sizeof(*cells));
 
+	track_line_delete(con, line, x, num);
+
 	for (i = 0; i < num; ++i)
-		screen_cell_init(con, &cells[con->cursor_x + mv + i]);
+		screen_cell_init(con, &cells[x + mv + i]);
 }
 
 SHL_EXPORT

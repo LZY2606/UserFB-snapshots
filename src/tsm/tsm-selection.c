@@ -48,6 +48,13 @@
  * support. If the client supports the mouse-protocol, then it can also control
  * a separate screen-selection which is always inside of the actual screen. This
  * is a totally different selection.
+ *
+ * Two selection models coexist:
+ *   - the classic coordinate model (default): a continuous cell rectangle
+ *     between two screen positions;
+ *   - the glyph-following tracking model enabled through
+ *     tsm_screen_selection_set_tracking(): the selection is a set of glyph
+ *     identities that survives ICH/DCH edits, line edits and scrolling.
  */
 
 #include <errno.h>
@@ -60,6 +67,187 @@
 #include "shl-llog.h"
 
 #define LLOG_SUBSYSTEM "tsm-selection"
+
+/*
+ * Tracking selection helpers
+ */
+
+uint64_t track_new_id(struct tsm_screen *con)
+{
+	/* 0 is the "unwritten" identity and must never be handed out */
+	if (!++con->track_next)
+		++con->track_next;
+	return con->track_next;
+}
+
+void track_clear(struct tsm_screen *con)
+{
+	free(con->track_members);
+	con->track_members = NULL;
+	con->track_count = 0;
+	con->track_cap = 0;
+	con->track_anchor.valid = false;
+	con->track_anchor.id = 0;
+	con->track_drag_valid = false;
+}
+
+static int track_grow(struct tsm_screen *con)
+{
+	struct sel_track *tmp;
+	size_t cap;
+
+	if (con->track_count < con->track_cap)
+		return 0;
+
+	cap = con->track_cap ? con->track_cap * 2 : 8;
+	tmp = realloc(con->track_members, cap * sizeof(*tmp));
+	if (!tmp)
+		return -ENOMEM;
+
+	con->track_members = tmp;
+	con->track_cap = cap;
+	return 0;
+}
+
+static void track_drop(struct tsm_screen *con, size_t idx)
+{
+	struct sel_track *m = &con->track_members[idx];
+
+	if (con->track_anchor.valid && con->track_anchor.id == m->id)
+		con->track_anchor.valid = false;
+
+	con->track_members[idx] =
+		con->track_members[con->track_count - 1];
+	--con->track_count;
+}
+
+static void track_add(struct tsm_screen *con, struct line *line,
+		      unsigned int x, uint64_t id)
+{
+	size_t i;
+
+	if (track_grow(con))
+		return;
+
+	/* duplicates are harmless but useless */
+	for (i = 0; i < con->track_count; ++i) {
+		if (con->track_members[i].line == line &&
+		    con->track_members[i].x == x)
+			return;
+	}
+
+	con->track_members[con->track_count].line = line;
+	con->track_members[con->track_count].x = x;
+	con->track_members[con->track_count].id = id;
+	++con->track_count;
+}
+
+void track_remove_at(struct tsm_screen *con, struct line *line,
+		     unsigned int x)
+{
+	size_t i = 0;
+
+	if (!con->track_count)
+		return;
+
+	while (i < con->track_count) {
+		if (con->track_members[i].line == line &&
+		    con->track_members[i].x == x)
+			track_drop(con, i);
+		else
+			++i;
+	}
+}
+
+void track_line_delete(struct tsm_screen *con, struct line *line,
+		       unsigned int from, unsigned int num)
+{
+	size_t i = 0;
+
+	while (i < con->track_count) {
+		struct sel_track *m = &con->track_members[i];
+
+		if (m->line != line) {
+			++i;
+		} else if (m->x >= from + num) {
+			m->x -= num;
+			++i;
+		} else if (m->x >= from) {
+			track_drop(con, i);
+		} else {
+			++i;
+		}
+	}
+}
+
+void track_line_insert(struct tsm_screen *con, struct line *line,
+		       unsigned int from, unsigned int num,
+		       unsigned int width)
+{
+	size_t i = 0;
+
+	while (i < con->track_count) {
+		struct sel_track *m = &con->track_members[i];
+
+		if (m->line != line || m->x < from) {
+			++i;
+			continue;
+		}
+
+		m->x += num;
+		if (m->x >= width)
+			track_drop(con, i);
+		else
+			++i;
+	}
+}
+
+void track_line_clip(struct tsm_screen *con, struct line *line,
+		     unsigned int width)
+{
+	size_t i = 0;
+
+	while (i < con->track_count) {
+		if (con->track_members[i].line == line &&
+		    con->track_members[i].x >= width)
+			track_drop(con, i);
+		else
+			++i;
+	}
+}
+
+void track_forget_line(struct tsm_screen *con, struct line *line)
+{
+	size_t i = 0;
+
+	while (i < con->track_count) {
+		if (con->track_members[i].line == line)
+			track_drop(con, i);
+		else
+			++i;
+	}
+}
+
+bool track_is_selected(struct tsm_screen *con, struct line *line,
+		       unsigned int x)
+{
+	size_t i;
+
+	if (!con->sel_tracking || !con->sel_active)
+		return false;
+
+	for (i = 0; i < con->track_count; ++i) {
+		if (con->track_members[i].line == line &&
+		    con->track_members[i].x == x)
+			return true;
+	}
+
+	return false;
+}
+
+/*
+ * Classic coordinate based selection
+ */
 
 static void selection_set(struct tsm_screen *con, struct selection_pos *sel,
 			  unsigned int x, unsigned int y)
@@ -120,6 +308,28 @@ static void word_select(struct tsm_screen *con,
 }
 
 SHL_EXPORT
+void tsm_screen_selection_set_tracking(struct tsm_screen *con, bool enabled)
+{
+	if (!con)
+		return;
+
+	/* repeating the active mode must not disturb the selection */
+	if (con->sel_tracking == enabled)
+		return;
+
+	con->sel_tracking = enabled;
+
+	screen_inc_age(con);
+	/* TODO: more sophisticated ageing */
+	con->age = con->age_cnt;
+
+	con->sel_active = false;
+	memset(&con->sel_start, 0, sizeof(con->sel_start));
+	memset(&con->sel_end, 0, sizeof(con->sel_end));
+	track_clear(con);
+}
+
+SHL_EXPORT
 void tsm_screen_selection_reset(struct tsm_screen *con)
 {
 	if (!con)
@@ -130,6 +340,322 @@ void tsm_screen_selection_reset(struct tsm_screen *con)
 	con->age = con->age_cnt;
 
 	con->sel_active = false;
+	if (con->sel_tracking)
+		track_clear(con);
+}
+
+/*
+ * Tracking selection implementation
+ */
+
+/* resolve a viewport row (0 = topmost row of the current scrollback view) to
+ * its line object */
+static struct line *viewport_line(struct tsm_screen *con, unsigned int y)
+{
+	struct line *pos = con->sb_pos;
+
+	while (y && pos) {
+		--y;
+		pos = pos->next;
+	}
+
+	if (pos)
+		return pos;
+
+	return con->lines[y];
+}
+
+/* normalize a cell position to the leading cell of its glyph */
+static unsigned int glyph_lead(struct line *line, unsigned int x)
+{
+	if (x > 0 && line->cells[x].width == 0 &&
+	    line->cells[x - 1].width == 2)
+		return x - 1;
+
+	return x;
+}
+
+static bool line_is_main(struct tsm_screen *con, struct line *line)
+{
+	unsigned int i;
+	struct line **table;
+
+	table = (con->flags & TSM_SCREEN_ALTERNATE) ? con->lines
+						    : con->main_lines;
+	for (i = 0; i < con->line_num; ++i) {
+		if (table[i] == line)
+			return true;
+	}
+
+	return false;
+}
+
+static int line_index(struct tsm_screen *con, struct line *line)
+{
+	unsigned int i;
+	struct line **table;
+
+	table = (con->flags & TSM_SCREEN_ALTERNATE) ? con->lines
+						    : con->main_lines;
+	for (i = 0; i < con->line_num; ++i) {
+		if (table[i] == line)
+			return (int)i;
+	}
+
+	return -1;
+}
+
+/* order lines from oldest scrollback to newest main-screen row */
+static int line_cmp(struct tsm_screen *con, struct line *a, struct line *b)
+{
+	bool a_sb, b_sb;
+	int ai, bi;
+
+	if (a == b)
+		return 0;
+
+	a_sb = !line_is_main(con, a);
+	b_sb = !line_is_main(con, b);
+
+	if (a_sb && b_sb)
+		return a->sb_id < b->sb_id ? -1 : 1;
+	if (a_sb)
+		return -1;
+	if (b_sb)
+		return 1;
+
+	ai = line_index(con, a);
+	bi = line_index(con, b);
+	if (ai == bi)
+		return 0;
+
+	return ai < bi ? -1 : 1;
+}
+
+static struct line *line_next(struct tsm_screen *con, struct line *line)
+{
+	int idx;
+
+	if (!line_is_main(con, line)) {
+		if (line->next)
+			return line->next;
+		return (con->flags & TSM_SCREEN_ALTERNATE) ? NULL
+							   : con->main_lines[0];
+	}
+
+	idx = line_index(con, line);
+	if (idx < 0 || idx + 1 >= (int)con->line_num)
+		return NULL;
+
+	return (con->flags & TSM_SCREEN_ALTERNATE) ?
+		       con->lines[idx + 1] :
+		       con->main_lines[idx + 1];
+}
+
+static struct line *line_prev(struct tsm_screen *con, struct line *line)
+{
+	int idx;
+
+	if (!line_is_main(con, line))
+		return line->prev;
+
+	idx = line_index(con, line);
+	if (idx > 0) {
+		return (con->flags & TSM_SCREEN_ALTERNATE) ?
+			       con->lines[idx - 1] :
+			       con->main_lines[idx - 1];
+	}
+
+	return (con->flags & TSM_SCREEN_ALTERNATE) ? NULL : con->sb_last;
+}
+
+static struct sel_track *track_find_anchor(struct tsm_screen *con)
+{
+	size_t i;
+
+	if (!con->track_anchor.valid)
+		return NULL;
+
+	for (i = 0; i < con->track_count; ++i) {
+		if (con->track_members[i].id == con->track_anchor.id)
+			return &con->track_members[i];
+	}
+
+	return NULL;
+}
+
+/* rebuild the member set as every written glyph in the inclusive range
+ * between the anchor glyph and the target position */
+static void track_reselect(struct tsm_screen *con,
+			   struct sel_track *anchor,
+			   struct line *tline, unsigned int tx)
+{
+	struct line *cur, *end;
+	int dir;
+	unsigned int c0, c1, x;
+
+	con->track_count = 0;
+
+	if (line_cmp(con, anchor->line, tline) <= 0) {
+		cur = anchor->line;
+		end = tline;
+		dir = 1;
+	} else {
+		cur = tline;
+		end = anchor->line;
+		dir = -1;
+	}
+
+	while (cur) {
+		c0 = 0;
+		c1 = con->size_x - 1;
+
+		if (cur == anchor->line) {
+			if (cur == tline) {
+				c0 = anchor->x < tx ? anchor->x : tx;
+				c1 = anchor->x > tx ? anchor->x : tx;
+			} else {
+				c0 = anchor->x;
+			}
+		}
+		if (cur == tline && cur != anchor->line)
+			c1 = tx;
+
+		if (c1 >= cur->size)
+			c1 = cur->size - 1;
+		if (c0 < cur->size) {
+			for (x = c0; x <= c1; ++x) {
+				if (cur->cells[x].ch && cur->cells[x].width)
+					track_add(con, cur, x,
+						  cur->cells[x].track);
+			}
+		}
+
+		if (cur == end)
+			break;
+
+		cur = dir > 0 ? line_next(con, cur) : line_prev(con, cur);
+	}
+}
+
+static void tracking_start(struct tsm_screen *con,
+			   unsigned int posx, unsigned int posy)
+{
+	struct line *line;
+
+	track_clear(con);
+	con->sel_active = true;
+
+	line = viewport_line(con, posy);
+	if (!line || posx >= line->size)
+		return;
+
+	/* a press on a continuation cell belongs to the wide glyph's lead */
+	posx = glyph_lead(line, posx);
+	if (!line->cells[posx].ch)
+		return;
+
+	if (!line->cells[posx].track)
+		return;
+
+	con->track_anchor.valid = true;
+	con->track_anchor.id = line->cells[posx].track;
+	con->track_drag_valid = true;
+	track_add(con, line, posx, line->cells[posx].track);
+}
+
+static void tracking_target(struct tsm_screen *con,
+			    unsigned int posx, unsigned int posy)
+{
+	struct line *tline;
+	struct sel_track *anchor;
+	unsigned int tx;
+
+	/* an unwritten start swallows every target until the next start */
+	if (!con->track_drag_valid)
+		return;
+
+	tline = viewport_line(con, posy);
+	if (!tline || posx >= tline->size)
+		return;
+
+	anchor = track_find_anchor(con);
+	if (!anchor) {
+		/* the original start glyph is gone: the target becomes the
+		 * new start */
+		con->track_count = 0;
+		if (!tline->cells[posx].ch) {
+			con->track_anchor.valid = false;
+			return;
+		}
+
+		tx = glyph_lead(tline, posx);
+		con->track_anchor.valid = true;
+		con->track_anchor.id = tline->cells[tx].track;
+		track_add(con, tline, tx, tline->cells[tx].track);
+		return;
+	}
+
+	/* a target on a continuation cell means the whole wide glyph */
+	tx = glyph_lead(tline, posx);
+
+	track_reselect(con, anchor, tline, tx);
+}
+
+static void tracking_word(struct tsm_screen *con,
+			  unsigned int posx, unsigned int posy)
+{
+	int start, end;
+	struct line *line;
+	unsigned int x;
+
+	con->sel_active = true;
+	track_clear(con);
+
+	line = viewport_line(con, posy);
+	if (!line || posx >= line->size)
+		return;
+
+	/* keep the exact word-boundary rules of the classic implementation */
+	if (line->cells[posx].ch == ' ')
+		return;
+
+	for (start = posx; start >= 0; --start) {
+		if (line->cells[start].ch == ' ') {
+			++start;
+			break;
+		}
+	}
+	if (start < 0)
+		start = 0;
+
+	for (end = posx; end < line->size; ++end) {
+		if (line->cells[end].ch == ' ' ||
+		    line->cells[end].ch == '\n' ||
+		    line->cells[end].ch == '\0') {
+			--end;
+			break;
+		}
+	}
+	if (end >= line->size)
+		end = line->size - 1;
+
+	/* convert the coordinate range into whole-glyph members */
+	start = glyph_lead(line, start);
+	if (line->cells[end].width == 0)
+		end = glyph_lead(line, end);
+
+	if (end < start)
+		return;
+
+	con->track_anchor.valid = true;
+	con->track_anchor.id = line->cells[start].track;
+	con->track_drag_valid = true;
+
+	for (x = start; x <= (unsigned int)end; ++x) {
+		if (line->cells[x].ch && line->cells[x].width)
+			track_add(con, line, x, line->cells[x].track);
+	}
 }
 
 SHL_EXPORT
@@ -143,6 +669,11 @@ void tsm_screen_selection_start(struct tsm_screen *con,
 	screen_inc_age(con);
 	/* TODO: more sophisticated ageing */
 	con->age = con->age_cnt;
+
+	if (con->sel_tracking) {
+		tracking_start(con, posx, posy);
+		return;
+	}
 
 	con->sel_active = true;
 	selection_set(con, &con->sel_start, posx, posy);
@@ -161,6 +692,11 @@ void tsm_screen_selection_target(struct tsm_screen *con,
 	/* TODO: more sophisticated ageing */
 	con->age = con->age_cnt;
 
+	if (con->sel_tracking) {
+		tracking_target(con, posx, posy);
+		return;
+	}
+
 	selection_set(con, &con->sel_end, posx, posy);
 }
 
@@ -176,8 +712,17 @@ void tsm_screen_selection_word(struct tsm_screen *con,
 	/* TODO: more sophisticated ageing */
 	con->age = con->age_cnt;
 
+	if (con->sel_tracking) {
+		tracking_word(con, posx, posy);
+		return;
+	}
+
 	word_select(con, posx, posy);
 }
+
+/*
+ * Classic copy implementation
+ */
 
 /* calculates the line length from the beginning to the last non zero character */
 static unsigned int calc_line_len(struct line *line)
@@ -333,7 +878,7 @@ static int selection_count_lines_sb(struct tsm_screen *con, struct selection_pos
 /*
  * Counts the lines a normalized selection selects on the screen
  *
- * Does not count the lines selected in the scroll back buffer
+ * Does not count lines selected in the scroll back buffer
  */
 static int selection_count_lines(struct selection_pos *start, struct selection_pos *end)
 {
@@ -462,6 +1007,133 @@ static int copy_lines(struct tsm_screen *con, struct selection_pos *start, struc
 	return pos;
 }
 
+struct track_order {
+	struct line *line;
+	unsigned int x;
+	uint64_t id;
+};
+
+static int track_order_cmp(struct tsm_screen *con,
+			   const struct track_order *a,
+			   const struct track_order *b)
+{
+	int c;
+
+	c = line_cmp(con, a->line, b->line);
+	if (c)
+		return c;
+
+	return a->x < b->x ? -1 : a->x > b->x ? 1 : 0;
+}
+
+static void track_order_sort(struct tsm_screen *con,
+			     struct track_order *a, size_t n)
+{
+	/* iterative quicksort with insertion-sort tails; the member set is
+	 * usually far smaller than the whole grid */
+	struct { size_t lo, hi; } stack[64];
+	size_t sp = 0, lo, hi, i, j, pivot;
+	struct track_order tmp, pv;
+
+	if (n < 2)
+		return;
+
+	stack[sp++] = (typeof(stack[0])){ 0, n - 1 };
+	while (sp) {
+		--sp;
+		lo = stack[sp].lo;
+		hi = stack[sp].hi;
+		if (hi - lo < 8)
+			continue;
+
+		pivot = lo + (hi - lo) / 2;
+		pv = a[pivot];
+		i = lo;
+		j = hi;
+		while (i <= j) {
+			while (track_order_cmp(con, &a[i], &pv) < 0)
+				++i;
+			while (track_order_cmp(con, &a[j], &pv) > 0)
+				--j;
+			if (i <= j) {
+				tmp = a[i];
+				a[i] = a[j];
+				a[j] = tmp;
+				++i;
+				--j;
+			}
+		}
+
+		if (j > lo && sp < sizeof(stack) / sizeof(*stack))
+			stack[sp++] = (typeof(stack[0])){ lo, j };
+		if (i < hi && sp < sizeof(stack) / sizeof(*stack))
+			stack[sp++] = (typeof(stack[0])){ i, hi };
+	}
+
+	for (i = 1; i < n; ++i) {
+		tmp = a[i];
+		j = i;
+		while (j > 0 && track_order_cmp(con, &a[j - 1], &tmp) > 0) {
+			a[j] = a[j - 1];
+			--j;
+		}
+		a[j] = tmp;
+	}
+}
+
+static int tracking_copy(struct tsm_screen *con, char **out)
+{
+	struct track_order *order;
+	size_t i, n;
+	int pos = 0;
+	size_t need;
+	char *buf;
+	struct line *prev_line = NULL;
+
+	/* at most 4 UTF-8 bytes per glyph plus one LF per contributing line */
+	need = con->track_count * 5 + 1;
+	buf = malloc(need);
+	order = malloc(con->track_count * sizeof(*order));
+	if (!buf || !order) {
+		free(buf);
+		free(order);
+		return -ENOMEM;
+	}
+
+	/* sort a private copy so reading the selection never changes state */
+	n = 0;
+	for (i = 0; i < con->track_count; ++i) {
+		order[n] = (struct track_order){
+			.line = con->track_members[i].line,
+			.x = con->track_members[i].x,
+			.id = con->track_members[i].id,
+		};
+		++n;
+	}
+	track_order_sort(con, order, n);
+
+	for (i = 0; i < n; ++i) {
+		struct line *line = order[i].line;
+		unsigned int x = order[i].x;
+
+		/* skip a member whose glyph was replaced since it was marked */
+		if (x >= line->size || !line->cells[x].ch ||
+		    line->cells[x].track != order[i].id)
+			continue;
+
+		if (prev_line && prev_line != line)
+			buf[pos++] = '\n';
+		prev_line = line;
+
+		pos += tsm_ucs4_to_utf8(line->cells[x].ch, buf + pos);
+	}
+
+	free(order);
+	buf[pos] = '\0';
+	*out = buf;
+	return pos;
+}
+
 SHL_EXPORT
 int tsm_screen_selection_copy(struct tsm_screen *con, char **out)
 {
@@ -477,6 +1149,15 @@ int tsm_screen_selection_copy(struct tsm_screen *con, char **out)
 
 	if (!con->sel_active) {
 		return -ENOENT;
+	}
+
+	if (con->sel_tracking) {
+		if (!con->track_count) {
+			*out = strdup("");
+			return *out ? 0 : -ENOMEM;
+		}
+
+		return tracking_copy(con, out);
 	}
 
 	/*

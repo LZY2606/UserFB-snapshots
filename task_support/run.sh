@@ -6,7 +6,7 @@ if [[ $mode == target ]]; then test -s test/tracking_selection.c; fi
 bash task_support/build.sh
 if [[ $mode == target ]]; then
   ${CC:-cc} -std=gnu99 -D_GNU_SOURCE -I . -I src/tsm -I src/shared task_support/driver.c test/tracking_selection.c .task-build/*.o -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/tsm-task.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

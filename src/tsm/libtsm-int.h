@@ -84,6 +84,8 @@ struct cell {
 	unsigned int width;		/* character width */
 	struct tsm_screen_attr attr;	/* cell attributes */
 	tsm_age_t age;			/* age of the single cell */
+	uint64_t track;			/* glyph identity for tracking selections,
+					 * 0 if unwritten */
 };
 
 struct line {
@@ -101,6 +103,25 @@ struct selection_pos {
 	struct line *line;
 	unsigned int x;
 	int y;
+};
+
+/*
+ * A single member of a tracking selection. Glyphs are identified by the
+ * line object they live on and the column of their leading cell. Horizontal
+ * edits update the column, vertical edits and scrollback movement keep the
+ * line pointer valid. A glyph stops being a member only when it is erased,
+ * overwritten or clipped away.
+ */
+struct sel_track {
+	struct line *line;
+	unsigned int x;
+	uint64_t id;		/* glyph identity captured at selection time */
+};
+
+/* The drag anchor remembers the glyph identity given to selection_start. */
+struct sel_anchor {
+	bool valid;
+	uint64_t id;
 };
 
 struct tsm_screen {
@@ -155,9 +176,50 @@ struct tsm_screen {
 	bool sel_active;
 	struct selection_pos sel_start;
 	struct selection_pos sel_end;
+
+	/* glyph-following ("tracking") selection */
+	bool sel_tracking;		/* tracking mode enabled */
+	uint64_t track_next;		/* next glyph identity to assign */
+	struct sel_track *track_members; /* surviving selected glyphs */
+	size_t track_count;
+	size_t track_cap;
+	struct sel_anchor track_anchor; /* glyph of the latest start */
+	bool track_drag_valid;		 /* the latest start hit a written
+					  * glyph; an unwritten start swallows
+					  * targets until the next start */
 };
 
 void screen_cell_init(struct tsm_screen *con, struct cell *cell);
+
+/* tracking selection helpers (implemented in tsm-selection.c) */
+
+/* drop every tracking reference to glyphs on @line at column @x (a wide
+ * glyph is removed through either of its cells) */
+void track_remove_at(struct tsm_screen *con, struct line *line,
+		     unsigned int x);
+/* rebase tracking member columns after cells in [from, from+num) were
+ * removed from @line: members left of @from stay, the rest shift left */
+void track_line_delete(struct tsm_screen *con, struct line *line,
+		       unsigned int from, unsigned int num);
+/* rebase tracking member columns after @num blank cells were inserted at
+ * @from on @line: members at or right of @from shift right, members pushed
+ * beyond the screen width are dropped */
+void track_line_insert(struct tsm_screen *con, struct line *line,
+		       unsigned int from, unsigned int num,
+		       unsigned int width);
+/* drop tracking members whose glyph was clipped when the screen width
+ * became @width */
+void track_line_clip(struct tsm_screen *con, struct line *line,
+		     unsigned int width);
+/* forget all tracking state on @line (the line object is going away) */
+void track_forget_line(struct tsm_screen *con, struct line *line);
+/* clear tracking members and the drag anchor */
+void track_clear(struct tsm_screen *con);
+/* assign a fresh glyph identity to a newly written glyph and return it */
+uint64_t track_new_id(struct tsm_screen *con);
+/* true if the glyph starting at (@line, @x) is currently selected */
+bool track_is_selected(struct tsm_screen *con, struct line *line,
+		       unsigned int x);
 
 void tsm_screen_set_opts(struct tsm_screen *scr, unsigned int opts);
 void tsm_screen_reset_opts(struct tsm_screen *scr, unsigned int opts);

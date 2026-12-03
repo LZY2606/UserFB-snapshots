@@ -265,6 +265,29 @@ void tsm_screen_selection_word(struct tsm_screen *con,
 			       unsigned int posy);
 int tsm_screen_selection_copy(struct tsm_screen *con, char **out);
 
+/*
+ * Enable or disable glyph-following ("tracking") selections.
+ *
+ * With tracking disabled (the default), selections keep the screen
+ * coordinates given to tsm_screen_selection_start() and
+ * tsm_screen_selection_target() and highlight a continuous rectangle of
+ * cells.
+ *
+ * With tracking enabled, a selection instead remembers the glyphs that were
+ * actually written at selection time. Subsequent ICH/DCH edits, line edits
+ * and scrolling move the highlight and the copy eligibility together with
+ * those glyphs. Newly inserted blank cells and glyphs written later do not
+ * join the selection; overwriting or erasing a glyph removes it. Wide
+ * glyphs always move or disappear as a whole.
+ *
+ * Switching the mode clears the current selection and the drag anchor;
+ * calling this function with the mode already active is a no-op. The mode
+ * itself survives entering or leaving the alternate screen, although doing
+ * so still clears the selection.
+ */
+void tsm_screen_selection_set_tracking(struct tsm_screen *con,
+				       bool enabled);
+
 tsm_age_t tsm_screen_draw(struct tsm_screen *con, tsm_screen_draw_cb draw_cb,
 			  void *data);
 
