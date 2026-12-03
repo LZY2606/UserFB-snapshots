@@ -1,0 +1,2 @@
+import assert from 'node:assert/strict';
+const {default:dayjs}=await import('../src/index.js');const {default:customParseFormat}=await import('../src/plugin/customParseFormat/index.js');dayjs.extend(customParseFormat);const d=dayjs('2026-12-01','YYYY-MM-DD',true);assert.equal(d.isValid(),true);assert.equal(d.add(1,'month').format('YYYY-MM-DD'),'2027-01-01');assert.equal(d.startOf('month').date(),1);assert.equal(dayjs('2026-02-31','YYYY-MM-DD',true).isValid(),false);console.log('PRODUCTION_BASELINE_OK');
