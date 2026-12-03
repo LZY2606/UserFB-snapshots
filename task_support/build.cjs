@@ -1,0 +1,1 @@
+const ts=require('./typescript.cjs');const path=require('node:path');const p=ts.createProgram(['src/immer.ts','src/plugins/patches.ts','src/plugins/mapset.ts'],{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,rootDir:'src',outDir:'.task-build',noEmitOnError:false,skipLibCheck:true});const r=p.emit();if(r.emitSkipped)process.exit(1);
