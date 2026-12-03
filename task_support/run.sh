@@ -6,7 +6,10 @@ export GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off
 export GOCACHE="${TMPDIR:-/tmp}/task-graphql-go-cache"
 if [[ $mode == target ]]; then
   test -s incremental_test.go
-  output_log=$(mktemp)
+  # Use a template under TMPDIR: bare `mktemp` falls back to the OS user
+  # temp dir (e.g. /var/folders/... on macOS), which may be unwritable in
+  # sandboxed runs. The template form is portable across macOS and Linux.
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-graphql-incremental.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test -count=1 -v -timeout=60s . -run '^TestIncremental(Delivery|CancelBubble|Isolation)$' >"$output_log" 2>&1
