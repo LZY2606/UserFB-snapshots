@@ -535,8 +535,10 @@ function MultiDragPlugin() {
 				if (!sortable || !sortable.options.multiDrag || ~multiDragElements.indexOf(el)) return;
 				if (multiDragSortable && multiDragSortable !== sortable) {
 					multiDragSortable.multiDrag._deselectMultiDrag();
-					multiDragSortable = sortable;
 				}
+				// Always track the owning sortable, so implicit deselect and
+				// destroy-time cleanup apply to selections made through this util
+				multiDragSortable = sortable;
 				toggleClass(el, sortable.options.selectedClass, true);
 				multiDragElements.push(el);
 			},
