@@ -1353,6 +1353,7 @@ export interface Next_ChoiceStateNodeConfig<
   always?: never;
   output?: never;
   target?: never;
+  defer?: never;
 }
 
 /** @public Referenced by emitted declarations of `Next_StateNodeConfig`. */
@@ -1684,6 +1685,33 @@ export interface Next_RegularStateNodeConfig<
    * property.
    */
   tags?: TTag[];
+  /**
+   * External event types to defer while this state entry is active.
+   *
+   * An event whose type is listed here and is not handled by any enabled
+   * transition in the active branch is stashed for this state entry instead
+   * of being reported as unhandled. Along the active hierarchy, the innermost
+   * state declaring the event owns the stash. When the owning state truly
+   * exits, the stashed records are re-delivered in arrival order to the
+   * actor's mailbox tail, scoped to the owning parallel region when one
+   * exists.
+   *
+   * This is not a pause switch for the whole actor: events handled by other
+   * regions or transitions still process normally. Internal raises,
+   * completion events, error events and timer events never enter the
+   * mechanism; stopping the actor discards all pending records.
+   *
+   * @example
+   * ```ts
+   * states: {
+   *   editor: {
+   *     defer: ['SAVE', 'OPEN'],
+   *     on: { CLOSE: { target: 'nextPage' } }
+   *   }
+   * }
+   * ```
+   */
+  defer?: readonly string[];
   /** A text description of the state node */
   description?: string;
 

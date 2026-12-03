@@ -175,6 +175,8 @@ export interface StateNodeJSON {
   target?: string | [string, ...string[]];
   output?: unknown;
   context?: Record<string, unknown>;
+  /** External event types deferred by this state (see the `defer` config). */
+  defer?: string[];
 }
 
 /**
@@ -526,7 +528,8 @@ const stateNodeJSONKeys = [
   'history',
   'target',
   'output',
-  'context'
+  'context',
+  'defer'
 ];
 
 const machineJSONOnlyKeys = [
@@ -1247,6 +1250,7 @@ export function machineFromJSON(
       target: node.target,
       description: node.description,
       tags: node.tags,
+      defer: node.defer,
       input: node.input,
       timeout: getDurationConfig(node.timeout, `${path}.timeout`),
       states: node.states

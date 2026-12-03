@@ -387,6 +387,11 @@
             { "type": "array", "items": { "type": "string" } }
           ]
         },
+        "defer": {
+          "type": "array",
+          "description": "External event types stashed for this state entry when no active branch transition handles them; re-delivered to the release region after the state exits.",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "context": { "type": "object" },
         "version": { "type": "string" },
         "internalEvents": {

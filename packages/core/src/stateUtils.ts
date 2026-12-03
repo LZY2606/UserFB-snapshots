@@ -85,6 +85,12 @@ import {
   withActorSelfAndParent,
   withActorScope
 } from './actorScope.ts';
+import {
+  captureDeferTurn,
+  notifyDeferExits,
+  resolveDeferScope,
+  type DeferSelectionScope
+} from './defer.ts';
 
 type AnyStateNodeIterable = Iterable<AnyStateNode>;
 
@@ -935,12 +941,13 @@ export function selectEventTransitions(
   snapshot: AnyMachineSnapshot,
   event: AnyEventObject,
   actorScope: AnyActorScope,
-  selectionResults?: TransitionSelectionResults
+  selectionResults?: TransitionSelectionResults,
+  scope?: DeferSelectionScope
 ): AnyTransitionDefinition[] {
   const transitions: AnyTransitionDefinition[] = [];
   let checked: Set<AnyStateNode> | undefined;
 
-  function selectFromLeaf(leaf: AnyStateNode) {
+  function selectFromLeaf(leaf: AnyStateNode, boundary?: AnyStateNode) {
     // A previous leaf already selected at a shared ancestor or searched
     // above it. In either case, there is no need to evaluate it again.
     for (
@@ -954,18 +961,27 @@ export function selectEventTransitions(
         transitions.push(...selected);
         break;
       }
+      // A deferred release is confined to its release region: do not walk
+      // above the region root into sibling/ancestor transitions.
+      if (boundary && node === boundary) {
+        break;
+      }
     }
   }
 
-  function visit(node: AnyStateNode, value: StateValue) {
+  function visit(
+    node: AnyStateNode,
+    value: StateValue,
+    boundary?: AnyStateNode
+  ) {
     if (typeof value === 'string') {
-      selectFromLeaf(getStateNode(node, value));
+      selectFromLeaf(getStateNode(node, value), boundary);
       return;
     }
 
     const keys = Object.keys(value);
     if (keys.length === 0) {
-      selectFromLeaf(node);
+      selectFromLeaf(node, boundary);
       return;
     }
     if (keys.length > 1) {
@@ -975,11 +991,15 @@ export function selectEventTransitions(
       );
     }
     for (const key of keys) {
-      visit(getStateNode(node, key), value[key]!);
+      visit(getStateNode(node, key), value[key]!, boundary);
     }
   }
 
-  visit(root, snapshot.value);
+  if (scope) {
+    visit(scope.root, scope.value, scope.root);
+  } else {
+    visit(root, snapshot.value);
+  }
   return transitions;
 }
 
@@ -1524,6 +1544,12 @@ function microstep(
       );
 
       statesToExit.sort((a, b) => b.order - a.order);
+
+      // Notify the deferral runtime that these state entries ended. Buckets
+      // owned by any of them release their records after the macrostep. This
+      // also catches exit-and-reenter (self-transition) within one macrostep,
+      // which a before/after snapshot node-set diff would miss.
+      notifyDeferExits(actorScope, statesToExit);
 
       let changedHistory: HistoryValue | undefined;
       const currentStateNodes = [...mutStateNodeSet];
@@ -2712,12 +2738,17 @@ export function macrostep(
     const currentEvent = nextEvent;
     const isErr = isErrorEvent(currentEvent);
     const selectionResults: TransitionSelectionResults = new Map();
+    // A deferred record re-delivery is selected only within its release
+    // region while that region is active.
+    const deferScope = resolveDeferScope(actorScope, snapshot);
 
     const transitions = nextSnapshot.machine.getTransitionData(
       nextSnapshot as any,
       currentEvent,
       actorScope,
-      selectionResults
+      selectionResults,
+      false,
+      deferScope
     );
 
     const rejected = [...selectionResults.values()].some((result) =>
@@ -2745,6 +2776,15 @@ export function macrostep(
       return completeMacrostep();
     }
     handled = transitions.length > 0 || rejected;
+    // Capture unhandled-by-the-branch external events into state-entry
+    // deferral buckets. Must run before the microstep applies transitions.
+    captureDeferTurn(
+      actorScope,
+      snapshot,
+      currentEvent,
+      transitions,
+      deferScope
+    );
     const step = microstep(
       transitions,
       snapshot,

@@ -142,7 +142,10 @@ export type {
   ActorInspectionEvent,
   TransitionInspectionEvent,
   ActionRecord,
-  SentRecord
+  SentRecord,
+  DeferralRegion,
+  DeferralInspectionFacet,
+  DeferredReleaseInspectionFacet
 } from './inspection.ts';
 export { SimulatedClock } from './SimulatedClock.ts';
 export {

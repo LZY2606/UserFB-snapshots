@@ -1207,6 +1207,8 @@ export interface AnyStateMachine extends AnyActorLogic {
   root: AnyStateNode;
   /** @internal */
   _hasEventlessTransitions?: boolean;
+  /** @internal Whether any state node declares a non-empty `defer` list. */
+  _hasDeferDeclarations?: boolean;
   /**
    * Adapter hooks for actor-local transition evaluation state. Used by
    * `@xstate/scxml`; not part of the stable API.
@@ -1240,8 +1242,12 @@ export interface AnyStateMachine extends AnyActorLogic {
     snapshot: any,
     event: any,
     actorScope: AnyActorScope,
-    selectionResults?: Map<AnyTransitionDefinition, unknown>
+    selectionResults?: Map<AnyTransitionDefinition, unknown>,
+    includeRejections?: boolean,
+    deferScope?: { root: AnyStateNode; value: StateValue }
   ): AnyTransitionDefinition[];
+  /** Whether the event type is a machine-declared internal event. */
+  isInternalEventType?(eventType: string): boolean;
   /** @internal */
   _canTransition(snapshot: AnyMachineSnapshot, event: any): boolean;
   /** @internal */

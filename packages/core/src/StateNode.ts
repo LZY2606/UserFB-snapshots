@@ -58,7 +58,8 @@ const CHOICE_CONFIG_KEYS = [
   'onTimeout',
   'history',
   'target',
-  'output'
+  'output',
+  'defer'
 ] as const;
 
 interface StateNodeOptions<
@@ -143,6 +144,14 @@ export class StateNode<
   public order: number = -1;
 
   public description?: string;
+
+  /**
+   * External event types declared as deferred by this state. An event of one
+   * of these types that no transition in the active branch handles is stashed
+   * for this state entry and re-delivered to its release region after the
+   * state truly exits.
+   */
+  public defer: string[] = [];
 
   public schemas: SetupStateSchemas | undefined;
 
@@ -258,6 +267,7 @@ export class StateNode<
     this.output =
       this.type === 'final' || !this.parent ? this.config.output : undefined;
     this.tags = toArray(config.tags).slice();
+    this.defer = normalizeDeferDeclarations(config.defer, this.id);
     this.invoke = toArray(this.config.invoke).map((invokeConfig, i) => {
       const { src, registryKey } = invokeConfig;
       const invokeId = createInvokeId(this.id, i);
@@ -366,8 +376,53 @@ export class StateNode<
   }
 }
 
+/**
+ * Normalizes a state's `defer` declaration to a deduplicated array of event
+ * type strings. Non-string entries are ignored; duplicates collapse.
+ */
+function normalizeDeferDeclarations(
+  deferConfig: unknown,
+  stateId: string
+): string[] {
+  if (deferConfig === undefined) {
+    return [];
+  }
+  if (!Array.isArray(deferConfig)) {
+    // validateStateNodeConfig throws in development; this keeps the runtime
+    // resilient for compiled/JSON configs.
+    return [];
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of deferConfig) {
+    if (typeof entry !== 'string' || entry.length === 0) {
+      if (isDevelopment) {
+        console.warn(
+          `State "${stateId}" has an invalid \`defer\` entry ${JSON.stringify(
+            entry
+          )}; only non-empty event type strings are supported.`
+        );
+      }
+      continue;
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      result.push(entry);
+    }
+  }
+  return result;
+}
+
 function validateStateNodeConfig(stateNode: AnyStateNode) {
   const config = stateNode.config as any;
+
+  if (config.defer !== undefined && !Array.isArray(config.defer)) {
+    throw new Error(
+      isDevelopment
+        ? `State "${stateNode.id}" declares \`defer\` as ${typeof config.defer}; it must be an array of event type strings, e.g. defer: ['SAVE', 'OPEN'].`
+        : xstateError(1, `defer in state "${stateNode.id}"`)
+    );
+  }
 
   if (
     stateNode.type === 'history' &&

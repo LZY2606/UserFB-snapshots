@@ -363,6 +363,8 @@ export class StateMachine<
   public internalEventDescriptors: ReadonlyArray<string>;
   /** @internal Skips eventless-selection scans for machines without `always`. */
   public _hasEventlessTransitions: boolean;
+  /** @internal Whether any state node declares a non-empty `defer` list. */
+  public _hasDeferDeclarations: boolean = false;
 
   /**
    * Adapter hooks for actor-local transition evaluation state. Used by
@@ -443,6 +445,9 @@ export class StateMachine<
     this.root._refreshEventMetadata();
     this._hasEventlessTransitions = Array.from(this.idMap.values()).some(
       (stateNode) => !!stateNode.always?.length
+    );
+    this._hasDeferDeclarations = Array.from(this.idMap.values()).some(
+      (stateNode) => stateNode.defer.length > 0
     );
 
     this.states = this.root.states; // TODO: remove!
@@ -933,7 +938,8 @@ export class StateMachine<
     event: TEvent,
     actorScope: AnyActorScope,
     selectionResults: TransitionSelectionResults = new Map(),
-    includeRejections = false
+    includeRejections = false,
+    deferScope?: import('./defer.ts').DeferSelectionScope
   ): Array<AnyTransitionDefinition> {
     this._microstepHooks?.begin(actorScope.self);
     const transitions = selectEventTransitions(
@@ -941,7 +947,8 @@ export class StateMachine<
       snapshot,
       event,
       actorScope,
-      selectionResults
+      selectionResults,
+      deferScope
     );
     return includeRejections
       ? transitions

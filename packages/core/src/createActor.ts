@@ -5,7 +5,17 @@ import {
   publishEmittedEvent,
   relayChildLifecycleEvent
 } from './runtimeHelpers.ts';
-import type { ActionRecord, SentRecord } from './inspection.ts';
+import type {
+  ActionRecord,
+  SentRecord,
+  DeferralInspectionFacet
+} from './inspection.ts';
+import {
+  DeferCoordinator,
+  releaseFacetFromMarker,
+  toReleaseMarker,
+  type DeferredReleaseMarker
+} from './defer.ts';
 import { Mailbox } from './Mailbox.ts';
 import { isMachineSnapshot } from './State.ts';
 import { XSTATE_SPAWN, XSTATE_STOP, XSTATE_TIMER } from './constants.ts';
@@ -55,6 +65,7 @@ import type {
   Snapshot,
   SnapshotFrom,
   AnyTransitionDefinition,
+  AnyStateNode,
   ExecutableEffect,
   Readable,
   ActorLogicTransitionResult,
@@ -92,6 +103,12 @@ interface ActorMailboxEvent<TEvent> {
   event: TEvent;
   sourceRef: AnyActor | undefined;
   simulatedCompletion?: SimulatedCompletion;
+  /**
+   * Present when this mailbox item re-delivers a record captured by a
+   * state `defer` declaration. Drives region-scoped transition selection and
+   * the release inspection facet.
+   */
+  deferredRelease?: DeferredReleaseMarker;
 }
 
 type SimulatedCompletion = { output: unknown; failure?: { error: unknown } };
@@ -283,6 +300,12 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _collectedActions: ActionRecord[] | undefined;
   /** @internal Events relayed to other actors during the in-flight transition. */
   public _collectedSent: SentRecord[] | undefined;
+  /** @internal Deferral facets captured by the in-flight event transition. */
+  public _collectedDeferrals: DeferralInspectionFacet[] | undefined;
+  /** @internal Marker of the deferred-release mailbox item being processed. */
+  public _activeDeferRelease: DeferredReleaseMarker | undefined;
+  /** @internal Per-actor store of state-entry-scoped deferred event records. */
+  public _deferCoordinator: DeferCoordinator | undefined;
   /**
    * @internal Whether a transition is in flight: while the actor starts,
    * processes an event, or recovers from an execution error. Sends are recorded
@@ -727,6 +750,12 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     snapshot: SnapshotFrom<TLogic>,
     event: EventObject
   ): void {
+    const deferred = this._collectedDeferrals?.length
+      ? this._collectedDeferrals
+      : undefined;
+    const deferredRelease = this._activeDeferRelease
+      ? releaseFacetFromMarker(this._activeDeferRelease, event.type)
+      : undefined;
     if (this.system._hasInspectionObservers?.() ?? true) {
       this.system._sendInspectionEvent({
         type: '@xstate.transition',
@@ -738,12 +767,15 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         microsteps: this._collectedMicrosteps ?? emptyInspectionRecords,
         actions: this._collectedActions ?? emptyInspectionRecords,
         sent: this._collectedSent ?? emptyInspectionRecords,
-        eventType: event.type
+        eventType: event.type,
+        ...(deferred ? { deferred } : {}),
+        ...(deferredRelease ? { deferredRelease } : {})
       });
     }
     this._collectedMicrosteps = undefined;
     this._collectedActions = undefined;
     this._collectedSent = undefined;
+    this._collectedDeferrals = undefined;
   }
 
   private _flushInitialEffects(): boolean {
@@ -1115,15 +1147,19 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     } finally {
       this._inTransition = inTransition;
       this._processingMailbox = processingMailbox;
+      this._activeDeferRelease = undefined;
     }
   }
 
   private _processEvent({
     event,
     sourceRef,
-    simulatedCompletion
+    simulatedCompletion,
+    deferredRelease
   }: ActorMailboxEvent<EventFromLogic<TLogic>>) {
     this._lastSourceRef = sourceRef;
+    this._activeDeferRelease = deferredRelease;
+    this._collectedDeferrals = undefined;
     const previousSnapshot = this._snapshot;
     let nextState: ActorLogicTransitionResult<SnapshotFrom<TLogic>> | undefined;
     let caughtError;
@@ -1144,6 +1180,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       this._collectedMicrosteps = undefined;
       this._collectedActions = undefined;
       this._collectedSent = undefined;
+      this._collectedDeferrals = undefined;
       if (simulatedCompletion) {
         simulatedCompletion.failure = { error: caughtError.err };
         return;
@@ -1166,7 +1203,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
         // State machine snapshots only; other logic may ignore events freely.
         'machine' in (previousSnapshot as object) &&
         event.type !== XSTATE_STOP &&
-        (!sourceRef || !Object.hasOwn(reservedMachineEventTypes, event.type))
+        (!sourceRef || !Object.hasOwn(reservedMachineEventTypes, event.type)) &&
+        // An event captured by a `defer` declaration is intentionally not
+        // handled by the current configuration; it is not an unhandled event.
+        !this._collectedDeferrals?.length
       ) {
         this._reportUnhandledEvent(event);
       }
@@ -1174,6 +1214,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
       this._setSnapshot(snapshot);
       executeExecutableEffects(effects, this._actorScope);
       this.update(snapshot, event);
+      // Release records whose owning state entry exited during this turn.
+      // Runs after action effects so events an action queued to this mailbox
+      // are already ahead of the appended release records.
+      this._flushDeferReleases(snapshot, event);
     } catch (err) {
       if (!this._recoverOrError(err, snapshot, previousSnapshot)) {
         this._inspectTransition(this._snapshot, event);
@@ -1184,6 +1228,49 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     if (event.type === XSTATE_STOP && !simulatedCompletion) {
       this._stopProcedure();
       this._complete();
+    }
+  }
+
+  /**
+   * Appends deferred records released by the just-processed turn to the tail
+   * of the actor mailbox in arrival order. Records for buckets that exited via
+   * microstep exit hooks are already pending; a node-set reconciliation
+   * covers transition paths that skip those hooks.
+   */
+  private _flushDeferReleases(
+    nextSnapshot: SnapshotFrom<TLogic>,
+    event: EventObject
+  ): void {
+    const coordinator = this._deferCoordinator;
+    if (!coordinator || event.type === XSTATE_STOP) {
+      return;
+    }
+    const machineSnapshot = nextSnapshot as unknown as
+      | { nodes?: ReadonlyArray<AnyStateNode> }
+      | undefined;
+    coordinator.reconcileActiveNodes(
+      new Set<AnyStateNode>(machineSnapshot?.nodes ?? [])
+    );
+    const records = coordinator.drainReleases();
+    if (!records.length) {
+      return;
+    }
+    if (
+      this._processingStatus !== ProcessingStatus.Running ||
+      !this.mailbox
+    ) {
+      // The actor stopped or terminated during the turn: pending releases
+      // are voided rather than delivered to a dead mailbox.
+      coordinator.dispose();
+      return;
+    }
+    for (const record of records) {
+      const marker: DeferredReleaseMarker = toReleaseMarker(record);
+      this._enqueue({
+        event: record.event as EventFromLogic<TLogic>,
+        sourceRef: undefined,
+        deferredRelease: marker
+      });
     }
   }
 
@@ -1367,6 +1454,7 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     }
     this._initialEffects = undefined;
     this._deferred = undefined;
+    this._deferCoordinator?.dispose();
   }
 
   /** @internal */
@@ -1501,6 +1589,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
     // Cancel all delayed events
     this.system.cancelAllTimers(this);
+
+    // Every deferred record still held by a state-entry bucket is voided:
+    // a stopped actor never releases stashed events.
+    this._deferCoordinator?.dispose();
 
     // TODO: mailbox.reset
     this.mailbox?.clear();
