@@ -73,6 +73,25 @@ type LocalizeConfig struct {
 	// The TemplateParser to use for parsing templates.
 	// If one is not set, a template.TextParser is used (configured with Funcs if it is set).
 	TemplateParser template.Parser
+
+	// MessageRefMaxDepth is the maximum number of nested built-in
+	// {{msg "id" data [count]}} reference calls allowed in a single Localize
+	// invocation. A value of zero or less uses DefaultMessageRefDepth (32).
+	// The call chain is tracked per Localize invocation and is never shared
+	// between concurrent Localize calls.
+	MessageRefMaxDepth int
+
+	// EnableMessageRefs explicitly opts into the built-in {{msg}} message
+	// reference call for this Localize invocation.
+	//
+	// The default text/template parser (template.TextParser) provides the msg
+	// built-in even when this field is false, so templates such as
+	// {{msg "items" .Args .Count}} work out of the box. Setting this field to
+	// true additionally requires the configured TemplateParser to support the
+	// built-in call; a custom template.Parser that cannot host the msg function
+	// makes Localize return an error wrapping ErrMessageRefsParserUnsupported
+	// instead of silently switching to another template engine.
+	EnableMessageRefs bool
 }
 
 var defaultTextParser = &template.TextParser{}
@@ -171,7 +190,29 @@ func (l *Localizer) LocalizeWithTag(lc *LocalizeConfig) (string, language.Tag, e
 	}
 
 	pluralForm := l.pluralForm(tag, operands)
+
+	// A fresh reference session is created for every Localize invocation so
+	// that the message-reference call chain (and its cycle/depth state) is
+	// never shared between concurrent Localize calls.
+	session := newMessageRefSession(l, lc.MessageRefMaxDepth)
+	rootFrame := MessageRefFrame{MessageID: messageID, Tag: tag, Depth: 0}
+	session.stack = []MessageRefFrame{rootFrame}
+
 	templateParser := lc.getTemplateParser()
+	if refParser := session.newTextParser(lc); refParser != nil {
+		// The built-in text/template parser can host the per-invocation msg
+		// closure. All frames of this invocation (root and referenced messages)
+		// execute through this same parser so the msg calls share the session.
+		session.parser = refParser
+		templateParser = refParser
+	} else if lc.EnableMessageRefs {
+		// A user-configured parser that is not the built-in text/template parser
+		// has no way to receive the built-in msg function through the
+		// template.Parser interface. Report the limitation explicitly instead
+		// of silently using a different engine.
+		return "", language.Und, &MessageRefParserUnsupportedError{Parser: lc.TemplateParser}
+	}
+
 	msg, err2 := template.execute(pluralForm, templateData, templateParser)
 	if err2 != nil {
 		if err == nil {
@@ -185,6 +226,14 @@ func (l *Localizer) LocalizeWithTag(lc *LocalizeConfig) (string, language.Tag, e
 				msg = msg2
 			}
 		}
+	}
+
+	// When the execution failure traveled through {{msg}} references, surface
+	// the complete reference chain (with the root frame and call positions)
+	// while preserving the innermost error for errors.As/errors.Is.
+	if chain := messageRefChainFromError(err2); chain != nil {
+		finalizeRootMessageRefChain(chain, rootFrame, err2)
+		err = chain
 	}
 	return msg, tag, err
 }

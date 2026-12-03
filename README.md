@@ -58,6 +58,31 @@ localizer.Localize(&i18n.LocalizeConfig{
 }) // Nick has 2 cats.
 ```
 
+### Reusing messages with `{{msg}}`
+
+Common phrases can be reused across translations with the built-in `msg` template call on the default `text/template` path:
+
+```go
+// Shared message:
+//   ID: "items"
+//   One:   "{{.Label}}: {{.Count}} item"
+//   Other: "{{.Label}}: {{.Count}} items"
+
+// A parent message references it with:
+//   "Cart: {{msg \"items\" .Args .Count}}"
+localizer.Localize(&i18n.LocalizeConfig{
+    MessageID: "Cart",
+    TemplateData: map[string]interface{}{
+        "Args":  map[string]interface{}{"Label": "Widget", "Count": 2},
+        "Count": 2,
+    },
+}) // Cart: Widget: 2 items
+```
+
+The first argument is the referenced message ID, the second is the referenced message's own `TemplateData`, and the optional third is its own `PluralCount` (`{{msg "items" .Args}}` omits the count). A referenced message is resolved with the same `Localizer` language preferences and applies the usual fallback to the bundle's default language; its plural form is selected with the language actually resolved for that message. Child messages never inherit the parent's template data.
+
+Reference chains are tracked per `Localize` call (concurrent calls never share a stack). Missing messages, invalid plural counts and template execution errors return a `*MessageRefChainError` containing every frame (message ID, actual language and template call position) and wrapping the innermost error for `errors.As`/`errors.Is`. Cycles are detected by message ID plus actual language (for example `A -> B -> A`), and the nesting depth is capped by `LocalizeConfig.MessageRefMaxDepth` (default `DefaultMessageRefDepth` = 32). The built-in call is provided by `template.TextParser`; when `LocalizeConfig.EnableMessageRefs` is set with a custom `TemplateParser` that cannot host `msg`, `Localize` returns an error wrapping `ErrMessageRefsParserUnsupported` instead of switching engines.
+
 ## Command goi18n
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/nicksnyder/go-i18n/v2/goi18n.svg)](https://pkg.go.dev/github.com/nicksnyder/go-i18n/v2/goi18n)
