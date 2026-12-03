@@ -1,0 +1,23 @@
+digraph {
+	compound=true;
+	node [shape=box, style=rounded];
+	rankdir="LR";
+
+
+	legend [shape=none, label="🚫 Ignored\l"];
+
+	init [label="", shape=point];
+	init -> B;
+
+	A [label="A"];
+	C [label="C"];
+	subgraph cluster_C {
+		label="Substates of\nC";
+		style="dashed";
+		B [label="B"];
+	}
+	A -> B [label="Z"];
+	B -> A [label="X"];
+	C -> C [label="🚫 X"];
+	C -> A [label="Y"];
+}

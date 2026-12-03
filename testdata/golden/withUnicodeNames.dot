@@ -1,0 +1,32 @@
+digraph {
+	compound=true;
+	node [shape=box, style=rounded];
+	rankdir="LR";
+
+	init [label="", shape=point];
+	init -> Ĕ;
+
+	Ĕ [label="Ĕ"];
+	ų [label="ų"];
+	subgraph cluster_ų {
+		label="Substates of\nų";
+		style="dashed";
+		"cluster_ų-init" [label="", shape=point];
+		ㇴ [label="ㇴ"];
+	}
+	𒀄 [label="𒀄"];
+	subgraph cluster_𒀄 {
+		label="Substates of\n𒀄";
+		style="dashed";
+		ꬠ [label="ꬠ"];
+		1 [label="1"];
+		subgraph "cluster_1" {
+			label="Substates of\n1";
+			style="dashed";
+			2 [label="2"];
+		}
+	}
+	"cluster_ų-init" -> ㇴ [label=""];
+	"cluster_ㇴ-init" -> ꬠ [label=""];
+	Ĕ -> ų [label="◵ [œ]"];
+}
