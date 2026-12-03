@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>单向密钥链 · 乱序接收事务教学实验</title>
+<style>
+  :root {
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1d263b; --line:#2a3650;
+    --text:#e6ebf5; --muted:#93a0b8; --accent:#5aa2ff; --ok:#3ecf8e;
+    --bad:#ff6b6b; --warn:#ffc24b; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  header { padding:20px 28px 12px; border-bottom:1px solid var(--line); }
+  h1 { margin:0 0 6px; font-size:20px; }
+  .disclaimer { color:var(--warn); font-size:13px; }
+  main { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px 28px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  .panel h2 { margin:0 0 10px; font-size:15px; color:var(--accent); }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:4px 8px; font-size:12.5px; }
+  .kv .k { color:var(--muted); } .mono { font-family:var(--mono); word-break:break-all; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  input, button { font:inherit; border-radius:7px; border:1px solid var(--line); }
+  input { background:var(--panel2); color:var(--text); padding:7px 10px; min-width:0; flex:1; }
+  input[type=number] { flex:0 0 110px; }
+  button { background:var(--panel2); color:var(--text); padding:7px 12px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:#23487f; border-color:#3463a8; }
+  button.danger { border-color:#7a3535; }
+  button.warn { border-color:#7a6435; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .status-big { font-size:26px; font-family:var(--mono); margin:4px 0; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { background:var(--panel2); border:1px solid var(--line); border-radius:999px;
+    padding:2px 10px; font-family:var(--mono); font-size:12px; }
+  .chip.skipped { border-color:var(--warn); color:var(--warn); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .tag.ok { background:rgba(62,207,142,.15); color:var(--ok); }
+  .tag.bad { background:rgba(255,107,107,.15); color:var(--bad); }
+  .tag.info { background:rgba(90,162,255,.15); color:var(--accent); }
+  .muted { color:var(--muted); }
+  .frame-card { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:8px 0; background:var(--panel2); }
+  .frame-card.tampered { border-color:var(--bad); }
+  .frame-card.forged { border-color:var(--warn); }
+  .frame-head { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .digest { font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .log-ok { color:var(--ok); } .log-bad { color:var(--bad); }
+  .nopreview { color:var(--bad); font-style:italic; }
+  .small { font-size:12px; color:var(--muted); }
+  details summary { cursor:pointer; color:var(--muted); }
+  pre { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px;
+    overflow:auto; font-size:11.5px; max-height:180px; }
+  .scroll { max-height:420px; overflow:auto; }
+  @media (max-width:980px){ main{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>单向密钥链 · 乱序接收事务（教学实验）</h1>
+  <div class="disclaimer">
+    仅用于安全培训的教学字节串协议实验：HMAC-SHA256 对称链 + AES-256-GCM。
+    <b>不是聊天产品，也不宣称实现 Signal</b>；本实验不含密钥协商、双向棘轮或任何生产级安全认证。
+  </div>
+</header>
+
+<main>
+  <div>
+    <section class="panel">
+      <h2>① 样例通道材料（公开合成输入）</h2>
+      <div class="kv">
+        <div class="k">channelID</div><div class="mono" id="m-channel">…</div>
+        <div class="k">rootKey(32B)</div><div class="mono" id="m-root">…</div>
+        <div class="k">跳过缓存上限</div><div class="mono" id="m-cap">…</div>
+      </div>
+      <details><summary>帧 / nonce / AAD 约定</summary>
+        <pre>帧 = channelID(8) || index(uint64 大端) || ciphertext(含16字节GCM标签)
+msgKey  = HMAC-SHA256(chainKey, UTF8("message"))
+nextKey = HMAC-SHA256(chainKey, UTF8("chain"))
+nonce   = 12 个 0x00 字节（每步消息密钥只加密一帧）
+AAD     = channelID || index(uint64 大端)</pre>
+      </details>
+    </section>
+
+    <section class="panel">
+      <h2>② 接收端状态（只显示计数与摘要）</h2>
+      <div class="status-big">nextIndex = <span id="s-next">–</span></div>
+      <div>跳过密钥缓存：<b id="s-skipped">–</b> / <span id="s-cap2">8</span></div>
+      <div class="chips" style="margin-top:8px"><span class="muted">已缓存序号：</span><span id="s-indices" class="chips"></span></div>
+      <div class="small mono" id="s-summary" style="margin-top:8px"></div>
+      <div class="small" style="margin-top:6px">待注入的持久化失败次数：<b id="s-armed">0</b></div>
+    </section>
+
+    <section class="panel">
+      <h2>③ 故障注入与实验控制</h2>
+      <div class="row">
+        <input type="number" id="arm-n" min="1" max="8" value="1" title="接下来 N 次保存状态将失败">
+        <button class="warn" id="btn-arm">模拟下 N 次持久化失败</button>
+      </div>
+      <div class="row">
+        <button class="danger" id="btn-reset">重置整个实验（删除持久化状态）</button>
+      </div>
+      <div class="small">持久化失败时：认证得到的明文不会发布，链状态不提交；之后用<b>同一密文</b>重试仍可成功。</div>
+    </section>
+  </div>
+
+  <div>
+    <section class="panel">
+      <h2>④ 发送端：密封教学字节串</h2>
+      <div class="row">
+        <input id="pt-input" placeholder="教学字节串，例如 hello-ratchet-0" maxlength="200">
+        <button class="primary" id="btn-send">密封新逻辑消息（分配新序号）</button>
+      </div>
+      <div class="row">
+        <input type="number" id="forge-index" min="0" placeholder="伪造序号">
+        <button class="warn" id="btn-forge">生成该序号的伪造帧（永远无法认证）</button>
+        <button id="btn-shuffle">随机打乱待交付顺序</button>
+      </div>
+      <div class="small">
+        发送端为每个逻辑消息保存唯一密文：重试只返回原密文，同一 ID 换载荷会被拒绝，新载荷只能拿到新序号。
+        下方“本地载荷”仅为发送者自己可见；接收日志对未认证帧<b>不显示任何明文预览</b>。
+      </div>
+      <div class="scroll" id="outbox"></div>
+    </section>
+
+    <section class="panel">
+      <h2>⑤ 接收日志（认证并持久化成功后才发布明文）</h2>
+      <table>
+        <thead><tr><th>#</th><th>序号</th><th>帧摘要 SHA-256（前16位）</th><th>结果</th><th>明文 / 处理</th><th>提交后状态</th></tr></thead>
+        <tbody id="log-body"><tr><td colspan="6" class="muted">尚无交付。先在左侧密封消息，再乱序点击“交付接收端”。</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const api = async (path, body) => {
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body ?? {})});
+  return r.json();
+};
+const short = (hex) => hex ? hex.slice(0,16) + '…' : '–';
+let outbox = [];   // {key, id, index, frameHex, frameSha, localPT, kind}
+let logSeq = 0;
+
+async function refreshStatus() {
+  const s = await fetch('/api/status').then(r => r.json());
+  $('s-next').textContent = s.receiver.next_index;
+  $('s-skipped').textContent = s.receiver.skipped_count;
+  $('s-cap2').textContent = s.receiver.capacity;
+  $('s-summary').textContent = s.receiver.summary;
+  $('s-armed').textContent = s.failures_armed;
+  const chips = (s.receiver.skipped_indices || []).map(i => `<span class="chip skipped">${i}</span>`).join('');
+  $('s-indices').innerHTML = chips || '<span class="small">（空）</span>';
+}
+
+async function loadMaterial() {
+  const m = await fetch('/api/material').then(r => r.json());
+  $('m-channel').textContent = m.channel_id_hex;
+  $('m-root').textContent = m.root_key_hex;
+  $('m-cap').textContent = m.capacity + ' 个跳过消息密钥';
+}
+
+function renderOutbox() {
+  const box = $('outbox');
+  if (!outbox.length) { box.innerHTML = '<div class="small">发件箱为空。</div>'; return; }
+  box.innerHTML = '';
+  for (const f of outbox) {
+    const card = document.createElement('div');
+    card.className = 'frame-card' + (f.kind === 'tampered' ? ' tampered' : f.kind === 'forged' ? ' forged' : '');
+    const kindLabel = f.kind === 'tampered' ? '<span class="tag bad">已篡改标签</span>'
+      : f.kind === 'forged' ? '<span class="tag info">伪造帧</span>'
+      : f.kind === 'retry' ? '<span class="tag info">重试原密文</span>' : '<span class="tag ok">真实帧</span>';
+    card.innerHTML = `
+      <div class="frame-head">
+        <div><b>序号 ${f.index}</b> ${kindLabel}</div>
+        <div class="digest">${short(f.frameSha)}</div>
+      </div>
+      <div class="small mono" style="margin:4px 0">本地载荷（发送者侧）：${f.kind === 'forged' ? '（无真实载荷）' : escapeHtml(f.localPT || '')}</div>
+      <div class="row" style="margin-bottom:0">
+        <button class="primary" data-act="deliver" data-key="${f.key}">交付接收端</button>
+        ${f.kind === 'genuine' ? `<button data-act="tamper" data-key="${f.key}">篡改标签后生成新帧</button>` : ''}
+        ${f.id && f.kind === 'genuine' ? `<button data-act="retry" data-key="${f.key}">取该消息的原密文重试</button>` : ''}
+        <button class="danger" data-act="drop" data-key="${f.key}">丢弃（不交付）</button>
+      </div>`;
+    box.appendChild(card);
+  }
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function addOutbox(entry) { outbox.push(entry); renderOutbox(); }
+
+$('btn-send').onclick = async () => {
+  const pt = $('pt-input').value;
+  if (!pt) { alert('请先输入教学字节串'); return; }
+  const id = 'L' + Date.now().toString(36) + Math.floor(Math.random()*100);
+  const r = await api('/api/send', {id, plaintext_utf8: pt});
+  if (!r.ok) { alert('密封被拒绝：' + r.error); return; }
+  addOutbox({key: crypto.randomUUID(), id, index: r.index, frameHex: r.frame_hex, frameSha: r.frame_sha256, localPT: pt, kind: 'genuine'});
+  $('pt-input').value = '';
+  refreshStatus();
+};
+
+$('btn-forge').onclick = async () => {
+  const index = Number($('forge-index').value);
+  if (!Number.isInteger(index) || index < 0) { alert('请输入非负整数序号'); return; }
+  const r = await api('/api/forge', {index});
+  addOutbox({key: crypto.randomUUID(), id: null, index, frameHex: r.frame_hex, frameSha: r.frame_sha256, localPT: '', kind: 'forged'});
+};
+
+$('btn-shuffle').onclick = () => {
+  for (let i = outbox.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [outbox[i], outbox[j]] = [outbox[j], outbox[i]];
+  }
+  renderOutbox();
+};
+
+$('btn-arm').onclick = async () => {
+  const n = Number($('arm-n').value);
+  const r = await api('/api/arm-fail', {n});
+  if (r.ok) refreshStatus();
+};
+
+$('btn-reset').onclick = async () => {
+  await api('/api/reset');
+  outbox = []; logSeq = 0;
+  $('log-body').innerHTML = '<tr><td colspan="6" class="muted">实验已重置。</td></tr>';
+  renderOutbox(); refreshStatus();
+};
+
+$('outbox').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button'); if (!btn) return;
+  const key = btn.dataset.key;
+  const f = outbox.find(x => x.key === key); if (!f) return;
+  const act = btn.dataset.act;
+
+  if (act === 'drop') { outbox = outbox.filter(x => x.key !== key); renderOutbox(); return; }
+
+  if (act === 'tamper') {
+    const r = await api('/api/tamper', {frame_hex: f.frameHex});
+    addOutbox({key: crypto.randomUUID(), id: null, index: f.index, frameHex: r.frame_hex, frameSha: r.frame_sha256, localPT: f.localPT, kind: 'tampered'});
+    return;
+  }
+  if (act === 'retry') {
+    const r = await api('/api/retry', {id: f.id});
+    if (!r.ok) { alert('重试失败：' + r.error); return; }
+    addOutbox({key: crypto.randomUUID(), id: f.id, index: r.index, frameHex: r.frame_hex, frameSha: r.frame_sha256, localPT: f.localPT, kind: 'retry'});
+    return;
+  }
+  if (act === 'deliver') {
+    const r = await api('/api/receive', {frame_hex: f.frameHex});
+    appendLog(f, r);
+    refreshStatus();
+  }
+});
+
+function appendLog(frame, r) {
+  logSeq++;
+  if (logSeq === 1) $('log-body').innerHTML = '';
+  const tr = document.createElement('tr');
+  const resultCell = r.ok
+    ? '<span class="tag ok">认证成功并已持久化</span>'
+    : `<span class="tag bad">已拒绝：${escapeHtml(r.code || 'error')}</span><div class="small">${escapeHtml(r.error || '')}</div>`;
+  const contentCell = r.ok
+    ? `<span class="log-ok mono">${escapeHtml(r.plaintext_utf8)}</span><div class="digest">明文SHA-256: ${short(r.plaintext_sha256)}</div>`
+    : '<span class="nopreview">不发布明文（未认证 / 未提交）</span>';
+  const effects = [];
+  if (r.advanced) effects.push('推进链');
+  if (r.consumed_skipped) effects.push('消费跳过密钥');
+  if (r.persisted) effects.push('状态已落盘');
+  tr.innerHTML = `
+    <td>${logSeq}</td>
+    <td>${frame.index}</td>
+    <td class="digest">${short(frame.frameSha)}</td>
+    <td>${resultCell}</td>
+    <td>${contentCell}</td>
+    <td class="small mono">${escapeHtml(r.state_summary || '')}${effects.length ? '<br>' + effects.join('，') : ''}</td>`;
+  $('log-body').prepend(tr);
+}
+
+loadMaterial();
+refreshStatus();
+renderOutbox();
+setInterval(refreshStatus, 3000);
+</script>
+</body>
+</html>
