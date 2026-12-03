@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/CristianMoresi/DSPark",
+  "commit": "a0d989a5c182c01ccf42af3b9244cb067d2bf298",
+  "license": "MIT",
+  "additions": [
+    "task_support/run.sh",
+    "task_support/baseline.cpp",
+    "SOURCE.json"
+  ],
+  "exclusions": []
+}
