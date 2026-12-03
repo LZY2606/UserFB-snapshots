@@ -40,6 +40,13 @@ type SessionManager struct {
 	// encoded/decoded using encoding/gob.
 	Codec Codec
 
+	// Clock is the time source used for all expiry calculations (session
+	// deadline, idle timeout and per-key expiry). It defaults to
+	// SystemClock (time.Now) when New is used. Replace it with a custom
+	// Clock or ClockFunc in tests to exercise expiry boundaries
+	// deterministically.
+	Clock Clock
+
 	// ErrorFunc allows you to control behavior when an error is encountered by
 	// the LoadAndSave middleware. The default behavior is for a HTTP 500
 	// "Internal Server Error" message to be sent to the client and the error
@@ -113,6 +120,7 @@ func New() *SessionManager {
 		Lifetime:    24 * time.Hour,
 		Store:       memstore.New(),
 		Codec:       GobCodec{},
+		Clock:       SystemClock{},
 		ErrorFunc:   defaultErrorFunc,
 		ContextKey:  generateContextKey(),
 		Cookie: SessionCookie{
@@ -181,18 +189,32 @@ func (s *SessionManager) LoadAndSave(next http.Handler) http.Handler {
 func (s *SessionManager) commitAndAddSessionCookie(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 
-	switch s.Status(ctx) {
-	case Modified:
-		token, expiry, err := s.Commit(ctx)
-		if err != nil {
-			return err
-		}
+	sd := s.getSessionDataFromContext(ctx)
+	sd.mu.Lock()
+	status := sd.status
+	cleaned := sd.cleaned
+	sd.mu.Unlock()
 
-		s.AddSessionCookie(ctx, w, token, expiry)
+	switch status {
 	case Destroyed:
 		s.AddSessionCookie(ctx, w, "", time.Time{})
+		return nil
+	case Modified:
+		// The session data was changed by the handler; commit it below.
+	default:
+		// A read may have lazily removed expired per-key entries. Persist
+		// that cleanup even when the application made no other changes.
+		if !cleaned {
+			return nil
+		}
 	}
 
+	token, expiry, err := s.Commit(ctx)
+	if err != nil {
+		return err
+	}
+
+	s.AddSessionCookie(ctx, w, token, expiry)
 	return nil
 }
 
@@ -228,8 +250,8 @@ func (s *SessionManager) AddSessionCookie(ctx context.Context, w http.ResponseWr
 		cookie.Expires = time.Unix(1, 0)
 		cookie.MaxAge = -1
 	} else if s.Cookie.Persist || s.GetBool(ctx, "__rememberMe") {
-		cookie.Expires = time.Unix(expiry.Unix()+1, 0)        // Round up to the nearest second.
-		cookie.MaxAge = int(time.Until(expiry).Seconds() + 1) // Round up to the nearest second.
+		cookie.Expires = time.Unix(expiry.Unix()+1, 0)         // Round up to the nearest second.
+		cookie.MaxAge = int(expiry.Sub(s.now()).Seconds() + 1) // Round up to the nearest second.
 	}
 
 	w.Header().Add("Set-Cookie", cookie.String())

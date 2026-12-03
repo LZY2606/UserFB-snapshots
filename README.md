@@ -8,6 +8,7 @@
 - Automatic loading and saving of session data via middleware.
 - Choice of 19 different server-side session stores including PostgreSQL, MySQL, MSSQL, SQLite, Redis and many others. Custom session stores are also supported.
 - Supports multiple sessions per request, 'flash' messages, session token regeneration, idle and absolute session timeouts, and 'remember me' functionality.
+- Supports independent per-key expiry (via `PutWithExpiry`) for short-lived values such as one-time confirmation codes, while ordinary `Put` values continue to follow the session lifecycle.
 - Easy to extend and customize. Communicate session tokens to/from clients in HTTP headers or request/response bodies.
 - Efficient design. Smaller, faster and uses less memory than [gorilla/sessions](https://github.com/gorilla/sessions).
 
@@ -24,6 +25,7 @@ This project has reached a **stable** status. It is actively maintained with ong
     - [Basic Use](#basic-use)
     - [Configuring Session Behavior](#configuring-session-behavior)
     - [Working with Session Data](#working-with-session-data)
+    - [Per-Key Expiry](#per-key-expiry)
     - [Loading and Saving Sessions](#loading-and-saving-sessions)
     - [Configuring the Session Store](#configuring-the-session-store)
     - [Using Custom Session Stores](#using-custom-session-stores)
@@ -139,6 +141,34 @@ Some other useful functions are [`Exists()`](https://pkg.go.dev/github.com/alexe
 Individual data items can be deleted from the session using the [`Remove()`](https://pkg.go.dev/github.com/alexedwards/scs/v2#SessionManager.Remove) method. Alternatively, all session data can be deleted by using the [`Destroy()`](https://pkg.go.dev/github.com/alexedwards/scs/v2#SessionManager.Destroy) method. After calling `Destroy()`, any further operations in the same request cycle will result in a new session being created --- with a new session token and a new lifetime.
 
 Behind the scenes SCS uses gob encoding to store session data, so if you want to store custom types in the session data they must be [registered](https://golang.org/pkg/encoding/gob/#Register) with the encoding/gob package first. Struct fields of custom types must also be exported so that they are visible to the encoding/gob package. Please [see here](https://gist.github.com/alexedwards/d6eca7136f98ec12ad606e774d3abad3) for a working example.
+
+### Per-Key Expiry
+
+Different pieces of state in the same session often need different retention: page filter conditions may be kept for several days, while a one-time operation confirmation code should only be valid for two minutes. Use [`PutWithExpiry()`](https://pkg.go.dev/github.com/alexedwards/scs/v2#SessionManager.PutWithExpiry) to store a key with an independent time-to-live, without splitting the application state into multiple sessions:
+
+```go
+// Filter conditions follow the session lifecycle, as usual with Put().
+sessionManager.Put(r.Context(), "filters", filterConditions)
+
+// The confirmation code expires independently after 2 minutes. This does not
+// change the session's own absolute lifetime or idle timeout.
+sessionManager.PutWithExpiry(r.Context(), "confirm_code", code, 2*time.Minute)
+```
+
+The remaining validity can be inspected with [`RemainingTTL()`](https://pkg.go.dev/github.com/alexedwards/scs/v2#SessionManager.RemainingTTL) (which returns the remaining duration and whether the key currently has an independent, unexpired expiry), and the absolute expiry time with [`KeyExpiresAt()`](https://pkg.go.dev/github.com/alexedwards/scs/v2#SessionManager.KeyExpiresAt). `KeyTTL()` and `TTL()` are aliases for `RemainingTTL()`.
+
+Expired keys are invisible to `Get`, `Pop`, `Exists`, `Keys` and `Iterate`. Expiry is evaluated against a single fixed read point captured when the session is loaded for a request, so the same key cannot change from present to absent while a page is being rendered. Expired entries are removed lazily and surgically — reading an expired key never clears the other valid values in the session — and `LoadAndSave` persists the cleanup when the request finishes (storage errors are handled by the configured `ErrorFunc` as usual). The cleanup never extends the session's absolute deadline and never sets or triggers `RememberMe`.
+
+The expiry information is persisted through the configured [`Codec`](https://pkg.go.dev/github.com/alexedwards/scs/v2#Codec): the default `GobCodec` encodes it as a separate payload field alongside the values. Sessions written by older versions (without expiry metadata) still decode and work normally, and because the metadata lives in its own map, applications may use any arbitrary string as a key — including keys such as `"KeyExpiries"` — without colliding with internal metadata. Custom codecs that implement the optional [`KeyExpiryCodec`](https://pkg.go.dev/github.com/alexedwards/scs/v2#KeyExpiryCodec) extension persist per-key expiry too; codecs implementing only `Codec` continue to work (the expiry is then only kept for the lifetime of the request). No background cleanup service is added: expired keys are reclaimed on read and on the next save.
+
+For deterministic tests, replace the time source via the `Clock` field (or a `ClockFunc`):
+
+```go
+now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+sessionManager.Clock = scs.ClockFunc(func() time.Time { return now })
+```
+
+A complete `httptest` example of the issue/verify/replay confirmation-code flow using `httptest.NewRecorder` is provided as [`ExampleSessionManager_PutWithExpiry`](https://pkg.go.dev/github.com/alexedwards/scs/v2#ExampleSessionManager_PutWithExpiry).
 
 ### Loading and Saving Sessions
 
