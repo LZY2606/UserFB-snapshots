@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Split.js — nested constraint layout</title>
+        <style>
+            body {
+                font-family: sans-serif;
+                margin: 0;
+                padding: 16px;
+            }
+
+            #workspace {
+                display: flex;
+                height: 320px;
+                margin: 12px 0;
+                border: 1px solid #ccc;
+                box-sizing: border-box;
+            }
+
+            .pane {
+                overflow: hidden;
+                padding: 8px;
+                box-sizing: border-box;
+            }
+
+            #left-nav {
+                background: #e8f0fe;
+            }
+
+            #right-panel {
+                background: #fef7e0;
+            }
+
+            #center {
+                padding: 0;
+            }
+
+            #center .pane {
+                height: 100%;
+            }
+
+            #editor {
+                background: #e6f4ea;
+            }
+
+            #preview {
+                background: #fce8e6;
+            }
+
+            .gutter {
+                background: #ddd;
+                background-repeat: no-repeat;
+                background-position: 50%;
+            }
+
+            .gutter.gutter-horizontal {
+                cursor: col-resize;
+            }
+
+            .gutter.gutter-vertical {
+                cursor: row-resize;
+            }
+
+            .toolbar button {
+                margin-right: 8px;
+            }
+
+            #width-slider {
+                width: 100%;
+            }
+
+            #status {
+                font-family: monospace;
+                white-space: pre;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Nested constraint layout</h1>
+        <p>
+            Three columns, the center column split vertically again. The inner
+            split's minimum size feeds the outer split, side panes collapse in
+            priority order when space runs out, and only space-collapsed panes
+            come back when the space returns. Drag the slider (or resize the
+            browser window) to shrink and grow the layout continuously.
+        </p>
+
+        <div class="toolbar">
+            <button id="toggle-left">Collapse left</button>
+            <button id="toggle-right">Collapse right</button>
+            <button id="save-layout">Save layout</button>
+            <button id="restore-layout">Restore layout</button>
+        </div>
+
+        <input
+            id="width-slider"
+            type="range"
+            min="200"
+            max="1200"
+            value="900"
+            step="10"
+        />
+
+        <div id="workspace">
+            <div id="left-nav" class="pane">Left nav (collapsible, min 150px)</div>
+            <div id="center" class="pane">
+                <div id="editor" class="pane">Editor (min 80px tall)</div>
+                <div id="preview" class="pane">Preview (min 80px tall)</div>
+            </div>
+            <div id="right-panel" class="pane">
+                Right panel (collapsible, min 180px, collapses first)
+            </div>
+        </div>
+
+        <div id="status"></div>
+
+        <script type="module">
+            import Split from '../src/split.js'
+
+            const workspace = document.getElementById('workspace')
+            const status = document.getElementById('status')
+
+            // Inner split: editor over preview, inside the center column.
+            const inner = Split(['#editor', '#preview'], {
+                direction: 'vertical',
+                sizes: [60, 40],
+                minSize: [80, 80],
+            })
+
+            // Outer split: three columns. The center column's minimum is the
+            // inner split's total minimum, evaluated live, so inner minimums
+            // participate in the outer allocation.
+            const outer = Split(['#left-nav', '#center', '#right-panel'], {
+                sizes: [25, 50, 25],
+                minSize: [150, () => inner.getTotalMinSize(), 180],
+                collapsible: [true, false, true],
+                collapsePriority: ['right-panel', 'left-nav'],
+                onDrag() {
+                    // The center column changed width; nothing to do here,
+                    // but a real app could relay out absolutely positioned
+                    // children.
+                },
+            })
+
+            function report() {
+                const layout = outer.saveLayout()
+                status.textContent = layout.panes
+                    .map(
+                        pane =>
+                            `${pane.id}: ${pane.size.toFixed(1)}%` +
+                            (pane.collapsed
+                                ? pane.autoCollapsed
+                                    ? ' (auto-collapsed)'
+                                    : ' (collapsed)'
+                                : ''),
+                    )
+                    .join('\n')
+            }
+
+            // Manual collapse/expand toggles. Manually collapsed panes stay
+            // collapsed when the window grows again.
+            function wireToggle(buttonId, index) {
+                const button = document.getElementById(buttonId)
+                button.addEventListener('click', () => {
+                    const collapsed = outer.saveLayout().panes[index].collapsed
+                    if (collapsed) {
+                        outer.expand(index)
+                    } else {
+                        outer.collapse(index)
+                    }
+                    button.textContent = collapsed
+                        ? button.textContent.replace('Expand', 'Collapse')
+                        : button.textContent.replace('Collapse', 'Expand')
+                    report()
+                })
+            }
+            wireToggle('toggle-left', 0)
+            wireToggle('toggle-right', 2)
+
+            // Save/restore the layout by stable pane id.
+            let saved = null
+            document.getElementById('save-layout').addEventListener('click', () => {
+                saved = outer.saveLayout()
+                report()
+            })
+            document
+                .getElementById('restore-layout')
+                .addEventListener('click', () => {
+                    if (saved) {
+                        outer.restoreLayout(saved)
+                        report()
+                    }
+                })
+
+            // Continuous shrink/grow of the workspace, independent of the
+            // browser window. The window's own resize event is handled by
+            // Split.js automatically; container resizes call relayout().
+            const slider = document.getElementById('width-slider')
+            function applyWidth() {
+                workspace.style.width = `${slider.value}px`
+                outer.relayout()
+                inner.relayout()
+                report()
+            }
+            slider.addEventListener('input', applyWidth)
+            window.addEventListener('resize', report)
+
+            applyWidth()
+        </script>
+    </body>
+</html>

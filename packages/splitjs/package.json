@@ -19,6 +19,7 @@
     "homepage": "https://split.js.org/",
     "scripts": {
         "test": "karma start",
+        "test:node": "node test/constraints.test.cjs",
         "prepublish": "rollup -c",
         "build": "rollup -c && npm run size",
         "watch": "rollup -cw",

@@ -82,7 +82,7 @@ var split = Split(<HTMLElement|selector[]> elements, <options> options?)
 | Options        | Type            | Default        | Description                                              |
 | -------------- | --------------- | -------------- | -------------------------------------------------------- |
 | `sizes`        | Array           |                | Initial sizes of each element in percents or CSS values. |
-| `minSize`      | Number or Array | `100`          | Minimum size of each element.                            |
+| `minSize`      | Number or Array | `100`          | Minimum size of each element. Array values may be functions returning numbers. |
 | `maxSize`      | Number or Array | `Infinity`     | Maximum size of each element.                            |
 | `expandToMin`  | Boolean         | `false`        | Grow initial sizes to `minSize`                          |
 | `gutterSize`   | Number          | `10`           | Gutter size in pixels.                                   |
@@ -91,6 +91,9 @@ var split = Split(<HTMLElement|selector[]> elements, <options> options?)
 | `dragInterval` | Number          | `1`            | Number of pixels to drag.                                |
 | `direction`    | String          | `'horizontal'` | Direction to split: horizontal or vertical.              |
 | `cursor`       | String          | `'col-resize'` | Cursor to display while dragging.                        |
+| `paneIds`      | Array           | element ids    | Stable pane ids for saving/restoring layouts.            |
+| `collapsible`  | Boolean or Array | `false`       | Panes that may be auto-collapsed when space runs out.    |
+| `collapsePriority` | Array       |                | Pane ids in the order they are auto-collapsed.           |
 | `gutter`       | Function        |                | Called to create each gutter element                     |
 | `elementStyle` | Function        |                | Called to set the style of each element.                 |
 | `gutterStyle`  | Function        |                | Called to set the style of the gutter.                   |
@@ -128,6 +131,45 @@ Split(['#one', '#two'], {
     minSize: [100, 300],
 })
 ```
+
+Values may also be functions returning pixel values, which are evaluated every time the constraint layout runs. This lets a nested split feed its inner minimum size into the outer split, so inner minimums participate in the outer allocation:
+
+```js
+var inner = Split(['#editor', '#preview'], {
+    direction: 'vertical',
+    minSize: [80, 80],
+})
+
+Split(['#left', '#center', '#right'], {
+    minSize: [150, () => inner.getTotalMinSize(), 150],
+})
+```
+
+#### paneIds
+
+An array of stable ids for the panes, used by `saveLayout`/`restoreLayout` and `collapsePriority`. Defaults to the `id` attributes of the elements.
+
+```js
+Split(['#one', '#two', '#three'], {
+    paneIds: ['nav', 'main', 'aside'],
+})
+```
+
+#### collapsible. Default: `false`
+
+A boolean or an array of booleans marking panes that may be collapsed automatically when the container is too small to fit every minimum size. When the window shrinks below the sum of the minimum sizes, collapsible panes are collapsed in `collapsePriority` order and the remaining space is distributed across the visible panes in proportion to their current ratios. When the window grows again, panes that were collapsed due to the space shortage are restored automatically; panes the user collapsed manually stay collapsed.
+
+```js
+Split(['#one', '#two', '#three'], {
+    minSize: [200, 200, 200],
+    collapsible: [true, false, true],
+    collapsePriority: ['three', 'one'],
+})
+```
+
+#### collapsePriority
+
+An array of pane ids giving the explicit order in which collapsible panes are auto-collapsed when space runs out. Ids listed first are collapsed first. Collapsible panes not listed are collapsed afterwards, in document order.
 
 #### maxSize. Default: `Infinity`
 
@@ -362,6 +404,22 @@ Split(['#one', '#two'], {
 })
 ```
 
+A nested constraint layout with collapsible panes, priority ordered auto-collapse and save/restore. See the full runnable page in [`examples/nested-constraints.html`](examples/nested-constraints.html).
+
+```js
+var inner = Split(['#editor', '#preview'], {
+    direction: 'vertical',
+    minSize: [80, 80],
+})
+
+var outer = Split(['#left-nav', '#center', '#right-panel'], {
+    sizes: [25, 50, 25],
+    minSize: [150, () => inner.getTotalMinSize(), 180],
+    collapsible: [true, false, true],
+    collapsePriority: ['right-panel', 'left-nav'],
+})
+```
+
 ## Saving State
 
 Use local storage to save the most recent state:
@@ -451,6 +509,58 @@ collapse changes the size of element at `index` to it's `minSize`. Every element
 
 ```js
 instance.collapse(0)
+```
+
+#### `.expand(index)`
+
+expand restores a collapsed element to the size it had before collapsing. The other elements give up space proportionally:
+
+```js
+instance.expand(0)
+```
+
+#### `.saveLayout()`
+
+saveLayout serializes the current layout keyed by stable pane id, including the pre-collapse ratio of collapsed panes. The returned object is JSON-serializable:
+
+```js
+var layout = instance.saveLayout()
+// { panes: [{ id: 'one', size: 25, collapsed: false, autoCollapsed: false, expandedSize: 25 }, ...] }
+localStorage.setItem('split-layout', JSON.stringify(layout))
+```
+
+#### `.restoreLayout(layout)`
+
+restoreLayout restores a layout saved with `saveLayout`. Panes are matched by pane id: panes missing from the snapshot keep their current size, snapshot entries without a matching pane are dropped, and the surviving panes keep their relative ratios:
+
+```js
+instance.restoreLayout(JSON.parse(localStorage.getItem('split-layout')))
+```
+
+#### `.relayout()`
+
+relayout re-evaluates the constraint layout against the current container size: auto-collapsing collapsible panes when the minimum sizes no longer fit, restoring space-collapsed panes when they fit again, and redistributing the space across the visible panes. Runs automatically on window resize when `collapsible` panes are configured; call it manually when the container is resized without a window resize event (for instance in nested layouts):
+
+```js
+instance.relayout()
+```
+
+#### `.getMinSizes()`
+
+getMinSizes returns the current effective minimum size of each element in pixels, evaluating function `minSize` values:
+
+```js
+instance.getMinSizes() > [100, 170, 100]
+```
+
+#### `.getTotalMinSize()`
+
+getTotalMinSize returns the total minimum size of the split in pixels, including gutters. Feed it into an outer split's `minSize` as a function so inner minimums participate in the outer allocation:
+
+```js
+Split(['#left', '#center', '#right'], {
+    minSize: [150, () => inner.getTotalMinSize(), 150],
+})
 ```
 
 #### `.destroy(preserveStyles? = false, preserveGutters? = false)`

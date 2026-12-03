@@ -170,6 +170,23 @@ const Split = (idsOption, options = {}) => {
     const snapOffsets = Array.isArray(snapOffset) ? snapOffset : ids.map(() => snapOffset)
     const dragInterval = getOption(options, 'dragInterval', 1)
     const direction = getOption(options, 'direction', HORIZONTAL)
+
+    // Stable pane ids, used to save and restore layouts and to reference
+    // panes in `collapsePriority`. Falls back to the element id, then the
+    // element index.
+    const paneIds = getOption(options, 'paneIds', null)
+
+    // Which panes may be collapsed automatically when the container is too
+    // small to fit every minimum size. Accepts a boolean or an array.
+    const collapsible = getOption(options, 'collapsible', false)
+    const collapsibles = Array.isArray(collapsible)
+        ? collapsible
+        : ids.map(() => collapsible)
+    const hasCollapsiblePanes = collapsibles.some(Boolean)
+
+    // Explicit priority order (pane ids) used when collapsing panes to fit
+    // the available space. Ids listed first are collapsed first.
+    const collapsePriority = getOption(options, 'collapsePriority', [])
     const cursor = getOption(
         options,
         'cursor',
@@ -244,6 +261,25 @@ const Split = (idsOption, options = {}) => {
         return e[clientAxis]
     }
 
+    // Minimum size of element `i` in pixels. `minSize` option values may be
+    // functions, which are evaluated every time the constraint layout runs.
+    // This lets a nested split feed its inner minimum size into the outer
+    // split, so inner minimums participate in the outer allocation.
+    function minSizeAt(i) {
+        const minSizeOption = minSizes[i]
+        if (typeof minSizeOption === 'function') {
+            return minSizeOption() || 0
+        }
+
+        // After initialization, element.minSize may have been reduced to the
+        // computed size when the element was smaller than its minimum.
+        return elements ? elements[i].minSize : minSizeOption
+    }
+
+    function elementGutterSize(i, n) {
+        return getGutterSize(gutterSize, i === 0, i === n - 1, gutterAlign)
+    }
+
     // Actually adjust the size of elements `a` and `b` to `offset` while dragging.
     // calc is used to allow calc(percentage + gutterpx) on the whole split instance,
     // which allows the viewport to be resized without additional logic.
@@ -257,6 +293,12 @@ const Split = (idsOption, options = {}) => {
 
         a.size = (offset / this.size) * percentage
         b.size = percentage - (offset / this.size) * percentage
+
+        // Keep the pre-collapse ratios current for expanded panes. Collapsed
+        // panes keep the ratio they had when they were collapsed, so dragging
+        // other gutters can't overwrite it.
+        if (!a.collapsed && !a.autoCollapsed) a.expandedSize = a.size
+        if (!b.collapsed && !b.autoCollapsed) b.expandedSize = b.size
 
         setElementSize(a.element, a.size, this[aGutterSize], a.i)
         setElementSize(b.element, b.size, this[bGutterSize], b.i)
@@ -295,16 +337,21 @@ const Split = (idsOption, options = {}) => {
             offset = Math.round(offset / dragInterval) * dragInterval
         }
 
+        // Effective minimums, evaluated live so that nested splits (function
+        // minSize values) participate in the constraint while dragging.
+        const aMin = minSizeAt(this.a)
+        const bMin = minSizeAt(this.b)
+
         // If within snapOffset of min or max, set offset to min or max.
         // snapOffset buffers a.minSize and b.minSize, so logic is opposite for both.
         // Include the appropriate gutter sizes to prevent overflows.
-        if (offset <= a.minSize + a.snapOffset + this[aGutterSize]) {
-            offset = a.minSize + this[aGutterSize]
+        if (offset <= aMin + a.snapOffset + this[aGutterSize]) {
+            offset = aMin + this[aGutterSize]
         } else if (
             offset >=
-            this.size - (b.minSize + b.snapOffset + this[bGutterSize])
+            this.size - (bMin + b.snapOffset + this[bGutterSize])
         ) {
-            offset = this.size - (b.minSize + this[bGutterSize])
+            offset = this.size - (bMin + this[bGutterSize])
         }
 
         if (offset >= a.maxSize - a.snapOffset + this[aGutterSize]) {
@@ -316,8 +363,32 @@ const Split = (idsOption, options = {}) => {
             offset = this.size - (b.maxSize + this[bGutterSize])
         }
 
+        // Hard clamps: never drag below zero or past a minimum, even if the
+        // container was resized in the middle of the drag and the cached
+        // pair size no longer matches the layout.
+        const minOffset = Math.max(aMin, 0) + this[aGutterSize]
+        const maxOffset = this.size - (Math.max(bMin, 0) + this[bGutterSize])
+
+        if (maxOffset < minOffset) {
+            offset = minOffset
+        } else if (offset < minOffset) {
+            offset = minOffset
+        } else if (offset > maxOffset) {
+            offset = maxOffset
+        }
+
         // Actually adjust the size.
         adjust.call(this, offset)
+
+        // Dragging a collapsed pane open revives it.
+        if (a.size > 0 && (a.collapsed || a.autoCollapsed)) {
+            a.collapsed = false
+            a.autoCollapsed = false
+        }
+        if (b.size > 0 && (b.collapsed || b.autoCollapsed)) {
+            b.collapsed = false
+            b.autoCollapsed = false
+        }
 
         // Call the drag callback continously. Don't do anything too intensive
         // in this callback.
@@ -380,74 +451,204 @@ const Split = (idsOption, options = {}) => {
         return size
     }
 
-    // When specifying percentage sizes that are less than the computed
-    // size of the element minus the gutter, the lesser percentages must be increased
-    // (and decreased from the other elements) to make space for the pixels
-    // subtracted by the gutters.
-    function trimToMin(sizesToTrim) {
-        // Try to get inner size of parent element.
-        // If it's no supported, return original sizes.
-        const parentSize = innerSize(parent)
-        if (parentSize === null) {
-            return sizesToTrim
-        }
+    // The shared constraint solver. Every path that changes sizes (mouse
+    // drags, touch drags, setSizes, collapse/expand and window relayouts)
+    // funnels through here. Given desired percentages, per-pane minimum
+    // percentages and a set of pinned panes (auto-collapsed panes pinned at
+    // 0, user-collapsed panes pinned at their collapsed size), it returns
+    // percentages that sum to exactly 100, never drop below a minimum
+    // (unless the minimums alone exceed the available space, in which case
+    // the minimums are scaled down proportionally) and never go negative.
+    // Surplus or missing space is distributed proportionally, so the
+    // relative ratios of the visible panes are preserved.
+    function fitSizes(sizesToFit, minPercentages, pinned) {
+        const isPinned = i => pinned[i] !== null && pinned[i] !== undefined
 
-        if (minSizes.reduce((a, b) => a + b, 0) > parentSize) {
-            return sizesToTrim
-        }
-
-        // Keep track of the excess pixels, the amount of pixels over the desired percentage
-        // Also keep track of the elements with pixels to spare, to decrease after if needed
-        let excessPixels = 0
-        const toSpare = []
-
-        const pixelSizes = sizesToTrim.map((size, i) => {
-            // Convert requested percentages to pixel sizes
-            const pixelSize = (parentSize * size) / 100
-            const elementGutterSize = getGutterSize(
-                gutterSize,
-                i === 0,
-                i === sizesToTrim.length - 1,
-                gutterAlign,
-            )
-            const elementMinSize = minSizes[i] + elementGutterSize
-
-            // If element is too smal, increase excess pixels by the difference
-            // and mark that it has no pixels to spare
-            if (pixelSize < elementMinSize) {
-                excessPixels += elementMinSize - pixelSize
-                toSpare.push(0)
-                return elementMinSize
+        const free = []
+        const result = sizesToFit.map((size, i) => {
+            if (isPinned(i)) {
+                return Math.max(pinned[i], 0)
             }
-
-            // Otherwise, mark the pixels it has to spare and return it's original size
-            toSpare.push(pixelSize - elementMinSize)
-            return pixelSize
+            free.push(i)
+            return Math.max(size, minPercentages[i], 0)
         })
 
-        // If nothing was adjusted, return the original sizes
-        if (excessPixels === 0) {
-            return sizesToTrim
+        let pinnedSum = 0
+        result.forEach((size, i) => {
+            if (isPinned(i)) pinnedSum += size
+        })
+
+        if (free.length === 0) {
+            // Everything is pinned. Scale the pins so no space is lost.
+            if (pinnedSum > 0) {
+                return result.map(size => (size / pinnedSum) * 100)
+            }
+            return result
         }
 
-        return pixelSizes.map((pixelSize, i) => {
-            let newPixelSize = pixelSize
+        const available = 100 - pinnedSum
+        if (available <= 0) {
+            // The pins consume all space (or more): free panes get nothing
+            // and the pins are scaled down to fit.
+            free.forEach(i => {
+                // eslint-disable-next-line no-param-reassign
+                result[i] = 0
+            })
+            if (pinnedSum > 100) {
+                result.forEach((size, i) => {
+                    if (isPinned(i)) {
+                        // eslint-disable-next-line no-param-reassign
+                        result[i] = (size / pinnedSum) * 100
+                    }
+                })
+            }
+            return result
+        }
 
-            // While there's still pixels to take, and there's enough pixels to spare,
-            // take as many as possible up to the total excess pixels
-            if (excessPixels > 0 && toSpare[i] - excessPixels > 0) {
-                const takenPixels = Math.min(
-                    excessPixels,
-                    toSpare[i] - excessPixels,
-                )
+        const totalMin = free.reduce(
+            (total, i) => total + minPercentages[i],
+            0,
+        )
 
-                // Subtract the amount taken for the next iteration
-                excessPixels -= takenPixels
-                newPixelSize = pixelSize - takenPixels
+        if (totalMin >= available) {
+            // The minimums alone do not fit: scale them down proportionally.
+            // This only happens when every collapsible pane is already
+            // collapsed and the container is smaller than the remaining
+            // minimums.
+            free.forEach(i => {
+                // eslint-disable-next-line no-param-reassign
+                result[i] = (minPercentages[i] / totalMin) * available
+            })
+            return result
+        }
+
+        // Panes sitting at (or below) their minimum are fixed in place.
+        // Everything else is scaled proportionally to fill the remaining
+        // space. Panes pushed below their minimum by the scaling are fixed
+        // and the process repeats. This terminates in at most n iterations.
+        const fixed = sizesToFit.map(
+            (size, i) => isPinned(i) || size <= minPercentages[i],
+        )
+
+        for (let iteration = 0; iteration <= free.length; iteration += 1) {
+            let fixedSum = 0
+            let freeSum = 0
+            result.forEach((size, i) => {
+                if (fixed[i]) {
+                    fixedSum += size
+                } else {
+                    freeSum += size
+                }
+            })
+
+            if (freeSum <= 0) {
+                // Every pane is fixed at its minimum but the minimums do not
+                // add up to the available space: distribute proportionally
+                // to the minimums.
+                free.forEach(i => {
+                    // eslint-disable-next-line no-param-reassign
+                    result[i] =
+                        totalMin > 0
+                            ? (minPercentages[i] / totalMin) * available
+                            : available / free.length
+                })
+                return result
             }
 
-            // Return the pixel size adjusted as a percentage
-            return (newPixelSize / parentSize) * 100
+            const scale = (100 - fixedSum) / freeSum
+            let changed = false
+            free.forEach(i => {
+                if (!fixed[i]) {
+                    // eslint-disable-next-line no-param-reassign
+                    result[i] *= scale
+                    if (result[i] < minPercentages[i]) {
+                        // eslint-disable-next-line no-param-reassign
+                        result[i] = minPercentages[i]
+                        fixed[i] = true
+                        changed = true
+                    }
+                }
+            })
+
+            if (!changed) {
+                return result
+            }
+        }
+
+        return result
+    }
+
+    // Applies the shared constraint solver to a full set of sizes, using the
+    // live container size to convert pixel minimums into percentages.
+    function constrainSizes(sizesToConstrain, pinnedOption) {
+        // CSS value sizes (like '150px') are passed through untouched, as
+        // before. Constraint solving only applies to numeric percentages.
+        if (sizesToConstrain.some(isString)) {
+            return sizesToConstrain
+        }
+
+        const n = sizesToConstrain.length
+        const pinned = sizesToConstrain.map((size, i) => {
+            if (
+                pinnedOption &&
+                pinnedOption[i] !== null &&
+                pinnedOption[i] !== undefined
+            ) {
+                return Math.max(pinnedOption[i], 0)
+            }
+            return elements && elements[i].autoCollapsed ? 0 : null
+        })
+        const clamped = sizesToConstrain.map((size, i) =>
+            pinned[i] !== null ? pinned[i] : Math.max(size, 0),
+        )
+
+        // Without layout information there is nothing to constrain against.
+        const parentSize = innerSize(parent)
+        if (parentSize === null || !(parentSize > 0)) {
+            return clamped
+        }
+
+        const minPercentages = clamped.map((size, i) =>
+            pinned[i] !== null
+                ? 0
+                : ((minSizeAt(i) + elementGutterSize(i, n)) / parentSize) *
+                  100,
+        )
+
+        return fitSizes(clamped, minPercentages, pinned)
+    }
+
+    // Writes a full set of sizes to the elements and their styles. This is
+    // the single exit point of the constraint process: every full-layout
+    // size change ends here. Unless updateExpanded is false, expanded panes
+    // also record their size as the ratio to return to after a collapse.
+    function applySizes(sizesToApply, updateExpanded) {
+        const n = elements.length
+        elements.forEach((element, i) => {
+            // eslint-disable-next-line no-param-reassign
+            element.size = sizesToApply[i]
+
+            // Track the last expanded size, so collapsed panes remember the
+            // ratio they had before collapsing. Collapsed panes never update
+            // this, so dragging other gutters can't overwrite it. Automatic
+            // relayouts pass updateExpanded = false, so space reclaimed from
+            // (or returned to) auto-collapsed panes doesn't count either.
+            if (
+                updateExpanded !== false &&
+                typeof sizesToApply[i] === 'number' &&
+                !element.collapsed &&
+                !element.autoCollapsed
+            ) {
+                // eslint-disable-next-line no-param-reassign
+                element.expandedSize = sizesToApply[i]
+            }
+
+            setElementSize(
+                element.element,
+                sizesToApply[i],
+                elementGutterSize(i, n),
+                i,
+            )
         })
     }
 
@@ -560,7 +761,7 @@ const Split = (idsOption, options = {}) => {
     }
 
     // adjust sizes to ensure percentage is within min size and gutter.
-    sizes = trimToMin(sizes)
+    sizes = constrainSizes(sizes)
 
     // 5. Create pair and element objects. Each pair has an index reference to
     // elements `a` and `b` of the pair (first and second elements).
@@ -585,12 +786,26 @@ const Split = (idsOption, options = {}) => {
     const pairs = []
     elements = ids.map((id, i) => {
         // Create the element object.
+        const domElement = elementOrSelector(id)
         const element = {
-            element: elementOrSelector(id),
+            element: domElement,
             size: sizes[i],
-            minSize: minSizes[i],
+            minSize: minSizeAt(i),
             maxSize: maxSizes[i],
             snapOffset: snapOffsets[i],
+            // Stable id used by saveLayout/restoreLayout/collapsePriority.
+            paneId:
+                paneIds && paneIds[i] !== undefined
+                    ? paneIds[i]
+                    : domElement.id || `pane-${i}`,
+            // Set by collapse(): collapsed by the user, stays collapsed when
+            // the container grows again.
+            collapsed: false,
+            // Set by relayout(): collapsed because the container ran out of
+            // space, restored automatically when the space is back.
+            autoCollapsed: false,
+            // The ratio this pane had before it was collapsed.
+            expandedSize: sizes[i],
             i,
         }
 
@@ -684,9 +899,10 @@ const Split = (idsOption, options = {}) => {
 
         calculateSizes.call(pair)
 
+        const elementMinSize = minSizeAt(element.i)
         const size = isLast
-            ? pair.size - element.minSize - pair[bGutterSize]
-            : element.minSize + pair[aGutterSize]
+            ? pair.size - elementMinSize - pair[bGutterSize]
+            : elementMinSize + pair[aGutterSize]
 
         adjust.call(pair, size)
     }
@@ -705,24 +921,215 @@ const Split = (idsOption, options = {}) => {
     })
 
     function setSizes(newSizes) {
-        const trimmed = trimToMin(newSizes)
-        trimmed.forEach((newSize, i) => {
-            if (i > 0) {
-                const pair = pairs[i - 1]
-
-                const a = elements[pair.a]
-                const b = elements[pair.b]
-
-                a.size = trimmed[i - 1]
-                b.size = newSize
-
-                setElementSize(a.element, a.size, pair[aGutterSize], a.i)
-                setElementSize(b.element, b.size, pair[bGutterSize], b.i)
-            }
-        })
+        applySizes(constrainSizes(newSizes))
     }
 
+    // Order in which collapsible panes are automatically collapsed: explicit
+    // `collapsePriority` pane ids first, then any remaining collapsible panes
+    // in document order.
+    const priorityOrder = {}
+    collapsePriority.forEach((paneId, order) => {
+        priorityOrder[paneId] = order
+    })
+    const collapseOrder = elements
+        .map((element, i) => i)
+        .sort((x, y) => {
+            const px = priorityOrder[elements[x].paneId]
+            const py = priorityOrder[elements[y].paneId]
+            if (px !== undefined && py !== undefined) return px - py
+            if (px !== undefined) return -1
+            if (py !== undefined) return 1
+            return x - y
+        })
+
+    // Re-evaluates the constraint layout against the current container size.
+    // Collapses collapsible panes (in priority order) when the minimum sizes
+    // no longer fit, restores panes that were auto-collapsed once the space
+    // is back, and redistributes the remaining space across the visible
+    // panes in proportion to their current ratios.
+    function relayout() {
+        const parentSize = innerSize(parent)
+        if (parentSize === null || !(parentSize > 0)) {
+            return
+        }
+
+        const n = elements.length
+        const minPixels = i =>
+            elements[i].autoCollapsed
+                ? 0
+                : minSizeAt(i) + elementGutterSize(i, n)
+
+        const totalMinPixels = () =>
+            elements.reduce((total, element, i) => total + minPixels(i), 0)
+        const visibleCount = () =>
+            elements.filter(element => !element.autoCollapsed).length
+
+        // Collapse phase: not enough space for every minimum. Collapse
+        // collapsible panes in priority order until the rest fits. Never
+        // collapse the last visible pane.
+        let guard = n
+        while (totalMinPixels() > parentSize && visibleCount() > 1 && guard > 0) {
+            guard -= 1
+
+            let next = -1
+            for (let k = 0; k < collapseOrder.length; k += 1) {
+                const i = collapseOrder[k]
+                if (
+                    collapsibles[i] &&
+                    !elements[i].autoCollapsed &&
+                    !elements[i].collapsed
+                ) {
+                    next = i
+                    break
+                }
+            }
+            if (next === -1) break
+
+            // The pre-collapse ratio is already stored in expandedSize and
+            // is not touched again while the pane is collapsed.
+            elements[next].autoCollapsed = true
+            elements[next].size = 0
+        }
+
+        // Restore phase: only panes that were collapsed because of a space
+        // shortage are restored, lowest priority first, and only while their
+        // minimum fits again. Panes the user collapsed stay as they are.
+        let restored = false
+        for (let k = collapseOrder.length - 1; k >= 0; k -= 1) {
+            const i = collapseOrder[k]
+            const element = elements[i]
+
+            if (
+                element.autoCollapsed &&
+                totalMinPixels() + minSizeAt(i) + elementGutterSize(i, n) <=
+                    parentSize
+            ) {
+                element.autoCollapsed = false
+                element.collapsed = false
+                element.size = element.expandedSize
+                restored = true
+            }
+        }
+
+        // When panes come back, every expanded pane returns to the ratio it
+        // had before the space shortage, so a shrink/grow cycle recovers the
+        // original layout.
+        if (restored) {
+            elements.forEach(element => {
+                if (!element.collapsed && !element.autoCollapsed) {
+                    // eslint-disable-next-line no-param-reassign
+                    element.size = element.expandedSize
+                }
+            })
+        }
+
+        // User-collapsed panes are pinned at their collapsed size, so they
+        // stay collapsed no matter how the container grows.
+        const pinned = elements.map((element, i) => {
+            if (element.autoCollapsed) {
+                return 0
+            }
+            if (element.collapsed) {
+                const minPercentage =
+                    ((minSizeAt(i) + elementGutterSize(i, n)) / parentSize) *
+                    100
+                // eslint-disable-next-line no-param-reassign
+                element.size = minPercentage
+                return minPercentage
+            }
+            return null
+        })
+
+        // Redistribute the total space across the visible panes, keeping
+        // their current ratios and respecting every minimum. The automatic
+        // redistribution doesn't overwrite the tracked expanded ratios.
+        applySizes(constrainSizes(getSizes(), pinned), false)
+    }
+
+    // Serializes the current layout keyed by stable pane id. Collapsed panes
+    // are saved with the ratio they had before collapsing, so a later
+    // restore brings them back at their expanded size.
+    function saveLayout() {
+        return {
+            panes: elements.map(element => ({
+                id: element.paneId,
+                size: element.size,
+                collapsed: element.collapsed || element.autoCollapsed,
+                autoCollapsed: element.autoCollapsed,
+                expandedSize: element.expandedSize,
+            })),
+        }
+    }
+
+    // Restores a layout saved with saveLayout(). Panes are matched by pane
+    // id: panes missing from the snapshot keep their current size, snapshot
+    // entries without a matching pane are dropped, and the surviving panes
+    // keep their relative ratios as the sizes are normalized to the total.
+    function restoreLayout(layout) {
+        if (!layout || !layout.panes) {
+            return
+        }
+
+        const saved = {}
+        layout.panes.forEach(pane => {
+            saved[pane.id] = pane
+        })
+
+        const targets = elements.map(element => {
+            const pane = saved[element.paneId]
+            if (!pane) {
+                // New pane, not present in the snapshot: keep its size.
+                return element.size
+            }
+
+            /* eslint-disable no-param-reassign */
+            element.collapsed = !!pane.collapsed && !pane.autoCollapsed
+            element.autoCollapsed = !!pane.autoCollapsed
+            if (typeof pane.expandedSize === 'number') {
+                element.expandedSize = pane.expandedSize
+            }
+            /* eslint-enable no-param-reassign */
+
+            if (element.autoCollapsed) {
+                return 0
+            }
+            return typeof pane.size === 'number' ? pane.size : element.size
+        })
+
+        // Never restore to a state with no visible panes.
+        if (elements.every(element => element.autoCollapsed)) {
+            elements[0].autoCollapsed = false
+            elements[0].collapsed = false
+            targets[0] = elements[0].expandedSize
+        }
+
+        applySizes(constrainSizes(targets))
+
+        // Make sure the restored layout satisfies the current constraints.
+        relayout()
+    }
+
+    // Recompute cached pair sizes if the container is resized in the middle
+    // of a drag, so drags never produce negative sizes or lose track of the
+    // total space. Then re-run the constraint layout when collapsible panes
+    // are in play.
+    function onWindowResize() {
+        pairs.forEach(pair => {
+            if (pair.dragging) {
+                calculateSizes.call(pair)
+            }
+        })
+
+        if (hasCollapsiblePanes) {
+            relayout()
+        }
+    }
+
+    global[addEventListener]('resize', onWindowResize)
+
     function destroy(preserveStyles, preserveGutter) {
+        global[removeEventListener]('resize', onWindowResize)
+
         pairs.forEach(pair => {
             if (preserveGutter !== true) {
                 pair.parent.removeChild(pair.gutter)
@@ -756,7 +1163,50 @@ const Split = (idsOption, options = {}) => {
         setSizes,
         getSizes,
         collapse(i) {
-            adjustToMin(elements[i])
+            const element = elements[i]
+
+            // Record the collapsed state before shrinking, so the pre-
+            // collapse ratio in expandedSize is preserved.
+            element.collapsed = true
+            adjustToMin(element)
+
+            // Re-run the constraint layout so the collapsed pane is pinned
+            // at its minimum and the space is redistributed.
+            if (hasCollapsiblePanes) {
+                relayout()
+            }
+        },
+        expand(i) {
+            const element = elements[i]
+
+            element.collapsed = false
+            element.autoCollapsed = false
+
+            // Pin the pane at the ratio it had before collapsing, the other
+            // panes give up space proportionally.
+            const targets = getSizes()
+            const pinned = targets.map(() => null)
+            targets[i] = element.expandedSize
+            pinned[i] = element.expandedSize
+            applySizes(constrainSizes(targets, pinned))
+        },
+        saveLayout,
+        restoreLayout,
+        relayout,
+        getMinSizes() {
+            return elements.map((element, i) => minSizeAt(i))
+        },
+        // Total minimum size of this split in pixels, including gutters.
+        // Feed this into an outer split's minSize (as a function) so inner
+        // minimums participate in the outer allocation.
+        getTotalMinSize() {
+            return (
+                elements.reduce(
+                    (total, element, i) => total + minSizeAt(i),
+                    0,
+                ) +
+                gutterSize * (elements.length - 1)
+            )
         },
         destroy,
         parent,
