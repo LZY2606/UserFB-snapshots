@@ -27,6 +27,7 @@ export const computePosition: ComputePosition = async (
     strategy = 'absolute',
     middleware = [],
     platform,
+    maxResets = MAX_RESET_COUNT,
   } = config;
 
   const platformWithDetectOverflow = (
@@ -75,7 +76,7 @@ export const computePosition: ComputePosition = async (
       ...data,
     };
 
-    if (reset && resetCount < MAX_RESET_COUNT) {
+    if (reset && resetCount < maxResets) {
       resetCount++;
 
       if (typeof reset === 'object') {

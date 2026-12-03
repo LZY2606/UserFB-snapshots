@@ -34,6 +34,11 @@ export const computePosition = (
 };
 
 export {autoUpdate} from './autoUpdate';
+export {computeBatchPosition} from './computeBatchPosition';
+export type {
+  ComputeBatchPositionConfigDOM,
+  ComputeBatchPositionReturnDOM,
+} from './computeBatchPosition';
 export {
   arrow,
   autoPlacement,
@@ -74,6 +79,9 @@ export type {
   AlignedPlacement,
   Alignment,
   Axis,
+  BatchConflict,
+  BatchItem,
+  BatchItemResult,
   ClientRectObject,
   ComputePositionReturn,
   Coords,

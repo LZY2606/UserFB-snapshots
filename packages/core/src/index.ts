@@ -1,3 +1,11 @@
+export type {
+  BatchConflict,
+  BatchItem,
+  BatchItemResult,
+  ComputeBatchPositionConfig,
+  ComputeBatchPositionReturn,
+} from './computeBatchPosition';
+export {computeBatchPosition} from './computeBatchPosition';
 export {computePosition} from './computePosition';
 export type {DetectOverflowOptions} from './detectOverflow';
 export {detectOverflow} from './detectOverflow';

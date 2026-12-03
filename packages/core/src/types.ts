@@ -117,6 +117,12 @@ export interface ComputePositionConfig {
    * rendering.
    */
   middleware?: Array<Middleware | null | undefined | false> | undefined;
+  /**
+   * Maximum number of middleware `reset` loops that are processed before
+   * bailing out. Bounds the work a single middleware chain can perform.
+   * @default 50
+   */
+  maxResets?: number | undefined;
 }
 
 export interface ComputePositionReturn extends Coords {
