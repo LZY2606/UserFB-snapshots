@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {createAppInstance,rows} from '../app/session.js';
+import {renderRows,editResource} from '../app/preview.js';
+const i=await createAppInstance(); const first=renderRows(i,rows);
+assert.equal(first[0].text,'Basket: 2 items');
+assert.equal(first[0].details.usedLng,'en');assert.equal(first[0].details.exactUsedKey,'summary');
+assert.equal(first[1].details.usedNS,'common');assert.equal(i.t('item',{count:1}),'1 item');
+assert.equal(first[0].details.children,undefined);
+const second=editResource(i,rows,{lng:'de-CH',ns:'catalog',key:'item_other',value:'{{count}} Artikel'});
+assert.equal(second[0].text,'Basket: 2 Artikel');assert.equal(second[0].details.usedLng,'en');
+assert.notEqual(first[2],second[2]);
+const other=await createAppInstance();assert.equal(other.t('summary',{n:2}),'Basket: 2 items');
+console.log('BASELINE_OK nested=2-items plural=1-item fallbackNS=common edit=2-Artikel independent-row-rebuilt=true trace-children=absent isolated=true');
