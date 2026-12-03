@@ -1,0 +1,11 @@
+{
+  "target": "test/router-resources.test.mjs",
+  "groups": [
+    "queue",
+    "prepare_failure",
+    "leave_failure",
+    "cleanup_failure",
+    "same_route",
+    "dispose"
+  ]
+}
