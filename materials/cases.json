@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "source_group_heights": [
+          100,
+          100
+        ],
+        "target_group_heights": [
+          50,
+          150,
+          100
+        ],
+        "source_offset": 50
+      },
+      "expected": "目标组内偏移75，落在第二目标块的25像素处"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "source_block": "unmatched",
+        "target_position": 200
+      },
+      "expected": "目标仍200，显示无对照"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "input_seq": [
+          {
+            "pane": "left",
+            "seq": 1
+          },
+          {
+            "pane": "right",
+            "seq": 2
+          }
+        ],
+        "late_programmatic_scroll": "left"
+      },
+      "expected": "右侧为主导，旧程序滚动不能夺回主导权"
+    }
+  ]
+}
