@@ -118,6 +118,20 @@ func (e *messageIDMismatchErr) Error() string {
 	return fmt.Sprintf("message id %q does not match default message id %q", e.messageID, e.defaultMessageID)
 }
 
+// contractParserError is returned when a message with a parameter contract
+// would be rendered by a parser that cannot enforce contracts.
+type contractParserError struct {
+	messageID string
+	parser    any
+}
+
+func (e *contractParserError) Error() string {
+	return fmt.Sprintf(
+		"message %q has a parameter contract but template parser %T does not support contract enforcement; "+
+			"use the default text/template parser or a parser implementing template.ContractCapableParser",
+		e.messageID, e.parser)
+}
+
 // Localize returns a localized message.
 func (l *Localizer) Localize(lc *LocalizeConfig) (string, error) {
 	msg, _, err := l.LocalizeWithTag(lc)
@@ -165,14 +179,33 @@ func (l *Localizer) LocalizeWithTag(lc *LocalizeConfig) (string, language.Tag, e
 		}
 	}
 
-	tag, template, err := l.getMessageTemplate(messageID, lc.DefaultMessage)
-	if template == nil {
+	tag, mt, err := l.getMessageTemplate(messageID, lc.DefaultMessage)
+	if mt == nil {
 		return "", language.Und, err
 	}
 
 	pluralForm := l.pluralForm(tag, operands)
 	templateParser := lc.getTemplateParser()
-	msg, err2 := template.execute(pluralForm, templateData, templateParser)
+
+	if contract := l.bundle.MessageContract(messageID); contract != nil {
+		// A contracted message must be rendered by a parser that can be
+		// statically checked. Refuse the combination explicitly instead of
+		// silently running without contract enforcement.
+		if !template.ParserSupportsMessageContracts(templateParser) {
+			return "", language.Und, &contractParserError{messageID: messageID, parser: templateParser}
+		}
+		// Validate the runtime parameters before the selected template runs.
+		// On failure no template execution happens, so a broken translation
+		// can never return a partially rendered sentence.
+		if dataErr := contract.validateTemplateData(templateData); dataErr != nil {
+			if err == nil {
+				err = dataErr
+			}
+			return "", tag, err
+		}
+	}
+
+	msg, err2 := mt.execute(pluralForm, templateData, templateParser)
 	if err2 != nil {
 		if err == nil {
 			err = err2
@@ -180,7 +213,7 @@ func (l *Localizer) LocalizeWithTag(lc *LocalizeConfig) (string, language.Tag, e
 
 		// Attempt to fallback to "Other" pluralization in case translations are incomplete.
 		if pluralForm != plural.Other {
-			msg2, err3 := template.execute(plural.Other, templateData, templateParser)
+			msg2, err3 := mt.execute(plural.Other, templateData, templateParser)
 			if err3 == nil {
 				msg = msg2
 			}
@@ -205,6 +238,9 @@ func (l *Localizer) getMessageTemplate(id string, defaultMessage *Message) (lang
 		if mt == nil {
 			return language.Und, nil, &MessageNotFoundErr{Tag: tag, MessageID: id}
 		}
+		if err := l.checkDefaultMessageContract(id, tag, mt); err != nil {
+			return language.Und, nil, err
+		}
 		return tag, mt, nil
 	}
 
@@ -218,7 +254,34 @@ func (l *Localizer) getMessageTemplate(id string, defaultMessage *Message) (lang
 	if defaultMessage == nil {
 		return language.Und, nil, &MessageNotFoundErr{Tag: tag, MessageID: id}
 	}
-	return l.bundle.defaultLanguage, NewMessageTemplate(defaultMessage), &MessageNotFoundErr{Tag: tag, MessageID: id}
+	mt = NewMessageTemplate(defaultMessage)
+	if mt == nil {
+		return language.Und, nil, &MessageNotFoundErr{Tag: tag, MessageID: id}
+	}
+	if err := l.checkDefaultMessageContract(id, l.bundle.defaultLanguage, mt); err != nil {
+		return language.Und, nil, err
+	}
+	return l.bundle.defaultLanguage, mt, &MessageNotFoundErr{Tag: tag, MessageID: id}
+}
+
+// checkDefaultMessageContract statically checks a message supplied via
+// LocalizeConfig.DefaultMessage (which never goes through AddMessages)
+// against its registered contract.
+func (l *Localizer) checkDefaultMessageContract(id string, tag language.Tag, mt *MessageTemplate) error {
+	contract := l.bundle.MessageContract(id)
+	if contract == nil {
+		return nil
+	}
+	for _, form := range allPluralForms {
+		t := mt.PluralTemplates[form]
+		if t == nil {
+			continue
+		}
+		if err := contract.checkTemplate(tag, form, t.Src, t.LeftDelim, t.RightDelim); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (l *Localizer) pluralForm(tag language.Tag, operands *plural.Operands) plural.Form {

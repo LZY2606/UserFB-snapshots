@@ -58,6 +58,58 @@ localizer.Localize(&i18n.LocalizeConfig{
 }) // Nick has 2 cats.
 ```
 
+### Message parameter contracts
+
+A translated template can misspell a parameter, nest fields incorrectly or
+range over a non-list value, and the mistake only shows up when that language
+or plural branch is rendered. A `MessageContract` declares the parameters of
+a message once — as strings, booleans, numbers, objects or lists, each
+required or optional. Every language and every plural branch of the message
+shares the same contract; messages without one keep the existing behavior.
+
+```go
+bundle.MustRegisterMessageContracts(&i18n.MessageContract{
+    ID: "OrderSummary",
+    Params: []*i18n.Param{
+        {Name: "OrderNumber", Type: i18n.ParamString},
+        {Name: "Name", Type: i18n.ParamString},
+        {Name: "Total", Type: i18n.ParamNumber},
+        {
+            Name: "Items", Type: i18n.ParamList,
+            Elem: &i18n.Param{
+                Type: i18n.ParamObject,
+                Fields: []*i18n.Param{
+                    {Name: "Name", Type: i18n.ParamString},
+                    {Name: "Quantity", Type: i18n.ParamNumber},
+                    {
+                        Name: "Tags", Type: i18n.ParamList,
+                        Elem: &i18n.Param{Type: i18n.ParamString},
+                    },
+                },
+            },
+        },
+    },
+})
+```
+
+Contracted messages are checked in two places:
+
+1. **At load time.** Each template is parsed with `text/template`'s own
+   parser (not regular expressions) and the resulting parse tree is walked to
+   verify every field access, including the root object `$`, nested fields and
+   the variables introduced by `range`/`with`. An error names the language,
+   message ID, plural branch and template line/column, and a failed load does
+   not change the messages already in the bundle.
+2. **At render time.** `TemplateData` is validated before the selected plural
+   template runs, distinguishing a missing key, an explicit `nil` and a legal
+   zero value (`0`, `false`, `""`). Validation failures return an error and an
+   empty string instead of a partially rendered sentence.
+
+The default `text/template` parser supports contracts. A custom
+`TemplateParser` must implement
+`template.ContractCapableParser`; otherwise using it with a contracted
+message fails explicitly rather than silently skipping the checks.
+
 ## Command goi18n
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/nicksnyder/go-i18n/v2/goi18n.svg)](https://pkg.go.dev/github.com/nicksnyder/go-i18n/v2/goi18n)

@@ -139,3 +139,41 @@ func ExampleLocalizer_MustLocalize_customTemplateDelims() {
 	// Output:
 	// Hello Nick!
 }
+
+func ExampleLocalizer_MustLocalize_contract() {
+	bundle := i18n.NewBundle(language.English)
+	bundle.RegisterUnmarshalFunc("toml", toml.Unmarshal)
+
+	// One contract for every translation and plural branch of OrderSummary.
+	bundle.MustRegisterMessageContracts(&i18n.MessageContract{
+		ID: "OrderSummary",
+		Params: []*i18n.Param{
+			{Name: "Name", Type: i18n.ParamString},
+			{
+				Name: "Items", Type: i18n.ParamList,
+				Elem: &i18n.Param{
+					Type:   i18n.ParamObject,
+					Fields: []*i18n.Param{{Name: "Name", Type: i18n.ParamString}},
+				},
+			},
+		},
+	})
+
+	// The template is statically checked against the contract while loading:
+	// a typo such as {{.Nme}} or {{range .Name}} would fail here.
+	bundle.MustParseMessageFileBytes([]byte(`
+[OrderSummary]
+other = "{{.Name}} bought:{{range .Items}} {{.Name}}{{end}}"
+`), "en.toml")
+
+	localizer := i18n.NewLocalizer(bundle, "en")
+	fmt.Println(localizer.MustLocalize(&i18n.LocalizeConfig{
+		MessageID: "OrderSummary",
+		TemplateData: map[string]any{
+			"Name":  "Bob",
+			"Items": []map[string]string{{"Name": "mug"}, {"Name": "pen"}},
+		},
+	}))
+	// Output:
+	// Bob bought: mug pen
+}

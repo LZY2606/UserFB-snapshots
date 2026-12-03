@@ -13,3 +13,12 @@ description = "The number of unread emails a person has"
 hash = "sha1-3a672fa89c5c8564bb233c907638004983792464"
 one = "{{.Name}} tiene {{.UnreadEmailCount}} correo electrónico no leído"
 other = "{{.Name}} tiene {{.UnreadEmailCount}} correos electrónicos no leídos"
+
+[OrderSummary]
+description = "A summarized order with line items and tags"
+one = '''Pedido {{.OrderNumber}} — {{.Name}} compró un artículo:
+{{range $item := .Items}}- {{$item.Quantity}}x {{$item.Name}}{{range $tag := $item.Tags}} ({{$tag}}){{end}}
+{{end}}'''
+other = '''Pedido {{.OrderNumber}} — {{.Name}} compró {{.Total}} artículos:
+{{range $item := .Items}}- {{$item.Quantity}}x {{$item.Name}}{{range $tag := $item.Tags}} ({{$tag}}){{end}}
+{{end}}'''

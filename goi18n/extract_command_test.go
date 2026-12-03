@@ -456,6 +456,10 @@ description = "The number of unread emails I have"
 one = "I have {{.PluralCount}} unread email."
 other = "I have {{.PluralCount}} unread emails."
 
+[OrderSummary]
+one = "Order {{.OrderNumber}} — {{.Name}} bought one item:\n{{range $item := .Items}}- {{$item.Quantity}}x {{$item.Name}}{{range $tag := $item.Tags}} ({{$tag}}){{end}}\n{{end}}"
+other = "Order {{.OrderNumber}} — {{.Name}} bought {{.Total}} items:\n{{range $item := .Items}}- {{$item.Quantity}}x {{$item.Name}}{{range $tag := $item.Tags}} ({{$tag}}){{end}}\n{{end}}"
+
 [PersonUnreadEmails]
 description = "The number of unread emails a person has"
 one = "{{.Name}} has {{.UnreadEmailCount}} unread email."

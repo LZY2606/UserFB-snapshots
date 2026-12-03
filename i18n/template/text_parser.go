@@ -18,6 +18,14 @@ func (te *TextParser) Cacheable() bool {
 	return te.Funcs == nil
 }
 
+// SupportsMessageContracts reports that the text/template based parser can be
+// combined with message parameter contracts. go-i18n parses the same source
+// with text/template/parse to statically check field access and range/with
+// scopes against the contract at load time.
+func (te *TextParser) SupportsMessageContracts() bool {
+	return true
+}
+
 func (te *TextParser) Parse(src, leftDelim, rightDelim string) (ParsedTemplate, error) {
 	if leftDelim == "" {
 		leftDelim = te.LeftDelim
