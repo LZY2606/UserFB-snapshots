@@ -10,6 +10,7 @@ import BackendConnector from './BackendConnector.js';
 import { get as getDefaults, transformOptions } from './defaults.js';
 import { defer, isString, callbackApiOf, isSafeLanguageCode } from './utils.js';
 import keysFromSelector from './selector.js';
+import { resolveRich, RichResolutionError } from './rich.js';
 
 const noop = () => {}
 
@@ -66,6 +67,10 @@ const bindMemberFunctions = (inst) => {
 }
 
 class I18n extends EventEmitter {
+  // tRich resolution failure type, reachable as `instance.RichResolutionError` /
+  // `I18n.RichResolutionError` for catch-by-identity without importing src/rich.js
+  RichResolutionError = RichResolutionError;
+
   constructor(options = {}, callback) {
     super();
 
@@ -530,7 +535,10 @@ class I18n extends EventEmitter {
   //       See the v25.8.19 selector rule in `src/selector.js`.
   getFixedT(lng, ns, keyPrefix, fixedOpts) {
     const scopeNs = fixedOpts?.scopeNs;
-    const fixedT = (key, opts, ...rest) => {
+
+    // Applies the fixed language/namespace/keyPrefix bindings and selector rewriting shared by the
+    // plain fixed t and fixedT.rich, so both resolve with exactly the same default scope.
+    const prepareFixedCall = (key, opts, rest) => {
       let o;
       if (typeof opts !== 'object') {
         o = this.options.overloadTranslationOptionHandler([key, opts].concat(rest));
@@ -569,8 +577,21 @@ class I18n extends EventEmitter {
         if (typeof key === 'function') key = keysFromSelector(key, selectorOpts);
         resultKey = o.keyPrefix ? `${o.keyPrefix}${keySeparator}${key}` : key;
       }
+
+      return { resultKey, o };
+    };
+
+    const fixedT = (key, opts, ...rest) => {
+      const { resultKey, o } = prepareFixedCall(key, opts, rest);
       return this.t(resultKey, o);
     };
+
+    // Rich entry bound to the same fixed language/namespace/keyPrefix defaults as fixedT itself.
+    fixedT.rich = (key, opts, ...rest) => {
+      const { resultKey, o } = prepareFixedCall(key, opts, rest);
+      return this.tRich(resultKey, o);
+    };
+
     if (isString(lng)) {
       fixedT.lng = lng;
     } else {
@@ -587,6 +608,17 @@ class I18n extends EventEmitter {
       return '';
     }
     return this.translator.translate(...args);
+  }
+
+  // Rich notice translation: walks the same Translator.resolve candidate order, but a hit only
+  // selects a root candidate after its whole {$rich} reference closure validates. Returns
+  // { parts, usedLng, usedNS, exactUsedKey }; see src/rich.js for the closure/slot semantics.
+  tRich(keys, options = {}) {
+    if (!this.translator) {
+      this.logger.warn('tRich: called before init(); throwing RichResolutionError');
+      throw new RichResolutionError([], 'tRich: i18next instance is not initialized');
+    }
+    return resolveRich(this.translator, keys, options);
   }
 
   exists(...args) {
@@ -856,5 +888,8 @@ class I18n extends EventEmitter {
 }
 
 const instance = I18n.createInstance();
+
+// Static counterpart of the per-instance RichResolutionError class field above.
+I18n.RichResolutionError = RichResolutionError;
 
 export default instance;

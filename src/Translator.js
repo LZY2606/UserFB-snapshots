@@ -501,13 +501,86 @@ class Translator extends EventEmitter {
     return res;
   }
 
-  resolve(keys, opt = {}) {
-    let found;
-    let usedKey; // plain key
-    let exactUsedKey; // key with context / plural
-    let usedLng;
-    let usedNS;
+  // Builds the concrete lookup keys for one (plain key, language, namespace) group in the order
+  // resolve() pops them: the most specific context/plural form first, then the plain key and the
+  // lateral "other" form last. Shared by resolve(), the rich candidate stream and rich reference
+  // lookups, so plural/context/ordinal/zero ordering lives in one place.
+  buildLookupKeys(key, code, ns, opt) {
+    const finalKeys = [key];
 
+    if (this.i18nFormat?.addLookupKeys) {
+      this.i18nFormat.addLookupKeys(finalKeys, key, code, ns, opt);
+      return finalKeys;
+    }
+
+    const needsPluralHandling = opt.count !== undefined && !isString(opt.count);
+    const needsZeroSuffixLookup = needsPluralHandling && !opt.ordinal && isZeroCount(opt.count);
+    const needsContextHandling =
+      opt.context !== undefined &&
+      (isString(opt.context) || typeof opt.context === 'number') &&
+      opt.context !== '';
+
+    let pluralSuffix;
+    if (needsPluralHandling)
+      pluralSuffix = this.pluralResolver.getSuffix(code, opt.count, opt);
+    const zeroSuffix = `${this.options.pluralSeparator}zero`;
+    const ordinalPrefix = `${this.options.pluralSeparator}ordinal${this.options.pluralSeparator}`;
+    // get key for plural if needed
+    if (needsPluralHandling) {
+      if (opt.ordinal && pluralSuffix.startsWith(ordinalPrefix)) {
+        finalKeys.push(
+          key + pluralSuffix.replace(ordinalPrefix, this.options.pluralSeparator),
+        );
+      }
+      finalKeys.push(key + pluralSuffix);
+      if (needsZeroSuffixLookup) {
+        finalKeys.push(key + zeroSuffix);
+      }
+    }
+
+    // get key for context if needed
+    if (needsContextHandling) {
+      const contextKey = `${key}${this.options.contextSeparator || '_'}${opt.context}`;
+      finalKeys.push(contextKey);
+
+      // get key for context + plural if needed
+      if (needsPluralHandling) {
+        if (opt.ordinal && pluralSuffix.startsWith(ordinalPrefix)) {
+          finalKeys.push(
+            contextKey + pluralSuffix.replace(ordinalPrefix, this.options.pluralSeparator),
+          );
+        }
+        finalKeys.push(contextKey + pluralSuffix);
+        if (needsZeroSuffixLookup) {
+          finalKeys.push(contextKey + zeroSuffix);
+        }
+      }
+    }
+
+    // last in this language: the "other" form, as in CLDR's lateral inheritance (a missing plural
+    // category falls back to "other" before the parent locale). After the plain key, so `key` +
+    // `key_other` still resolves `key`; before the next fallback language.
+    if (needsPluralHandling) {
+      const otherSuffix = `${opt.ordinal ? ordinalPrefix : this.options.pluralSeparator}other`;
+      if (pluralSuffix !== otherSuffix) {
+        if (needsContextHandling) {
+          finalKeys.unshift(
+            `${key}${this.options.contextSeparator || '_'}${opt.context}${otherSuffix}`,
+          );
+        }
+        finalKeys.unshift(key + otherSuffix);
+      }
+    }
+
+    return finalKeys;
+  }
+
+  // Ordered stream of every concrete lookup resolve() performs, in the same priority order:
+  // key array -> extracted namespace(s) plus fallbackNS -> language hierarchy -> the finalKeys
+  // popped from the end. Each entry carries the raw resource getResource() returned for that exact
+  // key. resolve() stops at the first valid entry; the rich walk consumes the whole stream because a
+  // hit only selects a root candidate whose full reference closure still has to validate.
+  *resolveCandidates(keys, opt = {}) {
     if (isString(keys)) keys = [keys];
     if (Array.isArray(keys))
       keys = keys.map((k) =>
@@ -515,28 +588,19 @@ class Translator extends EventEmitter {
       );
 
     // forEach possible key
-    keys.forEach((k) => {
-      if (this.isValidLookup(found)) return;
+    for (const k of keys) {
       const extracted = this.extractFromKey(k, opt);
       const key = extracted.key;
-      usedKey = key;
+      const usedKey = key;
       let namespaces = extracted.namespaces;
       if (this.options.fallbackNS) namespaces = namespaces.concat(this.options.fallbackNS);
-
-      const needsPluralHandling = opt.count !== undefined && !isString(opt.count);
-      const needsZeroSuffixLookup = needsPluralHandling && !opt.ordinal && isZeroCount(opt.count);
-      const needsContextHandling =
-        opt.context !== undefined &&
-        (isString(opt.context) || typeof opt.context === 'number') &&
-        opt.context !== '';
 
       const codes = opt.lngs
         ? opt.lngs
         : this.languageUtils.toResolveHierarchy(opt.lng || this.language, opt.fallbackLng);
 
-      namespaces.forEach((ns) => {
-        if (this.isValidLookup(found)) return;
-        usedNS = ns;
+      for (const ns of namespaces) {
+        const usedNS = ns;
 
         if (
           !this.checkedLoadedFor[`${codes[0]}-${ns}`] &&
@@ -552,81 +616,51 @@ class Translator extends EventEmitter {
           );
         }
 
-        codes.forEach((code) => {
-          if (this.isValidLookup(found)) return;
-          usedLng = code;
-
-          const finalKeys = [key];
-
-          if (this.i18nFormat?.addLookupKeys) {
-            this.i18nFormat.addLookupKeys(finalKeys, key, code, ns, opt);
-          } else {
-            let pluralSuffix;
-            if (needsPluralHandling)
-              pluralSuffix = this.pluralResolver.getSuffix(code, opt.count, opt);
-            const zeroSuffix = `${this.options.pluralSeparator}zero`;
-            const ordinalPrefix = `${this.options.pluralSeparator}ordinal${this.options.pluralSeparator}`;
-            // get key for plural if needed
-            if (needsPluralHandling) {
-              if (opt.ordinal && pluralSuffix.startsWith(ordinalPrefix)) {
-                finalKeys.push(
-                  key + pluralSuffix.replace(ordinalPrefix, this.options.pluralSeparator),
-                );
-              }
-              finalKeys.push(key + pluralSuffix);
-              if (needsZeroSuffixLookup) {
-                finalKeys.push(key + zeroSuffix);
-              }
-            }
-
-            // get key for context if needed
-            if (needsContextHandling) {
-              const contextKey = `${key}${this.options.contextSeparator || '_'}${opt.context}`;
-              finalKeys.push(contextKey);
-
-              // get key for context + plural if needed
-              if (needsPluralHandling) {
-                if (opt.ordinal && pluralSuffix.startsWith(ordinalPrefix)) {
-                  finalKeys.push(
-                    contextKey + pluralSuffix.replace(ordinalPrefix, this.options.pluralSeparator),
-                  );
-                }
-                finalKeys.push(contextKey + pluralSuffix);
-                if (needsZeroSuffixLookup) {
-                  finalKeys.push(contextKey + zeroSuffix);
-                }
-              }
-            }
-
-            // last in this language: the "other" form, as in CLDR's lateral inheritance (a missing plural
-            // category falls back to "other" before the parent locale). After the plain key, so `key` +
-            // `key_other` still resolves `key`; before the next fallback language.
-            if (needsPluralHandling) {
-              const otherSuffix = `${opt.ordinal ? ordinalPrefix : this.options.pluralSeparator}other`;
-              if (pluralSuffix !== otherSuffix) {
-                if (needsContextHandling) {
-                  finalKeys.unshift(
-                    `${key}${this.options.contextSeparator || '_'}${opt.context}${otherSuffix}`,
-                  );
-                }
-                finalKeys.unshift(key + otherSuffix);
-              }
-            }
-          }
+        for (const code of codes) {
+          const finalKeys = this.buildLookupKeys(key, code, ns, opt);
 
           // iterate over finalKeys starting with most specific pluralkey (-> contextkey only) -> singularkey only
           let possibleKey;
           while ((possibleKey = finalKeys.pop())) {
-            if (!this.isValidLookup(found)) {
-              exactUsedKey = possibleKey;
-              found = this.getResource(code, ns, possibleKey, opt);
-            }
+            const exactKey = possibleKey;
+            const res = this.getResource(code, ns, possibleKey, opt);
+            yield { usedKey, ns: usedNS, lng: code, exactKey, res };
           }
-        });
-      });
-    });
+        }
+      }
+    }
+  }
+
+  resolve(keys, opt = {}) {
+    let found;
+    let usedKey; // plain key
+    let exactUsedKey; // key with context / plural
+    let usedLng;
+    let usedNS;
+
+    for (const candidate of this.resolveCandidates(keys, opt)) {
+      usedKey = candidate.usedKey;
+      usedNS = candidate.ns;
+      usedLng = candidate.lng;
+      exactUsedKey = candidate.exactKey;
+      found = candidate.res;
+      if (this.isValidLookup(found)) break;
+    }
 
     return { res: found, usedKey, exactUsedKey, usedLng, usedNS };
+  }
+
+  // Selects one resource for a reference inside a rich closure: the same context/plural suffix
+  // order as resolve(), but pinned to one exact language and namespace — descendants never walk the
+  // language hierarchy or the namespace fallback. Returns the first valid lookup, like resolve().
+  resolveExactResource(key, lng, ns, opt = {}) {
+    const finalKeys = this.buildLookupKeys(key, lng, ns, opt);
+    let exactKey;
+    while ((exactKey = finalKeys.pop())) {
+      const res = this.getResource(lng, ns, exactKey, opt);
+      if (this.isValidLookup(res)) return { res, exactKey };
+    }
+    return { res: undefined, exactKey: undefined };
   }
 
   isValidLookup(res) {

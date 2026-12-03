@@ -2,6 +2,7 @@ import i18next from './i18next.js';
 
 export { default as keyFromSelector } from './selector.js';
 export { isSafeLanguageCode } from './utils.js';
+export { RichResolutionError, RichFailureReason } from './rich.js';
 
 export default i18next;
 
@@ -15,6 +16,7 @@ export const use = i18next.use;
 export const changeLanguage = i18next.changeLanguage;
 export const getFixedT = i18next.getFixedT;
 export const t = i18next.t;
+export const tRich = i18next.tRich;
 export const exists = i18next.exists;
 export const setDefaultNamespace = i18next.setDefaultNamespace;
 export const hasLoadedNamespace = i18next.hasLoadedNamespace;
