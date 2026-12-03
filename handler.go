@@ -32,6 +32,7 @@ type Handler struct {
 	rootObjectFn     RootObjectFn
 	resultCallbackFn ResultCallbackFn
 	formatErrorFn    func(err error) gqlerrors.FormattedError
+	uploads          *UploadConfig
 }
 
 type RequestOptions struct {
@@ -127,9 +128,26 @@ func NewRequestOptions(r *http.Request) *RequestOptions {
 // ContextHandler provides an entrypoint into executing graphQL queries with a
 // user-provided context.
 func (h *Handler) ContextHandler(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	// get query
-	opts := NewRequestOptions(r)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
+	// Multipart/form-data upload requests are only handled when the upload
+	// feature was explicitly enabled through Config.Uploads. Everything else
+	// keeps the historical RequestOptions parsing path.
+	if h.uploads != nil && isMultipartFormRequest(r) {
+		h.handleUploadRequest(ctx, w, r)
+		return
+	}
+
+	h.executeRequest(ctx, w, r, NewRequestOptions(r))
+}
+
+// executeRequest runs a parsed GraphQL request through the engine, renders the
+// response and invokes the result callback. It is shared by the legacy
+// RequestOptions path and the multipart upload path so both entry points behave
+// identically once the request options are known.
+func (h *Handler) executeRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, opts *RequestOptions) {
 	// execute graphql query
 	params := graphql.Params{
 		Schema:         *h.Schema,
@@ -220,6 +238,10 @@ type Config struct {
 	RootObjectFn     RootObjectFn
 	ResultCallbackFn ResultCallbackFn
 	FormatErrorFn    func(err error) gqlerrors.FormattedError
+	// Uploads explicitly enables multipart/form-data file upload support.
+	// When nil, multipart requests keep the historical (unhandled) behavior
+	// and never touch the upload pipeline.
+	Uploads *UploadConfig
 }
 
 func NewConfig() *Config {
@@ -250,5 +272,6 @@ func New(p *Config) *Handler {
 		rootObjectFn:     p.RootObjectFn,
 		resultCallbackFn: p.ResultCallbackFn,
 		formatErrorFn:    p.FormatErrorFn,
+		uploads:          p.Uploads,
 	}
 }
