@@ -1,0 +1,15 @@
+CASE objective pullback_vs_static checks=8
+CASE objective true_cost checks=3
+GROUP objective cases=2 checks=11 COMPLETE
+CASE deformation cumulative_limit checks=31
+CASE deformation later_pose_flip checks=3
+GROUP deformation cases=2 checks=34 COMPLETE
+CASE sequence large_decimation checks=13
+CASE sequence repeat_small checks=4
+GROUP sequence cases=2 checks=17 COMPLETE
+CASE compatibility bad_inputs checks=9
+CASE compatibility singular_fallback checks=2
+CASE compatibility static_and_unreferenced checks=282
+CASE compatibility limit_boundary checks=2
+GROUP compatibility cases=4 checks=295 COMPLETE
+TARGET_COMPLETE cases=10

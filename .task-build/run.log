@@ -1,0 +1,4 @@
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+SKIN_LOD_OK faces=255 vertices=147 accepted=142
+SKIN_ARTIFACT_OK vertices=147 faces=255
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.dP8pjSbfYD: Operation not permitted

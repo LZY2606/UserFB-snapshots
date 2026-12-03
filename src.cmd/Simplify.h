@@ -26,6 +26,8 @@
 #include <string>
 #include <math.h>
 #include <float.h> //FLT_EPSILON, DBL_EPSILON
+#include <array>
+#include <stdexcept>
 
 #define loopi(start_l,end_l) for ( int i=start_l;i<end_l;++i )
 #define loopi(start_l,end_l) for ( int i=start_l;i<end_l;++i )
@@ -304,6 +306,9 @@ class SymetricMatrix {
 
 	double m[10];
 };
+
+// Skinned rest-space LOD support (types + inline helpers only; no mesh here).
+#include "SimplifySkin.h"
 ///////////////////////////////////////////
 
 namespace Simplify
@@ -333,6 +338,113 @@ namespace Simplify
 	void update_triangles(int i0,Vertex &v,std::vector<int> &deleted,int &deleted_triangles);
 	void update_mesh(int iteration);
 	void compact_mesh();
+	// Compaction variant that also reports the pre-compaction -> final vertex map.
+	void compact_mesh(std::vector<int>* vertex_map);
+
+	// Skinned rest-space LOD helpers (see SimplifySkin.h for the public types).
+
+	void skin_validate( const SkinContext* ctx, const std::vector<Vertex>& verts,
+	                    const std::vector<Triangle>& tris )
+	{
+		using namespace skin_detail;
+		if(!ctx) throw std::invalid_argument("skin context is null");
+		int np=(int)ctx->poses.size();
+		if(np<1||np>8) throw std::invalid_argument("poses must have 1..8 entries");
+		if(ctx->poses[0].empty()) throw std::invalid_argument("pose must have at least one bone");
+		int nb=(int)ctx->poses[0].size();
+		if(nb<1||nb>64) throw std::invalid_argument("bone count must be 1..64");
+		if(!(ctx->max_displacement>=0.0)||!std::isfinite(ctx->max_displacement))
+			throw std::invalid_argument("max_displacement must be finite and non negative");
+		if(ctx->weights.size()!=verts.size())
+			throw std::invalid_argument("weights count must equal vertex count");
+
+		for(int s=0;s<np;++s)
+		{
+			const std::vector<std::array<double,12> >& pose=ctx->poses[s];
+			if((int)pose.size()!=nb) throw std::invalid_argument("pose bone count mismatch");
+			for(int b=0;b<nb;++b)
+			{
+				const std::array<double,12>& m=pose[b];
+				for(int k=0;k<12;++k)
+					if(!std::isfinite(m[k])) throw std::invalid_argument("pose matrix not finite");
+				double maxcol=0.0;
+				for(int col=0;col<3;++col)
+				{
+					double len=m[col]*m[col]+m[4+col]*m[4+col]+m[8+col]*m[8+col];
+					maxcol=std::max(maxcol,len);
+				}
+				double det=det3(m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10]);
+				if(!std::isfinite(det)||maxcol<=0.0||std::fabs(det)<=1e-12*maxcol*std::sqrt(maxcol))
+					throw std::invalid_argument("pose matrix not invertible");
+			}
+		}
+
+		for(size_t i=0;i<verts.size();++i)
+			if(!std::isfinite(verts[i].p.x)||!std::isfinite(verts[i].p.y)||!std::isfinite(verts[i].p.z))
+				throw std::invalid_argument("vertex position not finite");
+		for(size_t i=0;i<tris.size();++i)
+			for(int k=0;k<3;++k)
+				if(tris[i].v[k]<0||(size_t)tris[i].v[k]>=verts.size())
+					throw std::invalid_argument("triangle index out of range");
+
+		for(size_t i=0;i<ctx->weights.size();++i)
+		{
+			const std::vector<Influence>& w=ctx->weights[i];
+			double sum=0.0;
+			for(size_t j=0;j<w.size();++j)
+			{
+				if(w[j].bone<0||w[j].bone>=nb) throw std::invalid_argument("bone index out of range");
+				if(!std::isfinite(w[j].weight)||w[j].weight<0.0)
+					throw std::invalid_argument("weight not finite and non negative");
+				sum+=w[j].weight;
+			}
+			if(std::fabs(sum-1.0)>1e-10) throw std::invalid_argument("weights must sum to 1");
+		}
+
+		// Input faces must be positively oriented (non degenerate).
+		for(size_t i=0;i<tris.size();++i)
+		{
+			const Triangle& t=tris[i];
+			const vec3f& a=verts[t.v[0]].p;
+			const vec3f& b=verts[t.v[1]].p;
+			const vec3f& c=verts[t.v[2]].p;
+			double ux=b.x-a.x, uy=b.y-a.y, uz=b.z-a.z;
+			double vx=c.x-a.x, vy=c.y-a.y, vz=c.z-a.z;
+			double nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+			double len2=nx*nx+ny*ny+nz*nz;
+			if(!std::isfinite(len2)||len2<=0.0)
+				throw std::invalid_argument("input face is degenerate");
+
+			// Every pose must also keep a non degenerate (positive-area) face.
+			for(int s=0;s<np;++s)
+			{
+				std::array<double,12> ma=combine_affine(ctx->poses[(size_t)s],ctx->weights[(size_t)t.v[0]]);
+				std::array<double,12> mb=combine_affine(ctx->poses[(size_t)s],ctx->weights[(size_t)t.v[1]]);
+				std::array<double,12> mc=combine_affine(ctx->poses[(size_t)s],ctx->weights[(size_t)t.v[2]]);
+				double pa[3],pb[3],pc[3];
+				apply_affine(ma,a.x,a.y,a.z,pa);
+				apply_affine(mb,b.x,b.y,b.z,pb);
+				apply_affine(mc,c.x,c.y,c.z,pc);
+				double pux=pb[0]-pa[0], puy=pb[1]-pa[1], puz=pb[2]-pa[2];
+				double pvx=pc[0]-pa[0], pvy=pc[1]-pa[1], pvz=pc[2]-pa[2];
+				double pnx=puy*pvz-puz*pvy, pny=puz*pvx-pux*pvz, pnz=pux*pvy-puy*pvx;
+				double plen2=pnx*pnx+pny*pny+pnz*pnz;
+				if(!std::isfinite(plen2)||plen2<=0.0)
+					throw std::invalid_argument("input face is degenerate in a pose");
+			}
+		}
+	}
+
+	void skin_apply_rest( SkinContext* ctx, const std::vector<Vertex>& verts,
+	                      const std::vector<Triangle>& tris, skin_detail::SkinState& st );
+	bool skin_plan_edge( const std::vector<Vertex>& verts,
+	                     skin_detail::SkinState& st, int i0, int i1,
+	                     double& out_cost, double out_pos[3] );
+	void skin_accept_edge( SkinContext* ctx, skin_detail::SkinState& st, int i0, int i1,
+	                       const double pos[3], double cost );
+	void skin_finalize( SkinContext* ctx, skin_detail::SkinState& st,
+	                    const std::vector<int>& vmap );
+
 	//
 	// Main simplification function
 	//
@@ -342,8 +454,11 @@ namespace Simplify
 	//                 more iterations yield higher quality
 	//
 
-	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false)
+	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false, SkinContext* skin=0)
 	{
+		skin_detail::SkinState skin_state;
+		if(skin) skin_apply_rest(skin,vertices,triangles,skin_state);
+
 		// init
 		loopi(0,triangles.size())
 		{
@@ -383,14 +498,18 @@ namespace Simplify
 			}
 
 			// remove vertices & mark deleted triangles
+			bool use_skin = (skin != 0);
 			loopi(0,triangles.size())
 			{
 				Triangle &t=triangles[i];
-				if(t.err[3]>threshold) continue;
+				// In skinned mode the true pulled-back cost drives the threshold
+				// schedule, so every surviving edge is examined; the static rest
+				// error is only a pre-filter in static mode.
+				if(!use_skin && t.err[3]>threshold) continue;
 				if(t.deleted) continue;
 				if(t.dirty) continue;
 
-				loopj(0,3)if(t.err[j]<threshold)
+				loopj(0,3)if(use_skin || t.err[j]<threshold)
 				{
 
 					int i0=t.v[ j     ]; Vertex &v0 = vertices[i0];
@@ -400,12 +519,25 @@ namespace Simplify
 
 					// Compute vertex to collapse to
 					vec3f p;
-					calculate_error(i0,i1,p);
+					double skin_cost=0.0;
+					double skin_pos[3]={0,0,0};
+					if(use_skin)
+					{
+						// Reject this edge unless a legal candidate position exists.
+						if(!skin_plan_edge(vertices,skin_state,i0,i1,skin_cost,skin_pos)) continue;
+						// The true cost still takes part in the original threshold schedule.
+						if(!(skin_cost <= threshold)) continue;
+						p=vec3f(skin_pos[0],skin_pos[1],skin_pos[2]);
+					}
+					else
+					{
+						calculate_error(i0,i1,p);
+					}
+
 					deleted0.resize(v0.tcount); // normals temporarily
 					deleted1.resize(v1.tcount); // normals temporarily
-					// don't remove if flipped
+					// don't remove if flipped (the original rest-mesh guard still applies)
 					if( flipped(p,i0,i1,v0,v1,deleted0) ) continue;
-
 					if( flipped(p,i1,i0,v1,v0,deleted1) ) continue;
 
 					if ( (t.attr & TEXCOORD) == TEXCOORD  )
@@ -434,6 +566,11 @@ namespace Simplify
 						v0.tstart=tstart;
 
 					v0.tcount=tcount;
+
+					if(use_skin)
+					{
+						skin_accept_edge(skin,skin_state,i0,i1,skin_pos,skin_cost);
+					}
 					break;
 				}
 				// done?
@@ -441,7 +578,10 @@ namespace Simplify
 			}
 		}
 		// clean up mesh
-		compact_mesh();
+		std::vector<int> skin_vmap;
+		if(skin) compact_mesh(&skin_vmap);
+		else compact_mesh();
+		if(skin) skin_finalize(skin,skin_state,skin_vmap);
 	} //simplify_mesh()
 
 	void simplify_mesh_lossless(bool verbose=false)
@@ -734,6 +874,13 @@ namespace Simplify
 
 	void compact_mesh()
 	{
+		compact_mesh(static_cast<std::vector<int>*>(0));
+	}
+
+	// Compacts the mesh.  When `vertex_map` is non null it receives, for every
+	// pre-compaction vertex index, the surviving vertex index (or -1).
+	void compact_mesh(std::vector<int>* vertex_map)
+	{
 		int dst=0;
 		loopi(0,vertices.size())
 		{
@@ -755,12 +902,303 @@ namespace Simplify
 			vertices[dst].p=vertices[i].p;
 			dst++;
 		}
+		if(vertex_map)
+		{
+			vertex_map->assign(vertices.size(),-1);
+			loopi(0,vertices.size())
+			if(vertices[i].tcount) (*vertex_map)[i]=vertices[i].tstart;
+		}
 		loopi(0,triangles.size())
 		{
 			Triangle &t=triangles[i];
 			loopj(0,3)t.v[j]=vertices[t.v[j]].tstart;
 		}
 		vertices.resize(dst);
+	}
+
+	// Forward declaration for the overload used above.
+	void compact_mesh(std::vector<int>* vertex_map);
+
+	// ---------------------------------------------------------------------
+	// Skinned rest-space LOD implementation
+	// ---------------------------------------------------------------------
+
+	// Ascending union of two ascending source lists.
+	static void skin_merge_sources(const std::vector<size_t>& a, const std::vector<size_t>& b,
+	                               std::vector<size_t>& dst)
+	{
+		dst.clear();
+		dst.reserve(a.size()+b.size());
+		size_t i=0,j=0;
+		while(i<a.size()&&j<b.size())
+		{
+			if(a[i]<b[j]) dst.push_back(a[i++]);
+			else if(b[j]<a[i]) dst.push_back(b[j++]);
+			else { dst.push_back(a[i]); ++i; ++j; }
+		}
+		while(i<a.size()) dst.push_back(a[i++]);
+		while(j<b.size()) dst.push_back(b[j++]);
+	}
+
+	void skin_apply_rest( SkinContext* ctx, const std::vector<Vertex>& verts,
+	                      const std::vector<Triangle>& tris, skin_detail::SkinState& st )
+	{
+		using namespace skin_detail;
+		skin_validate(ctx, verts, tris);
+		st = SkinState();
+		st.np = (int)ctx->poses.size();
+		st.nb = (int)ctx->poses[0].size();
+		st.input_vertex_count = verts.size();
+		st.max_disp = ctx->max_displacement;
+		st.poses = ctx->poses;
+		st.orig_weights = ctx->weights;
+		st.cur_weights = ctx->weights;
+		st.sources.assign(verts.size(), std::vector<size_t>());
+		for (size_t i = 0; i < verts.size(); ++i) st.sources[i].push_back(i);
+		ctx->accepted.clear();
+
+		// Original skinned position of every original vertex, per pose.
+		std::vector<std::array<double,3> >& sk = st.orig_skinned;
+		sk.assign(verts.size() * (size_t)st.np, std::array<double,3>());
+		for (size_t i = 0; i < verts.size(); ++i)
+			for (int s = 0; s < st.np; ++s)
+			{
+				std::array<double,12> a = combine_affine(st.poses[(size_t)s], st.orig_weights[i]);
+				double out[3];
+				apply_affine(a, verts[i].p.x, verts[i].p.y, verts[i].p.z, out);
+				std::array<double,3> v = {{ out[0], out[1], out[2] }};
+				sk[i * (size_t)st.np + (size_t)s] = v;
+			}
+
+		// For every original vertex and every pose, accumulate the plane
+		// quadrics of the original skinned faces incident to it.  These original
+		// terms are the only thing later summed per source cluster; faces are
+		// never rebuilt to reconstruct them.
+		st.orig_quad.assign(verts.size(), std::vector<Mat4>((size_t)st.np, zero4()));
+		for (size_t ti = 0; ti < tris.size(); ++ti)
+		{
+			const Triangle& t = tris[ti];
+			int ids[3] = { t.v[0], t.v[1], t.v[2] };
+			for (int s = 0; s < st.np; ++s)
+			{
+				std::array<double,3> pa = sk[(size_t)ids[0] * st.np + s];
+				std::array<double,3> pb = sk[(size_t)ids[1] * st.np + s];
+				std::array<double,3> pc = sk[(size_t)ids[2] * st.np + s];
+				double ux = pb[0]-pa[0], uy = pb[1]-pa[1], uz = pb[2]-pa[2];
+				double vx = pc[0]-pa[0], vy = pc[1]-pa[1], vz = pc[2]-pa[2];
+				double nx = uy*vz - uz*vy;
+				double ny = uz*vx - ux*vz;
+				double nz = ux*vy - uy*vx;
+				double len = std::sqrt(nx*nx + ny*ny + nz*nz);
+				if (len <= 0.0 || !std::isfinite(len)) continue;
+				nx /= len; ny /= len; nz /= len;
+				double d = -(nx*pa[0] + ny*pa[1] + nz*pa[2]);
+				Mat4 q = plane_quadric(nx, ny, nz, d);
+				for (int k = 0; k < 3; ++k) add_to(st.orig_quad[(size_t)ids[k]][(size_t)s], q);
+			}
+		}
+		st.q = st.orig_quad;
+		st.cur_affine.assign(verts.size(), std::vector<std::array<double,12> >((size_t)st.np));
+		for (size_t i = 0; i < verts.size(); ++i)
+			for (int s = 0; s < st.np; ++s)
+				st.cur_affine[i][(size_t)s] = combine_affine(st.poses[(size_t)s], st.cur_weights[i]);
+		st.pending = false;
+	}
+
+	// Candidate check for the affected surviving triangles, using only the local
+	// face stars of the two endpoints.  Faces containing both endpoints are
+	// removed by the collapse and are skipped.  For every other touched face, in
+	// every pose, the un-normalized normals before and after must have a positive
+	// dot product and the after normal must be non degenerate.
+	static bool skin_star_legal(int vid, int i0, int i1, const double p[3],
+	                            const skin_detail::SkinState& st,
+	                            const std::vector<std::array<double,12> >& maff)
+	{
+		using namespace skin_detail;
+		const Vertex& v = vertices[(size_t)vid];
+		for (int k = 0; k < v.tcount; ++k)
+		{
+			const Ref& r = refs[(size_t)v.tstart + k];
+			const Triangle& t = triangles[(size_t)r.tid];
+			if (t.deleted) continue;
+			int has0=0, has1=0;
+			for (int j=0;j<3;++j)
+			{
+				if (t.v[j]==i0) has0=1;
+				if (t.v[j]==i1) has1=1;
+			}
+			if (has0 && has1) continue; // removed by this collapse
+
+			int ids[3] = { t.v[0], t.v[1], t.v[2] };
+			for (int s = 0; s < st.np; ++s)
+			{
+				double before[3][3], after[3][3];
+				for (int j=0;j<3;++j)
+				{
+					int id=ids[j];
+					double qx=vertices[(size_t)id].p.x, qy=vertices[(size_t)id].p.y, qz=vertices[(size_t)id].p.z;
+					apply_affine(st.cur_affine[(size_t)id][(size_t)s], qx, qy, qz, before[j]);
+					if (id==i0 || id==i1)
+						apply_affine(maff[(size_t)s], p[0], p[1], p[2], after[j]);
+					else
+						apply_affine(st.cur_affine[(size_t)id][(size_t)s], qx, qy, qz, after[j]);
+				}
+				double n0[3], n1[3];
+				n0[0]=(before[1][1]-before[0][1])*(before[2][2]-before[0][2])
+				      -(before[1][2]-before[0][2])*(before[2][1]-before[0][1]);
+				n0[1]=(before[1][2]-before[0][2])*(before[2][0]-before[0][0])
+				      -(before[1][0]-before[0][0])*(before[2][2]-before[0][2]);
+				n0[2]=(before[1][0]-before[0][0])*(before[2][1]-before[0][1])
+				      -(before[1][1]-before[0][1])*(before[2][0]-before[0][0]);
+				n1[0]=(after[1][1]-after[0][1])*(after[2][2]-after[0][2])
+				      -(after[1][2]-after[0][2])*(after[2][1]-after[0][1]);
+				n1[1]=(after[1][2]-after[0][2])*(after[2][0]-after[0][0])
+				      -(after[1][0]-after[0][0])*(after[2][2]-after[0][2]);
+				n1[2]=(after[1][0]-after[0][0])*(after[2][1]-after[0][1])
+				      -(after[1][1]-after[0][1])*(after[2][0]-after[0][0]);
+				double len2 = n1[0]*n1[0]+n1[1]*n1[1]+n1[2]*n1[2];
+				if (!std::isfinite(len2) || len2 <= 0.0) return false;
+				double dot = n0[0]*n1[0]+n0[1]*n1[1]+n0[2]*n1[2];
+				if (!std::isfinite(dot) || dot <= 0.0) return false;
+			}
+		}
+		return true;
+	}
+
+	// Plan one edge collapse under skinning.  Returns false when no legal
+	// candidate exists; otherwise fills the cost and chosen rest position and
+	// stashes the merged binding for skin_accept_edge().
+	bool skin_plan_edge( const std::vector<Vertex>& verts,
+	                     skin_detail::SkinState& st, int i0, int i1,
+	                     double& out_cost, double out_pos[3] )
+	{
+		using namespace skin_detail;
+		st.pending = false;
+		out_cost = 0.0;
+		out_pos[0] = out_pos[1] = out_pos[2] = 0.0;
+		if (st.np <= 0) return false;
+
+		std::vector<size_t> msrc;
+		skin_merge_sources(st.sources[(size_t)i0], st.sources[(size_t)i1], msrc);
+		if (msrc.empty()) return false;
+
+		// Mass-averaged weights of the merged original members.
+		std::vector<std::vector<Influence> > per(msrc.size());
+		for (size_t m = 0; m < msrc.size(); ++m) per[m] = st.orig_weights[msrc[m]];
+		std::vector<Influence> mw = merge_weights(per);
+
+		// Per pose: merged skinned affine map, then the sum of the original
+		// plane quadrics of the members pulled back into rest space.
+		std::vector<std::array<double,12> > maff((size_t)st.np);
+		Mat4 total = zero4();
+		for (int s = 0; s < st.np; ++s)
+		{
+			maff[(size_t)s] = combine_affine(st.poses[(size_t)s], mw);
+			Mat4 qsum = zero4();
+			for (size_t m = 0; m < msrc.size(); ++m)
+				add_to(qsum, st.orig_quad[msrc[m]][(size_t)s]);
+			add_to(total, pullback(affine4(maff[(size_t)s]), qsum));
+		}
+
+		// Candidates: both endpoints, midpoint, and the unique minimizer when
+		// the 3x3 system is non singular (a singular system is not inverted).
+		double cand[4][3];
+		int ncand = 0;
+		cand[ncand][0]=verts[(size_t)i0].p.x; cand[ncand][1]=verts[(size_t)i0].p.y; cand[ncand][2]=verts[(size_t)i0].p.z; ++ncand;
+		cand[ncand][0]=verts[(size_t)i1].p.x; cand[ncand][1]=verts[(size_t)i1].p.y; cand[ncand][2]=verts[(size_t)i1].p.z; ++ncand;
+		cand[ncand][0]=0.5*(verts[(size_t)i0].p.x+verts[(size_t)i1].p.x);
+		cand[ncand][1]=0.5*(verts[(size_t)i0].p.y+verts[(size_t)i1].p.y);
+		cand[ncand][2]=0.5*(verts[(size_t)i0].p.z+verts[(size_t)i1].p.z); ++ncand;
+		double mint[3];
+		if (minimizer(total, mint))
+		{
+			cand[ncand][0]=mint[0]; cand[ncand][1]=mint[1]; cand[ncand][2]=mint[2]; ++ncand;
+		}
+
+		bool have = false;
+		double best_cost = 0.0, best[3] = {0,0,0};
+		for (int c = 0; c < ncand; ++c)
+		{
+			double p[3] = { cand[c][0], cand[c][1], cand[c][2] };
+
+			// Cumulative displacement: every original member, every pose, measured
+			// against that member's original skinned position.
+			bool ok = true;
+			for (size_t m = 0; m < msrc.size() && ok; ++m)
+				for (int s = 0; s < st.np && ok; ++s)
+				{
+					double tmp[3];
+					apply_affine(maff[(size_t)s], p[0], p[1], p[2], tmp);
+					double dx = tmp[0]-st.orig_skinned[msrc[m]*(size_t)st.np+(size_t)s][0];
+					double dy = tmp[1]-st.orig_skinned[msrc[m]*(size_t)st.np+(size_t)s][1];
+					double dz = tmp[2]-st.orig_skinned[msrc[m]*(size_t)st.np+(size_t)s][2];
+					double dist = std::sqrt(dx*dx+dy*dy+dz*dz);
+					if (!std::isfinite(dist)) { ok=false; break; }
+					if (dist > st.max_disp + 1e-9 + 1e-9*dist) ok = false;
+				}
+			if (!ok) continue;
+
+			if (!skin_star_legal(i0,i0,i1,p,st,maff)) continue;
+			if (!skin_star_legal(i1,i0,i1,p,st,maff)) continue;
+
+			double cost = eval(total, p[0], p[1], p[2]);
+			if (!std::isfinite(cost)) continue;
+			if (!have || cost < best_cost ||
+			    (cost == best_cost && lex_less(p[0],p[1],p[2], best[0],best[1],best[2])))
+			{
+				have = true; best_cost = cost;
+				best[0]=p[0]; best[1]=p[1]; best[2]=p[2];
+			}
+		}
+		if (!have) return false;
+
+		st.pending = true;
+		st.pending_weights = mw;
+		st.pending_affine = maff;
+		st.pending_sources = msrc;
+		out_cost = best_cost;
+		out_pos[0]=best[0]; out_pos[1]=best[1]; out_pos[2]=best[2];
+		return true;
+	}
+
+	void skin_accept_edge( SkinContext* ctx, skin_detail::SkinState& st, int i0, int i1,
+	                       const double pos[3], double cost )
+	{
+		using namespace skin_detail;
+		if (!st.pending) return;
+		SkinCollapse rec(st.pending_sources,
+			std::array<double,3>{{pos[0],pos[1],pos[2]}}, cost);
+		ctx->accepted.push_back(rec);
+
+		st.cur_weights[(size_t)i0] = st.pending_weights;
+		st.sources[(size_t)i0] = st.pending_sources;
+		for (int s = 0; s < st.np; ++s)
+		{
+			add_to(st.q[(size_t)i0][(size_t)s], st.q[(size_t)i1][(size_t)s]);
+			st.cur_affine[(size_t)i0][(size_t)s] = st.pending_affine[(size_t)s];
+		}
+		st.pending = false;
+	}
+
+	void skin_finalize( SkinContext* ctx, skin_detail::SkinState& st,
+	                    const std::vector<int>& vmap )
+	{
+		int nfinal = 0;
+		for (size_t i = 0; i < vmap.size(); ++i) if (vmap[i] >= 0) nfinal = std::max(nfinal, vmap[i]+1);
+
+		ctx->weights.assign((size_t)nfinal, std::vector<Influence>());
+		for (size_t i = 0; i < vmap.size() && i < st.cur_weights.size(); ++i)
+			if (vmap[i] >= 0) ctx->weights[(size_t)vmap[i]] = st.cur_weights[i];
+
+		ctx->original_to_vertex.assign(st.input_vertex_count, -1);
+		for (size_t i = 0; i < vmap.size() && i < st.sources.size(); ++i)
+			if (vmap[i] >= 0)
+				for (size_t k = 0; k < st.sources[i].size(); ++k)
+				{
+					size_t o = st.sources[i][k];
+					if (o < ctx->original_to_vertex.size())
+						ctx->original_to_vertex[o] = vmap[i];
+				}
 	}
 
 	// Error between vertex and Quadric
