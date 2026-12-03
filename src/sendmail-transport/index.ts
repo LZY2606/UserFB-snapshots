@@ -111,9 +111,12 @@ class SendmailTransport {
         const messageId = mail.message.messageId();
         let returned: boolean | undefined;
 
+        // per-recipient dsn objects are an SMTP-only concept, sendmail only gets addresses
+        const envelopeTo = shared.envelopeAddresses(envelope.to);
+
         const hasInvalidAddresses = ([] as string[])
             .concat(envelope.from || [])
-            .concat(envelope.to || [])
+            .concat(envelopeTo)
             // a local part is either a dot-atom or a quoted-string, so a leading dash sits at
             // offset 0 or, behind the opening quote, at offset 1. Only the first shape is read
             // as an option by sendmail, but both are the address this guard keeps out of argv
@@ -125,7 +128,7 @@ class SendmailTransport {
         }
 
         // force -i to keep single dots
-        const args = this.args ? ['-i'].concat(this.args).concat(envelope.to) : ['-i'].concat(envelope.from ? ['-f', envelope.from] : []).concat(envelope.to);
+        const args = this.args ? ['-i'].concat(this.args).concat(envelopeTo) : ['-i'].concat(envelope.from ? ['-f', envelope.from] : []).concat(envelopeTo);
 
         const callback = (err?: Error | null): void => {
             if (returned) {
@@ -252,7 +255,7 @@ class SendmailTransport {
                 sendmail.once('exit', () => clearTimeout(exitTimer));
             });
 
-            const recipients = ([] as string[]).concat(envelope.to || []);
+            const recipients = envelopeTo.slice();
             if (recipients.length > 3) {
                 recipients.push('...and ' + recipients.splice(2).length + ' more');
             }

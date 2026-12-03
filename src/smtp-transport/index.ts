@@ -316,7 +316,8 @@ class SMTPTransport extends EventEmitter {
                 const envelope = mail.message.getEnvelope();
                 const messageId = mail.message.messageId();
 
-                const recipients = ([] as string[]).concat(envelope.to || []);
+                // envelope.to may carry per-recipient dsn objects, the log line only needs addresses
+                const recipients = shared.envelopeAddresses(envelope.to);
                 if (recipients.length > 3) {
                     recipients.push('...and ' + recipients.splice(2).length + ' more');
                 }

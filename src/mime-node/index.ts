@@ -12,6 +12,7 @@ import addressparser, { type Address } from '../addressparser/index.js';
 import nmfetch from '../fetch/index.js';
 import * as errors from '../errors.js';
 import type { NodemailerError, ResultCallback } from '../errors.js';
+import type { SMTPEnvelopeDsn, SMTPEnvelopeRecipient } from '../smtp-connection/index.js';
 import type { OutgoingHttpHeaders } from 'node:http';
 import LastNewline from './last-newline.js';
 
@@ -136,13 +137,20 @@ export type MimeNodeContent = string | Buffer | Readable | MimeNodeContentObject
 
 /**
  * SMTP envelope as returned by getEnvelope. Custom fields of an envelope set with
- * setEnvelope are carried along
+ * setEnvelope are carried along. When the input envelope describes recipients as objects
+ * with their own dsn policy, `to` keeps those descriptions instead of plain strings
  */
 export interface MimeNodeEnvelope {
     from: string | false;
-    to: string[];
+    to: Array<string | SMTPEnvelopeRecipient>;
     [key: string]: unknown;
 }
+
+/**
+ * A recipient value accepted in an explicitly set envelope: an address in any of the header
+ * shapes, or a recipient object carrying its own DSN policy
+ */
+export type MimeNodeEnvelopeRecipientInput = MimeNodeAddressInput | SMTPEnvelopeRecipient;
 
 /**
  * Envelope as accepted by setEnvelope. Recipients are collected from to, cc and bcc, any
@@ -151,9 +159,9 @@ export interface MimeNodeEnvelope {
  */
 export interface MimeNodeEnvelopeInput {
     from?: MimeNodeAddressInput | false | undefined;
-    to?: MimeNodeAddressInput | undefined;
-    cc?: MimeNodeAddressInput | undefined;
-    bcc?: MimeNodeAddressInput | undefined;
+    to?: MimeNodeEnvelopeRecipientInput | undefined;
+    cc?: MimeNodeEnvelopeRecipientInput | undefined;
+    bcc?: MimeNodeEnvelopeRecipientInput | undefined;
     [key: string]: unknown;
 }
 
@@ -1212,19 +1220,86 @@ class MimeNode {
             }
         }
         const seenRecipients = new Set<string>();
-        const recipients: MimeNodeAddress[] = [];
+        const recipients: Array<string | SMTPEnvelopeRecipient> = [];
         ['to', 'cc', 'bcc'].forEach(key => {
-            if (envelope[key]) {
-                this._convertAddresses(this._parseEnvelopeAddresses(envelope[key] as MimeNodeAddressInput), recipients, seenRecipients);
+            if (!envelope[key]) {
+                return;
+            }
+            for (const entry of this._parseEnvelopeRecipients(envelope[key])) {
+                if (!entry.address) {
+                    continue;
+                }
+                if (entry.dsn) {
+                    // An explicit per-recipient policy is an input item of its own. The same
+                    // address may occur several times with different policies, each must reach
+                    // the transport as a separate RCPT TO with its own result
+                    recipients.push(entry);
+                    continue;
+                }
+                if (seenRecipients.has(entry.address)) {
+                    continue;
+                }
+                seenRecipients.add(entry.address);
+                recipients.push(entry.address);
             }
         });
 
-        this._envelope.to = recipients.map(to => to.address as string).filter(address => address);
+        this._envelope.to = recipients;
 
         const standardFields = ['to', 'cc', 'bcc', 'from'];
         shared.copyOwnKeys(this._envelope, envelope, key => standardFields.includes(key));
 
         return this;
+    }
+
+    /**
+     * Flattens the recipient values of an explicitly set envelope into recipient objects.
+     * Nested arrays are unwrapped iteratively and every leaf becomes one entry, so a recipient
+     * given as {address, dsn} keeps its policy instead of being reduced to an address string
+     *
+     * @param input Recipient value of an envelope to, cc or bcc field
+     * @return One entry per input leaf, address normalized and dsn carried along
+     * @internal
+     */
+    _parseEnvelopeRecipients(input: unknown): SMTPEnvelopeRecipient[] {
+        const result: SMTPEnvelopeRecipient[] = [];
+        const seenArrays = new WeakSet<unknown[]>();
+        const stack: unknown[] = [input];
+
+        while (stack.length) {
+            const value = stack.shift();
+
+            if (Array.isArray(value)) {
+                if (seenArrays.has(value as unknown[])) {
+                    continue;
+                }
+                seenArrays.add(value as unknown[]);
+                // unshift in reverse so the elements leave the stack in their original order
+                for (let i = value.length - 1; i >= 0; i--) {
+                    stack.unshift(value[i]);
+                }
+                continue;
+            }
+
+            if (value && typeof value === 'object' && (value as SMTPEnvelopeRecipient).address) {
+                const entry = value as SMTPEnvelopeRecipient;
+                const recipient: SMTPEnvelopeRecipient = { address: this._normalizeAddress(entry.address) };
+                if (entry.dsn) {
+                    recipient.dsn = entry.dsn;
+                }
+                result.push(recipient);
+                continue;
+            }
+
+            // bare strings and any other address form go through the regular parser
+            for (const parsed of this._parseEnvelopeAddresses(value as MimeNodeAddressInput)) {
+                if (parsed.address) {
+                    result.push({ address: parsed.address });
+                }
+            }
+        }
+
+        return result;
     }
 
     /**

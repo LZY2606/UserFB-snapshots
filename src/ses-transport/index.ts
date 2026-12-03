@@ -152,7 +152,10 @@ class SESTransport extends EventEmitter {
         const envelope = mail.message.getEnvelope();
         const messageId = mail.message.messageId();
 
-        const recipients = ([] as string[]).concat(envelope.to || []);
+        // the SES API only takes address strings, drop any per-recipient dsn descriptor
+        const envelopeTo = shared.envelopeAddresses(envelope.to);
+
+        const recipients = envelopeTo.slice();
         if (recipients.length > 3) {
             recipients.push('...and ' + recipients.splice(2).length + ' more');
         }
@@ -224,7 +227,7 @@ class SESTransport extends EventEmitter {
                         },
                         FromEmailAddress: fromHeader || envelope.from,
                         Destination: {
-                            ToAddresses: envelope.to
+                            ToAddresses: envelopeTo
                         }
                     },
                     mail.data.ses
@@ -266,7 +269,7 @@ class SESTransport extends EventEmitter {
                             const info: SESSentMessageInfo = {
                                 envelope: {
                                     from: envelope.from,
-                                    to: envelope.to
+                                    to: envelopeTo
                                 },
                                 messageId: '<' + data.MessageId + (!/@/.test(data.MessageId) ? '@' + region + '.amazonses.com' : '') + '>',
                                 response: data.MessageId,

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import nmfetch from '../fetch/index.js';
 import * as errors from '../errors.js';
 import type { NodemailerError } from '../errors.js';
-import { isProtoKey, copyOwnKeys } from './objects.js';
+import { isProtoKey, copyOwnKeys, envelopeAddresses } from './objects.js';
 import dns from 'node:dns';
 import net from 'node:net';
 import os from 'node:os';
@@ -16,7 +16,7 @@ import { finished, type Readable } from 'node:stream';
 import type { OutgoingHttpHeaders } from 'node:http';
 
 // re-exported for the callers that already depend on this module, see ./objects
-export { isProtoKey, copyOwnKeys };
+export { isProtoKey, copyOwnKeys, envelopeAddresses };
 
 /**
  * Options for resolveHostname. The object is also handed to dns.Resolver, so its

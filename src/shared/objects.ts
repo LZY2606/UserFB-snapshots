@@ -38,3 +38,18 @@ export const copyOwnKeys = <T extends object>(target: T, source: object | null |
     });
     return target;
 };
+
+/**
+ * Reduces envelope recipient values to their address strings. A recipient may be given as a
+ * plain string or as an object carrying an address together with transport-specific data such
+ * as a per-recipient DSN policy; transports that only understand addresses (sendmail, SES,
+ * JSON and stream output) use this to ignore the extra data rather than stringify the object
+ *
+ * @param recipients Recipient values of an envelope
+ * @returns One address string per recipient entry
+ */
+export const envelopeAddresses = (recipients: unknown): string[] =>
+    ([] as unknown[])
+        .concat((recipients as unknown[]) || [])
+        .map(recipient => (recipient && typeof recipient === 'object' ? String((recipient as { address?: unknown }).address || '') : String(recipient)))
+        .filter(address => address);

@@ -6,7 +6,7 @@ import type { LookupOptions } from 'node:dns';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import DataStream from './data-stream.js';
-import { PassThrough, type Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import * as shared from '../shared/index.js';
 import { parseServerMessageId } from './server-message-id.js';
 import { ERR_ACCESS_DENIED, isPermanentResponseCode, isTransientError, type Callback, type NodemailerError, type ResultCallback } from '../errors.js';
@@ -205,6 +205,17 @@ export interface SMTPEnvelopeAddress {
 }
 
 /**
+ * A recipient as given in envelope.to. Besides the address it can carry its own DSN policy
+ * (RFC 3461). Its dsn fields override the matching fields of the envelope-level dsn, a field
+ * it does not set is inherited from there. These values only drive the RCPT TO command, they
+ * are never written to the To, Cc or Bcc headers
+ */
+export interface SMTPEnvelopeRecipient extends SMTPEnvelopeAddress {
+    /** Per-recipient DSN parameters, merged over the envelope-level dsn */
+    dsn?: SMTPEnvelopeDsn | undefined;
+}
+
+/**
  * DSN parameters for the envelope (RFC 3461)
  */
 export interface SMTPEnvelopeDsn {
@@ -235,8 +246,11 @@ export type SMTPEnvelopeDsnNotify = 'NEVER' | 'SUCCESS' | 'FAILURE' | 'DELAY';
 export interface SMTPEnvelope {
     /** Sender address, false for the null sender of a bounce message (MAIL FROM:<>) */
     from?: string | SMTPEnvelopeAddress | false | undefined;
-    /** Recipient address or addresses */
-    to?: string | SMTPEnvelopeAddress | Array<string | SMTPEnvelopeAddress> | undefined;
+    /**
+     * Recipient address or addresses. A recipient may be described as an object with an
+     * address and its own dsn policy, see SMTPEnvelopeRecipient
+     */
+    to?: string | SMTPEnvelopeRecipient | Array<string | SMTPEnvelopeRecipient> | undefined;
     /** Message size in bytes, sent as the SIZE parameter when the server supports it */
     size?: number | string | undefined;
     /** DSN parameters, sent when the server supports the DSN extension */
@@ -254,6 +268,10 @@ export interface SMTPEnvelope {
 export interface SMTPConnectionEnvelope extends SMTPEnvelope {
     from?: string | undefined;
     to?: string[] | undefined;
+    /** Normalized per-recipient DSN policies, aligned index by index with to @internal */
+    recipientDsn?: Array<SMTPEnvelopeDsn | null> | undefined;
+    /** State of a send split into several RET transactions, set when one MAIL FROM can not carry every recipient @internal */
+    dsnState?: SMTPPendingDsnState | undefined;
     /** Recipients still waiting for RCPT TO */
     rcptQueue: string[];
     /** Recipients the server rejected */
@@ -266,6 +284,138 @@ export interface SMTPConnectionEnvelope extends SMTPEnvelope {
     pipelined?: boolean | undefined;
     /** The MAIL FROM failure of a pipelined envelope, reported once the DATA reply is in @internal */
     mailError?: NodemailerError | undefined;
+}
+
+/**
+ * What happened to a single input recipient of a send, in the order the recipients were given
+ */
+export type SMTPRecipientDeliveryStatus = 'accepted' | 'rcpt_rejected' | 'data_failed' | 'not_attempted';
+
+/**
+ * The result for one input recipient. Two input entries with the same address but different
+ * DSN policies are reported separately, each at its own index
+ */
+export interface SMTPRecipientDeliveryResult {
+    /** Position of the recipient in the envelope.to input, starting at 0 */
+    index: number;
+    /** Recipient address */
+    address: string;
+    /** Effective, normalized DSN policy the RCPT TO command carried, null when none was used */
+    dsn: SMTPEnvelopeDsn | null;
+    /** Outcome of this input entry */
+    status: SMTPRecipientDeliveryStatus;
+    /** Index of the RET transaction (SMTPTransactionResult) the entry was sent in */
+    group: number;
+    /** Server error that decided the status, present for rcpt_rejected and data_failed */
+    error?: NodemailerError | undefined;
+}
+
+/**
+ * What happened to one RET transaction, i.e. one MAIL FROM / RCPT TO / DATA exchange
+ */
+export type SMTPTransactionStatus = 'accepted' | 'rcpt_rejected' | 'data_failed' | 'not_attempted';
+
+/**
+ * The result for one RET transaction. Every transaction of a logical mail carries the very
+ * same MIME bytes and Message-ID
+ */
+export interface SMTPTransactionResult {
+    /** Position of the transaction in send order, starting at 0 */
+    index: number;
+    /** Effective RET value on MAIL FROM, null when RET was not used */
+    ret: string | null;
+    /** Input recipient indices (SMTPRecipientDeliveryResult.index) handled here */
+    recipientIndices: number[];
+    /** Outcome of the DATA step */
+    status: SMTPTransactionStatus;
+    /** Final server response to the message, once it is known */
+    response?: string | undefined;
+    /** Error that failed the transaction, present for data_failed */
+    error?: NodemailerError | undefined;
+    /** Encoded message bytes streamed in this transaction */
+    messageSize?: number | undefined;
+}
+
+/**
+ * The detailed outcome of a send with per-recipient DSN policies: one entry per input
+ * recipient and one per RET transaction, plus the DSN options the server did not accept
+ */
+export interface SMTPDsnSendResult {
+    /** Per-recipient results, in input order */
+    recipients: SMTPRecipientDeliveryResult[];
+    /** Per-transaction results, in send order */
+    transactions: SMTPTransactionResult[];
+    /** Whether the server advertised the DSN extension */
+    dsnSupported: boolean;
+    /** Whether the server advertised PIPELINING */
+    pipelining: boolean;
+    /** Human-readable notes about DSN options that could not be used */
+    dsnWarnings: string[];
+}
+
+/**
+ * One RET transaction while a multi-group send is in flight @internal
+ */
+export interface SMTPPendingDsnGroup {
+    /** Position of the transaction in send order */
+    index: number;
+    /** Effective RET value on MAIL FROM, null when RET is not used */
+    ret: string | null;
+    /** Input recipient indices handled by this transaction, in input order */
+    recipientIndices: number[];
+    /** Input recipient indices whose RCPT TO this transaction accepted */
+    acceptedIndices: number[];
+    /** Recipients the RCPT TO commands of this transaction accepted */
+    accepted: string[];
+    /** Recipients the RCPT TO commands of this transaction rejected */
+    rejected: string[];
+    /** Errors for the rejected recipients of this transaction */
+    rejectedErrors: NodemailerError[];
+    /** The MAIL FROM failure of a pipelined transaction */
+    mailError?: NodemailerError | undefined;
+    /** Final state of the transaction */
+    status: SMTPTransactionStatus;
+    /** Final server response to the message */
+    response?: string | undefined;
+    /** Error that failed the transaction */
+    error?: NodemailerError | undefined;
+    /** Encoded message bytes streamed in this transaction */
+    messageSize?: number | undefined;
+}
+
+/**
+ * One RCPT TO command queued on the multi-transaction DSN path, waiting for its reply
+ * @internal
+ */
+export interface SMTPDsnRcptEntry {
+    /** Input recipient index this RCPT TO represents */
+    index: number;
+    /** Recipient address */
+    address: string;
+    /** Effective per-recipient DSN policy the command carries, null when none is used */
+    dsn: SMTPEnvelopeDsn | null;
+}
+
+/**
+ * Mutable bookkeeping for a send split into several RET transactions @internal
+ */
+export interface SMTPPendingDsnState {
+    /** The transactions, in send order */
+    groups: SMTPPendingDsnGroup[];
+    /** Index of the transaction currently running */
+    current: number;
+    /** Per-input-recipient result slots, indexed by the envelope.to position */
+    recipients: SMTPRecipientDeliveryResult[];
+    /** DSN options the server did not accept */
+    dsnWarnings: string[];
+    /** Whether the server advertised the DSN extension */
+    dsnSupported: boolean;
+    /** Timestamp the send started, used for the aggregate envelope time */
+    startedAt: number;
+    /** Resolves the envelope-level send callback once every transaction has been decided */
+    callback: SMTPConnectionEnvelopeCallback;
+    /** Produces a fresh, replayable stream of the one MIME message for a transaction */
+    createMessage: () => Readable;
 }
 
 /**
@@ -300,6 +450,12 @@ export interface SMTPConnectionSendInfo extends SMTPConnectionEnvelopeInfo {
      * the Message-ID header, so the delivered copy carries this id instead of messageId
      */
     serverMessageId?: string | undefined;
+    /**
+     * Detailed per-recipient and per-transaction outcome. Always present for a send with
+     * per-recipient DSN policies, and otherwise present whenever the send was driven through
+     * the multi-transaction path. accepted/rejected below stay the aggregate, address-level view
+     */
+    dsnResult?: SMTPDsnSendResult | undefined;
 }
 
 /**
@@ -555,6 +711,23 @@ class SMTPConnection extends EventEmitter {
     _responseActions: SMTPConnectionResponseAction[];
     /** @internal */
     _recipientQueue: string[];
+    /**
+     * RCPT TO entries still waiting for their reply on the multi-transaction DSN path. Each
+     * entry carries the input recipient index and its effective per-recipient DSN policy
+     * @internal
+     */
+    _dsnRcptQueue: SMTPDsnRcptEntry[];
+    /**
+     * Input recipient indices still to be sent in the current non-pipelined RET transaction
+     * @internal
+     */
+    _dsnGroupRcptRemaining: number[];
+    /**
+     * The one MIME message buffered for replay across the RET transactions, false on any other
+     * send path
+     * @internal
+     */
+    _dsnMessageBuffer: Buffer | false;
 
     /**
      * Timer of the connection phase in progress: connecting, the greeting or a TLS upgrade
@@ -736,6 +909,9 @@ class SMTPConnection extends EventEmitter {
 
         this._responseActions = [];
         this._recipientQueue = [];
+        this._dsnRcptQueue = [];
+        this._dsnGroupRcptRemaining = [];
+        this._dsnMessageBuffer = false;
 
         this._phaseTimer = false;
 
@@ -1341,6 +1517,43 @@ class SMTPConnection extends EventEmitter {
         this._pendingSend = pendingSend;
 
         const startTime = Date.now();
+
+        // Recipients with their own DSN policy can require several RET transactions. Buffer the
+        // one MIME message first, so every transaction streams the very same bytes (and keeps
+        // the same Message-ID), including a one-shot readable attachment source
+        if (this._hasRecipientDsn(envelope)) {
+            this._dsnMessageBuffer = false;
+            this._dsnRcptQueue = [];
+            this._dsnGroupRcptRemaining = [];
+            this._dsnBufferMessage(message).then(
+                buffer => {
+                    // the connection may have dropped while the message was being buffered; the
+                    // error path has already settled the callback and torn the socket down
+                    if (this._destroyed || !this._pendingSend) {
+                        return;
+                    }
+                    this._dsnMessageBuffer = buffer;
+                    this._setEnvelope(envelope, (err, info) => {
+                        if (err) {
+                            if (typeof (message as Readable).destroy === 'function') {
+                                (message as Readable).destroy();
+                            }
+                            return callback(err);
+                        }
+                        // the multi-transaction path returns the complete aggregated result
+                        const result = info as SMTPConnectionSendInfo;
+                        const serverMessageId = parseServerMessageId(result.response, this.options.host);
+                        if (serverMessageId) {
+                            result.serverMessageId = serverMessageId;
+                        }
+                        return callback(null, result);
+                    });
+                },
+                err => callback(this._formatError(err, 'ESTREAM', false, 'API'))
+            );
+            return;
+        }
+
         this._setEnvelope(envelope, (err, info) => {
             if (err) {
                 // the message is not going to be sent, release whatever the stream reads from
@@ -1384,6 +1597,18 @@ class SMTPConnection extends EventEmitter {
                 stream.end();
             }
         });
+    }
+
+    /**
+     * True when at least one envelope.to entry describes its own DSN policy, which is the only
+     * case that splits one logical mail into several RET transactions
+     *
+     * @param envelope Envelope handed to send()
+     * @internal
+     */
+    _hasRecipientDsn(envelope: SMTPEnvelope): boolean {
+        const recipients = ([] as Array<string | SMTPEnvelopeRecipient>).concat(envelope.to || []);
+        return recipients.some(to => !!to && typeof to === 'object' && !!(to as SMTPEnvelopeRecipient).dsn);
     }
 
     /**
@@ -1971,12 +2196,16 @@ class SMTPConnection extends EventEmitter {
         const args: string[] = [];
         let useSmtpUtf8 = false;
 
-        this._envelope = (envelope || {}) as SMTPConnectionEnvelope;
+        // work on a shallow copy so normalizing from/to never rewrites the caller's envelope
+        // (a transport re-reads envelope.to after the send and the same object may be reused)
+        this._envelope = { ...(envelope || {}) } as SMTPConnectionEnvelope;
         this._envelope.from = ((this._envelope.from && (this._envelope.from as SMTPEnvelopeAddress).address) || this._envelope.from || '').toString().trim();
 
-        this._envelope.to = ([] as Array<string | SMTPEnvelopeAddress>)
-            .concat((this._envelope.to as SMTPEnvelope['to']) || [])
-            .map(to => ((to && (to as SMTPEnvelopeAddress).address) || to || '').toString().trim());
+        // keep the original recipient values, a recipient object may carry its own dsn policy
+        const recipientInputs = ([] as Array<string | SMTPEnvelopeRecipient>).concat((this._envelope.to as SMTPEnvelope['to']) || []);
+
+        // the address list the legacy bookkeeping and the validation use, one string per input
+        this._envelope.to = recipientInputs.map(to => ((to && (to as SMTPEnvelopeAddress).address) || to || '').toString().trim());
 
         if (!this._envelope.to.length) {
             return callback(this._formatError('No recipients defined', 'EENVELOPE', false, 'API'));
@@ -2004,19 +2233,33 @@ class SMTPConnection extends EventEmitter {
             }
         }
 
-        // clone the recipients array for latter manipulation
-        this._envelope.rcptQueue = ([] as string[]).concat(this._envelope.to || []);
-        this._envelope.rejected = [];
-        this._envelope.rejectedErrors = [];
-        this._envelope.accepted = [];
-
+        // normalize the envelope-level DSN once, every recipient inherits what it does not override
+        let envelopeDsn: SMTPEnvelopeDsn | null = null;
         if (this._envelope.dsn) {
             try {
-                this._envelope.dsn = this._setDsnEnvelope(this._envelope.dsn);
+                envelopeDsn = this._setDsnEnvelope(this._envelope.dsn);
+                this._envelope.dsn = envelopeDsn;
             } catch (err: any) {
                 return callback(this._formatError('Invalid DSN ' + err.message, 'EENVELOPE', false, 'API'));
             }
         }
+
+        // the effective, normalized policy of every input recipient, aligned index by index with to
+        let recipientDsn: Array<SMTPEnvelopeDsn | null>;
+        let hasPerRecipientDsn = false;
+        try {
+            recipientDsn = recipientInputs.map(to => {
+                const own = (to && typeof to === 'object' && (to as SMTPEnvelopeRecipient).dsn) || null;
+                if (own) {
+                    hasPerRecipientDsn = true;
+                }
+                const merged = this._mergeDsn(envelopeDsn, own);
+                return merged ? this._setDsnEnvelope(merged) : null;
+            });
+        } catch (err: any) {
+            return callback(this._formatError('Invalid DSN ' + err.message, 'EENVELOPE', false, 'API'));
+        }
+        this._envelope.recipientDsn = recipientDsn;
 
         // RFC 8689: validate REQUIRETLS eligibility before queuing the MAIL FROM
         // response action, so a rejection here cannot leave an orphaned action in
@@ -2034,6 +2277,20 @@ class SMTPConnection extends EventEmitter {
         // RFC 2920: with PIPELINING the whole envelope and DATA go out without waiting for the
         // replies in between, which saves two round trips for every message
         this._envelope.pipelined = this._supportedExtensions.includes('PIPELINING');
+
+        // A recipient with its own dsn policy can force a RET that differs from the others.
+        // RET belongs to MAIL FROM, so such recipients go out in separate transactions, one per
+        // effective RET value. Everything else, including an envelope-level dsn, keeps the
+        // single-transaction behavior below unchanged
+        if (hasPerRecipientDsn) {
+            return this._startDsnSend(envelopeDsn, recipientDsn, useSmtpUtf8, callback);
+        }
+
+        // clone the recipients array for latter manipulation (single-transaction path)
+        this._envelope.rcptQueue = ([] as string[]).concat(this._envelope.to || []);
+        this._envelope.rejected = [];
+        this._envelope.rejectedErrors = [];
+        this._envelope.accepted = [];
 
         this._responseActions.push(str => {
             this._actionMAIL(str, callback);
@@ -2097,6 +2354,48 @@ class SMTPConnection extends EventEmitter {
         });
         this._sendCommand('DATA');
         socket.uncork();
+    }
+
+    /**
+     * Merges an envelope-level DSN policy and a recipient-level one. A field the recipient
+     * sets wins, everything else is inherited. Returns null when neither side sets a field
+     *
+     * @param base Normalized envelope-level policy, or null
+     * @param override Raw recipient-level policy, or null
+     * @return The merged policy in the input key shape _setDsnEnvelope understands
+     * @internal
+     */
+    _mergeDsn(base: SMTPEnvelopeDsn | null, override: SMTPEnvelopeDsn | null): SMTPEnvelopeDsn | null {
+        const merged: SMTPEnvelopeDsn = {};
+        if (base) {
+            if (base.ret) {
+                merged.ret = base.ret;
+            }
+            if (base.envid) {
+                merged.envid = base.envid;
+            }
+            if (base.notify) {
+                merged.notify = base.notify;
+            }
+            if (base.orcpt) {
+                merged.orcpt = base.orcpt;
+            }
+        }
+        if (override) {
+            if (override.ret || override.return) {
+                merged.ret = (override.ret || override.return) as string;
+            }
+            if (override.envid || override.id) {
+                merged.envid = (override.envid || override.id) as string;
+            }
+            if (override.notify) {
+                merged.notify = override.notify;
+            }
+            if (override.recipient || override.orcpt) {
+                merged.orcpt = (override.recipient || override.orcpt) as string;
+            }
+        }
+        return Object.values(merged).some(value => value) ? merged : null;
     }
 
     /**
@@ -2178,6 +2477,657 @@ class SMTPConnection extends EventEmitter {
             }
         }
         return args.length ? ' ' + args.join(' ') : '';
+    }
+
+    /**
+     * Builds the NOTIFY/ORCPT arguments for one RCPT TO of the multi-transaction path. Returns
+     * an empty string when the server does not advertise DSN or the recipient has no policy
+     *
+     * @param dsn Effective per-recipient policy
+     * @return The arguments, including the leading space when non-empty
+     * @internal
+     */
+    _dsnRcptToArgs(dsn: SMTPEnvelopeDsn | null): string {
+        const args: string[] = [];
+        if (dsn && this._supportedExtensions.includes('DSN')) {
+            if (dsn.notify) {
+                args.push('NOTIFY=' + shared.encodeXText(dsn.notify as string));
+            }
+            if (dsn.orcpt) {
+                args.push('ORCPT=' + shared.encodeXText(dsn.orcpt as string));
+            }
+        }
+        return args.length ? ' ' + args.join(' ') : '';
+    }
+
+    /**
+     * Starts a send whose recipients carry their own DSN policies. The recipients are grouped
+     * by their effective RET and each group gets its own MAIL FROM/RCPT TO/DATA transaction.
+     * The one MIME message is replayed unchanged for every group
+     *
+     * @param envelopeDsn Normalized envelope-level policy
+     * @param recipientDsn Effective policy per input recipient
+     * @param useSmtpUtf8 Whether SMTPUTF8 has to be offered on MAIL FROM
+     * @param callback The send-level envelope callback
+     * @internal
+     */
+    _startDsnSend(envelopeDsn: SMTPEnvelopeDsn | null, recipientDsn: Array<SMTPEnvelopeDsn | null>, useSmtpUtf8: boolean, callback: SMTPConnectionEnvelopeCallback): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const addresses = envelope.to as string[];
+        const dsnSupported = this._supportedExtensions.includes('DSN');
+
+        // distinct effective RET values, kept in first-seen order; '' stands for "no RET".
+        // A server without DSN can not use RET at all, so keep normal behavior: one transaction
+        // for every recipient instead of splitting on a parameter that will never be sent
+        const retOrder: string[] = [];
+        const retSeen = new Set<string>();
+        const retKey = (dsn: SMTPEnvelopeDsn | null): string => (dsnSupported && dsn && dsn.ret ? dsn.ret : '');
+        for (const dsn of recipientDsn) {
+            const key = retKey(dsn);
+            if (!retSeen.has(key)) {
+                retSeen.add(key);
+                retOrder.push(key);
+            }
+        }
+
+        const groups: SMTPPendingDsnGroup[] = retOrder.map((ret, index) => ({
+            index,
+            ret: ret || null,
+            recipientIndices: [],
+            acceptedIndices: [],
+            accepted: [],
+            rejected: [],
+            rejectedErrors: [],
+            status: 'not_attempted'
+        }));
+        const groupByRet = new Map<string, SMTPPendingDsnGroup>();
+        groups.forEach(group => groupByRet.set(group.ret || '', group));
+
+        const recipients: SMTPRecipientDeliveryResult[] = addresses.map((address, index) => {
+            const dsn = recipientDsn[index];
+            const group = groupByRet.get(retKey(dsn)) as SMTPPendingDsnGroup;
+            group.recipientIndices.push(index);
+            return {
+                index,
+                address,
+                dsn,
+                status: 'not_attempted',
+                group: group.index
+            };
+        });
+
+        const dsnWarnings: string[] = [];
+        if (!dsnSupported) {
+            const requested = new Set<string>();
+            if (envelopeDsn?.ret || recipientDsn.some(dsn => dsn?.ret)) {
+                requested.add('RET');
+            }
+            if (envelopeDsn?.envid) {
+                requested.add('ENVID');
+            }
+            if (recipientDsn.some(dsn => dsn?.notify)) {
+                requested.add('NOTIFY');
+            }
+            if (recipientDsn.some(dsn => dsn?.orcpt)) {
+                requested.add('ORCPT');
+            }
+            dsnWarnings.push(
+                'Server does not advertise the DSN extension (RFC 3461)' +
+                    (requested.size ? ', the ' + Array.from(requested).join(', ') + ' parameter(s) were not sent' : '') +
+                    '; the message was sent without DSN parameters'
+            );
+        }
+
+        const buffer = this._dsnMessageBuffer as Buffer;
+        const state: SMTPPendingDsnState = {
+            groups,
+            current: 0,
+            recipients,
+            dsnWarnings,
+            dsnSupported,
+            callback,
+            startedAt: Date.now(),
+            createMessage: () => Readable.from([buffer])
+        };
+        envelope.dsnState = state;
+        envelope.accepted = [];
+        envelope.rejected = [];
+        envelope.rejectedErrors = [];
+        this._dsnRcptQueue = [];
+
+        if (useSmtpUtf8 && this._supportedExtensions.includes('SMTPUTF8')) {
+            this._usingSmtpUtf8 = true;
+        }
+
+        this._dsnStartGroup(0);
+    }
+
+    /**
+     * Opens one RET transaction: MAIL FROM, the group's RCPT TO commands and, when the server
+     * pipelines, DATA, all in one batch
+     *
+     * @param groupIndex Position of the transaction to open
+     * @internal
+     */
+    _dsnStartGroup(groupIndex: number): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[groupIndex];
+        state.current = groupIndex;
+        this._dsnRcptQueue = [];
+
+        const args: string[] = [];
+        if (this._usingSmtpUtf8 && this._supportedExtensions.includes('SMTPUTF8')) {
+            args.push('SMTPUTF8');
+        }
+        if (envelope.use8BitMime && this._supportedExtensions.includes('8BITMIME')) {
+            args.push('BODY=8BITMIME');
+            this._using8BitMime = true;
+        }
+        if (envelope.size && this._supportedExtensions.includes('SIZE')) {
+            const sizeValue = Number(envelope.size) || 0;
+            if (sizeValue > 0) {
+                args.push('SIZE=' + sizeValue);
+            }
+        }
+        if (state.dsnSupported) {
+            if (group.ret) {
+                args.push('RET=' + shared.encodeXText(group.ret));
+            }
+            if (envelope.dsn && (envelope.dsn as SMTPEnvelopeDsn).envid) {
+                args.push('ENVID=' + shared.encodeXText((envelope.dsn as SMTPEnvelopeDsn).envid as string));
+            }
+        }
+        if (envelope.requireTLSExtensionEnabled) {
+            args.push('REQUIRETLS');
+        }
+
+        const mailFrom = 'MAIL FROM:<' + envelope.from + '>' + (args.length ? ' ' + args.join(' ') : '');
+
+        this._responseActions.push(str => {
+            this._dsnActionMail(str);
+        });
+
+        const sendRcpt = (recipientIndex: number): void => {
+            const slot = state.recipients[recipientIndex];
+            const entry: SMTPDsnRcptEntry = {
+                index: recipientIndex,
+                address: slot.address,
+                dsn: slot.dsn
+            };
+            this._dsnRcptQueue.push(entry);
+            this._responseActions.push(str => {
+                this._dsnActionRcpt(str);
+            });
+            this._sendCommand('RCPT TO:<' + slot.address + '>' + this._dsnRcptToArgs(slot.dsn));
+        };
+
+        if (!envelope.pipelined) {
+            // queue the recipients before MAIL FROM is written, so the state is in place even if
+            // a reply were to arrive before this method returned
+            this._dsnGroupRcptRemaining = (group.recipientIndices as number[]).slice();
+            this._sendCommand(mailFrom);
+            return;
+        }
+
+        // corked, so the whole transaction leaves in one segment
+        const socket = this._socket as net.Socket;
+        socket.cork();
+        this._sendCommand(mailFrom);
+        for (const recipientIndex of group.recipientIndices) {
+            sendRcpt(recipientIndex);
+        }
+        this._responseActions.push(str => {
+            this._dsnActionData(str);
+        });
+        this._sendCommand('DATA');
+        socket.uncork();
+    }
+
+    /**
+     * Handles the MAIL FROM reply of a RET transaction
+     * @internal
+     */
+    _dsnActionMail(str: string): void {
+        const state = (this._envelope as SMTPConnectionEnvelope).dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+        if (Number(str.charAt(0)) !== 2) {
+            group.mailError = this._formatError('Mail command failed', 'EENVELOPE', str, 'MAIL FROM');
+        }
+
+        if ((this._envelope as SMTPConnectionEnvelope).pipelined) {
+            // the RCPT TO and DATA replies are already on their way
+            return;
+        }
+        this._dsnAdvance();
+    }
+
+    /**
+     * Handles one RCPT TO reply of a RET transaction, recording the outcome on the input slot
+     * @internal
+     */
+    _dsnActionRcpt(str: string): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+        const entry = this._dsnRcptQueue.shift() as SMTPDsnRcptEntry;
+        const slot = state.recipients[entry.index];
+
+        if (Number(str.charAt(0)) !== 2) {
+            const err = this._formatError('Recipient command failed', 'EENVELOPE', str, 'RCPT TO');
+            err.recipient = entry.address;
+            slot.status = 'rcpt_rejected';
+            slot.error = err;
+            group.rejected.push(entry.address);
+            group.rejectedErrors.push(err);
+        } else {
+            slot.status = 'accepted';
+            group.accepted.push(entry.address);
+            group.acceptedIndices.push(entry.index);
+        }
+
+        if (envelope.pipelined) {
+            return;
+        }
+        this._dsnAdvance();
+    }
+
+    /**
+     * Drives a non-pipelined RET transaction to its next command: the next RCPT TO, or DATA
+     * once every recipient reply is in
+     * @internal
+     */
+    _dsnAdvance(): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+
+        if (group.mailError) {
+            // the sender was refused, no RCPT TO or DATA can follow in this transaction
+            return this._dsnFailGroup(group.mailError, undefined, 'rcpt');
+        }
+
+        const remaining = this._dsnGroupRcptRemaining as number[];
+        if (remaining.length) {
+            const recipientIndex = remaining.shift() as number;
+            const slot = state.recipients[recipientIndex];
+            const entry: SMTPDsnRcptEntry = { index: recipientIndex, address: slot.address, dsn: slot.dsn };
+            this._dsnRcptQueue.push(entry);
+            this._responseActions.push(str => {
+                this._dsnActionRcpt(str);
+            });
+            this._sendCommand('RCPT TO:<' + slot.address + '>' + this._dsnRcptToArgs(slot.dsn));
+            return;
+        }
+
+        if (this._dsnRcptQueue.length) {
+            // RCPT TO replies still to come
+            return;
+        }
+
+        if (!group.accepted.length) {
+            // every RCPT TO of this group was refused. That is a per-recipient outcome, so the
+            // group is skipped without a DATA step and the remaining groups still run
+            const lastRejected = group.rejectedErrors[group.rejectedErrors.length - 1];
+            const err = this._formatError(
+                "Can't send mail - all recipients were rejected",
+                'EENVELOPE',
+                (lastRejected && lastRejected.response) || false,
+                'RCPT TO'
+            );
+            err.rejected = group.rejected;
+            err.rejectedErrors = group.rejectedErrors;
+            return this._dsnSkipGroup(err);
+        }
+
+        this._responseActions.push(str => {
+            this._dsnActionData(str);
+        });
+        this._sendCommand('DATA');
+    }
+
+    /**
+     * Handles the DATA reply of a RET transaction and, when the server is ready for the
+     * message, streams the one shared MIME buffer into the transaction
+     * @internal
+     */
+    _dsnActionData(str: string): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+
+        if (envelope.pipelined) {
+            const mailError = group.mailError;
+            if (mailError || !group.accepted.length) {
+                if (/^3/.test(str)) {
+                    if (mailError) {
+                        // the sender was refused, there is no transaction to end; drop the connection
+                        this.close();
+                        return this._dsnFailGroup(mailError, str, 'rcpt');
+                    }
+                    // a server that accepts DATA without an accepted recipient gets an empty message
+                    this._responseActions.push(() => this._dsnSkipGroup(this._dsnAllRejectedError(group)));
+                    this._sendCommand('.');
+                    return;
+                }
+                if (mailError) {
+                    return this._dsnFailGroup(mailError, str, 'rcpt');
+                }
+                // every RCPT TO was refused, skip this group but keep sending the remaining ones
+                return this._dsnSkipGroup(this._dsnAllRejectedError(group, str));
+            }
+        }
+
+        // some servers answer 250 instead of 354, accept both the way the legacy path does
+        if (!/^[23]/.test(str)) {
+            // DATA was refused after the RCPT TO commands were accepted, so the accepted
+            // recipients did not get the message: a DATA-stage failure that stops the send
+            return this._dsnFailGroup(this._formatError('Data command failed', 'EENVELOPE', str, 'DATA'), str, 'data');
+        }
+
+        this._dsnCreateSendStream();
+    }
+
+    /**
+     * Builds the "all recipients rejected" error for a group
+     * @internal
+     */
+    _dsnAllRejectedError(group: SMTPPendingDsnGroup, str?: string): NodemailerError {
+        const deferred = group.rejectedErrors.find(rejectedErr => rejectedErr.responseCode && rejectedErr.responseCode < 500);
+        const lastRejected = group.rejectedErrors[group.rejectedErrors.length - 1];
+        const reply = deferred?.response ?? str ?? lastRejected?.response;
+        const err = this._formatError("Can't send mail - all recipients were rejected", 'EENVELOPE', (reply as string) || false, 'RCPT TO');
+        err.rejected = group.rejected;
+        err.rejectedErrors = group.rejectedErrors;
+        return err;
+    }
+
+    /**
+     * Wires the shared MIME message into the current transaction's dot-stuffing stream
+     * @internal
+     */
+    _dsnCreateSendStream(): void {
+        const state = (this._envelope as SMTPConnectionEnvelope).dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+        const dataStream = new DataStream();
+
+        if (this.options.lmtp) {
+            // an LMTP server answers the message once per accepted recipient
+            group.acceptedIndices.forEach((recipientIndex, i) => {
+                const final = i === group.acceptedIndices.length - 1;
+                this._responseActions.push(str => {
+                    this._dsnActionLmtpStream(recipientIndex, final, str);
+                });
+            });
+        } else {
+            this._responseActions.push(str => {
+                this._dsnActionStream(str);
+            });
+        }
+
+        this._currentDataStream = dataStream;
+        dataStream.pipe(this._socket as net.Socket, { end: false });
+        dataStream.once('end', () => {
+            if (this._currentDataStream === dataStream) {
+                this._currentDataStream = false;
+            }
+            // the reply arrives after the stream ended, keep the encoded size on the transaction
+            group.messageSize = dataStream.outByteCount;
+        });
+
+        const messageStream = state.createMessage();
+        messageStream.on('error', err => {
+            this._onError(this._formatError(err, 'ESTREAM', false, 'API'), 'ESTREAM', false, 'API');
+        });
+        messageStream.pipe(dataStream);
+    }
+
+    /**
+     * Handles one LMTP per-recipient message reply of a RET transaction
+     * @internal
+     */
+    _dsnActionLmtpStream(recipientIndex: number, final: boolean, str: string): void {
+        const state = (this._envelope as SMTPConnectionEnvelope).dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+        const slot = state.recipients[recipientIndex];
+
+        if (Number(str.charAt(0)) !== 2) {
+            const err = this._formatError('Message failed for recipient ' + slot.address, 'EMESSAGE', str, 'DATA');
+            err.recipient = slot.address;
+            slot.status = 'data_failed';
+            slot.error = err;
+        } else if (!group.response) {
+            group.response = str;
+        }
+
+        if (!final) {
+            return;
+        }
+
+        // the transaction as a whole is accepted only when none of its recipients failed the
+        // DATA step; otherwise it is a failed transaction whose later groups stay not_attempted
+        const failedInGroup = group.acceptedIndices.some(index => state.recipients[index].status === 'data_failed');
+        if (failedInGroup) {
+            const first = group.acceptedIndices.map(index => state.recipients[index].error).find(Boolean) as NodemailerError;
+            group.status = 'data_failed';
+            group.error = first;
+            return this._dsnFailGroup(first, str);
+        }
+
+        group.status = 'accepted';
+        this._dsnNextGroup();
+    }
+
+    /**
+     * Handles the final message reply of a RET transaction, then either opens the next group
+     * or finalizes the whole send. Already accepted groups are never sent again
+     * @internal
+     */
+    _dsnActionStream(str: string): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+
+        if (Number(str.charAt(0)) !== 2) {
+            const err = this._formatError('Message failed', 'EMESSAGE', str, 'DATA');
+            return this._dsnFailGroup(err, str);
+        }
+
+        group.status = 'accepted';
+        group.response = str;
+        this._dsnNextGroup();
+    }
+
+    /**
+     * Marks a transaction whose RCPT TO commands were all rejected. No DATA step runs, but the
+     * failure is confined to this group's recipients: later transactions are still attempted, so
+     * a recipient rejection never takes down an unrelated input entry
+     *
+     * @param err The aggregate RCPT rejection error
+     * @internal
+     */
+    _dsnSkipGroup(err: NodemailerError): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+
+        group.status = 'rcpt_rejected';
+        group.error = err;
+        group.response = err.response;
+        for (const recipientIndex of group.recipientIndices) {
+            const slot = state.recipients[recipientIndex];
+            if (slot.status === 'accepted' || slot.status === 'not_attempted') {
+                slot.status = 'rcpt_rejected';
+                slot.error = err;
+            }
+        }
+
+        this._dsnNextGroup();
+    }
+
+    /**
+     * Marks a transaction failed and stops the send. On a DATA failure the recipients whose
+     * RCPT TO was accepted become data_failed while rejected ones keep rcpt_rejected; on an
+     * envelope/RCPT stage failure the transaction itself is rcpt_rejected. Every later
+     * transaction and its recipients stay not_attempted, and an already accepted group is
+     * never sent again
+     *
+     * @param err The error that ended the transaction
+     * @param response Final server response, when one was received
+     * @param stage Which step failed, defaults to the DATA step
+     * @internal
+     */
+    _dsnFailGroup(err: NodemailerError, response?: string, stage: 'rcpt' | 'data' = 'data'): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+        const group = state.groups[state.current];
+
+        group.status = stage === 'rcpt' ? 'rcpt_rejected' : 'data_failed';
+        group.error = err;
+        if (response) {
+            group.response = response;
+        }
+
+        for (const recipientIndex of group.recipientIndices) {
+            const slot = state.recipients[recipientIndex];
+            if (stage === 'data' && slot.status === 'accepted') {
+                // the RCPT TO succeeded but the message data did not
+                slot.status = 'data_failed';
+                slot.error = err;
+            } else if (stage === 'rcpt' && slot.status === 'accepted') {
+                // a pipelined MAIL FROM failure can still be followed by accepted RCPT replies,
+                // but the transaction never delivers, so report them as rejected
+                slot.status = 'rcpt_rejected';
+                slot.error = err;
+            }
+            // already rcpt_rejected and not_attempted entries keep their more precise state
+        }
+
+        // stop here: groups after the failed one are never attempted, so an accepted group can
+        // not be replayed and the not_attempted outcome stays meaningful
+        for (let i = state.current + 1; i < state.groups.length; i++) {
+            const later = state.groups[i];
+            later.status = 'not_attempted';
+            for (const recipientIndex of later.recipientIndices) {
+                state.recipients[recipientIndex].status = 'not_attempted';
+            }
+        }
+
+        this._dsnFinalize();
+    }
+
+    /**
+     * Opens the next RET transaction, or finalizes the send once every group is decided
+     * @internal
+     */
+    _dsnNextGroup(): void {
+        const state = (this._envelope as SMTPConnectionEnvelope).dsnState as SMTPPendingDsnState;
+        if (this._destroyed) {
+            // the connection is gone, every group not already decided stays not_attempted rather
+            // than waiting for replies that will never arrive
+            for (let i = state.current + 1; i < state.groups.length; i++) {
+                state.groups[i].status = 'not_attempted';
+            }
+            return this._dsnFinalize();
+        }
+        if (state.current + 1 < state.groups.length) {
+            return this._dsnStartGroup(state.current + 1);
+        }
+        this._dsnFinalize();
+    }
+
+    /**
+     * Aggregates the per-recipient and per-transaction bookkeeping into the send result and
+     * settles the send callback exactly once
+     * @internal
+     */
+    _dsnFinalize(): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const state = envelope.dsnState as SMTPPendingDsnState;
+
+        const accepted: string[] = [];
+        const rejected: string[] = [];
+        const rejectedErrors: NodemailerError[] = [];
+        for (const slot of state.recipients) {
+            if (slot.status === 'accepted') {
+                accepted.push(slot.address);
+            } else if (slot.status === 'rcpt_rejected' || slot.status === 'data_failed') {
+                rejected.push(slot.address);
+                if (slot.error) {
+                    rejectedErrors.push(slot.error);
+                }
+            }
+        }
+
+        const transactions: SMTPTransactionResult[] = state.groups.map(group => ({
+            index: group.index,
+            ret: group.ret,
+            recipientIndices: group.recipientIndices.slice(),
+            status: group.status,
+            response: group.response,
+            error: group.error,
+            messageSize: group.messageSize
+        }));
+
+        const lastGroup = state.groups[state.groups.length - 1];
+        // the last group may never have run, so take the final reply of the last group that did
+        const repliedGroup = [...state.groups].reverse().find(group => group.response) || lastGroup;
+        // total encoded bytes actually transmitted, one copy of the message per attempted group
+        const totalMessageSize = state.groups.reduce((sum, group) => sum + (group.messageSize || 0), 0);
+        const info: SMTPConnectionSendInfo = {
+            accepted,
+            rejected,
+            envelopeTime: Date.now() - state.startedAt,
+            messageTime: 0,
+            messageSize: totalMessageSize,
+            response: repliedGroup.response || '',
+            dsnResult: {
+                recipients: state.recipients,
+                transactions,
+                dsnSupported: state.dsnSupported,
+                pipelining: !!envelope.pipelined,
+                dsnWarnings: state.dsnWarnings
+            }
+        };
+        if (rejectedErrors.length) {
+            info.rejectedErrors = rejectedErrors;
+        }
+        if (this._ehloLines && this._ehloLines.length) {
+            info.ehlo = this._ehloLines;
+        }
+
+        envelope.accepted = accepted;
+        envelope.rejected = rejected;
+        envelope.rejectedErrors = rejectedErrors;
+
+        const callback = state.callback;
+        this._dsnMessageBuffer = false;
+        this._dsnRcptQueue = [];
+        callback(null, info);
+    }
+
+    /**
+     * Buffers a message into memory so the very same bytes can be replayed across several RET
+     * transactions. Only the per-recipient DSN path uses it, a single-transaction send keeps
+     * streaming the source directly
+     *
+     * @param message The string, Buffer or Readable the caller handed to send()
+     * @return The encoded message bytes
+     * @internal
+     */
+    _dsnBufferMessage(message: string | Buffer | Readable): Promise<Buffer> {
+        if (Buffer.isBuffer(message)) {
+            return Promise.resolve(message);
+        }
+        if (typeof message === 'string') {
+            return Promise.resolve(Buffer.from(message));
+        }
+        return new Promise((resolve, reject) => {
+            const chunks: Buffer[] = [];
+            message.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+            message.once('error', reject);
+            message.once('end', () => resolve(Buffer.concat(chunks)));
+        });
     }
 
     /** @internal */

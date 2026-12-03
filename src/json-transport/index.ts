@@ -75,7 +75,7 @@ class JSONTransport {
         const envelope = mail.message.getEnvelope();
         const messageId = mail.message.messageId();
 
-        const recipients = ([] as string[]).concat(envelope.to || []);
+        const recipients = shared.envelopeAddresses(envelope.to);
         if (recipients.length > 3) {
             recipients.push('...and ' + recipients.splice(2).length + ' more');
         }

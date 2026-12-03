@@ -1,5 +1,5 @@
 import SMTPConnection, { type SMTPEnvelope } from '../smtp-connection/index.js';
-import { assign, type Logger } from '../shared/index.js';
+import { assign, envelopeAddresses, type Logger } from '../shared/index.js';
 import XOAuth2, { type XOAuth2Token } from '../xoauth2/index.js';
 import * as errors from '../errors.js';
 import type { NodemailerError } from '../errors.js';
@@ -267,7 +267,8 @@ export default class PoolResource extends EventEmitter {
         const envelope = mail.message.getEnvelope();
         const messageId = mail.message.messageId();
 
-        const recipients = ([] as string[]).concat(envelope.to || []);
+        // envelope.to may carry per-recipient dsn objects, the log line only needs addresses
+        const recipients = envelopeAddresses(envelope.to);
         if (recipients.length > 3) {
             recipients.push('...and ' + recipients.splice(2).length + ' more');
         }
