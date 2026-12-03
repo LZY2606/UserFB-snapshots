@@ -1,0 +1,100 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Postmate: two iframes sharing one session-safe connection</title>
+  <style>
+    iframe { width: 320px; height: 220px; border: 1px solid #999; }
+  </style>
+</head>
+<body>
+  <h1>Two embedded business pages</h1>
+  <p>
+    Both frames are started once. The host keeps the same <code>ParentAPI</code>
+    object across child navigations; operations issued while a new document is
+    handshaking fail with a <code>POSTMATE_*</code> error instead of being queued.
+  </p>
+
+  <section>
+    <h2>Frame A (same-origin path navigation)</h2>
+    <div id="container-a"></div>
+    <button id="navigate-a">Navigate A within its origin</button>
+    <input id="message-a" value="hello A">
+    <button id="call-a">Call A</button>
+    <pre id="log-a"></pre>
+  </section>
+
+  <section>
+    <h2>Frame B (independent connection)</h2>
+    <div id="container-b"></div>
+    <input id="message-b" value="hello B">
+    <button id="call-b">Call B</button>
+    <pre id="log-b"></pre>
+  </section>
+
+  <script type="module">
+    import { Postmate } from '../src/postmate.js';
+
+    const log = (el, line) => {
+      el.textContent += line + '\n';
+    };
+    const describeError = (error) => `${error.message} (${error.code || 'no-code'})`;
+
+    async function connect ({ container, url, logEl }) {
+      // Postmate resolves the initial handshake. Keep this API forever; do not
+      // recreate the iframe when the child navigates.
+      const api = await new Postmate({ container, url });
+
+      api.on('path-changed', (path) => log(logEl, `child says it is now at ${path}`));
+      api.on('tick', (value) => log(logEl, `tick ${value}`));
+
+      // A get is rejected while the next document is handshaking.
+      const read = async () => {
+        try {
+          const path = await api.get('path');
+          log(logEl, `path = ${path}`);
+        } catch (error) {
+          log(logEl, `get failed: ${describeError(error)}`);
+        }
+      };
+
+      const send = () => {
+        try {
+          // Throws POSTMATE_NOT_READY mid-handshake, POSTMATE_DESTROYED after destroy.
+          api.call('receive', document.getElementById(`message-${url.includes('b.example') ? 'b' : 'a'}`).value);
+          log(logEl, 'call accepted');
+        } catch (error) {
+          log(logEl, `call threw: ${describeError(error)}`);
+        }
+      };
+
+      return { api, read, send, logEl };
+    }
+
+    // Frame A navigates itself to another path on the same origin; the host
+    // does nothing special — the load event starts a new session and the same
+    // ParentAPI keeps working once the handshake completes.
+    const a = await connect({
+      container: document.getElementById('container-a'),
+      url: 'https://child.example/one',
+      logEl: document.getElementById('log-a'),
+    });
+    await a.read();
+    document.getElementById('navigate-a').onclick = () => {
+      a.api.frame.src = 'https://child.example/two';
+      a.read();
+    };
+    document.getElementById('call-a').onclick = a.send;
+
+    // Frame B is a second, independent connection. A sibling iframe can never
+    // complete, answer or emit into A's session even with matching ids.
+    const b = await connect({
+      container: document.getElementById('container-b'),
+      url: 'https://b.example/view',
+      logEl: document.getElementById('log-b'),
+    });
+    await b.read();
+    document.getElementById('call-b').onclick = b.send;
+  </script>
+</body>
+</html>

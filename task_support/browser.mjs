@@ -31,15 +31,32 @@ export class Browser {
     const m = new vm.SourceTextModule(source, {context}); await m.link(() => {throw Error('Unexpected import');}); await m.evaluate(); return m.namespace;
   }
   async init() {this.parentModule = await this.module(this.host); return this;}
+  blank(frame, origin = frame.origin || 'https://child.example') {
+    // A document with no Postmate.Model installed: used to prove that a
+    // same-origin sibling cannot complete someone else's handshake.
+    if (frame.documentWindow) this.dropFor(frame.documentWindow);
+    frame.origin = origin;
+    frame.documentWindow = events({Promise, parent: frame.parentProxy, location: new URL(origin)});
+  }
+  dropFor(windowObject) {
+    // A navigating document stops receiving queued messages addressed to it.
+    this.queue = this.queue.filter(p => p.target !== windowObject);
+  }
   async child(frame, model, origin = 'https://child.example') {
+    if (frame.documentWindow) this.dropFor(frame.documentWindow);
     frame.origin = origin;
     frame.documentWindow = events({Promise, parent: frame.parentProxy, location: new URL(origin)});
     const childModule = await this.module(frame.documentWindow);
-    return {module: childModule, ready: new childModule.Postmate.Model(model)};
+    return {module: childModule, ready: new childModule.Postmate.Model(model), window: frame.documentWindow};
   }
   enqueue(frame, direction, data, targetOrigin) {
     const target = direction === 'parent' ? this.host : frame.documentWindow;
     const targetActualOrigin = direction === 'parent' ? this.host.location.origin : frame.origin;
+    // Real window semantics: the event source is the sender window. A child
+    // posts to its parent from the child window (contentWindow), and a parent
+    // posts to the child from the parent window (the proxy the child sees as
+    // window.parent). Keeping these distinct lets both sides bind a session to
+    // the actual peer window.
     const packet = {frame, direction, target, targetOrigin, event: {
       data: structuredClone(data), origin: direction === 'parent' ? frame.origin : this.host.location.origin,
       source: direction === 'parent' ? frame.contentWindow : frame.parentProxy}};
@@ -57,4 +74,8 @@ export class Browser {
   load(frame) {frame.dispatch('load', {target: frame});}
   retry() {for (const fn of [...this.timers.values()]) fn();}
   deliver(packet) {packet.target.dispatch('message', packet.event);}
+  destroy(frame) {
+    // Simulate the child document going away: no further messages reach it.
+    this.queue = this.queue.filter(p => p.frame !== frame);
+  }
 }
