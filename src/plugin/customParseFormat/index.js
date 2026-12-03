@@ -1,6 +1,6 @@
 import { u } from '../localizedFormat/utils'
 
-const formattingTokens = /(\[[^[]*\])|([-_:/.,()\s]+)|(A|a|Q|YYYY|YY?|ww?|MM?M?M?|Do|DD?|hh?|HH?|mm?|ss?|S{1,3}|z|ZZ?)/g
+const formattingTokens = /(\[[^[]*\])|([-_:/.,()\s]+)|(A|a|Q|YYYY|YY?|ww?|FWW|FW|FMM|FM|FY|FQ|MM?M?M?|Do|DD?|hh?|HH?|mm?|ss?|S{1,3}|z|ZZ?)/g
 
 const match1 = /\d/ // 0 - 9
 const match2 = /\d\d/ // 00 - 99
@@ -124,6 +124,13 @@ const expressions = {
     this.year = parseTwoDigitYear(input)
   }],
   YYYY: [match4, addInput('year')],
+  // fiscal445 tokens; only meaningful when a fiscal context is supplied.
+  FY: [matchSigned, addInput('fiscalYear')],
+  FQ: [match1, addInput('fiscalQuarter')],
+  FM: [match1to2, addInput('fiscalMonth')],
+  FMM: [match2, addInput('fiscalMonth')],
+  FW: [match1to2, addInput('fiscalWeek')],
+  FWW: [match2, addInput('fiscalWeek')],
   Z: zoneExpressions,
   ZZ: zoneExpressions
 }
@@ -178,13 +185,29 @@ function makeParser(format) {
   }
 }
 
-const parseFormattedInput = (input, format, utc, dayjs) => {
+const parseFormattedInput = (input, format, utc, dayjs, fiscalOption) => {
   try {
     if (['x', 'X'].indexOf(format) > -1) return new Date((format === 'X' ? 1000 : 1) * input)
     const parser = makeParser(format)
     const {
-      year, month, day, hours, minutes, seconds, milliseconds, zone, week
+      year, month, day, hours, minutes, seconds, milliseconds, zone, week,
+      fiscalYear, fiscalQuarter, fiscalMonth, fiscalWeek
     } = parser(input)
+    const hasFiscalFields = fiscalYear !== undefined
+      || fiscalQuarter !== undefined || fiscalMonth !== undefined || fiscalWeek !== undefined
+    if (hasFiscalFields) {
+      if (!fiscalOption) return new Date('') // fiscal tokens require a fiscal context
+      if (zone || year !== undefined || month !== undefined || day !== undefined || week !== undefined) {
+        return new Date('') // fiscal and Gregorian fields must not be mixed
+      }
+      return dayjs.fiscal445Build(fiscalOption, {
+        year: fiscalYear,
+        quarter: fiscalQuarter,
+        month: fiscalMonth,
+        week: fiscalWeek,
+        hours, minutes, seconds, milliseconds
+      }, utc)
+    }
     const now = new Date()
     const d = day || ((!year && !month) ? now.getDate() : 1)
     const y = year || now.getFullYear()
@@ -239,8 +262,19 @@ export default (o, C, d) => {
       if (!isStrictWithoutLocale && pl) {
         locale = d.Ls[pl]
       }
-      this.$d = parseFormattedInput(date, format, utc, d)
+      let fiscalOption = cfg.fiscal445 || null
+      if (!fiscalOption && args) {
+        for (let i = 0; i < args.length; i += 1) {
+          const arg = args[i]
+          if (arg && typeof arg === 'object' && arg.fiscal445) {
+            fiscalOption = arg.fiscal445
+            break
+          }
+        }
+      }
+      this.$d = parseFormattedInput(date, format, utc, d, fiscalOption)
       this.init()
+      if (fiscalOption && d.fiscal445Attach) d.fiscal445Attach(this, fiscalOption)
       if (pl && pl !== true) this.$L = this.locale(pl).$L
       // use != to treat
       // input number 1410715640579 and format string '1410715640579' equal
