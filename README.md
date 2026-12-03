@@ -137,6 +137,85 @@ tree.on('willSelectNode', function(Node) {});
 tree.on('willCheckNode', function(Node) {});
 ```
 
+## Progressive expansion
+
+For very large branches (e.g. a directory panel with deep folders), the optional
+`progressive` mode publishes the descendants of an opened node in small batches
+over successive animation frames instead of flattening the whole subtree at once.
+The tree stays scrollable and collapsible while a branch is expanding.
+
+```js
+const tree = new InfiniteTree({
+    el: document.querySelector('#tree'),
+    data: data,
+    progressive: {
+        // At most this many newly visible nodes are published per animation frame.
+        // Must be a positive integer.
+        batchSize: 32,
+        // Height used for rows that have not been measured yet.
+        // Must be a finite positive number.
+        estimatedRowHeight: 20
+    },
+    rowRenderer: function(node, treeOptions) {
+        return '<div data-id="' + node.id + '">' + node.name + '</div>';
+    }
+});
+```
+
+Invalid `batchSize` / `estimatedRowHeight` values throw a `RangeError` before any
+DOM is created. The mode is only available for already loaded, initially closed
+trees with the `div` layout; combining it with `layout: 'table'`, `autoOpen: true`,
+or the `loadNodes` / `shouldLoadNodes` callbacks is rejected. Without the
+`progressive` option, behavior is unchanged.
+
+Semantics of the mode:
+
+* `openNode(node)` marks the node open and returns immediately; descendants are
+  published from the next animation frame, at most `batchSize` per frame, in
+  depth-first pre-order. Only published (visible) nodes can be expanded —
+  `openNode` on a hidden node returns `false`. The `openNode` event is emitted
+  once when the expansion completes. `state.total` counts the descendants
+  published so far.
+* `closeNode(node)` synchronously removes the published descendants and
+  invalidates the remaining expansion work; collapsing an ancestor also
+  terminates expansion jobs below it. A child that was opened keeps its open
+  intent, so re-expanding the parent publishes it again in batches.
+* Rows may have different heights. Unmeasured rows use `estimatedRowHeight`;
+  once mounted, a `ResizeObserver` reports `contentRect.height` (row margins are
+  assumed to be 0). Top and bottom placeholders are sums of the published rows'
+  actual or estimated heights, and only viewport-intersecting rows plus one
+  `rowsInBlock` of buffer on each side are kept in the DOM. Measured heights are
+  cached by node identity across collapse/re-expand and are cleared by
+  `loadData`.
+* While batches or size updates are committed, the first row intersecting the
+  viewport is kept at its scroll position; if a collapse hides it, the nearest
+  still visible ancestor is used instead.
+
+### Example: a directory panel
+
+```js
+const el = document.querySelector('#directory-panel');
+const tree = new InfiniteTree({
+    el: el,
+    data: directoryNodes, // already loaded, folders initially closed
+    progressive: { batchSize: 32, estimatedRowHeight: 20 },
+    rowsInBlock: 20,
+    rowRenderer: function(node) {
+        const icon = node.hasChildren() ? '📁' : '📄';
+        return '<div data-id="' + node.id + '" class="dir-row">' + icon + node.name + '</div>';
+    }
+});
+
+// Clicking a folder row expands it progressively; the panel remains
+// scrollable and the folder can be collapsed again mid-expansion.
+tree.on('click', function(event) {
+    const node = tree.getNodeFromPoint(event.clientX, event.clientY);
+    if (node && node.hasChildren()) {
+        tree.toggleNode(node);
+    }
+});
+```
+
 ## API Documentation
 * [Options](https://github.com/cheton/infinite-tree/wiki/Options)
 * [Functions: Tree](https://github.com/cheton/infinite-tree/wiki/Functions:-Tree)

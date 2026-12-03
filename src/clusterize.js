@@ -16,7 +16,12 @@ class Clusterize extends EventEmitter {
         tag: null,
         emptyClass: '',
         emptyText: '',
-        keepParity: true
+        keepParity: true,
+
+        // Optional function (rowIndex) => height. When set, rows are laid out
+        // with variable heights: offsets are computed by summing per-row
+        // heights instead of multiplying a uniform item height by an index.
+        rowHeight: null
     };
 
     state = {
@@ -72,6 +77,10 @@ class Clusterize extends EventEmitter {
                 debounce = null;
             }
             debounce = setTimeout(() => {
+                if (this.variableHeight()) {
+                    // Row heights are reported through ResizeObserver instead.
+                    return;
+                }
                 const prevItemHeight = this.state.itemHeight;
                 const current = this.computeHeight();
 
@@ -146,7 +155,7 @@ class Clusterize extends EventEmitter {
         // Remember scroll position
         const scrollTop = this.scrollElement.scrollTop;
 
-        if ((this.rows.length * this.state.itemHeight) < scrollTop) {
+        if (this.computeTotalHeight() < scrollTop) {
             this.scrollElement.scrollTop = 0;
             this.state.lastClusterIndex = 0;
         }
@@ -177,6 +186,32 @@ class Clusterize extends EventEmitter {
         }
         this.rows = rows.concat(this.rows);
         this.changeDOM();
+    }
+
+    variableHeight() {
+        return typeof this.options.rowHeight === 'function';
+    }
+
+    computeTotalHeight() {
+        if (this.variableHeight()) {
+            let totalHeight = 0;
+            for (let i = 0; i < this.rows.length; ++i) {
+                totalHeight += this.options.rowHeight(i) || 0;
+            }
+            return totalHeight;
+        }
+        return this.rows.length * this.state.itemHeight;
+    }
+
+    // Computes the cumulative offsets of every row by summing per-row heights.
+    // Returns an array of length rows.length + 1 where offsets[i] is the top
+    // position of row i and offsets[rows.length] is the total height.
+    computeRowOffsets() {
+        const offsets = [0];
+        for (let i = 0; i < this.rows.length; ++i) {
+            offsets.push(offsets[i] + (this.options.rowHeight(i) || 0));
+        }
+        return offsets;
     }
 
     computeHeight() {
@@ -214,6 +249,20 @@ class Clusterize extends EventEmitter {
     }
 
     getCurrentClusterIndex() {
+        if (this.variableHeight()) {
+            // Use the first row intersecting the viewport as the cluster index
+            // so that scrolling triggers a DOM update when it changes.
+            const scrollTop = this.scrollElement.scrollTop;
+            let offset = 0;
+            for (let i = 0; i < this.rows.length; ++i) {
+                const rowHeight = this.options.rowHeight(i) || 0;
+                if (offset + rowHeight > scrollTop) {
+                    return i;
+                }
+                offset += rowHeight;
+            }
+            return this.rows.length;
+        }
         const { blockHeight, clusterHeight } = this.state;
         if (!blockHeight || !clusterHeight) {
             return 0;
@@ -260,7 +309,7 @@ class Clusterize extends EventEmitter {
     }
 
     changeDOM() {
-        if (!this.state.clusterHeight && this.rows.length > 0) {
+        if (!this.variableHeight() && !this.state.clusterHeight && this.rows.length > 0) {
             if (ie && ie <= 9 && !this.options.tag) {
                 this.options.tag = this.rows[0].match(/<([^>\s/]*)/)[1].toLowerCase();
             }
@@ -280,7 +329,45 @@ class Clusterize extends EventEmitter {
         let bottomOffset = 0;
         let rows = [];
 
-        if (this.rows.length < this.options.rowsInBlock) {
+        if (this.variableHeight()) {
+            if (this.rows.length === 0) {
+                rows = this.generateEmptyRow();
+            } else {
+                const offsets = this.computeRowOffsets();
+                const totalHeight = offsets[this.rows.length];
+                const scrollTop = this.scrollElement.scrollTop;
+                const viewportBottom = scrollTop + (this.scrollElement.clientHeight || 0);
+
+                // The first row intersecting the viewport
+                let firstVisible = this.rows.length - 1;
+                for (let i = 0; i < this.rows.length; ++i) {
+                    if (offsets[i + 1] > scrollTop) {
+                        firstVisible = i;
+                        break;
+                    }
+                }
+
+                // The last row intersecting the viewport
+                let lastVisible = firstVisible;
+                for (let i = firstVisible; i < this.rows.length; ++i) {
+                    if (offsets[i] < viewportBottom) {
+                        lastVisible = i;
+                    } else {
+                        break;
+                    }
+                }
+
+                // Keep at most one rowsInBlock buffer before and after the
+                // viewport-intersecting rows.
+                const visibleStart = Math.max(firstVisible - this.options.rowsInBlock, 0);
+                const visibleEnd = Math.min(lastVisible + 1 + this.options.rowsInBlock, this.rows.length);
+
+                topOffset = offsets[visibleStart];
+                bottomOffset = Math.max(totalHeight - offsets[visibleEnd], 0);
+
+                rows = this.rows.slice(visibleStart, visibleEnd);
+            }
+        } else if (this.rows.length < this.options.rowsInBlock) {
             rows = (this.rows.length > 0) ? this.rows : this.generateEmptyRow();
         } else {
             const rowsInCluster = this.options.rowsInBlock * this.options.blocksInCluster;
@@ -322,7 +409,10 @@ class Clusterize extends EventEmitter {
 
             this.emit('clusterDidChange');
         } else if (bottomOffsetChanged) {
-            this.contentElement.lastChild.style.height = bottomOffset + 'px';
+            const lastChild = this.contentElement.lastChild;
+            if (lastChild && String(lastChild.className || '').indexOf('infinite-tree-bottom-space') >= 0) {
+                lastChild.style.height = bottomOffset + 'px';
+            }
         }
     }
 

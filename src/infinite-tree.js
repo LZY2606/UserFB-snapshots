@@ -63,6 +63,69 @@ const createRootNode = (rootNode) => {
     });
 };
 
+// Validates the `progressive` option. Throws a RangeError on invalid values.
+const validateProgressiveOptions = (progressive) => {
+    const { batchSize, estimatedRowHeight } = { ...progressive };
+    if (!Number.isInteger(batchSize) || batchSize <= 0) {
+        throw new RangeError('The "progressive.batchSize" option must be a positive integer.');
+    }
+    if (typeof estimatedRowHeight !== 'number' || !Number.isFinite(estimatedRowHeight) || estimatedRowHeight <= 0) {
+        throw new RangeError('The "progressive.estimatedRowHeight" option must be a finite positive number.');
+    }
+    return { batchSize, estimatedRowHeight };
+};
+
+// Creates an incremental depth-first pre-order cursor over the descendants of
+// a root node. Nodes with a remembered open state are traversed into; closed
+// nodes are not. The cursor is lazy: it never flattens the whole subtree.
+const createPreorderCursor = (rootNode) => {
+    const stack = [{ parent: rootNode, children: rootNode.children, index: 0 }];
+    let buffered;
+
+    const advance = () => {
+        while (stack.length > 0) {
+            const top = stack[stack.length - 1];
+            if (top.index >= top.children.length) {
+                stack.pop();
+                continue;
+            }
+            const node = top.children[top.index++];
+            if (node.hasChildren() && node.state.open === true) {
+                stack.push({ parent: node, children: node.children, index: 0 });
+            }
+            return node;
+        }
+        return null;
+    };
+
+    return {
+        peek() {
+            if (buffered === undefined) {
+                buffered = advance();
+            }
+            return buffered;
+        },
+        next() {
+            const node = this.peek();
+            buffered = undefined;
+            return node;
+        },
+        // Stops traversing into the given ancestor: drops its pending subtree
+        // frames so the cursor continues with the ancestor's next sibling.
+        truncateAt(ancestorNode) {
+            for (let i = stack.length - 1; i >= 0; --i) {
+                if (stack[i].parent === ancestorNode) {
+                    stack.length = i;
+                    break;
+                }
+            }
+            if ((buffered !== undefined) && (buffered !== null) && ancestorNode.contains(buffered)) {
+                buffered = undefined;
+            }
+        }
+    };
+};
+
 class InfiniteTree extends events.EventEmitter {
     options = {
         autoOpen: false,
@@ -103,6 +166,29 @@ class InfiniteTree extends events.EventEmitter {
     rows = [];
 
     filtered = false;
+
+    // Progressive expansion mode state. `progressive` is null unless the
+    // `progressive` option was given and validated.
+    progressive = null;
+
+    progressiveJobs = [];
+
+    progressiveFrameId = null;
+
+    progressiveGeneration = 0;
+
+    // Measured row heights keyed by node identity (cleared by loadData).
+    progressiveHeights = new Map();
+
+    // Measurement reports waiting for the next frame commit (last one wins).
+    progressivePendingHeights = new Map();
+
+    // Mounted row elements currently observed: element -> { node, generation }
+    progressiveObservedRows = new Map();
+
+    progressiveObserver = null;
+
+    progressiveDestroyed = false;
 
     // The following elements will have no effect in the stealth mode
     scrollElement = null;
@@ -328,6 +414,21 @@ class InfiniteTree extends events.EventEmitter {
             ...options
         };
 
+        if (this.options.progressive) {
+            // Throws a RangeError on invalid values, before any DOM is created
+            this.progressive = validateProgressiveOptions(this.options.progressive);
+
+            if (this.options.layout !== 'div') {
+                throw new Error('The "progressive" option only supports the "div" layout.');
+            }
+            if (this.options.autoOpen) {
+                throw new Error('The "progressive" option cannot be combined with "autoOpen".');
+            }
+            if ((typeof this.options.loadNodes === 'function') || (typeof this.options.shouldLoadNodes === 'function')) {
+                throw new Error('The "progressive" option cannot be combined with "loadNodes" or "shouldLoadNodes".');
+            }
+        }
+
         this.create();
 
         // Load tree data if it's provided
@@ -375,7 +476,7 @@ class InfiniteTree extends events.EventEmitter {
 
             this.options.el.appendChild(this.scrollElement);
 
-            this.clusterize = new Clusterize({
+            const clusterizeOptions = {
                 tag: tag,
                 rows: [],
                 scrollElement: this.scrollElement,
@@ -384,14 +485,28 @@ class InfiniteTree extends events.EventEmitter {
                 emptyClass: this.options.noDataClass,
                 rowsInBlock: this.options.rowsInBlock,
                 blocksInCluster: this.options.blocksInCluster,
-            });
+            };
+
+            if (this.progressive) {
+                // Rows are laid out with per-node heights (measured or estimated)
+                clusterizeOptions.rowHeight = (index) => this.getProgressiveRowHeight(index);
+            }
+
+            this.clusterize = new Clusterize(clusterizeOptions);
 
             this.clusterize.on('clusterWillChange', () => {
                 this.emit('clusterWillChange');
             });
             this.clusterize.on('clusterDidChange', () => {
                 this.emit('clusterDidChange');
+                if (this.progressive) {
+                    this.syncProgressiveObservedRows();
+                }
             });
+
+            if (this.progressive && (typeof ResizeObserver === 'function')) {
+                this.progressiveObserver = new ResizeObserver(this.progressiveResizeListener);
+            }
 
             addEventListener(this.contentElement, 'click', this.contentListener.click);
             addEventListener(this.contentElement, 'dblclick', this.contentListener.dblclick);
@@ -410,6 +525,19 @@ class InfiniteTree extends events.EventEmitter {
     }
 
     destroy() {
+        if (this.progressive) {
+            // Cancel pending frames and disconnect observers first; no DOM or
+            // scroll writes may happen after destroy.
+            this.progressiveDestroyed = true;
+            this.cancelProgressiveFrame();
+            this.progressiveJobs = [];
+            this.progressivePendingHeights.clear();
+            if (this.progressiveObserver) {
+                this.progressiveObserver.disconnect();
+            }
+            this.progressiveObservedRows.clear();
+        }
+
         this.clear();
 
         if (this.options.el) {
@@ -667,6 +795,11 @@ class InfiniteTree extends events.EventEmitter {
 
     // Clears the tree.
     clear() {
+        if (this.progressive) {
+            this.cancelProgressiveFrame();
+            this.progressiveJobs = [];
+            this.progressivePendingHeights.clear();
+        }
         if (this.clusterize) {
             this.clusterize.clear();
         }
@@ -712,6 +845,10 @@ class InfiniteTree extends events.EventEmitter {
         // Check if the closeNode action can be performed
         if (this.state.openNodes.indexOf(node) < 0) {
             return false;
+        }
+
+        if (this.progressive) {
+            return this.closeNodeProgressive(node, nodeIndex, { silent, asyncCallback });
         }
 
         // Toggle the collapsing state
@@ -1043,6 +1180,21 @@ class InfiniteTree extends events.EventEmitter {
     // Loads data in the tree.
     // @param {object|array} data The data is an object or array of objects that defines the node.
     loadData(data = []) {
+        if (this.progressive) {
+            // Start a new generation: cancel pending expansion work and drop
+            // measured heights so late reports from a previous generation
+            // cannot write current heights or positions.
+            this.progressiveGeneration++;
+            this.cancelProgressiveFrame();
+            this.progressiveJobs = [];
+            this.progressivePendingHeights.clear();
+            this.progressiveHeights.clear();
+            if (this.progressiveObserver) {
+                this.progressiveObserver.disconnect();
+            }
+            this.progressiveObservedRows.clear();
+        }
+
         this.nodes = flatten(data, { openAllNodes: this.options.autoOpen });
 
         // Clear lookup table
@@ -1123,6 +1275,10 @@ class InfiniteTree extends events.EventEmitter {
         // Check if the openNode action can be performed
         if (this.state.openNodes.indexOf(node) >= 0) {
             return false;
+        }
+
+        if (this.progressive) {
+            return this.openNodeProgressive(node, { silent, asyncCallback });
         }
 
         this.emit('willOpenNode', node);
@@ -1301,6 +1457,387 @@ class InfiniteTree extends events.EventEmitter {
         }
 
         return true;
+    }
+
+    // Progressive mode: opens a node and publishes its descendants in batches
+    // of at most `progressive.batchSize` visible nodes per animation frame.
+    // The node is marked open immediately and its row is kept in place; the
+    // descendants start publishing from the next animation frame.
+    // @param {Node} node The Node object.
+    // @param {object} [options] The options object.
+    // @return {boolean} Returns true on success, false otherwise.
+    openNodeProgressive(node, { silent = false, asyncCallback = noop } = {}) {
+        // Only nodes that are already published and visible can be expanded
+        const nodeIndex = this.nodes.indexOf(node);
+        if (nodeIndex < 0) {
+            return false;
+        }
+
+        this.emit('willOpenNode', node);
+
+        node.state.open = true;
+        node.state.expanding = true;
+        this.state.openNodes = [node].concat(this.state.openNodes);
+
+        // Update the row corresponding to the node
+        this.rows[nodeIndex] = this.options.rowRenderer(node, this.options);
+
+        this.progressiveJobs.push({
+            node: node,
+            cursor: createPreorderCursor(node),
+            lastNode: node,
+            silent: silent,
+            asyncCallback: asyncCallback,
+            generation: this.progressiveGeneration
+        });
+
+        // Update list
+        this.update();
+
+        this.scheduleProgressiveFrame();
+
+        return true;
+    }
+
+    // Progressive mode: closes a node and synchronously removes its published
+    // descendants. Any remaining expansion work below this node is invalidated
+    // immediately; remembered open intent of child nodes is preserved.
+    closeNodeProgressive(node, nodeIndex, { silent = false, asyncCallback = noop } = {}) {
+        // Capture the scroll anchor before mutating; if the collapse hides the
+        // anchor, fall back to the nearest still visible ancestor (this node).
+        let anchor = this.captureProgressiveAnchor();
+        if (anchor && anchor.node && (anchor.node !== node) && node.contains(anchor.node)) {
+            anchor = { node: node, offset: 0 };
+        }
+
+        // Keep selected node unchanged if "node" is equal to "this.state.selectedNode"
+        if (this.state.selectedNode && (this.state.selectedNode !== node)) {
+            const selectedIndex = this.nodes.indexOf(this.state.selectedNode);
+            const total = node.state.total;
+            const rangeFrom = nodeIndex + 1;
+            const rangeTo = nodeIndex + total;
+
+            if ((rangeFrom <= selectedIndex) && (selectedIndex <= rangeTo)) {
+                this.selectNode(node, { silent });
+            }
+        }
+
+        // Cancel expansion jobs rooted at or below this node, and stop jobs
+        // that are currently traversing into it.
+        this.cancelProgressiveJobsForNode(node);
+
+        node.state.open = false; // Set the open state to false
+        const openNodes = this.state.openNodes.filter((node) => node.state.open);
+        this.state.openNodes = openNodes;
+
+        // Subtract total from ancestor nodes
+        const total = node.state.total;
+        for (let p = node; p !== null; p = p.parent) {
+            p.state.total = p.state.total - total;
+        }
+
+        // Update nodes & rows
+        removeArrayItems(this.nodes, nodeIndex + 1, total);
+        removeArrayItems(this.rows, nodeIndex + 1, total);
+
+        // Update the row corresponding to the node
+        this.rows[nodeIndex] = this.options.rowRenderer(node, this.options);
+
+        // Update list and restore the scroll anchor
+        this.commitProgressive(anchor);
+
+        if (!silent) {
+            // Emit a "closeNode" event
+            this.emit('closeNode', node);
+        }
+
+        if (typeof asyncCallback === 'function') {
+            asyncCallback();
+        }
+
+        return true;
+    }
+
+    // Cancels expansion jobs rooted at or below the given node. Jobs whose
+    // traversal is currently inside the node are truncated so they continue
+    // with the node's next sibling.
+    cancelProgressiveJobsForNode(node) {
+        if (this.progressiveJobs.length === 0) {
+            return;
+        }
+        const remaining = [];
+        for (const job of this.progressiveJobs) {
+            if ((job.node === node) || node.contains(job.node)) {
+                continue; // Cancel the job; no "openNode" event will be emitted
+            }
+            job.cursor.truncateAt(node);
+            if (node.contains(job.lastNode)) {
+                job.lastNode = node;
+            }
+            remaining.push(job);
+        }
+        this.progressiveJobs = remaining;
+    }
+
+    // Returns the height used to lay out the published row at the given index:
+    // the measured height when available, the estimated row height otherwise.
+    getProgressiveRowHeight(index) {
+        const node = this.nodes[index];
+        if (!node || !this.progressive) {
+            return this.progressive ? this.progressive.estimatedRowHeight : 0;
+        }
+        const measured = this.progressiveHeights.get(node);
+        return (measured !== undefined) ? measured : this.progressive.estimatedRowHeight;
+    }
+
+    // Finds the first published node intersecting the viewport from the
+    // current scrollTop and remembers its id and intra-row offset.
+    captureProgressiveAnchor() {
+        if (!this.scrollElement || (this.nodes.length === 0)) {
+            return null;
+        }
+        const scrollTop = this.scrollElement.scrollTop;
+        let offset = 0;
+        for (let i = 0; i < this.nodes.length; ++i) {
+            const rowHeight = this.getProgressiveRowHeight(i);
+            if (offset + rowHeight > scrollTop) {
+                return { node: this.nodes[i], offset: scrollTop - offset };
+            }
+            offset += rowHeight;
+        }
+        return null;
+    }
+
+    // Commits a visible-area update: restores the scroll anchor against the
+    // current heights, clamps to the legal scroll range, and updates the list.
+    commitProgressive(anchor) {
+        if (this.progressiveDestroyed) {
+            return;
+        }
+        if (this.scrollElement) {
+            const clientHeight = this.scrollElement.clientHeight || 0;
+            let totalHeight = 0;
+            const heights = new Array(this.nodes.length);
+            for (let i = 0; i < this.nodes.length; ++i) {
+                const rowHeight = this.getProgressiveRowHeight(i);
+                heights[i] = rowHeight;
+                totalHeight += rowHeight;
+            }
+
+            let scrollTop = 0;
+            if (anchor && anchor.node) {
+                const anchorIndex = this.nodes.indexOf(anchor.node);
+                if (anchorIndex >= 0) {
+                    let top = 0;
+                    for (let i = 0; i < anchorIndex; ++i) {
+                        top += heights[i];
+                    }
+                    // Shrink the intra-row offset into the (possibly shortened)
+                    // row height
+                    const innerOffset = Math.min(Math.max(anchor.offset, 0), heights[anchorIndex]);
+                    scrollTop = top + innerOffset;
+                }
+            }
+
+            // Clamp to the legal scroll range; content shorter than one
+            // viewport keeps scrollTop at 0
+            const maxScrollTop = Math.max(totalHeight - clientHeight, 0);
+            scrollTop = Math.min(Math.max(scrollTop, 0), maxScrollTop);
+
+            this.scrollElement.scrollTop = scrollTop;
+        }
+
+        // Update list
+        this.update();
+    }
+
+    // Schedules the next animation frame for progressive work.
+    scheduleProgressiveFrame() {
+        if (!this.progressive || this.progressiveDestroyed) {
+            return;
+        }
+        if (this.progressiveFrameId !== null) {
+            return;
+        }
+        this.progressiveFrameId = requestAnimationFrame(this.progressiveFrameCallback);
+    }
+
+    cancelProgressiveFrame() {
+        if (this.progressiveFrameId !== null) {
+            cancelAnimationFrame(this.progressiveFrameId);
+            this.progressiveFrameId = null;
+        }
+    }
+
+    // Publishes a single node for an expansion job: inserts it right after the
+    // job's previously published node (and that node's published descendants)
+    // and updates the published descendant count of every ancestor.
+    // Returns false when the job has no published anchor left (its root was
+    // removed); the caller cancels the job in that case.
+    publishProgressiveNode(job, node) {
+        let anchorNode = job.lastNode;
+        let anchorIndex = this.nodes.indexOf(anchorNode);
+        while ((anchorIndex < 0) && anchorNode && anchorNode.parent) {
+            anchorNode = anchorNode.parent;
+            anchorIndex = this.nodes.indexOf(anchorNode);
+        }
+        if (anchorIndex < 0) {
+            return false;
+        }
+        job.lastNode = node;
+
+        const insertAt = anchorIndex + 1 + (anchorNode.state.total || 0);
+        this.nodes.splice(insertAt, 0, node);
+        this.rows.splice(insertAt, 0, this.options.rowRenderer(node, this.options));
+
+        // The node has no published descendants yet
+        node.state.total = 0;
+
+        // A published node with a remembered open state is an open node
+        if ((node.state.open === true) && (this.state.openNodes.indexOf(node) < 0)) {
+            this.state.openNodes = this.state.openNodes.concat([node]);
+        }
+
+        // Update the number of published visible descendants
+        for (let p = node.parent; p !== null; p = p.parent) {
+            p.state.total++;
+        }
+        return true;
+    }
+
+    progressiveFrameCallback = () => {
+        this.progressiveFrameId = null;
+        if (this.progressiveDestroyed || !this.progressive) {
+            return;
+        }
+        const generation = this.progressiveGeneration;
+
+        // Capture the anchor from the scroll position at commit time; the
+        // user may have scrolled since the previous frame.
+        const anchor = this.captureProgressiveAnchor();
+
+        // Apply measurement reports; sizes and this frame's expansion batches
+        // merge into a single visible-area update.
+        if (this.progressivePendingHeights.size > 0) {
+            for (const [node, height] of this.progressivePendingHeights) {
+                this.progressiveHeights.set(node, height);
+            }
+            this.progressivePendingHeights.clear();
+        }
+
+        const completedJobs = [];
+        if (this.progressiveJobs.length > 0) {
+            const remaining = [];
+            for (const job of this.progressiveJobs) {
+                if (job.generation !== generation) {
+                    continue; // Stale job from a previous generation
+                }
+                let count = 0;
+                let cancelled = false;
+                while (count < this.progressive.batchSize) {
+                    const next = job.cursor.next();
+                    if (next === null) {
+                        break;
+                    }
+                    if (!this.publishProgressiveNode(job, next)) {
+                        cancelled = true;
+                        break;
+                    }
+                    count++;
+                }
+                if (cancelled) {
+                    job.node.state.expanding = false;
+                    continue; // Drop the job without emitting "openNode"
+                }
+                if (job.cursor.peek() === null) {
+                    job.node.state.expanding = false;
+                    const nodeIndex = this.nodes.indexOf(job.node);
+                    if (nodeIndex >= 0) {
+                        this.rows[nodeIndex] = this.options.rowRenderer(job.node, this.options);
+                    }
+                    completedJobs.push(job);
+                } else {
+                    remaining.push(job);
+                }
+            }
+            this.progressiveJobs = remaining;
+        }
+
+        // A single visible-area update for this frame
+        this.commitProgressive(anchor);
+
+        for (const job of completedJobs) {
+            if (!job.silent) {
+                // Emit a single "openNode" event when the expansion completes
+                this.emit('openNode', job.node);
+            }
+            if (typeof job.asyncCallback === 'function') {
+                job.asyncCallback();
+            }
+        }
+
+        if ((this.progressiveJobs.length > 0) || (this.progressivePendingHeights.size > 0)) {
+            this.scheduleProgressiveFrame();
+        }
+    };
+
+    progressiveResizeListener = (entries) => {
+        if (this.progressiveDestroyed || !this.progressive) {
+            return;
+        }
+        let accepted = false;
+        for (const entry of ensureArray(entries)) {
+            // Ignore late reports from rows that are no longer observed and
+            // reports from a previous loadData generation
+            const record = this.progressiveObservedRows.get(entry.target);
+            if (!record || (record.generation !== this.progressiveGeneration)) {
+                continue;
+            }
+            const height = entry && entry.contentRect ? entry.contentRect.height : NaN;
+            if (!Number.isFinite(height) || (height <= 0)) {
+                continue; // Ignore non-finite and non-positive reports
+            }
+            if (this.nodes.indexOf(record.node) < 0) {
+                continue; // The node is no longer published
+            }
+            // Multiple reports for the same row within a frame: last one wins
+            this.progressivePendingHeights.set(record.node, height);
+            accepted = true;
+        }
+        if (accepted) {
+            this.scheduleProgressiveFrame();
+        }
+    };
+
+    // Observes the currently mounted row elements and stops observing rows
+    // that left the window.
+    syncProgressiveObservedRows() {
+        if (!this.progressiveObserver || !this.contentElement || this.progressiveDestroyed) {
+            return;
+        }
+        const generation = this.progressiveGeneration;
+        const seen = new Set();
+        let el = this.contentElement.firstChild;
+        while (el) {
+            if (el.hasAttribute && el.hasAttribute(this.options.nodeIdAttr)) {
+                const id = el.getAttribute(this.options.nodeIdAttr);
+                const node = this.getNodeById(id);
+                if (node && (this.nodes.indexOf(node) >= 0)) {
+                    seen.add(el);
+                    if (!this.progressiveObservedRows.has(el)) {
+                        this.progressiveObservedRows.set(el, { node, generation });
+                        this.progressiveObserver.observe(el);
+                    }
+                }
+            }
+            el = el.nextSibling;
+        }
+        for (const [el] of this.progressiveObservedRows) {
+            if (!seen.has(el)) {
+                this.progressiveObserver.unobserve(el);
+                this.progressiveObservedRows.delete(el);
+            }
+        }
     }
 
     // Removes all child nodes from a parent node.
