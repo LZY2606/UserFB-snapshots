@@ -1,4 +1,5 @@
 import { isRecoverable } from './lib/recoverable.js';
+import { wrapWithHandoffMarkers } from './lib/handoff-markers.js';
 import {
 	encodeEntities,
 	styleObjToCss,
@@ -589,6 +590,19 @@ function _renderToString(
 
 			if (vnode._suspended) {
 				return wrapWithSuspenseMarkers(str);
+			}
+
+			// Opt-in boundary handoff: delimit synchronously resolved boundaries
+			// too, so the client can identify every Suspense scope by its stable
+			// id without adding wrapper elements. Pending boundaries are marked
+			// through the renderer error handler and must not be wrapped twice.
+			if (
+				renderer &&
+				renderer.boundaryHandoff &&
+				recover &&
+				!(renderer.handoffMarked && renderer.handoffMarked.has(vnode.__v))
+			) {
+				return wrapWithHandoffMarkers(str, vnode.__v);
 			}
 
 			return str;

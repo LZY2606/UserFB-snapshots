@@ -9,6 +9,12 @@ interface RenderToPipeableStreamOptions {
 	onShellError?: (error: any) => void;
 	/** Called for every render error and for every boundary left to the client by an abort. */
 	onError?: (error: any) => void;
+	/**
+	 * Emit stable, element-free comment markers for every Suspense boundary so
+	 * `createBoundaryHandoff` can track and take over each scope. Off by
+	 * default; when off the serialized output is unchanged.
+	 */
+	boundaryHandoff?: boolean;
 }
 
 interface PipeableStream {

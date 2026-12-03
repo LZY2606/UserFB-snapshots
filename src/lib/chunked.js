@@ -7,6 +7,12 @@ import {
 	createSubtree,
 	createClientRenderInstruction
 } from './client.js';
+import {
+	createHandoffStart,
+	createHandoffEnd,
+	createHandoffSubtree,
+	createHandoffClientInstruction
+} from './handoff-markers.js';
 import { isRecoverable } from './recoverable.js';
 
 /**
@@ -16,7 +22,15 @@ import { isRecoverable } from './recoverable.js';
  */
 export async function renderToChunks(
 	vnode,
-	{ context, onWrite, onError, onShellReady, abortSignal, nonce }
+	{
+		context,
+		onWrite,
+		onError,
+		onShellReady,
+		abortSignal,
+		nonce,
+		boundaryHandoff
+	}
 ) {
 	context = context || {};
 
@@ -28,7 +42,11 @@ export async function renderToChunks(
 		onError: handleError,
 		reportError: onError || console.error,
 		suspended: [],
-		nonce
+		nonce,
+		boundaryHandoff: !!boundaryHandoff,
+		// Boundary ids whose markers were already emitted by the error handler,
+		// so the success path in index.js must not wrap them a second time.
+		handoffMarked: new Set()
 	};
 
 	// Aborted before the shell could render, like a shell error.
@@ -55,7 +73,10 @@ export async function renderToChunks(
 				docSuffixIndex !== -1 ? shell.slice(0, docSuffixIndex) : shell;
 			onWrite(prefix + initialWrite);
 			onWrite('<div hidden>');
-			onWrite(createInitScript(nonce));
+			// The handoff stream emits only inert preact-handoff islands and its
+			// own markers, so the preact-island bootstrap is neither needed nor
+			// registered.
+			if (!boundaryHandoff) onWrite(createInitScript(nonce));
 			// We should keep checking all promises
 			await forkPromises(renderer);
 			onWrite('</div>');
@@ -111,16 +132,30 @@ function handleError(error, vnode, renderChild) {
 
 	const id = vnode.__v;
 	const found = this.suspended.find((x) => x.id === id);
+	if (this.boundaryHandoff) this.handoffMarked.add(id);
 
 	// An error below a boundary is reported and the boundary is left to the
 	// client, the same goes for anything that suspends after an abort.
 	const aborted = this.abortSignal && this.abortSignal.aborted;
+	const handoff = this.boundaryHandoff;
 	if (!suspended || aborted) {
 		if (!recoverable && !suspended) this.reportError(error);
 		abandon(this, vnode);
 		if (found) {
-			if (!aborted) this.onWrite(createClientRenderInstruction(id, this.nonce));
+			if (!aborted) {
+				this.onWrite(
+					handoff
+						? createHandoffClientInstruction(id, this.nonce)
+						: createClientRenderInstruction(id, this.nonce)
+				);
+			}
 			return '';
+		}
+		if (handoff) {
+			return `${createHandoffStart(id, { client: true })}${renderFallback(
+				vnode,
+				renderChild
+			)}${createHandoffEnd(id)}`;
 		}
 		return `<!--$s!:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
 	}
@@ -150,6 +185,12 @@ function handleError(error, vnode, renderChild) {
 		);
 
 	if (found) return '';
+	if (handoff) {
+		return `${createHandoffStart(id, { pending: true })}${renderFallback(
+			vnode,
+			renderChild
+		)}${createHandoffEnd(id)}`;
+	}
 	return `<!--$s:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
 }
 
@@ -180,7 +221,11 @@ function retryPending(pending) {
 		.slice(suspendedCount)
 		.some((s) => s.id === pending.id);
 	if (pending.renderer && !suspendedAgain) {
-		renderer.onWrite(createSubtree(pending.id, child));
+		renderer.onWrite(
+			renderer.boundaryHandoff
+				? createHandoffSubtree(pending.id, child)
+				: createSubtree(pending.id, child)
+		);
 	}
 }
 
@@ -219,7 +264,11 @@ function clientRender(pending) {
 	if (!renderer) return;
 	const id = pending.id;
 	abandon(renderer, pending.vnode);
-	renderer.onWrite(createClientRenderInstruction(id, renderer.nonce));
+	renderer.onWrite(
+		renderer.boundaryHandoff
+			? createHandoffClientInstruction(id, renderer.nonce)
+			: createClientRenderInstruction(id, renderer.nonce)
+	);
 }
 
 /** Complete the pending work at or below a boundary without streaming it. */

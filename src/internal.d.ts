@@ -29,6 +29,8 @@ interface RendererState {
 	abortSignal?: AbortSignal | undefined;
 	onWrite: (str: string) => void;
 	onError?: RendererErrorHandler;
+	boundaryHandoff?: boolean;
+	handoffMarked?: Set<string | number>;
 }
 
 interface CapturedHooks {
@@ -49,4 +51,5 @@ interface RenderToChunksOptions {
 	onWrite: (str: string) => void;
 	abortSignal?: AbortSignal;
 	nonce?: string;
+	boundaryHandoff?: boolean;
 }

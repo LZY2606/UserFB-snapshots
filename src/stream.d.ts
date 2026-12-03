@@ -10,6 +10,12 @@ interface RenderToReadableStreamOptions {
 	onError?: (error: any) => void;
 	/** Aborting hands the pending boundaries to the client and ends the stream. */
 	signal?: AbortSignal;
+	/**
+	 * Emit stable, element-free comment markers for every Suspense boundary so
+	 * `createBoundaryHandoff` can track and take over each scope. Off by
+	 * default; when off the serialized output is unchanged.
+	 */
+	boundaryHandoff?: boolean;
 }
 
 export function renderToReadableStream<P = {}>(

@@ -33,6 +33,7 @@ export function renderToReadableStream(vnode, options, context) {
 				nonce: options?.nonce,
 				abortSignal: abort.signal,
 				onError: options?.onError,
+				boundaryHandoff: options?.boundaryHandoff,
 				onWrite(s) {
 					if (!closed) controller.enqueue(encoder.encode(s));
 				}

@@ -38,6 +38,7 @@ export function renderToPipeableStream(vnode, options, context) {
 		abortSignal: controller.signal,
 		nonce: options.nonce,
 		onError: options.onError,
+		boundaryHandoff: options.boundaryHandoff,
 		onShellReady() {
 			shellReady = true;
 		},
