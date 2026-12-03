@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Address section save example</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; }
+    form fieldset { margin-bottom: 1.5rem; }
+    [data-error] { color: #b00020; min-height: 1em; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Address</h1>
+  <div id="form"></div>
+  <p id="status"></p>
+  <button id="save">Save address</button>
+
+  <script src="../vendor/jquery.js"></script>
+  <script src="../vendor/underscore-1.5.2.js"></script>
+  <script src="../vendor/backbone-1.1.0.js"></script>
+  <!-- Source files in build order (see scripts/build-templates/main.js). -->
+  <script src="../src/form.js"></script>
+  <script src="../src/validators.js"></script>
+  <script src="../src/fieldset.js"></script>
+  <script src="../src/field.js"></script>
+  <script src="../src/nestedField.js"></script>
+  <script src="../src/editor.js"></script>
+  <script src="../src/editors/text.js"></script>
+  <script src="../src/editors/password.js"></script>
+  <script src="../src/editors/number.js"></script>
+  <script src="../src/editors/hidden.js"></script>
+  <script src="../src/editors/checkbox.js"></script>
+  <script src="../src/editors/select.js"></script>
+  <script src="../src/editors/radio.js"></script>
+  <script src="../src/editors/checkboxes.js"></script>
+  <script src="../src/editors/object.js"></script>
+  <script src="../src/editors/nestedmodel.js"></script>
+  <script>
+    // Expose the concatenated source build the same way the bundle does.
+    Backbone.Form = Form;
+    var CountryAliases = {uk: 'GB', gb: 'GB', de: 'DE', fr: 'FR', us: 'US'};
+
+    var Address = Backbone.Model.extend({
+      schema: {
+        shipping: {
+          type: 'Object',
+          subSchema: {
+            country: {
+              type: 'Text',
+              title: 'Country code',
+              prepare: function(value) {
+                var normalized = CountryAliases[(value || '').trim().toLowerCase()];
+                return Promise.resolve(normalized || value);
+              }
+            },
+            taxCode: {
+              type: 'Text',
+              title: 'Tax code',
+              dependsOn: ['shipping.country'],
+              when: function(read) {
+                return read('shipping.country') === 'GB';
+              },
+              prepare: function(value, read) {
+                if (read('shipping.country') !== 'GB') return value;
+                return (value || '').trim().toUpperCase();
+              },
+              validators: ['required']
+            },
+            postcode: {
+              type: 'Text',
+              title: 'Postcode',
+              dependsOn: ['shipping.country'],
+              prepare: function(value, read) {
+                //Normalize formatting first; the validator checks it against the final country.
+                return (value || '').trim().toUpperCase();
+              },
+              validators: [function(value, root) {
+                if (!value) return {type: 'required', message: 'Required'};
+                var country = root.shipping.country;
+                var pattern = country === 'GB' ? /^[A-Z0-9 ]{5,8}$/ : /^\d{4,6}$/;
+                if (!pattern.test(value)) return {type: 'postcode', message: 'Invalid postcode for ' + country};
+              }]
+            }
+          }
+        }
+      }
+    });
+
+    var address = new Address({shipping: {country: 'uk', taxCode: 'gb123', postcode: 'sw1a 1aa'}});
+    var form = new Backbone.Form({model: address}).render();
+    document.getElementById('form').appendChild(form.el);
+
+    var status = document.getElementById('status');
+    document.getElementById('save').addEventListener('click', function() {
+      status.textContent = 'Saving...';
+      form.commitSection('shipping').then(function(result) {
+        if (result.status === 'committed') {
+          status.textContent = 'Saved: ' + JSON.stringify(result.value);
+        } else if (result.status === 'invalid') {
+          status.textContent = 'Invalid: ' + JSON.stringify(result.errors);
+        } else {
+          status.textContent = 'Cancelled: the address changed while saving.';
+        }
+      }, function(error) {
+        status.textContent = 'Configuration error: ' + error.message;
+      });
+    });
+  </script>
+</body>
+</html>

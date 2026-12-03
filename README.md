@@ -291,6 +291,62 @@ If a form has a model attached to it, the initial values are taken from the mode
 
 [Back to top](#top)
 
+<a name="section-commit"/>
+
+### Section commits
+
+`form.commit()` validates and writes the whole form synchronously. When a nested object contains fields that must be normalized before it is known whether later fields apply, use `form.commitSection(path)` instead. `path` is the full dot-separated path of an `Object` field, and the form must be bound to a `Backbone.Model`.
+
+```js
+var schema = {
+  shipping: {
+    type: 'Object',
+    subSchema: {
+      country: {
+        type: 'Text',
+        //Normalize an alias to the canonical code
+        prepare: function(value) { return value === 'uk' ? 'GB' : value; }
+      },
+      taxCode: {
+        type: 'Text',
+        dependsOn: ['shipping.country'],
+        when: function(read) { return read('shipping.country') === 'GB'; },
+        prepare: function(value, read) { return value.toUpperCase(); },
+        validators: ['required']
+      },
+      postcode: {
+        type: 'Text',
+        dependsOn: ['shipping.country'],
+        prepare: function(value, read) {
+          return read('shipping.country') + '|' + value.toUpperCase();
+        },
+        validators: ['required']
+      }
+    }
+  }
+};
+
+form.commitSection('shipping').then(function(result) {
+  //result.status is 'committed', 'invalid' or 'cancelled'
+});
+```
+
+Leaf schema options:
+
+- **`dependsOn`** - Array of full dot-separated leaf paths. Each path is either another leaf of the same section (`shipping.country`) or a plain scalar leaf elsewhere in the form (`billing.reference`). External leaves only provide a snapshot value; their callbacks are not run and they are not written by this save.
+- **`when(read)`** - Returns a boolean. Called after all dependencies have settled. `read(path)` may only read paths listed in `dependsOn`. If any dependency does not participate, the field does not participate either.
+- **`prepare(value, read)`** - Returns a normalized value, or a promise for one. Callbacks run in dependency order on a private candidate, so a callback that depends on `shipping.country` never sees the un-normalized value and is never started before its dependency finishes.
+
+Return value:
+
+- `{status: 'committed', value}` - `value` is an independent projection of the section containing only participating leaves (empty ancestor objects are removed).
+- `{status: 'invalid', errors}` - Errors are keyed by full leaf path, e.g. `errors['shipping.taxCode']`. A rejected `prepare` produces `{type: 'prepare', message}`; validator failures keep their usual error objects. Validators receive the normalized candidate as their value and an independent root object as the second argument.
+- `{status: 'cancelled'}` - The attempt stopped because the target section or an external dependency it read changed while waiting, or because the form/section was removed, re-rendered or updated with `setValue`.
+
+Only one section commit can be in flight per form; a concurrent call throws a `TypeError`. Configuration errors (bad path, duplicate or missing dependencies, dependency cycles) also throw a `TypeError` before any callback runs. On failure nothing is published: the model and editor drafts stay as they were. On success there is exactly one model change, participating editors receive their normalized values, stale errors are cleared, and conditional fields are shown/enabled or hidden/disabled in one pass.
+
+[Back to top](#top)
+
 <a name="schema-definition"/>
 
 ## Schema definition

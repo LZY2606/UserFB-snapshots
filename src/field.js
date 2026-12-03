@@ -225,6 +225,22 @@ Form.Field = Backbone.View.extend({
   },
 
   /**
+   * Show the field. Drafts are preserved while hidden.
+   */
+  show: function() {
+    this.$el.show();
+    this.hidden = false;
+  },
+
+  /**
+   * Hide the field without discarding its draft.
+   */
+  hide: function() {
+    this.$el.hide();
+    this.hidden = true;
+  },
+
+  /**
    * Check the validity of the field
    *
    * @return {String}
