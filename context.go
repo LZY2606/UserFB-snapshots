@@ -76,6 +76,11 @@ type Context struct {
 
 	methodsAllowed   []methodTyp // allowed methods in case of a 405
 	methodNotAllowed bool
+
+	// subrequest is the budget shared by every subrequest dispatched from
+	// this request's handler, and by their descendants. It is created lazily
+	// on the first subrequest.
+	subrequest *subrequestState
 }
 
 // Reset a routing context to its initial state.
@@ -93,6 +98,7 @@ func (x *Context) Reset() {
 	x.methodNotAllowed = false
 	x.methodsAllowed = x.methodsAllowed[:0]
 	x.parentCtx = nil
+	x.subrequest = nil
 }
 
 // Clone a routing context so that it may be used outside of the request/response
@@ -106,6 +112,10 @@ func (x *Context) Clone() *Context {
 
 	// Detach from the request's context, which is canceled once the request finishes.
 	clone.parentCtx = nil
+
+	// A clone lives outside the request lifecycle, so it gets no share of the
+	// request's subrequest budget.
+	clone.subrequest = nil
 
 	clone.URLParams.Keys = slices.Clone(x.URLParams.Keys)
 	clone.URLParams.Values = slices.Clone(x.URLParams.Values)
