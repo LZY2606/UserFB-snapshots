@@ -91,4 +91,16 @@ function rendererFunctions(names, bindings) {
   vm.createContext(context);vm.runInContext(declarations,context,{filename:'src/main.js declarations'});
   return {context,call:(name,...args)=>context[name](...args)};
 }
-module.exports={loadMain,loadPreload,rendererFunctions};
+
+// The transfer coordinator is a plain ESM factory with no DOM dependencies.
+// Load the actual production source (stripping only the ESM `export` keyword)
+// so tests drive the real once-only ticket bookkeeping, not a copy of it.
+function loadTransferCoordinator() {
+  const source=fs.readFileSync(path.join(root,'src/transfer.js'),'utf8')
+    .replace(/export\s+function\s+createTransferCoordinator/, 'function createTransferCoordinator');
+  const context={console,Promise,Map,Set};
+  vm.createContext(context);
+  vm.runInContext(source+'\nthis.createTransferCoordinator=createTransferCoordinator;',context,{filename:'src/transfer.js'});
+  return context.createTransferCoordinator;
+}
+module.exports={loadMain,loadPreload,rendererFunctions,loadTransferCoordinator};

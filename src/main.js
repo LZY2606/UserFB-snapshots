@@ -21,6 +21,7 @@ import { exportDocument } from './export.js';
 import { upgradeRendered } from './markdown/renderer.js';
 import { loadAll, onLoaded } from './markdown/lazy.js';
 import { TabBar, TAB_MIME } from './tabs.js';
+import { createTransferCoordinator } from './transfer.js';
 import { Shortcuts, formatAccel } from './shortcuts.js';
 import { createSettingsPanel } from './settings-panel.js';
 import { createAboutPanel } from './about-panel.js';
@@ -158,13 +159,31 @@ const previewEditor = new PreviewEditor({
  * every other tab keeps a detached EditorState (so undo history, selection and
  * scroll position all survive a switch).
  * @typedef {{ id: number, path: string|null, saved: string,
- *             state: import('@codemirror/state').EditorState, previewScroll: number }} Tab
+ *             state: import('@codemirror/state').EditorState, previewScroll: number,
+ *             transferTicket?: string|null, staged?: boolean }} Tab
  */
 /** @type {Tab[]} */
 const tabs = [];
 /** @type {Tab|null} */
 let active = null;
 let tabSeq = 0;
+
+/**
+ * Invisible tabs holding documents a transfer has delivered but the main
+ * process has not yet committed. They are excluded from the strip until they
+ * either publish (join the real list) or are discarded on cancellation.
+ * @type {Set<Tab>}
+ */
+const stagingTabs = new Set();
+/** Transfer tickets this page is currently acting on, in either direction. */
+const transfers = createTransferCoordinator();
+/**
+ * Save / Save As calls still in flight, keyed by the tab that started them.
+ * A transfer waits on these, and the receipt is always applied to the tab that
+ * asked — never to whichever tab happens to be active when it comes back.
+ * @type {Map<Tab, Promise>}
+ */
+const pendingSaves = new Map();
 
 const tabBar = new TabBar(el.tabs, {
   onSelect: (id) => activateTab(byId(id)),
@@ -203,7 +222,7 @@ function isDirty() {
   return active ? isTabDirty(active) : false;
 }
 
-function newTab({ path = null, content = '', activate = true } = {}) {
+function newTab({ path = null, content = '', activate = true, staged = false } = {}) {
   const tab = {
     id: ++tabSeq,
     path,
@@ -211,8 +230,14 @@ function newTab({ path = null, content = '', activate = true } = {}) {
     state: editor.createState(content),
     previewScroll: 0,
     editorScroll: 0,
+    staged,
+    transferTicket: null,
   };
   tabs.push(tab);
+  if (staged) {
+    stagingTabs.add(tab);
+    return tab; // invisible: never activated, never shown in the strip
+  }
   if (activate) activateTab(tab);
   else renderTabs();
   return tab;
@@ -234,6 +259,10 @@ function activateTab(tab) {
 
   active = tab;
   editor.setState(tab.state);
+  // A tab frozen mid-transfer keeps its lock when it is shown; a normal tab
+  // unlocks the shared editor. The detached state already carries the facet,
+  // this keeps the live view in step after programmatic state swaps.
+  editor.setLocked(isTabBusy(tab));
   preview.setBasePath(tab.path);
   preview.invalidate();
   preview.render(editor.getValue());
@@ -241,7 +270,12 @@ function activateTab(tab) {
   previewFind.reindex();
   el.previewPane.scrollTop = tab.previewScroll;
 
-  if (wasEditing) previewEditor.setEnabled(true);
+  // The preview's editability follows the tab being entered: a frozen transfer
+  // tab is never editable, every other tab keeps the global WYSIWYG preference.
+  // Driving it from the setting (not the previous tab's state) is what lets the
+  // other tabs stay fully editable after a transfer turned this one off.
+  const wantEditing = settings.wysiwyg && !isTabBusy(tab);
+  if (previewEditor.enabled !== wantEditing) previewEditor.setEnabled(wantEditing);
   renderTabs();
   tabBar.scrollIntoView(tab.id);
   refreshChrome();
@@ -262,7 +296,7 @@ function selectTabIndex(index) {
 
 function reorderTab(id, beforeId) {
   const tab = byId(id);
-  if (!tab) return;
+  if (!tab || isTabBusy(tab)) return;
   tabs.splice(tabs.indexOf(tab), 1);
   const target = beforeId == null ? tabs.length : tabs.findIndex((t) => t.id === beforeId);
   tabs.splice(target < 0 ? tabs.length : target, 0, tab);
@@ -274,33 +308,147 @@ function reorderTab(id, beforeId) {
  * all — to wherever it was let go: onto another jmd window, which takes it
  * over, or onto nothing, which opens a window of its own. The main process
  * owns that decision, since only it knows where the other windows are.
+ *
+ * The move is acknowledged end to end: this call only freezes the tab and
+ * asks the main process to open a transfer. The tab itself is removed later,
+ * in `finalizeTransfer`, once the receiver has staged and answered for it. If
+ * a save is still in flight the move waits for it, and a failed or cancelled
+ * save ends the move with the tab exactly where it was.
  */
 async function detachTab(tab, at) {
   if (!tab || !bridge?.detachTab) return false;
-  const moved = await bridge.detachTab({
-    path: tab.path,
-    content: textOf(tab),
-    saved: tab.saved,
-    x: at?.x ?? 0,
-    y: at?.y ?? 0,
-    // A window's only tab can join another window, but pulling it into a new
-    // one would just close this window and open an identical one.
-    lone: tabs.length < 2,
-  });
-  if (!moved) return false;
-  flash(`Moved ${nameOf(tab)} to ${moved === 'merged' ? 'another' : 'a new'} window`);
-  // The text is safe in the other window, so this copy goes without a prompt.
-  removeTab(tab);
+  if (transfers.busyTab(tab)) return false;
+
+  // Handing a document over while its bytes are being written would race the
+  // receipt. Wait for this tab's own save/Save As to settle first.
+  const saveInFlight = pendingSaves.get(tab);
+  if (saveInFlight) {
+    const saved = await saveInFlight;
+    if (!saved) {
+      flash(`Move cancelled — ${nameOf(tab)} was not saved`);
+      return false;
+    }
+  }
+
+  const previousActive = active;
+  let started;
+  try {
+    started = await bridge.detachTab({
+      path: tab.path,
+      content: textOf(tab),
+      saved: tab.saved,
+      x: at?.x ?? 0,
+      y: at?.y ?? 0,
+      // A window's only tab can join another window, but pulling it into a new
+      // one would just close this window and open an identical one.
+      lone: tabs.length < 2,
+    });
+  } catch {
+    return false;
+  }
+  if (!started || !started.ticket) return false;
+
+  const record = transfers.beginOutgoing(started.ticket, tab, previousActive);
+  if (!record) return false;
+  tab.transferTicket = started.ticket;
+  // Freeze the document for the duration: no editing, saving, closing or
+  // second drag. Other tabs in this window keep working normally.
+  if (tab === active) editor.setLocked(true);
+  if (tab === active && previewEditor.enabled) previewEditor.setEnabled(false);
+  renderTabs();
+  flash(`Moving ${nameOf(tab)}…`);
   return true;
 }
 
-/** Take a document over from a window it was dragged out of. */
-function adoptTab({ path, content, saved }) {
-  const tab = active && isEmptyTab(active) ? loadDocument(path, content) : newTab({ path, content });
-  tab.saved = saved ?? content;
+/**
+ * Receiver side of a transfer. The document is parked in an invisible staging
+ * tab — never an editable, visible tab — and only reported ready once it has
+ * been fully installed. Repeated deliveries of the same ticket are ignored.
+ */
+function adoptTab({ ticket, document }) {
+  if (!ticket || !document) return;
+  // A repeated delivery for a live ticket must not build a second tab.
+  if (transfers.incoming.has(ticket)) return;
+  const tab = newTab({
+    path: document.path ?? null,
+    content: document.content ?? '',
+    activate: false,
+    staged: true,
+  });
+  tab.saved = document.saved ?? document.content ?? '';
+  tab.transferTicket = ticket;
+  const staged = transfers.stageIncoming(ticket, tab, document);
+  if (!staged) { // the ticket had already settled — drop the just-made tab
+    discardTab(tab);
+    return;
+  }
+  // The whole preparation for this document is now done: the detached editor
+  // state, saved baseline and path are installed in the staged tab. Answer for
+  // this renderer instance; the main process checks who is answering.
+  bridge?.transferReady?.({ ticket });
+}
+
+/** Main-process commit: publish the staged tab once and make it active. */
+function commitIncomingTransfer({ ticket }) {
+  const record = transfers.publishIncoming(ticket);
+  if (!record) return;
+  const tab = record.tab;
+  if (!tabs.includes(tab)) return;
+  stagingTabs.delete(tab);
+  tab.staged = false;
+  tab.transferTicket = null;
   activateTab(tab);
   refreshChrome();
   refreshCounts();
+  flash(`Moved ${nameOf(tab)} here`);
+}
+
+/**
+ * Source-side release. Only when this arrives may the original copy go, and
+ * the tab's text, saved baseline, path, dirty and selection have all travelled
+ * with the document already.
+ */
+function finalizeTransfer({ ticket }) {
+  const record = transfers.takeOutgoing(ticket);
+  if (!record) return;
+  const tab = record.tab;
+  tab.transferTicket = null;
+  removeTab(tab);
+}
+
+/**
+ * Either side of an aborted move. The receiver drops its invisible staging tab;
+ * the source unfreezes its document and restores the tab that was active when
+ * the move began, with every byte and bit of state untouched.
+ */
+function cancelTransfer({ ticket }) {
+  const staged = transfers.discardIncoming(ticket);
+  if (staged && tabs.includes(staged.tab)) {
+    discardTab(staged.tab);
+  }
+  const outgoing = transfers.cancelOutgoing(ticket);
+  if (!outgoing) return;
+  const tab = outgoing.tab;
+  tab.transferTicket = null;
+  if (tab === active) {
+    editor.setLocked(false);
+    // The freeze switched preview editing off; restore it where the layout uses it.
+    if (settings.wysiwyg && !previewEditor.enabled) previewEditor.setEnabled(true);
+  }
+  renderTabs();
+  if (outgoing.previousActive && outgoing.previousActive !== tab && tabs.includes(outgoing.previousActive)) {
+    activateTab(outgoing.previousActive);
+  }
+  refreshChrome();
+  flash('Move cancelled');
+}
+
+/** Remove a tab without any close prompt — staging tabs were never user-visible. */
+function discardTab(tab) {
+  const index = tabs.indexOf(tab);
+  if (index < 0) return;
+  tabs.splice(index, 1);
+  stagingTabs.delete(tab);
 }
 
 /**
@@ -310,6 +458,12 @@ function adoptTab({ path, content, saved }) {
  */
 async function closeTab(tab) {
   if (!tab) return false;
+  // A document mid-transfer still has this tab as its only reliable owner;
+  // closing it is refused until the move commits or is cancelled.
+  if (isTabBusy(tab)) {
+    flash('This tab is being moved to another window');
+    return false;
+  }
   if (isTabDirty(tab)) {
     activateTab(tab);
     const choice = (await bridge?.confirmClose(nameOf(tab))) ?? 'discard';
@@ -323,8 +477,14 @@ async function closeTab(tab) {
 function removeTab(tab) {
   const index = tabs.indexOf(tab);
   if (index < 0) return false;
+  // Resolve the visible successor before splicing, by position among the tabs
+  // the user actually sees — invisible staging tabs must not skew the choice.
+  const visibleBefore = tabs.filter((candidate) => !stagingTabs.has(candidate));
+  const visibleIndex = visibleBefore.indexOf(tab);
   tabs.splice(index, 1);
-  if (!tabs.length) {
+  stagingTabs.delete(tab);
+  // Staging tabs are invisible occupants; only real tabs count toward closing.
+  if (!tabs.some((candidate) => !stagingTabs.has(candidate))) {
     if (bridge) {
       closing = true;
       bridge.closeWindow();
@@ -335,22 +495,29 @@ function removeTab(tab) {
     return true;
   }
   if (active === tab) {
+    const visibleAfter = tabs.filter((candidate) => !stagingTabs.has(candidate));
     active = null;
-    activateTab(tabs[Math.min(index, tabs.length - 1)]);
+    activateTab(visibleAfter[Math.min(Math.max(visibleIndex, 0), visibleAfter.length - 1)]);
   } else {
     renderTabs();
   }
   return true;
 }
 
+/** A tab frozen while its document is being handed to another window. */
+function isTabBusy(tab) {
+  return transfers.busyTab(tab);
+}
+
 function renderTabs() {
   syncWatches();
   tabBar.render(
-    tabs.map((tab) => ({
+    tabs.filter((tab) => !stagingTabs.has(tab)).map((tab) => ({
       id: tab.id,
       name: nameOf(tab),
       path: tab.path,
       dirty: isTabDirty(tab),
+      busy: isTabBusy(tab),
     })),
     active?.id ?? null,
   );
@@ -362,7 +529,9 @@ function renderTabs() {
 let watching = '';
 
 function syncWatches() {
-  const paths = [...new Set(tabs.map((tab) => tab.path).filter(Boolean))].sort();
+  const paths = [...new Set(
+    tabs.filter((tab) => !stagingTabs.has(tab)).map((tab) => tab.path).filter(Boolean),
+  )].sort();
   const key = paths.join('\n');
   if (key === watching) return;
   watching = key;
@@ -380,11 +549,17 @@ const lastWritten = new Map();
  * An open file changed underneath us. A tab with no unsaved work follows the
  * file; one with unsaved work keeps it and says so, because there is no
  * version of "reload" that does not throw the user's own text away.
+ *
+ * The decision is always made on the tab's *contents*, never on its path
+ * alone: two tabs may now share a path (a transferred document is never merged
+ * by path), and a disk event must not mark an unrelated unsaved copy as saved.
+ * Tabs parked in staging or frozen mid-transfer are not touched at all.
  */
 function fileChangedOnDisk(path, content) {
   if (lastWritten.get(path) === content) return; // our own save, coming back
   for (const tab of tabs) {
     if (tab.path !== path) continue;
+    if (stagingTabs.has(tab) || isTabBusy(tab)) continue;
     if (textOf(tab) === content) {
       tab.saved = content;
       continue;
@@ -423,10 +598,13 @@ function reloadTab(tab, content) {
 
 /**
  * Show a file: focus the tab that already holds it, take over an untouched
- * blank tab, or open a new one.
+ * blank tab, or open a new one. A tab parked in transfer staging is never a
+ * match — an incoming document stays its own independent tab until committed.
  */
 function openInTab(path, content) {
-  const existing = path ? tabs.find((tab) => tab.path === path) : null;
+  const existing = path
+    ? tabs.find((tab) => tab.path === path && !stagingTabs.has(tab))
+    : null;
   if (existing) {
     activateTab(existing);
     if (!isTabDirty(existing)) loadDocument(path, content);
@@ -821,21 +999,46 @@ el.preview.addEventListener('dblclick', (event) => {
 
 // ---------------------------------------------------------------- file access
 
-async function save({ as = false } = {}) {
-  if (!active) return false;
-  previewEditor.commit({ rerender: true });
-  const content = editor.getValue();
-  const result = as
-    ? await bridge?.saveAs({ path: active.path, content })
-    : await bridge?.save({ path: active.path, content });
-  if (!result) return false;
-  active.path = result.path;
-  active.saved = content;
-  lastWritten.set(result.path, content);
-  preview.setBasePath(result.path);
-  refreshChrome();
-  flash(`Saved ${bridge?.basename?.(result.path) ?? ''}`);
-  return true;
+/**
+ * Save (or Save As) the given tab. The tab that *asks* is the tab the receipt
+ * is applied to: switching to another tab while the native dialog or write is
+ * in flight never moves the new path/saved baseline onto the now-active tab.
+ * `saved` is exactly the bytes that were written, so anything typed while
+ * waiting stays dirty. A tab frozen mid-transfer cannot be saved.
+ */
+async function save({ as = false, tab = active } = {}) {
+  if (!tab) return false;
+  if (isTabBusy(tab)) return false;
+  // A second save on the same tab joins the one already in flight instead of
+  // racing its receipt (and the transfer wait in detachTab).
+  const inFlight = pendingSaves.get(tab);
+  if (inFlight) return inFlight;
+
+  const wasActive = tab === active;
+  if (wasActive) previewEditor.commit({ rerender: true });
+  const content = textOf(tab);
+
+  const request = (async () => {
+    const result = as
+      ? await bridge?.saveAs({ path: tab.path, content })
+      : await bridge?.save({ path: tab.path, content });
+    if (!result) return false; // write failed, or the Save As dialog was cancelled
+    // Apply to the requesting tab only — `active` may be a different tab now.
+    tab.path = result.path;
+    tab.saved = content;
+    lastWritten.set(result.path, content);
+    if (tab === active) preview.setBasePath(result.path);
+    refreshChrome();
+    flash(`Saved ${bridge?.basename?.(result.path) ?? ''}`);
+    return true;
+  })();
+
+  pendingSaves.set(tab, request);
+  try {
+    return await request;
+  } finally {
+    pendingSaves.delete(tab);
+  }
 }
 
 function buildExportHtml() {
@@ -870,8 +1073,19 @@ defineVimCommands({
   writeQuit: async () => {
     if (await save()) removeTab(active);
   },
-  quit: (force) => (force ? removeTab(active) : closeTab(active)),
+  quit: (force) => {
+    // Even a forced quit cannot drop a tab whose transfer has not committed.
+    if (active && isTabBusy(active)) {
+      flash('This tab is being moved to another window');
+      return;
+    }
+    return force ? removeTab(active) : closeTab(active);
+  },
   quitAll: (force) => {
+    if (active && isTabBusy(active)) {
+      flash('This tab is being moved to another window');
+      return;
+    }
     if (!force) return confirmThenClose();
     closing = true;
     bridge?.closeWindow();
@@ -975,6 +1189,9 @@ function publishShortcuts() {
 
 bridge?.onFileOpened(({ path, content }) => openInTab(path, content));
 bridge?.onTabAdopt?.((payload) => adoptTab(payload));
+bridge?.onTransferCommit?.((payload) => commitIncomingTransfer(payload));
+bridge?.onTransferFinalize?.((payload) => finalizeTransfer(payload));
+bridge?.onTransferCancel?.((payload) => cancelTransfer(payload));
 bridge?.onFileChanged?.(({ path, content }) => fileChangedOnDisk(path, content));
 bridge?.onMenuSave(() => save());
 bridge?.onMenuSaveAs(() => save({ as: true }));
@@ -986,15 +1203,39 @@ bridge?.onMenuAction?.((id) => runAction(id));
 // ------------------------------------------------------------- close handling
 
 let closing = false;
+
+/** Tabs the user actually owns; invisible staging tabs never prompt or count. */
+function visibleTabs() {
+  return tabs.filter((tab) => !stagingTabs.has(tab));
+}
+
+/**
+ * Closing while a move is preparing aborts the move first. The source
+ * documents are unfrozen and retained, then the ordinary unsaved-changes
+ * prompt runs — nothing here destroys a window on the main process's behalf.
+ */
+function abortOutgoingForClose() {
+  if (!transfers.outgoing.size) return;
+  for (const record of [...transfers.outgoing.values()]) {
+    bridge?.requestTransferCancel?.({ ticket: record.ticket });
+    const local = transfers.cancelOutgoing(record.ticket);
+    if (local) local.tab.transferTicket = null;
+  }
+  if (active) editor.setLocked(false);
+  renderTabs();
+}
+
 window.addEventListener('beforeunload', (event) => {
-  if (closing || !tabs.some(isTabDirty)) return;
+  if (closing) return;
+  abortOutgoingForClose();
+  if (!visibleTabs().some(isTabDirty)) return;
   event.preventDefault();
   event.returnValue = '';
   confirmThenClose();
 });
 
 async function confirmThenClose() {
-  for (const tab of [...tabs]) {
+  for (const tab of visibleTabs()) {
     if (!isTabDirty(tab)) continue;
     activateTab(tab);
     const choice = await bridge?.confirmClose(nameOf(tab));

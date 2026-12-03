@@ -213,6 +213,13 @@ export class Editor {
     this.vim = false;
     /** Holds the vim extension so it can be swapped without rebuilding a state. */
     this.vimCompartment = new Compartment();
+    /**
+     * Read-only switch. A tab parked mid-transfer is locked without disabling
+     * any other tab, so the facet lives in a compartment the live view can
+     * reconfigure on its own.
+     */
+    this.locked = false;
+    this.lockCompartment = new Compartment();
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged && !this.applyingRemoteEdit) {
@@ -266,7 +273,11 @@ export class Editor {
   createState(text) {
     return EditorState.create({
       doc: text,
-      extensions: [this.vimCompartment.of(vimExtension(this.vim)), ...this.extensions],
+      extensions: [
+        this.vimCompartment.of(vimExtension(this.vim)),
+        this.lockCompartment.of(EditorView.editable.of(!this.locked)),
+        ...this.extensions,
+      ],
     });
   }
 
@@ -293,6 +304,19 @@ export class Editor {
     this.vim = !!enabled;
     this.view.dispatch({ effects: this.vimCompartment.reconfigure(vimExtension(this.vim)) });
     this.#reportVim();
+  }
+
+  /**
+   * Lock or unlock the live editor. A locked document is still fully visible and
+   * selectable but cannot be edited, and every detached state created while it
+   * is locked carries the same read-only facet, so a tab switched back to mid
+   * transfer stays locked.
+   */
+  setLocked(locked) {
+    this.locked = !!locked;
+    this.view.dispatch({
+      effects: this.lockCompartment.reconfigure(EditorView.editable.of(!this.locked)),
+    });
   }
 
   /** The same state, configured for the vim setting in force. */

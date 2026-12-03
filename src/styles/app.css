@@ -154,6 +154,29 @@ body[data-platform='darwin'] #titlebar {
   opacity: 0.5;
 }
 
+/*
+ * A tab whose document is mid-transfer: frozen until the receiver acknowledges.
+ * The pulsing dot makes the in-flight state visible without disabling the rest
+ * of the window, and the tab neither looks editable nor picks up pointer drags.
+ */
+.tab.is-busy {
+  cursor: progress;
+}
+
+.tab.is-busy .tab-name {
+  opacity: 0.75;
+}
+
+.tab.is-busy .tab-dot {
+  visibility: visible;
+  animation: tab-busy-pulse 1s ease-in-out infinite;
+}
+
+@keyframes tab-busy-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
 .tab-name {
   flex: 1 1 auto;
   min-width: 0;

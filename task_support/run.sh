@@ -5,7 +5,9 @@ case ${1:-baseline} in
   baseline) node --test --test-reporter=tap test/baseline.test.cjs ;;
   target)
     test -s test/transfer.test.cjs
-    output_log=$(mktemp)
+    # An explicit template honours TMPDIR; a bare mktemp ignores it on macOS and
+    # can land on a directory the sandbox does not allow writes in.
+    output_log=$(mktemp "${TMPDIR:-/tmp}/jmd-transfer.XXXXXX")
     trap 'rm -f "$output_log"' EXIT
     set +e
     node --test --test-reporter=tap test/transfer.test.cjs >"$output_log" 2>&1

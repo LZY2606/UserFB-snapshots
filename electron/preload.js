@@ -39,10 +39,21 @@ const listen = (channel) => (handler) => {
   return () => ipcRenderer.off(channel, wrapped);
 };
 
+/**
+ * One id per renderer page load. A transfer ticket is bound to this instance,
+ * so a reply from a reloaded page (which gets a new id) can never advance the
+ * old operation.
+ */
+const instanceId = `renderer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+ipcRenderer.send('renderer:hello', instanceId);
+const withInstance = (payload = {}) => ({ ...payload, instance: instanceId });
+
 contextBridge.exposeInMainWorld('jmd', {
   platform: process.platform,
   /** Shown in the About dialog. */
   versions: { electron: process.versions?.electron, chrome: process.versions?.chrome },
+  /** Stable for the lifetime of this page; changes on reload. */
+  instanceId,
   readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
   /** Safely recover a native path while the value is still a real File. */
   droppedFilePath: (file) => webUtils.getPathForFile(file),
@@ -50,8 +61,14 @@ contextBridge.exposeInMainWorld('jmd', {
   saveAs: (payload) => ipcRenderer.invoke('file:save-as', payload),
   exportHtml: (payload) => ipcRenderer.invoke('file:export-html', payload),
   confirmClose: (name) => ipcRenderer.invoke('dialog:confirm-close', name),
-  /** Move one document, unsaved text included, into a window of its own. */
+  /** Start moving one document, unsaved text included, into another window. */
   detachTab: (payload) => ipcRenderer.invoke('tab:detach', payload),
+  /** The receiver has staged the document and finished preparing for it. */
+  transferReady: (payload) => ipcRenderer.send('tab:transfer-ready', withInstance(payload)),
+  /** The receiver refuses to take the document. */
+  transferReject: (payload) => ipcRenderer.send('tab:transfer-reject', withInstance(payload)),
+  /** The source window is closing: abort its own outgoing move before the prompt. */
+  requestTransferCancel: (payload) => ipcRenderer.invoke('tab:transfer-cancel-request', payload),
   /** The files this window has open, which the main process then watches. */
   watchFiles: (paths) => ipcRenderer.send('files:watch', paths),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
@@ -84,8 +101,18 @@ contextBridge.exposeInMainWorld('jmd', {
   basename,
 
   onFileOpened: listen('file:opened'),
-  /** A document dragged out of another window, arriving in this one. */
+  /**
+   * A document dragged out of another window, arriving staged in this one. The
+   * payload carries the transfer ticket; it must not be shown as a real tab
+   * until `onTransferCommit` arrives with the same ticket.
+   */
   onTabAdopt: listen('tab:adopt'),
+  /** The main process verified the handoff: publish the staged tab once. */
+  onTransferCommit: listen('tab:transfer-commit'),
+  /** The source side may now drop its own copy of the document. */
+  onTransferFinalize: listen('tab:transfer-finalize'),
+  /** The move was abandoned; drop any staging and keep the source tab. */
+  onTransferCancel: listen('tab:transfer-cancel'),
   /** An open file was rewritten by something else. */
   onFileChanged: listen('file:changed'),
   onMenuSave: listen('menu:save'),

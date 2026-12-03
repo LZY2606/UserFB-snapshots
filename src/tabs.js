@@ -28,8 +28,14 @@ export class TabBar {
       const tab = event.target.closest?.('.tab');
       if (!tab) return;
       const id = Number(tab.dataset.id);
-      if (event.target.closest('.tab-close')) handlers.onClose(id);
-      else handlers.onSelect(id);
+      // A tab mid-transfer is frozen: its close button cannot drop a document
+      // whose only reliable owner it still is.
+      if (event.target.closest('.tab-close')) {
+        if (tab.classList.contains('is-busy')) return;
+        handlers.onClose(id);
+      } else {
+        handlers.onSelect(id);
+      }
     });
 
     // Middle click closes, matching every other tabbed app.
@@ -37,6 +43,7 @@ export class TabBar {
       if (event.button !== 1) return;
       const tab = event.target.closest?.('.tab');
       if (!tab) return;
+      if (tab.classList.contains('is-busy')) return;
       event.preventDefault();
       handlers.onClose(Number(tab.dataset.id));
     });
@@ -44,6 +51,12 @@ export class TabBar {
     strip.addEventListener('dragstart', (event) => {
       const tab = event.target.closest?.('.tab');
       if (!tab) return;
+      // One drag at a time, and a tab already being handed over cannot start a
+      // second move before the first one has resolved.
+      if (this.draggingId != null || tab.classList.contains('is-busy')) {
+        event.preventDefault();
+        return;
+      }
       this.draggingId = Number(tab.dataset.id);
       tab.classList.add('is-dragging');
       event.dataTransfer.effectAllowed = 'move';
@@ -89,7 +102,8 @@ export class TabBar {
   }
 
   /**
-   * @param {Array<{ id: number, name: string, path: string|null, dirty: boolean }>} tabs
+   * @param {Array<{ id: number, name: string, path: string|null,
+   *                  dirty: boolean, busy?: boolean }>} tabs
    * @param {number|null} activeId
    */
   render(tabs, activeId) {
@@ -114,8 +128,11 @@ export class TabBar {
       const title = tab.path ?? tab.name;
       if (el.title !== title) el.title = title;
       el.classList.toggle('is-dirty', tab.dirty);
+      el.classList.toggle('is-busy', !!tab.busy);
       el.classList.toggle('is-active', tab.id === activeId);
       el.setAttribute('aria-selected', String(tab.id === activeId));
+      // A busy tab cannot be picked up for another drag while it is frozen.
+      el.draggable = !tab.busy;
       // Reinsert only when the order actually changed.
       if (this.strip.children[index] !== el) {
         this.strip.insertBefore(el, this.strip.children[index] ?? null);
