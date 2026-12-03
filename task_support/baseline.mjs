@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {setup} from './dom.mjs';
+const {document,rect,event}=setup('<div id="outer"><div id="gutter"></div><div id="inner"></div></div>');
+const {default:Split}=await import('../packages/split-grid/src/index.js');
+const outer=document.querySelector('#outer'),inner=document.querySelector('#inner'),gutter=document.querySelector('#gutter');
+outer.style['grid-template-columns']='180px 10px 180px 10px 180px';outer.style['grid-column-gap']='0px';inner.style['grid-template-columns']='180px 10px 180px';inner.style['grid-column-gap']='0px';
+rect(outer,0,0,560,560);rect(inner,190,0,370,370);rect(gutter,180,0,10,560);
+let changes=0,ends=0;const instance=Split({columnGutters:[{track:1,element:gutter}],minSize:0,snapOffset:0,onDrag(){changes++;},onDragEnd(){ends++;}});
+event('mousedown',{clientX:180,clientY:0,button:0},gutter);event('mousemove',{clientX:260,clientY:0},window);event('mouseup',{},window);
+const actual=outer.style['grid-template-columns'].split(' ').map(parseFloat);
+assert.deepEqual(actual,[260,10,100,10,180]);assert.equal(inner.style['grid-template-columns'],'180px 10px 180px');assert.equal(changes,1);assert.equal(ends,1);assert.equal(actual.reduce((a,b)=>a+b),560);
+console.log('UPSTREAM_PAIR_DRAG_OK',JSON.stringify(actual));console.log('NESTED_NOT_REFLOWED',inner.style['grid-template-columns']);
+const mod=await import('../packages/split-grid/src/index.js');assert.equal(mod.createConstraintGroup,undefined);console.log('MISSING_CONSTRAINT_GROUP_CONFIRMED');
+instance.destroy();assert.equal(gutter.isConnected,true);assert.equal(gutter.style.cursor||'','');console.log('BASELINE_OK');
