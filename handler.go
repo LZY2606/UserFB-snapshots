@@ -63,6 +63,12 @@ type CSRFHandler struct {
 
 	isTLS           func(r *http.Request) bool
 	isAllowedOrigin func(r *url.URL) bool
+
+	// multipartLimits, when non-nil, enables the explicitly opt-in
+	// streaming multipart token extraction mode configured via
+	// EnableStreamingMultipartToken. Nil means the historical
+	// PostFormValue-based extraction is used.
+	multipartLimits *MultipartTokenLimits
 }
 
 func defaultFailureHandler(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +165,31 @@ func (h *CSRFHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Finally, we check the token itself.
-	sentToken := extractToken(r)
+	//
+	// In the default mode extractToken uses Request.PostFormValue, which
+	// parses the whole body. When streaming multipart token extraction is
+	// explicitly enabled, a multipart body without a token header is
+	// scanned incrementally; the consumed prefix is spooled within bounded
+	// memory/temp-file limits and replayed to the success handler so it can
+	// still stream the upload with Request.MultipartReader.
+	sentToken, scan, extractErr := h.extractSentToken(r)
+	if scan != nil {
+		// Releases the spill file after the request is finished. Because
+		// this is a defer in ServeHTTP, the file is also removed when the
+		// success handler panics.
+		defer scan.close()
+	}
+	if extractErr != nil {
+		ctxSetReason(r, extractErr)
+		h.handleFailure(w, r)
+		return
+	}
+	if scan != nil {
+		// Replace the (partially consumed) body with a replay of the exact
+		// original byte stream. ContentLength and the Content-Type boundary
+		// are deliberately left unchanged.
+		r.Body = scan.replayBody()
+	}
 
 	if !verifyToken(realToken, sentToken) {
 		ctxSetReason(r, ErrBadToken)
