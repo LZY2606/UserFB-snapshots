@@ -1,1 +1,170 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>文案预览</title><body><h1>文案预览</h1><form><label>语言<input name="lng" value="de-CH"></label><label>namespace<input name="ns" value="catalog"></label><label>键<input name="key" value="item_other"></label><label>文案<input name="value" value="{{count}} Artikel"></label><button>修改资源</button></form><main id="preview"></main><script type="module" src="app/browser.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文案预览 · 可信增量预览</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --ink: #1f2430;
+    --muted: #6b7280;
+    --line: #e3e6ec;
+    --accent: #2563eb;
+    --accent-soft: #e8effd;
+    --hit: #047857;
+    --hit-soft: #e7f6f0;
+    --miss: #b45309;
+    --miss-soft: #fdf3e3;
+    --changed: #b91c1c;
+    --changed-soft: #fdecec;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.55 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+  header.page {
+    padding: 20px 28px 4px;
+  }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p.sub { margin: 0; color: var(--muted); font-size: 13px; }
+  form.editor {
+    margin: 16px 28px;
+    padding: 14px 16px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(120px, 1fr)) auto;
+    gap: 10px 12px;
+    align-items: end;
+  }
+  form.editor label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  form.editor input {
+    font: 14px var(--mono);
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--ink);
+    background: #fbfcfe;
+  }
+  form.editor input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  form.editor button {
+    padding: 9px 18px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  form.editor button:hover { background: #1d4ed8; }
+  #status {
+    margin: 0 28px 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  main#preview {
+    margin: 0 28px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .row-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .row-card.is-changed {
+    border-left-color: var(--changed);
+    box-shadow: 0 0 0 3px var(--changed-soft);
+  }
+  .row-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .row-id { font: 600 13px var(--mono); color: var(--accent); }
+  .changed-badge {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--changed);
+    background: var(--changed-soft);
+    border-radius: 999px;
+    padding: 2px 10px;
+  }
+  .row-text { font-size: 17px; margin: 2px 0 10px; white-space: pre-wrap; }
+  .trace-tree { border-top: 1px dashed var(--line); padding-top: 8px; }
+  .trace-node { margin: 2px 0; }
+  .trace-node > summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+  }
+  .trace-node > summary::-webkit-details-marker { display: none; }
+  .trace-node > summary::before {
+    content: "▸";
+    color: var(--muted);
+    font-size: 11px;
+    transition: transform .12s ease;
+  }
+  .trace-node[open] > summary::before { content: "▾"; }
+  .trace-node > summary:hover { background: #f0f3f9; }
+  .trace-key { font: 600 13px var(--mono); }
+  .trace-count {
+    font: 12px var(--mono);
+    color: #7c3aed;
+    background: #f1ecfd;
+    border-radius: 999px;
+    padding: 1px 8px;
+  }
+  .trace-source {
+    font: 12px var(--mono);
+    color: var(--hit);
+    background: var(--hit-soft);
+    border-radius: 6px;
+    padding: 1px 8px;
+  }
+  .trace-source.trace-miss { color: var(--miss); background: var(--miss-soft); }
+  .trace-text {
+    margin: 4px 0 4px 22px;
+    padding: 6px 10px;
+    background: #f8f9fc;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    font-size: 14px;
+    white-space: pre-wrap;
+  }
+  .trace-children { margin-left: 18px; padding-left: 12px; border-left: 2px solid var(--line); }
+</style>
+</head>
+<body>
+  <header class="page">
+    <h1>文案编辑器 · 可信增量预览</h1>
+    <p class="sub">编辑一条资源后，仅重算上次解析实际读过该候选的行；正文、来源树与重算标记在同一轮更新中替换。</p>
+  </header>
+  <form class="editor">
+    <label>语言 lng<input name="lng" value="de-CH" required></label>
+    <label>namespace ns<input name="ns" value="catalog" required></label>
+    <label>键 key<input name="key" value="item_other" required></label>
+    <label>文案 value<input name="value" value="{{count}} Artikel" required></label>
+    <button type="submit">修改资源并预览</button>
+  </form>
+  <div id="status" role="status"></div>
+  <main id="preview"></main>
+  <script type="module" src="app/browser.js"></script>
+</body>
+</html>
