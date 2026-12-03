@@ -5237,6 +5237,44 @@ typedef struct ufbx_geometry_cache_data_opts {
 	uint32_t _end_zero;
 } ufbx_geometry_cache_data_opts;
 
+// Shutter transmission curve for `ufbx_cache_shutter_moments_vec3()`.
+// The first and last control point define the shutter interval and the
+// transmission is linearly interpolated between adjacent control points.
+// NOTE: `times` must be strictly increasing, `transmission` must be finite and
+// non-negative, and the integral of the transmission over the shutter must be
+// non-zero.
+typedef struct ufbx_cache_shutter_curve {
+	// Control point times in seconds, strictly increasing.
+	const double *times;
+
+	// Transmission at each control point, non-negative.
+	const ufbx_real *transmission;
+
+	// Number of control points, at least two.
+	size_t num_control_points;
+} ufbx_cache_shutter_curve;
+
+// Per-vertex exposure position and motion covariance over a shutter interval.
+typedef struct ufbx_cache_shutter_moment {
+	// Transmission-weighted average of the world-space position over the shutter.
+	ufbx_vec3 center;
+
+	// Symmetric 3x3 covariance of the world-space position about `center`,
+	// weighted by the same shutter transmission.
+	ufbx_real covariance[3][3];
+} ufbx_cache_shutter_moment;
+
+// Options for `ufbx_cache_shutter_moments_vec3()`.
+// NOTE: Initialize to zero with `{ 0 }` (C) or `{ }` (C++)
+typedef struct ufbx_cache_shutter_moments_opts {
+	uint32_t _begin_zero;
+
+	// External file callbacks used to read cache frames (defaults to stdio.h)
+	ufbx_open_file_cb open_file_cb;
+
+	uint32_t _end_zero;
+} ufbx_cache_shutter_moments_opts;
+
 typedef struct ufbx_panic {
 	bool did_panic;
 	size_t message_length;
@@ -5726,6 +5764,17 @@ ufbx_abi size_t ufbx_read_geometry_cache_vec3(const ufbx_cache_frame *frame, ufb
 // Sample the a geometry cache channel, linearly blending between adjacent frames.
 ufbx_abi size_t ufbx_sample_geometry_cache_real(const ufbx_cache_channel *channel, double time, ufbx_real *data, size_t num_data, const ufbx_geometry_cache_data_opts *opts);
 ufbx_abi size_t ufbx_sample_geometry_cache_vec3(const ufbx_cache_channel *channel, double time, ufbx_vec3 *data, size_t num_data, const ufbx_geometry_cache_data_opts *opts);
+
+// Evaluate per-vertex world-space exposure moments over a camera shutter.
+// Returns the number of vertices written to `moments`, or zero on error.
+// On error `moments` is left untouched. See `ufbx_cache_shutter_curve` for the
+// shutter curve rules and `ufbx_cache_shutter_moment` for the output layout.
+ufbx_abi size_t ufbx_cache_shutter_moments_vec3(
+	const ufbx_cache_channel *channel,
+	const ufbx_matrix *local_to_world,
+	const ufbx_cache_shutter_curve *shutter,
+	ufbx_cache_shutter_moment *moments, size_t num_vertices,
+	const ufbx_cache_shutter_moments_opts *opts);
 
 // DOM
 
