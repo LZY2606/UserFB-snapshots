@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bindingLayers · 动态 v-bind 参数分层示例 · petite-vue</title>
+    <style>
+      :root {
+        --bg: #f6f7fb;
+        --card: #ffffff;
+        --ink: #1f2937;
+        --muted: #6b7280;
+        --line: #e5e7eb;
+        --brand: #42b883;
+        --brand-dark: #2f8f63;
+        --accent: #3b82f6;
+        --warn: #b45309;
+        --warn-bg: #fffbeb;
+        --code-bg: #f3f4f6;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        line-height: 1.6;
+      }
+      #app { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+      header.hero h1 { margin: 0 0 8px; font-size: 26px; }
+      header.hero p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+      code {
+        background: var(--code-bg);
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12.5px;
+      }
+      .mode-badge {
+        display: inline-block;
+        background: #ecfdf5;
+        color: var(--brand-dark);
+        border: 1px solid #a7f3d0;
+        border-radius: 999px;
+        padding: 2px 12px;
+        font-size: 12.5px;
+        font-weight: 700;
+        margin-bottom: 12px;
+      }
+      section.panel {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 22px 24px;
+        margin-top: 22px;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+      }
+      section.panel > h2 { margin: 0 0 6px; font-size: 18px; }
+      section.panel > .desc { margin: 0 0 16px; color: var(--muted); font-size: 13.5px; }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin: 12px 0 18px;
+      }
+      .toolbar label { font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px; }
+      button, select, input[type='text'], input:not([type]) {
+        font: inherit;
+      }
+      button {
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--ink);
+        border-radius: 8px;
+        padding: 6px 12px;
+        cursor: pointer;
+        font-size: 13px;
+        transition: all 0.15s ease;
+      }
+      button:hover { border-color: var(--brand); color: var(--brand-dark); }
+      button.primary {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: #fff;
+        font-weight: 600;
+      }
+      button.primary:hover { background: var(--brand-dark); color: #fff; }
+      button.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button.danger:hover { border-color: #dc2626; color: #dc2626; }
+      select {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        background: #fff;
+      }
+      .control-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 16px;
+      }
+      .control-card {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px;
+        background: #fcfcfd;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .card-title { font-weight: 700; font-size: 14.5px; }
+      .key-chip {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 11.5px;
+        background: #eef2ff;
+        color: #4338ca;
+        border-radius: 999px;
+        padding: 2px 10px;
+        white-space: nowrap;
+      }
+      .cfg-input {
+        width: 100%;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        padding: 9px 12px;
+        font-size: 14px;
+        outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+      .cfg-input:focus {
+        border-color: var(--brand);
+        box-shadow: 0 0 0 3px rgba(66, 184, 131, 0.18);
+      }
+      .cfg-input.is-active {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+      }
+      .card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      .card-actions button { padding: 4px 9px; font-size: 12px; }
+      .card-readout {
+        font-size: 12px;
+        color: var(--muted);
+        border-top: 1px dashed var(--line);
+        padding-top: 8px;
+        word-break: break-all;
+      }
+      .layer-stage {
+        border: 1px dashed #c7d2fe;
+        background: #f8faff;
+        border-radius: 12px;
+        padding: 20px;
+        margin: 14px 0;
+      }
+      .layer-demo-button {
+        padding: 12px 20px;
+        font-size: 15px;
+        border-radius: 10px;
+        background: #fff;
+      }
+      .snapshot {
+        background: #0f172a;
+        color: #d1fae5;
+        border-radius: 10px;
+        padding: 14px 16px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        word-break: break-all;
+        overflow-x: auto;
+        margin: 12px 0 0;
+      }
+      .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+      @media (max-width: 820px) { .two-col { grid-template-columns: 1fr; } }
+      .cs-box {
+        border: 2px solid #9ca3af;
+        border-radius: 10px;
+        padding: 18px;
+        font-weight: 600;
+        background: #fff;
+        transition: all 0.2s ease;
+      }
+      .note {
+        background: var(--warn-bg);
+        border: 1px solid #fde68a;
+        color: var(--warn);
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 13px;
+        margin-top: 14px;
+      }
+      .legend { font-size: 12.5px; color: var(--muted); }
+      .legend b { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div id="app" v-scope>
+      <header class="hero">
+        <span class="mode-badge">createApp(data, { bindingLayers: true })</span>
+        <h1>bindingLayers：动态 v-bind 参数与声明顺序分层</h1>
+        <p>
+          可配置表单控件的属性名来自 <code>targets[index].name</code>，模板使用
+          <code>:[targets[i].name].camel="targets[i].value"</code>。
+          方括号内的点与嵌套方括号属于参数表达式（仍由 petite-vue 表达式求值器执行），
+          只有右括号之后的 <code>.camel</code> 是修饰符。
+        </p>
+        <p class="legend">
+          同一元素上的 <b>原始 HTML 属性</b>、<b>v-bind 对象</b>、<b>单属性绑定</b>
+          与 <b>动态绑定</b> 都是分层来源，按它们在原始 HTML 中的声明顺序决定优先级，
+          后面的有效来源覆盖前面的；来源变为 <code>null</code>/<code>undefined</code>
+          或目标键移走时，自动回退到下一层仍有效的来源。
+        </p>
+      </header>
+
+      <!-- ===================== Section 1: configurable controls ===================== -->
+      <section class="panel">
+        <h2>1. 可配置表单控件：切换属性目标（循环行内独立来源）</h2>
+        <p class="desc">
+          每行是一个 <code>v-for</code> 行，拥有独立的绑定来源与响应式状态。
+          点击目标键按钮会修改该行的 <code>name</code>，动态参数在
+          <code>title / aria-label / placeholder / aria-describedby</code> 之间切换；
+          旧键（如 title）会恢复到元素上的静态 <code>title</code> 兜底属性。
+          <code>:disabled="t.disabled"</code> 演示布尔 <code>false</code> 是有效值。
+        </p>
+
+        <div class="toolbar">
+          <label>全局切换第
+            <select v-model.number="activeIndex">
+              <option v-for="(t, i) in targets" :value="i" :key="t.id">{{ i + 1 }}</option>
+            </select>
+            行的目标：
+          </label>
+          <button
+            v-for="key in targetKeys"
+            :key="key"
+            :class="{ active: targets[activeIndex].name === key }"
+            @click="setTarget(activeIndex, key)"
+          >{{ key }}</button>
+          <button class="primary" @click="cycleTarget(activeIndex)">循环切换该行目标</button>
+          <button @click="setAllTargets('title')">全部复位为 title</button>
+        </div>
+
+        <div class="control-grid">
+          <div class="control-card" v-for="(t, i) in targets" :key="t.id">
+            <div class="card-head">
+              <span class="card-title">{{ t.label }}</span>
+              <span class="key-chip">{{ t.name }}</span>
+            </div>
+
+            <!--
+              声明顺序（即优先级，低 -> 高）：
+              1) class 原始静态类
+              2) title 原始 HTML 兜底
+              3) :placeholder 显式绑定（静态键）
+              4) v-bind="t.objectLayer" 对象来源
+              5) :[targets[i].name].camel 动态来源（最高）
+              6) :disabled 布尔绑定
+            -->
+            <input
+              class="cfg-input"
+              :class="{ 'is-active': t.highlight }"
+              type="text"
+              title="静态 title 兜底来源"
+              :placeholder="t.placeholderFallback"
+              v-bind="t.objectLayer"
+              :[targets[i].name].camel="targets[i].value"
+              :disabled="t.disabled"
+              v-model="t.model"
+            />
+
+            <div class="card-actions">
+              <button
+                v-for="key in targetKeys"
+                :key="key"
+                :class="{ active: t.name === key }"
+                @click="setTarget(i, key)"
+              >{{ key }}</button>
+              <button @click="t.value = ''">值置空串 ''</button>
+              <button class="danger" @click="t.value = null">值置 null（回退）</button>
+              <button @click="t.disabled = !t.disabled">disabled: {{ t.disabled }}</button>
+            </div>
+
+            <div class="card-readout">
+              动态键 <code>{{ t.name }}</code> → 值
+              <code>{{ t.value === null ? 'null' : JSON.stringify(t.value) }}</code>；
+              v-model 输入值 <code>{{ t.model }}</code>；
+              disabled 属性 <code>{{ t.disabled }}</code>。
+            </div>
+          </div>
+        </div>
+
+        <div class="note">
+          提示：把某行目标切到 <code>aria-label</code> 后，再切回 <code>title</code>
+          以外的键，观察 <code>title</code> 会恢复为静态兜底文本“静态 title 兜底来源”，
+          而不是被删除或被旧值抢回。值设为 <code>null</code> 时该动态来源在当前键上
+          没有贡献，同样会向下回退；<code>false</code> / <code>0</code> / <code>''</code>
+          则始终是有效贡献。
+        </div>
+      </section>
+
+      <!-- ===================== Section 2: layer precedence lab ===================== -->
+      <section class="panel">
+        <h2>2. 分层优先级实验室：对象与显式绑定互相覆盖</h2>
+        <p class="desc">
+          同一个按钮上同时存在原始 HTML 属性、<code>:title</code> 显式绑定、
+          <code>v-bind="layerObject"</code> 对象绑定和动态 <code>:[demoKey]</code> 绑定。
+          优先级严格按属性在 HTML 中的声明顺序；用下面的控件逐层制造变化，
+          点击“刷新 DOM 快照”查看真实属性。
+        </p>
+
+        <div class="layer-stage">
+          <button
+            id="layer-demo"
+            ref="layerDemo"
+            class="layer-demo-button"
+            type="button"
+            title="raw-title：原始 HTML 层"
+            data-source="raw-html"
+            :title="explicitTitle"
+            v-bind="layerObject"
+            :[demokey]="demoValue"
+            @click="demoClicks++"
+          >
+            分层按钮 · 点击 {{ demoClicks }} 次
+          </button>
+        </div>
+
+        <div class="toolbar">
+          <label>动态目标键：
+            <button
+              v-for="key in demoKeys"
+              :key="key"
+              :class="{ active: demokey === key }"
+              @click="demokey = key"
+            >{{ key }}</button>
+          </label>
+        </div>
+        <div class="toolbar">
+          <label>动态值：<input type="text" v-model="demoValue" style="min-width: 160px" /></label>
+          <button @click="demoValue = 'dynamic-layer-value'">设为动态值</button>
+          <button class="danger" @click="demoValue = null">动态值 null</button>
+        </div>
+        <div class="toolbar">
+          <label>显式 :title：<input type="text" v-model="explicitTitle" style="min-width: 160px" /></label>
+          <button class="danger" @click="explicitTitle = null">显式 title 置 null</button>
+        </div>
+        <div class="toolbar">
+          <label>v-bind 对象层：</label>
+          <button @click="layerObject = { title: 'object-title', 'data-obj': 'from-object' }">
+            写入对象 { title, data-obj }
+          </button>
+          <button @click="delete layerObject.title">删除对象 own key: title</button>
+          <button class="danger" @click="layerObject = {}">清空对象</button>
+          <button class="primary" @click="refreshSnapshot">刷新 DOM 快照</button>
+        </div>
+
+        <pre class="snapshot">{{ domSnapshot || '// 点击“刷新 DOM 快照”查看该按钮的真实 outerHTML' }}</pre>
+      </section>
+
+      <!-- ===================== Section 3: class / style fallback ===================== -->
+      <section class="panel">
+        <h2>3. class 规范化 token 合并与 style 逐项层叠恢复</h2>
+        <p class="desc">
+          class 保留静态类与每个活跃来源的规范化 token；style 按 CSS 属性逐项层叠。
+          动态来源离开 class/style 时只撤去它自己的贡献，下层来源自动恢复。
+        </p>
+
+        <div class="two-col">
+          <div>
+            <div
+              id="cs-demo"
+              class="cs-box static-a static-b"
+              :class="boxClass"
+              :style="boxStyle"
+              v-bind="boxObject"
+            >
+              class / style 演示块
+            </div>
+            <div class="toolbar" style="margin-bottom: 0">
+              <button @click="boxClass = ['dyn-a', { 'dyn-b': true }]">添加 :class 动态 token</button>
+              <button class="danger" @click="boxClass = null">撤去 :class 来源</button>
+            </div>
+            <div class="toolbar" style="margin-bottom: 0">
+              <button @click="boxObject = { class: { 'obj-c': true } }">对象层加 class obj-c</button>
+              <button class="danger" @click="boxObject = {}">撤去对象层</button>
+            </div>
+          </div>
+          <div>
+            <div class="toolbar" style="margin-top: 0">
+              <button @click="boxStyle = { color: '#059669', fontSize: '18px' }">
+                :style 设绿色 18px
+              </button>
+              <button class="danger" @click="boxStyle = null">撤去 :style</button>
+            </div>
+            <div class="toolbar">
+              <button @click="boxObject = { style: { color: '#2563eb', margin: '12px' } }">
+                对象层 style：蓝色 + margin
+              </button>
+              <button class="primary" @click="refreshCsSnapshot">刷新样式快照</button>
+            </div>
+            <pre class="snapshot">{{ csSnapshot || '// 点击“刷新样式快照”查看 class 与 style' }}</pre>
+          </div>
+        </div>
+      </section>
+
+      <footer class="legend" style="margin-top: 28px; text-align: center">
+        本示例不增加任何运行时依赖 · 测试见
+        <code>tests/binding-layers.html</code>（23 项浏览器断言）
+      </footer>
+    </div>
+
+    <script type="module">
+      import { createApp } from '../src'
+
+      createApp(
+        {
+          targetKeys: ['title', 'aria-label', 'placeholder', 'aria-describedby'],
+          activeIndex: 0,
+
+          targets: [
+            {
+              id: 1,
+              label: '客户名称',
+              name: 'title',
+              value: '客户名称提示（动态）',
+              model: 'Ada',
+              disabled: false,
+              highlight: true,
+              describedBy: 'desc-1',
+              placeholderFallback: '请输入客户名称',
+              objectLayer: { 'data-source': 'object-layer', tabindex: '0' }
+            },
+            {
+              id: 2,
+              label: '邮箱地址',
+              name: 'aria-label',
+              value: '邮箱输入框的无障碍名称',
+              model: 'ada@example.com',
+              disabled: false,
+              highlight: false,
+              describedBy: 'desc-2',
+              placeholderFallback: 'name@example.com',
+              objectLayer: { 'data-source': 'object-layer', autocomplete: 'email' }
+            },
+            {
+              id: 3,
+              label: '备注',
+              name: 'placeholder',
+              value: '动态 placeholder 文本',
+              model: '',
+              disabled: true,
+              highlight: false,
+              describedBy: 'desc-3',
+              placeholderFallback: '静态 placeholder 兜底',
+              objectLayer: { 'data-source': 'object-layer' }
+            }
+          ],
+
+          // Section 2 state (bracket arg names are lowercased by the HTML
+          // parser, so the expression identifier must be lowercase)
+          demoKeys: ['title', 'aria-label', 'data-state'],
+          demokey: 'title',
+          demoValue: 'dynamic-layer-value',
+          explicitTitle: 'explicit-title-from-binding',
+          layerObject: { title: 'object-title', 'data-obj': 'from-object' },
+          demoClicks: 0,
+          domSnapshot: '',
+
+          // Section 3 state
+          boxClass: null,
+          boxStyle: null,
+          boxObject: {},
+          csSnapshot: '',
+
+          setTarget(i, key) {
+            this.targets[i].name = key
+            const presets = {
+              title: '动态 title 值',
+              'aria-label': '动态 aria-label 值',
+              placeholder: '动态 placeholder 值',
+              'aria-describedby': 'dynamic-desc-id'
+            }
+            if (this.targets[i].value == null || this.targets[i].value === '') {
+              this.targets[i].value = presets[key] || key
+            }
+          },
+          cycleTarget(i) {
+            const keys = this.targetKeys
+            const cur = keys.indexOf(this.targets[i].name)
+            this.setTarget(i, keys[(cur + 1) % keys.length])
+          },
+          setAllTargets(key) {
+            this.targets.forEach((_, i) => this.setTarget(i, key))
+            this.activeIndex = 0
+          },
+          refreshSnapshot() {
+            const el = document.getElementById('layer-demo')
+            this.domSnapshot = el ? el.outerHTML : '(元素未找到)'
+          },
+          refreshCsSnapshot() {
+            const el = document.getElementById('cs-demo')
+            this.csSnapshot = el
+              ? `class="\${el.className}"\nstyle.cssText="\${el.style.cssText}"\nouterHTML=\n${el.outerHTML}`
+              : '(元素未找到)'
+          }
+        },
+        { bindingLayers: true }
+      ).mount('#app')
+    </script>
+  </body>
+</html>

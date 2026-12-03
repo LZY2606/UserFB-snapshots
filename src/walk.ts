@@ -8,6 +8,7 @@ import { evaluate } from './eval'
 import { checkAttr } from './utils'
 import { ref } from './directives/ref'
 import { Context, createScopedContext } from './context'
+import { BindingLayers, parseBindDirectiveName } from './binding-layers'
 
 const dirRE = /^(?:v-|:|@)/
 const modifierRE = /\.([\w-]+)/g
@@ -60,9 +61,24 @@ export const walk = (node: Node, ctx: Context): ChildNode | null | void => {
     // process children first before self attrs
     walkChildren(el, ctx)
 
+    // Snapshot the original attribute list: in bindingLayers mode the index
+    // doubles as the declaration-order priority of each source (raw HTML
+    // attribute or directive layer).
+    const attrs = [...el.attributes]
+    const layers = ctx.bindingLayers ? new BindingLayers(el) : null
+    if (layers) {
+      for (let i = 0; i < attrs.length; i++) {
+        const attr = attrs[i]
+        if (!(dirRE.test(attr.name) && attr.name !== 'v-cloak')) {
+          layers.addStatic(i, attr.name, attr.value)
+        }
+      }
+    }
+
     // other directives
     const deferred: [string, string][] = []
-    for (const { name, value } of [...el.attributes]) {
+    for (let i = 0; i < attrs.length; i++) {
+      const { name, value } = attrs[i]
       if (dirRE.test(name) && name !== 'v-cloak') {
         if (name === 'v-model') {
           // defer v-model since it relies on :value bindings to be processed
@@ -71,12 +87,12 @@ export const walk = (node: Node, ctx: Context): ChildNode | null | void => {
         } else if (name[0] === '@' || /^v-on\b/.test(name)) {
           deferred.push([name, value])
         } else {
-          processDirective(el, name, value, ctx)
+          processDirective(el, name, value, ctx, layers, i)
         }
       }
     }
     for (const [name, value] of deferred) {
-      processDirective(el, name, value, ctx)
+      processDirective(el, name, value, ctx, layers)
     }
 
     if (hasVOnce) {
@@ -116,33 +132,47 @@ const processDirective = (
   el: Element,
   raw: string,
   exp: string,
-  ctx: Context
+  ctx: Context,
+  layers?: BindingLayers | null,
+  order?: number
 ) => {
   let dir: Directive
   let arg: string | undefined
   let modifiers: Record<string, true> | undefined
+  let dynamicArg: string | undefined
 
-  // modifiers
-  raw = raw.replace(modifierRE, (_, m) => {
-    ;(modifiers || (modifiers = {}))[m] = true
-    return ''
-  })
-
-  if (raw[0] === ':') {
+  // bindingLayers mode: bracket-aware parsing so the expression inside
+  // `:[...]` keeps its dots/nested brackets and only the modifiers after the
+  // closing bracket are extracted.
+  const parsedBind = ctx.bindingLayers ? parseBindDirectiveName(raw) : null
+  if (parsedBind) {
     dir = bind
-    arg = raw.slice(1)
-  } else if (raw[0] === '@') {
-    dir = on
-    arg = raw.slice(1)
+    arg = parsedBind.arg
+    dynamicArg = parsedBind.dynamicArg
+    modifiers = parsedBind.modifiers
   } else {
-    const argIndex = raw.indexOf(':')
-    const dirName = argIndex > 0 ? raw.slice(2, argIndex) : raw.slice(2)
-    dir = builtInDirectives[dirName] || ctx.dirs[dirName]
-    arg = argIndex > 0 ? raw.slice(argIndex + 1) : undefined
+    // modifiers
+    raw = raw.replace(modifierRE, (_, m) => {
+      ;(modifiers || (modifiers = {}))[m] = true
+      return ''
+    })
+
+    if (raw[0] === ':') {
+      dir = bind
+      arg = raw.slice(1)
+    } else if (raw[0] === '@') {
+      dir = on
+      arg = raw.slice(1)
+    } else {
+      const argIndex = raw.indexOf(':')
+      const dirName = argIndex > 0 ? raw.slice(2, argIndex) : raw.slice(2)
+      dir = builtInDirectives[dirName] || ctx.dirs[dirName]
+      arg = argIndex > 0 ? raw.slice(argIndex + 1) : undefined
+    }
   }
   if (dir) {
     if (dir === bind && arg === 'ref') dir = ref
-    applyDirective(el, dir, exp, ctx, arg, modifiers)
+    applyDirective(el, dir, exp, ctx, arg, modifiers, dynamicArg, layers, order)
     el.removeAttribute(raw)
   } else if (import.meta.env.DEV) {
     console.error(`unknown custom directive ${raw}.`)
@@ -155,7 +185,10 @@ const applyDirective = (
   exp: string,
   ctx: Context,
   arg?: string,
-  modifiers?: Record<string, true>
+  modifiers?: Record<string, true>,
+  dynamicArg?: string,
+  layers?: BindingLayers | null,
+  order?: number
 ) => {
   const get = (e = exp) => evaluate(ctx.scope, e, el)
   const cleanup = dir({
@@ -165,7 +198,10 @@ const applyDirective = (
     ctx,
     exp,
     arg,
-    modifiers
+    modifiers,
+    dynamicArg,
+    layers: layers || undefined,
+    order
   })
   if (cleanup) {
     ctx.cleanups.push(cleanup)

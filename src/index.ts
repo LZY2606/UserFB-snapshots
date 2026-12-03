@@ -1,4 +1,5 @@
 export { createApp } from './app'
+export type { CreateAppOptions } from './app'
 export { nextTick } from './scheduler'
 export { reactive } from '@vue/reactivity'
 

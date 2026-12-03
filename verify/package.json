@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "name": "binding-layers-verify",
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "4.4.3"
+  }
+}

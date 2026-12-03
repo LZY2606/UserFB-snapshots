@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": {
+      "@vue/reactivity": ["task_support/node_modules/@vue/reactivity/dist/reactivity.d.ts"],
+      "@vue/shared": ["task_support/node_modules/@vue/shared/dist/shared.d.ts"]
+    },
+    "outDir": "dist-check",
+    "declaration": false,
+    "sourceMap": false,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "node",
+    "allowJs": false,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["../src", "./import-meta-env.d.ts"]
+}

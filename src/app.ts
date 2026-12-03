@@ -8,9 +8,40 @@ import { nextTick } from './scheduler'
 const escapeRegex = (str: string) =>
   str.replace(/[-.*+?^${}()|[\]\/\\]/g, '\\$&')
 
-export const createApp = (initialData?: any) => {
+export interface CreateAppOptions {
+  /**
+   * Enable the explicit `bindingLayers` mode: bracket dynamic v-bind
+   * arguments (`:[expr].modifier="value"`) plus declaration-ordered
+   * layered attribute precedence with fallback restoration.
+   * Defaults to off; apps without it keep the classic behavior.
+   */
+  bindingLayers?: boolean
+}
+
+const resolveBindingLayers = (
+  initialData?: any,
+  options?: CreateAppOptions | boolean
+): boolean => {
+  if (options === true) return true
+  if (options && typeof options === 'object' && options.bindingLayers) {
+    return true
+  }
+  // Also accept the mode flag carried on the root data object, e.g.
+  // createApp({ bindingLayers: true, ...state }).
+  if (initialData && typeof initialData === 'object' && initialData.bindingLayers) {
+    return true
+  }
+  return false
+}
+
+export const createApp = (
+  initialData?: any,
+  options?: CreateAppOptions | boolean
+) => {
   // root context
   const ctx = createContext()
+  ctx.bindingLayers = resolveBindingLayers(initialData, options)
+
   if (initialData) {
     ctx.scope = reactive(initialData)
     bindContextMethods(ctx.scope)
@@ -42,7 +73,11 @@ export const createApp = (initialData?: any) => {
       }
     },
 
-    mount(el?: string | Element | null) {
+    mount(el?: string | Element | null, mountOptions?: CreateAppOptions) {
+      if (mountOptions?.bindingLayers) {
+        ctx.bindingLayers = true
+      }
+
       if (typeof el === 'string') {
         el = document.querySelector(el)
         if (!el) {

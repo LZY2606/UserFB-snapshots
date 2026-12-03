@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>petite-vue · bindingLayers 真实浏览器测试</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        max-width: 960px;
+        margin: 24px auto;
+        padding: 0 16px;
+        color: #1f2937;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      .hint {
+        color: #6b7280;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      #binding-layers-summary {
+        padding: 12px 16px;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 700;
+        white-space: pre-wrap;
+      }
+      #binding-layers-summary[data-result='pass'] {
+        background: #ecfdf5;
+        color: #065f46;
+        border: 1px solid #a7f3d0;
+      }
+      #binding-layers-summary[data-result='fail'] {
+        background: #fef2f2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+      }
+      #binding-layers-report > div {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12.5px;
+        padding: 4px 8px;
+        border-bottom: 1px solid #f3f4f6;
+        white-space: pre-wrap;
+      }
+      .bl-pass {
+        color: #047857;
+      }
+      .bl-fail {
+        color: #b91c1c;
+        background: #fef2f2;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>bindingLayers 模式 · 浏览器自动化断言</h1>
+    <p class="hint">
+      本页面运行 <code>tests/binding-layers.spec.js</code> 中的全部场景（23 项），
+      覆盖动态 <code>:[expr].modifier</code> 解析、声明顺序分层优先级、目标键来回切换与下层恢复、
+      对象 / 显式绑定互相覆盖、null 与 false/0/空串语义、对象 own key 删除回退、
+      class token 合并、style 逐项层叠、非法参数报错并保留旧关联、v-model 原值标记、
+      以及 v-for 行内独立来源。可通过 <code>npm run dev</code> 后访问本页，
+      或使用 <code>node task_support/run-binding-layers-tests.mjs</code> 以无头 Chrome 运行。
+    </p>
+
+    <script type="module" src="./binding-layers.browser.js"></script>
+  </body>
+</html>

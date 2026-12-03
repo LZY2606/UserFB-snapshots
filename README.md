@@ -306,6 +306,48 @@ createApp({
 }).mount()
 ```
 
+### Binding Layers & Dynamic `v-bind` Arguments
+
+By default petite-vue only supports static `v-bind` argument names. Pass the
+explicit opt-in `bindingLayers` option to `createApp` to enable bracket
+**dynamic arguments** plus a declaration-ordered binding layer model:
+
+```js
+createApp(state, { bindingLayers: true }).mount('#app')
+```
+
+```html
+<!-- the expression inside [...] is evaluated by the normal expression
+     evaluator; dots and nested brackets are part of the expression.
+     Only modifiers after the closing bracket (here .camel) are modifiers. -->
+<input :[targets[index].name].camel="targets[index].value" />
+```
+
+When enabled, every source on an element is a layer ordered by its position in
+the original HTML attribute list: raw HTML attributes, `v-bind="object"`,
+single-property bindings and dynamic bindings. Later effective sources override
+earlier ones for the same key. `null`/`undefined` means a source contributes
+nothing for that key, so reconciliation falls back to the next lower still
+effective source (a dynamic target switching from `title` to `aria-label`
+restores `title` from the lower layer instead of deleting it); `false`, `0` and
+`''` are valid values. Object bindings deleting an own key produce the same
+fallback, and reconciliation always recomputes from the current layer snapshots,
+so effect flush order cannot affect the result. `class` is merged as normalized
+tokens from every active source and `style` cascades per CSS property; a source
+leaving `class`/`style` only withdraws its own contribution.
+
+A dynamic argument resolving to `null`/`undefined` temporarily skips the source;
+any other non-string or illegal attribute name is reported via `console.error`
+and the source keeps its previous valid association (the old key is never
+withdrawn before the new key is validated). Without the option (or with
+`createApp(state)`), all classic behavior is unchanged.
+
+See [`examples/binding-layers.html`](examples/binding-layers.html) for an
+interactive target-switching demo and
+[`tests/binding-layers.html`](tests/binding-layers.html) for the browser
+assertion suite (also runnable headless via
+`node task_support/run-binding-layers-tests.mjs`).
+
 ## Examples
 
 Check out the [examples directory](https://github.com/vuejs/petite-vue/tree/main/examples).

@@ -17,6 +17,12 @@ export interface Context {
   cleanups: (() => void)[]
   delimiters: [string, string]
   delimitersRE: RegExp
+  /**
+   * Opt-in `bindingLayers` mode: dynamic bracket arguments and
+   * declaration-ordered layered precedence with fallback restoration.
+   * Absent/false preserves the classic petite-vue behavior.
+   */
+  bindingLayers?: boolean
 }
 
 export const createContext = (parent?: Context): Context => {
