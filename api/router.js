@@ -9,36 +9,155 @@ var parsePathname = require("../pathname/parse")
 var compileTemplate = require("../pathname/compileTemplate")
 var censor = require("../util/censor")
 
+var DEFAULT_OUTLET = "default"
+
 module.exports = function($window, mountRedraw) {
 	var p = Promise.resolve()
 
 	var scheduled = false
 
 	var ready = false
-	var hasBeenResolved = false
+	var listening = false
 
-	var dom, compiled, fallbackRoute
+	var compiled, fallbackRoute
 
-	var currentResolver, component, attrs, currentPath, lastUpdate
+	// Registered mount roots: `{name, dom, root}`. `root` is the component
+	// currently mounted on `dom`, or `null` until the first committed
+	// navigation renders into it.
+	var outlets = []
 
-	var RouterRoot = {
-		onremove: function() {
-			ready = hasBeenResolved = false
-			$window.removeEventListener("popstate", fireAsync, false)
-		},
-		view: function() {
-			// The route has already been resolved.
-			// Therefore, the following early return is not needed.
-			// if (!hasBeenResolved) return
+	// The generation currently being prepared (waiting on one or more
+	// `onmatch` promises), or `null` when no navigation is in flight.
+	var activeGeneration = null
 
-			var vnode = Vnode(component, attrs.key, attrs)
-			if (currentResolver) return currentResolver.render(vnode)
-			// Wrap in a fragment to preserve existing key semantics
-			return [vnode]
-		},
-	}
+	// The last generation that was committed. Every outlet's rendered
+	// component and the exposed route information all belong to it.
+	var currentGeneration = null
+
+	var currentPath, currentAttrs
+
+	// Bumped on every navigation attempt. Settling a generation only takes
+	// effect when its token is still current, so a late result from a
+	// superseded navigation can never create stale components.
+	var navToken = 0
 
 	var SKIP = route.SKIP = {}
+
+	function isComponent(comp) {
+		return comp != null && (typeof comp.view === "function" || typeof comp === "function")
+	}
+
+	function normalizeComponent(comp) {
+		return isComponent(comp) ? comp : "div"
+	}
+
+	var RESERVED_KEYS = {
+		view: true, render: true, onmatch: true, oninit: true,
+		oncreate: true, onbeforeupdate: true, onupdate: true,
+		onbeforeremove: true, onremove: true,
+	}
+
+	// An outlet map is a plain object keyed by outlet name. It must not look
+	// like a component or route resolver itself, and every entry must be a
+	// component or a route resolver.
+	function isOutletMap(payload) {
+		if (payload == null || typeof payload !== "function" &&
+			(payload.view || payload.onmatch || payload.render)) return false
+		if (typeof payload !== "object") return false
+		var names = Object.keys(payload)
+		if (names.length === 0) return false
+		for (var i = 0; i < names.length; i++) {
+			if (RESERVED_KEYS[names[i]]) return false
+			var entry = payload[names[i]]
+			if (typeof entry !== "function" && (entry == null || typeof entry !== "object")) return false
+		}
+		return true
+	}
+
+	function makeOutletRoot(name) {
+		return {
+			onremove: function() {
+				for (var i = 0; i < outlets.length; i++) {
+					if (outlets[i].name === name) {
+						outlets.splice(i, 1)
+						break
+					}
+				}
+				// The last mount root is gone: shut the whole router down.
+				if (outlets.length === 0) {
+					ready = false
+					activeGeneration = null
+					currentGeneration = null
+					currentPath = null
+					currentAttrs = null
+					if (listening) {
+						$window.removeEventListener("popstate", fireAsync, false)
+						listening = false
+					}
+				}
+			},
+			view: function() {
+				// Only the committed generation is ever read here, so every
+				// outlet renders views from the same navigation.
+				var gen = currentGeneration
+				if (gen == null) return []
+				var slot = gen.slots[name]
+				if (slot == null) return []
+				var vnode = Vnode(slot.component, currentAttrs.key, currentAttrs)
+				if (slot.resolver) return slot.resolver.render(vnode)
+				// Wrap in a fragment to preserve existing key semantics
+				return [vnode]
+			},
+		}
+	}
+
+	function findOutlet(name) {
+		for (var i = 0; i < outlets.length; i++) {
+			if (outlets[i].name === name) return outlets[i]
+		}
+		return null
+	}
+
+	function discardGeneration(gen) {
+		if (activeGeneration === gen) activeGeneration = null
+	}
+
+	function commitGeneration(gen) {
+		// A newer navigation (or a redirect) superseded this one.
+		if (activeGeneration !== gen) return
+
+		// Outlets this generation doesn't redefine keep showing their previous
+		// view, instead of a route that only renders the main content blanking
+		// the auxiliary panel.
+		if (currentGeneration != null) {
+			var previousSlots = currentGeneration.slots
+			for (var name in previousSlots) {
+				if (!Object.prototype.hasOwnProperty.call(gen.slots, name)) {
+					gen.slots[name] = previousSlots[name]
+				}
+			}
+		}
+
+		activeGeneration = null
+		currentGeneration = gen
+		currentPath = gen.path
+		currentAttrs = gen.attrs
+
+		// All outlets are swapped from the same generation in one step: the
+		// main content and the auxiliary panel can never disagree.
+		var redrawNeeded = false
+		for (var i = 0; i < outlets.length; i++) {
+			var outlet = outlets[i]
+			if (!Object.prototype.hasOwnProperty.call(gen.slots, outlet.name)) continue
+			if (outlet.root == null) {
+				outlet.root = makeOutletRoot(outlet.name)
+				mountRedraw.mount(outlet.dom, outlet.root)
+			}
+			else redrawNeeded = true
+		}
+		// A single scheduled redraw refreshes every already-mounted root.
+		if (redrawNeeded) mountRedraw.redraw()
+	}
 
 	function resolveRoute() {
 		scheduled = false
@@ -62,10 +181,7 @@ module.exports = function($window, mountRedraw) {
 
 		Object.assign(data.params, $window.history.state)
 
-		function reject(e) {
-			console.error(e)
-			route.set(fallbackRoute, null, {replace: true})
-		}
+		var token = ++navToken
 
 		loop(0)
 		function loop(i) {
@@ -73,31 +189,12 @@ module.exports = function($window, mountRedraw) {
 				if (compiled[i].check(data)) {
 					var payload = compiled[i].component
 					var matchedRoute = compiled[i].route
-					var localComp = payload
-					var update = lastUpdate = function(comp) {
-						if (update !== lastUpdate) return
-						if (comp === SKIP) return loop(i + 1)
-						component = comp != null && (typeof comp.view === "function" || typeof comp === "function")? comp : "div"
-						attrs = data.params, currentPath = path, lastUpdate = null
-						currentResolver = payload.render ? payload : null
-						if (hasBeenResolved) mountRedraw.redraw()
-						else {
-							hasBeenResolved = true
-							mountRedraw.mount(dom, RouterRoot)
-						}
+					var outletMap = payload
+					if (!isOutletMap(payload)) {
+						outletMap = {}
+						outletMap[DEFAULT_OUTLET] = payload
 					}
-					// There's no understating how much I *wish* I could
-					// use `async`/`await` here...
-					if (payload.view || typeof payload === "function") {
-						payload = {}
-						update(localComp)
-					}
-					else if (payload.onmatch) {
-						p.then(function () {
-							return payload.onmatch(data.params, path, matchedRoute)
-						}).then(update, path === fallbackRoute ? null : reject)
-					}
-					else update(/* "div" */)
+					startGeneration(outletMap, i, matchedRoute)
 					return
 				}
 			}
@@ -106,6 +203,81 @@ module.exports = function($window, mountRedraw) {
 				throw new Error("Could not resolve default route " + fallbackRoute + ".")
 			}
 			route.set(fallbackRoute, null, {replace: true})
+		}
+
+		function startGeneration(outletMap, routeIndex, matchedRoute) {
+			if (activeGeneration != null) discardGeneration(activeGeneration)
+
+			var gen = {
+				token: token,
+				path: path,
+				attrs: data.params,
+				routeIndex: routeIndex,
+				slots: {},
+				pending: 0,
+				skipped: false,
+			}
+
+			Object.keys(outletMap).forEach(function(name) {
+				var outletPayload = outletMap[name]
+				var slot = {component: null, resolver: null}
+				gen.slots[name] = slot
+
+				// There's no understating how much I *wish* I could
+				// use `async`/`await` here...
+				if (outletPayload.view || typeof outletPayload === "function") {
+					slot.component = normalizeComponent(outletPayload)
+					slot.resolver = outletPayload.render ? outletPayload : null
+				}
+				else if (outletPayload.onmatch) {
+					gen.pending++
+					p.then(function() {
+						return outletPayload.onmatch(data.params, path, matchedRoute)
+					}).then(function(comp) {
+						settleOutlet(gen, name, outletPayload, comp)
+					}, gen.path === fallbackRoute ? null : function(e) {
+						failGeneration(gen, e)
+					})
+				}
+				else {
+					slot.component = "div"
+					slot.resolver = outletPayload.render ? outletPayload : null
+				}
+			})
+
+			activeGeneration = gen
+			// Everything resolved synchronously: commit the whole set at once.
+			if (gen.pending === 0) commitGeneration(gen)
+		}
+
+		function settleOutlet(gen, name, payload, comp) {
+			// Superseded by another navigation, or the route was skipped.
+			if (gen.token !== navToken || gen.skipped || activeGeneration !== gen) return
+			if (comp === SKIP) {
+				gen.skipped = true
+				discardGeneration(gen)
+				loop(gen.routeIndex + 1)
+				return
+			}
+			var slot = gen.slots[name]
+			slot.component = normalizeComponent(comp)
+			slot.resolver = payload.render ? payload : null
+			gen.pending--
+			// The last outstanding outlet unlocks the coordinated commit.
+			if (gen.pending === 0) commitGeneration(gen)
+		}
+
+		function failGeneration(gen, e) {
+			if (gen.token !== navToken || activeGeneration !== gen) return
+			discardGeneration(gen)
+			console.error(e)
+			// Nothing is on screen yet (initial load): fall back like the
+			// legacy router. Once a group is committed, a failed navigation
+			// keeps that whole previous group in place instead of swapping
+			// any outlet to a different page.
+			if (currentGeneration == null && gen.path !== fallbackRoute) {
+				route.set(fallbackRoute, null, {replace: true})
+			}
 		}
 	}
 
@@ -120,6 +292,12 @@ module.exports = function($window, mountRedraw) {
 	}
 
 	function route(root, defaultRoute, routes) {
+		var outletName = DEFAULT_OUTLET
+		// Named-outlet form: `m.route({name: "aside", dom: element}, ...)`.
+		if (root && typeof root === "object" && root.nodeType == null && root.dom != null) {
+			outletName = root.name != null ? String(root.name) : DEFAULT_OUTLET
+			root = root.dom
+		}
 		if (!root) throw new TypeError("DOM element being rendered to does not exist.")
 
 		compiled = Object.keys(routes).map(function(route) {
@@ -137,25 +315,58 @@ module.exports = function($window, mountRedraw) {
 		if (defaultRoute != null) {
 			var defaultData = parsePathname(defaultRoute)
 
-			if (!compiled.some(function (i) { return i.check(defaultData) })) {
+			if (!compiled.some(function(i) { return i.check(defaultData) })) {
 				throw new ReferenceError("Default route doesn't match any known routes.")
 			}
 		}
-		dom = root
 
-		$window.addEventListener("popstate", fireAsync, false)
+		var existing = findOutlet(outletName)
+		if (existing != null) {
+			if (existing.root != null && existing.dom !== root) {
+				// Re-registering onto another element: tear the old root down
+				// first; its `onremove` drops the old registration.
+				mountRedraw.mount(existing.dom, null)
+				existing = null
+			}
+		}
+		if (existing == null) outlets.push({name: outletName, dom: root, root: null})
+		else existing.dom = root
+
+		if (!listening) {
+			$window.addEventListener("popstate", fireAsync, false)
+			listening = true
+		}
 
 		ready = true
 
-		// The RouterRoot component is mounted when the route is first resolved.
-		resolveRoute()
+		if (currentGeneration != null) {
+			// A navigation was already committed by another mount root: attach
+			// this one to the same generation instead of resolving again, so
+			// the existing outlets' components are not recreated.
+			var outlet = findOutlet(outletName)
+			if (outlet != null && outlet.root == null &&
+				Object.prototype.hasOwnProperty.call(currentGeneration.slots, outletName)) {
+				outlet.root = makeOutletRoot(outletName)
+				mountRedraw.mount(outlet.dom, outlet.root)
+			}
+		}
+		else if (activeGeneration == null) {
+			// The outlet roots are mounted when the route is first resolved.
+			resolveRoute()
+		}
+		// Otherwise a navigation is already in flight: its commit will pick
+		// up the newly registered outlet.
 	}
 	route.set = function(path, data, options) {
-		if (lastUpdate != null) {
+		// While a navigation is still preparing, it has produced no views yet,
+		// so replacing the URL avoids piling up dead history entries. It also
+		// cancels the in-flight generation: any late `onmatch` result must be
+		// ignored, including redirects issued from inside `onmatch`.
+		if (activeGeneration != null) {
 			options = options || {}
 			options.replace = true
+			activeGeneration = null
 		}
-		lastUpdate = null
 
 		path = buildPathname(path, data)
 		if (ready) {
@@ -241,7 +452,7 @@ module.exports = function($window, mountRedraw) {
 		},
 	}
 	route.param = function(key) {
-		return attrs && key != null ? attrs[key] : attrs
+		return currentAttrs && key != null ? currentAttrs[key] : currentAttrs
 	}
 
 	return route

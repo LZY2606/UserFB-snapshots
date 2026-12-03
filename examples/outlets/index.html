@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Mithril named outlets demo</title>
+	<style>
+		body { font-family: system-ui, sans-serif; margin: 0; display: grid;
+			grid-template-columns: 1fr 280px; min-height: 100vh; }
+		main { padding: 1.5rem; border-right: 1px solid #ccc; }
+		aside { padding: 1.5rem; background: #f6f6f9; }
+		nav button { margin-right: .5rem; }
+		.status { font-family: ui-monospace, monospace; font-size: .85rem;
+			color: #555; margin-top: 1rem; }
+		.panel-controls { margin-top: 1rem; display: flex; gap: .5rem; flex-wrap: wrap; }
+	</style>
+</head>
+<body>
+	<main id="main"></main>
+	<aside id="panel"></aside>
+
+	<script src="../../mithril.js"></script>
+	<script>
+	"use strict"
+
+	// A manually controlled promise, so you decide when a component arrives.
+	function deferred(label) {
+		var d = {label: label}
+		d.promise = new Promise(function(resolve, reject) {
+			d.resolve = resolve
+			d.reject = reject
+		})
+		return d
+	}
+
+	// The pending page's deferreds are kept here so the control bar can
+	// resolve or reject each outlet by hand.
+	var pending = null
+
+	function log() {
+		var node = document.getElementById("log")
+		node.textContent = "route.get() = " + m.route.get() +
+			" | param = " + JSON.stringify(m.route.param())
+	}
+
+	function page(tag, title, body) {
+		return {
+			oncreate: function() { log() },
+			view: function() {
+				return [
+					m("h2", title),
+					m("p", body),
+					m("p", "param id: " + (m.route.param("id") || "—")),
+				]
+			},
+		}
+	}
+
+	var Home = page("home", "Home", "Both outlets committed from the '/' navigation.")
+	var Users = page("users", "Users", "Main content of a normal two-outlet page.")
+	var UsersPanel = {
+		view: function() {
+			return [m("h3", "Auxiliary panel"), m("p", "Side info for the users page.")]
+		},
+	}
+	var NotFound = page("notfound", "Not found", "The fallback route rendered.")
+
+	// A page whose two components are delivered through manual promises.
+	var SlowMainResolver = {
+		onmatch: function() {
+			pending = pending || {}
+			pending.main = deferred("main")
+			return pending.main.promise
+		},
+	}
+	var SlowPanelResolver = {
+		onmatch: function() {
+			pending = pending || {}
+			pending.panel = deferred("panel")
+			return pending.panel.promise
+		},
+	}
+
+	var SlowContent = page("slow", "Slow main", "I arrived late, together with the panel.")
+	var SlowMain = {
+		oncreate: function() { log() },
+		view: function() { return m(Shell, m(SlowContent)) },
+	}
+	var SlowPanel = {
+		view: function() {
+			return [m("h3", "Slow panel"), m("p", "I committed in the same navigation as the main view.")]
+		},
+	}
+
+	// An onmatch that redirects, proving a redirect restarts navigation.
+	var RedirectingResolver = {
+		onmatch: function() {
+			m.route.set("/users")
+			return new Promise(function() {})
+		},
+	}
+
+	var Controls = {
+		view: function() {
+			return m("nav", [
+				m("button", {onclick: function() { pending = null; m.route.set("/") }}, "Home"),
+				m("button", {onclick: function() { pending = null; m.route.set("/users") }}, "Users"),
+				m("button", {onclick: function() {
+					pending = null
+					m.route.set("/slow/42")
+				}}, "Slow page (promises)"),
+				m("button", {onclick: function() { m.route.set("/redirect") }}, "Redirect"),
+				m("button", {onclick: function() {
+					// Unmount one of the two roots; the main outlet keeps working.
+					m.mount(document.getElementById("panel"), null)
+				}}, "Destroy panel root"),
+				m("button", {onclick: function() {
+					m.route({name: "panel", dom: document.getElementById("panel")}, "/", routes)
+				}}, "Re-register panel"),
+			])
+		},
+	}
+
+	var PendingControls = {
+		view: function() {
+			if (!pending || (!pending.main && !pending.panel)) return null
+			return m(".panel-controls", [
+				pending.main && m("button", {
+					onclick: function() { pending.main.resolve(SlowMain); pending.main = null },
+				}, "Resolve main"),
+				pending.panel && m("button", {
+					onclick: function() { pending.panel.resolve(SlowPanel); pending.panel = null },
+				}, "Resolve panel"),
+				pending.main && m("button", {
+					onclick: function() {
+						pending.main.reject(new Error("main outlet failed"))
+						pending.main = pending.panel = null
+					},
+				}, "Reject main (keeps old group)"),
+				m("button", {
+					onclick: function() {
+						// Navigate away while promises are still pending: their
+						// late settlement must never create stale components.
+						pending = null
+						m.route.set("/users")
+					},
+				}, "Abort to /users"),
+			])
+		},
+	}
+
+	var Shell = {
+		view: function(vnode) {
+			return [
+				m(Controls),
+				m("div", vnode.children),
+				m(PendingControls),
+				m(".status", {id: "log"}),
+			]
+		},
+	}
+
+	var routes = {
+		"/": {
+			default: {view: function() { return m(Shell, m(Home)) }},
+			panel: {view: function() { return m("p", "Panel on home.") }},
+		},
+		"/users": {
+			default: {view: function() { return m(Shell, m(Users)) }},
+			panel: UsersPanel,
+		},
+		"/slow/:id": {
+			default: {onmatch: SlowMainResolver.onmatch},
+			panel: {onmatch: SlowPanelResolver.onmatch},
+		},
+		"/redirect": {
+			default: RedirectingResolver,
+			panel: {onmatch: function() { return new Promise(function() {}) }},
+		},
+		"/missing": {
+			default: {view: function() { return m(Shell, m(NotFound)) }},
+			panel: {view: function() { return m("p", "Fallback panel.") }},
+		},
+	}
+
+	// Two independent DOM roots, one router. The default outlet keeps the
+	// legacy m.route(root, ...) call shape; the auxiliary panel is named.
+	m.route(document.getElementById("main"), "/", routes)
+	m.route({name: "panel", dom: document.getElementById("panel")}, "/", routes)
+	</script>
+</body>
+</html>

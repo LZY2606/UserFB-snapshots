@@ -415,32 +415,32 @@ var _14 = function() {
 		else {
 			var isOldKeyed = old[0] != null && old[0].key != null
 			var isKeyed = vnodes[0] != null && vnodes[0].key != null
-			var start = 0, oldStart = 0
-			if (!isOldKeyed) while (oldStart < old.length && old[oldStart] == null) oldStart++
-			if (!isKeyed) while (start < vnodes.length && vnodes[start] == null) start++
+			var start = 0, oldStart = 0, o, v
 			if (isOldKeyed !== isKeyed) {
-				removeNodes(parent, old, oldStart, old.length)
-				createNodes(parent, vnodes, start, vnodes.length, hooks, nextSibling, ns)
+				removeNodes(parent, old, 0, old.length)
+				createNodes(parent, vnodes, 0, vnodes.length, hooks, nextSibling, ns)
 			} else if (!isKeyed) {
 				// Don't index past the end of either list (causes deopts).
 				var commonLength = old.length < vnodes.length ? old.length : vnodes.length
 				// Rewind if necessary to the first non-null index on either side.
 				// We could alternatively either explicitly create or remove nodes when `start !== oldStart`
 				// but that would be optimizing for sparse lists which are more rare than dense ones.
+				while (oldStart < old.length && old[oldStart] == null) oldStart++
+				while (start < vnodes.length && vnodes[start] == null) start++
 				start = start < oldStart ? start : oldStart
 				for (; start < commonLength; start++) {
 					o = old[start]
 					v = vnodes[start]
 					if (o === v || o == null && v == null) continue
-					else if (o == null) createNode(parent, v, hooks, ns, getNextSibling(old, start + 1, nextSibling))
+					else if (o == null) createNode(parent, v, hooks, ns, getNextSibling(old, start + 1, old.length, nextSibling))
 					else if (v == null) removeNode(parent, o)
-					else updateNode(parent, o, v, hooks, getNextSibling(old, start + 1, nextSibling), ns)
+					else updateNode(parent, o, v, hooks, getNextSibling(old, start + 1, old.length, nextSibling), ns)
 				}
 				if (old.length > commonLength) removeNodes(parent, old, start, old.length)
 				if (vnodes.length > commonLength) createNodes(parent, vnodes, start, vnodes.length, hooks, nextSibling, ns)
 			} else {
 				// keyed diff
-				var oldEnd = old.length - 1, end = vnodes.length - 1, map, o, v, oe, ve, topSibling
+				var oldEnd = old.length - 1, end = vnodes.length - 1, oe, ve, topSibling
 				// bottom-up
 				while (oldEnd >= oldStart && end >= start) {
 					oe = old[oldEnd]
@@ -456,13 +456,13 @@ var _14 = function() {
 					v = vnodes[start]
 					if (o.key !== v.key) break
 					oldStart++, start++
-					if (o !== v) updateNode(parent, o, v, hooks, getNextSibling(old, oldStart, nextSibling), ns)
+					if (o !== v) updateNode(parent, o, v, hooks, getNextSibling(old, oldStart, oldEnd + 1, nextSibling), ns)
 				}
 				// swaps and list reversals
 				while (oldEnd >= oldStart && end >= start) {
 					if (start === end) break
 					if (o.key !== ve.key || oe.key !== v.key) break
-					topSibling = getNextSibling(old, oldStart, nextSibling)
+					topSibling = getNextSibling(old, oldStart, oldEnd, nextSibling)
 					moveDOM(parent, oe, topSibling)
 					if (oe !== v) updateNode(parent, oe, v, hooks, topSibling, ns)
 					if (++start <= --end) moveDOM(parent, o, nextSibling)
@@ -487,17 +487,18 @@ var _14 = function() {
 				else if (oldStart > oldEnd) createNodes(parent, vnodes, start, end + 1, hooks, nextSibling, ns)
 				else {
 					// inspired by ivi https://github.com/ivijs/ivi/ by Boris Kaul
-					var originalNextSibling = nextSibling, vnodesLength = end - start + 1, oldIndices = new Array(vnodesLength), li=0, i=0, pos = 2147483647, matched = 0, map, lisIndices
-					for (i = 0; i < vnodesLength; i++) oldIndices[i] = -1
-					for (i = end; i >= start; i--) {
-						if (map == null) map = getKeyMap(old, oldStart, oldEnd + 1)
-						ve = vnodes[i]
-						var oldIndex = map[ve.key]
-						if (oldIndex != null) {
-							pos = (oldIndex < pos) ? oldIndex : -1 // becomes -1 if nodes were re-ordered
-							oldIndices[i-start] = oldIndex
-							oe = old[oldIndex]
-							old[oldIndex] = null
+					var originalNextSibling = nextSibling, pos = 2147483647, matched = 0
+					var oldIndices = new Array(end - start + 1).fill(-1)
+					var map = Object.create(null)
+					for (var i = start; i <= end; i++) map[vnodes[i].key] = i
+					for (var i = oldEnd; i >= oldStart; i--) {
+						oe = old[i]
+						var newIndex = map[oe.key]
+						if (newIndex != null) {
+							pos = (newIndex < pos) ? newIndex : -1 // becomes -1 if nodes were re-ordered
+							oldIndices[newIndex-start] = i
+							ve = vnodes[newIndex]
+							old[i] = null
 							if (oe !== ve) updateNode(parent, oe, ve, hooks, nextSibling, ns)
 							if (ve.dom != null) nextSibling = ve.dom
 							matched++
@@ -510,22 +511,22 @@ var _14 = function() {
 						if (pos === -1) {
 							// the indices of the indices of the items that are part of the
 							// longest increasing subsequence in the oldIndices list
-							lisIndices = makeLisIndices(oldIndices)
-							li = lisIndices.length - 1
-							for (i = end; i >= start; i--) {
-								v = vnodes[i]
-								if (oldIndices[i-start] === -1) createNode(parent, v, hooks, ns, nextSibling)
+							var lisIndices = makeLisIndices(oldIndices)
+							var li = lisIndices.length - 1
+							for (var i = end; i >= start; i--) {
+								ve = vnodes[i]
+								if (oldIndices[i-start] === -1) createNode(parent, ve, hooks, ns, nextSibling)
 								else {
 									if (lisIndices[li] === i - start) li--
-									else moveDOM(parent, v, nextSibling)
+									else moveDOM(parent, ve, nextSibling)
 								}
-								if (v.dom != null) nextSibling = vnodes[i].dom
+								if (ve.dom != null) nextSibling = ve.dom
 							}
 						} else {
-							for (i = end; i >= start; i--) {
-								v = vnodes[i]
-								if (oldIndices[i-start] === -1) createNode(parent, v, hooks, ns, nextSibling)
-								if (v.dom != null) nextSibling = vnodes[i].dom
+							for (var i = end; i >= start; i--) {
+								ve = vnodes[i]
+								if (oldIndices[i-start] === -1) createNode(parent, ve, hooks, ns, nextSibling)
+								if (ve.dom != null) nextSibling = ve.dom
 							}
 						}
 					}
@@ -614,17 +615,6 @@ var _14 = function() {
 			vnode3.domSize = 0
 		}
 	}
-	function getKeyMap(vnodes, start, end) {
-		var map = Object.create(null)
-		for (; start < end; start++) {
-			var vnode3 = vnodes[start]
-			if (vnode3 != null) {
-				var key = vnode3.key
-				if (key != null) map[key] = start
-			}
-		}
-		return map
-	}
 	// Lifted from ivi https://github.com/ivijs/ivi/
 	// takes a list of unique numbers (-1 is special and can
 	// occur multiple times) and returns an array with the indices
@@ -671,8 +661,8 @@ var _14 = function() {
 		lisTemp.length = 0
 		return result
 	}
-	function getNextSibling(vnodes, i, nextSibling) {
-		for (; i < vnodes.length; i++) {
+	function getNextSibling(vnodes, i, end, nextSibling) {
+		for (; i < end; i++) {
 			if (vnodes[i] != null && vnodes[i].dom != null) return vnodes[i].dom
 		}
 		return nextSibling
@@ -1074,22 +1064,22 @@ var mountRedraw = _21(render, typeof requestAnimationFrame !== "undefined" ? req
 var buildQueryString = function(object) {
 	if (Object.prototype.toString.call(object) !== "[object Object]") return ""
 	var args = []
-	for (var key2 in object) {
-		destructure(key2, object[key2])
+	for (var key in object) {
+		destructure(key, object[key])
 	}
 	return args.join("&")
-	function destructure(key2, value1) {
+	function destructure(key, value1) {
 		if (Array.isArray(value1)) {
 			for (var i = 0; i < value1.length; i++) {
-				destructure(key2 + "[" + i + "]", value1[i])
+				destructure(key + "[" + i + "]", value1[i])
 			}
 		}
 		else if (Object.prototype.toString.call(value1) === "[object Object]") {
 			for (var i in value1) {
-				destructure(key2 + "[" + i + "]", value1[i])
+				destructure(key + "[" + i + "]", value1[i])
 			}
 		}
-		else args.push(encodeURIComponent(key2) + (value1 != null && value1 !== "" ? "=" + encodeURIComponent(value1) : ""))
+		else args.push(encodeURIComponent(key) + (value1 != null && value1 !== "" ? "=" + encodeURIComponent(value1) : ""))
 	}
 }
 // Returns `path` from `template` + `params`
@@ -1105,12 +1095,12 @@ var buildPathname = function(template, params) {
 	var path = template.slice(0, pathEnd)
 	var query = {}
 	Object.assign(query, params)
-	var resolved = path.replace(/:([^\/\.-]+)(\.{3})?/g, function(m3, key1, variadic) {
-		delete query[key1]
+	var resolved = path.replace(/:([^\/\.-]+)(\.{3})?/g, function(m3, key, variadic) {
+		delete query[key]
 		// If no such parameter exists, don't interpolate it.
-		if (params[key1] == null) return m3
+		if (params[key] == null) return m3
 		// Escape normal parameters, but not variadic ones.
-		return variadic ? params[key1] : encodeURIComponent(String(params[key1]))
+		return variadic ? params[key] : encodeURIComponent(String(params[key]))
 	})
 	// In case the template substitution adds new query/hash parameters.
 	var newQueryIndex = resolved.indexOf("?")
@@ -1154,9 +1144,9 @@ var _25 = function($window, oncompletion) {
 			if (args.withCredentials) xhr.withCredentials = args.withCredentials
 			if (args.timeout) xhr.timeout = args.timeout
 			xhr.responseType = responseType
-			for (var key0 in args.headers) {
-				if (hasOwn.call(args.headers, key0)) {
-					xhr.setRequestHeader(key0, args.headers[key0])
+			for (var key in args.headers) {
+				if (hasOwn.call(args.headers, key)) {
+					xhr.setRequestHeader(key, args.headers[key])
 				}
 			}
 			xhr.onreadystatechange = function(ev) {
@@ -1208,6 +1198,12 @@ var _25 = function($window, oncompletion) {
 							var completeErrorResponse = function() {
 								try { message = ev.target.responseText }
 								catch (e) { message = response }
+								// Error() stringifies non-strings poorly (e.g. [object Object]);
+								// responseText is also unavailable for responseType json/arraybuffer/etc.
+								if (typeof message !== "string") {
+									try { message = JSON.stringify(message) }
+									catch (stringifyError) { message = String(message) }
+								}
 								var error = new Error(message)
 								error.code = ev.target.status
 								error.response = response
@@ -1259,8 +1255,8 @@ var _25 = function($window, oncompletion) {
 	PromiseProxy.prototype = Promise.prototype
 	PromiseProxy.__proto__ = Promise // eslint-disable-line no-proto
 	function hasHeader(args, name) {
-		for (var key0 in args.headers) {
-			if (hasOwn.call(args.headers, key0) && key0.toLowerCase() === name) return true
+		for (var key in args.headers) {
+			if (hasOwn.call(args.headers, key) && key.toLowerCase() === name) return true
 		}
 		return false
 	}
@@ -1336,23 +1332,23 @@ var parseQueryString = function(string) {
 	if (string.charAt(0) === "?") string = string.slice(1)
 	var entries = string.split("&"), counters = {}, data0 = {}
 	for (var i = 0; i < entries.length; i++) {
-		var entry = entries[i].split("=")
-		var key4 = decodeURIComponentSafe(entry[0])
-		var value2 = entry.length === 2 ? decodeURIComponentSafe(entry[1]) : ""
+		var entry0 = entries[i].split("=")
+		var key = decodeURIComponentSafe(entry0[0])
+		var value2 = entry0.length === 2 ? decodeURIComponentSafe(entry0[1]) : ""
 		if (value2 === "true") value2 = true
 		else if (value2 === "false") value2 = false
-		var levels = key4.split(/\]\[?|\[/)
+		var levels = key.split(/\]\[?|\[/)
 		var cursor = data0
-		if (key4.indexOf("[") > -1) levels.pop()
+		if (key.indexOf("[") > -1) levels.pop()
 		for (var j0 = 0; j0 < levels.length; j0++) {
 			var level = levels[j0], nextLevel = levels[j0 + 1]
 			var isNumber = nextLevel == "" || !isNaN(parseInt(nextLevel, 10))
 			if (level === "") {
-				var key4 = levels.slice(0, j0).join()
-				if (counters[key4] == null) {
-					counters[key4] = Array.isArray(cursor) ? cursor.length : 0
+				var key = levels.slice(0, j0).join()
+				if (counters[key] == null) {
+					counters[key] = Array.isArray(cursor) ? cursor.length : 0
 				}
-				level = counters[key4]++
+				level = counters[key]++
 			}
 			// Disallow direct prototype pollution
 			else if (level === "__proto__") break
@@ -1402,9 +1398,9 @@ var compileTemplate = function(template) {
 		// don't also accidentally escape `-` and make it harder to detect it to
 		// ban it from template parameters.
 		/:([^\/.-]+)(\.{3}|\.(?!\.)|-)?|[\\^$*+.()|\[\]{}]/g,
-		function(m4, key5, extra) {
-			if (key5 == null) return "\\" + m4
-			keys.push({k: key5, r: extra === "..."})
+		function(m5, key0, extra) {
+			if (key0 == null) return "\\" + m5
+			keys.push({k: key0, r: extra === "..."})
 			if (extra === "...") return "(.*)"
 			if (extra === ".") return "([^/]+)\\."
 			return "([^/]+)" + (extra || "")
@@ -1421,7 +1417,7 @@ var compileTemplate = function(template) {
 		var values = regexp.exec(data1.path)
 		if (values == null) return false
 		for (var i = 0; i < keys.length; i++) {
-			data1.params[keys[i].k] = keys[i].r ? values[i + 1] : decodeURIComponent(values[i + 1])
+			data1.params[keys[i].k] = keys[i].r ? values[i + 1] : decodeURIComponentSafe(values[i + 1])
 		}
 		return true
 	}
@@ -1452,43 +1448,148 @@ var magic = /^(?:key|oninit|oncreate|onbeforeupdate|onupdate|onbeforeremove|onre
 var censor = function(attrs7, extras) {
 	var result2 = {}
 	if (extras != null) {
-		for (var key6 in attrs7) {
-			if (hasOwn.call(attrs7, key6) && !magic.test(key6) && extras.indexOf(key6) < 0) {
-				result2[key6] = attrs7[key6]
+		for (var key1 in attrs7) {
+			if (hasOwn.call(attrs7, key1) && !magic.test(key1) && extras.indexOf(key1) < 0) {
+				result2[key1] = attrs7[key1]
 			}
 		}
 	} else {
-		for (var key6 in attrs7) {
-			if (hasOwn.call(attrs7, key6) && !magic.test(key6)) {
-				result2[key6] = attrs7[key6]
+		for (var key1 in attrs7) {
+			if (hasOwn.call(attrs7, key1) && !magic.test(key1)) {
+				result2[key1] = attrs7[key1]
 			}
 		}
 	}
 	return result2
 }
+var DEFAULT_OUTLET = "default"
 var _31 = function($window, mountRedraw0) {
 	var p = Promise.resolve()
 	var scheduled = false
 	var ready = false
-	var hasBeenResolved = false
-	var dom0, compiled, fallbackRoute
-	var currentResolver, component, attrs6, currentPath, lastUpdate
-	var RouterRoot = {
-		onremove: function() {
-			ready = hasBeenResolved = false
-			$window.removeEventListener("popstate", fireAsync, false)
-		},
-		view: function() {
-			// The route has already been resolved.
-			// Therefore, the following early return is not needed.
-			// if (!hasBeenResolved) return
-			var vnode6 = Vnode(component, attrs6.key, attrs6)
-			if (currentResolver) return currentResolver.render(vnode6)
-			// Wrap in a fragment to preserve existing key semantics
-			return [vnode6]
-		},
-	}
+	var listening = false
+	var compiled, fallbackRoute
+	// Registered mount roots: `{name, dom, root}`. `root` is the component
+	// currently mounted on `dom`, or `null` until the first committed
+	// navigation renders into it.
+	var outlets = []
+	// The generation currently being prepared (waiting on one or more
+	// `onmatch` promises), or `null` when no navigation is in flight.
+	var activeGeneration = null
+	// The last generation that was committed. Every outlet's rendered
+	// component and the exposed route information all belong to it.
+	var currentGeneration = null
+	var currentPath, currentAttrs
+	// Bumped on every navigation attempt. Settling a generation only takes
+	// effect when its token is still current, so a late result from a
+	// superseded navigation can never create stale components.
+	var navToken = 0
 	var SKIP = route.SKIP = {}
+	function isComponent(comp) {
+		return comp != null && (typeof comp.view === "function" || typeof comp === "function")
+	}
+	function normalizeComponent(comp) {
+		return isComponent(comp) ? comp : "div"
+	}
+	var RESERVED_KEYS = {
+		view: true, render: true, onmatch: true, oninit: true,
+		oncreate: true, onbeforeupdate: true, onupdate: true,
+		onbeforeremove: true, onremove: true,
+	}
+	// An outlet map is a plain object keyed by outlet name. It must not look
+	// like a component or route resolver itself, and every entry must be a
+	// component or a route resolver.
+	function isOutletMap(payload) {
+		if (payload == null || typeof payload !== "function" &&
+			(payload.view || payload.onmatch || payload.render)) return false
+		if (typeof payload !== "object") return false
+		var names = Object.keys(payload)
+		if (names.length === 0) return false
+		for (var i = 0; i < names.length; i++) {
+			if (RESERVED_KEYS[names[i]]) return false
+			var entry = payload[names[i]]
+			if (typeof entry !== "function" && (entry == null || typeof entry !== "object")) return false
+		}
+		return true
+	}
+	function makeOutletRoot(name) {
+		return {
+			onremove: function() {
+				for (var i = 0; i < outlets.length; i++) {
+					if (outlets[i].name === name) {
+						outlets.splice(i, 1)
+						break
+					}
+				}
+				// The last mount root is gone: shut the whole router down.
+				if (outlets.length === 0) {
+					ready = false
+					activeGeneration = null
+					currentGeneration = null
+					currentPath = null
+					currentAttrs = null
+					if (listening) {
+						$window.removeEventListener("popstate", fireAsync, false)
+						listening = false
+					}
+				}
+			},
+			view: function() {
+				// Only the committed generation is ever read here, so every
+				// outlet renders views from the same navigation.
+				var gen = currentGeneration
+				if (gen == null) return []
+				var slot = gen.slots[name]
+				if (slot == null) return []
+				var vnode6 = Vnode(slot.component, currentAttrs.key, currentAttrs)
+				if (slot.resolver) return slot.resolver.render(vnode6)
+				// Wrap in a fragment to preserve existing key semantics
+				return [vnode6]
+			},
+		}
+	}
+	function findOutlet(name) {
+		for (var i = 0; i < outlets.length; i++) {
+			if (outlets[i].name === name) return outlets[i]
+		}
+		return null
+	}
+	function discardGeneration(gen) {
+		if (activeGeneration === gen) activeGeneration = null
+	}
+	function commitGeneration(gen) {
+		// A newer navigation (or a redirect) superseded this one.
+		if (activeGeneration !== gen) return
+		// Outlets this generation doesn't redefine keep showing their previous
+		// view, instead of a route that only renders the main content blanking
+		// the auxiliary panel.
+		if (currentGeneration != null) {
+			var previousSlots = currentGeneration.slots
+			for (var name in previousSlots) {
+				if (!Object.prototype.hasOwnProperty.call(gen.slots, name)) {
+					gen.slots[name] = previousSlots[name]
+				}
+			}
+		}
+		activeGeneration = null
+		currentGeneration = gen
+		currentPath = gen.path
+		currentAttrs = gen.attrs
+		// All outlets are swapped from the same generation in one step: the
+		// main content and the auxiliary panel can never disagree.
+		var redrawNeeded = false
+		for (var i = 0; i < outlets.length; i++) {
+			var outlet = outlets[i]
+			if (!Object.prototype.hasOwnProperty.call(gen.slots, outlet.name)) continue
+			if (outlet.root == null) {
+				outlet.root = makeOutletRoot(outlet.name)
+				mountRedraw0.mount(outlet.dom, outlet.root)
+			}
+			else redrawNeeded = true
+		}
+		// A single scheduled redraw refreshes every already-mounted root.
+		if (redrawNeeded) mountRedraw0.redraw()
+	}
 	function resolveRoute() {
 		scheduled = false
 		// Consider the pathname holistically. The prefix might even be invalid,
@@ -1501,44 +1602,27 @@ var _31 = function($window, mountRedraw0) {
 				if (prefix[0] !== "/") prefix = "/" + prefix
 			}
 		}
-		var path0 = decodeURIComponentSafe(prefix).slice(route.prefix.length)
+		// This seemingly useless `.concat()` speeds up the tests quite a bit,
+		// since the representation is consistently a relatively poorly
+		// optimized cons string.
+		var path0 = prefix.concat()
+			.replace(/(?:%[a-f89][a-f0-9])+/gim, decodeURIComponentSafe)
+			.slice(route.prefix.length)
 		var data = parsePathname(path0)
 		Object.assign(data.params, $window.history.state)
-		function reject(e) {
-			console.error(e)
-			route.set(fallbackRoute, null, {replace: true})
-		}
+		var token = ++navToken
 		loop(0)
 		function loop(i) {
 			for (; i < compiled.length; i++) {
 				if (compiled[i].check(data)) {
 					var payload = compiled[i].component
 					var matchedRoute = compiled[i].route
-					var localComp = payload
-					var update = lastUpdate = function(comp) {
-						if (update !== lastUpdate) return
-						if (comp === SKIP) return loop(i + 1)
-						component = comp != null && (typeof comp.view === "function" || typeof comp === "function")? comp : "div"
-						attrs6 = data.params, currentPath = path0, lastUpdate = null
-						currentResolver = payload.render ? payload : null
-						if (hasBeenResolved) mountRedraw0.redraw()
-						else {
-							hasBeenResolved = true
-							mountRedraw0.mount(dom0, RouterRoot)
-						}
+					var outletMap = payload
+					if (!isOutletMap(payload)) {
+						outletMap = {}
+						outletMap[DEFAULT_OUTLET] = payload
 					}
-					// There's no understating how much I *wish* I could
-					// use `async`/`await` here...
-					if (payload.view || typeof payload === "function") {
-						payload = {}
-						update(localComp)
-					}
-					else if (payload.onmatch) {
-						p.then(function () {
-							return payload.onmatch(data.params, path0, matchedRoute)
-						}).then(update, path0 === fallbackRoute ? null : reject)
-					}
-					else update(/* "div" */)
+					startGeneration(outletMap, i, matchedRoute)
 					return
 				}
 			}
@@ -1546,6 +1630,74 @@ var _31 = function($window, mountRedraw0) {
 				throw new Error("Could not resolve default route " + fallbackRoute + ".")
 			}
 			route.set(fallbackRoute, null, {replace: true})
+		}
+		function startGeneration(outletMap, routeIndex, matchedRoute) {
+			if (activeGeneration != null) discardGeneration(activeGeneration)
+			var gen = {
+				token: token,
+				path: path0,
+				attrs: data.params,
+				routeIndex: routeIndex,
+				slots: {},
+				pending: 0,
+				skipped: false,
+			}
+			Object.keys(outletMap).forEach(function(name) {
+				var outletPayload = outletMap[name]
+				var slot = {component: null, resolver: null}
+				gen.slots[name] = slot
+				// There's no understating how much I *wish* I could
+				// use `async`/`await` here...
+				if (outletPayload.view || typeof outletPayload === "function") {
+					slot.component = normalizeComponent(outletPayload)
+					slot.resolver = outletPayload.render ? outletPayload : null
+				}
+				else if (outletPayload.onmatch) {
+					gen.pending++
+					p.then(function() {
+						return outletPayload.onmatch(data.params, path0, matchedRoute)
+					}).then(function(comp) {
+						settleOutlet(gen, name, outletPayload, comp)
+					}, gen.path === fallbackRoute ? null : function(e) {
+						failGeneration(gen, e)
+					})
+				}
+				else {
+					slot.component = "div"
+					slot.resolver = outletPayload.render ? outletPayload : null
+				}
+			})
+			activeGeneration = gen
+			// Everything resolved synchronously: commit the whole set at once.
+			if (gen.pending === 0) commitGeneration(gen)
+		}
+		function settleOutlet(gen, name, payload, comp) {
+			// Superseded by another navigation, or the route was skipped.
+			if (gen.token !== navToken || gen.skipped || activeGeneration !== gen) return
+			if (comp === SKIP) {
+				gen.skipped = true
+				discardGeneration(gen)
+				loop(gen.routeIndex + 1)
+				return
+			}
+			var slot = gen.slots[name]
+			slot.component = normalizeComponent(comp)
+			slot.resolver = payload.render ? payload : null
+			gen.pending--
+			// The last outstanding outlet unlocks the coordinated commit.
+			if (gen.pending === 0) commitGeneration(gen)
+		}
+		function failGeneration(gen, e) {
+			if (gen.token !== navToken || activeGeneration !== gen) return
+			discardGeneration(gen)
+			console.error(e)
+			// Nothing is on screen yet (initial load): fall back like the
+			// legacy router. Once a group is committed, a failed navigation
+			// keeps that whole previous group in place instead of swapping
+			// any outlet to a different page.
+			if (currentGeneration == null && gen.path !== fallbackRoute) {
+				route.set(fallbackRoute, null, {replace: true})
+			}
 		}
 	}
 	function fireAsync() {
@@ -1558,6 +1710,12 @@ var _31 = function($window, mountRedraw0) {
 		}
 	}
 	function route(root, defaultRoute, routes) {
+		var outletName = DEFAULT_OUTLET
+		// Named-outlet form: `m.route({name: "aside", dom: element}, ...)`.
+		if (root && typeof root === "object" && root.nodeType == null && root.dom != null) {
+			outletName = root.name != null ? String(root.name) : DEFAULT_OUTLET
+			root = root.dom
+		}
 		if (!root) throw new TypeError("DOM element being rendered to does not exist.")
 		compiled = Object.keys(routes).map(function(route) {
 			if (route[0] !== "/") throw new SyntaxError("Routes must start with a '/'.")
@@ -1573,22 +1731,54 @@ var _31 = function($window, mountRedraw0) {
 		fallbackRoute = defaultRoute
 		if (defaultRoute != null) {
 			var defaultData = parsePathname(defaultRoute)
-			if (!compiled.some(function (i) { return i.check(defaultData) })) {
+			if (!compiled.some(function(i) { return i.check(defaultData) })) {
 				throw new ReferenceError("Default route doesn't match any known routes.")
 			}
 		}
-		dom0 = root
-		$window.addEventListener("popstate", fireAsync, false)
+		var existing = findOutlet(outletName)
+		if (existing != null) {
+			if (existing.root != null && existing.dom !== root) {
+				// Re-registering onto another element: tear the old root down
+				// first; its `onremove` drops the old registration.
+				mountRedraw0.mount(existing.dom, null)
+				existing = null
+			}
+		}
+		if (existing == null) outlets.push({name: outletName, dom: root, root: null})
+		else existing.dom = root
+		if (!listening) {
+			$window.addEventListener("popstate", fireAsync, false)
+			listening = true
+		}
 		ready = true
-		// The RouterRoot component is mounted when the route is first resolved.
-		resolveRoute()
+		if (currentGeneration != null) {
+			// A navigation was already committed by another mount root: attach
+			// this one to the same generation instead of resolving again, so
+			// the existing outlets' components are not recreated.
+			var outlet = findOutlet(outletName)
+			if (outlet != null && outlet.root == null &&
+				Object.prototype.hasOwnProperty.call(currentGeneration.slots, outletName)) {
+				outlet.root = makeOutletRoot(outletName)
+				mountRedraw0.mount(outlet.dom, outlet.root)
+			}
+		}
+		else if (activeGeneration == null) {
+			// The outlet roots are mounted when the route is first resolved.
+			resolveRoute()
+		}
+		// Otherwise a navigation is already in flight: its commit will pick
+		// up the newly registered outlet.
 	}
 	route.set = function(path0, data, options) {
-		if (lastUpdate != null) {
+		// While a navigation is still preparing, it has produced no views yet,
+		// so replacing the URL avoids piling up dead history entries. It also
+		// cancels the in-flight generation: any late `onmatch` result must be
+		// ignored, including redirects issued from inside `onmatch`.
+		if (activeGeneration != null) {
 			options = options || {}
 			options.replace = true
+			activeGeneration = null
 		}
-		lastUpdate = null
 		path0 = buildPathname(path0, data)
 		if (ready) {
 			fireAsync()
@@ -1670,8 +1860,8 @@ var _31 = function($window, mountRedraw0) {
 			return child0
 		},
 	}
-	route.param = function(key3) {
-		return attrs6 && key3 != null ? attrs6[key3] : attrs6
+	route.param = function(key) {
+		return currentAttrs && key != null ? currentAttrs[key] : currentAttrs
 	}
 	return route
 }
