@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "token": "t",
+        "requests": [
+          "r1",
+          "r2"
+        ],
+        "phase": "concurrent-reserve"
+      },
+      "expected": "至多一个保留成功"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "order": [
+          "reserve:r1",
+          "revoke",
+          "commit:r1"
+        ]
+      },
+      "expected": "无操作效果，r1不能消费"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "order": [
+          "commit:r1",
+          "response-lost",
+          "retry:r1"
+        ]
+      },
+      "expected": "返回原结果，效果计数仍为1"
+    }
+  ]
+}
