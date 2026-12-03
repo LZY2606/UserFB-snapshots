@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "esbuild": "0.27.4",
+    "@vue/reactivity": "3.2.27",
+    "@vue/shared": "3.2.27"
+  }
+}
