@@ -1,0 +1,5 @@
+Run `node task_support/baseline.mjs` from the source root. This imports the original Mind and LayoutProvider ES modules and uses explicitly measured node sizes. It checks tree creation, layout coordinates, collapse/expand visibility and layout size changes. These checks do not exercise browser text measurement, DOM event interaction or Canvas/SVG pixels.
+
+The unbuilt browser module entry is src/jsmind.js, and CSS is in style/jsmind.css. All runtime source imports are provided; no package installation or compilation is needed. A browser example should import this module rather than a generated distribution.
+
+`node task_support/run-target.cjs` runs the new tests/relation-layout.test.mjs. The initial source snapshot does not implement relations or include this future test. The runner rejects absent tests, zero tests, no assert method calls, skipped/todo tests and failing tests. Use assert methods such as equal/deepEqual/ok/throws for content assertions. Passing this runner alone does not check browser appearance.
