@@ -19,10 +19,15 @@ export default class DOMLocalization extends Localization {
    * @param {Array<String>}    resourceIds     - List of resource IDs
    * @param {Function}         generateBundles - Function that returns a
    *                                             generator over FluentBundles
+   * @param {{preserveNamed?: boolean}} [options] - Overlay options forwarded
+   *                                                to translateElement.
    * @returns {DOMLocalization}
    */
-  constructor(resourceIds, generateBundles) {
+  constructor(resourceIds, generateBundles, options) {
     super(resourceIds, generateBundles);
+
+    // Overlay options (e.g. {preserveNamed: true}) used by applyTranslations.
+    this.translateOptions = options || null;
 
     // A Set of DOM trees observed by the `MutationObserver`.
     this.roots = new Set();
@@ -311,7 +316,11 @@ export default class DOMLocalization extends Localization {
 
     for (let i = 0; i < elements.length; i++) {
       if (translations[i] !== undefined) {
-        translateElement(elements[i], translations[i]);
+        translateElement(
+          elements[i],
+          translations[i],
+          this.translateOptions
+        );
       }
     }
 

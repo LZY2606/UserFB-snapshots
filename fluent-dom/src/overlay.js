@@ -5,6 +5,12 @@
 // &amp;, &#0038;, &#x0026;.
 const reOverlay = /<|&#?\w+;/;
 
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+const L10N_NAME_ATTR = "data-l10n-name";
+const L10N_ID_ATTR = "data-l10n-id";
+const L10N_ATTRS_ATTR = "data-l10n-attrs";
+
 /**
  * Elements allowed in translations even if they are not present in the source
  * HTML. They are text-level elements as defined by the HTML5 spec:
@@ -75,6 +81,25 @@ const LOCALIZABLE_ATTRIBUTES = {
   },
 };
 
+// Sentinel recording that an attribute did not exist when its application
+// base value was captured.
+const ABSENT = Symbol("absent");
+
+/**
+ * Attribute ownership records for elements translated with
+ * `{preserveNamed: true}`. Keyed by the element the attributes belong to.
+ *
+ * Each record stores:
+ *   - bases: application base values captured before the first l10n override,
+ *     ABSENT meaning the attribute didn't exist;
+ *   - contributions: per-attribute maps of call-root element -> l10n value,
+ *     so two roots can own the same attribute without inheriting each other's
+ *     records;
+ *   - lastWritten: values the localization synthesized on the last call,
+ *     used to tell application edits apart from its own writes.
+ */
+const attributeRecords = new WeakMap();
+
 /**
  * Translate an element.
  *
@@ -84,17 +109,28 @@ const LOCALIZABLE_ATTRIBUTES = {
  * translation defines the same children, their attributes and text contents
  * will be used for translating the matching source child.
  *
+ * When `options.preserveNamed` is true, matched named children keep their
+ * original DOM nodes (with their event listeners and application state) and
+ * attribute ownership is tracked across calls. Without the option, the
+ * historical clone-and-shallow-overlay behavior is used.
+ *
  * @param   {Element} element
  * @param   {Object} translation
+ * @param   {{preserveNamed?: boolean}} [options]
  * @private
  */
-export default function translateElement(element, translation) {
+export default function translateElement(element, translation, options) {
+  if (options && options.preserveNamed) {
+    translateElementPreserving(element, translation);
+    return;
+  }
+
   const { value } = translation;
 
   if (typeof value === "string") {
     if (
       element.localName === "title" &&
-      element.namespaceURI === "http://www.w3.org/1999/xhtml"
+      element.namespaceURI === HTML_NS
     ) {
       // A special case for the HTML title element whose content must be text.
       element.textContent = value;
@@ -105,7 +141,7 @@ export default function translateElement(element, translation) {
       // Else parse the translation's HTML using an inert template element,
       // sanitize it and replace the element's content.
       const templateElement = element.ownerDocument.createElementNS(
-        "http://www.w3.org/1999/xhtml",
+        HTML_NS,
         "template"
       );
       templateElement.innerHTML = value;
@@ -117,6 +153,387 @@ export default function translateElement(element, translation) {
   // overlayAttributes to remove any localizable attributes set by previous
   // translations.
   overlayAttributes(translation, element);
+}
+
+/**
+ * Translate an element while preserving the identity of its named controls.
+ *
+ * @param   {Element} element
+ * @param   {Object} translation
+ * @private
+ */
+function translateElementPreserving(element, translation) {
+  const context = {
+    document: element.ownerDocument,
+    callRoot: element,
+    scopes: buildScopeIndex(element),
+    consumed: new Set(),
+  };
+
+  const { value } = translation;
+
+  if (typeof value === "string") {
+    if (element.localName === "title" && element.namespaceURI === HTML_NS) {
+      // A special case for the HTML title element whose content must be text.
+      element.textContent = value;
+    } else if (!reOverlay.test(value)) {
+      // Plain text: unreferenced old nodes simply leave the result.
+      element.textContent = value;
+    } else {
+      // Parse the translation's HTML using an inert template element and
+      // rebuild the content around the original named nodes.
+      const templateElement = element.ownerDocument.createElementNS(
+        HTML_NS,
+        "template"
+      );
+      templateElement.innerHTML = value;
+      const fragment = buildPreservedFragment(
+        templateElement.content,
+        context,
+        element
+      );
+      element.textContent = "";
+      element.appendChild(fragment);
+    }
+  }
+
+  // Reconcile the root's attributes even when value is null or when the
+  // translation defines no attributes: this releases overrides the current
+  // call no longer provides.
+  reconcileAttributes(element, translation, context);
+}
+
+/**
+ * Build the named-element scopes of a translation root from the DOM as it
+ * exists when the translation call starts.
+ *
+ * A `data-l10n-name` belongs to its nearest named ancestor; elements without
+ * a name don't establish scopes. Names are unique within a scope. The result
+ * maps every scope owner (the root and each named element) to its
+ * name -> element table.
+ *
+ * @param   {Element} rootElement
+ * @returns {Map<Element, Map<string, Element>>}
+ * @private
+ */
+function buildScopeIndex(rootElement) {
+  const scopes = new Map();
+  scopes.set(rootElement, new Map());
+
+  const walk = (node, scopeOwner) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType !== child.ELEMENT_NODE) {
+        continue;
+      }
+      if (child.hasAttribute(L10N_NAME_ATTR)) {
+        const name = child.getAttribute(L10N_NAME_ATTR);
+        scopes.get(scopeOwner).set(name, child);
+        scopes.set(child, new Map());
+        walk(child, child);
+      } else {
+        // Unnamed wrappers don't establish a scope.
+        walk(child, scopeOwner);
+      }
+    }
+  };
+
+  walk(rootElement, rootElement);
+  return scopes;
+}
+
+/**
+ * Sanitize translated markup into a fragment, reusing the original named
+ * nodes instead of cloning them.
+ *
+ * @param   {Node} fromNode - Parsed translation content.
+ * @param   {Object} context - Per-call translation context.
+ * @param   {Element} scopeOwner - Source element owning the current scope.
+ * @returns {DocumentFragment}
+ * @private
+ */
+function buildPreservedFragment(fromNode, context, scopeOwner) {
+  const result = context.document.createDocumentFragment();
+  const scope = context.scopes.get(scopeOwner);
+
+  for (const child of Array.from(fromNode.childNodes)) {
+    if (child.nodeType === child.TEXT_NODE) {
+      // Keep the translated text node.
+      result.appendChild(child);
+      continue;
+    }
+
+    if (child.nodeType !== child.ELEMENT_NODE) {
+      result.appendChild(createTextNodeFromTextContent(child));
+      continue;
+    }
+
+    if (child.hasAttribute(L10N_NAME_ATTR)) {
+      result.appendChild(
+        resolveNamedChild(child, context, scopeOwner, scope)
+      );
+      continue;
+    }
+
+    if (isElementAllowed(child)) {
+      // Safe wrappers are always freshly created, but their children are
+      // processed recursively so nested markup isn't flattened to text.
+      const cleanElement = context.document.createElementNS(
+        child.namespaceURI,
+        child.localName
+      );
+      cleanElement.appendChild(
+        buildPreservedFragment(child, context, scopeOwner)
+      );
+      result.appendChild(cleanElement);
+      continue;
+    }
+
+    console.warn(
+      `An element of forbidden type "${child.localName}" was found in ` +
+        "the translation. Only safe text-level elements and elements with " +
+        "data-l10n-name are allowed."
+    );
+
+    // Reject the whole subtree to its text content. Named descendants of
+    // this node are never extracted: they stay unreferenced and leave the
+    // result with the other old nodes.
+    result.appendChild(createTextNodeFromTextContent(child));
+  }
+
+  return result;
+}
+
+/**
+ * Resolve a translated named element against the source node of the current
+ * scope.
+ *
+ * A reference succeeds only when a source element of the same name still
+ * exists in this scope, hasn't been consumed yet, and matches the translated
+ * element's localName and namespaceURI. Any failure degrades the whole
+ * translated subtree to its text content.
+ *
+ * @param   {Element} translatedChild
+ * @param   {Object} context
+ * @param   {Element} scopeOwner
+ * @param   {Map<string, Element>} scope
+ * @returns {Node}
+ * @private
+ */
+function resolveNamedChild(translatedChild, context, scopeOwner, scope) {
+  const name = translatedChild.getAttribute(L10N_NAME_ATTR);
+  const sourceChild = scope.get(name);
+
+  if (!sourceChild) {
+    console.warn(`An element named "${name}" wasn't found in the source.`);
+    return createTextNodeFromTextContent(translatedChild);
+  }
+
+  if (context.consumed.has(sourceChild)) {
+    console.warn(
+      `An element named "${name}" was referenced more than once in the ` +
+        "translation. Each named element can only be used once."
+    );
+    return createTextNodeFromTextContent(translatedChild);
+  }
+
+  if (
+    sourceChild.localName !== translatedChild.localName ||
+    sourceChild.namespaceURI !== translatedChild.namespaceURI
+  ) {
+    console.warn(
+      `An element named "${name}" was found in the translation ` +
+        `but its type ${translatedChild.localName} didn't match the ` +
+        `element found in the source (${sourceChild.localName}).`
+    );
+    return createTextNodeFromTextContent(translatedChild);
+  }
+
+  // The reference is consumed so the same source node can't be matched again.
+  context.consumed.add(sourceChild);
+
+  if (sourceChild.hasAttribute(L10N_ID_ATTR)) {
+    // The matched control is an independent localization sub-root. The
+    // outer call may move it and contribute attributes, but must not
+    // translate its content or look for named descendants inside it.
+    reconcileAttributes(sourceChild, translatedChild, context);
+    return sourceChild;
+  }
+
+  // Recursively translate the original element's subtree. The original node
+  // is moved rather than cloned, so listeners and application properties are
+  // retained untouched.
+  const childFragment = buildPreservedFragment(
+    translatedChild,
+    context,
+    sourceChild
+  );
+  sourceChild.textContent = "";
+  sourceChild.appendChild(childFragment);
+  reconcileAttributes(sourceChild, translatedChild, context);
+  return sourceChild;
+}
+
+/**
+ * Reconcile the localizable attributes of one element for a single
+ * translation call.
+ *
+ * Application base values are captured before the first localization write
+ * and refreshed whenever the application changes an attribute between calls.
+ * The call root's past contributions are replaced wholesale; contributions
+ * from other roots (e.g. an independent nested sub-root) stay valid and take
+ * part in priority-based synthesis.
+ *
+ * @param   {Element} target
+ * @param   {Element|Object} fromElement - Parsed element or translation object.
+ * @param   {Object} context
+ * @private
+ */
+function reconcileAttributes(target, fromElement, context) {
+  const explicitlyAllowed = target.hasAttribute(L10N_ATTRS_ATTR)
+    ? target
+        .getAttribute(L10N_ATTRS_ATTR)
+        .split(",")
+        .map(i => i.trim())
+    : null;
+
+  let record = attributeRecords.get(target);
+  if (!record) {
+    record = {
+      bases: new Map(),
+      contributions: new Map(),
+      lastWritten: new Map(),
+    };
+    attributeRecords.set(target, record);
+  }
+
+  // 1. Detect application edits. Compare the current DOM value with the value
+  //    the localization last synthesized; a difference means the application
+  //    changed the attribute between calls and the new value becomes the base.
+  for (const [name, lastValue] of record.lastWritten) {
+    const currentValue = target.hasAttribute(name)
+      ? target.getAttribute(name)
+      : ABSENT;
+    if (currentValue !== lastValue) {
+      record.bases.set(name, currentValue);
+    }
+  }
+
+  // 2. Replace this call root's previous contributions on every attribute.
+  for (const contributors of record.contributions.values()) {
+    contributors.delete(context.callRoot);
+  }
+  for (const [name, contributors] of Array.from(record.contributions)) {
+    if (contributors.size === 0) {
+      record.contributions.delete(name);
+    }
+  }
+
+  // 3. Release overrides the application no longer authorizes through
+  //    data-l10n-attrs (or which otherwise stop being localizable).
+  for (const name of Array.from(record.contributions.keys())) {
+    if (!isAttrNameLocalizable(name, target, explicitlyAllowed)) {
+      record.contributions.delete(name);
+    }
+  }
+
+  // 4. Record the attributes offered by this translation call.
+  if (fromElement.attributes) {
+    for (const attr of Array.from(fromElement.attributes)) {
+      if (isAttrNameLocalizable(attr.name, target, explicitlyAllowed)) {
+        if (!record.contributions.has(attr.name)) {
+          record.contributions.set(attr.name, new Map());
+        }
+        record.contributions
+          .get(attr.name)
+          .set(context.callRoot, attr.value);
+      }
+    }
+  }
+
+  // 5. Synthesize the final attribute state.
+  const newLastWritten = new Map();
+  const attributeNames = new Set([
+    ...record.bases.keys(),
+    ...record.contributions.keys(),
+  ]);
+
+  for (const name of attributeNames) {
+    const contributors = record.contributions.get(name);
+    let desiredValue;
+
+    if (contributors && contributors.size > 0) {
+      // Capture the application base before the very first l10n override.
+      if (!record.bases.has(name)) {
+        record.bases.set(
+          name,
+          target.hasAttribute(name) ? target.getAttribute(name) : ABSENT
+        );
+      }
+      desiredValue = selectContribution(target, contributors);
+    } else if (record.bases.has(name)) {
+      // No localization owns the attribute anymore: reveal the base.
+      desiredValue = record.bases.get(name);
+    } else {
+      // Never owned by the localization: leave the application value alone.
+      continue;
+    }
+
+    if (desiredValue === ABSENT) {
+      if (target.hasAttribute(name)) {
+        target.removeAttribute(name);
+      }
+    } else if (
+      !target.hasAttribute(name) ||
+      target.getAttribute(name) !== desiredValue
+    ) {
+      target.setAttribute(name, desiredValue);
+    }
+
+    newLastWritten.set(name, desiredValue);
+  }
+
+  record.lastWritten = newLastWritten;
+}
+
+/**
+ * Pick the winning l10n value among the call roots contributing to one
+ * attribute.
+ *
+ * A nested sub-root's own contribution wins over any outer root; among outer
+ * roots the one nearest the target wins.
+ *
+ * @param   {Element} target
+ * @param   {Map<Element, string>} contributors
+ * @returns {string}
+ * @private
+ */
+function selectContribution(target, contributors) {
+  let winnerRoot = null;
+  let winnerValue = null;
+
+  for (const [root, value] of contributors) {
+    if (winnerRoot === null || hasHigherPriority(target, root, winnerRoot)) {
+      winnerRoot = root;
+      winnerValue = value;
+    }
+  }
+
+  return winnerValue;
+}
+
+function hasHigherPriority(target, candidate, current) {
+  if (candidate === target) {
+    return true;
+  }
+  if (current === target) {
+    return false;
+  }
+  // Only roots that actually contain the target can outrank another root.
+  if (!candidate.contains(target)) {
+    return false;
+  }
+  // Both contributing roots are ancestors of target: the nearer one wins.
+  return current.contains(candidate);
 }
 
 /**
@@ -261,7 +678,7 @@ function getNodeForNamedElement(sourceElement, translatedChild) {
   sourceElement.removeChild(sourceChild);
   // We can't currently guarantee that a translation won't remove
   // sourceChild from the element completely, which could break the app if
-  // it relies on an event handler attached to the sourceChild. Let's make
+  // it relies on an event handler attached to sourceChild. Let's make
   // this limitation explicit for now by breaking the identitiy of the
   // sourceChild by cloning it. This will destroy all event handlers
   // attached to sourceChild via addEventListener and via on<name>
@@ -302,7 +719,7 @@ function createTextNodeFromTextContent(element) {
  * Check if element is allowed in the translation.
  *
  * This method is used by the sanitizer when the translation markup contains
- * an element which is not present in the source code.
+ * an element which is not present in the source.
  *
  * @param   {Element} element
  * @returns {boolean}
@@ -359,7 +776,7 @@ function isAttrNameLocalizable(name, element, explicitlyAllowed = null) {
 
   // Special case for value on HTML inputs with type button, reset, submit
   if (
-    element.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+    element.namespaceURI === HTML_NS &&
     elemName === "input" &&
     attrName === "value"
   ) {
