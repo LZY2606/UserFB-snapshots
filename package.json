@@ -1,0 +1,9 @@
+{
+  "name": "directory-combobox-workbench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "baseline": "node task_support/run.mjs baseline",
+    "test": "node task_support/run.mjs target"
+  }
+}
