@@ -31,10 +31,10 @@ type WeakReferences = IfAvailable<WeakMap<any, any>> | IfAvailable<WeakSet<any>>
 export type WritableDraft<T> = T extends readonly any[]
 	? number extends T["length"]
 		? IsPlainArray<T> extends true
-			? Draft<T[number]>[]
-			: WritableNonArrayDraft<T>
-		: WritableNonArrayDraft<T>
-	: WritableNonArrayDraft<T>
+			? Draft<T[number]>[] & DraftMoveApi
+			: WritableNonArrayDraft<T> & DraftMoveApi
+		: WritableNonArrayDraft<T> & DraftMoveApi
+	: WritableNonArrayDraft<T> & DraftMoveApi
 
 /**
  * Distinguishes plain array types (`number[]`, `readonly string[]`, etc.) from
@@ -86,9 +86,57 @@ export type Immutable<T> = T extends PrimitiveType
 						: T
 
 export interface Patch {
-	op: "replace" | "remove" | "add"
+	op: "replace" | "remove" | "add" | "move"
 	path: (string | number)[]
 	value?: any
+	/**
+	 * For `move` patches only: root-relative path (array path plus the start
+	 * index) of the segment being moved. All indices — both `from` and the
+	 * trailing index of `path` — are interpreted against the array as it was
+	 * before the move.
+	 */
+	from?: (string | number)[]
+	/** For `move` patches only: number of consecutive elements moved. Defaults to 1. */
+	count?: number
+}
+
+/**
+ * Options for the opt-in array segment move API available on drafts once
+ * `enableMovePatches()` has been called.
+ *
+ * `fromPath` / `toPath` are root-relative paths to the source and target
+ * arrays (e.g. `["pages", 0, "blocks"]` or a dot-separated string).
+ * `fromIndex` and `toIndex` are interpreted against the arrays before the
+ * move; a same-array move to the right is normalized automatically, and a
+ * target insertion point inside the moved range is a no-op.
+ */
+export interface MoveOptions {
+	fromPath: PatchPathLike
+	fromIndex: number
+	count?: number
+	toPath: PatchPathLike
+	toIndex: number
+}
+
+/** A path accepted by the move API: an array of keys or a dot-separated string. */
+export type PatchPathLike = readonly (string | number)[] | string
+
+/**
+ * The auxiliary `move` API exposed on every draft proxy when the move patch
+ * plugin is enabled. It can be called with an options object or with the five
+ * positional arguments `(fromPath, fromIndex, count, toPath, toIndex)`.
+ */
+export interface DraftMoveApi {
+	move(options: MoveOptions): void
+	move(
+		fromPath: PatchPathLike,
+		fromIndex: number,
+		count: number,
+		toPath: PatchPathLike,
+		toIndex: number
+	): void
+	/** Tuple form: `move([fromPath, fromIndex, count, toPath, toIndex])`. */
+	move(tuple: [PatchPathLike, number, number, PatchPathLike, number]): void
 }
 
 export type PatchListener = (patches: Patch[], inversePatches: Patch[]) => void

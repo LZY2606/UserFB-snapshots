@@ -15,6 +15,7 @@ import {
 	isSet,
 	isMap,
 	loadPlugin,
+	getPlugin,
 	ArchType,
 	die,
 	isDraft,
@@ -29,7 +30,9 @@ import {
 	CONSTRUCTOR,
 	PluginPatches,
 	isArray,
-	PROTOTYPE
+	PROTOTYPE,
+	PluginMove,
+	isPluginLoaded
 } from "../internal"
 
 export function enablePatches() {
@@ -137,6 +140,7 @@ export function enablePatches() {
 	const REPLACE = "replace"
 	const ADD = "add"
 	const REMOVE = "remove"
+	const MOVE = "move"
 
 	function generatePatches_(
 		state: ImmerState,
@@ -184,6 +188,20 @@ export function enablePatches() {
 		patches: Patch[],
 		inversePatches: Patch[]
 	) {
+		// Arrays touched by the opt-in move API encode the entire relocation
+		// with a single explicit `move` patch (the forward/inverse records are
+		// assembled into the scope patch lists afterwards). Positional
+		// replace/add/remove diffs would duplicate the relocation, and the
+		// base/copy inversion below assumes ordinary length changes. Nested
+		// patches of moved children are generated independently at their final
+		// paths and survive this early return.
+		if (
+			isPluginLoaded(PluginMove) &&
+			getPlugin(PluginMove).hasMoveOps(state)
+		) {
+			return
+		}
+
 		let {base_, assigned_} = state
 		let copy_ = state.copy_!
 
@@ -335,6 +353,31 @@ export function enablePatches() {
 		})
 	}
 
+	/**
+	 * Orders the final patch lists after all per-state generation:
+	 *
+	 * - Forward `move` patches (in call order) go FIRST, so that nested
+	 *   patches emitted afterwards — whose paths already point at final
+	 *   positions — are applied to the relocated array.
+	 * - Move inverses (in reverse call order) go LAST, after the inverses of
+	 *   nested edits (which reference final positions), so applying the
+	 *   inverse batch undoes child edits before undoing the relocation.
+	 */
+	function assemblePatches_(scope: ImmerScope): void {
+		const records = scope.moveRecords_
+		if (!records || records.length === 0) return
+		const movePatches = records.map(record => record.forward)
+		const moveInversePatches = records
+			.slice()
+			.reverse()
+			.map(record => record.inverse)
+		scope.patches_ = [...movePatches, ...(scope.patches_ ?? [])]
+		scope.inversePatches_ = [
+			...(scope.inversePatches_ ?? []),
+			...moveInversePatches
+		]
+	}
+
 	function applyPatches_<T>(draft: T, patches: readonly Patch[]): T {
 		patches.forEach(patch => {
 			const {path, op} = patch
@@ -405,6 +448,13 @@ export function enablePatches() {
 						default:
 							return delete base[key]
 					}
+				case MOVE:
+					// Range/segment relocation with pre-move coordinates.
+					// The Move plugin owns validation and the hole-preserving
+					// permutation; it validates the whole plan before writing.
+					if (!isPluginLoaded(PluginMove)) die(errorOffset + 1, op)
+					getPlugin(PluginMove).applyMovePatch(draft, patch)
+					return draft
 				default:
 					die(errorOffset + 1, op)
 			}
@@ -441,6 +491,7 @@ export function enablePatches() {
 		applyPatches_,
 		generatePatches_,
 		generateReplacementPatches_,
-		getPath
+		getPath,
+		assemblePatches_
 	})
 }

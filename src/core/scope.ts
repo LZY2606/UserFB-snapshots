@@ -11,7 +11,10 @@ import {
 	PluginMapSet,
 	PluginPatches,
 	ArrayMethodsPlugin,
-	PluginArrayMethods
+	PluginArrayMethods,
+	MovePlugin,
+	PluginMove,
+	MoveRecord
 } from "../internal"
 
 /** Each scope represents a `produce` call. */
@@ -22,6 +25,8 @@ export interface ImmerScope {
 	patchPlugin_?: PatchesPlugin
 	mapSetPlugin_?: MapSetPlugin
 	arrayMethodsPlugin_?: ArrayMethodsPlugin
+	movePlugin_?: MovePlugin
+	moveRecords_?: MoveRecord[]
 	canAutoFreeze_: boolean
 	drafts_: ImmerState[]
 	parent_?: ImmerScope
@@ -49,12 +54,14 @@ let createScope = (
 	unfinalizedDrafts_: 0,
 	handledSet_: undefined,
 	processedForPatches_: undefined,
+	moveRecords_: [],
 	mapSetPlugin_: isPluginLoaded(PluginMapSet)
 		? getPlugin(PluginMapSet)
 		: undefined,
 	arrayMethodsPlugin_: isPluginLoaded(PluginArrayMethods)
 		? getPlugin(PluginArrayMethods)
-		: undefined
+		: undefined,
+	movePlugin_: isPluginLoaded(PluginMove) ? getPlugin(PluginMove) : undefined
 })
 
 export function usePatchesInScope(

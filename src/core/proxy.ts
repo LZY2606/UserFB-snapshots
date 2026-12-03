@@ -22,7 +22,8 @@ import {
 	ENUMERABLE,
 	VALUE,
 	isArray,
-	isArrayIndex
+	isArrayIndex,
+	MoveRecord
 } from "../internal"
 
 interface ProxyBaseState extends ImmerBaseState {
@@ -45,6 +46,10 @@ export interface ProxyArrayState extends ProxyBaseState {
 	operationMethod?: string
 	allIndicesReassigned_?: boolean
 	baseRefs_?: Set<any>
+	/** Move records (from the move patch plugin) that relocated this array's slots. */
+	moveOps_?: MoveRecord[]
+	/** Set by the move engine whenever a slot permutation relocated base refs. */
+	moveRelocated_?: boolean
 }
 
 type ProxyState = ProxyObjectState | ProxyArrayState
@@ -122,6 +127,14 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			if (arrayPlugin?.isArrayOperationMethod(prop)) {
 				return arrayPlugin.createMethodInterceptor(state, prop)
 			}
+		}
+
+		// Opt-in array segment move auxiliary API (`draft.move(...)`).
+		// Installed by enableMovePatches(); the interceptor resolves the
+		// root-relative source/target paths itself.
+		const movePlugin = state.scope_.movePlugin_
+		if (movePlugin?.isMoveApi(prop)) {
+			return movePlugin.createMoveInterceptor(state, prop as string)
 		}
 
 		const source = latest(state)
@@ -331,7 +344,11 @@ function peek(draft: Drafted, prop: PropertyKey) {
 function isRelocatedBaseRef(state: ImmerState, prop: PropertyKey, value: any) {
 	if (
 		state.type_ !== ArchType.Array ||
-		!(state as ProxyArrayState).allIndicesReassigned_ ||
+		!(
+			(state as ProxyArrayState).allIndicesReassigned_ ||
+			(state as ProxyArrayState).moveRelocated_ ||
+			(state as ProxyArrayState).moveOps_?.length
+		) ||
 		!isDraftable(value) ||
 		value[DRAFT_STATE]
 	) {

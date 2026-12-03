@@ -1,9 +1,11 @@
 // @flow
 
 export interface Patch {
-	op: "replace" | "remove" | "add";
+	op: "replace" | "remove" | "add" | "move";
 	path: (string | number)[];
 	value?: any;
+	from?: (string | number)[];
+	count?: number;
 }
 
 export type PatchListener = (patches: Patch[], inversePatches: Patch[]) => void

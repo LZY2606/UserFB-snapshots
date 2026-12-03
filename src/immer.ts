@@ -7,13 +7,6 @@ import {
 } from "./internal"
 
 export {
-	Draft,
-	WritableDraft,
-	WritableNonArrayDraft,
-	Immutable,
-	Patch,
-	PatchListener,
-	Producer,
 	original,
 	current,
 	isDraft,
@@ -21,7 +14,20 @@ export {
 	isModified,
 	NOTHING as nothing,
 	DRAFTABLE as immerable,
-	freeze,
+	freeze
+} from "./internal"
+
+export type {
+	Draft,
+	WritableDraft,
+	WritableNonArrayDraft,
+	Immutable,
+	Patch,
+	MoveOptions,
+	DraftMoveApi,
+	PatchPathLike,
+	PatchListener,
+	Producer,
 	Objectish,
 	StrictMode
 } from "./internal"
@@ -123,3 +129,4 @@ export {Immer}
 export {enablePatches} from "./plugins/patches"
 export {enableMapSet} from "./plugins/mapset"
 export {enableArrayMethods} from "./plugins/arrayMethods"
+export {enableMovePatches} from "./plugins/move"

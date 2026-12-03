@@ -52,6 +52,10 @@ export function processResult(result: any, scope: ImmerScope) {
 		result = finalize(scope, baseDraft)
 	}
 
+	// Order explicit move patches ahead of nested patches that reference the
+	// post-move positions (and move inverses after their nested inverses).
+	scope.patchPlugin_?.assemblePatches_?.(scope)
+
 	if (shouldAutoFreeze(scope)) {
 		freezeDraftCopies(scope)
 		freeze(result, true)
@@ -258,7 +262,8 @@ function generatePatchesAndFinalize(state: ImmerState, rootScope: ImmerScope) {
 		!state.finalized_ &&
 		(state.type_ === ArchType.Set ||
 			(state.type_ === ArchType.Array &&
-				(state as ProxyArrayState).allIndicesReassigned_) ||
+				((state as ProxyArrayState).allIndicesReassigned_ ||
+					(state as ProxyArrayState).moveOps_?.length)) ||
 			(state.assigned_?.size ?? 0) > 0)
 
 	if (shouldFinalize) {
