@@ -1,0 +1,18 @@
+{
+  "repo": "Chlumsky/msdfgen",
+  "commit": "ec84cd53590bb114c5a7fa4fe7be5adafec6276a",
+  "license": "MIT",
+  "archived_paths": [
+    "LICENSE.txt",
+    "msdfgen.h",
+    "core"
+  ],
+  "archive_sha256": "46bea5524189bca067b4b4130d2c7ebb85d6771ff9f84c0258713d4b03762213",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.cpp"
+  ]
+}
