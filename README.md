@@ -349,6 +349,53 @@ To store attachments, listen for the `trix-attachment-add` event. Upload the att
 
 If you don’t want to accept dropped or pasted files, call `preventDefault()` on the `trix-file-accept` event, which Trix dispatches just before the `trix-attachment-add` event.
 
+## Replacing an Attachment’s File
+
+Use `editor.replaceAttachmentFile(logicalId, file)` to swap the file behind an attachment that is already in the document. The attachment keeps its single character position, caption, presentation, surrounding text, block structure and selection; only the underlying file changes. `logicalId` is the `attachment.id` exposed when the attachment first entered the editor (the `id` of the object you receive from `trix-attachment-add`), and `file` is a browser `File`.
+
+The call returns an upload **ticket**, or `null` when no attachment with that logical id is currently in the document (in which case nothing changes). Each replacement is recorded as its own, non-consolidated undo step, so the editor’s normal undo/redo moves between file versions. A replacement and its undo/redo never fire `trix-attachment-add` or `trix-attachment-remove`; genuine insertions and deletions still emit those events. The `ManagedAttachment` wrapper object and its `id` stay stable across replacements.
+
+```js
+element.addEventListener("trix-attachment-replace", (event) => {
+  const { attachment, ticket } = event // attachment is the same stable wrapper object
+  uploadFile(attachment.file, {
+    progress: (value) => ticket.progress(value),
+    success: ({ url, href }) => ticket.complete({ url, href }),
+    failure: (message) => ticket.fail(message),
+  })
+})
+
+// Later, e.g. from a "replace file" menu item:
+const ticket = editor.replaceAttachmentFile(attachment.id, newFile)
+if (ticket === null) {
+  // The attachment is no longer in the document.
+}
+```
+
+The ticket exposes read-only `logicalId` and `version`, plus three methods that each return a boolean indicating whether the update was accepted:
+
+* `ticket.progress(value)` accepts only finite numbers from `0` to `100`.
+* `ticket.complete({ url, href })` requires both `url` and `href` to be non-empty strings; on success the progress becomes `100`.
+* `ticket.fail(message)` accepts a non-empty error string.
+
+A version starts `pending` and can transition once to either `ready` or `failed`. Updates after a terminal state, invalid arguments, and calls on a ticket that is no longer reachable (see below) all return `false` with no effect. Trix never performs the upload itself.
+
+`version` is unique within the editor and never changes as the version travels through undo/redo. Redoing a replacement does not ask your application to upload again: a version that settled while hidden keeps its result, and it is displayed again when history returns to it.
+
+Read the currently displayed version at any time with `editor.getAttachmentFileState(logicalId)`, which returns an independent snapshot:
+
+```js
+editor.getAttachmentFileState(logicalId)
+// { logicalId, version, status, filename, filesize, contentType,
+//   progress, url, href, error }
+```
+
+`status` is `"pending"`, `"ready"` or `"failed"`; `url`, `href` and `error` are `null` when unset. A pending replacement never inherits the previous file’s links, and a failed replacement keeps the new file’s information and error instead of rolling back to the old file. An attachment that was inserted already carrying a link is treated as the ready initial version, so its original filename and links are restored when you undo back to it.
+
+Settling a version never adds an undo entry, clears the redo stack, or changes caption history. Settling the version that is currently visible updates the attachment’s display and fires the normal `trix-change` notification; settling a version hidden elsewhere in history is accepted silently and fires no change event.
+
+History branches work as you would expect: undo a replacement and then replace with a different file discards the redo branch. Tickets owned by that discarded branch become permanently invalid — even if a later file reuses the same name — while still-reachable versions continue to settle normally. Deleting an attachment keeps ordinary undo semantics; settling one of its versions while it is deleted only updates the restorable version and never re-inserts it. Calling `editor.loadDocument`, `editor.loadHTML` or `editor.loadJSON` starts a new document and invalidates every ticket from the previous one.
+
 ## Previewing Attached Files
 
 Trix automatically previews attached image files. To determine whether or not to preview an attached file, Trix compares the file's content type against the [Trix.Attachment.previewablePattern](./src/trix/models/attachment.js#L7). By default, Trix will preview the following content types:
@@ -685,6 +732,8 @@ The `<trix-editor>` element emits several events which you can use to observe an
 * `trix-attachment-edit` fires after an attachment is edited in the document. You can access the Trix attachment object through the `attachment` property on the event.
 
 * `trix-attachment-remove` fires when an attachment is removed from the document. You can access the Trix attachment object through the `attachment` property on the event. You may wish to use this event to clean up remotely stored files.
+
+* `trix-attachment-replace` fires once, immediately after `editor.replaceAttachmentFile` swaps in a new file version. The event carries the stable `attachment` wrapper and the upload `ticket` for that version. It does not fire again on undo/redo, and replacing a file never fires `trix-attachment-add` or `trix-attachment-remove`. See [Replacing an Attachment’s File](#replacing-an-attachments-file).
 
 * `trix-action-invoke` fires when a Trix action is invoked. You can access the `<trix-editor>` element through the event's `target` property, the element responsible for invoking the action through the `invokingElement` property, and the action's name through the `actionName` property. The `trix-action-invoke` event will only fire for [custom](#invoking-external-custom-actions) actions and not for [built-in](#invoking-internal-trix-actions).
 

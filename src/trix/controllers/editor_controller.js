@@ -80,6 +80,9 @@ export default class EditorController extends Controller {
 
     this.attachmentManager = new AttachmentManager(this.composition.getAttachments())
     this.attachmentManager.delegate = this
+    this.attachmentManager.setDocumentProvider((logicalId) =>
+      this.composition.getAttachmentByLogicalId(logicalId)
+    )
 
     this.inputController =
       config.input.getLevel() === 2
@@ -148,6 +151,22 @@ export default class EditorController extends Controller {
   compositionDidAddAttachment(attachment) {
     const managedAttachment = this.attachmentManager.manageAttachment(attachment)
     return this.notifyEditorElement("attachment-add", { attachment: managedAttachment })
+  }
+
+  compositionDidReplaceAttachmentFile(attachment, ticket) {
+    // manageAttachment keeps the wrapper object stable and just re-points it at
+    // the new file version. Fires once per explicit replacement; undo/redo
+    // replay the document without dispatching this event.
+    const managedAttachment = this.attachmentManager.manageAttachment(attachment)
+    return this.notifyEditorElement("attachment-replace", { attachment: managedAttachment, ticket })
+  }
+
+  compositionDidShowAttachmentVersion() {
+    // A version returning to the screen (undo/redo after a replacement) may
+    // have settled while hidden. Clear cached views so its progress, links or
+    // failure render correctly. The pending render already emits the normal
+    // change notification.
+    return this.compositionController.clearViewCache()
   }
 
   compositionDidEditAttachment(attachment) {
@@ -521,6 +540,7 @@ export default class EditorController extends Controller {
       case "attachment-add":
       case "attachment-edit":
       case "attachment-remove":
+      case "attachment-replace":
         this.updateInputElement()
         break
     }

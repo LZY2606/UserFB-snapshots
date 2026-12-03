@@ -1,17 +1,37 @@
 import "trix/models/attachment"
 import BasicObject from "trix/core/basic_object"
 
+// Public, stable wrapper for a logical attachment. The wrapper object and its
+// id never change when the underlying file is replaced; every property access
+// resolves to the file version currently displayed in the document so callers
+// always observe live state.
 export default class ManagedAttachment extends BasicObject {
-  constructor(attachmentManager, attachment) {
+  constructor(attachmentManager, attachment, logicalId = attachment.id) {
     super(...arguments)
     this.attachmentManager = attachmentManager
-    this.attachment = attachment
-    this.id = this.attachment.id
-    this.file = this.attachment.file
+    this.logicalId = logicalId
+    this.id = logicalId
+    this.lastAttachment = attachment
+  }
+
+  get attachment() {
+    // Resolve the live file version while the attachment is in the document;
+    // fall back to the last known version after it is unmanaged (e.g. a real
+    // removal the application keeps a reference to).
+    const attachment = this.attachmentManager.currentAttachmentForLogicalId(this.logicalId)
+    if (attachment) this.lastAttachment = attachment
+    return attachment || this.lastAttachment
+  }
+
+  get file() {
+    return this.attachment?.file
   }
 
   remove() {
-    return this.attachmentManager.requestRemovalOfAttachment(this.attachment)
+    const attachment = this.attachment
+    if (attachment) {
+      return this.attachmentManager.requestRemovalOfAttachment(attachment)
+    }
   }
 }
 
@@ -36,4 +56,3 @@ ManagedAttachment.proxyMethod("attachment.setFile")
 ManagedAttachment.proxyMethod("attachment.releaseFile")
 ManagedAttachment.proxyMethod("attachment.getUploadProgress")
 ManagedAttachment.proxyMethod("attachment.setUploadProgress")
-

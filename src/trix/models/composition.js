@@ -5,6 +5,7 @@ import BasicObject from "trix/core/basic_object"
 import Text from "trix/models/text"
 import Block from "trix/models/block"
 import Attachment from "trix/models/attachment"
+import AttachmentVersionStore from "trix/models/attachment_version_store"
 import Document from "trix/models/document"
 import HTMLParser from "trix/models/html_parser"
 import LineBreakInsertion from "trix/models/line_break_insertion"
@@ -31,12 +32,14 @@ export default class Composition extends BasicObject {
     this.attachments = []
     this.currentAttributes = {}
     this.revision = 0
+    this.attachmentVersionStore = new AttachmentVersionStore(this)
   }
 
   setDocument(document) {
     if (!document.isEqualTo(this.document)) {
+      const previousDocument = this.document
       this.document = document
-      this.refreshAttachments()
+      this.refreshAttachments(previousDocument)
       this.revision++
       return this.delegate?.compositionDidChangeDocument?.(document)
     }
@@ -56,6 +59,13 @@ export default class Composition extends BasicObject {
     this.setDocument(document != null ? document : new Document())
     this.setSelection(selectedRange != null ? selectedRange : [ 0, 0 ])
     return this.delegate?.compositionDidLoadSnapshot?.()
+  }
+
+  // Starting a brand-new document (loadDocument/loadHTML/loadJSON) discards
+  // the previous document's history, so every outstanding ticket dies.
+  // Undo/redo deliberately do not call this.
+  invalidateAttachmentVersions() {
+    return this.attachmentVersionStore.invalidateAll()
   }
 
   // Responder protocol
@@ -664,31 +674,86 @@ export default class Composition extends BasicObject {
     return this.attachments.slice(0)
   }
 
-  refreshAttachments() {
+  // Resolves the currently displayed file version for a logical attachment by
+  // its stable logical id (the id exposed when it was first inserted).
+  getAttachmentByLogicalId(logicalId) {
+    return this.attachments.find((attachment) => attachment.trixLogicalId === logicalId) || null
+  }
+
+  refreshAttachments(previousDocument = this.document) {
     const attachments = this.document.getAttachments()
-    const { added, removed } = summarizeArrayChange(this.attachments, attachments)
+    const previousAttachments = previousDocument.getAttachments()
+    const { added, removed } = summarizeArrayChange(previousAttachments, attachments)
     this.attachments = attachments
 
     Array.from(removed).forEach((attachment) => {
-      attachment.delegate = null
-      this.delegate?.compositionDidRemoveAttachment?.(attachment)
+      // A version swap (replacement, undo or redo) removes one file version
+      // and adds another under the same logical attachment. It is neither a
+      // real insertion nor a real removal, so no attachment events fire. The
+      // outgoing version loses its delegate so a settlement while it is hidden
+      // cannot touch the live display; it keeps its upload state for history.
+      if (this.isAttachmentVersionSwap(attachment, attachments)) {
+        attachment.delegate = null
+      } else {
+        attachment.delegate = null
+        this.attachmentVersionStore.attachmentWasRemoved(attachment)
+        this.delegate?.compositionDidRemoveAttachment?.(attachment)
+      }
     })
 
     return (() => {
       const result = []
 
       Array.from(added).forEach((attachment) => {
+        this.attachmentVersionStore.registerAttachment(attachment)
         attachment.delegate = this
-        result.push(this.delegate?.compositionDidAddAttachment?.(attachment))
+        if (this.isAttachmentVersionSwap(attachment, previousAttachments)) {
+          // The version may have settled (progress/complete/fail) while it was
+          // hidden, so drop any cached view before it is rendered again.
+          this.delegate?.compositionDidShowAttachmentVersion?.(attachment)
+        } else {
+          result.push(this.delegate?.compositionDidAddAttachment?.(attachment))
+        }
       })
 
       return result
     })()
   }
 
+  isAttachmentVersionSwap(attachment, otherAttachments) {
+    const logicalId = attachment.trixLogicalId
+    return logicalId != null && otherAttachments.some((other) =>
+      other !== attachment && other.trixLogicalId === logicalId
+    )
+  }
+
+  // Replaces the file backing an existing logical attachment while keeping the
+  // attachment's single character position, caption, presentation, surrounding
+  // text, block structure and selection. Records its own undo entry, never
+  // consolidated with adjacent typing, and returns an upload ticket.
+  replaceAttachmentFile(logicalId, file) {
+    const currentAttachment = this.getAttachmentByLogicalId(logicalId)
+    if (!currentAttachment || !this.attachmentVersionStore.attachmentIsTracked(logicalId)) {
+      return null
+    }
+
+    const prepared = this.attachmentVersionStore.prepareReplacement(logicalId, file)
+    if (!prepared) return null
+
+    const { ticket, attachment } = prepared
+    this.setDocument(this.document.replaceAttachment(currentAttachment, attachment))
+    this.delegate?.compositionDidReplaceAttachmentFile?.(attachment, ticket)
+    return ticket
+  }
+
+  getAttachmentFileState(logicalId) {
+    return this.attachmentVersionStore.getFileState(logicalId)
+  }
+
   // Attachment delegate
 
   attachmentDidChangeAttributes(attachment) {
+    this.attachmentVersionStore.reconcileAttachment(attachment)
     this.revision++
     return this.delegate?.compositionDidEditAttachment?.(attachment)
   }

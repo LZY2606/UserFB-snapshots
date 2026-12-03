@@ -25,6 +25,15 @@ export default class ObjectView extends BasicObject {
     return this.findViewForObject(object)?.invalidate()
   }
 
+  // Clears every cached view. Used when a file version that may have settled
+  // while hidden is brought back on screen: ancestor block/text views cache
+  // whole built subtrees under their own stable ids, so dropping only the
+  // attachment's cached view would still leave stale nodes in a cached parent.
+  // A full render always follows, so correctness is unaffected.
+  clearViewCache() {
+    this.viewCache = {}
+  }
+
   findOrCreateCachedChildView(viewClass, object, options) {
     let view = this.getCachedViewForObject(object)
     if (view) {

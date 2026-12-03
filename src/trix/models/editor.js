@@ -31,6 +31,7 @@ export default class Editor {
 
   loadSnapshot(snapshot) {
     this.undoManager = new UndoManager(this.composition)
+    this.composition.invalidateAttachmentVersions()
     return this.composition.loadSnapshot(snapshot)
   }
 
@@ -74,6 +75,26 @@ export default class Editor {
 
   insertFiles(files) {
     return this.composition.insertFiles(files)
+  }
+
+  // Replaces the file of an existing attachment in place, keeping its position,
+  // caption and presentation, and records an independent, non-consolidated
+  // undo step. Returns the upload ticket for the new file version, or null when
+  // no attachment with the given logical id is currently in the document.
+  replaceAttachmentFile(logicalId, file) {
+    // Trix undo entries snapshot the document *before* the edit, so the entry
+    // must be recorded first. A missing attachment changes nothing.
+    if (this.composition.getAttachmentFileState(logicalId) == null) {
+      return null
+    }
+    this.recordUndoEntry("Replace Attachment File", { context: logicalId })
+    return this.composition.replaceAttachmentFile(logicalId, file)
+  }
+
+  // Returns an independent snapshot of the currently visible file version for a
+  // logical attachment, or null when it is not in the current document.
+  getAttachmentFileState(logicalId) {
+    return this.composition.getAttachmentFileState(logicalId)
   }
 
   insertHTML(html) {

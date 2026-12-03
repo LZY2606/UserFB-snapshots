@@ -167,6 +167,13 @@ export default class Text extends TrixObject {
     return attachment
   }
 
+  replaceAttachment(attachment, nextAttachment) {
+    const pieces = this.pieceList.toArray().map((piece) =>
+      piece.attachment === attachment ? piece.copyWithAttachment(nextAttachment) : piece
+    )
+    return new this.constructor(pieces)
+  }
+
   getRangeOfAttachment(attachment) {
     const attachmentAndPosition = this.getAttachmentAndPositionById(attachment.id)
     const position = attachmentAndPosition.position

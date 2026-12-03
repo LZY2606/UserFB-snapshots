@@ -614,6 +614,26 @@ export default class Document extends TrixObject {
     }
   }
 
+  // Swaps the attachment backing one logical attachment position for a
+  // different file version. Block structure, surrounding text and the piece's
+  // caption/presentation attributes are all preserved.
+  replaceAttachment(attachment, nextAttachment) {
+    return new this.constructor(
+      this.blockList.editObjectAtIndex(this.getBlockIndexOfAttachment(attachment), (block) =>
+        block.copyWithText(block.text.replaceAttachment(attachment, nextAttachment))
+      )
+    )
+  }
+
+  getBlockIndexOfAttachment(attachment) {
+    const blocks = this.blockList.toArray()
+    for (let index = 0; index < blocks.length; index++) {
+      if (blocks[index].text.getRangeOfAttachment(attachment)) {
+        return index
+      }
+    }
+  }
+
   getAttachmentPieces() {
     let attachmentPieces = []
     this.blockList.eachObject(({ text }) => attachmentPieces = attachmentPieces.concat(text.getAttachmentPieces()))

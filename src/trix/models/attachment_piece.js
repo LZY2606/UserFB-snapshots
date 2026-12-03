@@ -40,6 +40,13 @@ export default class AttachmentPiece extends Piece {
     return this.attachment
   }
 
+  // Returns an equivalent piece backed by a different file version of the same
+  // logical attachment. Only piece-level attributes (caption, presentation)
+  // carry over; the previous version's links never leak onto a pending file.
+  copyWithAttachment(attachment) {
+    return new this.constructor(attachment, this.attributes.slice(this.constructor.permittedAttributes))
+  }
+
   isSerializable() {
     return !this.attachment.isPending()
   }

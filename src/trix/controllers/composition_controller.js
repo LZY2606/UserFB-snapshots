@@ -94,6 +94,10 @@ export default class CompositionController extends BasicObject {
     return this.documentView.invalidateViewForObject(object)
   }
 
+  clearViewCache() {
+    return this.documentView.clearViewCache()
+  }
+
   isViewCachingEnabled() {
     return this.documentView.isViewCachingEnabled()
   }
