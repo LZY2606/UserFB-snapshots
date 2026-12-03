@@ -74,24 +74,52 @@ func createClosure(fn interface{}) (func(args ...interface{}) (interface{}, erro
 	}, nil
 }
 
+// closureEntry is a function that can be called remotely through CallClosure.
+// If group is set the closure belongs to a CallbackGroup and is only callable
+// over the link the group was bound to, for as long as the group is open.
+type closureEntry struct {
+	call  func(args ...interface{}) (interface{}, error)
+	group *CallbackGroup
+}
+
 type closureManager struct {
 	closuresLock sync.Mutex
-	closures     map[string]func(args ...interface{}) (interface{}, error)
+	closures     map[string]*closureEntry
+
+	// groups bound through this manager, keyed by the link they are bound to.
+	// Keeping the link here (rather than reading it from the group while
+	// holding this lock) avoids a lock-order inversion with the group lock.
+	groups map[*CallbackGroup]string
+
+	// links that have already gone away, so that groups bound concurrently
+	// with a disconnect are still sealed.
+	closedLinks map[string]bool
 }
 
 func (m *closureManager) CallClosure(ctx context.Context, closureID string, args []interface{}) (interface{}, error) {
 	m.closuresLock.Lock()
-	closure, ok := m.closures[closureID]
-	if !ok {
-		m.closuresLock.Unlock()
+	entry, ok := m.closures[closureID]
+	m.closuresLock.Unlock()
 
+	if !ok {
 		return nil, ErrClosureDoesNotExist
 	}
-	m.closuresLock.Unlock()
+
+	if entry.group != nil {
+		linkID, _ := ctx.Value(LinkIDContextKey).(string)
+
+		// Entering is checked against the group's binding and closed state.
+		// The group lock is released before the user function runs so that
+		// callbacks may call RPCs or close their own group.
+		if err := entry.group.enter(linkID); err != nil {
+			return nil, err
+		}
+		defer entry.group.leave()
+	}
 
 	var c context.Context = ctx
 
-	return closure(append([]interface{}{c}, args...)...)
+	return entry.call(append([]interface{}{c}, args...)...)
 }
 
 func registerClosure(m *closureManager, fn interface{}) (string, func(), error) {
@@ -103,7 +131,7 @@ func registerClosure(m *closureManager, fn interface{}) (string, func(), error) 
 	closureID := uuid.New().String()
 
 	m.closuresLock.Lock()
-	m.closures[closureID] = cls
+	m.closures[closureID] = &closureEntry{call: cls}
 	m.closuresLock.Unlock()
 
 	return closureID, func() {
@@ -111,4 +139,79 @@ func registerClosure(m *closureManager, fn interface{}) (string, func(), error) 
 		delete(m.closures, closureID)
 		m.closuresLock.Unlock()
 	}, nil
+}
+
+// registerGroupEntry makes a CallbackGroup function callable through
+// CallClosure. The ID is stable for the lifetime of the group, so the entry
+// stays resolvable after the group has closed and can report
+// ErrCallbackGroupClosed instead of a missing method.
+func registerGroupEntry(m *closureManager, group *CallbackGroup, entry *callbackEntry) error {
+	if entry == nil {
+		return ErrCallbackNotRegistered
+	}
+
+	m.closuresLock.Lock()
+	_, exists := m.closures[entry.id]
+	m.closuresLock.Unlock()
+
+	if exists {
+		return nil
+	}
+
+	cls, err := createClosure(entry.fn.Interface())
+	if err != nil {
+		return err
+	}
+
+	m.closuresLock.Lock()
+	if _, exists := m.closures[entry.id]; !exists {
+		m.closures[entry.id] = &closureEntry{call: cls, group: group}
+	}
+	m.closuresLock.Unlock()
+
+	return nil
+}
+
+// unbindGroup stops tracking group once it is closed so that the group and
+// the manager do not keep each other alive.
+func (m *closureManager) unbindGroup(group *CallbackGroup) {
+	m.closuresLock.Lock()
+	delete(m.groups, group)
+	m.closuresLock.Unlock()
+}
+
+// bindGroup records that group is bound to linkID through this manager's link
+// so that the group can be sealed when the link goes away.
+func (m *closureManager) bindGroup(group *CallbackGroup, linkID string) {
+	m.closuresLock.Lock()
+	if _, ok := m.closedLinks[linkID]; ok {
+		m.closuresLock.Unlock()
+
+		group.seal()
+
+		return
+	}
+
+	m.groups[group] = linkID
+	m.closuresLock.Unlock()
+}
+
+// sealLink irreversibly closes every callback group bound to linkID. Callbacks
+// that already entered are still allowed to return.
+func (m *closureManager) sealLink(linkID string) {
+	m.closuresLock.Lock()
+	m.closedLinks[linkID] = true
+
+	groups := make([]*CallbackGroup, 0, len(m.groups))
+	for group, boundLinkID := range m.groups {
+		if boundLinkID == linkID {
+			groups = append(groups, group)
+			delete(m.groups, group)
+		}
+	}
+	m.closuresLock.Unlock()
+
+	for _, group := range groups {
+		group.seal()
+	}
 }

@@ -27,9 +27,32 @@ type key int
 
 const (
 	RemoteIDContextKey key = iota
+	LinkIDContextKey
 
 	DefaultResponseBufferLen = 1024
 )
+
+// recoverableCallError marks an error that should be reported to the caller as
+// an error response instead of tearing down the whole link.
+type recoverableCallError struct {
+	err error
+}
+
+func (e *recoverableCallError) Error() string {
+	return e.err.Error()
+}
+
+func (e *recoverableCallError) Unwrap() error {
+	return e.err
+}
+
+func recoverable(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &recoverableCallError{err: err}
+}
 
 type Message[T any] struct {
 	Request  *T `json:"request"`
@@ -83,7 +106,9 @@ func NewRegistry[R, T any]( // Type of remote RPCs to implement, type of nested 
 		local,
 		&closureManager{
 			closuresLock: sync.Mutex{},
-			closures:     map[string]func(args ...interface{}) (interface{}, error){},
+			closures:     map[string]*closureEntry{},
+			groups:       map[*CallbackGroup]string{},
+			closedLinks:  map[string]bool{},
 		},
 	}, *new(R), map[string]R{}, &sync.Mutex{}, hooks}
 }
@@ -92,6 +117,8 @@ func (r Registry[R, T]) makeRPC(
 	// This is separate from the context that is the first argument to each RPC because we also
 	// want to be able to cancel all in-flight RPCs if the context passed to a `Link*()` function is cancelled
 	linkCtx context.Context,
+
+	linkID string,
 
 	name string,
 	functionType reflect.Type,
@@ -113,20 +140,20 @@ func (r Registry[R, T]) makeRPC(
 					err = utils.ErrPanickedWithNonErrorValue
 				}
 
+				// A recoverable error such as a closed callback group is
+				// returned to the caller instead of tearing down the link.
+				if _, ok := err.(*recoverableCallError); ok {
+					results = errorResults(functionType, err)
+
+					return
+				}
+
 				setErr(err)
 			}
 
 			// If we tried to return with an invalid results count, set them so that the call doesn't panic
 			if len(results) != functionType.NumOut() {
-				errReturnValue := reflect.ValueOf(err)
-
-				if functionType.NumOut() == 1 {
-					results = []reflect.Value{errReturnValue}
-				} else if functionType.NumOut() == 2 {
-					valueReturnValue := reflect.Zero(functionType.Out(0))
-
-					results = []reflect.Value{valueReturnValue, errReturnValue}
-				}
+				results = errorResults(functionType, err)
 			}
 		}()
 
@@ -138,7 +165,17 @@ func (r Registry[R, T]) makeRPC(
 			Args:     []T{},
 		}
 
-		var ctx context.Context
+		var (
+			ctx            context.Context
+			callbackSends  []func(bool)
+			callbackSendOK bool
+		)
+		defer func() {
+			for _, finalize := range callbackSends {
+				finalize(callbackSendOK)
+			}
+		}()
+
 		for i, arg := range args {
 			if i == 0 {
 				v, ok := arg.Interface().(context.Context)
@@ -148,6 +185,36 @@ func (r Registry[R, T]) makeRPC(
 				ctx = v
 
 				// Don't sent the context over the wire
+				continue
+			}
+
+			if isCallbackRefType(arg.Type()) {
+				meta, ok := callbackMetaFromValue(arg)
+				if !ok || meta.group == nil {
+					panic(recoverable(ErrCallbackNotRegistered))
+				}
+
+				entry, exists := meta.group.entry(meta.id)
+				if !exists {
+					panic(recoverable(ErrCallbackNotRegistered))
+				}
+
+				if err := registerGroupEntry(r.local.wrapper, meta.group, entry); err != nil {
+					panic(recoverable(err))
+				}
+
+				finalize, err := meta.group.beginSend(r.local.wrapper, linkID)
+				if err != nil {
+					panic(recoverable(err))
+				}
+				callbackSends = append(callbackSends, finalize)
+
+				b, err := marshal(callbackRefWire{Group: meta.groupID, Function: meta.id})
+				if err != nil {
+					panic(err)
+				}
+				cmd.Args = append(cmd.Args, b)
+
 				continue
 			}
 
@@ -179,7 +246,7 @@ func (r Registry[R, T]) makeRPC(
 
 		rr, err := responseResolver.Receive(callID, ctx)
 		if err != nil {
-			panic(err)
+			panic(recoverable(err))
 		}
 
 		res := make(chan callResponse[T])
@@ -197,6 +264,16 @@ func (r Registry[R, T]) makeRPC(
 		if err := writeRequest(b); err != nil {
 			panic(err)
 		}
+
+		// The request made it across, so the callback groups may consider
+		// themselves bound to this link. Bind before waiting for the response
+		// so that the receiver can already call the callback while this RPC
+		// is still in flight.
+		callbackSendOK = true
+		for _, finalize := range callbackSends {
+			finalize(true)
+		}
+		callbackSends = nil
 
 		returnValues := []reflect.Value{}
 		select {
@@ -237,8 +314,58 @@ func (r Registry[R, T]) makeRPC(
 	})
 }
 
+func writeErrorResponse[T any](
+	writeResponse func(b T) error,
+	marshal func(v any) (T, error),
+	callID string,
+	err error,
+) error {
+	v, marshalErr := marshal(nil)
+	if marshalErr != nil {
+		return marshalErr
+	}
+
+	res := &utils.Response[T]{
+		Call:  callID,
+		Value: v,
+		Err:   err.Error(),
+	}
+
+	b, marshalErr := res.Marshal(marshal)
+	if marshalErr != nil {
+		return marshalErr
+	}
+
+	return writeResponse(b)
+}
+
+func errorResults(functionType reflect.Type, err error) []reflect.Value {
+	if err == nil {
+		err = utils.ErrPanickedWithNonErrorValue
+	}
+
+	errReturnValue := reflect.ValueOf(err)
+	if !errReturnValue.Type().AssignableTo(errorType) {
+		errReturnValue = reflect.ValueOf(utils.ErrPanickedWithNonErrorValue)
+	}
+
+	if functionType.NumOut() == 1 {
+		return []reflect.Value{errReturnValue}
+	}
+
+	if functionType.NumOut() == 2 {
+		valueReturnValue := reflect.Zero(functionType.Out(0))
+
+		return []reflect.Value{valueReturnValue, errReturnValue}
+	}
+
+	return nil
+}
+
 func (r Registry[R, T]) implementRemoteStructRecursively(
 	ctx context.Context,
+
+	linkID string,
 
 	namePrefix string,
 
@@ -264,6 +391,8 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 		if functionType.Kind() == reflect.Struct {
 			if err := r.implementRemoteStructRecursively(
 				ctx,
+
+				linkID,
 
 				namePrefix+prefix+functionField.Name,
 
@@ -308,6 +437,8 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 			Set(r.makeRPC(
 				ctx,
 
+				linkID,
+
 				namePrefix+prefix+functionField.Name,
 				functionType,
 				setErr,
@@ -325,6 +456,8 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 
 func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 	ctx context.Context,
+
+	linkID string,
 
 	req utils.Request[T],
 
@@ -361,13 +494,55 @@ func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 	for i := 0; i < function.Type().NumIn(); i++ {
 		if i == 0 {
 			// Add the context to the function arguments
-			args = append(args, reflect.ValueOf(context.WithValue(ctx, RemoteIDContextKey, remoteID)))
+			args = append(args, reflect.ValueOf(context.WithValue(context.WithValue(ctx, RemoteIDContextKey, remoteID), LinkIDContextKey, linkID)))
 
 			continue
 		}
 
 		functionType := function.Type().In(i)
 		argIndex := i - 1 // Capture the argument index
+
+		if isCallbackRefType(functionType) {
+			arg := reflect.New(functionType).Elem()
+
+			var wire callbackRefWire
+			if err := unmarshal(req.Args[argIndex], &wire); err != nil {
+				return function, args, err
+			}
+
+			if wire.Group == "" || wire.Function == "" {
+				return function, args, ErrCallbackNotRegistered
+			}
+
+			proxy := r.makeCallbackProxy(
+				ctx,
+
+				functionType,
+
+				linkID,
+
+				wire,
+
+				setErr,
+				responseResolver,
+
+				writeRequest,
+
+				marshal,
+				unmarshal,
+			)
+			if !proxy.IsValid() {
+				return function, args, ErrInvalidCallbackType
+			}
+
+			arg.FieldByName("Func").Set(proxy)
+			arg.FieldByName("GroupID").SetString(wire.Group)
+			arg.FieldByName("ID").SetString(wire.Function)
+
+			args = append(args, arg)
+
+			continue
+		}
 
 		if functionType.Kind() == reflect.Func {
 			arg := reflect.MakeFunc(functionType, func(args []reflect.Value) (results []reflect.Value) {
@@ -404,6 +579,8 @@ func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 
 				rpc := r.makeRPC(
 					ctx,
+
+					linkID,
 
 					"CallClosure",
 					reflect.TypeOf(callClosureType(nil)),
@@ -480,6 +657,116 @@ func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 	}
 
 	return
+}
+
+// makeCallbackProxy builds the receiving side of a CallbackRef: a function
+// value that, when called locally, performs a CallClosure RPC back to the
+// providing side over the link it arrived on.
+func (r Registry[R, T]) makeCallbackProxy(
+	ctx context.Context,
+
+	refType reflect.Type,
+
+	linkID string,
+
+	wire callbackRefWire,
+
+	setErr func(err error),
+	responseResolver *utils.Broadcaster[callResponse[T]],
+
+	writeRequest func(b T) error,
+
+	marshal func(v any) (T, error),
+	unmarshal func(data T, v any) error,
+) reflect.Value {
+	field, ok := refType.FieldByName("Func")
+	if !ok || field.Type.Kind() != reflect.Func {
+		// CallbackRef always has a Func field; this guards future ref shapes.
+		return reflect.Value{}
+	}
+
+	functionType := field.Type
+
+	callClosure := r.makeRPC(
+		ctx,
+
+		linkID,
+
+		"CallClosure",
+		reflect.TypeOf(callClosureType(nil)),
+		setErr,
+		responseResolver,
+
+		writeRequest,
+
+		marshal,
+		unmarshal,
+	)
+
+	return reflect.MakeFunc(functionType, func(args []reflect.Value) (results []reflect.Value) {
+		var (
+			callCtx context.Context = ctx
+			rpcArgs                 = []interface{}{}
+		)
+		for i, arg := range args {
+			if i == 0 {
+				v, ok := arg.Interface().(context.Context)
+				if !ok {
+					panic(ErrInvalidArgs)
+				}
+				callCtx = v
+
+				continue
+			}
+
+			rpcArgs = append(rpcArgs, arg.Interface())
+		}
+
+		rcpRv, err := utils.Call(callClosure, []reflect.Value{
+			reflect.ValueOf(callCtx),
+			reflect.ValueOf(wire.Function),
+			reflect.ValueOf(rpcArgs),
+		})
+		if err != nil {
+			panic(err)
+		}
+
+		rv := []reflect.Value{}
+		if functionType.NumOut() == 1 {
+			returnValue := reflect.New(functionType.Out(0))
+
+			// The only return value is an error.
+			if len(rcpRv) > 1 && !rcpRv[1].IsNil() {
+				returnValue.Elem().Set(rcpRv[1])
+			}
+
+			rv = append(rv, returnValue.Elem())
+
+			return rv
+		}
+
+		if functionType.NumOut() == 2 {
+			valueReturnValue := reflect.New(functionType.Out(0))
+			errReturnValue := reflect.New(functionType.Out(1))
+
+			if el := rcpRv[0].Elem(); el.IsValid() {
+				convertedValueReturnType, err := convertValue(el, valueReturnValue.Type().Elem())
+				if err != nil {
+					panic(err)
+				}
+
+				valueReturnValue.Elem().Set(convertedValueReturnType)
+			}
+
+			if !rcpRv[1].IsNil() {
+				errReturnValue.Elem().Set(rcpRv[1])
+			}
+
+			rv = append(rv, valueReturnValue.Elem(), errReturnValue.Elem())
+		}
+
+		return rv
+	})
 }
 
 func findMethodByFunctionCallPathRecursively(root interface{}, functionCallPath string) (reflect.Value, error) {
@@ -602,6 +889,11 @@ func (r Registry[R, T]) LinkMessage(
 
 	responseResolver := utils.NewBroadcaster[callResponse[T]]()
 
+	// Every link gets its own identity so that callback groups can be
+	// isolated per connection and bound irrevocably to the first link they
+	// are sent over.
+	linkID := uuid.NewString()
+
 	remote := reflect.New(reflect.ValueOf(r.remote).Type()).Elem()
 
 	var fatalErr error
@@ -612,6 +904,11 @@ func (r Registry[R, T]) LinkMessage(
 	// of the caller to clean those up by making sure that the read/write
 	// functions return errors - e.g. by closing the connection
 	setErr := func(err error) {
+		// Seal callback groups bound to this link before reporting the fatal
+		// error, so that a client observing the disconnect can never reuse an
+		// old reference on a reconnected link.
+		r.local.wrapper.sealLink(linkID)
+
 		if err == nil {
 			responseResolver.Close(context.Canceled)
 		} else {
@@ -635,6 +932,8 @@ func (r Registry[R, T]) LinkMessage(
 	go func() {
 		if err := r.implementRemoteStructRecursively(
 			ctx,
+
+			linkID,
 
 			"",
 
@@ -682,6 +981,8 @@ func (r Registry[R, T]) LinkMessage(
 			for {
 				b, err := readRequestCtx()
 				if err != nil {
+					// setErr also seals every callback group bound to this
+					// link, so old references cannot survive a reconnect.
 					setErr(err)
 
 					return
@@ -698,6 +999,8 @@ func (r Registry[R, T]) LinkMessage(
 					function, args, err := r.findLocalFunctionToCallRecursively(
 						ctx,
 
+						linkID,
+
 						req,
 
 						setErr,
@@ -711,7 +1014,14 @@ func (r Registry[R, T]) LinkMessage(
 						remoteID,
 					)
 					if err != nil {
-						setErr(err)
+						// A bad argument (for example a callback reference from
+						// another link) is reported to the caller as an error
+						// response; it must not tear down the connection.
+						if writeErr := writeErrorResponse(writeRequestCtx, marshal, req.Call, err); writeErr != nil {
+							setErr(writeErr)
+
+							return
+						}
 
 						return
 					}
@@ -877,9 +1187,7 @@ func (r Registry[R, T]) LinkMessage(
 					return
 				}
 
-				if strings.TrimSpace(res.Err) != "" {
-					err = errors.New(res.Err)
-				}
+				err = decodeRemoteError(strings.TrimSpace(res.Err))
 
 				go responseResolver.Publish(res.Call, callResponse[T]{res.Value, err, false})
 			}
