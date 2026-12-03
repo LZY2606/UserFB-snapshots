@@ -71,6 +71,14 @@ type StateMachine struct {
 	onTransitionedEvents   []TransitionFunc
 	stateMutex             sync.RWMutex
 	mode                   fireMode
+	firingMode             FiringMode
+	isExternalStorage      bool
+	// parallelRoots is the set of composite roots configured as parallel.
+	// parallelConfigured reports whether any parallel root was declared.
+	parallelRoots map[*stateRepresentation]struct{}
+	// activeLeaves stores the explicit active leaf forest used by internally
+	// stored parallel machines. It is nil for ordinary single-state machines.
+	activeLeaves []*stateRepresentation
 }
 
 func newStateMachine(firingMode FiringMode) *StateMachine {
@@ -78,6 +86,7 @@ func newStateMachine(firingMode FiringMode) *StateMachine {
 		stateConfig:            make(map[State]*stateRepresentation),
 		triggerConfig:          make(map[Trigger]triggerWithParameters),
 		unhandledTriggerAction: UnhandledTriggerActionFunc(DefaultUnhandledTriggerAction),
+		firingMode:             firingMode,
 	}
 	if firingMode == FiringImmediate {
 		sm.mode = &fireModeImmediate{sm: sm}
@@ -118,6 +127,7 @@ func NewStateMachineWithMode(initialState State, firingMode FiringMode) *StateMa
 // NewStateMachineWithExternalStorage returns a state machine with external state storage.
 func NewStateMachineWithExternalStorage(stateAccessor func(context.Context) (State, error), stateMutator func(context.Context, State) error, firingMode FiringMode) *StateMachine {
 	sm := newStateMachine(firingMode)
+	sm.isExternalStorage = true
 	sm.stateAccessor = func(ctx context.Context) (State, []any, error) {
 		state, err := stateAccessor(ctx)
 		return state, nil, err
@@ -131,6 +141,7 @@ func NewStateMachineWithExternalStorage(stateAccessor func(context.Context) (Sta
 // NewStateMachineWithExternalStorageAndArgs returns a state machine with external state storage. This version allows for arguments which were passed to the state mutator to be retained.
 func NewStateMachineWithExternalStorageAndArgs(stateAccessor func(context.Context) (State, []any, error), stateMutator func(context.Context, State, ...any) error, firingMode FiringMode) *StateMachine {
 	sm := newStateMachine(firingMode)
+	sm.isExternalStorage = true
 	sm.stateAccessor = stateAccessor
 	sm.stateMutator = stateMutator
 	return sm
@@ -143,7 +154,12 @@ func (sm *StateMachine) ToGraph() string {
 }
 
 // State returns the current state.
+// For a parallel machine it returns the deepest common ancestor of all active
+// leaves; for an ordinary machine it returns the single current state.
 func (sm *StateMachine) State(ctx context.Context) (State, error) {
+	if leaves := sm.activeRepresentations(); len(leaves) != 0 {
+		return lcaState(leaves), nil
+	}
 	state, _, err := sm.stateAccessor(ctx)
 	return state, err
 }
@@ -173,9 +189,15 @@ func (sm *StateMachine) PermittedTriggers(args ...any) ([]Trigger, error) {
 
 // PermittedTriggersCtx returns the currently-permissible trigger values.
 func (sm *StateMachine) PermittedTriggersCtx(ctx context.Context, args ...any) ([]Trigger, error) {
+	if sm.hasParallel() && len(sm.activeRepresentations()) != 0 {
+		return sm.permittedTriggersParallel(ctx, args...)
+	}
 	sr, err := sm.currentState(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if sm.hasParallel() && sr.IsParallel() {
+		return sm.permittedTriggersParallel(ctx, args...)
 	}
 	return sr.PermittedTriggers(ctx, args...), nil
 }
@@ -220,6 +242,15 @@ func (sm *StateMachine) IsInState(state State) (bool, error) {
 // IsInStateCtx determine if the state machine is in the supplied state.
 // Returns true if the current state is equal to, or a substate of, the supplied state.
 func (sm *StateMachine) IsInStateCtx(ctx context.Context, state State) (bool, error) {
+	leaves := sm.activeRepresentations()
+	if len(leaves) != 0 {
+		for _, leaf := range leaves {
+			if leaf.IsIncludedInState(state) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	sr, err := sm.currentState(ctx)
 	if err != nil {
 		return false, err
@@ -234,6 +265,9 @@ func (sm *StateMachine) CanFire(trigger Trigger, args ...any) (bool, error) {
 
 // CanFireCtx returns true if the trigger can be fired in the current state.
 func (sm *StateMachine) CanFireCtx(ctx context.Context, trigger Trigger, args ...any) (bool, error) {
+	if sm.hasParallel() && sm.shouldUseParallelPath(ctx, trigger) {
+		return sm.canFireParallel(ctx, trigger, args...)
+	}
 	sr, err := sm.currentState(ctx)
 	if err != nil {
 		return false, err
@@ -292,7 +326,49 @@ func (sm *StateMachine) OnUnhandledTrigger(fn UnhandledTriggerActionFunc) {
 // Configure begin configuration of the entry/exit actions and allowed transitions
 // when the state machine is in a particular state.
 func (sm *StateMachine) Configure(state State) *StateConfiguration {
-	return &StateConfiguration{sm: sm, sr: sm.stateRepresentation(state), lookup: sm.stateRepresentation}
+	sr := sm.stateRepresentation(state)
+	if sr.IsParallel() {
+		if sm.parallelRoots == nil {
+			sm.parallelRoots = make(map[*stateRepresentation]struct{})
+		}
+		sm.parallelRoots[sr] = struct{}{}
+	}
+	return &StateConfiguration{sm: sm, sr: sr, lookup: sm.stateRepresentation}
+}
+
+// registerParallelRoot records a parallel composite configured on a state
+// representation that may have been created before Configure was called.
+func (sm *StateMachine) registerParallelRoot(sr *stateRepresentation) {
+	if !sr.IsParallel() {
+		return
+	}
+	if sm.parallelRoots == nil {
+		sm.parallelRoots = make(map[*stateRepresentation]struct{})
+	}
+	sm.parallelRoots[sr] = struct{}{}
+}
+
+// ActiveStates returns the currently active leaf states of a parallel machine.
+// Leaves are returned in region declaration order and, within a region, in
+// hierarchical order (deeper initial descents come after their ancestors).
+// For an ordinary (non-parallel) state machine the single active state is
+// returned.
+func (sm *StateMachine) ActiveStates(ctx context.Context) ([]State, error) {
+	sm.stateMutex.RLock()
+	leaves := append([]*stateRepresentation(nil), sm.activeLeaves...)
+	sm.stateMutex.RUnlock()
+	if len(leaves) == 0 {
+		state, _, err := sm.stateAccessor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return []State{state}, nil
+	}
+	out := make([]State, len(leaves))
+	for i, leaf := range leaves {
+		out[i] = leaf.State
+	}
+	return out, nil
 }
 
 // Firing returns true when the state machine is processing a trigger.
@@ -318,6 +394,11 @@ func (sm *StateMachine) setState(ctx context.Context, state State, args ...any) 
 }
 
 func (sm *StateMachine) currentState(ctx context.Context) (*stateRepresentation, error) {
+	if leaves := sm.activeRepresentations(); len(leaves) != 0 {
+		if common := lcaRepOf(leaves); common != nil {
+			return common, nil
+		}
+	}
 	state, err := sm.State(ctx)
 	if err != nil {
 		return nil, err
@@ -352,6 +433,9 @@ func (sm *StateMachine) internalFireOne(ctx context.Context, trigger Trigger, ar
 	)
 	if config, ok = sm.triggerConfig[trigger]; ok {
 		config.validateParameters(args...)
+	}
+	if sm.hasParallel() && sm.shouldUseParallelPath(ctx, trigger) {
+		return sm.internalFireParallel(ctx, trigger, args...)
 	}
 	source, err := sm.State(ctx)
 	if err != nil {
@@ -389,6 +473,9 @@ func (sm *StateMachine) internalFireOne(ctx context.Context, trigger Trigger, ar
 			transition := Transition{Source: source, Destination: source, Trigger: trigger}
 			err = sr.InternalAction(ctx, transition, args...)
 		}
+	}
+	if sm.hasParallel() {
+		sm.syncActiveFromStorage(ctx)
 	}
 	return err
 }

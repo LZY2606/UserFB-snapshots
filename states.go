@@ -39,6 +39,28 @@ type stateRepresentation struct {
 	Substates               []*stateRepresentation
 	TriggerBehaviours       map[Trigger][]triggerBehaviour
 	HasInitialState         bool
+	// RegionRootStates holds the direct substate roots declared via
+	// StateConfiguration.ParallelSubstates, in declaration order.
+	RegionRootStates []State
+	// RegionRoots holds the resolved representations of RegionRootStates. It
+	// is populated by validateParallelStructure before any action runs.
+	RegionRoots []*stateRepresentation
+}
+
+// IsParallel reports whether this representation is an orthogonal
+// (parallel) composite.
+func (sr *stateRepresentation) IsParallel() bool {
+	return len(sr.RegionRootStates) != 0
+}
+
+// depth returns the number of representation levels from the root to sr,
+// counting sr itself. A root state has depth 1.
+func (sr *stateRepresentation) depth() int {
+	d := 0
+	for cur := sr; cur != nil; cur = cur.Superstate {
+		d++
+	}
+	return d
 }
 
 func newstateRepresentation(state State) *stateRepresentation {

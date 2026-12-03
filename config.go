@@ -45,6 +45,81 @@ func (sc *StateConfiguration) Machine() *StateMachine {
 	return sc.sm
 }
 
+// ParallelSubstates declares the configured state as an orthogonal (parallel)
+// composite whose regions are started at the supplied direct substate roots.
+// Region roots are entered in declaration order and each root must have been
+// configured with an InitialTransition that descends to its own active leaf.
+//
+// Parallel composites are only supported by internally stored machines running
+// in FiringQueued mode. Declaring them elsewhere, declaring fewer than two or
+// duplicate roots, or nesting a parallel composite inside another one panics
+// here. Roots that are not direct substates or that lack an initial transition
+// are rejected before any action runs, which allows the roots to be configured
+// after this call.
+func (sc *StateConfiguration) ParallelSubstates(regionRoots ...State) *StateConfiguration {
+	if sc.sm.isExternalStorage {
+		panic("stateless: ParallelSubstates is not supported with external state storage, as a single State cannot hold the active leaf forest.")
+	}
+	if sc.sm.firingMode != FiringQueued {
+		panic("stateless: ParallelSubstates requires FiringQueued mode.")
+	}
+	if sc.sr.IsParallel() {
+		panic(fmt.Sprintf("stateless: State '%v' has already been configured with parallel substates.", sc.sr.State))
+	}
+	if len(regionRoots) < 2 {
+		panic(fmt.Sprintf("stateless: ParallelSubstates requires at least two region roots, got %d.", len(regionRoots)))
+	}
+	// A parallel composite cannot be nested inside another parallel composite.
+	for ancestor := sc.sr.Superstate; ancestor != nil; ancestor = ancestor.Superstate {
+		if ancestor.IsParallel() {
+			panic(fmt.Sprintf("stateless: Cannot configure parallel state '%v' inside parallel state '%v'; nested parallel states are not supported.", sc.sr.State, ancestor.State))
+		}
+	}
+	seen := make(map[State]struct{}, len(regionRoots))
+	for _, root := range regionRoots {
+		if root == sc.sr.State {
+			panic(fmt.Sprintf("stateless: State '%v' cannot be its own parallel region root.", root))
+		}
+		if _, ok := seen[root]; ok {
+			panic(fmt.Sprintf("stateless: ParallelSubstates region root '%v' is declared more than once.", root))
+		}
+		seen[root] = struct{}{}
+		if sc.lookup(root).IsParallel() {
+			panic(fmt.Sprintf("stateless: ParallelSubstates region root '%v' cannot itself be a parallel state; nested parallel states are not supported.", root))
+		}
+	}
+	sc.sr.RegionRootStates = append([]State(nil), regionRoots...)
+	sc.sm.registerParallelRoot(sc.sr)
+	return sc
+}
+
+// validateParallelStructure verifies the declared region roots are direct
+// substates with initial transitions and resolves them to representations.
+// It runs before any action and is idempotent.
+func (sm *StateMachine) validateParallelStructure(composite *stateRepresentation) {
+	if len(composite.RegionRoots) != 0 {
+		return
+	}
+	if !composite.IsParallel() {
+		return
+	}
+	roots := make([]*stateRepresentation, len(composite.RegionRootStates))
+	for i, root := range composite.RegionRootStates {
+		rootSr := sm.representationFor(root)
+		if rootSr.Superstate != composite {
+			panic(fmt.Sprintf("stateless: ParallelSubstates region root '%v' must be a direct substate of '%v'.", root, composite.State))
+		}
+		if !rootSr.HasInitialState {
+			panic(fmt.Sprintf("stateless: ParallelSubstates region root '%v' must be configured with an InitialTransition.", root))
+		}
+		if rootSr.IsParallel() {
+			panic(fmt.Sprintf("stateless: ParallelSubstates region root '%v' cannot itself be a parallel state; nested parallel states are not supported.", root))
+		}
+		roots[i] = rootSr
+	}
+	composite.RegionRoots = roots
+}
+
 // InitialTransition adds an initial transition to this state.
 // When entering the current state the state machine will look for an initial transition,
 // and enter the target state.
@@ -200,6 +275,15 @@ func (sc *StateConfiguration) SubstateOf(superstate State) *StateConfiguration {
 
 	// The check was OK, we can add this
 	superRepresentation := sc.lookup(superstate)
+	// Reject parallel composites nested inside another parallel composite,
+	// regardless of the order in which the two were configured.
+	if sc.sr.IsParallel() {
+		for ancestor := superRepresentation; ancestor != nil; ancestor = ancestor.Superstate {
+			if ancestor.IsParallel() {
+				panic(fmt.Sprintf("stateless: Cannot nest parallel state '%v' inside parallel state '%v'; nested parallel states are not supported.", state, ancestor.State))
+			}
+		}
+	}
 	sc.sr.Superstate = superRepresentation
 	superRepresentation.Substates = append(superRepresentation.Substates, sc.sr)
 	return sc
