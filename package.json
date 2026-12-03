@@ -1,0 +1,8 @@
+{
+  "name": "localized-controls-workspace",
+  "private": true,
+  "scripts": {
+    "baseline": "bash task_support/run.sh baseline",
+    "test": "bash task_support/run.sh target"
+  }
+}
