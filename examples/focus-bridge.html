@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EaselJS FocusBridge 示例 · 键盘焦点与分组身份</title>
+<style>
+	:root {
+		--bg: #0f1420;
+		--panel: #182033;
+		--ink: #e8edf7;
+		--muted: #9aa7c2;
+		--accent: #6ea8fe;
+		--ok: #46d39a;
+		--warn: #ffc857;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		padding: 24px;
+		background: radial-gradient(1200px 600px at 70% -10%, #1b2742 0%, var(--bg) 60%);
+		color: var(--ink);
+		font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+	}
+	.wrap { max-width: 1180px; margin: 0 auto; }
+	h1 { font-size: 22px; margin: 0 0 4px; }
+	.sub { color: var(--muted); margin: 0 0 18px; }
+	.layout { display: grid; grid-template-columns: minmax(0, 960px) 320px; gap: 18px; align-items: start; }
+	@media (max-width: 1120px) { .layout { grid-template-columns: 1fr; } }
+	.stage-card {
+		background: var(--panel);
+		border: 1px solid #283454;
+		border-radius: 14px;
+		padding: 14px;
+		box-shadow: 0 18px 50px rgba(0,0,0,.35);
+	}
+	.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+	button.ctl, label.check {
+		font: inherit;
+		color: var(--ink);
+		background: #22304f;
+		border: 1px solid #33456e;
+		border-radius: 9px;
+		padding: 8px 14px;
+		cursor: pointer;
+	}
+	button.ctl:hover, label.check:hover { border-color: var(--accent); }
+	label.check { display: inline-flex; gap: 8px; align-items: center; user-select: none; }
+	label.check input { accent-color: var(--accent); width: 16px; height: 16px; }
+	.hint { color: var(--muted); font-size: 13px; }
+	.canvas-frame {
+		position: relative;
+		border-radius: 10px;
+		overflow: hidden;
+		border: 1px solid #2c3a5e;
+		background: #eef2fa;
+	}
+	canvas#canvas { display: block; width: 100%; max-width: 960px; height: auto; }
+	/* The bridge appends fixed-position, transparent, pointer-events:none
+	   buttons into #focus-host. The host itself carries no transform. */
+	#focus-host { position: static; }
+	aside.panel {
+		background: var(--panel);
+		border: 1px solid #283454;
+		border-radius: 14px;
+		padding: 16px;
+		font-size: 14px;
+	}
+	aside.panel h2 { font-size: 15px; margin: 0 0 10px; color: var(--accent); }
+	.identity { display: grid; grid-template-columns: 86px 1fr; gap: 4px 10px; margin-bottom: 12px; }
+	.identity dt { color: var(--muted); }
+	.identity dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-all; }
+	.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #22304f; border: 1px solid #33456e; }
+	.pill.intent { color: var(--warn); }
+	.pill.owner { color: var(--ok); }
+	#records {
+		font-size: 12.5px; color: var(--muted);
+		border-top: 1px dashed #2c3a5e; padding-top: 10px;
+		max-height: 190px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+	}
+	#log {
+		margin-top: 12px; border-top: 1px dashed #2c3a5e; padding-top: 10px;
+		max-height: 220px; overflow: auto; font-size: 12.5px;
+	}
+	#log .entry { padding: 3px 0; border-bottom: 1px dotted #232f4d; }
+	#log .entry .t { color: #66759c; margin-right: 6px; }
+	kbd {
+		background: #22304f; border: 1px solid #3a4c78; border-bottom-width: 2px;
+		border-radius: 5px; padding: 0 6px; font-size: 12px; font-family: inherit;
+	}
+</style>
+</head>
+<body>
+<div class="wrap">
+	<h1>EaselJS FocusBridge 键盘焦点桥接示例</h1>
+	<p class="sub">
+		透明 <code>&lt;button&gt;</code> 代理贴在 Canvas 控件的仿射四边形上；
+		保留“想操作的原子对象（intent）”与“此刻接收操作的所有者（activeOwner）”两种身份。
+	</p>
+
+	<div class="layout">
+		<section class="stage-card">
+			<div class="toolbar">
+				<label class="check">
+					<input type="checkbox" id="group-toggle">
+					合并分组（<code>board.mouseChildren = false</code>）
+				</label>
+				<button class="ctl" id="sync-btn" type="button">重新同步定位 sync()</button>
+				<span class="hint">用 <kbd>Tab</kbd> 移动焦点，<kbd>Enter</kbd>/<kbd>Space</kbd> 激活；也可以直接用鼠标点击画布控件。</span>
+			</div>
+			<div class="canvas-frame">
+				<canvas id="canvas" width="960" height="560" aria-label="EaselJS 三个控件的画布"></canvas>
+				<div id="focus-host" aria-hidden="false"></div>
+			</div>
+		</section>
+
+		<aside class="panel">
+			<h2>当前身份（snapshot）</h2>
+			<dl class="identity">
+				<dt>intent</dt>
+				<dd><span class="pill intent" id="intent-value">（空）</span></dd>
+				<dt>activeOwner</dt>
+				<dd><span class="pill owner" id="owner-value">（空）</span></dd>
+				<dt>有效记录</dt>
+				<dd id="records">尚未同步</dd>
+			</dl>
+			<h2>激活日志</h2>
+			<div id="log"></div>
+		</aside>
+	</div>
+</div>
+
+<!-- EaselJS sources, in task_support/sources.json order -->
+<script src="../src/createjs/utils/extend.js"></script>
+<script src="../src/createjs/utils/promote.js"></script>
+<script src="../src/createjs/utils/indexOf.js"></script>
+<script src="../src/easeljs/utils/UID.js"></script>
+<script src="../src/createjs/utils/deprecate.js"></script>
+<script src="../src/createjs/events/Event.js"></script>
+<script src="../src/createjs/events/EventDispatcher.js"></script>
+<script src="../src/easeljs/events/MouseEvent.js"></script>
+<script src="../src/easeljs/geom/Matrix2D.js"></script>
+<script src="../src/easeljs/geom/DisplayProps.js"></script>
+<script src="../src/easeljs/geom/Point.js"></script>
+<script src="../src/easeljs/geom/Rectangle.js"></script>
+<script src="../src/easeljs/display/Shadow.js"></script>
+<script src="../src/easeljs/display/Graphics.js"></script>
+<script src="../src/easeljs/display/DisplayObject.js"></script>
+<script src="../src/easeljs/display/Container.js"></script>
+<script src="../src/easeljs/display/Stage.js"></script>
+<script src="../src/easeljs/display/Shape.js"></script>
+<script src="../src/easeljs/filters/BitmapCache.js"></script>
+<!-- The new keyboard focus bridge -->
+<script src="../src/easeljs/ui/FocusBridge.js"></script>
+
+<script>
+(function () {
+	"use strict";
+
+	var canvas = document.getElementById("canvas");
+	var host = document.getElementById("focus-host");
+	var intentEl = document.getElementById("intent-value");
+	var ownerEl = document.getElementById("owner-value");
+	var recordsEl = document.getElementById("records");
+	var logEl = document.getElementById("log");
+	var groupToggle = document.getElementById("group-toggle");
+	var syncBtn = document.getElementById("sync-btn");
+
+	var stage = new createjs.Stage(canvas);
+	stage.autoClear = true;
+
+	// ---- Build the scene: a board holding three control cards --------------
+	// The canvas backing store is 960x560; CSS scales it responsively.
+	var bg = new createjs.Shape();
+	bg.graphics.beginFill("#eef2fa").drawRect(0, 0, 960, 560);
+	stage.addChild(bg);
+
+	var board = new createjs.Container();
+	board.x = 40;
+	board.y = 70;
+	stage.addChild(board);
+
+	var CARD_W = 200, CARD_H = 190, GAP = 30;
+	var cardDefs = [
+		{label: "控件 1 · 新建", color: "#3b6fe0", glyph: "plus"},
+		{label: "控件 2 · 打开", color: "#1f9d74", glyph: "folder"},
+		{label: "控件 3 · 保存", color: "#d98324", glyph: "disk"}
+	];
+	var cards = [];
+	var nameOf = new Map();
+	nameOf.set(board, "工具条分组（Board）");
+
+	cardDefs.forEach(function (def, i) {
+		var card = new createjs.Container();
+		card.x = i * (CARD_W + GAP);
+		card.y = 0;
+
+		var shadow = new createjs.Shape();
+		shadow.graphics.beginFill("rgba(20,30,60,0.18)").drawRect(4, 8, CARD_W, CARD_H);
+		card.addChild(shadow);
+
+		var body = new createjs.Shape();
+		body.graphics.beginFill(def.color).drawRect(0, 0, CARD_W, CARD_H);
+		card.addChild(body);
+
+		var header = new createjs.Shape();
+		header.graphics.beginFill("rgba(255,255,255,0.16)").drawRect(0, 0, CARD_W, 46);
+		card.addChild(header);
+
+		// Simple glyphs drawn with the available Graphics API.
+		var glyph = new createjs.Shape();
+		glyph.graphics.beginFill("#ffffff");
+		if (def.glyph === "plus") {
+			glyph.graphics.drawRect(CARD_W / 2 - 9, 78, 18, 54).drawRect(CARD_W / 2 - 27, 96, 54, 18);
+		} else if (def.glyph === "folder") {
+			glyph.graphics.drawRect(62, 84, 76, 12).drawRect(54, 96, 92, 46);
+		} else {
+			glyph.graphics.drawRect(70, 70, 60, 80).drawRect(84, 84, 32, 22).drawRect(82, 116, 36, 26);
+		}
+		card.addChild(glyph);
+
+		// Caption bars stand in for text (the Text source is not part of
+		// this interaction export); the accessible name comes from register().
+		var caption1 = new createjs.Shape();
+		caption1.graphics.beginFill("rgba(255,255,255,0.92)").drawRect(34, 152, 132, 10);
+		card.addChild(caption1);
+		var caption2 = new createjs.Shape();
+		caption2.graphics.beginFill("rgba(255,255,255,0.55)").drawRect(58, 170, 84, 8);
+		card.addChild(caption2);
+
+		board.addChild(card);
+		cards.push(card);
+		nameOf.set(card, def.label);
+
+		// Pointer / keyboard activation feedback: swap the body fill and redraw.
+		var activated = false;
+		card.addEventListener("click", function (evt) {
+			activated = !activated;
+			body.graphics.clear()
+				.beginFill(activated ? "#ffd166" : def.color)
+				.drawRect(0, 0, CARD_W, CARD_H);
+			stage.update();
+			addLog("click 到达 " + def.label +
+				" · stage(" + Math.round(evt.stageX) + "," + Math.round(evt.stageY) + ")" +
+				" · nativeEvent=" + (evt.nativeEvent ? evt.nativeEvent.type : "null"));
+			refreshStatus();
+		});
+	});
+
+	// In grouped mode the Stage hit path collapses to `board`; the bridge
+	// dispatches the synthetic click on the board owner, which bubbles here.
+	board.addEventListener("click", function (evt) {
+		if (evt.target === board) {
+			addLog("分组激活：Board 接收 click · stage(" +
+				Math.round(evt.stageX) + "," + Math.round(evt.stageY) + ")" +
+				" · nativeEvent=" + (evt.nativeEvent ? evt.nativeEvent.type : "null"));
+			refreshStatus();
+		}
+	});
+
+	stage.update();
+
+	// ---- Bridge wiring ------------------------------------------------------
+	var bridge = new createjs.FocusBridge(stage, host);
+
+	// Register the three atomic controls first, then their grouping owner.
+	// Registration order is the Tab/DOM order of owner proxies.
+	cards.forEach(function (card, i) {
+		bridge.register(card, {
+			label: cardDefs[i].label,
+			rect: {x: 0, y: 0, width: CARD_W, height: CARD_H}
+		});
+	});
+	bridge.register(board, {
+		label: "工具条分组（三个控件合成目标）",
+		rect: {x: 0, y: 0, width: CARD_W * 3 + GAP * 2, height: CARD_H}
+	});
+
+	bridge.sync();
+	refreshStatus();
+
+	// ---- UI wiring ----------------------------------------------------------
+	groupToggle.addEventListener("change", function () {
+		var grouped = groupToggle.checked;
+		// This is exactly the Container switch described in the task:
+		// mouseChildren=false aggregates children under the board; restoring
+		// true hands interaction back to the individual cards.
+		board.mouseChildren = !grouped;
+		bridge.sync();
+		refreshStatus();
+		addLog(grouped
+			? "切换为合并分组：board.mouseChildren=false（三个控件共用 Board 代理）"
+			: "切换为展开编辑：board.mouseChildren=true（卡片代理恢复，焦点回到原 intent）");
+	});
+
+	syncBtn.addEventListener("click", function () {
+		bridge.sync();
+		refreshStatus();
+		addLog("手动调用 sync()，按最新 getBoundingClientRect 重贴代理");
+	});
+
+	// Keep proxies glued while the page scrolls or the canvas CSS size changes.
+	var rafPending = false;
+	function scheduleSync() {
+		if (rafPending) { return; }
+		rafPending = true;
+		requestAnimationFrame(function () {
+			rafPending = false;
+			bridge.sync();
+			refreshStatus();
+		});
+	}
+	window.addEventListener("scroll", scheduleSync, true);
+	window.addEventListener("resize", scheduleSync);
+	window.addEventListener("load", scheduleSync);
+
+	// ---- Status / log rendering --------------------------------------------
+	function nameFor(obj) {
+		return nameOf.get(obj) || (obj && obj.label) || String(obj);
+	}
+	function refreshStatus() {
+		var snap = bridge.snapshot();
+		intentEl.textContent = snap.intent ? nameFor(snap.intent) : "（空）";
+		ownerEl.textContent = snap.activeOwner ? nameFor(snap.activeOwner) : "（空）";
+		if (!snap.records.length) {
+			recordsEl.textContent = "（当前没有有效所有者）";
+		} else {
+			recordsEl.textContent = snap.records.map(function (r) {
+				return "• " + r.label + "\n    members(" + r.members.length + "): " +
+					r.members.map(nameFor).join(" → ");
+			}).join("\n");
+		}
+	}
+	function addLog(text) {
+		var entry = document.createElement("div");
+		entry.className = "entry";
+		var t = document.createElement("span");
+		t.className = "t";
+		t.textContent = new Date().toLocaleTimeString();
+		entry.appendChild(t);
+		entry.appendChild(document.createTextNode(text));
+		logEl.insertBefore(entry, logEl.firstChild);
+		while (logEl.children.length > 12) { logEl.removeChild(logEl.lastChild); }
+	}
+
+	addLog("FocusBridge 已就绪：Tab 遍历代理按钮，Enter/Space 沿 EaselJS 父链派发 click");
+})();
+</script>
+</body>
+</html>
