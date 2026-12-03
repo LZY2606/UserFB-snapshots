@@ -538,6 +538,12 @@ OPTIONS_REFERENCE =  // <JSON>
     "type": "float",
     "description": "If set, add the specified amount of extra space (in pixels) around the Y-axis value range to ensure points at the edges remain visible. If unset, use the traditional Y padding algorithm."
   },
+  "visibleYRange": {
+    "default": "false",
+    "labels": ["Axis display", "Data Line display"],
+    "type": "boolean",
+    "description": "When set, automatic Y-axis ranges are determined by the geometry actually visible inside the current X date window: line segments are clipped to the closed window interval (including interpolated endpoints), step plots keep their hold-then-jump semantics at window edges, gaps honor null/NaN and connectSeparatedPoints, and stacked graphs use the clipped cumulative stacked polylines plus the zero baseline. Out-of-window adjacent samples are still drawn as boundary points but their full Y values no longer widen the range. Y box zooms are stored as ratios of each axis's current automatic range and are reprojected when visibility, the X window or series axis assignment changes. Disabled by default; when false the historical full-pruned-sample range algorithm is used unchanged. Does not apply to errorBars, customBars, fractions or log scale axes."
+  },
   "axisLabelFormatter": {
     "default": "Depends on the data type",
     "labels": ["Axis display"],

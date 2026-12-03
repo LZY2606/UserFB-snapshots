@@ -55,6 +55,11 @@ var DEFAULT_ATTRS = {
   stepPlot: false,
   xRangePad: 0,
   yRangePad: null,
+  // When true, automatic Y ranges are computed from the line/stacked-area
+  // geometry actually visible inside the X window instead of the Y values
+  // of the boundary samples kept for drawing. Defaults to false so the
+  // historical range behavior is unchanged.
+  visibleYRange: false,
   drawAxesAtZero: false,
 
   // Sizes of the various chart labels.

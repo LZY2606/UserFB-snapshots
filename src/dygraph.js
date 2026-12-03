@@ -55,6 +55,10 @@ import DygraphOptions from './dygraph-options';
 import DygraphInteraction from './dygraph-interaction-model';
 import * as DygraphTickers from './dygraph-tickers';
 import * as utils from './dygraph-utils';
+import {
+  visibleLineExtremes,
+  visibleStackedAxisRange
+} from './dygraph-visible-y-range';
 import DEFAULT_ATTRS from './dygraph-default-attrs';
 import OPTIONS_REFERENCE from './dygraph-options-reference';
 import IFrameTarp from './iframe-tarp';
@@ -231,6 +235,13 @@ Dygraph.prototype.__init__ = function(div, file, attrs) {
   this.setIndexByName_ = {};
   this.datasetIndex_ = [];
 
+  // visibleYRange ratio-zoom state, indexed by Y-axis number. Each entry is
+  // {lo, hi} fractions of that axis's current fully-processed automatic
+  // range (or null). The ratios belong to the axis and are reprojected onto
+  // the new automatic range after visibility/window/axis-assignment changes.
+  this.visibleYZoomRatios_ = [];
+  this.visibleYAxisRanges_ = null;
+
   this.registeredEvents_ = [];
   this.eventListeners_ = {};
 
@@ -358,13 +369,43 @@ Dygraph.prototype.isZoomed = function(axis) {
   const isZoomedX = !!this.dateWindow_;
   if (axis === 'x') return isZoomedX;
 
-  const isZoomedY = this.axes_.map(axis => !!axis.valueRange).indexOf(true) >= 0;
+  const isZoomedY = this.axes_.map(axis => !!axis.valueRange).indexOf(true) >= 0 ||
+      this.hasVisibleYZoomRatios_();
   if (axis === null || axis === undefined) {
     return isZoomedX || isZoomedY;
   }
   if (axis === 'y') return isZoomedY;
 
   throw new Error(`axis parameter is [${axis}] must be null, 'x' or 'y'.`);
+};
+
+/**
+ * Whether any Y axis holds a saved visibleYRange gesture ratio. Ratios are
+ * retained even while an axis has no visible geometry (its display falls
+ * back to [0, 1] and the projection is paused).
+ * @private
+ */
+Dygraph.prototype.hasVisibleYZoomRatios_ = function() {
+  if (!this.getBooleanOption || !this.getBooleanOption('visibleYRange')) {
+    return false;
+  }
+  const ratios = this.visibleYZoomRatios_;
+  return !!ratios && ratios.some(r => r &&
+      Number.isFinite(r.lo) && Number.isFinite(r.hi));
+};
+
+/**
+ * Drop the saved ratio zoom for one axis (used when an explicit per-axis
+ * valueRange takes over) or for every axis (reset / feature disabled).
+ * @private
+ */
+Dygraph.prototype.clearVisibleYZoomRatio_ = function(axisIdx) {
+  if (!this.visibleYZoomRatios_) this.visibleYZoomRatios_ = [];
+  this.visibleYZoomRatios_[axisIdx] = null;
+};
+
+Dygraph.prototype.clearVisibleYZoomRatios_ = function() {
+  this.visibleYZoomRatios_ = [];
 };
 
 /**
@@ -1367,6 +1408,38 @@ Dygraph.prototype.doZoomY_ = function(lowY, highY) {
 
   const zoomCallback = this.getFunctionOption('zoomCallback');
   const that = this;
+
+  if (this.getBooleanOption('visibleYRange')) {
+    // Ratio zoom: record each axis's gesture as two fractions of that axis's
+    // *current* fully-processed automatic range (includeZero + yRangePad).
+    // The ratios are reprojected onto fresh automatic ranges on every later
+    // draw, so hiding/restoring series, changing dateWindow or moving series
+    // between axes keeps the zoom attached to the axis rather than to a
+    // series or to an absolute range. A second gesture simply overwrites the
+    // ratios relative to the automatic range at that time.
+    if (!this.visibleYZoomRatios_) this.visibleYZoomRatios_ = [];
+    for (var zi = 0; zi < this.axes_.length; zi++) {
+      var autoRange = this.axes_[zi].autoValueRange;
+      var selected = newValueRanges[zi];
+      if (autoRange && selected &&
+          Number.isFinite(autoRange[0]) && Number.isFinite(autoRange[1]) &&
+          autoRange[1] > autoRange[0]) {
+        var autoSpan = autoRange[1] - autoRange[0];
+        this.visibleYZoomRatios_[zi] = {
+          lo: (selected[0] - autoRange[0]) / autoSpan,
+          hi: (selected[1] - autoRange[0]) / autoSpan
+        };
+      }
+    }
+    // The new ratios are projected during the range computation below.
+    this.drawGraph_();
+    if (zoomCallback) {
+      const [minX, maxX] = that.xAxisRange();
+      zoomCallback.call(that, minX, maxX, that.yAxisRanges());
+    }
+    return;
+  }
+
   this.doAnimatedZoom(null, null, oldValueRanges, newValueRanges, function animatedZoomCallback() {
     if (zoomCallback) {
       const [minX, maxX] = that.xAxisRange();
@@ -1412,6 +1485,9 @@ Dygraph.prototype.resetZoom = function() {
     this.axes_.forEach(axis => {
       if (axis.valueRange) delete axis.valueRange;
     });
+    // visibleYRange ratio zooms are axis state and must be cleared as well;
+    // removing only the absolute axis.valueRange would leave the ratios alive.
+    this.clearVisibleYZoomRatios_();
 
     this.drawGraph_();
     if (zoomCallback) {
@@ -1438,6 +1514,7 @@ Dygraph.prototype.resetZoom = function() {
         that.axes_.forEach(axis => {
           if (axis.valueRange) delete axis.valueRange;
         });
+        that.clearVisibleYZoomRatios_();
         if (zoomCallback) {
           zoomCallback.call(that, minDate, maxDate, that.yAxisRanges());
         }
@@ -2359,7 +2436,16 @@ Dygraph.prototype.drawGraph_ = function() {
     this.setIndexByName_[labels[i]] = i;
   }
 
-  this.computeYAxisRanges_(extremes);
+  // visibleYRange replaces the neighbor-inclusive sample extrema with the
+  // extrema of the geometry actually clipped to the current X window. The
+  // gathered points/boundaryIds are unchanged either way.
+  if (this.getBooleanOption('visibleYRange')) {
+    this.visibleYAxisRanges_ = this.computeVisibleYAxisRanges_(packed);
+  } else {
+    this.visibleYAxisRanges_ = null;
+  }
+
+  this.computeYAxisRanges_(extremes, this.visibleYAxisRanges_);
   this.layout_.setYAxes(this.axes_);
 
   this.addXTicks_();
@@ -2372,6 +2458,95 @@ Dygraph.prototype.drawGraph_ = function() {
     var end = new Date();
     console.log(this.getStringOption("timingName") + " - drawGraph: " + (end - start) + "ms");
   }
+};
+
+/**
+ * Compute the visible-geometry Y extrema for every Y axis when the
+ * `visibleYRange` option is enabled.
+ *
+ * This runs on the same packed datasets produced by gatherDatasets_ (same
+ * pruning, boundaryIds, point indices and stackPoints_ output), so the
+ * drawing chain and retained boundary points are untouched. It only reads
+ * point coordinates and returns an array indexed by axis number:
+ *   axisRanges[axis] = [minY, maxY] or null when the axis has no visible
+ *   geometry inside the current X window (the caller falls back to [0,1]).
+ *
+ * For ordinary line/step series the clipped stroke geometry (including gap
+ * and connectSeparatedPoints rules) is used. For stacked graphs the actual
+ * cumulative `yval_stacked` polylines are clipped per axis and the zero
+ * baseline is included; per-series ranges are never summed.
+ *
+ * @param {{points: Array<Array<Dygraph.PointType>>}} packed gatherDatasets_ result.
+ * @return {Array<?Array<number>>}
+ * @private
+ */
+Dygraph.prototype.computeVisibleYAxisRanges_ = function(packed) {
+  var labels = this.attr_('labels');
+
+  // The clipping window is the active dateWindow (closed interval); with no
+  // dateWindow the whole raw data domain is the window.
+  var window;
+  if (this.dateWindow_) {
+    window = [this.dateWindow_[0], this.dateWindow_[1]];
+  } else if (this.rawData_ && this.rawData_.length > 0) {
+    window = [this.rawData_[0][0], this.rawData_[this.rawData_.length - 1][0]];
+  } else {
+    window = [0, 1];
+  }
+
+  var numAxes = this.attributes_.numAxes();
+  var axisRanges = [];
+  for (var a = 0; a < numAxes; a++) axisRanges.push(null);
+
+  // Group the gathered visible series by the axis they are currently
+  // assigned to (axis assignment may change via updateOptions).
+  var groupsByAxis = [];
+  for (var seriesIdx = 1; seriesIdx < packed.points.length; seriesIdx++) {
+    var points = packed.points[seriesIdx];
+    if (!points) continue;  // invisible series were not gathered
+    var seriesName = labels[seriesIdx];
+    var axisIdx = this.attributes_.axisForSeries(seriesName);
+    if (!groupsByAxis[axisIdx]) groupsByAxis[axisIdx] = [];
+    groupsByAxis[axisIdx].push({name: seriesName, points: points});
+  }
+
+  var stacked = this.getBooleanOption('stackedGraph');
+
+  for (var axis = 0; axis < numAxes; axis++) {
+    var groups = groupsByAxis[axis];
+    if (!groups || groups.length === 0) {
+      // No visible series assigned to this axis.
+      axisRanges[axis] = null;
+      continue;
+    }
+
+    if (stacked) {
+      var seriesPointSets = [];
+      var stepFlags = [];
+      for (var g = 0; g < groups.length; g++) {
+        seriesPointSets.push(groups[g].points);
+        stepFlags.push(this.getBooleanOption('stepPlot', groups[g].name));
+      }
+      axisRanges[axis] = visibleStackedAxisRange(seriesPointSets, window, stepFlags);
+    } else {
+      var minY = null;
+      var maxY = null;
+      for (var s = 0; s < groups.length; s++) {
+        var extrema = visibleLineExtremes(groups[s].points, window, {
+          stepPlot: this.getBooleanOption('stepPlot', groups[s].name),
+          connectSeparatedPoints:
+              this.getBooleanOption('connectSeparatedPoints', groups[s].name)
+        });
+        if (extrema !== null) {
+          if (minY === null || extrema[0] < minY) minY = extrema[0];
+          if (maxY === null || extrema[1] > maxY) maxY = extrema[1];
+        }
+      }
+      axisRanges[axis] = (minY === null) ? null : [minY, maxY];
+    }
+  }
+
+  return axisRanges;
 };
 
 /**
@@ -2482,9 +2657,12 @@ Dygraph.prototype.axisPropertiesForSeries = function(series) {
  * @private
  * Determine the value range and tick marks for each axis.
  * @param {Object} extremes A mapping from seriesName -> [low, high]
+ * @param {?Array<?Array<number>>=} visibleAxisRanges Per-axis visible-geometry
+ *   ranges produced by computeVisibleYAxisRanges_ when visibleYRange is on.
+ *   A null entry means the axis has no visible geometry in the X window.
  * This fills in the valueRange and ticks fields in each entry of this.axes_.
  */
-Dygraph.prototype.computeYAxisRanges_ = function(extremes) {
+Dygraph.prototype.computeYAxisRanges_ = function(extremes, visibleAxisRanges) {
   var isNullUndefinedOrNaN = function(num) {
     return isNaN(parseFloat(num));
   };
@@ -2500,6 +2678,13 @@ Dygraph.prototype.computeYAxisRanges_ = function(extremes) {
     var includeZero = this.attributes_.getForAxis("includeZero", i);
     var independentTicks = this.attributes_.getForAxis("independentTicks", i);
     series = this.attributes_.seriesForAxis(i);
+
+    // visibleYRange state for this axis. When the option is off this block
+    // is inert and the historical extremes-aggregation path runs unchanged.
+    var visibleMode = this.getBooleanOption('visibleYRange');
+    var visibleRange = (visibleMode && visibleAxisRanges) ? visibleAxisRanges[i] : undefined;
+    var visibleEmpty = visibleMode && visibleRange === null;
+    axis.visibleEmpty_ = false;
 
     // Add some padding. This supports two Y padding operation modes:
     //
@@ -2523,27 +2708,41 @@ Dygraph.prototype.computeYAxisRanges_ = function(extremes) {
       ypad = yRangePad / this.plotter_.area.h;
     }
 
-    if (series.length === 0) {
-      // If no series are defined or visible then use a reasonable default
+    if (series.length === 0 || visibleEmpty) {
+      // If no series are defined/assigned, or no visible geometry intersects
+      // the current X window, use the safe default [0, 1]. Saved ratio zooms
+      // for the axis are paused (not discarded) and reproject once geometry
+      // becomes visible again.
       axis.extremeRange = [0, 1];
+      axis.autoValueRange = [0, 1];
+      axis.visibleEmpty_ = true;
     } else {
       // Calculate the extremes of extremes.
       var minY = Infinity;  // extremes[series[0]][0];
       var maxY = -Infinity;  // extremes[series[0]][1];
       var extremeMinY, extremeMaxY;
 
-      for (var j = 0; j < series.length; j++) {
-        // this skips invisible series
-        if (!extremes.hasOwnProperty(series[j])) continue;
+      if (visibleMode && visibleRange) {
+        // visibleYRange: use the clipped on-screen geometry extrema (line /
+        // step segments or cumulative stacked polylines) computed from the
+        // same gathered points, rather than the pruned sample extrema that
+        // include the adjacent out-of-window points' full Y values.
+        minY = visibleRange[0];
+        maxY = visibleRange[1];
+      } else {
+        for (var j = 0; j < series.length; j++) {
+          // this skips invisible series
+          if (!extremes.hasOwnProperty(series[j])) continue;
 
-        // Only use valid extremes to stop null data series' from corrupting the scale.
-        extremeMinY = extremes[series[j]][0];
-        if (extremeMinY !== null) {
-          minY = Math.min(extremeMinY, minY);
-        }
-        extremeMaxY = extremes[series[j]][1];
-        if (extremeMaxY !== null) {
-          maxY = Math.max(extremeMaxY, maxY);
+          // Only use valid extremes to stop null data series' from corrupting the scale.
+          extremeMinY = extremes[series[j]][0];
+          if (extremeMinY !== null) {
+            minY = Math.min(extremeMinY, minY);
+          }
+          extremeMaxY = extremes[series[j]][1];
+          if (extremeMaxY !== null) {
+            maxY = Math.max(extremeMaxY, maxY);
+          }
         }
       }
 
@@ -2585,6 +2784,38 @@ Dygraph.prototype.computeYAxisRanges_ = function(extremes) {
         }
       }
       axis.extremeRange = [minAxisY, maxAxisY];
+
+      // The complete automatic range after includeZero, the sole-value
+      // safety rule and yRangePad processing. This is the reference frame for
+      // visibleYRange ratio-zoom projection (doZoomY_ stores ratios against
+      // this range at gesture time).
+      axis.autoValueRange = axis.extremeRange.slice();
+      if (!ypadCompat) {
+        var autoY0 = axis.autoValueRange[0];
+        var autoY1 = axis.autoValueRange[1];
+
+        // Keep in sync with the special-case #781 handling below.
+        if (autoY0 === autoY1) {
+          if (autoY0 === 0) {
+            autoY1 = 1;
+          } else {
+            var autoDelta = Math.abs(autoY0 / 10);
+            autoY0 -= autoDelta;
+            autoY1 += autoDelta;
+          }
+        }
+
+        if (logscale) {
+          var autoY0pct = ypad / (2 * ypad - 1);
+          var autoY1pct = (ypad - 1) / (2 * ypad - 1);
+          axis.autoValueRange[0] = utils.logRangeFraction(autoY0, autoY1, autoY0pct);
+          axis.autoValueRange[1] = utils.logRangeFraction(autoY0, autoY1, autoY1pct);
+        } else {
+          var autoSpan = autoY1 - autoY0;
+          axis.autoValueRange[0] = autoY0 - autoSpan * ypad;
+          axis.autoValueRange[1] = autoY1 + autoSpan * ypad;
+        }
+      }
     }
     if (axis.valueRange) {
       // This is a user-set value range for this axis.
@@ -2621,6 +2852,29 @@ Dygraph.prototype.computeYAxisRanges_ = function(extremes) {
         span = y1 - y0;
         axis.computedValueRange[0] = y0 - span * ypad;
         axis.computedValueRange[1] = y1 + span * ypad;
+      }
+    }
+
+    // visibleYRange ratio zoom: reproject the axis's saved gesture ratios
+    // onto the fresh automatic range. Ratios are axis state and survive
+    // visibility/window/axis-assignment changes. An empty axis shows [0,1]
+    // while its ratios stay stored (paused). An explicit user valueRange
+    // keeps precedence; updateOptions clears that axis's ratios when it is
+    // set, so no projection runs for it. Log axes are not part of this
+    // feature and keep the standard computed range.
+    if (visibleMode && !logscale) {
+      if (axis.visibleEmpty_ && !axis.valueRange) {
+        axis.computedValueRange = [0, 1];
+      } else if (!axis.valueRange) {
+        var zoomRatios = this.visibleYZoomRatios_ ? this.visibleYZoomRatios_[i] : null;
+        if (zoomRatios) {
+          var refRange = axis.autoValueRange;
+          var refSpan = refRange[1] - refRange[0];
+          axis.computedValueRange = [
+            refRange[0] + zoomRatios.lo * refSpan,
+            refRange[0] + zoomRatios.hi * refSpan
+          ];
+        }
       }
     }
 
@@ -3175,6 +3429,24 @@ Dygraph.prototype.updateOptions = function(input_attrs, block_redraw) {
   var file = input_attrs.file;
   var attrs = Dygraph.copyUserAttrs_(input_attrs);
   var prevNumAxes = this.attributes_.numAxes();
+
+  // visibleYRange ratio-zoom reconciliation. An explicit per-axis valueRange
+  // takes over that axis's scale, so its saved ratios are dropped (a later
+  // valueRange: null returns to the automatic range without reviving them).
+  // Turning visibleYRange off discards all ratios and restores the legacy
+  // range algorithm on the next draw. dateWindow / series-axis changes do
+  // NOT clear ratios: they are reprojected onto the new automatic ranges.
+  if (attrs.axes) {
+    if (attrs.axes.y && Object.prototype.hasOwnProperty.call(attrs.axes.y, 'valueRange')) {
+      this.clearVisibleYZoomRatio_(0);
+    }
+    if (attrs.axes.y2 && Object.prototype.hasOwnProperty.call(attrs.axes.y2, 'valueRange')) {
+      this.clearVisibleYZoomRatio_(1);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(attrs, 'visibleYRange') && !attrs.visibleYRange) {
+    this.clearVisibleYZoomRatios_();
+  }
 
   // TODO(danvk): this is a mess. Move these options into attr_.
   if ('rollPeriod' in attrs) {
