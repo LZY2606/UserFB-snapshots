@@ -4,6 +4,7 @@ import { $, createSVG } from './svg_utils';
 import Arrow from './arrow';
 import Bar from './bar';
 import Popup from './popup';
+import { apply_schedule, build_changes } from './schedule';
 
 import { DEFAULT_OPTIONS, DEFAULT_VIEW_MODES } from './defaults';
 
@@ -237,9 +238,80 @@ export default class Gantt {
 
     update_task(id, new_details) {
         let task = this.tasks.find((t) => t.id === id);
+        if (!task) throw new Error(`task "${id}" could not be found`);
+
+        // start / end / dependencies are schedule fields and must go through
+        // the same atomic, dependency-aware submission as schedule_tasks.
+        if (
+            new_details &&
+            ('start' in new_details ||
+                'end' in new_details ||
+                'dependencies' in new_details)
+        ) {
+            const { start, end, dependencies, ...rest } = new_details;
+            const edit = { id };
+            if (start !== undefined) edit.start = start;
+            if (end !== undefined) edit.end = end;
+            if (dependencies !== undefined) edit.dependencies = dependencies;
+            this.schedule_tasks([edit]);
+            // Non-schedule fields (name, progress, custom_class, ...) keep the
+            // original per-task Object.assign + bar refresh behaviour.
+            if (Object.keys(rest).length) {
+                Object.assign(task, rest);
+                this.bars[task._index]?.refresh?.();
+            }
+            return;
+        }
+
         let bar = this.bars[task._index];
         Object.assign(task, new_details);
         bar.refresh();
+    }
+
+    /**
+     * Apply a batch of task edits atomically. Each edit is
+     * `{ id, start?, end?, dependencies? }` with `YYYY-MM-DD` dates and an
+     * inclusive `end`. The final dependency graph is synthesized and validated
+     * before any task is recomputed, so edit order never matters and a failure
+     * leaves every task, the dependency map, the SVG and the scroll position
+     * untouched.
+     *
+     * @returns ids (in original task order) whose dates or dependencies
+     *   actually changed.
+     */
+    schedule_tasks(edits) {
+        const changed_ids = apply_schedule(this, edits);
+        if (changed_ids.length) {
+            this.trigger_event('schedule_change', [
+                build_changes(this, changed_ids),
+            ]);
+        }
+        return changed_ids;
+    }
+
+    /**
+     * Re-render the chart in place after a schedule commit without disturbing
+     * the current view mode or scroll offset. Scheduling only pushes tasks
+     * later, so the left origin (gantt_start) is kept exactly as-is to preserve
+     * every unchanged bar's x position; the right edge is extended only when a
+     * recomputed task now runs past it.
+     */
+    rerender_preserving_scroll() {
+        const scroll_left = this.$container.scrollLeft;
+        const scroll_top = this.$container.scrollTop;
+
+        let max_end = this.gantt_end;
+        for (const task of this.tasks) {
+            if (task._end > max_end) max_end = task._end;
+        }
+        if (max_end > this.gantt_end) {
+            this.gantt_end = date_utils.start_of(max_end, this.config.unit);
+        }
+        this.setup_date_values();
+        this.render();
+
+        this.$container.scrollLeft = scroll_left;
+        this.$container.scrollTop = scroll_top;
     }
 
     change_view_mode(mode = this.options.view_mode, maintain_pos = false) {

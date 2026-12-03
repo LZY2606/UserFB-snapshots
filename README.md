@@ -155,6 +155,90 @@ Frappe Gantt exposes a few helpful methods for you to interact with the chart:
 | `.change_view_mode` | Updates the view mode.                                | `view_mode` - Name of view mode _or_ view mode object (see above) and `maintain_pos` - whether to go back to current scroll position after rerendering, defaults to `false`. |
 | `.scroll_current`   | Scrolls to the current date                           | No parameters.                                                                                                                                                               |
 | `.update_task`      | Re-renders a specific task bar alone                  | `task_id` - id of task and `new_details` - object containing the task properties to be updated.                                                                              |
+| `.schedule_tasks`   | Atomically reschedules several tasks and their successors. | `edits` - array of `{ id, start?, end?, dependencies? }` objects (see below).                                                                                  |
+
+#### Batch scheduling with `schedule_tasks`
+
+`schedule_tasks(edits)` applies several task changes in one atomic,
+dependency-aware submission. Each edit targets an existing task by `id` and may
+contain any of:
+
+-   `start` / `end`: `YYYY-MM-DD` strings. `end` is **inclusive** of that day.
+-   `dependencies`: an array of predecessor task ids (the full replacement list
+    for that task).
+
+The whole batch is validated against the **final** synthesized dependency graph
+before anything is recomputed, so the order of the edits never affects the
+result and intermediate states can never be observed. All edited tasks and
+every successor reachable from them in the final graph are recalculated; every
+other task is left untouched.
+
+```js
+// Move A and rewire C in one transaction; B, C and D move through the graph.
+const changed = gantt.schedule_tasks([
+    { id: 'A', start: '2026-12-04' },
+    { id: 'C', dependencies: ['B'] },
+]);
+// -> ['A', 'B', 'C', 'D'] in original task order
+```
+
+Scheduling rules:
+
+-   The component's `ignore` setting is used as the working-day calendar,
+    whether it is `'weekend'`, an array of explicit dates, or a function.
+-   A task's **workload** is the count of non-ignored days from its start
+    through its inclusive end. Without an `end` in the edit, the task keeps the
+    workload it had before the batch; with an `end`, the workload is recomputed
+    from the provided (or current) `start` to that `end`. Workload is always
+    greater than zero.
+-   A task's start is the first working day on or after its requested (or
+    current) start that is also after every predecessor's end. Each task keeps
+    its own workload, so a join node waits for all of its predecessors instead
+    of the whole successor set shifting by the same distance.
+-   Tasks only ever move **later**: removing an edge never pulls a successor
+    earlier, and requesting an earlier start does not move a task backwards.
+-   Day stepping uses local civil dates (not fixed 24-hour intervals), so
+    daylight-saving transitions are handled correctly.
+
+On success it returns the ids (in original task order) whose dates or
+dependencies actually changed, and fires `on_schedule_change(changes)` exactly
+once. `changes` is the same id order, each entry being the final
+`{ id, start, end, dependencies }`. An empty edit list, or a batch that changes
+nothing, returns `[]` and does not call the callback. Per-task
+`on_date_change` is not emitted by scheduling.
+
+```js
+const gantt = new Gantt('#gantt', tasks, {
+    on_schedule_change: (changes) => {
+        // the chart, its bars/arrows and dependency_map are already updated
+        persist(changes);
+    },
+});
+```
+
+Validation failures throw an `Error` whose `code` is one of:
+
+| `code`               | Cause                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `SCHEDULE_INPUT`     | Unknown/duplicate task id, unknown/duplicate/self dependency, illegal date, or start later than end. |
+| `SCHEDULE_CYCLE`     | The final dependency graph contains a cycle.                                         |
+| `SCHEDULE_CALENDAR`  | No working day could be found within 3660 calendar days of a search start.           |
+
+A failed batch is fully atomic: every public and internal task field,
+`dependency_map`, the rendered SVG, the scroll position and the callback count
+are exactly as they were before the call.
+
+`update_task(id, details)` shares this submission path whenever `details`
+contains a `start`, `end` or `dependencies` key (so a single-task edit gets the
+same calendar and dependency handling). Plain fields such as `name` or
+`progress` keep the original behavior of updating and refreshing just that one
+bar:
+
+```js
+gantt.update_task('A', { start: '2026-12-04' }); // scheduled + propagated
+gantt.update_task('A', { progress: 60 });        // local bar update, unchanged
+```
+
 
 ## Development Setup
 
