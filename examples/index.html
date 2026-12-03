@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>KeyboardJS 嵌套界面示例：编辑器 / 工具面板 / 命令弹层</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; line-height: 1.5; }
+    .layer { border: 1px solid #bbb; border-radius: 8px; padding: 1rem 1.25rem; margin: 0.75rem 0; }
+    #editor { background: #f4f8ff; }
+    #panel  { background: #f7f4ff; }
+    #popover { background: #fff7f0; }
+    button { margin-right: .5rem; padding: .35rem .8rem; }
+    button:disabled { opacity: .4; }
+    #log { background: #111; color: #9fe89f; font-family: ui-monospace, monospace;
+           font-size: .85rem; height: 240px; overflow: auto; padding: .75rem; border-radius: 8px; }
+    #log div { white-space: pre-wrap; }
+    kbd { background: #eee; border: 1px solid #aaa; border-bottom-width: 2px;
+          border-radius: 4px; padding: 0 .35em; font-family: ui-monospace, monospace; }
+    #stack { font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>嵌套 context 快捷键示例</h1>
+  <p>当前 context 栈：<span id="stack"></span></p>
+
+  <div id="editor" class="layer">
+    <h2>编辑器（global）</h2>
+    <p><kbd>ctrl+s</kbd> 保存文档；<kbd>ctrl+l</kbd> 切换图层网格。</p>
+    <button id="open-panel">打开工具面板</button>
+    <button id="close-panel" disabled>关闭工具面板</button>
+  </div>
+
+  <div id="panel" class="layer">
+    <h2>工具面板（panel，覆盖编辑器的同名组合）</h2>
+    <p><kbd>ctrl+s</kbd> 复制选区（遮住 global 的保存）；<kbd>ctrl+p</kbd> 打开命令弹层。</p>
+    <button id="open-popover" disabled>打开命令弹层</button>
+    <button id="close-popover" disabled>关闭命令弹层</button>
+  </div>
+
+  <div id="popover" class="layer">
+    <h2>命令弹层（popover，最顶层）</h2>
+    <p><kbd>ctrl+s</kbd> 只注册了 release 处理器，仍会遮住下层；<kbd>enter</kbd> 执行命令；
+       <kbd>ctrl+d</kbd> 执行并在回调内关闭弹层；<kbd>escape</kbd> 关闭弹层。</p>
+  </div>
+
+  <div class="layer">
+    <h2>中文输入（IME 隔离）</h2>
+    <p>在此输入框用输入法打字时，<code>compositionstart</code> 会挂起所有绘图命令；
+       组合期间以及 <code>compositionend</code> 后仍按着的实体键都被隔离，直到真实 keyup。</p>
+    <input id="ime-field" type="text" size="40" placeholder="切换到中文输入法后在这里打字…">
+  </div>
+
+  <h2>事件日志</h2>
+  <div id="log"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

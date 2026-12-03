@@ -178,6 +178,69 @@ __Using contexts__
 ```
 
 
+__Context stacks for nested interfaces__
+
+For nested UI (an editor with a tool panel and a command popover on top),
+contexts can be stacked. `global` is always the bottom fallback frame.
+
+```javascript
+  // editor bindings live in global
+  keyboardJS.bind('ctrl + s', saveDocument);
+
+  // register bindings for nested layers without touching the runtime stack
+  keyboardJS.withContext('panel', () => {
+    keyboardJS.bind('ctrl + s', duplicateSelection); // shadows the global combo
+  });
+  keyboardJS.withContext('popover', () => {
+    keyboardJS.bindRelease('ctrl + s', previewCommand); // release-only still shadows
+  });
+
+  // open / close layers; both calls are chainable and return the keyboard
+  keyboardJS.pushContext('panel').pushContext('popover');
+  keyboardJS.popContext(); // back to the panel
+
+  keyboardJS.getContextStack(); // ['global', 'panel']
+```
+
+Matching walks the stack from the top down. The highest frame containing a
+given `KeyCombo` answers it entirely; lower frames (including `global`) are
+shadowed for that combo, even when the upper binding only has a release
+handler. Frames without the combo fall back to their parents. Combo identity
+is structural, so `'ctrl + s'` and `'ctrl+s'` are the same combo; the `>`
+syntax remains an ordered sub-combo and is not a timed sequence.
+
+`pushContext` throws if the named context is already active (including
+`global`); `popContext` throws when only the `global` frame remains. Neither
+failure changes the stack. `setContext(name)` resets the runtime stack to
+`global` plus the named context. `withContext` only chooses where `bind`
+registers handlers: it never changes the runtime stack, the active DOM target
+or any in-flight activation.
+
+An activation belongs to the listeners that first received it. Pushing or
+popping a layer while keys are held never fakes a key release: the original
+release handler still runs once, on the first real keyup that breaks the
+combo, and receives that keyup event. `unbind` and `stop` revoke activations
+directly without calling release handlers. Stack changes, self-unbind or
+`stop()` inside a callback cannot redirect the same physical input to a lower
+frame or skip the other listeners already selected on the current frame.
+
+
+__IME / composition handling__
+
+While an input method is composing (`compositionstart` … `compositionend`,
+`event.isComposing`, or keyCode 229), keyboard events cannot trigger drawing
+commands. Starting a composition cancels active commands without running their
+release handlers, and every key the IME owns is quarantined until its real
+keyup — including keys still physically held after `compositionend`. The
+trailing 229 event after a composition is ignored. Quarantine also blocks
+Locale macro expansion and held-key repeats; the first fresh, non-composing
+key press behaves normally.
+
+A runnable three-layer example (editor / panel / popover plus a Chinese IME
+field) lives in [`examples/index.html`](./examples/index.html).
+```
+
+
 __pause, resume, and reset__
 
 ```javascript
@@ -239,3 +302,42 @@ __Browser support__
 
 KeyboardJS works in all evergreen browsers (Chrome, Firefox, Safari and Edge).
 It can also be used in test environments such as jsdom.
+
+
+__Testing: offline event replay vs. a real browser__
+
+`node task_support/run-target.cjs` runs `regression/scopes.cjs`, which replays
+synthetic DOM key/composition events through the production `lib/` modules
+inside a VM with a domino document. The three exported groups
+(`shadowing`, `ownership`, `composition`) each take a `check(condition,
+message)` predicate and assert real callback order plus event-object identity.
+
+Offline replay covers:
+
+- stack rules: `pushContext`/`popContext` chaining, duplicate-frame and
+  last-frame errors with no state change, `setContext` resetting the stack,
+  `withContext` registering without touching the runtime stack, `global` as
+  the permanent fallback;
+- shadowing: top-frame KeyCombo ownership, same-frame listener order,
+  release-only bindings shadowing `global`, structural (not string) combo
+  equality, longer-combo-first key consumption, and the unchanged ordered
+  `>` sub-combo syntax;
+- ownership: holding `ctrl+s`, opening another context and releasing `s`
+  routes the release to the original listener with the preserved keyup
+  event, exactly once; in-callback stack switches, self-unbind and `stop()`
+  neither fall through to a lower frame nor skip selected sibling listeners;
+  auto-repeat gating, `pause`/`resume`, `blur`, and `watch()` retargeting;
+- composition: `compositionstart` cancelling activations without release
+  handlers, old and composition-time keys quarantined past
+  `compositionend` until their real keyup, absorbed keyups lifting the
+  quarantine, 229 and lone `isComposing` handling, macro suppression, and
+  the first fresh non-composing press re-arming commands.
+
+The offline harness cannot reproduce real IME engine behavior, OS-level key
+auto-repeat timing or focus transitions. Those belong to a browser run:
+open `examples/index.html` (served over HTTP or as a file with an
+ES-module-capable browser), open the panel and popover, reuse `ctrl+s`
+across layers, and type Chinese into the IME field while holding command
+keys. The on-page log shows the active stack and every press/release so the
+same ownership and quarantine rules can be confirmed against real
+`compositionstart`/`compositionend`, `isComposing`, 229 and keyup events.
