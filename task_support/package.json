@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "happy-dom": "20.8.4"
+  },
+  "type": "module"
+}

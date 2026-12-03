@@ -1,0 +1,31 @@
+export default async function ({assert,create}) {
+  const editor=create();
+  await new Promise(r=>setTimeout(r,80));
+  const $=editor.$;
+  $.html.set('<table><tbody><tr><td rowspan="2"><div>A</div></td><td><div>B</div></td><td><div>C</div></td></tr><tr><td><div>D</div></td><td><div>E</div></td></tr></tbody></table><p>outside</p>');
+  const ww=$.frameContext.get('wysiwyg');
+  const cells=[...ww.querySelectorAll('td')];
+  assert.equal(cells.length,5,'merged physical cells');
+  const table=$.plugins.table;
+  table.selectionService.initCellSelection(cells[0]);
+  table.selectionService.setMultiCells(cells[0],cells[3]);
+  const selected=[...ww.querySelectorAll('.se-selected-table-cell')].map(n=>n.textContent);
+  assert.deepEqual(selected,['A','B','D'],'existing merged rectangle closure');
+  assert.equal(cells[0].rowSpan,2);
+  table.selectionService.deleteStyleSelectedCells();
+  const text=ww.querySelector('p').firstChild;
+  $.selection.setRange(text,7,text,7);
+  $.history.push(false);
+  text.data='outside!';
+  $.selection.setRange(text,8,text,8);
+  ww.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'!'}));
+  await new Promise(r=>setTimeout(r,90));
+  assert.equal(ww.querySelector('p').textContent,'outside!','normal input');
+  $.history.undo();
+  assert.equal(ww.querySelector('p').textContent,'outside','undo normal input');
+  $.history.redo();
+  assert.equal(ww.querySelector('p').textContent,'outside!','redo normal input');
+  assert.equal(ww.querySelector('td').rowSpan,2,'history preserves table');
+  editor.destroy();
+  return {physicalCells:5,selected,normalInput:'outside!',undo:'outside',redo:'outside!'};
+}
