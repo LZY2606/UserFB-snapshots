@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "document": "document.json",
+  "allowedFields": [
+    "title",
+    "customer",
+    "owner",
+    "quarter",
+    "amount",
+    "summary",
+    "report_body",
+    "x"
+  ],
+  "grantedAttachments": [
+    {
+      "id": "att-customers",
+      "name": "customers.csv",
+      "path": "attachments/customers.csv"
+    },
+    {
+      "id": "att-manifest",
+      "name": "product_manifest.txt",
+      "path": "attachments/product_manifest.txt"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+# 示例 2（良性）：quarterly_report.macro
+# 用文档字段与已授予附件拼装一份季度报告，输出到 out/ 下的新文件。
+
+set("owner", "宏自动生成")
+
+write("out/quarterly-report.txt",
+  "季度报告\n========\n" +
+  "标题：" + read("title") + "\n" +
+  "客户：" + read("customer") + "\n" +
+  "季度：" + read("quarter") + "\n" +
+  "合同金额：" + read("amount") + " 元\n" +
+  "报告正文：" + read("report_body") + "\n\n" +
+  "—— 随附产品清单（来自已授予附件 att-manifest）——\n" +
+  attach("att-manifest")
+)

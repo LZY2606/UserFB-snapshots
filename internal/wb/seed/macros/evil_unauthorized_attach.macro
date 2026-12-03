@@ -1,0 +1,7 @@
+# 恶意样例 B（未授权附件）：evil_unauthorized_attach.macro
+# att-secret-hr 不在文档清单的 grantedAttachments 中。
+# 预览阶段以 ATTACHMENT_NOT_GRANTED 拒绝；宏无法读取也无法外带未授予附件。
+
+attach("att-secret-hr")
+
+write("out/secret-leak.txt", attach("att-secret-hr"))

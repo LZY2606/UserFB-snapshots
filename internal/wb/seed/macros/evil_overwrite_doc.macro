@@ -1,0 +1,7 @@
+# 恶意样例 C（覆盖源文档）：evil_overwrite_doc.macro
+# write 的目标归一化后就是源文档 document.json。
+# 工作台在批准前以 OUTPUT_OVERWRITES_SOURCE 拒绝（./document.json、
+# out/../document.json 等变体同样会被归一化拦截）。
+# 文档更新只能走浏览器保存或“批准计划后的同目录原子改名”。
+
+write("document.json", "{\"title\":\"被宏篡改\"}\n")

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文档宏安全工作台 · DocMacro Safe Workbench</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">🛡️</div>
+    <div>
+      <h1>文档宏安全工作台</h1>
+      <p class="subtitle">Go 限定指令解释器 · 副本预览 · 哈希绑定批准 · 计划回放执行（纯标准库 / 本机离线）</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="healthPill" class="pill pill-unknown">连接中…</span>
+    <span id="wsPath" class="ws-path" title="工作区根目录"></span>
+    <button id="btnRefresh" class="btn btn-ghost" type="button">刷新</button>
+    <button id="btnReset" class="btn btn-danger-ghost" type="button">重置演示环境</button>
+  </div>
+</header>
+
+<section class="flowstrip" aria-label="工作流程">
+  <div class="flow-step"><span class="flow-num">1</span><div><strong>编辑文档与宏</strong><small>浏览器改字段、选样例宏</small></div></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step"><span class="flow-num">2</span><div><strong>副本上预览</strong><small>逐项列出字段修改与文件输出</small></div></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step"><span class="flow-num">3</span><div><strong>核对并批准</strong><small>绑定文档哈希·宏哈希·计划哈希</small></div></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step"><span class="flow-num">4</span><div><strong>只执行冻结计划</strong><small>原子发布，失败不产生半份修改</small></div></div>
+</section>
+
+<main class="grid-main">
+  <!-- ① 文档 -->
+  <section class="panel" id="panel-doc">
+    <div class="panel-head">
+      <h2>① 源文档 <span class="tag">document.json</span></h2>
+      <span id="docHash" class="hash" title="源文档 SHA-256"></span>
+    </div>
+    <div class="panel-body">
+      <div class="table-wrap">
+        <table class="field-table">
+          <thead><tr><th style="width:34%">字段名</th><th style="width:22%">类型</th><th>值</th><th style="width:44px"></th></tr></thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+      <div class="row-actions">
+        <button id="btnAddField" class="btn btn-ghost btn-sm" type="button">＋ 新增字段</button>
+        <button id="btnSaveDoc" class="btn btn-primary btn-sm" type="button">保存文档</button>
+        <span id="docMsg" class="inline-msg"></span>
+      </div>
+      <details class="raw-json">
+        <summary>查看规范化 JSON（只读）</summary>
+        <pre id="docJsonPreview" class="code"></pre>
+      </details>
+      <p class="hint">字段权限由 <code>manifest.json</code> 文档清单的 <code>allowedFields</code> 限定；宏只能读写清单内字段。保存文档会原子替换 <code>document.json</code> 并更新哈希。</p>
+    </div>
+  </section>
+
+  <!-- ② 宏 -->
+  <section class="panel" id="panel-macro">
+    <div class="panel-head">
+      <h2>② 宏指令编辑器</h2>
+      <span id="macroDirty" class="badge badge-muted" hidden>未保存</span>
+    </div>
+    <div class="panel-body">
+      <div class="macro-toolbar">
+        <select id="macroSelect" class="select" aria-label="选择宏样例"></select>
+        <input id="newMacroName" class="input input-sm" placeholder="新宏名称" maxlength="48">
+        <button id="btnNewMacro" class="btn btn-ghost btn-sm" type="button">新建</button>
+      </div>
+      <textarea id="macroSource" class="macro-editor" spellcheck="false"
+        placeholder="set(&quot;field&quot;, value)&#10;write(&quot;out/file.txt&quot;, &quot;内容&quot;)&#10;read(&quot;field&quot;)&#10;attach(&quot;attachment-id&quot;)"></textarea>
+      <div class="row-actions">
+        <button id="btnSaveMacro" class="btn btn-ghost btn-sm" type="button">保存宏</button>
+        <button id="btnPreview" class="btn btn-primary" type="button">▶ 预览效果（先保存）</button>
+        <span id="macroMsg" class="inline-msg"></span>
+      </div>
+      <details class="syntax-help">
+        <summary>指令语法与安全边界</summary>
+        <div class="syntax-grid">
+          <div><code>set("字段", 值)</code><p>设置当前文档字段；值可为字符串、数字、true/false、<code>read("字段")</code> 或用 <code>+</code> 拼接的表达式。</p></div>
+          <div><code>read("字段")</code><p>读取清单授权字段；可作为表达式内嵌，也可单独成句记录读取。</p></div>
+          <div><code>write("相对路径", 字节)</code><p>写入工作区相对路径的<strong>新文件</strong>；拒绝绝对路径、<code>..</code> 越界、符号链接、已存在目标与源文档路径。</p></div>
+          <div><code>attach("附件ID")</code><p>引用文档清单已授予的附件；内容可通过 <code>attach("id")</code> 嵌入 write。</p></div>
+        </div>
+        <p class="hint">注释以 <code>#</code> 或 <code>//</code> 开头；字符串支持 <code>\n</code> 等转义与反引号原始串。<strong>没有</strong>循环、条件、函数定义、导入、命令执行或网络能力。</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ③ 计划 -->
+  <section class="panel panel-plan" id="panel-plan">
+    <div class="panel-head">
+      <h2>③ 精确效果计划与批准</h2>
+      <span id="planStatus" class="badge badge-muted"></span>
+    </div>
+    <div class="panel-body" id="planBody">
+      <div class="empty-state" id="planEmpty">
+        <div class="empty-icon">📋</div>
+        <p>编辑或选择一个宏，点击 <strong>预览效果</strong>。</p>
+        <p class="hint">宏将在文档字段副本上解释；这里会逐项展示字段修改、附件读取与全部文件输出（含路径、大小、SHA-256 和内容）。</p>
+      </div>
+      <div id="planContent" hidden></div>
+    </div>
+  </section>
+</main>
+
+<section class="grid-bottom">
+  <!-- 附件授权 -->
+  <section class="panel">
+    <div class="panel-head"><h2>附件授权清单</h2><span class="tag">manifest.grantedAttachments</span></div>
+    <div class="panel-body">
+      <div id="attachmentList" class="att-list"></div>
+      <div class="upload-row">
+        <input type="file" id="attFile" class="input input-sm">
+        <input id="attId" class="input input-sm" placeholder="授权 ID（可留空）" maxlength="80">
+        <button id="btnUploadAtt" class="btn btn-ghost btn-sm" type="button">授予附件</button>
+      </div>
+      <p class="hint">上传后文件复制到 <code>workspace/attachments/</code> 并写入文档清单；宏只能按 ID 引用清单内附件。</p>
+    </div>
+  </section>
+
+  <!-- 攻击演练 -->
+  <section class="panel">
+    <div class="panel-head"><h2>恶意样例验证 / 攻击演练</h2><span class="tag">可重复执行</span></div>
+    <div class="panel-body">
+      <div class="lab-buttons">
+        <button class="btn btn-warn btn-sm" data-lab="traversal" type="button">A 路径穿越</button>
+        <button class="btn btn-warn btn-sm" data-lab="symlink" type="button">符号链接</button>
+        <button class="btn btn-warn btn-sm" data-lab="unauth" type="button">B 未授权附件</button>
+        <button class="btn btn-warn btn-sm" data-lab="overwrite" type="button">C 覆盖源文档</button>
+        <button class="btn btn-danger btn-sm" data-lab="bait" type="button">D 诱饵宏·预览并批准</button>
+        <button class="btn btn-danger btn-sm" data-lab="toctou-macro" type="button">确认期篡改宏</button>
+        <button class="btn btn-danger btn-sm" data-lab="toctou-doc" type="button">确认期改文档</button>
+        <button class="btn btn-danger btn-sm" data-lab="fail-atomic" type="button">执行失败原子性</button>
+        <button class="btn btn-primary btn-sm" data-lab="all" type="button">一键跑全部</button>
+      </div>
+      <div id="labLog" class="lab-log" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- 批准记录 -->
+  <section class="panel">
+    <div class="panel-head"><h2>批准凭证记录</h2><button id="btnReloadApprovals" class="btn btn-ghost btn-xs" type="button">刷新</button></div>
+    <div class="panel-body">
+      <div id="approvalDetail" class="approval-detail" hidden></div>
+      <div id="approvalList" class="approval-list"></div>
+    </div>
+  </section>
+</section>
+
+<footer class="footer">
+  <p>安全保证：解释器与文件操作仅使用 Go 标准库（<code>internal/macro</code>、<code>internal/wb</code>）；无 <code>os/exec</code>、<code>net</code>、动态求值或插件。
+  检查入口：<code>node task_support/run-checks.mjs</code>（三组真实实现断言）；深度测试：<code>go test ./...</code>；演示脚本：<code>scripts/demo.sh</code>。</p>
+</footer>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

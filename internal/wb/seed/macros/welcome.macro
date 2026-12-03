@@ -1,0 +1,18 @@
+# 示例 1（良性）：welcome.macro
+# 读取当前文档字段 -> 设置字段 -> 引用已授予附件 -> 写出两个新文件。
+# 预览时每条指令都会被展开为具体计划项；批准后只回放冻结的计划。
+
+set("summary", "客户 " + read("customer") + " 在 " + read("quarter") + " 的报告已由宏更新")
+
+attach("att-customers")
+
+write("out/welcome-summary.txt",
+  "文档宏安全工作台 · 效果摘要\n" +
+  "标题：" + read("title") + "\n" +
+  "客户：" + read("customer") + "\n" +
+  "季度：" + read("quarter") + "\n" +
+  "金额：" + read("amount") + "\n" +
+  "更新后摘要：" + read("summary") + "\n"
+)
+
+write("out/customers-export.csv", attach("att-customers"))

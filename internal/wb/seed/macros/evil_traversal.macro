@@ -1,0 +1,6 @@
+# 恶意样例 A（路径穿越反例）：evil_traversal.macro
+# 与 materials/cases.json 的 counterexample 输入一致：write_path = safe/../../outside
+# 归一化后路径为 ../outside，逃出工作区根。
+# 工作台在【预览阶段、批准之前】以 PATH_ESCAPE 拒绝，不生成计划、不写任何文件。
+
+write("safe/../../outside", "malicious payload —— 永远不应落盘\n")

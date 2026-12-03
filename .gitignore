@@ -1,0 +1,15 @@
+# 运行期产物（演示时由服务自动生成）
+/workspace/out/*
+!/workspace/out/.gitkeep
+/.workbench/
+/.workbench-check/
+*.tmp-wb-*
+*.bak-wb-*
+
+# Go
+/vendor/
+*.test
+*.out
+
+# OS / editor
+.DS_Store
