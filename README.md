@@ -30,6 +30,65 @@ wrappedH := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 http.ListenAndServe(":8080", wrappedH)
 ```
 
+## Shared bandwidth budget
+
+For large download responses you may want several responses to share one
+byte-refilling bandwidth budget (a token bucket) with a configurable aggregate
+rate and a burst capacity. `Budget` is an optional, additive wrapper built on
+the same `Hooks`/`Wrap` machinery, so it enforces the budget on every body
+entry point — `Write`, `io.WriteString` (which may dispatch to `WriteString`),
+and `io.Copy` (which may dispatch to `ReaderFrom`) — instead of only sleeping
+before `Write`. `CaptureMetrics` and your own `Hooks` keep working unchanged by
+wrapping the budgeted writer.
+
+```go
+// One budget shared by every large download in the process:
+// 256 KiB/s aggregate refill across all responses, 64 KiB burst capacity.
+budget := httpsnoop.NewBudget(256*1024, 64*1024)
+
+h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    // Optional budget layer around the raw ResponseWriter.
+    bw := budget.Wrap(w, r)
+
+    // Existing metrics/Hooks composition works exactly as before.
+    m := httpsnoop.CaptureMetrics(downloadHandler, bw, r)
+    _ = m
+})
+```
+
+`budget.Handler(next)` is also available as middleware.
+
+Semantics that matter for downloads:
+
+- **Chunked, fair grants.** Each write is split into chunks of at most the
+  grant size (`WithChunkBytes`; defaults to the burst size). Every chunk applies
+  for quota through a shared FIFO queue and re-enters the tail after each grant,
+  so one long-lived large file cannot keep taking tokens and starve small
+  concurrent responses.
+- **Exact refunds.** A reservation is consumed only for bytes the underlying
+  writer actually sent. Short writes and errors settle with the real count and
+  return the unused reservation; refunded quota is immediately available to
+  other waiters.
+- **Cancellation.** Canceling the request context unblocks a chunk waiting for
+  quota. Cancellation and grant/refill are serialized under the budget lock, so
+  a cancel racing a refill grants exactly-once accounting and never leaks quota.
+- **Flush and Hijack.** `Flush`/`FlushError` are preserved (flush carries no
+  body bytes, so it cannot bypass the budget). After a successful `Hijack`, the
+  session leaves HTTP scheduling: its queued waiters are removed and unblocked
+  and its context is canceled.
+- **Interface parity.** The returned writer implements exactly the same
+  optional interfaces as the original (`http.Flusher`, `httpFlushError`,
+  `http.Hijacker`, `io.ReaderFrom`, `io.StringWriter`, ...) plus `Unwrap`.
+
+The clock is injectable with `httpsnoop.WithClock`, which lets tests drive
+refill deterministically instead of waiting real time. `budget_test.go` covers
+two concurrent responses with a manual clock and a controlled writer: strict
+fair chunk order, `ReaderFrom` delegation, short-write refunds,
+cancellation/refill races (also run under `go test -race`), and Hijack cleanup;
+`budget_example_test.go` demonstrates two concurrent `httptest.ResponseRecorder`
+responses sharing one budget. A real `httptest.Server` shape (no download
+proxy) is used by `TestBudget_TwoConcurrentHTTPServerResponses`.
+
 ## Why this package exists
 
 Instrumenting an application's http.Handler is surprisingly difficult.
