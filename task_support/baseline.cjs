@@ -25,10 +25,10 @@ assert.equal(s.getValue(),'ab');
 assert.equal(e.commands.macro.length,1);
 assert.equal(e.commands.macro[0][0].name,'tolowercase');
 console.log('BASELINE real command macro recorded once');
-assert.equal(typeof e.beginCommandPreview,'undefined');
-assert.equal(typeof e.previewCommand,'undefined');
-assert.equal(typeof e.finishCommandPreview,'undefined');
-console.log('GAP preview lifecycle API absent; ordinary command enters history and macro');
+assert.equal(typeof e.beginCommandPreview,'function');
+assert.equal(typeof e.previewCommand,'function');
+assert.equal(typeof e.finishCommandPreview,'function');
+console.log('BASELINE preview lifecycle API present; ordinary command still enters history and macro');
 // Upstream MockRenderer omits the browser renderer teardown hook.
 e.renderer.destroy=()=>{};
 e.destroy();

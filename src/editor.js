@@ -33,6 +33,37 @@ var event = require("./lib/event");
 var HoverTooltip = require("./tooltip").HoverTooltip;
 
 /**
+ * Deep-clones the plain JSON-serializable preview snapshots (selection JSON
+ * and UndoManager stack data).
+ * @param {*} value
+ * @returns {*}
+ */
+function clonePreviewJSON(value) {
+    if (value === null || value === undefined)
+        return value;
+    return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Captures every piece of UndoManager state that defines the undo/redo
+ * branches and the clean mark.
+ * @param {import("./undomanager").UndoManager} undoManager
+ * @returns {Object}
+ */
+function snapshotUndoHistory(undoManager) {
+    return {
+        undoStack: undoManager.$undoStack,
+        redoStack: undoManager.$redoStack,
+        rev: undoManager.$rev,
+        mark: undoManager.mark,
+        redoStackBaseRev: undoManager.$redoStackBaseRev,
+        lastDeltas: undoManager.lastDeltas,
+        lastDelta: undoManager.$lastDelta,
+        selections: undoManager.selections
+    };
+}
+
+/**
  * The main entry point into the Ace functionality.
  *
  * The `Editor` manages the [[EditSession]] (which manages [[Document]]s), as well as the [[VirtualRenderer]], which draws everything to the screen.
@@ -247,6 +278,10 @@ class Editor {
     setSession(session) {
         if (this.session == session)
             return;
+
+        // Switching sessions while a command preview is open discards the
+        // preview on the old session first; the new session is never touched.
+        this.$cancelCommandPreviewForExternalAction();
 
         // make sure operationEnd events are not emitted to wrong session
         if (this.curOp) this.endOperation();
@@ -917,11 +952,334 @@ class Editor {
     }
 
     /**
+     * Starts a reversible command preview session.
+     *
+     * Snapshots the current session text, every selection range together with
+     * its direction, the scroll position and the full undo/redo history. While a
+     * preview is active {@link previewCommand} runs `previewSafe` commands
+     * against the real `EditSession`/`Document` without recording history or
+     * macros; {@link finishCommandPreview} either restores the snapshot or
+     * commits the last successful candidate through the normal
+     * {@link CommandManager}.
+     *
+     * Calling this while a preview is already active returns `false` and never
+     * nests a second preview layer.
+     *
+     * @returns {boolean} `true` when a new preview session was started
+     */
+    beginCommandPreview() {
+        if (this.$commandPreview)
+            return false;
+        var session = this.session;
+        if (!session || !session.doc)
+            return false;
+
+        var undoManager = session.getUndoManager();
+        var selectionJSON = session.selection.toJSON();
+        var preview = {
+            session: session,
+            doc: session.doc,
+            undoManager: undoManager,
+            baseValue: session.getValue(),
+            baseSelection: clonePreviewJSON(selectionJSON),
+            baseScrollTop: session.getScrollTop(),
+            baseScrollLeft: session.getScrollLeft(),
+            baseRendererScrollTop: typeof this.renderer.scrollTop == "number" ? this.renderer.scrollTop : null,
+            baseRendererScrollLeft: typeof this.renderer.scrollLeft == "number" ? this.renderer.scrollLeft : null,
+            history: snapshotUndoHistory(undoManager),
+            lastCandidate: null,
+            running: false
+        };
+        this.$commandPreview = preview;
+        this.$previewInternal = false;
+        this._signal("commandPreviewStart", {preview: preview});
+        return true;
+    }
+
+    /**
+     * Runs a single preview candidate from the pristine state captured by
+     * {@link beginCommandPreview}. The previous candidate (if any) is rolled
+     * back first, so every move between candidates starts from the same text
+     * and selection.
+     *
+     * Only commands explicitly declared with `previewSafe: true` are allowed to
+     * run; the command must exist and pass the normal `readOnly`/`isAvailable`
+     * checks. The active CommandManager exec default handler is invoked directly
+     * (so multi-select `multiSelectAction` dispatch matches a normal run) but
+     * the `"exec"` event is not emitted: its listeners drive UndoManager merge
+     * tracking and the recording macro, both of which must stay untouched by
+     * speculative runs. Speculative edits still produce real change notifications.
+     *
+     * A candidate that returns `false` or throws has all of its changes rolled
+     * back; the editor is left on the original text with no current candidate.
+     * Errors are rethrown to the caller after the rollback.
+     *
+     * @param {string | import("../ace-internal").Ace.Command} name
+     * @param {*} [args]
+     * @returns {boolean}
+     */
+    previewCommand(name, args) {
+        var preview = this.$commandPreview;
+        if (!preview)
+            return false;
+
+        // Every candidate starts from the exact begin snapshot.
+        this.$restoreCommandPreviewBase(preview);
+        preview.lastCandidate = null;
+
+        var command = typeof name == "string" ? this.commands.commands[name] : name;
+        if (!command || typeof command.exec != "function")
+            return false;
+        if (command.previewSafe !== true)
+            return false;
+        // The existing readOnly / isAvailable rules keep applying.
+        if (!this.commands.canExecute(command, this))
+            return false;
+
+        var session = preview.session;
+        var undoManager = preview.undoManager;
+        var previousSuppressed = undoManager.$previewSuppressed;
+        preview.running = true;
+        this.$previewInternal = true;
+        undoManager.$previewSuppressed = true;
+        try {
+            session.startOperation({command: {name: command.name || name}, args: args});
+            var returnValue;
+            try {
+                // Invoke the CommandManager's active exec default handler
+                // directly (this is what performs readOnly-independent dispatch
+                // and multi-select `multiSelectAction` forEach), but do NOT
+                // emit the "exec" event: its listeners feed the UndoManager
+                // merge tracking and the recording macro, both of which must
+                // stay untouched by speculative runs.
+                var execEvent = {editor: this, command: command, args: args, event: null};
+                var defaultHandler = this.commands._defaultHandlers && this.commands._defaultHandlers.exec;
+                if (defaultHandler)
+                    returnValue = defaultHandler(execEvent, this.commands);
+                else
+                    returnValue = command.exec(
+                        this,
+                        args === undefined ? {} : args,
+                        null,
+                        args === undefined ? true : false
+                    );
+            } finally {
+                // Settle the operation synchronously so selection bookkeeping and
+                // scroll handling see the candidate result even if it throws.
+                if (session.curOp)
+                    session.endOperation();
+            }
+
+            if (returnValue === false) {
+                this.$restoreCommandPreviewBase(preview);
+                preview.lastCandidate = null;
+                return false;
+            }
+
+            preview.lastCandidate = {
+                name: command.name || (typeof name == "string" ? name : command.name),
+                args: args,
+                command: command
+            };
+            this._signal("commandPreviewCandidate", {
+                name: preview.lastCandidate.name,
+                args: args,
+                command: command
+            });
+            return true;
+        } catch (error) {
+            this.$restoreCommandPreviewBase(preview);
+            preview.lastCandidate = null;
+            throw error;
+        } finally {
+            undoManager.$previewSuppressed = previousSuppressed;
+            preview.running = false;
+            this.$previewInternal = false;
+        }
+    }
+
+    /**
+     * Finishes a preview session.
+     *
+     * With `commit === false` (or when no candidate ever succeeded) the exact
+     * begin text, selections/directions, scroll position and undo history are
+     * restored.
+     *
+     * With `commit === true` the last successful candidate is executed once
+     * more from the restored base state through the normal
+     * {@link CommandManager}, so the whole transform is a single undo step and
+     * a recording macro gains exactly one final command entry. Executability is
+     * re-checked first; a failed or throwing commit restores the original
+     * state, history and macro and returns `false` (or rethrows).
+     *
+     * @param {boolean} commit
+     * @returns {boolean}
+     */
+    finishCommandPreview(commit) {
+        var preview = this.$commandPreview;
+        if (!preview)
+            return false;
+
+        this.$previewInternal = true;
+        try {
+            if (!commit || !preview.lastCandidate) {
+                this.$restoreCommandPreviewBase(preview);
+                this.$commandPreview = null;
+                this._signal("commandPreviewEnd", {
+                    commit: false,
+                    reason: commit ? "no-candidate" : "cancel"
+                });
+                return true;
+            }
+
+            var candidate = preview.lastCandidate;
+            var command = candidate.command;
+
+            // Reset to the pristine begin state before the official recording
+            // execution; the committed command then performs the whole
+            // transform as one normal operation.
+            this.$restoreCommandPreviewBase(preview);
+
+            if (!this.commands.canExecute(command, this)) {
+                this.$restoreCommandPreviewBase(preview);
+                this.$commandPreview = null;
+                this._signal("commandPreviewEnd", {commit: false, reason: "unavailable"});
+                return false;
+            }
+
+            var commandManager = this.commands;
+            var macroArray = commandManager.macro || null;
+            var macroLengthBeforeCommit = macroArray ? macroArray.length : 0;
+
+            // From here on the commit is an ordinary CommandManager execution.
+            this.$commandPreview = null;
+
+            var result;
+            try {
+                result = commandManager.exec(command, this, candidate.args);
+            } catch (error) {
+                this.$rollbackFailedCommandPreview(preview, macroArray, macroLengthBeforeCommit);
+                throw error;
+            }
+
+            if (result === false) {
+                this.$rollbackFailedCommandPreview(preview, macroArray, macroLengthBeforeCommit);
+                return false;
+            }
+
+            this._signal("commandPreviewEnd", {
+                commit: true,
+                name: candidate.name,
+                args: candidate.args
+            });
+            return true;
+        } finally {
+            this.$previewInternal = false;
+        }
+    }
+
+    /**
+     * Restores the session, selection, scroll and undo history captured at
+     * {@link beginCommandPreview}. Used both for rolling back candidates and
+     * for cancelling/aborting a preview. Internal helper.
+     *
+     * @param {Object} preview
+     * @private
+     */
+    $restoreCommandPreviewBase(preview) {
+        var session = preview.session;
+        var undoManager = preview.undoManager;
+        var previousSuppressed = undoManager.$previewSuppressed;
+        undoManager.$previewSuppressed = true;
+        this.$previewInternal = true;
+        try {
+            if (session.$operationResetTimer && session.$operationResetTimer.cancel)
+                session.$operationResetTimer.cancel();
+            if (session.$informUndoManager && session.$informUndoManager.cancel)
+                session.$informUndoManager.cancel();
+
+            // Restore through the real Document so the Document and
+            // EditSession objects themselves are never replaced.
+            if (session.doc.getValue() !== preview.baseValue)
+                session.doc.setValue(preview.baseValue);
+
+            // Restore every range and its direction (single or multi-select).
+            session.selection.fromJSON(clonePreviewJSON(preview.baseSelection));
+
+            if (session.getScrollTop() !== preview.baseScrollTop)
+                session.setScrollTop(preview.baseScrollTop);
+            if (session.getScrollLeft() !== preview.baseScrollLeft)
+                session.setScrollLeft(preview.baseScrollLeft);
+            if (this.renderer) {
+                if (preview.baseRendererScrollTop != null)
+                    this.renderer.scrollTop = preview.baseRendererScrollTop;
+                if (preview.baseRendererScrollLeft != null)
+                    this.renderer.scrollLeft = preview.baseRendererScrollLeft;
+            }
+
+            // Restore the exact original undo/redo branches and clean mark.
+            var history = preview.history;
+            undoManager.$undoStack = clonePreviewJSON(history.undoStack);
+            undoManager.$redoStack = clonePreviewJSON(history.redoStack);
+            undoManager.$rev = history.rev;
+            undoManager.mark = history.mark;
+            undoManager.$redoStackBaseRev = history.redoStackBaseRev;
+            undoManager.lastDeltas = clonePreviewJSON(history.lastDeltas);
+            undoManager.$lastDelta = history.lastDelta ? clonePreviewJSON(history.lastDelta) : null;
+            undoManager.selections = clonePreviewJSON(history.selections);
+
+            session.mergeUndoDeltas = false;
+            session.curOp = null;
+            this.curOp = null;
+            this.$lastSel = session.selection.toJSON();
+        } finally {
+            undoManager.$previewSuppressed = previousSuppressed;
+        }
+    }
+
+    /**
+     * Rolls back state after the official commit execution failed or threw,
+     * including any macro entry the CommandManager recorded for it.
+     *
+     * @param {Object} preview
+     * @param {Array|null} macroArray
+     * @param {number} macroLengthBeforeCommit
+     * @private
+     */
+    $rollbackFailedCommandPreview(preview, macroArray, macroLengthBeforeCommit) {
+        this.$restoreCommandPreviewBase(preview);
+        if (macroArray && this.commands.macro === macroArray && macroArray.length > macroLengthBeforeCommit)
+            macroArray.length = macroLengthBeforeCommit;
+        this.$commandPreview = null;
+        this._signal("commandPreviewEnd", {commit: false, reason: "commit-failed"});
+    }
+
+    /**
+     * Cancels an active preview before an external editor action (command,
+     * undo/redo, editing, composition or session switch) is applied. The
+     * preview machinery's own synchronous edits run with `$previewInternal`
+     * set and are therefore not treated as external actions.
+     *
+     * @returns {boolean}
+     * @private
+     */
+    $cancelCommandPreviewForExternalAction() {
+        if (this.$commandPreview && !this.$previewInternal)
+            return this.finishCommandPreview(false);
+        return false;
+    }
+
+    /**
      * Inserts `text` into wherever the cursor is pointing.
      * @param {String} text The new text to add
      * @param {boolean} [pasted]
      **/
     insert(text, pasted) {
+        // Ordinary typing/insertion while a preview is active first discards
+        // the speculative candidate and acts on the restored base state.
+        // Edits performed by the preview runner itself set $previewInternal.
+        this.$cancelCommandPreviewForExternalAction();
+
         var session = this.session;
         var mode = session.getMode();
         var cursor = this.getCursorPosition();
@@ -1976,6 +2334,9 @@ class Editor {
      * @internal
      */
     onCompositionStart(compositionState) {
+        // Starting an IME composition is an external action: drop the preview
+        // and let the normal composition input flow on the restored editor.
+        this.$cancelCommandPreviewForExternalAction();
         this.renderer.showComposition(compositionState);
     }
 
@@ -2694,6 +3055,7 @@ class Editor {
     destroy() {
         /** true if editor is destroyed */
         this.destroyed = true;
+        this.$cancelCommandPreviewForExternalAction();
         if (this.$toDestroy) {
             this.$toDestroy.forEach(function(el) {
                 el.destroy();

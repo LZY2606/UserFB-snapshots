@@ -32,6 +32,15 @@ class CommandManager extends MultiHashHandler{
      * @returns {boolean}
      */
     exec(command, editor, args) {
+        // Any command dispatched through the CommandManager (keyboard,
+        // editor.execCommand, macro replay or the palette's normal accept) is
+        // an external action while a command preview is open: cancel the
+        // preview and apply the command to the restored base state. Preview
+        // candidate runs invoke command.exec directly and never reach here,
+        // and the formal commit clears the preview before calling exec.
+        if (editor && editor.$commandPreview && !editor.$previewInternal)
+            editor.finishCommandPreview(false);
+
         if (Array.isArray(command)) {
             for (var i = command.length; i--; ) {
                 if (this.exec(command[i], editor, args)) return true;

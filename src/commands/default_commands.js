@@ -716,14 +716,18 @@ exports.commands = [{
     bindKey: bindKey("Ctrl-U", "Ctrl-U"),
     exec: function(editor) { editor.toUpperCase(); },
     multiSelectAction: "forEach",
-    scrollIntoView: "cursor"
+    scrollIntoView: "cursor",
+    // Synchronous text/selection-only transform; safe for the command
+    // palette's reversible preview (see Editor.beginCommandPreview).
+    previewSafe: true
 }, {
     name: "tolowercase",
     description: "To lowercase",
     bindKey: bindKey("Ctrl-Shift-U", "Ctrl-Shift-U"),
     exec: function(editor) { editor.toLowerCase(); },
     multiSelectAction: "forEach",
-    scrollIntoView: "cursor"
+    scrollIntoView: "cursor",
+    previewSafe: true
 }, {
     name: "autoindent",
     description: "Auto Indent",

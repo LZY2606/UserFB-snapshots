@@ -91,6 +91,8 @@ function prompt(editor, message, options, callback) {
     var cmdLine = $singleLineEditor();
     cmdLine.session.setUndoManager(new UndoManager());
 
+    var closed = false;
+
     /**@type {any}*/
     var el = dom.buildDom(["div", {class: "ace_prompt_container" + (options.hasDescription ? " input-box-with-description" : "")}]);
     var overlay = overlayPage(editor, el, done);
@@ -111,6 +113,7 @@ function prompt(editor, message, options, callback) {
     }
 
     if (options.getCompletions) {
+        var popupRowEventSuppressed = false;
         var popup = new AcePopup();
         popup.renderer.setStyle("ace_autocomplete_inline");
         popup.container.style.display = "block";
@@ -129,6 +132,20 @@ function prompt(editor, message, options, callback) {
                 e.stop();
             }
         });
+        if (options.onPopupChange) {
+            // Fired whenever the highlighted candidate row moves (keyboard
+            // navigation or mouse selection). Events emitted while
+            // `setData` rebuilds the list are suppressed: AcePopup updates its
+            // data after the underlying value change, so those events would
+            // report the previous list/row; the post-update notification in
+            // updateCompletions covers the new current row.
+            popup.on("changeSelection", function() {
+                if (popupRowEventSuppressed)
+                    return;
+                var row = popup.getRow();
+                options.onPopupChange(popup.getData(row), row, popup);
+            });
+        }
         el.appendChild(popup.container);
         updateCompletions();
     }
@@ -177,25 +194,43 @@ function prompt(editor, message, options, callback) {
     };
 
     if (popup) {
+        // The selection-change listener already follows row moves, but the
+        // popup's row marker and selection are updated in several synchronous
+        // steps and its autoSelect=false wrap can transiently report -1.
+        // Re-notify the authoritative row after each navigation action so
+        // consumers (the command palette preview) always see the final row.
+        function notifyPopupRow() {
+            if (options.onPopupChange) {
+                var row = popup.getRow();
+                options.onPopupChange(popup.getData(row), row, popup);
+            }
+        }
         Object.assign(keys, {
-            "Up": function(editor) { popup.goTo("up"); valueFromRecentList();},
-            "Down": function(editor) { popup.goTo("down"); valueFromRecentList();},
-            "Ctrl-Up|Ctrl-Home": function(editor) { popup.goTo("start"); valueFromRecentList();},
-            "Ctrl-Down|Ctrl-End": function(editor) { popup.goTo("end"); valueFromRecentList();},
+            "Up": function(editor) { popup.goTo("up"); valueFromRecentList(); notifyPopupRow();},
+            "Down": function(editor) { popup.goTo("down"); valueFromRecentList(); notifyPopupRow();},
+            "Ctrl-Up|Ctrl-Home": function(editor) { popup.goTo("start"); valueFromRecentList(); notifyPopupRow();},
+            "Ctrl-Down|Ctrl-End": function(editor) { popup.goTo("end"); valueFromRecentList(); notifyPopupRow();},
             "Tab": function(editor) {
-                popup.goTo("down"); valueFromRecentList();
+                popup.goTo("down"); valueFromRecentList(); notifyPopupRow();
             },
-            "PageUp": function(editor) { popup.gotoPageUp(); valueFromRecentList();},
-            "PageDown": function(editor) { popup.gotoPageDown(); valueFromRecentList();}
+            "PageUp": function(editor) { popup.gotoPageUp(); valueFromRecentList(); notifyPopupRow();},
+            "PageDown": function(editor) { popup.gotoPageDown(); valueFromRecentList(); notifyPopupRow();}
         });
     }
 
     cmdLine.commands.bindKeys(keys);
 
     function done() {
+        // done() can be re-entered (overlay close calls its callback, and the
+        // global openPrompt replacement closes the previous prompt). Run the
+        // close bookkeeping and onClose hook exactly once.
+        if (closed)
+            return;
+        closed = true;
         overlay.close();
         callback && callback();
         openPrompt = null;
+        options.onClose && options.onClose();
     }
 
     cmdLine.on("input", function() {
@@ -211,8 +246,20 @@ function prompt(editor, message, options, callback) {
             }
 
             var completions = options.getCompletions(cmdLine);
-            popup.setData(completions, prefix);
+            popupRowEventSuppressed = true;
+            try {
+                popup.setData(completions, prefix);
+            } finally {
+                popupRowEventSuppressed = false;
+            }
             popup.resize(true);
+
+            // Explicitly preview the row selected after the rebuild (setRow(0)
+            // may be a no-op when the marker already sat on row 0).
+            if (options.onPopupChange) {
+                var currentRow = popup.getRow();
+                options.onPopupChange(popup.getData(currentRow), currentRow, popup);
+            }
         }
     }
 
@@ -233,6 +280,10 @@ function prompt(editor, message, options, callback) {
         name: options.name,
         editor: editor
     };
+
+    // Expose the closer so specialized prompts (e.g. the command palette with
+    // preview) can synchronize their own lifecycle with the panel closing.
+    return done;
 }
 
 /**
@@ -351,6 +402,13 @@ prompt.gotoLine = function(editor, callback) {
 /**
  * Displays a searchable command palette for executing editor commands with keyboard shortcuts and history.
  *
+ * Commands explicitly flagged with `previewSafe: true` get a live, reversible
+ * preview against the real editor session: moving the selection in the result
+ * list runs the candidate through `Editor.previewCommand`, Enter commits the
+ * last successful candidate through the CommandManager (one undo step, one
+ * macro entry) and Escape discards the preview. Commands without the flag keep
+ * the original execute-on-accept behavior.
+ *
  * @param {Editor} editor - The editor instance to execute commands on
  * @param {Function} [callback]
  */
@@ -402,17 +460,119 @@ prompt.commands = function(editor, callback) {
     shortcutsArray = shortcutsArray.map(function(item) {
         return {value: item.description, meta: item.key, command: item.command};
     });
-    prompt(editor, "",  {
+
+    // --- Live preview controller for the commands panel ---------------------
+    var previewState = {
+        active: false,   // the Editor currently has a preview session started by us
+        settled: false, // the panel's own Enter/Esc/close has taken over
+        close: null      // the prompt's done() closer
+    };
+
+    function detachPreviewEndListener() {
+        editor.off("commandPreviewEnd", onEditorPreviewEnd);
+    }
+
+    // If the preview is cancelled by an external action while the panel is
+    // still open (typing in the editor, undo/redo, IME composition start or
+    // session switch), close the palette so UI and editor state stay in sync.
+    function onEditorPreviewEnd() {
+        if (previewState.settled)
+            return;
+        previewState.settled = true;
+        previewState.active = false;
+        detachPreviewEndListener();
+        if (previewState.close)
+            previewState.close();
+    }
+
+    function settlePanelPreview() {
+        if (previewState.settled)
+            return;
+        previewState.settled = true;
+        detachPreviewEndListener();
+    }
+
+    function ensurePanelPreview() {
+        if (!previewState.active) {
+            previewState.active = editor.beginCommandPreview() === true;
+            if (previewState.active)
+                editor.on("commandPreviewEnd", onEditorPreviewEnd);
+        }
+        return previewState.active;
+    }
+
+    function handlePopupRow(item, row, popup) {
+        if (!ensurePanelPreview())
+            return;
+        if (item && !item.error && item.command) {
+            // previewCommand rolls back the previous candidate and runs this
+            // one from the begin snapshot; failures restore and rethrow.
+            editor.previewCommand(item.command, item.args);
+        } else {
+            // Error/placeholder row or an item without a command: return to
+            // the pristine base text with no current candidate.
+            editor.previewCommand("");
+        }
+    }
+
+    var promptClose = prompt(editor, "",  {
         name: "commands",
         selection: [0, Number.MAX_VALUE],
         maxHistoryCount: 5,
+        onPopupChange: handlePopupRow,
         onAccept: function(data) {
             if (data.item) {
                 var commandName = data.item.command;
                 this.addToHistory(data.item);
 
+                // The panel is closing via Enter; own the preview outcome from
+                // here on and stop reacting to preview-end events.
+                settlePanelPreview();
+
+                if (!previewState.active) {
+                    editor.execCommand(commandName);
+                    return;
+                }
+                previewState.active = false;
+
+                var command = editor.commands.commands[commandName];
+                if (command && command.previewSafe === true) {
+                    // The highlighted row was previewed while moving through the
+                    // list, so the last successful candidate is exactly this
+                    // choice. finish(true) re-runs it once through the
+                    // CommandManager (one undo step, one macro entry).
+                    editor.finishCommandPreview(true);
+                    // A false return (candidate no longer executable or commit
+                    // failed) already restored the original state/history.
+                    return;
+                }
+
+                // Non-previewable command: discard any speculative state and
+                // execute the command through the normal path.
+                editor.finishCommandPreview(false);
                 editor.execCommand(commandName);
             }
+        },
+        onCancel: function() {
+            settlePanelPreview();
+            if (previewState.active) {
+                previewState.active = false;
+                editor.finishCommandPreview(false);
+            }
+        },
+        onClose: function() {
+            // Runs when the panel is dismissed by a path that does not go
+            // through the Enter/Esc handlers (backdrop click, the overlay's
+            // document Escape listener or replacement by another prompt).
+            // Defer by a tick so the Enter handler's synchronous
+            // onAccept -> finish(commit) settles the preview first.
+            setTimeout(function() {
+                if (previewState.settled || !previewState.active)
+                    return;
+                previewState.active = false;
+                settlePanelPreview();
+                editor.finishCommandPreview(false);
+            }, 0);
         },
         addToHistory: function(item) {
             var history = this.history();
@@ -482,6 +642,7 @@ prompt.commands = function(editor, callback) {
             }];
         }
     });
+    previewState.close = promptClose;
 };
 
 /**

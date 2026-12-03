@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ace 命令预览演示 · Command Preview</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --card: #ffffff;
+    --ink: #1f2733;
+    --muted: #667085;
+    --line: #d9dee8;
+    --accent: #2d69c7;
+    --accent-ink: #ffffff;
+    --ok: #1a7f37;
+    --warn: #b54708;
+    --idle: #667085;
+    --preview-bg: #e8f0fe;
+    --preview-ink: #174ea6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1024px; margin: 0 auto; padding: 28px 20px 64px; }
+  header h1 { margin: 0 0 6px; font-size: 24px; }
+  header p { margin: 0 0 20px; color: var(--muted); max-width: 760px; }
+
+  .legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    margin: 0 0 22px;
+  }
+  .legend .item {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .legend b { display: block; margin-bottom: 2px; }
+  .legend span { color: var(--muted); font-size: 12.5px; }
+  kbd {
+    display: inline-block;
+    min-width: 20px;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    background: #f8fafc;
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-align: center;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+    margin-bottom: 22px;
+    overflow: hidden;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    background: #fbfcfe;
+  }
+  .card-title { font-weight: 600; margin-right: 4px; }
+  .spacer { flex: 1; }
+
+  button.btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background .12s, border-color .12s, transform .05s;
+  }
+  button.btn:hover { border-color: var(--accent); color: var(--accent); }
+  button.btn:active { transform: translateY(1px); }
+  button.btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  button.btn.primary:hover { background: #1f5bb0; color: #fff; }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .status[data-state="idle"]  { color: var(--idle); background: #f1f3f7; border-color: var(--line); }
+  .status[data-state="on"]    { color: var(--preview-ink); background: var(--preview-bg); border-color: #b9d0f5; }
+  .status[data-state="on"] .dot { animation: pulse 1s ease-in-out infinite; }
+  .status[data-state="done"]  { color: var(--ok); background: #e7f6ec; border-color: #b7e0c3; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+  .candidate {
+    font-size: 12.5px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .editor-shell { height: 300px; }
+  #editor, #editor2 { height: 100%; }
+  .footnote {
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12.5px;
+    background: #fbfcfe;
+  }
+  .hint-line { margin-top: 14px; color: var(--muted); font-size: 12.5px; }
+  code { background: #eef2f8; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>可撤回的命令预览 · Command Preview</h1>
+    <p>
+      在 Ace 编辑器中选中文字，打开命令面板，在「To uppercase / To lowercase」等
+      <code>previewSafe</code> 候选之间移动时，编辑区会立即显示真实 EditSession 的预览结果；
+      <kbd>Enter</kbd> 经 CommandManager 正式记录（一次 undo、一条宏），<kbd>Esc</kbd> 放弃并完整还原。
+    </p>
+  </header>
+
+  <section class="legend">
+    <div class="item"><b>1. 选中文字</b><span>鼠标拖选，或点工具栏「全选」；支持多选区。</span></div>
+    <div class="item"><b>2. 打开面板</b><span>按 <kbd>F1</kbd> 或点「打开命令面板」，输入 upper / lower 过滤。</span></div>
+    <div class="item"><b>3. 移动候选</b><span><kbd>↑</kbd><kbd>↓</kbd> 时编辑区实时预览，状态栏显示当前候选。</span></div>
+    <div class="item"><b>4. 确认 / 取消</b><span><kbd>Enter</kbd> 提交；<kbd>Esc</kbd> 或点击遮罩取消。</span></div>
+    <div class="item"><b>5. 历史与宏</b><span>工具栏 <kbd>Undo</kbd>/<kbd>Redo</kbd>；预览不进入 UndoManager 与录制宏。</span></div>
+    <div class="item"><b>6. 组合输入</b><span>面板搜索框与编辑器均可使用输入法；组词中的 Enter 不会确认面板。</span></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <span class="card-title">编辑器 1 · 主示例</span>
+      <button class="btn primary" id="openPalette" type="button">打开命令面板 (F1)</button>
+      <button class="btn" id="undoBtn" type="button">Undo</button>
+      <button class="btn" id="redoBtn" type="button">Redo</button>
+      <button class="btn" id="selectAllBtn" type="button">全选</button>
+      <button class="btn" id="imeBtn" type="button">模拟 IME 组合输入开始</button>
+      <span class="spacer"></span>
+      <span class="candidate" id="candidate1"></span>
+      <span class="status" id="status1" data-state="idle"><span class="dot"></span><span class="label">就绪</span></span>
+    </div>
+    <div class="editor-shell"><div id="editor"></div></div>
+    <div class="footnote">
+      试试选中 <code>AbC</code> 或整行 <code>Select me: abc ABC AbC</code>，然后预览大写 / 小写；
+      也可以先输入 <code>x</code> 再 Undo，预览取消后 Redo 仍能恢复原来的输入。
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <span class="card-title">编辑器 2 · 隔离验证</span>
+      <button class="btn primary" id="openPalette2" type="button">打开命令面板</button>
+      <button class="btn" id="undoBtn2" type="button">Undo</button>
+      <button class="btn" id="redoBtn2" type="button">Redo</button>
+      <button class="btn" id="selectAllBtn2" type="button">全选</button>
+      <span class="spacer"></span>
+      <span class="candidate" id="candidate2"></span>
+      <span class="status" id="status2" data-state="idle"><span class="dot"></span><span class="label">就绪</span></span>
+    </div>
+    <div class="editor-shell" style="height:180px"><div id="editor2"></div></div>
+    <div class="footnote">两个编辑器各自维护预览会话：在编辑器 1 预览时切换到编辑器 2 打开面板，互不影响。</div>
+  </section>
+
+  <p class="hint-line">
+    本地运行：<code>node task_support/serve.cjs</code> 后打开
+    <code>http://127.0.0.1:8080/demo/command_preview.html</code>。
+    自动化行为检查：<code>node task_support/run.cjs target</code>（isolation / commit / lifecycle 三组）。
+  </p>
+</div>
+
+<script src="/bundle.js"></script>
+<script>
+(function () {
+  'use strict';
+  var ace = window.ace;
+  var promptApi = window.acePrompt && window.acePrompt.prompt;
+  if (!ace || !promptApi) {
+    document.body.insertAdjacentHTML('beforeend',
+      '<div style="position:fixed;left:16px;bottom:16px;background:#b42318;color:#fff;padding:10px 14px;border-radius:8px">' +
+      'bundle.js 未加载：请通过 task_support/serve.cjs 访问本演示。</div>');
+    return;
+  }
+
+  function wireEditor(editor, ids) {
+    var statusEl = document.getElementById(ids.status);
+    var candidateEl = document.getElementById(ids.candidate);
+    var labelEl = statusEl.querySelector('.label');
+
+    function setStatus(state, text, candidate) {
+      statusEl.setAttribute('data-state', state);
+      labelEl.textContent = text;
+      candidateEl.textContent = candidate || '';
+    }
+
+    editor.on('commandPreviewStart', function () {
+      setStatus('on', '预览中（未确认）', '…');
+    });
+    editor.on('commandPreviewCandidate', function (e) {
+      setStatus('on', '预览中', e.name || '');
+    });
+    editor.on('commandPreviewEnd', function (e) {
+      if (e.commit) {
+        setStatus('done', '已确认', e.name || '');
+      } else if (e.reason === 'no-candidate') {
+        setStatus('idle', '已关闭（无成功候选）', '');
+      } else {
+        setStatus('idle', '已取消，已还原', '');
+      }
+    });
+
+    document.getElementById(ids.open).addEventListener('click', function () {
+      editor.focus();
+      promptApi.commands(editor);
+    });
+    document.getElementById(ids.undo).addEventListener('click', function () { editor.undo(); });
+    document.getElementById(ids.redo).addEventListener('click', function () { editor.redo(); });
+    document.getElementById(ids.selectAll).addEventListener('click', function () {
+      editor.focus();
+      editor.selectAll();
+    });
+
+    return editor;
+  }
+
+  var editor1 = ace.edit('editor');
+  editor1.setOptions({ useWorker: false, enableMultiselect: true });
+  editor1.setValue(
+    'Command Preview Demo\n' +
+    'Select me: abc ABC AbC\n' +
+    'Select a word, open the palette (F1), and preview uppercase / lowercase.\n' +
+    'Enter confirms, Esc cancels. Undo and Redo stay on the real history.\n',
+    -1
+  );
+  wireEditor(editor1, {
+    status: 'status1', candidate: 'candidate1',
+    open: 'openPalette', undo: 'undoBtn', redo: 'redoBtn', selectAll: 'selectAllBtn'
+  });
+
+  var editor2 = ace.edit('editor2');
+  editor2.setOptions({ useWorker: false, enableMultiselect: true });
+  editor2.setValue(
+    'Second editor\n' +
+    'Its preview session and undo history are independent from editor 1.\n',
+    -1
+  );
+  wireEditor(editor2, {
+    status: 'status2', candidate: 'candidate2',
+    open: 'openPalette2', undo: 'undoBtn2', redo: 'redoBtn2', selectAll: 'selectAllBtn2'
+  });
+
+  // Demonstrate that starting an IME composition on the main editor cancels
+  // an active preview before the composition input reaches the document.
+  var imeBtn = document.getElementById('imeBtn');
+  imeBtn.addEventListener('click', function () {
+    var textarea = editor1.textInput.getElement();
+    editor1.focus();
+    try {
+      textarea.dispatchEvent(new CompositionEvent('compositionstart', {
+        bubbles: true, cancelable: true, data: ''
+      }));
+      // Close the synthetic composition so the renderer overlay is dismissed;
+      // with no composed value the normal input pipeline inserts nothing.
+      setTimeout(function () {
+        try {
+          textarea.dispatchEvent(new CompositionEvent('compositionend', {
+            bubbles: true, cancelable: true, data: ''
+          }));
+        } catch (e) {}
+      }, 0);
+    } catch (e) {
+      // CompositionEvent may be unavailable in very old browsers; real IME
+      // composition works through Ace's native TextInput pipeline.
+    }
+  });
+
+  // Expose for manual debugging / automated browser checks.
+  window.__previewDemo = { editor1: editor1, editor2: editor2, prompt: promptApi };
+})();
+</script>
+</body>
+</html>

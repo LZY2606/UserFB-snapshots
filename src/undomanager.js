@@ -41,6 +41,9 @@ class UndoManager {
      **/
     add(delta, allowMerge, session) {
         if (this.$fromUndo) return;
+        // Speculative command-preview edits must never enter the undo/redo
+        // branches or affect merging/clean state.
+        if (this.$previewSuppressed) return;
         if (delta == this.$lastDelta) return;
         if (!this.$keepRedoStack) this.$redoStack.length = 0;
         if (allowMerge === false || !this.lastDeltas) {
@@ -63,10 +66,24 @@ class UndoManager {
      * @param {number} [rev]
      */
     addSelection(selection, rev) {
+        if (this.$previewSuppressed) return;
         this.selections.push({
             value: selection,
             rev: rev || this.$rev
         });
+    }
+
+    /**
+     * If an undo/redo is requested while a command preview is active, the
+     * preview is cancelled first so the history action applies to the restored
+     * base state. Internal preview rollback never calls undo/redo.
+     * @param {EditSession} [session]
+     */
+    $cancelCommandPreview(session) {
+        session = session || this.$session;
+        var editor = session && session.$editor;
+        if (editor && editor.$commandPreview && !editor.$previewInternal)
+            editor.finishCommandPreview(false);
     }
     
     startNewGroup() {
@@ -164,9 +181,10 @@ class UndoManager {
      * @param {Boolean} [dontSelect] {:dontSelect}
      **/
     undo(session, dontSelect) {
+        this.$cancelCommandPreview(session);
         this.lastDeltas = null;
         var stack = this.$undoStack;
-        
+
         if (!rearrangeUndoStack(stack, stack.length))
             return;
         
@@ -198,8 +216,9 @@ class UndoManager {
      *
      **/
     redo(session, dontSelect) {
+        this.$cancelCommandPreview(session);
         this.lastDeltas = null;
-        
+
         if (!session)
             session = this.$session;
         
