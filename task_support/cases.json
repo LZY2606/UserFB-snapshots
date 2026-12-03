@@ -1,0 +1,11 @@
+{
+  "target": "test/path-watch.mjs",
+  "groups": [
+    "registration",
+    "rewire",
+    "alias_cycle",
+    "notifications",
+    "ownership",
+    "legacy"
+  ]
+}

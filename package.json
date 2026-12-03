@@ -1,0 +1,10 @@
+{
+  "name": "console-source-workspace",
+  "private": true,
+  "dependencies": {
+    "jsdom": "26.1.0",
+    "handlebars": "4.7.8",
+    "luna-object-viewer": "0.1.2",
+    "js-beautify": "1.10.3"
+  }
+}

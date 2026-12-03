@@ -1,0 +1,13 @@
+import {fork} from 'node:child_process';
+import {existsSync,readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+const mode=process.argv[2]||'baseline';
+if(!['baseline','target'].includes(mode)) throw Error('expected baseline or target');
+const config=JSON.parse(readFileSync(new URL('./cases.json',import.meta.url),'utf8'));
+const file=mode==='baseline'?'task_support/baseline.mjs':config.target;
+if(!existsSync(file)) throw Error('Missing '+file);
+const child=fork(fileURLToPath(new URL('./worker.mjs',import.meta.url)),[file,JSON.stringify(mode==='baseline'?['baseline']:config.groups)],{execArgv:[],stdio:['inherit','inherit','inherit','ipc']});
+let completed=false;
+child.on('message',m=>{if(m?.done===true) completed=true;});
+const timer=setTimeout(()=>{child.kill();},30000);
+child.on('exit',code=>{clearTimeout(timer);if(code!==0||!completed)process.exitCode=1;else console.log('COMPLETE '+mode);});
