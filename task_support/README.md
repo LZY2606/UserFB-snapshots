@@ -1,0 +1,5 @@
+Use Node >=22.18.0. `node task_support/baseline.mjs` runs the unchanged `src/vanillatree.ts` with Node's native TypeScript stripping; it does not invoke a global TypeScript compiler or install packages. `node task_support/build-browser.mjs` strips the same source to `browser/vanillatree.js` for browser examples.
+
+Happy DOM 20.8.4 and all runtime dependencies are vendored under `vendor/node_modules`, with licenses and registry lock metadata. `dom.mjs` supplies actual DOM nodes, event propagation and focus, with manually stepped animation frames. It has no browser layout engine. Baseline checks exercise real keyboard events, visible tree traversal, ARIA attributes and focus; browser rendering and screen reader output require separate manual checking.
+
+Future tests belong at `test/lazy-navigation.test.mjs`. Use the exported `scenario(name, async ({check,equal}) => {...})` in `scenario.mjs`, with all group names in `contract.json` and real checks in each group. `node task_support/run-target.mjs` rejects a missing file, missing groups, failures or zero checks. No target implementation or target tests are included.

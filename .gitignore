@@ -1,0 +1,7 @@
+# Runtime dependencies are part of this offline workspace snapshot.
+!node_modules/
+!node_modules/**
+!task_support/
+!task_support/vendor/
+!task_support/vendor/node_modules/
+!task_support/vendor/node_modules/**
