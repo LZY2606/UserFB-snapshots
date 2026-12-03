@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecBox · 安全培训加密文档容器</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>SecBox <span class="sub">AES-256-GCM 认证加密文档容器（安全培训）</span></h1>
+  <p class="notice">
+    教学工具，不是密码管理器。每个容器使用独立随机 32 字节密钥，密钥<strong>不从密码派生</strong>；
+    全部密码学由 Go 标准库（crypto/aes、crypto/cipher、crypto/sha256、crypto/rand）完成，无第三方加密库。
+  </p>
+</header>
+
+<main>
+<section class="card" id="key-card">
+  <h2>1. 密钥（32 字节随机，显式显示）</h2>
+  <div class="row">
+    <button id="btn-keygen" type="button">生成新随机密钥</button>
+    <button id="btn-demokey" type="button">填入固定教学样例密钥</button>
+  </div>
+  <label>当前密钥（64 个十六进制字符 = 32 字节，可粘贴替换）
+    <input id="key-input" type="text" spellcheck="false" autocomplete="off"
+           placeholder="点击上方按钮生成，或粘贴 64 位 hex">
+  </label>
+  <p class="hint" id="key-hint"></p>
+</section>
+
+<section class="card" id="encrypt-card">
+  <h2>2. 加密：选择文件 → 生成容器</h2>
+  <div class="row">
+    <input id="encrypt-file" type="file">
+    <button id="btn-encrypt" type="button" disabled>加密并下载容器</button>
+    <button id="btn-empty" type="button" disabled>生成空文件样本</button>
+  </div>
+  <p class="hint">文件按 64 KiB 分块；每块认证头摘要、连续序号与实际长度，容器末尾带受认证的结束清单。</p>
+  <div class="result" id="encrypt-result"></div>
+</section>
+
+<section class="card" id="decrypt-card">
+  <h2>3. 解密：整体验证通过后才发布明文</h2>
+  <div class="row">
+    <input id="decrypt-file" type="file" accept=".secbox,.bin,application/octet-stream">
+    <button id="btn-decrypt" type="button" disabled>验证并解密</button>
+    <button id="btn-clear" type="button">清空暂存与中间状态</button>
+  </div>
+  <p class="hint">服务端先暂存密文并分两遍处理：第一遍认证全部记录与结束清单，任何截断/换序/重复/拼块/缺清单都会整体拒绝；
+    第二遍才逐块输出明文，内存中同时至多保留两个明文块。</p>
+  <div class="result" id="decrypt-result"></div>
+  <h3>明文预览（仅整体验证成功后出现）</h3>
+  <pre id="preview" class="preview empty">（空）</pre>
+  <div id="download-slot"></div>
+</section>
+
+<section class="card" id="attack-card">
+  <h2>4. 攻击样本对照实验</h2>
+  <p class="hint">浏览器仅做字节级剪切/拼接（不含任何密码学），再把篡改后的密文送回 Go 端验证。
+    每次失败后立即清除暂存密文与中间状态；最后一步用合法导入证明无污染。</p>
+  <div class="row">
+    <button id="btn-attack-truncate" type="button" disabled>删尾（移除结束清单）</button>
+    <button id="btn-attack-reorder" type="button" disabled>换块（交换前两个数据块）</button>
+    <button id="btn-attack-duplicate" type="button" disabled>重复块</button>
+    <button id="btn-attack-tamper" type="button" disabled>翻转一个密文字节</button>
+  </div>
+  <div class="row">
+    <label class="inline">第二个容器（跨容器拼块用）
+      <input id="splice-file" type="file" accept=".secbox,.bin,application/octet-stream">
+    </label>
+    <button id="btn-attack-splice" type="button" disabled>跨容器拼块</button>
+  </div>
+  <div class="row">
+    <button id="btn-attack-empty" type="button" disabled>空文件样本（合法，须带结束清单）</button>
+    <button id="btn-recovery" type="button" disabled>恢复验证：再导入一次合法容器</button>
+  </div>
+  <table class="lab-table">
+    <thead><tr><th>实验</th><th>期望行为</th><th>实际结果</th></tr></thead>
+    <tbody id="lab-tbody"></tbody>
+  </table>
+</section>
+
+<section class="card" id="log-card">
+  <h2>5. 操作日志</h2>
+  <pre id="log" class="log"></pre>
+</section>
+
+<section class="card" id="doc-card">
+  <h2>6. 公开格式与 nonce 规则说明</h2>
+  <pre class="doc" id="doc-snippet"></pre>
+  <p class="hint">完整说明见仓库 <code>docs/FORMAT.md</code>。</p>
+</section>
+</main>
+
+<footer>
+  <span>SecBox 培训环境 · 无在线服务、无账号、无第三方加密依赖</span>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
