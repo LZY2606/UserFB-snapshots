@@ -2,6 +2,18 @@ import { DateOption, Options, ParsedOptions } from "./options";
 import { Locale, CustomLocale, key as LocaleKey } from "./locale";
 
 import { RevFormat, Formats, TokenRegex } from "../utils/formatting";
+import type { ZoneClock, ZoneCandidate, ZoneCivilParts } from "../utils/zone";
+
+/** Pending ambiguity resolution shown by the zone chooser. */
+export interface ZoneChoiceState {
+  civil: ZoneCivilParts;
+  candidates: ZoneCandidate[];
+  origin: "text" | "day" | "time";
+  /** Commit the explicitly chosen concrete UTC instant. */
+  commit: (date: Date, candidate: ZoneCandidate) => void;
+  /** Restore the previous committed value after cancellation. */
+  cancel: () => void;
+}
 
 export interface Elements {
   element: HTMLElement;
@@ -82,6 +94,14 @@ export type Instance = Elements &
 
     minDateHasTime: boolean;
     maxDateHasTime: boolean;
+
+    // Zone table support (undefined when no zoneTable is configured)
+    zone?: ZoneClock;
+    zoneChoice?: ZoneChoiceState | null;
+    zoneChooser?: HTMLDivElement;
+    zoneErrorElem?: HTMLDivElement;
+    /** True while a gap error is shown or an ambiguity choice is pending. */
+    zoneBlocked?: boolean;
 
     // Methods
     changeMonth: (

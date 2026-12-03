@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>flatpickr zoneTable · 指定地区时区编辑</title>
+  <link rel="stylesheet" href="./dist/flatpickr.css" />
+  <style>
+    :root {
+      --ink: #1f2933;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --brand: #569ff7;
+      --ok: #15803d;
+      --bad: #b3261e;
+      --warn-bg: #fff4f4;
+      --ok-bg: #f0fdf4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #f6f8fb;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+    h1 { font-size: 26px; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .host-tz {
+      display: inline-block; margin-top: 8px; padding: 4px 10px;
+      background: #eef4ff; border: 1px solid #d6e4ff; border-radius: 999px;
+      font-size: 12px; color: #274690; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+    .card {
+      background: #fff; border: 1px solid var(--line); border-radius: 12px;
+      padding: 18px 18px 20px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .card h2 { font-size: 17px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .badge.fwd { background: #fff1e6; color: #c2410c; }
+    .badge.back { background: #f3e8ff; color: #7e22ce; }
+    .badge.fix { background: #e0f2fe; color: #075985; }
+    .card p.desc { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+    label.field { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    input.zone-input {
+      width: 100%; padding: 9px 10px; font-size: 14px;
+      border: 1px solid #cbd5e1; border-radius: 8px; outline: none;
+    }
+    input.zone-input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(86, 159, 247, 0.18); }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+    button.act {
+      font-size: 12.5px; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+      border: 1px solid #cbd5e1; background: #fff; color: var(--ink);
+    }
+    button.act:hover { border-color: var(--brand); color: #1d4ed8; }
+    button.act.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.act.primary:hover { filter: brightness(0.96); color: #fff; }
+    .readout {
+      margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px;
+      font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      word-break: break-all;
+    }
+    .readout .row { display: flex; gap: 8px; margin: 2px 0; }
+    .readout .k { color: var(--muted); min-width: 86px; flex: none; }
+    .readout .v { color: var(--ink); }
+    .readout .v.iso { color: #0f766e; }
+    .note {
+      margin-top: 26px; background: #fff; border: 1px solid var(--line);
+      border-radius: 12px; padding: 18px 20px; font-size: 13.5px;
+    }
+    .note h2 { margin: 0 0 8px; font-size: 16px; }
+    .note code, pre.code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: #f1f5f9; padding: 1px 5px; border-radius: 4px;
+    }
+    pre.code { padding: 12px; overflow-x: auto; line-height: 1.55; margin: 10px 0 0; }
+    #log {
+      margin-top: 18px; background: #0f172a; color: #d7e3f4; border-radius: 12px;
+      padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; max-height: 320px; overflow-y: auto; white-space: pre-wrap;
+    }
+    #checks { margin-top: 14px; }
+    .check { font-size: 13px; padding: 6px 10px; border-radius: 8px; margin-bottom: 6px; }
+    .check.pass { background: var(--ok-bg); color: var(--ok); border: 1px solid #bbf7d0; }
+    .check.fail { background: var(--warn-bg); color: var(--bad); border: 1px solid #fecaca; }
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 18px 0 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>flatpickr <code>zoneTable</code> · 指定地区的民用时间编辑</h1>
+    <p class="sub">
+      日历与时间框始终展示 <b>zoneTable 地区的民用时间</b>；<code>selectedDates</code> 与 ISO 值保存
+      <b>真正的 UTC 时刻</b>。表内偏移纯本地计算，不访问网络，也不使用宿主系统时区数据库。
+    </p>
+    <div class="host-tz" id="hostTz"></div>
+
+    <div class="toolbar">
+      <button class="act primary" id="runChecks" type="button">运行内置一致性自检</button>
+      <button class="act" id="clearLog" type="button">清空事件日志</button>
+      <span class="sub" style="margin:0">提示：可直接在输入框键入时间后按 Enter（需 allowInput）；歧义时会出现两个带 UTC 偏移的选项。</span>
+    </div>
+    <div id="checks"></div>
+
+    <div class="grid" style="margin-top:18px">
+      <!-- 1. Forward jump +60 -> +120 -->
+      <section class="card">
+        <h2>前跳缺口 <span class="badge fwd">+01:00 → +02:00</span></h2>
+        <p class="desc">
+          转换点 <code>2026-03-29T01:00:00Z</code>。民用时间
+          <code>2026-03-29 02:00–02:59</code> 不存在；提交 02:30 会被拒绝并保留原值。
+        </p>
+        <label class="field" for="fwdInput">地区民用日期时间（24 小时）</label>
+        <input class="zone-input" id="fwdInput" placeholder="YYYY-MM-DD HH:mm" />
+        <div class="btns">
+          <button class="act" data-set="fwd" data-value="2026-03-29 02:30" type="button">setDate 缺口 02:30</button>
+          <button class="act" data-set="fwd" data-value="2026-03-29 03:30" type="button">setDate 合法 03:30</button>
+          <button class="act" data-clear="fwd" type="button">clear</button>
+        </div>
+        <div class="readout" id="fwdReadout"></div>
+      </section>
+
+      <!-- 2. Backward jump +120 -> +60 -->
+      <section class="card">
+        <h2>后跳重叠 <span class="badge back">+02:00 → +01:00</span></h2>
+        <p class="desc">
+          同一转换点。民用时间 <code>2026-03-29 02:00–03:59</code> 出现两次；
+          提交 02:30 会弹出两项（UTC+02:00 / UTC+01:00），必须显式选择，取消则恢复原值。
+        </p>
+        <label class="field" for="backInput">地区民用日期时间（24 小时）</label>
+        <input class="zone-input" id="backInput" placeholder="YYYY-MM-DD HH:mm" />
+        <div class="btns">
+          <button class="act" data-set="back" data-value="2026-03-29 02:30" type="button">setDate 歧义 02:30</button>
+          <button class="act" data-set="back" data-value="2026-03-29T01:30:00.000Z" type="button">setDate 带 Z（确定时刻）</button>
+          <button class="act" data-clear="back" type="button">clear</button>
+        </div>
+        <div class="readout" id="backReadout"></div>
+      </section>
+
+      <!-- 3. No transitions, fixed offset -->
+      <section class="card">
+        <h2>无切换表 <span class="badge fix">固定 UTC+08:00</span></h2>
+        <p class="desc">
+          <code>transitions: []</code>，全程使用 <code>initialOffsetMinutes: 480</code>。
+          任意宿主时区下显示与提交都保持 +08:00 民用时间。
+        </p>
+        <label class="field" for="fixedInput">地区民用日期时间（24 小时）</label>
+        <input class="zone-input" id="fixedInput" placeholder="YYYY-MM-DD HH:mm" />
+        <div class="btns">
+          <button class="act" data-set="fixed" data-value="2026-03-29 12:30" type="button">setDate 12:30</button>
+          <button class="act" data-set="fixed" data-value="2026-01-15 08:00" type="button">setDate 01-15 08:00</button>
+          <button class="act" data-clear="fixed" type="button">clear</button>
+        </div>
+        <div class="readout" id="fixedReadout"></div>
+      </section>
+
+      <!-- 4. Range across the overlap -->
+      <section class="card">
+        <h2>Range 跨切换点 <span class="badge back">两端按 UTC 排序</span></h2>
+        <p class="desc">
+          后跳表中两个都显示 <code>2026-03-29 02:30</code> 的时刻（00:30Z/+02 与 01:30Z/+01）
+          可作为 range 两端保留；顺序按 UTC 大小判定。
+        </p>
+        <label class="field" for="rangeInput">范围（民用时间，to 分隔）</label>
+        <input class="zone-input" id="rangeInput" placeholder="开始 to 结束" />
+        <div class="btns">
+          <button class="act" data-range-dup type="button">填入同一显示时刻的两次出现</button>
+          <button class="act" data-range-civil type="button">文本范围（逐端歧义选择）</button>
+          <button class="act" data-clear="range" type="button">clear</button>
+        </div>
+        <div class="readout" id="rangeReadout"></div>
+      </section>
+    </div>
+
+    <section class="note" style="margin-top:22px">
+      <h2>zoneTable 数据结构</h2>
+      <pre class="code">const transitionAt = Date.UTC(2026, 2, 29, 1, 0, 0); // 2026-03-29T01:00:00.000Z
+const forwardTable = {
+  name: "Demo/Forward",
+  initialOffsetMinutes: 60,            // 首段偏移 +01:00
+  transitions: [
+    { atUtc: transitionAt, offsetMinutes: 120 } // 该时刻起 +02:00
+  ]
+};
+const backwardTable = {
+  name: "Demo/Backward",
+  initialOffsetMinutes: 120,
+  transitions: [
+    { atUtc: transitionAt, offsetMinutes: 60 }  // 该时刻起 +01:00
+  ]
+};
+const fixedTable = { name: "Demo/Fixed", initialOffsetMinutes: 480, transitions: [] };</pre>
+      <p style="margin:10px 0 0">
+        所有交互入口（鼠标点选日历、键盘方向/回车、时间框微调、<code>allowInput</code> 文本提交、
+        程序化 <code>setDate</code>）都经过同一个民用时间解析闸门；带 <code>Z</code> 的 ISO 字符串直接视为已确定时刻。
+        可在不同宿主时区（例如 <code>TZ=America/New_York</code> 启动浏览器/测试）下复验本页读数不变。
+      </p>
+    </section>
+
+    <h2 style="margin:26px 0 8px;font-size:16px">事件日志（onChange / errorHandler）</h2>
+    <div id="log"></div>
+  </div>
+
+  <script src="./dist/flatpickr.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var T = Date.UTC(2026, 2, 29, 1, 0, 0);
+      var FORWARD = {
+        name: "Demo/Forward +01->+02",
+        initialOffsetMinutes: 60,
+        transitions: [{ atUtc: T, offsetMinutes: 120 }]
+      };
+      var BACKWARD = {
+        name: "Demo/Backward +02->+01",
+        initialOffsetMinutes: 120,
+        transitions: [{ atUtc: T, offsetMinutes: 60 }]
+      };
+      var FIXED = { name: "Demo/Fixed +08", initialOffsetMinutes: 480, transitions: [] };
+
+      var logEl = document.getElementById("log");
+      function log(line) {
+        var time = new Date().toISOString();
+        logEl.textContent += "[" + time + "] " + line + "\n";
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      try {
+        var tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        var hostOffset = -new Date().getTimezoneOffset();
+        document.getElementById("hostTz").textContent =
+          "宿主时区: " + tz + " (UTC" + (hostOffset >= 0 ? "+" : "-") +
+          Math.floor(Math.abs(hostOffset) / 60) + ":" +
+          String(Math.abs(hostOffset) % 60).padStart(2, "0") + ") — 不影响 zoneTable";
+      } catch (e) {
+        document.getElementById("hostTz").textContent = "宿主时区探测不可用";
+      }
+
+      function renderReadout(key, fp) {
+        var el = document.getElementById(key + "Readout");
+        var dates = fp.selectedDates || [];
+        var iso = dates.map(function (d) { return d.toISOString(); });
+        var civil = dates.map(function (d) { return fp.formatDate(d, "Y-m-d H:i:S"); });
+        el.innerHTML =
+          '<div class="row"><span class="k">输入框文字</span><span class="v">' +
+            (fp.input.value || "(空)") + "</span></div>" +
+          '<div class="row"><span class="k">民用时间</span><span class="v">' +
+            civil.join("  |  ") + "</span></div>" +
+          '<div class="row"><span class="k">selectedDates</span><span class="v iso">' +
+            (iso.join("  |  ") || "(空)") + "</span></div>" +
+          '<div class="row"><span class="k">zone</span><span class="v">' +
+            (fp.zone ? fp.zone.name : "(无)") + "</span></div>";
+      }
+
+      function makePicker(key, inputId, table, extra) {
+        var cfg = Object.assign({
+          zoneTable: table,
+          enableTime: true,
+          time_24hr: true,
+          allowInput: true,
+          dateFormat: "Y-m-d H:i",
+          animate: false,
+          onChange: function (dates, value) {
+            log(key + " onChange: value=" + JSON.stringify(value) +
+              " iso=" + JSON.stringify(dates.map(function (d) { return d.toISOString(); })));
+            renderReadout(key, fp);
+          },
+          errorHandler: function (err) {
+            log(key + " errorHandler [" + (err.code || "Error") + "]: " + err.message);
+            renderReadout(key, fp);
+          }
+        }, extra || {});
+
+        var fp = flatpickr(document.getElementById(inputId), cfg);
+        fp.__key = key;
+        window.__zonePickers = window.__zonePickers || {};
+        window.__zonePickers[key] = fp;
+        renderReadout(key, fp);
+        return fp;
+      }
+
+      var fwd = makePicker("fwd", "fwdInput", FORWARD);
+      var back = makePicker("back", "backInput", BACKWARD);
+      var fixed = makePicker("fixed", "fixedInput", FIXED);
+      var range = makePicker("range", "rangeInput", BACKWARD, {
+        mode: "range",
+        conjunction: " , ",
+        onChange: function (dates, value) {
+          log("range onChange: value=" + JSON.stringify(value) +
+            " iso=" + JSON.stringify(dates.map(function (d) { return d.toISOString(); })));
+          renderReadout("range", range);
+        }
+      });
+
+      // Buttons that drive setDate / clear.
+      document.querySelectorAll("[data-set]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-set");
+          var fp = window.__zonePickers[key];
+          var value = btn.getAttribute("data-value");
+          log(key + " setDate(" + JSON.stringify(value) + ", true)");
+          fp.setDate(value, true, "Y-m-d H:i");
+          renderReadout(key, fp);
+        });
+      });
+      document.querySelectorAll("[data-clear]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-clear");
+          var fp = window.__zonePickers[key];
+          fp.clear(true);
+          renderReadout(key, fp);
+        });
+      });
+
+      document.querySelector("[data-range-dup]").addEventListener("click", function () {
+        log('range setDate(["2026-03-29T00:30:00.000Z","2026-03-29T01:30:00.000Z"])');
+        range.setDate(
+          ["2026-03-29T00:30:00.000Z", "2026-03-29T01:30:00.000Z"],
+          true
+        );
+        renderReadout("range", range);
+      });
+
+      document.querySelector("[data-range-civil]").addEventListener("click", function () {
+        log('range setDate("2026-03-29 02:30 to 2026-03-29 02:30") — 请在歧义面板中依次选择');
+        range.setDate("2026-03-29 02:30 to 2026-03-29 02:30", true, "Y-m-d H:i");
+        renderReadout("range", range);
+      });
+
+      document.getElementById("clearLog").addEventListener("click", function () {
+        logEl.textContent = "";
+      });
+
+      // ---- Built-in consistency self-check (drives the real instances) ----
+      function addCheck(ok, text) {
+        var div = document.createElement("div");
+        div.className = "check " + (ok ? "pass" : "fail");
+        div.textContent = (ok ? "PASS · " : "FAIL · ") + text;
+        document.getElementById("checks").appendChild(div);
+      }
+
+      function clickChoice(fp, index) {
+        var btns = fp.calendarContainer.querySelectorAll(".flatpickr-zone-choice");
+        if (!btns.length) throw new Error("chooser not open");
+        btns[index].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      }
+
+      document.getElementById("runChecks").addEventListener("click", function () {
+        document.getElementById("checks").innerHTML = "";
+        var results = [];
+        function check(name, cond, detail) {
+          results.push(!!cond);
+          addCheck(cond, name + (detail ? " — " + detail : ""));
+        }
+
+        try {
+          // 1. Fixed table: civil display vs UTC truth.
+          fixed.setDate("2026-03-29 12:30", false, "Y-m-d H:i");
+          check("固定表显示民用 12:30", fixed.input.value === "2026-03-29 12:30", fixed.input.value);
+          check("固定表 UTC=04:30Z",
+            fixed.selectedDates[0] && fixed.selectedDates[0].toISOString() === "2026-03-29T04:30:00.000Z",
+            fixed.selectedDates[0] && fixed.selectedDates[0].toISOString());
+
+          // 2. Forward gap rejected + value preserved + error code.
+          var fwdErrors = [];
+          fwd.config.errorHandler = function (err) { fwdErrors.push(err); };
+          fwd.setDate("2026-03-28 10:00", false, "Y-m-d H:i");
+          var before = fwd.selectedDates[0].getTime();
+          fwd.setDate("2026-03-29 02:30", true, "Y-m-d H:i");
+          check("前跳缺口触发 ZONE_GAP",
+            fwdErrors.some(function (e) { return e.code === "FLATPICKR_ZONE_GAP"; }));
+          check("缺口拒绝后保留原 UTC", fwd.selectedDates[0].getTime() === before);
+          check("缺口拒绝后输入框恢复原值", fwd.input.value === "2026-03-28 10:00", fwd.input.value);
+          check("缺口错误面板可见",
+            !!fwd.calendarContainer.querySelector(".flatpickr-zone-error.active"));
+
+          // 3. Backward ambiguity: two choices, no default, choose second.
+          back.setDate("2026-03-28 10:00", false, "Y-m-d H:i");
+          back.setDate("2026-03-29 02:30", true, "Y-m-d H:i");
+          var choices = back.calendarContainer.querySelectorAll(".flatpickr-zone-choice");
+          check("后跳歧义展示两项", choices.length === 2, "count=" + choices.length);
+          check("两项分别带 +02:00 / +01:00",
+            choices[0].textContent.indexOf("UTC+02:00") > -1 &&
+            choices[1].textContent.indexOf("UTC+01:00") > -1);
+          check("未选择前不提交", back.zoneChoice !== null &&
+            back.selectedDates[0].toISOString() === "2026-03-28T08:00:00.000Z",
+            back.selectedDates[0] && back.selectedDates[0].toISOString());
+          clickChoice(back, 1);
+          check("选择第二项后 UTC=01:30Z",
+            back.selectedDates[0].toISOString() === "2026-03-29T01:30:00.000Z",
+            back.selectedDates[0].toISOString());
+          check("歧义选择后民用文字仍为 02:30", back.input.value === "2026-03-29 02:30", back.input.value);
+
+          // 4. Z ISO is deterministic.
+          back.setDate("2026-03-29T00:30:00.000Z", false);
+          check("Z ISO 直接确定时刻且无选择器",
+            back.selectedDates[0].toISOString() === "2026-03-29T00:30:00.000Z" &&
+            back.calendarContainer.querySelectorAll(".flatpickr-zone-choice").length === 0);
+
+          // 5. Range duplicate display ordered by UTC.
+          range.setDate(["2026-03-29T01:30:00.000Z", "2026-03-29T00:30:00.000Z"], true);
+          check("range 按 UTC 排序",
+            range.selectedDates[0].getTime() < range.selectedDates[1].getTime() &&
+            range.selectedDates[0].toISOString() === "2026-03-29T00:30:00.000Z");
+          check("range 两端同显示 02:30",
+            range.input.value === "2026-03-29 02:30 to 2026-03-29 02:30",
+            range.input.value);
+
+          log("自检完成: " + results.filter(Boolean).length + "/" + results.length + " 通过");
+        } catch (e) {
+          addCheck(false, "自检异常: " + (e && e.message ? e.message : e));
+          log("自检异常: " + (e && e.stack ? e.stack : e));
+        }
+      });
+
+      log("zone-demo 已就绪：flatpickr " + (flatpickr.version || "(bundled)"));
+    })();
+  </script>
+</body>
+</html>

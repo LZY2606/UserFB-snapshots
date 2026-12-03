@@ -17,6 +17,14 @@ import {
   key as _LocaleKey,
 } from "./types/locale";
 
+import {
+  ZoneTable as _ZoneTable,
+  ZoneTransition as _ZoneTransition,
+  ZoneCivilParts as _ZoneCivilParts,
+  ZoneCandidate as _ZoneCandidate,
+  ZoneResolution as _ZoneResolution,
+} from "./utils/zone";
+
 declare var flatpickr: FlatpickrFn;
 
 declare namespace flatpickr {
@@ -34,6 +42,11 @@ declare namespace flatpickr {
     export type DateRangeLimit = _DateRangeLimit;
     export type Plugin = _Plugin;
     export type LocaleKey = _LocaleKey;
+    export type ZoneTable = _ZoneTable;
+    export type ZoneTransition = _ZoneTransition;
+    export type ZoneCivilParts = _ZoneCivilParts;
+    export type ZoneCandidate = _ZoneCandidate;
+    export type ZoneResolution = _ZoneResolution;
   }
 }
 

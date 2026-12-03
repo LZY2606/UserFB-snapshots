@@ -1,5 +1,6 @@
 import { Instance } from "./instance";
 import { CustomLocale, key as LocaleKey, Locale } from "./locale";
+import type { ZoneTable } from "../utils/zone";
 
 export type DateOption = Date | string | number;
 export type DateRangeLimit<D = DateOption> = { from: D; to: D };
@@ -266,6 +267,24 @@ Use it along with "enableTime" to create a time picker. */
 
   /* See https://chmln.github.io/flatpickr/examples/#flatpickr-external-elements */
   wrap: boolean;
+
+  /*
+    Optional deterministic zone table used to display and parse civil time in
+    a specific region instead of the browser host timezone. The table is fully
+    local: it never accesses the network or the host timezone database.
+
+    `initialOffsetMinutes` is the UTC offset (minutes east of UTC) in effect
+    before the first transition; each transition's `offsetMinutes` takes
+    effect from its strictly-increasing `atUtc` epoch milliseconds (inclusive).
+    Outside the listed transitions the first/last offset continues.
+
+    Calendar and time-box values are the region's civil time, while
+    `selectedDates` and ISO values hold the true UTC instants. Forward jumps
+    that produce nonexistent times reject submission with a readable error;
+    backward jumps that produce two possible instants present an explicit
+    two-choice picker (never a silent default).
+  */
+  zoneTable?: ZoneTable;
 }
 
 export type Options = Partial<BaseOptions>;
@@ -339,6 +358,7 @@ export interface ParsedOptions {
   time_24hr: boolean;
   weekNumbers: boolean;
   wrap: boolean;
+  zoneTable?: ZoneTable;
 }
 
 export const defaults: ParsedOptions = {

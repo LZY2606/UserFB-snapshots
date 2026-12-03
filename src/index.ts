@@ -1,4 +1,9 @@
-import { Instance, FlatpickrFn, DayElement } from "./types/instance";
+import {
+  Instance,
+  FlatpickrFn,
+  DayElement,
+  ZoneChoiceState,
+} from "./types/instance";
 import {
   Options,
   ParsedOptions,
@@ -32,9 +37,24 @@ import {
   getDefaultHours,
   calculateSecondsSinceMidnight,
   parseSeconds,
+  parseDateInput,
 } from "./utils/dates";
 
 import { tokenRegex, monthToStr } from "./utils/formatting";
+import {
+  ZoneTable,
+  ZoneCivilParts,
+  ZoneCandidate,
+  ZoneGapResolution,
+  ZoneAmbiguousResolution,
+  ZoneError,
+  ZONE_GAP_CODE,
+  createZoneClock,
+  validateZoneTable,
+  formatCivilText,
+  civilDateToUtcDate,
+  weekNumberFromCivil,
+} from "./utils/zone";
 
 import "./utils/polyfills";
 
@@ -78,6 +98,461 @@ function FlatpickrInstance(
   self.setDate = setDate;
   self.toggle = toggle;
 
+  // -------------------------------------------------------------------------
+  // Zone table support
+  //
+  // When config.zoneTable is present every civil component read goes through
+  // self.zone and every committed value is a true UTC Date. When absent the
+  // legacy host-timezone paths below are used unchanged.
+  // -------------------------------------------------------------------------
+
+  /** (Re)build the zone clock from the current config. */
+  function setupZone() {
+    self.zoneChoice = null;
+    self.zoneBlocked = false;
+
+    if (self.config.zoneTable) {
+      const validationError = validateZoneTable(self.config.zoneTable);
+      if (validationError) {
+        self.config.errorHandler(new Error(`flatpickr: ${validationError}`));
+        self.config.zoneTable = undefined;
+        self.zone = undefined;
+        return;
+      }
+      self.zone = createZoneClock(self.config.zoneTable as ZoneTable);
+    } else {
+      self.zone = undefined;
+    }
+  }
+
+  /** Civil year/month of a Date in the active zone (host components without one). */
+  function zoneYM(date: Date): { year: number; month: number } {
+    if (self.zone) {
+      const parts = self.zone.partsFromDate(date);
+      return { year: parts.year, month: parts.month };
+    }
+    return { year: date.getFullYear(), month: date.getMonth() };
+  }
+
+  /** Civil time-of-day of a Date in the active zone. */
+  function zoneTimeParts(
+    date: Date
+  ): {
+    hours: number;
+    minutes: number;
+    seconds: number;
+  } {
+    if (self.zone) {
+      const parts = self.zone.partsFromDate(date);
+      return {
+        hours: parts.hour,
+        minutes: parts.minute,
+        seconds: parts.second,
+      };
+    }
+    return {
+      hours: date.getHours(),
+      minutes: date.getMinutes(),
+      seconds: date.getSeconds(),
+    };
+  }
+
+  /**
+   * Compare two dates by calendar day in the active zone. With no zone table
+   * this is the legacy host-midnight comparison. `timeless === false` compares
+   * the true UTC instants.
+   */
+  function compareCalendarDates(
+    date1: Date,
+    date2: Date,
+    timeless = true
+  ): number {
+    if (!self.zone) return compareDates(date1, date2, timeless);
+    if (timeless === false) return date1.getTime() - date2.getTime();
+
+    const p1 = self.zone.partsFromDate(date1);
+    const p2 = self.zone.partsFromDate(date2);
+    if (p1.year !== p2.year) return p1.year - p2.year;
+    if (p1.month !== p2.month) return p1.month - p2.month;
+    return p1.day - p2.day;
+  }
+
+  /** True UTC Date backing a calendar cell's zone civil day. */
+  function cellDate(year: number, month: number, day: number): Date {
+    if (self.zone) return civilDateToUtcDate(self.zone.zone, year, month, day);
+    return new Date(year, month, day);
+  }
+
+  function getWeekForDate(date: Date): string | number {
+    if (self.zone) return weekNumberFromCivil(self.zone.partsFromDate(date));
+    return self.config.getWeek(date);
+  }
+
+  /** Configured default H/M/S with zone-aware min/max time clamping. */
+  function getDefaultTimeParts(): {
+    hours: number;
+    minutes: number;
+    seconds: number;
+  } {
+    if (!self.zone) return getDefaultHours(self.config);
+
+    let hours = self.config.defaultHour;
+    let minutes = self.config.defaultMinute;
+    let seconds = self.config.defaultSeconds;
+
+    const clampBoundary = (
+      boundary: Date | undefined,
+      hasTime: boolean,
+      direction: "min" | "max"
+    ) => {
+      if (!boundary || !hasTime) return;
+      const t = zoneTimeParts(boundary);
+      if (direction === "min") {
+        if (hours < t.hours) hours = t.hours;
+        if (hours === t.hours && minutes < t.minutes) minutes = t.minutes;
+        if (hours === t.hours && minutes === t.minutes && seconds < t.seconds)
+          seconds = t.seconds;
+      } else {
+        hours = Math.min(hours, t.hours);
+        if (hours === t.hours) minutes = Math.min(minutes, t.minutes);
+        if (hours === t.hours && minutes === t.minutes)
+          seconds = Math.min(seconds, t.seconds);
+      }
+    };
+
+    clampBoundary(self.config.minDate, self.minDateHasTime, "min");
+    clampBoundary(self.config.maxDate, self.maxDateHasTime, "max");
+    clampBoundary(self.config._minTime, true, "min");
+    clampBoundary(self.config._maxTime, true, "max");
+
+    return { hours, minutes, seconds };
+  }
+
+  function ensureZoneErrorElem(): HTMLDivElement {
+    if (self.zoneErrorElem) return self.zoneErrorElem;
+    const el = createElement<HTMLDivElement>("div", "flatpickr-zone-error");
+    el.setAttribute("role", "alert");
+    el.style.display = "none";
+    self.calendarContainer?.appendChild(el);
+    self.zoneErrorElem = el;
+    return el;
+  }
+
+  function showZoneGap(resolution: ZoneGapResolution) {
+    const el = ensureZoneErrorElem();
+    el.textContent = resolution.message;
+    el.classList.add("active");
+    el.style.display = "";
+    self.zoneBlocked = true;
+
+    // A programmatic setDate may reject while the panel is closed; reveal the
+    // readable inline error in the calendar panel. Idempotent when already open.
+    if (!self.isOpen && !self.config.inline && !self.config.static) {
+      self.open();
+    }
+  }
+
+  function clearZoneFeedback() {
+    if (self.zoneErrorElem) {
+      self.zoneErrorElem.classList.remove("active");
+      self.zoneErrorElem.style.display = "none";
+      self.zoneErrorElem.textContent = "";
+    }
+    if (!self.zoneChoice) self.zoneBlocked = false;
+  }
+
+  function ensureZoneChooser(): HTMLDivElement {
+    if (self.zoneChooser) return self.zoneChooser;
+
+    const chooser = createElement<HTMLDivElement>(
+      "div",
+      "flatpickr-zone-choices"
+    );
+    chooser.tabIndex = -1;
+    chooser.setAttribute("role", "dialog");
+    chooser.setAttribute(
+      "aria-label",
+      "Ambiguous zone time — choose the intended UTC moment"
+    );
+
+    const title = createElement<HTMLDivElement>(
+      "div",
+      "flatpickr-zone-choices-title"
+    );
+    const list = createElement<HTMLDivElement>(
+      "div",
+      "flatpickr-zone-choices-list"
+    );
+    const cancelBtn = createElement<HTMLButtonElement>(
+      "button",
+      "flatpickr-zone-choices-cancel",
+      "Cancel"
+    );
+    cancelBtn.type = "button";
+
+    chooser.appendChild(title);
+    chooser.appendChild(list);
+    chooser.appendChild(cancelBtn);
+    self.calendarContainer?.appendChild(chooser);
+
+    bind(cancelBtn, "click", (e?: Event) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      cancelZoneChoice();
+    });
+
+    self.zoneChooser = chooser;
+    return chooser;
+  }
+
+  function openZoneChooser(
+    resolution: ZoneAmbiguousResolution,
+    handlers: Pick<ZoneChoiceState, "origin" | "commit" | "cancel">
+  ) {
+    const chooser = ensureZoneChooser();
+    const titleEl = chooser.querySelector(
+      ".flatpickr-zone-choices-title"
+    ) as HTMLDivElement;
+    const list = chooser.querySelector(
+      ".flatpickr-zone-choices-list"
+    ) as HTMLDivElement;
+
+    titleEl.textContent = resolution.message;
+    clearNode(list);
+
+    resolution.candidates.forEach((candidate, index) => {
+      const btn = createElement<HTMLButtonElement>(
+        "button",
+        "flatpickr-zone-choice"
+      );
+      btn.type = "button";
+      btn.setAttribute("data-zone-choice-index", String(index));
+      btn.setAttribute("data-utc-ms", String(candidate.utcMs));
+      btn.setAttribute("aria-label", candidate.label);
+
+      btn.appendChild(
+        createElement<HTMLSpanElement>(
+          "span",
+          "flatpickr-zone-choice-time",
+          formatCivilText(candidate.civil)
+        )
+      );
+      btn.appendChild(
+        createElement<HTMLSpanElement>(
+          "span",
+          "flatpickr-zone-choice-offset",
+          candidate.offsetTag
+        )
+      );
+      btn.appendChild(
+        createElement<HTMLSpanElement>(
+          "span",
+          "flatpickr-zone-choice-utc",
+          candidate.utcIso
+        )
+      );
+
+      bind(btn, "click", (e?: Event) => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        chooseZoneCandidate(candidate);
+      });
+
+      list.appendChild(btn);
+    });
+
+    // The first candidate is never selected by default: no candidate receives
+    // any selected state and the commit only runs from an explicit click.
+    self.zoneChoice = {
+      civil: resolution.civil,
+      candidates: resolution.candidates,
+      origin: handlers.origin,
+      commit: handlers.commit,
+      cancel: handlers.cancel,
+    };
+    self.zoneBlocked = true;
+
+    chooser.classList.add("active");
+    chooser.style.display = "";
+
+    // Programmatic setDate may resolve while the calendar is closed; surface
+    // the chooser in the calendar panel.
+    if (!self.isOpen && !self.config.inline && !self.config.static) {
+      self.open();
+    }
+
+    try {
+      chooser.focus();
+    } catch (_) {
+      /* focus is best-effort in headless environments */
+    }
+  }
+
+  function closeZoneChooser() {
+    if (self.zoneChooser) {
+      self.zoneChooser.classList.remove("active");
+      self.zoneChooser.style.display = "none";
+      const list = self.zoneChooser.querySelector(
+        ".flatpickr-zone-choices-list"
+      );
+      if (list) clearNode(list as HTMLElement);
+    }
+    self.zoneChoice = null;
+    if (
+      !self.zoneErrorElem ||
+      !self.zoneErrorElem.classList.contains("active")
+    ) {
+      self.zoneBlocked = false;
+    }
+  }
+
+  function chooseZoneCandidate(candidate: ZoneCandidate) {
+    const state = self.zoneChoice;
+    if (!state) return;
+    closeZoneChooser();
+    clearZoneFeedback();
+    state.commit(new Date(candidate.utcMs), candidate);
+  }
+
+  function cancelZoneChoice() {
+    const state = self.zoneChoice;
+    if (!state) {
+      closeZoneChooser();
+      return;
+    }
+    closeZoneChooser();
+    clearZoneFeedback();
+    state.cancel();
+  }
+
+  function zoneGateActive(): boolean {
+    return !!self.zoneChoice || self.zoneBlocked === true;
+  }
+
+  /** Re-render inputs from the committed selection (used after rejection/cancel). */
+  function restoreCommittedInputs() {
+    updateValue(false);
+    syncTimeInputsFromDate(self.latestSelectedDateObj);
+  }
+
+  /**
+   * Shared resolution gate for every civil-wall-time edit: mouse day clicks,
+   * time-box spinner/keyboard edits, and text/setDate parsing.
+   *
+   * - unique mapping  -> `onResolved` with the true UTC Date
+   * - gap (0 candidates) -> readable error, feedback, `onCancel` restore
+   * - overlap (2+) -> explicit chooser; `onChoose` only after a user pick
+   *
+   * No change event is emitted by this gate itself; callers own change firing
+   * for their interaction surface.
+   */
+  function commitZoneCivil(
+    parts: ZoneCivilParts,
+    handlers: {
+      origin: ZoneChoiceState["origin"];
+      onResolved?: (date: Date, candidate: ZoneCandidate) => void;
+      onChoose?: (date: Date, candidate: ZoneCandidate) => void;
+      onCancel?: () => void;
+    }
+  ): boolean {
+    if (!self.zone) {
+      const fallback = new Date(
+        parts.year,
+        parts.month,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second
+      );
+      if (handlers.onResolved)
+        handlers.onResolved(fallback, {
+          utcMs: fallback.getTime(),
+          offsetMinutes: 0,
+          civil: parts,
+          offsetLabel: "+00:00",
+          offsetTag: "UTC+00:00",
+          utcIso: fallback.toISOString(),
+          label: "",
+        });
+      return true;
+    }
+
+    const resolution = self.zone.resolveCivil(parts);
+
+    if (resolution.status === "ok") {
+      closeZoneChooser();
+      clearZoneFeedback();
+      if (handlers.onResolved)
+        handlers.onResolved(resolution.date, resolution.candidate);
+      return true;
+    }
+
+    if (resolution.status === "gap") {
+      closeZoneChooser();
+      showZoneGap(resolution);
+      self.config.errorHandler(
+        new ZoneError(ZONE_GAP_CODE, resolution.message, resolution)
+      );
+      if (handlers.onCancel) handlers.onCancel();
+      return false;
+    }
+
+    openZoneChooser(resolution, {
+      origin: handlers.origin,
+      commit: (date, candidate) => {
+        if (handlers.onChoose) handlers.onChoose(date, candidate);
+        else if (handlers.onResolved) handlers.onResolved(date, candidate);
+      },
+      cancel: () => {
+        if (handlers.onCancel) handlers.onCancel();
+      },
+    });
+    return false;
+  }
+
+  function replaceLatestSelectedDate(date: Date) {
+    const latest = self.latestSelectedDateObj;
+    const index = latest ? self.selectedDates.indexOf(latest) : -1;
+    if (index >= 0) self.selectedDates[index] = date;
+    else if (self.selectedDates.length > 0)
+      self.selectedDates[self.selectedDates.length - 1] = date;
+    self.latestSelectedDateObj = date;
+  }
+
+  /** Write military H/M/S into the time boxes and the AM/PM label. */
+  function syncTimeInputValues(
+    hours: number,
+    minutes: number,
+    seconds: number
+  ) {
+    if (!self.hourElement || !self.minuteElement || self.isMobile) return;
+
+    self.hourElement.value = pad(
+      !self.config.time_24hr
+        ? ((12 + hours) % 12) + 12 * int(hours % 12 === 0)
+        : hours
+    );
+    self.minuteElement.value = pad(minutes);
+
+    if (self.amPM !== undefined)
+      self.amPM.textContent = self.l10n.amPM[int(hours >= 12)];
+
+    if (self.secondElement !== undefined)
+      self.secondElement.value = pad(seconds);
+  }
+
+  function syncTimeInputsFromDate(dateObj?: Date) {
+    const date = dateObj || self.latestSelectedDateObj;
+    if (date && date instanceof Date) {
+      const t = zoneTimeParts(date);
+      syncTimeInputValues(t.hours, t.minutes, t.seconds);
+    }
+  }
+
   function setupHelperFunctions() {
     self.utils = {
       getDaysInMonth(month = self.currentMonth, yr = self.currentYear) {
@@ -94,6 +569,7 @@ function FlatpickrInstance(
     self.isOpen = false;
 
     parseConfig();
+    setupZone();
     setupLocale();
     setupInputs();
     setupDates();
@@ -178,23 +654,64 @@ function FlatpickrInstance(
   function updateTime(
     e?: MouseEvent | IncrementEvent | KeyboardEvent | FocusEvent
   ) {
+    // Focus moving onto the ambiguity chooser/candidate buttons triggers a
+    // captured blur on the time container; the pending choice already owns
+    // this civil time, so do not re-run the gate and rebuild the chooser.
+    if (e !== undefined && e.type === "blur" && self.zoneChoice) return;
+
     if (self.selectedDates.length === 0) {
-      const defaultDate =
+      const baseInstant =
         self.config.minDate === undefined ||
-        compareDates(new Date(), self.config.minDate) >= 0
+        compareCalendarDates(new Date(), self.config.minDate) >= 0
           ? new Date()
           : new Date(self.config.minDate.getTime());
 
-      const defaults = getDefaultHours(self.config);
-      defaultDate.setHours(
-        defaults.hours,
-        defaults.minutes,
-        defaults.seconds,
-        defaultDate.getMilliseconds()
-      );
+      const defaults = getDefaultTimeParts();
 
-      self.selectedDates = [defaultDate];
-      self.latestSelectedDateObj = defaultDate;
+      if (self.zone) {
+        const baseParts = self.zone.partsFromDate(baseInstant);
+        const parts: ZoneCivilParts = {
+          ...baseParts,
+          hour: defaults.hours,
+          minute: defaults.minutes,
+          second: defaults.seconds,
+          millisecond: 0,
+        };
+
+        const resolution = self.zone.resolveCivil(parts);
+        if (resolution.status === "ok") {
+          self.selectedDates = [resolution.date];
+          self.latestSelectedDateObj = resolution.date;
+        } else {
+          // Gap/ambiguity on the implicit default time goes through the same
+          // gate; the time boxes already hold the default civil values.
+          commitZoneCivil(parts, {
+            origin: "time",
+            onResolved: (date) => {
+              self.selectedDates = [date];
+              self.latestSelectedDateObj = date;
+              syncTimeInputValues(
+                defaults.hours,
+                defaults.minutes,
+                defaults.seconds
+              );
+              updateValue();
+            },
+            onCancel: () => syncTimeInputsFromDate(self.latestSelectedDateObj),
+          });
+          return;
+        }
+      } else {
+        baseInstant.setHours(
+          defaults.hours,
+          defaults.minutes,
+          defaults.seconds,
+          baseInstant.getMilliseconds()
+        );
+
+        self.selectedDates = [baseInstant];
+        self.latestSelectedDateObj = baseInstant;
+      }
     }
     if (e !== undefined && e.type !== "blur") {
       timeWrapper(e);
@@ -226,11 +743,14 @@ function FlatpickrInstance(
   }
 
   /**
-   * Syncs the selected date object time with user's time input
+   * Read the time inputs as military H/M/S, converting AM/PM and applying
+   * min/max time clamping. Returns undefined when the time UI is absent.
    */
-  function setHoursFromInputs() {
+  function readTimeFromInputs():
+    | { hours: number; minutes: number; seconds: number }
+    | undefined {
     if (self.hourElement === undefined || self.minuteElement === undefined)
-      return;
+      return undefined;
 
     let hours = (parseInt(self.hourElement.value.slice(-2), 10) || 0) % 24,
       minutes = (parseInt(self.minuteElement.value, 10) || 0) % 60,
@@ -248,31 +768,39 @@ function FlatpickrInstance(
       (self.config.minDate &&
         self.minDateHasTime &&
         self.latestSelectedDateObj &&
-        compareDates(self.latestSelectedDateObj, self.config.minDate, true) ===
-          0);
+        compareCalendarDates(
+          self.latestSelectedDateObj,
+          self.config.minDate,
+          true
+        ) === 0);
 
     const limitMaxHours =
       self.config.maxTime !== undefined ||
       (self.config.maxDate &&
         self.maxDateHasTime &&
         self.latestSelectedDateObj &&
-        compareDates(self.latestSelectedDateObj, self.config.maxDate, true) ===
-          0);
+        compareCalendarDates(
+          self.latestSelectedDateObj,
+          self.config.maxDate,
+          true
+        ) === 0);
 
     if (
       self.config.maxTime !== undefined &&
       self.config.minTime !== undefined &&
       self.config.minTime > self.config.maxTime
     ) {
+      const minParts = zoneTimeParts(self.config.minTime);
+      const maxParts = zoneTimeParts(self.config.maxTime);
       const minBound = calculateSecondsSinceMidnight(
-        self.config.minTime.getHours(),
-        self.config.minTime.getMinutes(),
-        self.config.minTime.getSeconds()
+        minParts.hours,
+        minParts.minutes,
+        minParts.seconds
       );
       const maxBound = calculateSecondsSinceMidnight(
-        self.config.maxTime.getHours(),
-        self.config.maxTime.getMinutes(),
-        self.config.maxTime.getSeconds()
+        maxParts.hours,
+        maxParts.minutes,
+        maxParts.seconds
       );
       const currentTime = calculateSecondsSinceMidnight(
         hours,
@@ -292,12 +820,13 @@ function FlatpickrInstance(
           self.config.maxTime !== undefined
             ? self.config.maxTime
             : (self.config.maxDate as Date);
-        hours = Math.min(hours, maxTime.getHours());
-        if (hours === maxTime.getHours())
-          minutes = Math.min(minutes, maxTime.getMinutes());
+        const maxParts = zoneTimeParts(maxTime);
+        hours = Math.min(hours, maxParts.hours);
+        if (hours === maxParts.hours)
+          minutes = Math.min(minutes, maxParts.minutes);
 
-        if (minutes === maxTime.getMinutes())
-          seconds = Math.min(seconds, maxTime.getSeconds());
+        if (minutes === maxParts.minutes)
+          seconds = Math.min(seconds, maxParts.seconds);
       }
 
       if (limitMinHours) {
@@ -305,27 +834,82 @@ function FlatpickrInstance(
           self.config.minTime !== undefined
             ? self.config.minTime
             : self.config.minDate!;
+        const minParts = zoneTimeParts(minTime);
 
-        hours = Math.max(hours, minTime.getHours());
-        if (hours === minTime.getHours() && minutes < minTime.getMinutes())
-          minutes = minTime.getMinutes();
+        hours = Math.max(hours, minParts.hours);
+        if (hours === minParts.hours && minutes < minParts.minutes)
+          minutes = minParts.minutes;
 
-        if (minutes === minTime.getMinutes())
-          seconds = Math.max(seconds, minTime.getSeconds());
+        if (minutes === minParts.minutes)
+          seconds = Math.max(seconds, minParts.seconds);
       }
     }
 
-    setHours(hours, minutes, seconds);
+    return { hours, minutes, seconds };
   }
 
   /**
-   * Syncs time input values with a date
+   * Syncs the selected date object time with user's time input.
+   *
+   * With a zone table the entered civil time is resolved through the shared
+   * gap/ambiguity gate: nonexistent times are rejected and overlap times ask
+   * for an explicit choice. Without a zone table the legacy host mutation
+   * path (`setHours`) is used.
+   */
+  function setHoursFromInputs() {
+    const time = readTimeFromInputs();
+    if (!time) return;
+
+    if (self.zone) {
+      const base =
+        self.latestSelectedDateObj ||
+        self.selectedDates[self.selectedDates.length - 1] ||
+        self.now;
+      const baseParts = self.zone.partsFromDate(base);
+      const parts: ZoneCivilParts = {
+        ...baseParts,
+        hour: time.hours,
+        minute: time.minutes,
+        second: time.seconds,
+        millisecond: 0,
+      };
+
+      commitZoneCivil(parts, {
+        origin: "time",
+        onResolved: (date) => {
+          replaceLatestSelectedDate(date);
+          syncTimeInputValues(time.hours, time.minutes, time.seconds);
+        },
+        onChoose: (date) => {
+          replaceLatestSelectedDate(date);
+          syncTimeInputValues(time.hours, time.minutes, time.seconds);
+          updateValue();
+          triggerEvent("onChange");
+        },
+        onCancel: () => {
+          // Restore the time boxes to the last committed civil time.
+          syncTimeInputsFromDate(self.latestSelectedDateObj);
+        },
+      });
+      return;
+    }
+
+    setHours(time.hours, time.minutes, time.seconds);
+  }
+
+  /**
+   * Syncs time input values with a date (zone civil components when a zone
+   * table is active, otherwise host components via the legacy `setHours`).
    */
   function setHoursFromDate(dateObj?: Date) {
     const date = dateObj || self.latestSelectedDateObj;
 
     if (date && date instanceof Date) {
-      setHours(date.getHours(), date.getMinutes(), date.getSeconds());
+      if (self.zone) {
+        syncTimeInputsFromDate(date);
+      } else {
+        setHours(date.getHours(), date.getMinutes(), date.getSeconds());
+      }
     }
   }
 
@@ -514,8 +1098,9 @@ function FlatpickrInstance(
 
     try {
       if (jumpTo !== undefined) {
-        self.currentYear = jumpTo.getFullYear();
-        self.currentMonth = jumpTo.getMonth();
+        const ym = zoneYM(jumpTo);
+        self.currentYear = ym.year;
+        self.currentMonth = ym.month;
       }
     } catch (e) {
       /* istanbul ignore next */
@@ -683,10 +1268,13 @@ function FlatpickrInstance(
     i: number
   ) {
     const dateIsEnabled = isEnabled(date, true),
+      dayNumberLabel = self.zone
+        ? self.zone.partsFromDate(date).day
+        : date.getDate(),
       dayElement = createElement<DayElement>(
         "span",
         className,
-        date.getDate().toString()
+        dayNumberLabel.toString()
       );
 
     dayElement.dateObj = date;
@@ -698,7 +1286,7 @@ function FlatpickrInstance(
 
     if (
       className.indexOf("hidden") === -1 &&
-      compareDates(date, self.now) === 0
+      compareCalendarDates(date, self.now) === 0
     ) {
       self.todayDateElem = dayElement;
       dayElement.classList.add("today");
@@ -716,14 +1304,14 @@ function FlatpickrInstance(
             dayElement,
             "startRange",
             self.selectedDates[0] &&
-              compareDates(date, self.selectedDates[0], true) === 0
+              compareCalendarDates(date, self.selectedDates[0], true) === 0
           );
 
           toggleClass(
             dayElement,
             "endRange",
             self.selectedDates[1] &&
-              compareDates(date, self.selectedDates[1], true) === 0
+              compareCalendarDates(date, self.selectedDates[1], true) === 0
           );
 
           if (className === "nextMonthDay") dayElement.classList.add("inRange");
@@ -746,7 +1334,7 @@ function FlatpickrInstance(
     ) {
       self.weekNumbers.insertAdjacentHTML(
         "beforeend",
-        "<span class='flatpickr-day'>" + self.config.getWeek(date) + "</span>"
+        "<span class='flatpickr-day'>" + getWeekForDate(date) + "</span>"
       );
     }
 
@@ -781,7 +1369,7 @@ function FlatpickrInstance(
   function getNextAvailableDay(current: DayElement, delta: number) {
     const givenMonth =
       current.className.indexOf("Month") === -1
-        ? current.dateObj.getMonth()
+        ? zoneYM(current.dateObj).month
         : self.currentMonth;
     const endMonth = delta > 0 ? self.config.showMonths : -1;
     const loopDelta = delta > 0 ? 1 : -1;
@@ -867,7 +1455,7 @@ function FlatpickrInstance(
       days.appendChild(
         createDay(
           `flatpickr-day ${prevMonthDayClass}`,
-          new Date(year, month - 1, dayNumber),
+          cellDate(year, month - 1, dayNumber),
           dayNumber,
           dayIndex
         )
@@ -879,7 +1467,7 @@ function FlatpickrInstance(
       days.appendChild(
         createDay(
           "flatpickr-day",
-          new Date(year, month, dayNumber),
+          cellDate(year, month, dayNumber),
           dayNumber,
           dayIndex
         )
@@ -896,7 +1484,7 @@ function FlatpickrInstance(
       days.appendChild(
         createDay(
           `flatpickr-day ${nextMonthDayClass}`,
-          new Date(year, month + 1, dayNum % daysInMonth),
+          cellDate(year, month + 1, dayNum % daysInMonth),
           dayNum,
           dayIndex
         )
@@ -948,16 +1536,16 @@ function FlatpickrInstance(
     const shouldBuildMonth = function (month: number): boolean {
       if (
         self.config.minDate !== undefined &&
-        self.currentYear === self.config.minDate.getFullYear() &&
-        month < self.config.minDate.getMonth()
+        self.currentYear === zoneYM(self.config.minDate).year &&
+        month < zoneYM(self.config.minDate).month
       ) {
         return false;
       }
 
       return !(
         self.config.maxDate !== undefined &&
-        self.currentYear === self.config.maxDate.getFullYear() &&
-        month > self.config.maxDate.getMonth()
+        self.currentYear === zoneYM(self.config.maxDate).year &&
+        month > zoneYM(self.config.maxDate).month
       );
     };
 
@@ -1035,19 +1623,19 @@ function FlatpickrInstance(
     if (self.config.minDate) {
       yearElement.setAttribute(
         "min",
-        self.config.minDate.getFullYear().toString()
+        zoneYM(self.config.minDate).year.toString()
       );
     }
 
     if (self.config.maxDate) {
       yearElement.setAttribute(
         "max",
-        self.config.maxDate.getFullYear().toString()
+        zoneYM(self.config.maxDate).year.toString()
       );
 
       yearElement.disabled =
         !!self.config.minDate &&
-        self.config.minDate.getFullYear() === self.config.maxDate.getFullYear();
+        zoneYM(self.config.minDate).year === zoneYM(self.config.maxDate).year;
     }
 
     const currentMonth = createElement<HTMLDivElement>(
@@ -1134,7 +1722,10 @@ function FlatpickrInstance(
     if (self.config.noCalendar)
       self.calendarContainer.classList.add("noCalendar");
 
-    const defaults = getDefaultHours(self.config);
+    const defaults = getDefaultTimeParts();
+    const initialTime = self.latestSelectedDateObj
+      ? zoneTimeParts(self.latestSelectedDateObj)
+      : defaults;
 
     self.timeContainer = createElement<HTMLDivElement>("div", "flatpickr-time");
     self.timeContainer.tabIndex = -1;
@@ -1159,16 +1750,14 @@ function FlatpickrInstance(
 
     self.hourElement.value = pad(
       self.latestSelectedDateObj
-        ? self.latestSelectedDateObj.getHours()
+        ? initialTime.hours
         : self.config.time_24hr
         ? defaults.hours
         : military2ampm(defaults.hours)
     );
 
     self.minuteElement.value = pad(
-      self.latestSelectedDateObj
-        ? self.latestSelectedDateObj.getMinutes()
-        : defaults.minutes
+      self.latestSelectedDateObj ? initialTime.minutes : defaults.minutes
     );
 
     self.hourElement.setAttribute("step", self.config.hourIncrement.toString());
@@ -1200,9 +1789,7 @@ function FlatpickrInstance(
       )[0] as HTMLInputElement;
 
       self.secondElement.value = pad(
-        self.latestSelectedDateObj
-          ? self.latestSelectedDateObj.getSeconds()
-          : defaults.seconds
+        self.latestSelectedDateObj ? initialTime.seconds : defaults.seconds
       );
 
       self.secondElement.setAttribute(
@@ -1331,6 +1918,9 @@ function FlatpickrInstance(
   }
 
   function clear(triggerChangeEvent = true, toInitial = true) {
+    closeZoneChooser();
+    clearZoneFeedback();
+
     self.input.value = "";
 
     if (self.altInput !== undefined) self.altInput.value = "";
@@ -1340,12 +1930,13 @@ function FlatpickrInstance(
     self.selectedDates = [];
     self.latestSelectedDateObj = undefined;
     if (toInitial === true) {
-      self.currentYear = self._initialDate.getFullYear();
-      self.currentMonth = self._initialDate.getMonth();
+      const initialYM = zoneYM(self._initialDate);
+      self.currentYear = initialYM.year;
+      self.currentMonth = initialYM.month;
     }
 
     if (self.config.enableTime === true) {
-      const { hours, minutes, seconds } = getDefaultHours(self.config);
+      const { hours, minutes, seconds } = getDefaultTimeParts();
       setHours(hours, minutes, seconds);
     }
 
@@ -1477,7 +2068,12 @@ function FlatpickrInstance(
       );
 
       if (lostFocus && isIgnored) {
-        if (self.config.allowInput) {
+        // An open ambiguity chooser is a pending decision: clicking outside
+        // cancels it and restores the previous committed value.
+        const hadZoneChoice = !!self.zoneChoice;
+        if (hadZoneChoice) cancelZoneChoice();
+
+        if (self.config.allowInput && !hadZoneChoice) {
           self.setDate(
             self._input.value,
             false,
@@ -1488,6 +2084,7 @@ function FlatpickrInstance(
         }
 
         if (
+          !zoneGateActive() &&
           self.timeContainer !== undefined &&
           self.minuteElement !== undefined &&
           self.hourElement !== undefined &&
@@ -1497,14 +2094,18 @@ function FlatpickrInstance(
           updateTime();
         }
 
-        self.close();
+        // If the just-submitted text opened a gap error or an ambiguity
+        // chooser, keep the panel open so the user can correct/choose.
+        if (!zoneGateActive()) {
+          self.close();
 
-        if (
-          self.config &&
-          self.config.mode === "range" &&
-          self.selectedDates.length === 1
-        )
-          self.clear(false);
+          if (
+            self.config &&
+            self.config.mode === "range" &&
+            self.selectedDates.length === 1
+          )
+            self.clear(false);
+        }
       }
     }
   }
@@ -1512,8 +2113,8 @@ function FlatpickrInstance(
   function changeYear(newYear: number) {
     if (
       !newYear ||
-      (self.config.minDate && newYear < self.config.minDate.getFullYear()) ||
-      (self.config.maxDate && newYear > self.config.maxDate.getFullYear())
+      (self.config.minDate && newYear < zoneYM(self.config.minDate).year) ||
+      (self.config.maxDate && newYear > zoneYM(self.config.maxDate).year)
     )
       return;
 
@@ -1524,18 +2125,18 @@ function FlatpickrInstance(
 
     if (
       self.config.maxDate &&
-      self.currentYear === self.config.maxDate.getFullYear()
+      self.currentYear === zoneYM(self.config.maxDate).year
     ) {
       self.currentMonth = Math.min(
-        self.config.maxDate.getMonth(),
+        zoneYM(self.config.maxDate).month,
         self.currentMonth
       );
     } else if (
       self.config.minDate &&
-      self.currentYear === self.config.minDate.getFullYear()
+      self.currentYear === zoneYM(self.config.minDate).year
     ) {
       self.currentMonth = Math.max(
-        self.config.minDate.getMonth(),
+        zoneYM(self.config.minDate).month,
         self.currentMonth
       );
     }
@@ -1553,14 +2154,14 @@ function FlatpickrInstance(
     if (
       (self.config.minDate &&
         dateToCheck &&
-        compareDates(
+        compareCalendarDates(
           dateToCheck,
           self.config.minDate,
           timeless !== undefined ? timeless : !self.minDateHasTime
         ) < 0) ||
       (self.config.maxDate &&
         dateToCheck &&
-        compareDates(
+        compareCalendarDates(
           dateToCheck,
           self.config.maxDate,
           timeless !== undefined ? timeless : !self.maxDateHasTime
@@ -1668,6 +2269,11 @@ function FlatpickrInstance(
             ? self.config.altFormat
             : self.config.dateFormat
         );
+
+        // A gap error or pending ambiguity choice keeps the panel open so the
+        // user can correct the time or pick a concrete occurrence.
+        if (self.zone && zoneGateActive()) return;
+
         self.close();
         return (eventTarget as HTMLElement).blur();
       } else {
@@ -1694,7 +2300,11 @@ function FlatpickrInstance(
 
         case 27: // escape
           e.preventDefault();
-          focusAndClose();
+          if (self.zoneChoice) {
+            cancelZoneChoice();
+          } else {
+            focusAndClose();
+          }
           break;
 
         case 8:
@@ -1831,21 +2441,65 @@ function FlatpickrInstance(
         undefined,
         true
       ) as Date).getTime(),
-      rangeStartDate = Math.min(hoverDate, self.selectedDates[0].getTime()),
-      rangeEndDate = Math.max(hoverDate, self.selectedDates[0].getTime());
+      // In a zone table both the hover cell and the selected anchor are
+      // civil-midnight instants; compare by those day anchors so transition
+      // days (23/25h) do not shift the hover scan.
+      anchorTime = self.zone ? initialDate : self.selectedDates[0].getTime(),
+      rangeStartDate = Math.min(hoverDate, anchorTime),
+      rangeEndDate = Math.max(hoverDate, anchorTime);
 
     let containsDisabled = false;
 
     let minRange = 0,
       maxRange = 0;
 
-    for (let t = rangeStartDate; t < rangeEndDate; t += duration.DAY) {
+    const markDisabledRange = (t: number) => {
       if (!isEnabled(new Date(t), true)) {
         containsDisabled =
           containsDisabled || (t > rangeStartDate && t < rangeEndDate);
 
         if (t < initialDate && (!minRange || t > minRange)) minRange = t;
         else if (t > initialDate && (!maxRange || t < maxRange)) maxRange = t;
+      }
+    };
+
+    if (self.zone) {
+      // Iterate zone civil days (not fixed 24h steps) across the hover range.
+      const startParts = self.zone.partsFromUtc(rangeStartDate);
+      const endParts = self.zone.partsFromUtc(rangeEndDate);
+      let cur = {
+        year: startParts.year,
+        month: startParts.month,
+        day: startParts.day,
+      };
+
+      for (let guard = 0; guard < 400; guard++) {
+        const t = civilDateToUtcDate(
+          self.zone.zone,
+          cur.year,
+          cur.month,
+          cur.day,
+          0
+        ).getTime();
+        markDisabledRange(t);
+
+        if (
+          cur.year === endParts.year &&
+          cur.month === endParts.month &&
+          cur.day === endParts.day
+        )
+          break;
+
+        const next = new Date(Date.UTC(cur.year, cur.month, cur.day + 1));
+        cur = {
+          year: next.getUTCFullYear(),
+          month: next.getUTCMonth(),
+          day: next.getUTCDate(),
+        };
+      }
+    } else {
+      for (let t = rangeStartDate; t < rangeEndDate; t += duration.DAY) {
+        markDisabledRange(t);
       }
     }
 
@@ -1877,11 +2531,7 @@ function FlatpickrInstance(
       });
 
       if (elem !== undefined) {
-        elem.classList.add(
-          hoverDate <= self.selectedDates[0].getTime()
-            ? "startRange"
-            : "endRange"
-        );
+        elem.classList.add(hoverDate <= anchorTime ? "startRange" : "endRange");
 
         if (initialDate < hoverDate && timestamp === initialDate)
           dayElem.classList.add("startRange");
@@ -1962,10 +2612,11 @@ function FlatpickrInstance(
         ];
 
       if (dateObj !== undefined) {
+        const dateTimeParts = zoneTimeParts(dateObj);
         self[type === "min" ? "minDateHasTime" : "maxDateHasTime"] =
-          (dateObj as Date).getHours() > 0 ||
-          (dateObj as Date).getMinutes() > 0 ||
-          (dateObj as Date).getSeconds() > 0;
+          dateTimeParts.hours > 0 ||
+          dateTimeParts.minutes > 0 ||
+          dateTimeParts.seconds > 0;
       }
 
       if (self.selectedDates) {
@@ -1979,13 +2630,13 @@ function FlatpickrInstance(
         redraw();
 
         if (dateObj !== undefined)
-          self.currentYearElement[type] = dateObj.getFullYear().toString();
+          self.currentYearElement[type] = zoneYM(dateObj).year.toString();
         else self.currentYearElement.removeAttribute(type);
 
         self.currentYearElement.disabled =
           !!inverseDateObj &&
           dateObj !== undefined &&
-          inverseDateObj.getFullYear() === dateObj.getFullYear();
+          zoneYM(inverseDateObj).year === zoneYM(dateObj).year;
       }
     };
   }
@@ -2332,14 +2983,45 @@ function FlatpickrInstance(
 
     const target = t as DayElement;
 
-    const selectedDate = (self.latestSelectedDateObj = new Date(
-      target.dateObj.getTime()
-    ));
+    if (self.zone) {
+      // Mouse/keyboard day selection goes through the same civil-time
+      // resolution gate as text input and setDate: the clicked cell supplies
+      // the zone civil date and the time boxes supply the civil H/M/S.
+      const dayParts = self.zone.partsFromDate(target.dateObj);
+      const time = readTimeFromInputs();
+      const parts: ZoneCivilParts = {
+        ...dayParts,
+        hour: time ? time.hours : 0,
+        minute: time ? time.minutes : 0,
+        second: time ? time.seconds : 0,
+        millisecond: 0,
+      };
 
+      commitZoneCivil(parts, {
+        origin: "day",
+        onResolved: (date) => applyDaySelection(target, date),
+        onChoose: (date) => applyDaySelection(target, date),
+        onCancel: () => syncTimeInputsFromDate(self.latestSelectedDateObj),
+      });
+      return;
+    }
+
+    const selectedDate = new Date(target.dateObj.getTime());
+    applyDaySelection(target, selectedDate);
+  }
+
+  /**
+   * Apply a resolved day selection: mode bookkeeping, view navigation,
+   * redraw, input update, focus and change notification. Shared by the legacy
+   * host-timezone click path and the zone gate's resolved/chosen callbacks.
+   */
+  function applyDaySelection(target: DayElement, selectedDate: Date) {
+    self.latestSelectedDateObj = selectedDate;
+
+    const selectedYM = zoneYM(selectedDate);
     const shouldChangeMonth =
-      (selectedDate.getMonth() < self.currentMonth ||
-        selectedDate.getMonth() >
-          self.currentMonth + self.config.showMonths - 1) &&
+      (selectedYM.month < self.currentMonth ||
+        selectedYM.month > self.currentMonth + self.config.showMonths - 1) &&
       self.config.mode !== "range";
 
     self.selectedDateElem = target;
@@ -2357,17 +3039,26 @@ function FlatpickrInstance(
       self.latestSelectedDateObj = selectedDate;
       self.selectedDates.push(selectedDate);
 
-      // unless selecting same date twice, sort ascendingly
-      if (compareDates(selectedDate, self.selectedDates[0], true) !== 0)
+      // Range endpoints are ordered by true UTC magnitude. Without a zone
+      // table the legacy same-day click order is preserved; with a zone table
+      // two occurrences of the same civil wall time (fall-back overlap) must
+      // still be ordered by their UTC instants.
+      if (self.zone) {
+        self.selectedDates.sort((a, b) => a.getTime() - b.getTime());
+      } else if (compareDates(selectedDate, self.selectedDates[0], true) !== 0)
         self.selectedDates.sort((a, b) => a.getTime() - b.getTime());
     }
 
-    setHoursFromInputs();
+    if (self.zone) {
+      syncTimeInputsFromDate(selectedDate);
+    } else {
+      setHoursFromInputs();
+    }
 
     if (shouldChangeMonth) {
-      const isNewYear = self.currentYear !== selectedDate.getFullYear();
-      self.currentYear = selectedDate.getFullYear();
-      self.currentMonth = selectedDate.getMonth();
+      const isNewYear = self.currentYear !== selectedYM.year;
+      self.currentYear = selectedYM.year;
+      self.currentMonth = selectedYM.month;
 
       if (isNewYear) {
         triggerEvent("onYearChange");
@@ -2418,6 +3109,7 @@ function FlatpickrInstance(
     showMonths: [buildMonths, setCalendarWidth, buildWeekdays],
     minDate: [jumpToDate],
     maxDate: [jumpToDate],
+    zoneTable: [setupZone, () => jumpToDate(undefined, false)],
     positionElement: [updatePositionElement],
     clickOpens: [
       () => {
@@ -2510,7 +3202,136 @@ function FlatpickrInstance(
     if ((date !== 0 && !date) || (date instanceof Array && date.length === 0))
       return self.clear(triggerChange);
 
+    // Zone table: route plain civil strings through the shared resolution
+    // gate (gap rejection / explicit ambiguity choice). Determined instants
+    // (Date objects, numbers, Z/GMT ISO strings, custom parseDate results)
+    // and arrays keep the legacy path, which itself is zone-aware in the
+    // parser/formatting layer.
+    if (self.zone && typeof date === "string") {
+      const outcome = tryZoneStringSetDate(date, format, triggerChange);
+      if (outcome === "handled") return;
+    }
+
     setSelectedDate(date, format);
+
+    self.latestSelectedDateObj =
+      self.selectedDates[self.selectedDates.length - 1];
+
+    self.redraw();
+    jumpToDate(undefined, triggerChange);
+
+    setHoursFromDate();
+    if (self.selectedDates.length === 0) {
+      self.clear(false);
+    }
+    updateValue(triggerChange);
+
+    if (triggerChange) triggerEvent("onChange");
+  }
+
+  /** Split a raw input string the same way setSelectedDate does per mode. */
+  function splitInputForMode(raw: string): string[] {
+    switch (self.config.mode) {
+      case "multiple":
+        return raw.split(self.config.conjunction);
+      case "range":
+        return raw.split(self.l10n.rangeSeparator);
+      case "single":
+      case "time":
+      default:
+        return [raw];
+    }
+  }
+
+  /**
+   * Parse a text/setDate string through the shared zone path. Pieces are
+   * processed in order so a range/multiple value with several ambiguous
+   * endpoints presents the explicit choice for each unresolved piece before
+   * any change is emitted. Returns "handled" when the zone gate took
+   * ownership (including rejection and pending choice), or "fallthrough" when
+   * the legacy parser should run (e.g. unparseable input).
+   */
+  function tryZoneStringSetDate(
+    raw: string,
+    format: string,
+    triggerChange: boolean
+  ): "handled" | "fallthrough" {
+    const pieces = splitInputForMode(raw);
+    if (pieces.length === 0) return "fallthrough";
+
+    const processPiece = (
+      index: number,
+      dates: Date[]
+    ): "handled" | "fallthrough" => {
+      if (index >= pieces.length) {
+        finishZoneDates(dates, triggerChange);
+        return "handled";
+      }
+
+      const parsed = parseDateInput(
+        { config: self.config, l10n: self.l10n },
+        pieces[index],
+        format
+      );
+
+      if (parsed.kind === "invalid") return "fallthrough";
+
+      if (parsed.kind === "instant") {
+        dates.push(parsed.date);
+        return processPiece(index + 1, dates);
+      }
+
+      const resolution = self.zone!.resolveCivil(parsed.parts);
+
+      if (resolution.status === "ok") {
+        dates.push(resolution.date);
+        return processPiece(index + 1, dates);
+      }
+
+      if (resolution.status === "gap") {
+        closeZoneChooser();
+        showZoneGap(resolution);
+        self.config.errorHandler(
+          new ZoneError(ZONE_GAP_CODE, resolution.message, resolution)
+        );
+        // Reject submission and preserve the previously committed value.
+        restoreCommittedInputs();
+        return "handled";
+      }
+
+      // Ambiguous: never default to the first candidate; continue only after
+      // the user explicitly picks one.
+      openZoneChooser(resolution, {
+        origin: "text",
+        commit: (chosen) => {
+          dates.push(chosen);
+          processPiece(index + 1, dates);
+        },
+        cancel: () => {
+          // Cancel restores the previous committed value; no change event.
+          restoreCommittedInputs();
+        },
+      });
+      return "handled";
+    };
+
+    return processPiece(0, []);
+  }
+
+  /** Commit already-resolved UTC dates through the standard setDate tail. */
+  function finishZoneDates(dates: Date[], triggerChange: boolean) {
+    // A successful resolution dismisses any previous gap error / chooser.
+    closeZoneChooser();
+    clearZoneFeedback();
+
+    self.selectedDates = (self.config.allowInvalidPreload
+      ? dates
+      : dates.filter(
+          (d) => d instanceof Date && isEnabled(d, false)
+        )) as Date[];
+
+    if (self.config.mode === "range")
+      self.selectedDates.sort((a, b) => a.getTime() - b.getTime());
 
     self.latestSelectedDateObj =
       self.selectedDates[self.selectedDates.length - 1];
@@ -2587,8 +3408,8 @@ function FlatpickrInstance(
         ? self.config.maxDate
         : self.now;
 
-    self.currentYear = self._initialDate.getFullYear();
-    self.currentMonth = self._initialDate.getMonth();
+    self.currentYear = zoneYM(self._initialDate).year;
+    self.currentMonth = zoneYM(self._initialDate).month;
 
     if (self.selectedDates.length > 0)
       self.latestSelectedDateObj = self.selectedDates[0];
@@ -2601,15 +3422,17 @@ function FlatpickrInstance(
 
     self.minDateHasTime =
       !!self.config.minDate &&
-      (self.config.minDate.getHours() > 0 ||
-        self.config.minDate.getMinutes() > 0 ||
-        self.config.minDate.getSeconds() > 0);
+      (() => {
+        const t = zoneTimeParts(self.config.minDate as Date);
+        return t.hours > 0 || t.minutes > 0 || t.seconds > 0;
+      })();
 
     self.maxDateHasTime =
       !!self.config.maxDate &&
-      (self.config.maxDate.getHours() > 0 ||
-        self.config.maxDate.getMinutes() > 0 ||
-        self.config.maxDate.getSeconds() > 0);
+      (() => {
+        const t = zoneTimeParts(self.config.maxDate as Date);
+        return t.hours > 0 || t.minutes > 0 || t.seconds > 0;
+      })();
   }
 
   function setupInputs() {
@@ -2756,7 +3579,7 @@ function FlatpickrInstance(
       const selectedDate = self.selectedDates[i];
       if (
         selectedDate instanceof Date &&
-        compareDates(selectedDate, date) === 0
+        compareCalendarDates(selectedDate, date) === 0
       )
         return "" + i;
     }
@@ -2768,8 +3591,8 @@ function FlatpickrInstance(
     if (self.config.mode !== "range" || self.selectedDates.length < 2)
       return false;
     return (
-      compareDates(date, self.selectedDates[0]) >= 0 &&
-      compareDates(date, self.selectedDates[1]) <= 0
+      compareCalendarDates(date, self.selectedDates[0]) >= 0 &&
+      compareCalendarDates(date, self.selectedDates[1]) <= 0
     );
   }
 
@@ -2797,17 +3620,20 @@ function FlatpickrInstance(
       yearElement.value = d.getFullYear().toString();
     });
 
+    const minYM = self.config.minDate ? zoneYM(self.config.minDate) : undefined;
+    const maxYM = self.config.maxDate ? zoneYM(self.config.maxDate) : undefined;
+
     self._hidePrevMonthArrow =
-      self.config.minDate !== undefined &&
-      (self.currentYear === self.config.minDate.getFullYear()
-        ? self.currentMonth <= self.config.minDate.getMonth()
-        : self.currentYear < self.config.minDate.getFullYear());
+      minYM !== undefined &&
+      (self.currentYear === minYM.year
+        ? self.currentMonth <= minYM.month
+        : self.currentYear < minYM.year);
 
     self._hideNextMonthArrow =
-      self.config.maxDate !== undefined &&
-      (self.currentYear === self.config.maxDate.getFullYear()
-        ? self.currentMonth + 1 > self.config.maxDate.getMonth()
-        : self.currentYear > self.config.maxDate.getFullYear());
+      maxYM !== undefined &&
+      (self.currentYear === maxYM.year
+        ? self.currentMonth + 1 > maxYM.month
+        : self.currentYear > maxYM.year);
   }
 
   function getDateStr(specificFormat?: string) {
@@ -3036,5 +3862,15 @@ Date.prototype.fp_incr = function (days: number | string) {
 if (typeof window !== "undefined") {
   window.flatpickr = flatpickr;
 }
+
+export type {
+  ZoneTable,
+  ZoneTransition,
+  ZoneCivilParts,
+  ZoneCandidate,
+  ZoneResolution,
+  ZoneGapResolution,
+  ZoneAmbiguousResolution,
+} from "./utils/zone";
 
 export default flatpickr;
