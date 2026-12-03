@@ -158,11 +158,19 @@ type Input struct {
 	t           reflect.Type
 	optional    bool
 	name, group string
+
+	// Lazy is true when the input is a dig.In field tagged
+	// lazy:"true". The reported type t is the target T (or the group
+	// slice []T), never the injected handle function type.
+	Lazy bool
 }
 
 func (i *Input) String() string {
-	toks := make([]string, 0, 3)
+	toks := make([]string, 0, 4)
 	t := i.t.String()
+	if i.Lazy {
+		toks = append(toks, "lazy")
+	}
 	if i.optional {
 		toks = append(toks, "optional")
 	}
@@ -533,6 +541,7 @@ func (s *Scope) provide(ctor interface{}, opts provideOptions) (err error) {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 

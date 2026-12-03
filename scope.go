@@ -95,6 +95,11 @@ type Scope struct {
 
 	// clockSrc stores the source of time. Defaults to system clock.
 	clockSrc digclock.Clock
+
+	// lazyCycles tracks constructions active on the serial evaluation
+	// stack for lazy-handle cycle detection. All scopes in one Container
+	// tree share the same tracker (see Scope.Scope).
+	lazyCycles *lazyCycleTracker
 }
 
 func newScope() *Scope {
@@ -108,6 +113,7 @@ func newScope() *Scope {
 		invokerFn:       defaultInvoker,
 		rand:            rand.New(rand.NewSource(time.Now().UnixNano())),
 		clockSrc:        digclock.System,
+		lazyCycles:      newLazyCycleTracker(),
 	}
 	s.gh = newGraphHolder(s)
 	return s
@@ -126,6 +132,11 @@ func (s *Scope) Scope(name string, opts ...ScopeOption) *Scope {
 	child.clockSrc = s.clockSrc
 	child.deferAcyclicVerification = s.deferAcyclicVerification
 	child.recoverFromPanics = s.recoverFromPanics
+
+	// Lazy-cycle inflight state is shared by the whole scope tree so that
+	// a handle bound to this child can observe constructions owned by the
+	// parent or other scopes of the same Container.
+	child.lazyCycles = s.lazyCycles
 
 	// child copies the parent's graph nodes.
 	for _, node := range s.gh.nodes {

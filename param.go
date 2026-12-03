@@ -164,6 +164,11 @@ type paramSingle struct {
 	Name     string
 	Optional bool
 	Type     reflect.Type
+
+	// lazy marks that this param is the T target of a lazy:"true" handle
+	// field. It is not part of the graph key; it only labels cycle-path
+	// entries and DOT edges.
+	lazy bool
 }
 
 func (ps paramSingle) DotParam() []*dot.Param {
@@ -234,10 +239,13 @@ func (ps paramSingle) buildWithDecorators(c containerStore) (v reflect.Value, fo
 	if !found || d == nil {
 		return _noValue, false, nil
 	}
-	if err = d.Call(decoratingScope); err != nil {
+	k := key{t: ps.Type, name: ps.Name}
+	if err = trackConstruction(c, d, k, ps.lazy, nodeLocation(d), func() error {
+		return d.Call(decoratingScope)
+	}); err != nil {
 		v, err = _noValue, errParamSingleFailed{
 			CtorID: 1,
-			Key:    key{t: ps.Type, name: ps.Name},
+			Key:    k,
 			Reason: err,
 		}
 		return v, found, err
@@ -285,7 +293,10 @@ func (ps paramSingle) Build(c containerStore) (reflect.Value, error) {
 	}
 
 	for _, n := range providers {
-		err := n.Call(n.OrigScope())
+		k := key{t: ps.Type, name: ps.Name}
+		err := trackConstruction(c, n, k, ps.lazy, n.Location(), func() error {
+			return n.Call(n.OrigScope())
+		})
 		if err == nil {
 			continue
 		}
@@ -298,7 +309,7 @@ func (ps paramSingle) Build(c containerStore) (reflect.Value, error) {
 
 		return _noValue, errParamSingleFailed{
 			CtorID: n.ID(),
-			Key:    key{t: ps.Type, name: ps.Name},
+			Key:    k,
 			Reason: err,
 		}
 	}
@@ -347,6 +358,14 @@ func getParamOrder(gh *graphHolder, param param) []int {
 		// value group parameters have nodes of their own.
 		// We can directly return that here.
 		orders = append(orders, p.orders[gh.s])
+	case paramLazySingle, paramLazyGroup:
+		// Lazy edges are weak edges for static acyclicity verification:
+		// they are only traversed when a handle is called at runtime,
+		// where the lazy cycle tracker enforces cycle detection. Reporting
+		// no orders keeps a mixed graph such as "A lazily depends on B,
+		// B strongly depends on A" registrable. The edge is still visible
+		// in diagnostics via DotParam and Visualize.
+		return nil
 	case paramObject:
 		for _, pf := range p.Fields {
 			orders = append(orders, getParamOrder(gh, pf.Param)...)
@@ -444,21 +463,35 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 		FieldIndex: idx,
 	}
 
-	var p param
-	switch {
-	case f.PkgPath != "":
+	if f.PkgPath != "" {
 		return pof, newErrInvalidInput(
 			fmt.Sprintf("unexported fields not allowed in dig.In, did you mean to export %q (%v)?", f.Name, f.Type), nil)
+	}
+
+	// Validate the lazy tag value up front so an invalid tag is reported
+	// at Provide/Invoke parameter-check time regardless of the field type.
+	lazyOn, _, err := parseLazyTag(f)
+	if err != nil {
+		return pof, err
+	}
+
+	var p param
+	switch {
+	case lazyOn:
+		// The lazy tag is present with value true. Validation of the
+		// handle signature and tag combinations happens inside.
+		p, err = newParamLazyField(f)
+		if err != nil {
+			return pof, err
+		}
 
 	case f.Tag.Get(_groupTag) != "":
-		var err error
 		p, err = newParamGroupedSlice(f, c)
 		if err != nil {
 			return pof, err
 		}
 
 	default:
-		var err error
 		p, err = newParam(f.Type, c)
 		if err != nil {
 			return pof, err
@@ -468,7 +501,6 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 	if ps, ok := p.(paramSingle); ok {
 		ps.Name = f.Tag.Get(_nameTag)
 
-		var err error
 		ps.Optional, err = isFieldOptional(f)
 		if err != nil {
 			return pof, err
@@ -502,6 +534,11 @@ type paramGroupedSlice struct {
 	// constructors, if it's true its constructors are only called if they
 	// provide another value requested in the graph
 	Soft bool
+
+	// lazy marks that this group param is the []T target of a lazy:"true"
+	// handle field. It only labels cycle-path entries and DOT edges; lazy
+	// group params do not register a static group graph node.
+	lazy bool
 
 	orders map[*Scope]int
 }
@@ -578,18 +615,21 @@ func (pt paramGroupedSlice) getDecoratedValues(c containerStore) (reflect.Value,
 // already decorated.
 func (pt paramGroupedSlice) callGroupDecorators(c containerStore) error {
 	stores := c.storesToRoot()
+	k := key{group: pt.Group, t: pt.Type.Elem()}
 	for i := len(stores) - 1; i >= 0; i-- {
-		c := stores[i]
-		if d, found := c.getGroupDecorator(pt.Group, pt.Type.Elem()); found {
+		scope := stores[i]
+		if d, found := scope.getGroupDecorator(pt.Group, pt.Type.Elem()); found {
 			if d.State() == decoratorOnStack {
 				// This decorator is already being run. Avoid cycle
 				// and look further.
 				continue
 			}
-			if err := d.Call(c); err != nil {
+			if err := trackConstruction(c, d, k, pt.lazy, nodeLocation(d), func() error {
+				return d.Call(scope)
+			}); err != nil {
 				return errParamGroupFailed{
 					CtorID: d.ID(),
-					Key:    key{group: pt.Group, t: pt.Type.Elem()},
+					Key:    k,
 					Reason: err,
 				}
 			}
@@ -603,14 +643,17 @@ func (pt paramGroupedSlice) callGroupDecorators(c containerStore) error {
 // of providers called and a non-nil error from the first provided.
 func (pt paramGroupedSlice) callGroupProviders(c containerStore) (int, error) {
 	itemCount := 0
-	for _, c := range c.storesToRoot() {
-		providers := c.getGroupProviders(pt.Group, pt.Type.Elem())
+	k := key{group: pt.Group, t: pt.Type.Elem()}
+	for _, scope := range c.storesToRoot() {
+		providers := scope.getGroupProviders(pt.Group, pt.Type.Elem())
 		itemCount += len(providers)
 		for _, n := range providers {
-			if err := n.Call(n.OrigScope()); err != nil {
+			if err := trackConstruction(c, n, k, pt.lazy, n.Location(), func() error {
+				return n.Call(n.OrigScope())
+			}); err != nil {
 				return 0, errParamGroupFailed{
 					CtorID: n.ID(),
-					Key:    key{group: pt.Group, t: pt.Type.Elem()},
+					Key:    k,
 					Reason: err,
 				}
 			}

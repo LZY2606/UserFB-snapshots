@@ -1,0 +1,60 @@
+{"Time":"2026-12-04T03:37:15.850907+09:00","Action":"start","Package":"go.uber.org/dig"}
+{"Time":"2026-12-04T03:37:15.851027+09:00","Action":"start","Package":"go.uber.org/dig/internal/digclock"}
+{"Time":"2026-12-04T03:37:15.85108+09:00","Action":"output","Package":"go.uber.org/dig/internal/digclock","Output":"?   \tgo.uber.org/dig/internal/digclock\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851104+09:00","Action":"skip","Package":"go.uber.org/dig/internal/digclock","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.851095+09:00","Action":"start","Package":"go.uber.org/dig/internal/digerror"}
+{"Time":"2026-12-04T03:37:15.851126+09:00","Action":"output","Package":"go.uber.org/dig/internal/digerror","Output":"?   \tgo.uber.org/dig/internal/digerror\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851137+09:00","Action":"skip","Package":"go.uber.org/dig/internal/digerror","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.851143+09:00","Action":"start","Package":"go.uber.org/dig/internal/digreflect"}
+{"Time":"2026-12-04T03:37:15.851155+09:00","Action":"output","Package":"go.uber.org/dig/internal/digreflect","Output":"?   \tgo.uber.org/dig/internal/digreflect\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851175+09:00","Action":"skip","Package":"go.uber.org/dig/internal/digreflect","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.851183+09:00","Action":"start","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git"}
+{"Time":"2026-12-04T03:37:15.851217+09:00","Action":"output","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git","Output":"?   \tgo.uber.org/dig/internal/digreflect/tests/myrepository.git\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851226+09:00","Action":"start","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git/mypackage"}
+{"Time":"2026-12-04T03:37:15.851248+09:00","Action":"output","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git/mypackage","Output":"?   \tgo.uber.org/dig/internal/digreflect/tests/myrepository.git/mypackage\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851258+09:00","Action":"skip","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git/mypackage","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.85126+09:00","Action":"start","Package":"go.uber.org/dig/internal/dot"}
+{"Time":"2026-12-04T03:37:15.851281+09:00","Action":"output","Package":"go.uber.org/dig/internal/dot","Output":"?   \tgo.uber.org/dig/internal/dot\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851288+09:00","Action":"start","Package":"go.uber.org/dig/internal/graph"}
+{"Time":"2026-12-04T03:37:15.851228+09:00","Action":"skip","Package":"go.uber.org/dig/internal/digreflect/tests/myrepository.git","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.851291+09:00","Action":"skip","Package":"go.uber.org/dig/internal/dot","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.8513+09:00","Action":"output","Package":"go.uber.org/dig/internal/graph","Output":"?   \tgo.uber.org/dig/internal/graph\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851332+09:00","Action":"skip","Package":"go.uber.org/dig/internal/graph","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.851306+09:00","Action":"start","Package":"go.uber.org/dig/task_support/taskcheck"}
+{"Time":"2026-12-04T03:37:15.851367+09:00","Action":"output","Package":"go.uber.org/dig/task_support/taskcheck","Output":"?   \tgo.uber.org/dig/task_support/taskcheck\t[no test files]\n"}
+{"Time":"2026-12-04T03:37:15.851381+09:00","Action":"skip","Package":"go.uber.org/dig/task_support/taskcheck","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.906686+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline"}
+{"Time":"2026-12-04T03:37:15.90687+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"=== RUN   TestDIProductionBaseline\n"}
+{"Time":"2026-12-04T03:37:15.907077+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"    di_baseline_test.go:17: real scope ownership, named values, cache identity, decorators, group and strong graph cycle checked\n"}
+{"Time":"2026-12-04T03:37:15.907125+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"--- PASS: TestDIProductionBaseline (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.907135+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.90714+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestLazyDependencies"}
+{"Time":"2026-12-04T03:37:15.907144+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies","Output":"=== RUN   TestLazyDependencies\n"}
+{"Time":"2026-12-04T03:37:15.907146+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestLazyDependencies/planning"}
+{"Time":"2026-12-04T03:37:15.907148+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/planning","Output":"=== RUN   TestLazyDependencies/planning\n"}
+{"Time":"2026-12-04T03:37:15.907379+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/planning","Output":"    lazy_dependencies_test.go:268: CHECKS_EXECUTED:37\n"}
+{"Time":"2026-12-04T03:37:15.90739+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/planning","Output":"--- PASS: TestLazyDependencies/planning (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.907395+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestLazyDependencies/planning","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.907401+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestLazyDependencies/resolution"}
+{"Time":"2026-12-04T03:37:15.907405+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/resolution","Output":"=== RUN   TestLazyDependencies/resolution\n"}
+{"Time":"2026-12-04T03:37:15.907568+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/resolution","Output":"    lazy_dependencies_test.go:271: CHECKS_EXECUTED:43\n"}
+{"Time":"2026-12-04T03:37:15.907597+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/resolution","Output":"--- PASS: TestLazyDependencies/resolution (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.907606+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestLazyDependencies/resolution","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.907609+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestLazyDependencies/runtime_cycle"}
+{"Time":"2026-12-04T03:37:15.907612+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/runtime_cycle","Output":"=== RUN   TestLazyDependencies/runtime_cycle\n"}
+{"Time":"2026-12-04T03:37:15.907858+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/runtime_cycle","Output":"    lazy_dependencies_test.go:274: CHECKS_EXECUTED:48\n"}
+{"Time":"2026-12-04T03:37:15.907873+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies/runtime_cycle","Output":"--- PASS: TestLazyDependencies/runtime_cycle (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.907881+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestLazyDependencies/runtime_cycle","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.907889+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestLazyDependencies","Output":"--- PASS: TestLazyDependencies (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.907904+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestLazyDependencies","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.907916+09:00","Action":"run","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError"}
+{"Time":"2026-12-04T03:37:15.90792+09:00","Action":"output","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError","Output":"=== RUN   ExampleLazyCycleError\n"}
+{"Time":"2026-12-04T03:37:15.908009+09:00","Action":"output","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError","Output":"--- PASS: ExampleLazyCycleError (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.90802+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.908026+09:00","Action":"run","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError_scopeOwnership"}
+{"Time":"2026-12-04T03:37:15.90804+09:00","Action":"output","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError_scopeOwnership","Output":"=== RUN   ExampleLazyCycleError_scopeOwnership\n"}
+{"Time":"2026-12-04T03:37:15.908141+09:00","Action":"output","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError_scopeOwnership","Output":"--- PASS: ExampleLazyCycleError_scopeOwnership (0.00s)\n"}
+{"Time":"2026-12-04T03:37:15.908152+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"ExampleLazyCycleError_scopeOwnership","Elapsed":0}
+{"Time":"2026-12-04T03:37:15.90816+09:00","Action":"output","Package":"go.uber.org/dig","Output":"PASS\n"}
+{"Time":"2026-12-04T03:37:15.908654+09:00","Action":"output","Package":"go.uber.org/dig","Output":"ok  \tgo.uber.org/dig\t0.057s\n"}
+{"Time":"2026-12-04T03:37:15.908668+09:00","Action":"pass","Package":"go.uber.org/dig","Elapsed":0.058}

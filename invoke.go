@@ -153,6 +153,7 @@ func (s *Scope) Invoke(function interface{}, opts ...InvokeOption) (err error) {
 				optional: p.Optional,
 				name:     p.Name,
 				group:    p.Group,
+				Lazy:     p.Lazy,
 			}
 		}
 

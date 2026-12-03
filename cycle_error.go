@@ -74,6 +74,12 @@ func (e errCycleDetected) Format(w fmt.State, c rune) {
 
 // IsCycleDetected returns a boolean as to whether the provided error indicates
 // a cycle was detected in the container graph.
+//
+// This recognizes both static cycles rejected at Provide/Invoke graph
+// verification (errCycleDetected) and dynamic cycles reached while
+// evaluating a lazy dependency handle ([LazyCycleError]).
 func IsCycleDetected(err error) bool {
-	return errors.As(err, &errCycleDetected{})
+	var staticCycle errCycleDetected
+	var lazyCycle *LazyCycleError
+	return errors.As(err, &staticCycle) || errors.As(err, &lazyCycle)
 }

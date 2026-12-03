@@ -110,6 +110,18 @@ func (n *decoratorNode) Call(s containerStore) (err error) {
 
 	n.state = decoratorOnStack
 
+	// Reset the on-stack marker if this call does not reach the
+	// decoratorCalled state (dependency failure, returned error, or a
+	// panic converted by RecoverFromPanics). The marker is the cycle
+	// avoidance signal used while this call is still on the stack; once
+	// the call unwinds, a later invocation must be able to retry instead
+	// of being permanently skipped.
+	defer func() {
+		if n.state == decoratorOnStack {
+			n.state = decoratorReady
+		}
+	}()
+
 	if err := shallowCheckDependencies(s, n.params); err != nil {
 		return errMissingDependencies{
 			Func:   n.location,
@@ -280,6 +292,7 @@ func (s *Scope) Decorate(decorator interface{}, opts ...DecorateOption) error {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 		for i, res := range results {

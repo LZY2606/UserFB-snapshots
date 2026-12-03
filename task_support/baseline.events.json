@@ -1,0 +1,9 @@
+{"Time":"2026-12-04T03:39:58.255399+09:00","Action":"start","Package":"go.uber.org/dig"}
+{"Time":"2026-12-04T03:39:58.313839+09:00","Action":"run","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline"}
+{"Time":"2026-12-04T03:39:58.313896+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"=== RUN   TestDIProductionBaseline\n"}
+{"Time":"2026-12-04T03:39:58.314149+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"    di_baseline_test.go:17: real scope ownership, named values, cache identity, decorators, group and strong graph cycle checked\n"}
+{"Time":"2026-12-04T03:39:58.31417+09:00","Action":"output","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Output":"--- PASS: TestDIProductionBaseline (0.00s)\n"}
+{"Time":"2026-12-04T03:39:58.31418+09:00","Action":"pass","Package":"go.uber.org/dig","Test":"TestDIProductionBaseline","Elapsed":0}
+{"Time":"2026-12-04T03:39:58.31419+09:00","Action":"output","Package":"go.uber.org/dig","Output":"PASS\n"}
+{"Time":"2026-12-04T03:39:58.31478+09:00","Action":"output","Package":"go.uber.org/dig","Output":"ok  \tgo.uber.org/dig\t0.059s\n"}
+{"Time":"2026-12-04T03:39:58.31479+09:00","Action":"pass","Package":"go.uber.org/dig","Elapsed":0.059}

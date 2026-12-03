@@ -37,6 +37,16 @@ const (
 // CtorID is a unique numeric identifier for constructors.
 type CtorID uintptr
 
+// GroupParam links a constructor parameter that consumes a value group to
+// the corresponding Group node. Lazy is per-edge because the same group
+// may be consumed both strongly and lazily by different constructors.
+type GroupParam struct {
+	Group *Group
+
+	// Lazy reports that this group parameter is a lazy handle.
+	Lazy bool
+}
+
 // Ctor encodes a constructor provided to the container for the DOT graph.
 type Ctor struct {
 	Name        string
@@ -45,7 +55,7 @@ type Ctor struct {
 	Line        int
 	ID          CtorID
 	Params      []*Param
-	GroupParams []*Group
+	GroupParams []*GroupParam
 	Results     []*Result
 	ErrorType   ErrorType
 }
@@ -84,6 +94,11 @@ type Param struct {
 	*Node
 
 	Optional bool
+
+	// Lazy marks a dependency introduced by a lazy:"true" handle field.
+	// The Node.Type remains the resolved target T (or group slice type),
+	// not the handle function type.
+	Lazy bool
 }
 
 // Result is a result node in the graph. Results are the output of constructors.
@@ -179,7 +194,7 @@ func NewGroup(k nodeKey) *Group {
 func (dg *Graph) AddCtor(c *Ctor, paramList []*Param, resultList []*Result) {
 	var (
 		params      []*Param
-		groupParams []*Group
+		groupParams []*GroupParam
 	)
 
 	// Loop through the paramList to separate them into regular params and
@@ -194,7 +209,7 @@ func (dg *Graph) AddCtor(c *Ctor, paramList []*Param, resultList []*Result) {
 
 		k := nodeKey{t: param.Type.Elem(), group: param.Group}
 		group := dg.getGroup(k)
-		groupParams = append(groupParams, group)
+		groupParams = append(groupParams, &GroupParam{Group: group, Lazy: param.Lazy})
 	}
 
 	for _, result := range resultList {
@@ -371,9 +386,9 @@ func (dg *Graph) pruneCtorParams(c *Ctor, consumers map[nodeKey][]*Ctor) {
 // constructors that consume those results.
 func (dg *Graph) pruneCtorGroupParams(groups map[nodeKey]*Group) {
 	for _, c := range dg.Ctors {
-		var pruned []*Group
+		var pruned []*GroupParam
 		for _, gp := range c.GroupParams {
-			k := gp.nodeKey()
+			k := gp.Group.nodeKey()
 			if _, ok := groups[k]; ok {
 				pruned = append(pruned, gp)
 			}
