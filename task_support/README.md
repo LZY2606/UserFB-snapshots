@@ -1,0 +1,5 @@
+Run `node task_support/baseline.cjs` from the source root. This runs original DisplayObject, Matrix2D, Container, Stage and MouseEvent code with Node. The source loader uses EaselJS's supported no-canvas loading path; it does not supply a raster engine or a browser DOM. Baseline event checks exercise Stage's dispatcher and event bubbling, not native pointer hit testing or pixels.
+
+The unbuilt production sources are in src/. load-source.cjs exports sourceFiles in browser script order and loadSource({extra: ['src/easeljs/ui/SelectionDrag.js']}) for Node tests. A browser example can load these source scripts in order before its own script. No npm install is needed.
+
+`node task_support/run-target.cjs` runs the new test/selection-drag.test.cjs. The initial source snapshot has no such test or SelectionDrag. The runner rejects absent tests, zero tests, no assert method calls, skipped/todo tests and failing tests. Tests should use methods such as assert.equal, assert.deepEqual, assert.ok or assert.throws. This runner checks execution; the tests must check the actual requested behavior.
