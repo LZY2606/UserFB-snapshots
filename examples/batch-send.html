@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Muuri batchSend · 多项目批量转移 + 可推迟 layout 回调示例</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        background: #f0f2f5;
+        color: #1f2329;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      .subtitle { color: #646a73; font-size: 13px; margin: 0 0 16px; }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        background: #fff;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-bottom: 16px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+      }
+      button {
+        appearance: none;
+        border: none;
+        border-radius: 8px;
+        padding: 9px 16px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        color: #fff;
+        background: #3370ff;
+        transition: background 0.15s ease;
+      }
+      button:hover { background: #245bdb; }
+      button.secondary { background: #e5e6eb; color: #1f2329; }
+      button.secondary:hover { background: #d6d8dd; }
+      label.check {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: #4e5969;
+        cursor: pointer;
+        user-select: none;
+      }
+      .pending {
+        font-size: 13px;
+        color: #d46b08;
+        background: #fff7e6;
+        border: 1px solid #ffd591;
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .layouts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        align-items: start;
+      }
+      .panel {
+        background: #fff;
+        border-radius: 10px;
+        padding: 14px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+      }
+      .panel h2 {
+        font-size: 15px;
+        margin: 0 0 4px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .panel .hint { font-size: 12px; color: #86909c; margin: 0 0 10px; }
+      .grid {
+        position: relative;
+        min-height: 360px;
+        border-radius: 8px;
+        background: #f7f8fa;
+        border: 1px dashed #c9cdd4;
+      }
+      .card {
+        position: absolute;
+        width: 88px;
+        height: 56px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        font-weight: 600;
+        color: #fff;
+        cursor: pointer;
+        user-select: none;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+        transition: box-shadow 0.15s ease, outline-color 0.15s ease;
+        outline: 3px solid transparent;
+        outline-offset: 1px;
+      }
+      .grid-source .card { background: linear-gradient(135deg, #4080ff, #2b5ce6); }
+      .grid-target .card { background: linear-gradient(135deg, #00b42a, #009a29); }
+      .card.is-selected {
+        outline-color: #ff7d00;
+        box-shadow: 0 0 0 4px rgba(255, 125, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.2);
+      }
+      .log {
+        margin-top: 16px;
+        background: #1d2129;
+        color: #c9d1d9;
+        border-radius: 10px;
+        padding: 12px 16px;
+        font-size: 12px;
+        line-height: 1.7;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        max-height: 220px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+      }
+      .log .ev-batch { color: #79c0ff; }
+      .log .ev-layout { color: #7ee787; }
+      .log .ev-warn { color: #ffa657; }
+      .log .ev-info { color: #c9d1d9; }
+      @media (max-width: 860px) {
+        .layouts { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Muuri batchSend · 两个网格批量转移</h1>
+    <p class="subtitle">
+      点击源网格中的卡片选择多个项目，然后一次性批量发送到目标分组。勾选「手动推迟 layout 回调」后，
+      两个网格的布局计算回调会被挂起，点击「Flush 推迟的 layout 回调」才会应用布局。
+    </p>
+
+    <div class="toolbar">
+      <button id="send-btn" type="button">批量发送选中项 →</button>
+      <button id="flush-btn" class="secondary" type="button">Flush 推迟的 layout 回调</button>
+      <button id="reset-btn" class="secondary" type="button">重置示例</button>
+      <label class="check">
+        <input id="defer-toggle" type="checkbox" />
+        手动推迟 layout 回调（deferred）
+      </label>
+      <span class="pending" id="pending-count">pending: A=0 B=0</span>
+    </div>
+
+    <div class="layouts">
+      <section class="panel">
+        <h2>源网格（待分组）<span id="source-count" style="font-size:12px;color:#86909c"></span></h2>
+        <p class="hint">点击卡片切换选中（橙色描边）。</p>
+        <div id="grid-source" class="grid grid-source">
+          <div class="card"><span>源-1</span></div>
+          <div class="card"><span>源-2</span></div>
+          <div class="card"><span>源-3</span></div>
+          <div class="card"><span>源-4</span></div>
+          <div class="card"><span>源-5</span></div>
+          <div class="card"><span>源-6</span></div>
+          <div class="card"><span>源-7</span></div>
+          <div class="card"><span>源-8</span></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>目标网格（分组）<span id="target-count" style="font-size:12px;color:#86909c"></span></h2>
+        <p class="hint">批量项目按数组顺序作为连续块插入到索引 0。</p>
+        <div id="grid-target" class="grid grid-target">
+          <div class="card"><span>组-A</span></div>
+          <div class="card"><span>组-B</span></div>
+          <div class="card"><span>组-C</span></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="log" id="log"></div>
+
+    <script src="../dist/muuri.js"></script>
+    <script>
+      (function () {
+        'use strict';
+
+        var logEl = document.getElementById('log');
+        var pendingEl = document.getElementById('pending-count');
+        var sourceCountEl = document.getElementById('source-count');
+        var targetCountEl = document.getElementById('target-count');
+        var deferToggle = document.getElementById('defer-toggle');
+
+        function log(message, cls) {
+          var line = document.createElement('div');
+          line.className = cls || 'ev-info';
+          var time = new Date().toLocaleTimeString();
+          line.textContent = '[' + time + '] ' + message;
+          logEl.appendChild(line);
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        // A manual layout-callback gate. The grid's `layout` option is this
+        // gate's `layout` function. When `hold` is true the computed layout is
+        // handed to Muuri only when `flush()` is called.
+        function createGate(name) {
+          var pending = [];
+
+          function layout(grid, layoutId, items, width, height, callback) {
+            var slots = new Array(items.length * 2);
+            for (var i = 0; i < items.length; i++) {
+              slots[i * 2] = 0;
+              slots[i * 2 + 1] = i * 76;
+            }
+            var layoutData = {
+              id: layoutId,
+              items: items,
+              slots: slots,
+              styles: { height: Math.max(0, items.length * 76 + 16) + 'px' },
+            };
+            var entry = { callback: callback, layout: layoutData };
+
+            if (gate.hold) {
+              pending.push(entry);
+              updatePending();
+            } else {
+              callback(layoutData);
+            }
+
+            return function cancel() {
+              var index = pending.indexOf(entry);
+              if (index !== -1) pending.splice(index, 1);
+              updatePending();
+            };
+          }
+
+          var gate = {
+            name: name,
+            hold: false,
+            pending: pending,
+            layout: layout,
+            flush: function () {
+              var entries = pending.splice(0, pending.length);
+              entries.forEach(function (entry) {
+                entry.callback(entry.layout);
+              });
+              updatePending();
+              if (entries.length) log(name + ' gate flushed ' + entries.length + ' layout callback(s)', 'ev-layout');
+            },
+          };
+          return gate;
+        }
+
+        var gateA = createGate('source');
+        var gateB = createGate('target');
+
+        function updatePending() {
+          pendingEl.textContent = 'pending: A=' + gateA.pending.length + ' B=' + gateB.pending.length;
+        }
+
+        function updateCounts() {
+          sourceCountEl.textContent = gridA ? gridA.getItems().length + ' items' : '';
+          targetCountEl.textContent = gridB ? gridB.getItems().length + ' items' : '';
+        }
+
+        var gridA = new Muuri(document.getElementById('grid-source'), {
+          layout: gateA.layout,
+          layoutDuration: 350,
+          layoutEasing: 'ease',
+        });
+        var gridB = new Muuri(document.getElementById('grid-target'), {
+          layout: gateB.layout,
+          layoutDuration: 350,
+          layoutEasing: 'ease',
+        });
+
+        updateCounts();
+        updatePending();
+        log('Muuri loaded. Two grids created; click source cards to select.', 'ev-info');
+
+        // --- Selection (event delegation on the source container) ---
+        document.getElementById('grid-source').addEventListener('click', function (event) {
+          var card = event.target.closest ? event.target.closest('.card') : null;
+          if (!card) return;
+          var item = gridA.getItem(card);
+          if (!item) return;
+          card.classList.toggle('is-selected');
+        });
+
+        function getSelectedItems() {
+          return gridA.getItems().filter(function (item) {
+            return item.getElement().classList.contains('is-selected');
+          });
+        }
+
+        // --- Batch send ---
+        document.getElementById('send-btn').addEventListener('click', function () {
+          var selected = getSelectedItems();
+          if (!selected.length) {
+            log('No items selected: click one or more source cards first.', 'ev-warn');
+            return;
+          }
+
+          gateA.hold = deferToggle.checked;
+          gateB.hold = deferToggle.checked;
+
+          var labels = selected.map(function (item) {
+            return item.getElement().querySelector('span').textContent;
+          });
+          log('batchSend start: [' + labels.join(', ') + '] -> target index 0' +
+            (gateA.hold ? ' (deferred mode)' : ''), 'ev-batch');
+
+          // The atomic API: stable Item objects from the source grid, target
+          // insertion position, same options shape as `send`.
+          gridA.batchSend(selected, gridB, 0, {
+            appendTo: document.getElementById('grid-target'),
+            layoutSender: true,
+            layoutReceiver: true,
+          });
+
+          // Selection highlights travel with the elements; clear the visual
+          // selection state on the moved cards.
+          selected.forEach(function (item) {
+            item.getElement().classList.remove('is-selected');
+          });
+
+          updateCounts();
+          updatePending();
+          log('batchSend returned: both grids committed, one layout started per grid.', 'ev-batch');
+          if (gateA.hold || gateB.hold) {
+            log('Layout callbacks are held. Click "Flush 推迟的 layout 回调" to apply.', 'ev-warn');
+          }
+        });
+
+        document.getElementById('flush-btn').addEventListener('click', function () {
+          gateA.flush();
+          gateB.flush();
+        });
+
+        document.getElementById('reset-btn').addEventListener('click', function () {
+          window.location.reload();
+        });
+
+        deferToggle.addEventListener('change', function () {
+          gateA.hold = deferToggle.checked;
+          gateB.hold = deferToggle.checked;
+          log('Deferred layout mode ' + (deferToggle.checked ? 'ENABLED (callbacks will be held)' : 'DISABLED (callbacks run immediately)'),
+            'ev-warn');
+        });
+
+        // --- Event observation: order / layout start-end ---
+        gridA.on('batchSend', function (data) {
+          log('A batchSend: ' + data.items.length + ' items, fromIndices=' +
+            JSON.stringify(data.fromIndices) + ', toIndex=' + data.toIndex, 'ev-batch');
+          updateCounts();
+        });
+        gridB.on('batchReceive', function (data) {
+          log('B batchReceive: ' + data.items.length + ' items now in target (order committed)', 'ev-batch');
+          updateCounts();
+        });
+
+        gridA.on('send', function (data) {
+          log('A send: ' + data.item.getElement().querySelector('span').textContent +
+            ' fromIndex=' + data.fromIndex + ' toIndex=' + data.toIndex);
+        });
+        gridB.on('receive', function (data) {
+          log('B receive: ' + data.item.getElement().querySelector('span').textContent +
+            ' at index ' + data.toIndex);
+        });
+
+        [
+          ['A', gridA],
+          ['B', gridB],
+        ].forEach(function (pair) {
+          var name = pair[0];
+          var grid = pair[1];
+          grid.on('layoutStart', function (items, instant) {
+            log(name + ' layoutStart (id=' + grid._layout.id + ', ' + items.length + ' items, instant=' + instant + ')', 'ev-layout');
+          });
+          grid.on('layoutEnd', function (items) {
+            log(name + ' layoutEnd (' + items.length + ' items positioned)', 'ev-layout');
+            updateCounts();
+          });
+          grid.on('layoutAbort', function (items) {
+            log(name + ' layoutAbort (' + items.length + ' items)', 'ev-warn');
+          });
+        });
+
+        // Expose for manual debugging in the console.
+        window.__batchDemo = { gridA: gridA, gridB: gridB, gateA: gateA, gateB: gateB };
+      })();
+    </script>
+  </body>
+</html>

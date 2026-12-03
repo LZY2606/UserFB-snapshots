@@ -531,6 +531,128 @@ gridA.send(0, gridB, -1, {
 });
 ```
 
+## batchSend
+
+`grid.batchSend( items, grid, position, [options] )`
+
+Move multiple items into another grid in a single atomic batch. This is the group-oriented counterpart of [`send`](#send): pass an array of stable `Muuri.Item` instances that currently belong to the source grid (for example `gridA.getItems()` filtered by your selection), and the items are transferred in the order of the array and inserted as one contiguous block at the target position.
+
+The whole batch is committed (item arrays, grid ownership, element parent nodes, classes and in-flight animation cleanup) before any event listener is invoked, so listeners never observe a state where only part of the batch has moved. The standard per-item `beforeSend` / `beforeReceive` / `send` / `receive` events are replayed in transfer order after the commit, and a single `batchSend` / `batchReceive` event is emitted as well. Each grid starts at most one new layout as a result of the call.
+
+Any ongoing displacement of a batch item (a layout animation, a drag-release animation or an earlier migration) is ended at its current screen position before the transfer, so the items continue from where they are on screen instead of flashing back to old coordinates.
+
+**Parameters**
+
+- **items** &nbsp;&mdash;&nbsp; _Muuri.Item[]_
+  - The stable item objects that should be moved. Every item must belong to this grid. Duplicates and items that no longer belong to the grid are ignored.
+- **grid** &nbsp;&mdash;&nbsp; _Muuri_
+  - The grid where the items should be moved to.
+- **position** &nbsp;&mdash;&nbsp; _element / Muuri.Item / number_
+  - To which position should the batch block be placed in the new grid? The semantics are identical to [`send`](#send): an item/element inserts the block before that item, a number is a normalized index (negative indices count from the end).
+- **options.appendTo** &nbsp;&mdash;&nbsp; _element_
+  - Which element the item elements should be appended to for the duration of the layout animation.
+  - Default value: `document.body`.
+  - Optional.
+- **options.layoutSender** &nbsp;&mdash;&nbsp; _boolean / function / string_
+  - Controls the single `grid.layout()` call made for the sending grid. Use `false` to skip it, `'instant'` for an instant layout, or a callback function passed to `layout()`.
+  - Default value: `true`.
+  - Optional.
+- **options.layoutReceiver** &nbsp;&mdash;&nbsp; _boolean / function / string_
+  - Controls the single `grid.layout()` call made for the receiving grid. Same semantics as `layoutSender`.
+  - Default value: `true`.
+  - Optional.
+
+**Returns** &nbsp;&mdash;&nbsp; _Muuri_
+
+- Returns the source grid instance.
+
+**Examples**
+
+```javascript
+// Move the selected items (in array order) from gridA to the beginning of gridB.
+var selected = gridA.getItems([itemEl1, itemEl2, itemEl3]);
+gridA.batchSend(selected, gridB, 0);
+
+// Insert the whole block before a specific item in gridB and keep the item
+// elements inside gridB for the (potential) layout animation.
+gridA.batchSend(selected, gridB, gridB.getItems()[2], {
+  appendTo: gridB.getElement(),
+  layoutSender: 'instant',
+  layoutReceiver: true,
+});
+
+// React to the atomic batch notification (the per-item send/receive events
+// are emitted afterwards, all with the batch already fully committed).
+gridA.on('batchSend', function (data) {
+  console.log(data.items, data.fromIndices, data.toIndex);
+});
+gridB.on('batchReceive', function (data) {
+  console.log(data.items.length + ' items received');
+});
+```
+
+### Manually deferring the layout callback
+
+The `layout` option can be a custom function that receives a `callback` and is free to invoke it later. This is handy for grouping/orchestration UIs that want to compute or hold the layout result until a user action (or an external measurement) is ready. `batchSend` triggers exactly one layout per grid, so the gate below can hold both layouts and flush them manually:
+
+```javascript
+function createDeferredLayout() {
+  var pending = [];
+
+  return {
+    // Use this function as the grid's `layout` option.
+    layout: function (grid, layoutId, items, width, height, callback) {
+      // Compute whatever slots you need (here a simple single column).
+      var slots = new Array(items.length * 2);
+      for (var i = 0; i < items.length; i++) {
+        slots[i * 2] = 0;
+        slots[i * 2 + 1] = i * 80;
+      }
+      var layout = {
+        id: layoutId,
+        items: items,
+        slots: slots,
+        styles: { height: items.length * 80 + 'px' },
+      };
+      pending.push({ callback: callback, layout: layout });
+
+      // Return a cancel hook so Muuri can discard this calculation when a
+      // newer layout starts or the grid is destroyed.
+      return function cancel() {
+        var index = pending.findIndex(function (entry) {
+          return entry.layout.id === layoutId;
+        });
+        if (index > -1) pending.splice(index, 1);
+      };
+    },
+    // Deliver all held layout results when you are ready.
+    flush: function () {
+      pending.splice(0).forEach(function (entry) {
+        entry.callback(entry.layout);
+      });
+    },
+  };
+}
+
+var gateA = createDeferredLayout();
+var gateB = createDeferredLayout();
+var gridA = new Muuri(containerA, { layout: gateA.layout });
+var gridB = new Muuri(containerB, { layout: gateB.layout });
+
+gridA.batchSend(selectedItems, gridB, 0);
+// At this point both grids' item orders and DOM parents are already final,
+// but layoutStart/layoutEnd have not fired yet because the callbacks are held.
+
+buttonFlush.addEventListener('click', function () {
+  gateA.flush();
+  gateB.flush();
+});
+```
+
+Note that Muuri guards layout callbacks by layout id: a late callback from a superseded layout (or from a grid that has been destroyed) is ignored and can never overwrite a newer batch's positions.
+
+A runnable demo of this pattern (with a selection UI and a flush button) is available in the repository at [`examples/batch-send.html`](https://github.com/haltu/muuri/blob/master/examples/batch-send.html).
+
 ## on
 
 `grid.on( event, listener )`

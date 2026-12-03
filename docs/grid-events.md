@@ -349,6 +349,49 @@ grid.on('beforeReceive', function (data) {
 });
 ```
 
+## batchSend
+
+Triggered for the source grid once a [`batchSend`](./grid-methods.md#batchsend) call has committed the entire batch (all item instances, arrays, grid ownership and DOM parents are already in their final state), but before the per-item `send` / `receive` events are replayed and before the batch layouts start. Listeners can therefore safely inspect both grids' `getItems()` order.
+
+**Listener parameters**
+
+- **data** &nbsp;&mdash;&nbsp; _object_
+  - **data.items** &nbsp;&mdash;&nbsp; _Muuri.Item[]_
+    - The items that were transferred, in the order provided to `batchSend`.
+  - **data.fromGrid** &nbsp;&mdash;&nbsp; _Muuri_
+    - The grid the items were sent from (the grid the listener is bound to).
+  - **data.toGrid** &nbsp;&mdash;&nbsp; _Muuri_
+    - The grid the items were sent to.
+  - **data.fromIndices** &nbsp;&mdash;&nbsp; _number[]_
+    - Each item's index in the source grid at the moment the batch started.
+  - **data.toIndex** &nbsp;&mdash;&nbsp; _number_
+    - The index where the contiguous batch block was inserted in the target grid.
+
+**Examples**
+
+```javascript
+gridA.on('batchSend', function (data) {
+  console.log(data.items.length, 'items moved from', data.fromIndices, 'to', data.toIndex);
+});
+```
+
+## batchReceive
+
+Triggered for the receiving grid at the same point as [`batchSend`](#batchsend), with the same payload. The per-item `receive` events are replayed afterwards.
+
+**Listener parameters**
+
+- **data** &nbsp;&mdash;&nbsp; _object_
+  - See [`batchSend`](#batchsend) for the full payload description.
+
+**Examples**
+
+```javascript
+gridB.on('batchReceive', function (data) {
+  console.log(data.items.length, 'items received at index', data.toIndex);
+});
+```
+
 ## dragInit
 
 Triggered in the beginning of the _drag start_ process when dragging of an item begins. This event is highly useful in situations where you need to manipulate the dragged item (freeze it's dimensions for example) before it is appended to the [dragContainer](#dragcontainer-).

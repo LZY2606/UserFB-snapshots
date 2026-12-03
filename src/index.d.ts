@@ -108,6 +108,8 @@ export interface GridEvents {
     toGrid: Grid;
     toIndex: number;
   }): any;
+  batchSend(data: BatchSendData): any;
+  batchReceive(data: BatchSendData): any;
   dragInit(item: Item, event: DraggerStartEvent | DraggerMoveEvent): any;
   dragStart(item: Item, event: DraggerStartEvent | DraggerMoveEvent): any;
   dragMove(item: Item, event: DraggerMoveEvent): any;
@@ -135,6 +137,14 @@ export interface LayoutOptions {
 }
 
 export type LayoutOnFinish = (items: Item[], isAborted: boolean) => any;
+
+export interface BatchSendData {
+  items: Item[];
+  fromGrid: Grid;
+  toGrid: Grid;
+  fromIndices: number[];
+  toIndex: number;
+}
 
 export type LayoutFunctionCallback = (layout: LayoutData) => any;
 
@@ -580,6 +590,17 @@ export default class Grid {
 
   send(
     item: HTMLElement | number | Item,
+    targetGrid: Grid,
+    position: HTMLElement | number | Item,
+    options?: {
+      appendTo?: HTMLElement;
+      layoutSender?: boolean | 'instant' | LayoutOnFinish;
+      layoutReceiver?: boolean | 'instant' | LayoutOnFinish;
+    }
+  ): this;
+
+  batchSend(
+    items: Item[],
     targetGrid: Grid,
     position: HTMLElement | number | Item,
     options?: {

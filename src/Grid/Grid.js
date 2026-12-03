@@ -20,6 +20,8 @@ import {
   EVENT_FILTER,
   EVENT_SORT,
   EVENT_MOVE,
+  EVENT_BATCH_SEND,
+  EVENT_BATCH_RECEIVE,
   EVENT_DESTROY,
   GRID_INSTANCES,
   ITEM_ELEMENT_MAP,
@@ -53,6 +55,7 @@ import isFunction from '../utils/isFunction';
 import isNodeList from '../utils/isNodeList';
 import isPlainObject from '../utils/isPlainObject';
 import noop from '../utils/noop';
+import normalizeArrayIndex from '../utils/normalizeArrayIndex';
 import removeClass from '../utils/removeClass';
 import setStyles from '../utils/setStyles';
 import toArray from '../utils/toArray';
@@ -1215,6 +1218,151 @@ Grid.prototype.send = function (item, targetGrid, position, options) {
 };
 
 /**
+ * Send multiple items to another Grid instance in a single atomic batch.
+ *
+ * The provided items must be stable Item instances that currently belong to
+ * this grid (as returned by {@link Grid#getItems}). The items are transferred
+ * in the order of the provided array and inserted as one contiguous block at
+ * the target position (using the same position semantics as {@link Grid#send}).
+ *
+ * All the per-item migration work (ending ongoing layout/release/drag
+ * displacements and preserving the current screen position, moving the item
+ * instances and elements, updating classes and ownership) is committed before
+ * any event listener is invoked. The per-item `beforeSend`/`beforeReceive`/
+ * `send`/`receive` events are replayed only after the whole batch is in its
+ * final state, and a single `batchSend`/`batchReceive` notification is emitted
+ * as well. Each grid starts at most one new layout as a result of the call.
+ *
+ * @public
+ * @param {Item[]} items
+ *   - Stable Item objects from this grid. Duplicates and items that no longer
+ *     belong to this grid are ignored.
+ * @param {Grid} targetGrid
+ * @param {(HtmlElement|Number|Item)} position
+ *   - To which position should the batch block be inserted in the new grid?
+ *     You can define the position with an item instance, element or index.
+ * @param {Object} [options]
+ * @param {HTMLElement} [options.appendTo=document.body]
+ * @param {(Boolean|Function|String)} [options.layoutSender=true]
+ * @param {(Boolean|Function|String)} [options.layoutReceiver=true]
+ * @returns {Grid}
+ */
+Grid.prototype.batchSend = function (items, targetGrid, position, options) {
+  if (this._isDestroyed || !targetGrid || targetGrid._isDestroyed || this === targetGrid) {
+    return this;
+  }
+
+  // The batch input is an array of stable Item objects (the contract of the
+  // API). Each entry is still resolved through getItem so elements/indices
+  // would work too, but a missing or non-array input is a safe no-op.
+  if (!Array.isArray(items) || !items.length) return this;
+
+  var opts = options || {};
+  var container = opts.appendTo || document.body;
+  var layoutSender = opts.layoutSender ? opts.layoutSender : opts.layoutSender === undefined;
+  var layoutReceiver = opts.layoutReceiver
+    ? opts.layoutReceiver
+    : opts.layoutReceiver === undefined;
+
+  // Resolve and validate the batch items. `getItem` guarantees that the
+  // resolved item belongs to this grid (and is not destroyed). Duplicates are
+  // removed while preserving the caller-provided order.
+  var batchItems = [];
+  var seenItemIds = {};
+  var rawItems = items;
+  var item;
+  var i;
+  for (i = 0; i < rawItems.length; i++) {
+    item = this.getItem(rawItems[i]);
+    if (!item || item._isDestroyed || seenItemIds[item._id]) continue;
+    seenItemIds[item._id] = true;
+    batchItems.push(item);
+  }
+  if (!batchItems.length) return this;
+
+  // Resolve the target insertion index exactly once against the target grid's
+  // current item order. The whole batch is inserted contiguously at this index
+  // (item k lands at targetIndex + k).
+  var targetItems = targetGrid._items;
+  var targetIndex;
+  if (typeof position === NUMBER_TYPE) {
+    targetIndex = normalizeArrayIndex(targetItems, position, 1);
+  } else {
+    var targetItem = targetGrid.getItem(position);
+    if (!targetItem) return this;
+    targetIndex = targetItems.indexOf(targetItem);
+  }
+
+  // Snapshot each item's source index for the event payloads. These are the
+  // indices at batch start, before any item is removed from the source array.
+  var fromIndices = [];
+  for (i = 0; i < batchItems.length; i++) {
+    fromIndices.push(this._items.indexOf(batchItems[i]));
+  }
+
+  // Commit every item's migration before any event is emitted. Each per-item
+  // migration aborts the item's old displacement (layout animation, drag
+  // release or ongoing migration) and continues from the current screen
+  // position, so no item flashes back to an old coordinate.
+  var eventQueue = [];
+  var batchContext = {
+    fromIndex: 0,
+    events: eventQueue,
+  };
+  var hasActiveItem = false;
+  for (i = 0; i < batchItems.length; i++) {
+    item = batchItems[i];
+    if (item._isActive) hasActiveItem = true;
+    batchContext.fromIndex = fromIndices[i];
+    item._migrate.startBatchItem(targetGrid, targetIndex + i, container, batchContext);
+  }
+
+  // Emit one coarse-grained batch notification on both grids. At this point
+  // all items are already in their final arrays and DOM parents, so listeners
+  // can never observe a half-transferred batch.
+  var batchData = {
+    items: batchItems.slice(0),
+    fromGrid: this,
+    toGrid: targetGrid,
+    fromIndices: fromIndices.slice(0),
+    toIndex: targetIndex,
+  };
+  if (this._hasListeners(EVENT_BATCH_SEND)) {
+    this._emit(EVENT_BATCH_SEND, batchData);
+  }
+  if (targetGrid._hasListeners(EVENT_BATCH_RECEIVE)) {
+    targetGrid._emit(EVENT_BATCH_RECEIVE, batchData);
+  }
+
+  // Replay the standard per-item send/receive notifications in transfer order.
+  // They are deferred until the whole batch is committed so existing event
+  // listeners see a consistent two-grid state in every callback.
+  for (i = 0; i < eventQueue.length; i++) {
+    var queuedEvent = eventQueue[i];
+    queuedEvent.grid._emit(queuedEvent.event, queuedEvent.data);
+  }
+
+  // Start exactly one new layout per grid (only if the batch contains active
+  // items, matching the single send behavior).
+  if (hasActiveItem) {
+    if (layoutSender) {
+      this.layout(
+        layoutSender === INSTANT_LAYOUT,
+        isFunction(layoutSender) ? layoutSender : undefined
+      );
+    }
+    if (layoutReceiver) {
+      targetGrid.layout(
+        layoutReceiver === INSTANT_LAYOUT,
+        isFunction(layoutReceiver) ? layoutReceiver : undefined
+      );
+    }
+  }
+
+  return this;
+};
+
+/**
  * Destroy the instance.
  *
  * @public
@@ -1227,7 +1375,17 @@ Grid.prototype.destroy = function (removeElements) {
   var container = this._element;
   var items = this._items.slice(0);
   var layoutStyles = (this._layout && this._layout.styles) || {};
+  var pendingLayout = this._nextLayoutData;
   var i, prop;
+
+  // Cancel a layout calculation that has not delivered its data yet (this is
+  // especially relevant for custom layout functions that defer the callback).
+  // Any callback that arrives afterwards is ignored by the layout data
+  // receiver because the grid is destroyed and/or the pending data is gone.
+  if (pendingLayout) {
+    if (isFunction(pendingLayout.cancel)) pendingLayout.cancel();
+    this._nextLayoutData = null;
+  }
 
   // Unbind window resize event listener.
   unbindLayoutOnResize(this);

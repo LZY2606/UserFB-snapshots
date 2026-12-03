@@ -1491,6 +1491,7 @@ var grid = new Muuri(elem, {
 - [sort](#grid-method-sort)
 - [move](#grid-method-move)
 - [send](#grid-method-send)
+- [batchSend](#grid-method-batchsend)
 - [on](#grid-method-on)
 - [off](#grid-method-off)
 - [destroy](#grid-method-destroy)
@@ -2026,6 +2027,48 @@ gridA.send(0, gridB, -1, {
 });
 ```
 
+<h3><a id="grid-method-batchsend" href="#grid-method-batchsend" aria-hidden="true">#</a> grid.batchSend( items, grid, position, [options] )</h3>
+
+Move multiple items into another grid in a single atomic batch. Pass an array of stable `Muuri.Item` instances that currently belong to the source grid; the items are transferred in array order and inserted as one contiguous block at the target position (same position semantics as `send`).
+
+The entire batch is committed before any event listener is invoked, so listeners never see a half-transferred state. The per-item `beforeSend` / `beforeReceive` / `send` / `receive` events are replayed after the commit and a single `batchSend` / `batchReceive` event is emitted. Each grid starts at most one new layout. Ongoing layout/drag-release/migration displacements of the batch items are ended at their current screen position first, so there is no flash back to old coordinates.
+
+**Parameters**
+
+- **items** &nbsp;&mdash;&nbsp; _Muuri.Item[]_
+  - Stable item objects from this grid. Duplicates and items that no longer belong to the grid are ignored.
+- **grid** &nbsp;&mdash;&nbsp; _Muuri_
+  - The target grid.
+- **position** &nbsp;&mdash;&nbsp; _element / Muuri.Item / number_
+  - Where to insert the batch block in the target grid.
+- **options.appendTo** &nbsp;&mdash;&nbsp; _element_
+  - Temporary container for the item elements during the layout animation. Default: `document.body`.
+- **options.layoutSender** &nbsp;&mdash;&nbsp; _boolean / function / string_
+  - Controls the single sender layout call (`false`, `'instant'` or a layout callback). Default: `true`.
+- **options.layoutReceiver** &nbsp;&mdash;&nbsp; _boolean / function / string_
+  - Controls the single receiver layout call. Default: `true`.
+
+**Returns** &nbsp;&mdash;&nbsp; _Muuri_
+
+- Returns the source grid instance.
+
+**Examples**
+
+```javascript
+// Move the selected items (in order) from gridA to the start of gridB.
+var selected = gridA.getItems([elem1, elem2, elem3]);
+gridA.batchSend(selected, gridB, 0);
+
+// Insert the block before a target item and parent the elements to gridB.
+gridA.batchSend(selected, gridB, gridB.getItems()[2], {
+  appendTo: gridB.getElement(),
+  layoutSender: 'instant',
+});
+
+// The custom layout option may defer its callback (a manual flush gate);
+// stale callbacks from superseded or destroyed layouts are ignored by id.
+```
+
 <h3><a id="grid-method-on" href="#grid-method-on" aria-hidden="true">#</a> grid.on( event, listener )</h3>
 
 Bind an event listener.
@@ -2122,6 +2165,8 @@ grid.destroy(true);
 - [beforeSend](#grid-event-beforesend)
 - [receive](#grid-event-receive)
 - [beforeReceive](#grid-event-beforereceive)
+- [batchSend](#grid-event-batchsend)
+- [batchReceive](#grid-event-batchreceive)
 - [dragInit](#grid-event-draginit)
 - [dragStart](#grid-event-dragstart)
 - [dragMove](#grid-event-dragmove)
@@ -2477,6 +2522,34 @@ Triggered for the receiving grid in the beginning of the _send process_ (after `
 ```javascript
 grid.on('beforeReceive', function (data) {
   console.log(data);
+});
+```
+
+<h3><a id="grid-event-batchsend" href="#grid-event-batchsend" aria-hidden="true">#</a> <i>event</i>: batchSend</h3>
+
+Triggered for the source grid after a [`batchSend`](#grid-method-batchsend) call has committed the whole batch (arrays, ownership and DOM parents are final), before the per-item `send` events are replayed and before the batch layouts start.
+
+**Arguments**
+
+- **data** &nbsp;&mdash;&nbsp; _object_
+  - **data.items** &nbsp;&mdash;&nbsp; _Muuri.Item[]_
+    - The transferred items in the order provided to `batchSend`.
+  - **data.fromGrid** &nbsp;&mdash;&nbsp; _Muuri_
+    - The source grid.
+  - **data.toGrid** &nbsp;&mdash;&nbsp; _Muuri_
+    - The target grid.
+  - **data.fromIndices** &nbsp;&mdash;&nbsp; _number[]_
+    - Each item's source index at batch start.
+  - **data.toIndex** &nbsp;&mdash;&nbsp; _number_
+    - The index where the contiguous batch block was inserted.
+
+<h3><a id="grid-event-batchreceive" href="#grid-event-batchreceive" aria-hidden="true">#</a> <i>event</i>: batchReceive</h3>
+
+Triggered for the receiving grid at the same point as [`batchSend`](#grid-event-batchsend), with the same payload. The per-item `receive` events are replayed afterwards.
+
+```javascript
+gridB.on('batchReceive', function (data) {
+  console.log(data.items.length + ' items received at index ' + data.toIndex);
 });
 ```
 
