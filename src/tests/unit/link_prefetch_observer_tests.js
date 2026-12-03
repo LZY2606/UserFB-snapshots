@@ -18,7 +18,9 @@ setup(() => {
   const requestFinished = observer.requestFinished.bind(observer)
   observer.requestFinished = (fetchRequest) => {
     requestFinished(fetchRequest)
-    const request = requests.find(request => request.options.signal === fetchRequest.abortSignal)
+    const request = requests.find(request =>
+      request.options.signal === fetchRequest.networkSignal ||
+      request.options.signal === fetchRequest.abortSignal)
     request?.finish()
   }
   originalFetch = window.fetch

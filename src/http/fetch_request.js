@@ -43,10 +43,89 @@ export const FetchEnctype = {
   plain: "text/plain"
 }
 
+// Coordinates the consumers of one underlying network request. The request that
+// initiated the fetch and every request that adopted it each hold a lease, so a
+// single GET can be shared by prefetch and navigation without duplicating the
+// download. The underlying request is only aborted once every holder has given
+// up, and every holder receives its own readable Response so consuming one body
+// can never exhaust the bodies of the remaining consumers.
+class SharedFetchLease {
+  #holders = new Set()
+  #spareBody = null
+
+  // networkController drives the underlying fetch and is only aborted once the
+  // last holder gives up. It is absent for a request whose response was supplied
+  // directly rather than fetched here.
+  constructor(rootResponse, networkController = null) {
+    this.rootResponse = rootResponse
+    this.networkController = networkController
+  }
+
+  get holderCount() {
+    return this.#holders.size
+  }
+
+  addHolder(request) {
+    this.#holders.add(request)
+    return () => this.#release(request)
+  }
+
+  #release(request) {
+    if (!this.#holders.delete(request)) return
+
+    // The last holder leaving ends the underlying transfer; until then each
+    // holder's own abortSignal is the only thing that stops its wait.
+    if (this.#holders.size === 0) this.networkController?.abort()
+  }
+
+  // Resolves to a Response whose body is private to the requesting holder.
+  // Response bodies can only be consumed once, so the shared body is split with
+  // ReadableStream.tee() before anyone can read it; status, headers and the
+  // redirect metadata are copied onto each Response.
+  responseFor(request) {
+    return this.rootResponse.then((response) => this.#branchResponse(request, response))
+  }
+
+  #branchResponse(request, response) {
+    if (this.#holders.has(request) && !request.abortSignal.aborted && response.body) {
+      if (this.#spareBody === null) this.#spareBody = response.body
+
+      try {
+        const [holderBody, remainingBody] = this.#spareBody.tee()
+        this.#spareBody = remainingBody
+
+        return copyResponse(response, holderBody)
+      } catch {
+        // The shared body was already locked or consumed outside the lease, so
+        // there is nothing left to branch and the original response is all that
+        // remains for this holder.
+      }
+    }
+
+    return response
+  }
+}
+
+function copyResponse(response, body) {
+  const copy = new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  })
+
+  Object.defineProperty(copy, "redirected", { value: response.redirected })
+  Object.defineProperty(copy, "url", { value: response.url })
+
+  return copy
+}
+
 export class FetchRequest {
   abortController = new AbortController()
+  #networkController = null
   #resolveRequestPromise = (_value) => {}
   #adoptedRequest = null
+  #lease = null
+  #releaseLease = null
 
   constructor(delegate, method, location, requestBody = new URLSearchParams(), target = null, enctype = FetchEnctype.urlEncoded) {
     const [url, body] = buildResourceAndBody(expandURL(location), method, requestBody, enctype)
@@ -115,9 +194,20 @@ export class FetchRequest {
     return this.body ? Array.from(this.body.entries()) : []
   }
 
+  // A shared request stays alive while another consumer holds its lease. Only
+  // the last holder aborts the underlying fetch; requests without adopters keep
+  // their original, immediate cancellation behavior.
   cancel() {
     this.abortController.abort()
-    this.#adoptedRequest?.cancel()
+    this.#surrenderLease()
+  }
+
+  #surrenderLease() {
+    const release = this.#releaseLease
+    this.#releaseLease = null
+    this.#lease = null
+    this.#adoptedRequest = null
+    release?.()
   }
 
   async perform() {
@@ -128,15 +218,27 @@ export class FetchRequest {
       this.delegate.requestStarted(this)
 
       if (event.detail.fetchRequest) {
-        this.#adoptedRequest = event.detail.fetchRequest
-        if (this.abortSignal.aborted) this.#adoptedRequest.cancel()
-        this.response = this.#adoptedRequest.response
+        const adoptedRequest = event.detail.fetchRequest
+        this.#adopt(adoptedRequest)
+        if (this.abortSignal.aborted) {
+          this.response = adoptedRequest.response
+          this.#surrenderLease()
+        } else {
+          this.response = this.#lease.responseFor(this)
+        }
       } else {
-        this.response = fetch(this.url.href, fetchOptions)
+        this.#surrenderLease()
+        this.#networkController = new AbortController()
+        if (this.abortSignal.aborted) this.#networkController.abort()
+        const networkOptions = { ...fetchOptions, signal: this.#networkController.signal }
+        const responsePromise = fetch(this.url.href, networkOptions)
+        this.#lease = new SharedFetchLease(responsePromise, this.#networkController)
+        this.#releaseLease = this.#lease.addHolder(this)
+        this.response = this.#lease.responseFor(this)
       }
 
       const response = await this.response
-      if (this.#adoptedRequest && this.abortSignal.aborted) return
+      if (this.abortSignal.aborted) return
       return await this.receive(response)
     } catch (error) {
       if (error.name !== "AbortError") {
@@ -147,6 +249,51 @@ export class FetchRequest {
     } finally {
       this.delegate.requestFinished(this)
     }
+  }
+
+  #adopt(request) {
+    if (request === this) {
+      throw new TypeError("A FetchRequest cannot adopt itself")
+    }
+
+    for (let holder = request; holder; holder = holder.#adoptedRequest) {
+      if (holder === this) {
+        throw new TypeError("A FetchRequest cannot adopt a request that forms a cycle")
+      }
+    }
+
+    const lease = request.#lease ?? this.#leaseFromChain(request) ?? this.#materializeLease(request)
+
+    if (!lease || lease.holderCount === 0) {
+      throw new TypeError("The adopted FetchRequest is no longer available")
+    }
+
+    this.#surrenderLease()
+    this.#adoptedRequest = request
+    this.#lease = lease
+    this.#releaseLease = lease.addHolder(this)
+  }
+
+  #leaseFromChain(request) {
+    const seen = new Set()
+
+    for (let current = request; current && !seen.has(current); current = current.#adoptedRequest) {
+      seen.add(current)
+      if (current.#lease) return current.#lease
+    }
+  }
+
+  // A request whose response was supplied directly (for example, a prefetch
+  // created before it was ever performed) still becomes the root of a lease so
+  // adopters can share its download without reaching the network again.
+  #materializeLease(request) {
+    if (!request.response) return
+
+    const lease = new SharedFetchLease(request.response)
+    request.#lease = lease
+    request.#releaseLease = lease.addHolder(request)
+
+    return lease
   }
 
   async receive(response) {
@@ -182,6 +329,13 @@ export class FetchRequest {
 
   get abortSignal() {
     return this.abortController.signal
+  }
+
+  // The signal actually passed to fetch(). It equals abortSignal for an
+  // unshared request, but a shared request keeps its transfer alive until the
+  // last lease holder gives up, so it can outlive this request's own abort.
+  get networkSignal() {
+    return this.#networkController?.signal ?? this.abortSignal
   }
 
   acceptResponseType(mimeType) {

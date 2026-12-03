@@ -263,7 +263,7 @@ test("it cancels the prefetch request if the link is no longer hovered", async (
 })
 
 for (const prefetchNextPage of [false, true]) {
-  test(`it cancels an adopted prefetch when another navigation starts${prefetchNextPage ? " using a prefetch" : ""}`, async ({ page }) => {
+  test(`superseding a navigation does not abort the prefetch it adopted${prefetchNextPage ? " using a prefetch" : ""}`, async ({ page }) => {
     const held = await holdPrefetchResponse(page)
 
     try {
@@ -278,11 +278,14 @@ for (const prefetchNextPage of [false, true]) {
       }
       await page.locator("#anchor_for_prefetch").evaluate(link => link.click())
 
-      await page.waitForFunction(() => window.adoptedPrefetch.abortSignal.aborted)
+      // The canceled navigation was only one lease holder, so the adopted
+      // prefetch keeps transferring until the response is released.
       await expect(page).toHaveTitle("Prefetched Page")
       await expect(page).toHaveURL("/src/tests/fixtures/prefetched.html")
+      expect(await page.evaluate(() => window.adoptedPrefetch.abortSignal.aborted)).toBe(false)
       held.release()
       await held.finished()
+      expect(await page.evaluate(() => window.adoptedPrefetch.abortSignal.aborted)).toBe(false)
       await expect(page).toHaveURL("/src/tests/fixtures/prefetched.html")
     } finally {
       held.release()

@@ -42,25 +42,25 @@ teardown(() => {
   container.remove()
 })
 
-test("canceling a consumer cancels its adopted in-flight request", async () => {
+test("canceling a consumer ends only its wait, not the adopted in-flight request", async () => {
   const response = pendingResponse()
   started = () => consumer.cancel()
   const performed = consumer.perform()
   response.resolve(new Response("Stale"))
   await performed
 
-  assert.isTrue(adopted.abortSignal.aborted)
+  assert.isFalse(adopted.abortSignal.aborted)
   assert.lengthOf(delivered, 0)
   assert.deepEqual(finished, [consumer])
   assert.lengthOf(errors, 0)
 })
 
-test("an already canceled consumer cancels the request it adopts", async () => {
+test("an already canceled consumer does not cancel the request it adopts", async () => {
   adopted.response = Promise.resolve(new Response("Stale"))
   consumer.cancel()
   await consumer.perform()
 
-  assert.isTrue(adopted.abortSignal.aborted)
+  assert.isFalse(adopted.abortSignal.aborted)
   assert.lengthOf(delivered, 0)
   assert.deepEqual(finished, [consumer])
 })
@@ -77,28 +77,29 @@ test("an adopted response resolving after cancellation is not delivered even if 
   await performed
 
   assert.lengthOf(delivered, 0)
-  assert.isTrue(adopted.abortSignal.aborted)
+  assert.isFalse(adopted.abortSignal.aborted)
   assert.deepEqual(finished, [consumer])
 })
 
-test("canceling an adopted response after headers aborts pending body consumption", async () => {
+test("canceling a consumer after headers keeps the adopted body and request alive", async () => {
+  let bodyController
   const body = new ReadableStream({
     start(controller) {
-      adopted.abortSignal.addEventListener("abort", () => {
-        controller.error(new DOMException("Aborted", "AbortError"))
-      }, { once: true })
+      bodyController = controller
     }
   })
   adopted.response = Promise.resolve(new Response(body, { headers: { "Content-Type": "text/html" } }))
   await consumer.perform()
   assert.lengthOf(delivered, 1)
   assert.deepEqual(finished, [consumer])
-  const text = delivered[0].response.responseHTML.catch(error => error)
+  const text = delivered[0].response.responseHTML
   consumer.cancel()
 
-  assert.isTrue(adopted.abortSignal.aborted)
-  // Cloned response streams expose the rejection differently across browsers.
-  assert.instanceOf(await text, Error)
+  assert.isFalse(adopted.abortSignal.aborted)
+  // The consumer received its own branched body, independent of the lease.
+  bodyController.enqueue(new TextEncoder().encode("Independent"))
+  bodyController.close()
+  assert.equal(await text, "Independent")
 })
 
 test("canceling an unrelated request does not cancel an adopted request", async () => {
