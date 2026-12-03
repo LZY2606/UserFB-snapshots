@@ -1,0 +1,519 @@
+/*
+ * Colour templates. Every theme sets the same token vocabulary, so the editor,
+ * the preview and the chrome all restyle together when `data-theme` changes on
+ * <html>. Adding a theme means adding one block here plus one entry in
+ * `src/themes.js`.
+ */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans',
+    'Noto Sans JP', 'Yu Gothic UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', 'JetBrains Mono', Menlo,
+    Consolas, 'Hiragino Sans', 'Noto Sans JP', monospace;
+  --font-body: var(--font-ui);
+
+  --editor-font-size: 14.5px;
+  --editor-line-height: 1.7;
+  --preview-font-size: 15.5px;
+  --preview-line-height: 1.75;
+  /* The text column's two widths. `--measure` is what the editor and the
+     preview actually read; wide mode swaps which of the pair it points at. */
+  --measure-normal: 46rem;
+  --measure-wide: 72rem;
+  --measure: var(--measure-normal);
+  --pane-pad-x: 28px;
+  --pane-pad-y: 24px;
+  /* The editor's left edge, in three parts: window to line number, line number
+     to text, and the gutter's own inner gap. Kept tight — the text is aligned
+     to its line numbers, so anything wider reads as a gap rather than a margin. */
+  --editor-gutter-pad: 12px;
+  --editor-gutter-gap: 8px;
+  --editor-text-gap: 8px;
+  --radius: 5px;
+}
+
+/* Wide mode, toggled on <html> by `applyWidth`. */
+:root[data-width='wide'] {
+  --measure: var(--measure-wide);
+}
+
+/* ------------------------------------------------------------ GitHub Light */
+[data-theme='github'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-elevated: #f6f8fa;
+  --bg-inset: #f6f8fa;
+  --fg: #1f2328;
+  --fg-muted: #656d76;
+  --fg-faint: #8d949c;
+  --border: #d1d9e0;
+  --border-strong: #b8c0c8;
+  --accent: #0969da;
+  --accent-fg: #ffffff;
+  --link: #0969da;
+  --selection: #b6d7ffcc;
+  --selection-fg: #0d1117;
+  /* Translucent, not the flat `--bg-elevated` it visually matches at rest:
+     `.cm-line.cm-activeLine` paints as ordinary in-flow content, in front of
+     the negative-z-index `.cm-selectionLayer` behind it — an opaque line
+     colour would fully hide a selection made on the cursor's own line. */
+  --active-line: #f0f3f799;
+  --caret: #0969da;
+  --match: #fff8c5;
+  --match-active: #ffdf5d;
+  --code-bg: #f6f8fa;
+  --code-fg: #1f2328;
+  --quote-border: #d1d9e0;
+  --table-stripe: #f6f8fa;
+  --mark-bg: #fff8c5;
+  --syn-heading: #0550ae;
+  --syn-strong: #1f2328;
+  --syn-emphasis: #1f2328;
+  --syn-link: #0969da;
+  --syn-code: #953800;
+  --syn-list: #352d50;
+  --syn-marker: #8250df;
+  --syn-keyword: #cf222e;
+  --syn-string: #0a3069;
+  --syn-number: #0550ae;
+  --syn-function: #8250df;
+  --syn-type: #953800;
+}
+
+/* -------------------------------------------------------------------- Paper */
+[data-theme='paper'] {
+  color-scheme: light;
+  --bg: #fbf8f3;
+  --bg-elevated: #f3ede3;
+  --bg-inset: #f3ede3;
+  --fg: #33302b;
+  --fg-muted: #7a736a;
+  --fg-faint: #998f80;
+  --border: #e2d9cb;
+  --border-strong: #cec3b1;
+  --accent: #a4560f;
+  --accent-fg: #ffffff;
+  --link: #a4560f;
+  --selection: #e6d3a8cc;
+  --selection-fg: #241f18;
+  --active-line: #f1e9dd99;
+  --caret: #a4560f;
+  --match: #f0e2c0;
+  --match-active: #e3cb92;
+  --code-bg: #f2ece2;
+  --code-fg: #4a453d;
+  --quote-border: #d9cdb9;
+  --table-stripe: #f5efe6;
+  --mark-bg: #f2e3bc;
+  --font-body: 'Iowan Old Style', 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
+  --syn-heading: #8a4a12;
+  --syn-strong: #33302b;
+  --syn-emphasis: #33302b;
+  --syn-link: #a4560f;
+  --syn-code: #7d5a2e;
+  --syn-list: #4d412f;
+  --syn-marker: #ab7f3e;
+  --syn-keyword: #9c3a2f;
+  --syn-string: #5c6f36;
+  --syn-number: #8a5a2b;
+  --syn-function: #7a5296;
+  --syn-type: #97632a;
+}
+
+/* ------------------------------------------------------------ Solarized Light */
+[data-theme='solarized-light'] {
+  color-scheme: light;
+  --bg: #fdf6e3;
+  --bg-elevated: #eee8d5;
+  --bg-inset: #eee8d5;
+  --fg: #586e75;
+  --fg-muted: #758787;
+  --fg-faint: #829191;
+  --border: #e0dac4;
+  --border-strong: #ccc5b0;
+  --accent: #268bd2;
+  --accent-fg: #101215;
+  --link: #268bd2;
+  --selection: #bfdcea;
+  --selection-fg: #073642;
+  --active-line: #eee7d499;
+  --caret: #268bd2;
+  --match: #f2e7bd;
+  --match-active: #e4d191;
+  --code-bg: #eee8d5;
+  --code-fg: #073642;
+  --quote-border: #d8d2bc;
+  --table-stripe: #f4edda;
+  --mark-bg: #f2e7bd;
+  --syn-heading: #268bd2;
+  --syn-strong: #073642;
+  --syn-emphasis: #586e75;
+  --syn-link: #268bd2;
+  --syn-code: #cb4b16;
+  --syn-list: #6b6470;
+  --syn-marker: #d33682;
+  --syn-keyword: #859900;
+  --syn-string: #2aa198;
+  --syn-number: #d33682;
+  --syn-function: #268bd2;
+  --syn-type: #b58900;
+}
+
+/* --------------------------------------------------------------------- Nord */
+[data-theme='nord'] {
+  color-scheme: dark;
+  --bg: #2e3440;
+  --bg-elevated: #3b4252;
+  --bg-inset: #3b4252;
+  --fg: #e5e9f0;
+  --fg-muted: #a5aec0;
+  --fg-faint: #757f94;
+  --border: #434c5e;
+  --border-strong: #4c566a;
+  --accent: #88c0d0;
+  --accent-fg: #2e3440;
+  --link: #88c0d0;
+  --selection: #4c566acc;
+  --selection-fg: #eceff4;
+  --active-line: #3b43528c;
+  --caret: #88c0d0;
+  --match: #4c566a;
+  --match-active: #4d6d95;
+  --code-bg: #3b4252;
+  --code-fg: #e5e9f0;
+  --quote-border: #4c566a;
+  --table-stripe: #343b48;
+  --mark-bg: #4c566a;
+  --syn-heading: #88c0d0;
+  --syn-strong: #eceff4;
+  --syn-emphasis: #e5e9f0;
+  --syn-link: #8fbcbb;
+  --syn-code: #ebcb8b;
+  --syn-list: #dad5e1;
+  --syn-marker: #b48ead;
+  --syn-keyword: #81a1c1;
+  --syn-string: #a3be8c;
+  --syn-number: #b48ead;
+  --syn-function: #88c0d0;
+  --syn-type: #8fbcbb;
+}
+
+/* ------------------------------------------------------------------ Dracula */
+[data-theme='dracula'] {
+  color-scheme: dark;
+  --bg: #282a36;
+  --bg-elevated: #343746;
+  --bg-inset: #343746;
+  --fg: #f8f8f2;
+  --fg-muted: #9ea3b8;
+  --fg-faint: #6272a4;
+  --border: #44475a;
+  --border-strong: #565a71;
+  --accent: #bd93f9;
+  --accent-fg: #282a36;
+  --link: #8be9fd;
+  --selection: #44475a;
+  --selection-fg: #f8f8f2;
+  --active-line: #35394c8c;
+  --caret: #ff79c6;
+  --match: #44475a;
+  --match-active: #5f6fa2;
+  --code-bg: #343746;
+  --code-fg: #f8f8f2;
+  --quote-border: #6272a4;
+  --table-stripe: #2f3242;
+  --mark-bg: #5b5030;
+  --syn-heading: #bd93f9;
+  --syn-strong: #ffb86c;
+  --syn-emphasis: #f1fa8c;
+  --syn-link: #8be9fd;
+  --syn-code: #50fa7b;
+  --syn-list: #f4e2ec;
+  --syn-marker: #ff79c6;
+  --syn-keyword: #ff79c6;
+  --syn-string: #f1fa8c;
+  --syn-number: #bd93f9;
+  --syn-function: #50fa7b;
+  --syn-type: #8be9fd;
+}
+
+/* -------------------------------------------------------------- Gruvbox Dark */
+[data-theme='gruvbox-dark'] {
+  color-scheme: dark;
+  --bg: #1d2021;
+  --bg-elevated: #282828;
+  --bg-inset: #32302f;
+  --fg: #ebdbb2;
+  --fg-muted: #a89984;
+  --fg-faint: #7c6f64;
+  --border: #3c3836;
+  --border-strong: #504945;
+  --accent: #fabd2f;
+  --accent-fg: #1d2021;
+  --link: #83a598;
+  --selection: #504945;
+  --selection-fg: #fbf1c7;
+  --active-line: #2d2f308c;
+  --caret: #fabd2f;
+  --match: #504945;
+  --match-active: #665c54;
+  --code-bg: #282828;
+  --code-fg: #ebdbb2;
+  --quote-border: #504945;
+  --table-stripe: #262829;
+  --mark-bg: #5a4c22;
+  --syn-heading: #fabd2f;
+  --syn-strong: #fe8019;
+  --syn-emphasis: #ebdbb2;
+  --syn-link: #83a598;
+  --syn-code: #b8bb26;
+  --syn-list: #e6c8ad;
+  --syn-marker: #d3869b;
+  --syn-keyword: #fb4934;
+  --syn-string: #b8bb26;
+  --syn-number: #d3869b;
+  --syn-function: #8ec07c;
+  --syn-type: #fabd2f;
+}
+
+/* -------------------------------------------------------- Catppuccin Latte */
+[data-theme='catppuccin-latte'] {
+  color-scheme: light;
+  --bg: #eff1f5;
+  --bg-elevated: #e6e9ef;
+  --bg-inset: #e6e9ef;
+  --fg: #4c4f69;
+  --fg-muted: #6c6f85;
+  --fg-faint: #9ca0b0;
+  --border: #ccd0da;
+  --border-strong: #bcc0cc;
+  --accent: #1e66f5;
+  --accent-fg: #ffffff;
+  --link: #1e66f5;
+  --selection: #bcc0cccc;
+  --selection-fg: #292c3c;
+  --active-line: #e6e9ef99;
+  --caret: #1e66f5;
+  --match: #f2e0b8;
+  --match-active: #e6c684;
+  --code-bg: #e6e9ef;
+  --code-fg: #4c4f69;
+  --quote-border: #ccd0da;
+  --table-stripe: #e9ecf2;
+  --mark-bg: #f2e0b8;
+  --syn-heading: #1e66f5;
+  --syn-strong: #4c4f69;
+  --syn-emphasis: #4c4f69;
+  --syn-link: #1e66f5;
+  --syn-code: #cc5a08;
+  --syn-list: #5c5f77;
+  --syn-marker: #8839ef;
+  --syn-keyword: #8839ef;
+  --syn-string: #40a02b;
+  --syn-number: #fe640b;
+  --syn-function: #1e66f5;
+  --syn-type: #b57614;
+}
+
+/* ------------------------------------------------------------------- Sakura */
+/* One of the two playful skins: pale petal pink, a rounded body face, and an
+   accent that stays legible on it. */
+[data-theme='sakura'] {
+  color-scheme: light;
+  --bg: #fff7f9;
+  --bg-elevated: #ffeef3;
+  --bg-inset: #ffeef3;
+  --fg: #4a3743;
+  --fg-muted: #8a6b78;
+  --fg-faint: #b28fa0;
+  --border: #f6d9e2;
+  --border-strong: #ecbcca;
+  --accent: #d1477f;
+  --accent-fg: #ffffff;
+  --link: #d1477f;
+  --selection: #fbd0e0cc;
+  --selection-fg: #3a2630;
+  --active-line: #fff0f599;
+  --caret: #d1477f;
+  --match: #ffe3ad;
+  --match-active: #ffc978;
+  --code-bg: #fdeef3;
+  --code-fg: #6b4a58;
+  --quote-border: #f2c9d8;
+  --table-stripe: #fff2f6;
+  --mark-bg: #ffdcb0;
+  --font-body: 'Hiragino Maru Gothic ProN', 'Zen Maru Gothic', 'Avenir Next',
+    var(--font-ui);
+  --syn-heading: #cc4c86;
+  --syn-strong: #4a3743;
+  --syn-emphasis: #6b4a58;
+  --syn-link: #d1477f;
+  --syn-code: #b45309;
+  --syn-list: #7a5c6a;
+  --syn-marker: #b06ab3;
+  --syn-keyword: #d1477f;
+  --syn-string: #4f8a5b;
+  --syn-number: #c2734f;
+  --syn-function: #7a6fd0;
+  --syn-type: #b07d3e;
+}
+
+/* -------------------------------------------------------------- Tokyo Night */
+[data-theme='tokyo-night'] {
+  color-scheme: dark;
+  --bg: #1a1b26;
+  --bg-elevated: #1f2335;
+  --bg-inset: #24283b;
+  --fg: #c0caf5;
+  --fg-muted: #9aa5ce;
+  --fg-faint: #565f89;
+  --border: #2f334d;
+  --border-strong: #3b4261;
+  --accent: #7aa2f7;
+  --accent-fg: #1a1b26;
+  --link: #7dcfff;
+  --selection: #364a82cc;
+  --selection-fg: #dfe6ff;
+  --active-line: #1f23358c;
+  --caret: #7aa2f7;
+  --match: #3d59a1;
+  --match-active: #5473cc;
+  --code-bg: #1f2335;
+  --code-fg: #c0caf5;
+  --quote-border: #3b4261;
+  --table-stripe: #1e1f2b;
+  --mark-bg: #5a4b2a;
+  --syn-heading: #7aa2f7;
+  --syn-strong: #ff9e64;
+  --syn-emphasis: #c0caf5;
+  --syn-link: #7dcfff;
+  --syn-code: #9ece6a;
+  --syn-list: #d5daf0;
+  --syn-marker: #bb9af7;
+  --syn-keyword: #bb9af7;
+  --syn-string: #9ece6a;
+  --syn-number: #ff9e64;
+  --syn-function: #7aa2f7;
+  --syn-type: #2ac3de;
+}
+
+/* ---------------------------------------------------------------- Rosé Pine */
+[data-theme='rose-pine'] {
+  color-scheme: dark;
+  --bg: #191724;
+  --bg-elevated: #1f1d2e;
+  --bg-inset: #26233a;
+  --fg: #e0def4;
+  --fg-muted: #908caa;
+  --fg-faint: #6e6a86;
+  --border: #26233a;
+  --border-strong: #403d52;
+  --accent: #c4a7e7;
+  --accent-fg: #191724;
+  --link: #9ccfd8;
+  --selection: #403d52cc;
+  --selection-fg: #f0eeff;
+  --active-line: #21202e8c;
+  --caret: #ebbcba;
+  --match: #403d52;
+  --match-active: #6a5f86;
+  --code-bg: #1f1d2e;
+  --code-fg: #e0def4;
+  --quote-border: #524f67;
+  --table-stripe: #1d1b29;
+  --mark-bg: #5a4a33;
+  --syn-heading: #c4a7e7;
+  --syn-strong: #f6c177;
+  --syn-emphasis: #ebbcba;
+  --syn-link: #9ccfd8;
+  --syn-code: #ebbcba;
+  --syn-list: #ded9f2;
+  --syn-marker: #eb6f92;
+  --syn-keyword: #eb6f92;
+  --syn-string: #f6c177;
+  --syn-number: #ebbcba;
+  --syn-function: #9ccfd8;
+  --syn-type: #c4a7e7;
+}
+
+/* ----------------------------------------------------------------- Midnight */
+/* Near-black, for an OLED display or a dark room: the chrome recedes and only
+   the text carries any brightness. */
+[data-theme='midnight'] {
+  color-scheme: dark;
+  --bg: #0b0d10;
+  --bg-elevated: #14171c;
+  --bg-inset: #14171c;
+  --fg: #e6e9ef;
+  --fg-muted: #9aa3b2;
+  --fg-faint: #6b7280;
+  --border: #1e222a;
+  --border-strong: #2c313b;
+  --accent: #4cc2ff;
+  --accent-fg: #0b0d10;
+  --link: #4cc2ff;
+  --selection: #23405acc;
+  --selection-fg: #f2f6ff;
+  --active-line: #12151a8c;
+  --caret: #4cc2ff;
+  --match: #2b3a4a;
+  --match-active: #3f6285;
+  --code-bg: #14171c;
+  --code-fg: #e6e9ef;
+  --quote-border: #2c313b;
+  --table-stripe: #101317;
+  --mark-bg: #4a421f;
+  --syn-heading: #4cc2ff;
+  --syn-strong: #ffffff;
+  --syn-emphasis: #e6e9ef;
+  --syn-link: #4cc2ff;
+  --syn-code: #7ee787;
+  --syn-list: #d4dae6;
+  --syn-marker: #a371f7;
+  --syn-keyword: #ff7b72;
+  --syn-string: #a5d6ff;
+  --syn-number: #79c0ff;
+  --syn-function: #d2a8ff;
+  --syn-type: #ffa657;
+}
+
+/* ---------------------------------------------------------------- Synthwave */
+/* The other playful skin: neon on deep indigo, the way a 1984 sunset never
+   actually looked. */
+[data-theme='synthwave'] {
+  color-scheme: dark;
+  --bg: #241b2f;
+  --bg-elevated: #2a2139;
+  --bg-inset: #302547;
+  --fg: #f9f7ff;
+  --fg-muted: #a599c8;
+  --fg-faint: #7a6ca3;
+  --border: #3b3053;
+  --border-strong: #4f4070;
+  --accent: #ff7edb;
+  --accent-fg: #241b2f;
+  --link: #36f9f6;
+  --selection: #4f3d7acc;
+  --selection-fg: #ffffff;
+  --active-line: #2f2445a6;
+  --caret: #ff7edb;
+  --match: #4a3a6e;
+  --match-active: #6c4fa5;
+  --code-bg: #2a2139;
+  --code-fg: #f9f7ff;
+  --quote-border: #7a5cae;
+  --table-stripe: #271e36;
+  --mark-bg: #59306e;
+  --syn-heading: #36f9f6;
+  --syn-strong: #fede5d;
+  --syn-emphasis: #ff7edb;
+  --syn-link: #36f9f6;
+  --syn-code: #72f1b8;
+  --syn-list: #f2e9ff;
+  --syn-marker: #ff7edb;
+  --syn-keyword: #fe4450;
+  --syn-string: #ff8b39;
+  --syn-number: #f97e72;
+  --syn-function: #fede5d;
+  --syn-type: #72f1b8;
+}

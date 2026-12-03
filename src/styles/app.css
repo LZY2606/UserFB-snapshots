@@ -1,0 +1,1118 @@
+/* App shell: a title bar, two panes with a draggable divider, a status bar. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * Selected text takes its colour from the theme rather than from the browser's
+ * default highlight. The foreground matters as much as the band behind it: the
+ * preview is full of coloured text (links, code, emphasis) that a plain
+ * background alone would leave sitting at whatever contrast it happened to
+ * have. In the source pane CodeMirror draws its own selection layer and forces
+ * the native background transparent, but not the colour — so the same token
+ * makes syntax-highlighted text legible under the selection there too.
+ */
+::selection {
+  background-color: var(--selection);
+  color: var(--selection-fg);
+}
+
+#app {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  height: 100vh;
+}
+
+/* ------------------------------------------------------------------ titlebar */
+
+#titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+/* Leave room for the macOS traffic lights. */
+body[data-platform='darwin'] #titlebar {
+  padding-left: 78px;
+}
+
+.tb-drag {
+  flex: 1 1 auto;
+  align-self: stretch;
+}
+
+.tb-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.tb-btn {
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 4px 9px;
+  cursor: default;
+}
+
+.tb-btn:hover {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.tb-btn.is-active {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+.tb-icon {
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px 7px;
+}
+
+/* -------------------------------------------------------------------- tabs */
+
+.tabbar {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+
+.tabs::-webkit-scrollbar {
+  height: 0;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 190px;
+  min-width: 64px;
+  max-width: 220px;
+  padding: 0 6px 0 10px;
+  border-right: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: default;
+}
+
+.tab:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.tab.is-active {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tab.is-dragging {
+  opacity: 0.5;
+}
+
+.tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tab-dot {
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 1;
+  visibility: hidden;
+}
+
+.tab.is-dirty .tab-dot {
+  visibility: visible;
+}
+
+.tab-close {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 14px;
+  color: var(--fg-faint);
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  cursor: default;
+  opacity: 0;
+}
+
+.tab:hover .tab-close,
+.tab.is-active .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--fg);
+}
+
+.tab-new {
+  flex: none;
+  width: 30px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--fg-faint);
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--border);
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+.tab-new:hover {
+  color: var(--fg);
+  background: var(--bg);
+}
+
+/* A lone document needs no strip: keep the "+" reachable, drop the tab chrome. */
+.tabbar.is-single .tab {
+  border-right: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* --------------------------------------------------------------------- panes */
+
+#panes {
+  display: grid;
+  min-height: 0;
+  background: var(--bg);
+}
+
+#panes.layout-split {
+  grid-template-columns: var(--split, 50%) 1px 1fr;
+}
+
+/* The hidden panes below are `display: none`, so they are not grid items and
+   take no track: a single-column template is what the survivor lands in. */
+#panes.layout-editor,
+#panes.layout-preview {
+  grid-template-columns: 1fr;
+}
+
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+#panes.layout-editor #preview-pane,
+#panes.layout-preview #editor-pane {
+  display: none;
+}
+
+#editor-pane {
+  overflow: hidden;
+}
+
+#divider {
+  background: var(--border);
+  cursor: col-resize;
+  position: relative;
+}
+
+#divider::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+}
+
+#divider:hover,
+#divider:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
+#panes.layout-editor #divider,
+#panes.layout-preview #divider {
+  display: none;
+}
+
+#preview-pane {
+  background: var(--bg);
+}
+
+#preview {
+  padding: var(--pane-pad-y) var(--pane-pad-x);
+  max-width: var(--measure);
+  margin: 0 auto;
+}
+
+/* --------------------------------------------------------- find in preview */
+
+/* Sticky and zero-height: the bar rides the top edge of the scrolling pane
+   without taking a strip of the document away from it. */
+.find-bar {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 6;
+}
+
+.find-bar[hidden] {
+  display: none;
+}
+
+.find-box {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 18%);
+}
+
+.find-input {
+  width: 180px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 3px 7px;
+  outline: none;
+}
+
+.find-input:focus {
+  border-color: var(--accent);
+}
+
+.find-bar.is-empty .find-input {
+  border-color: color-mix(in srgb, #e5534b 70%, var(--border));
+}
+
+.find-count {
+  min-width: 34px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-btn {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 4px 6px;
+  cursor: default;
+}
+
+.find-btn:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.find-btn:disabled {
+  opacity: 0.4;
+}
+
+/* Painted through the Custom Highlight API, so the preview DOM is left alone. */
+::highlight(jmd-find) {
+  background-color: var(--match);
+  color: var(--selection-fg);
+}
+
+::highlight(jmd-find-current) {
+  background-color: var(--match-active);
+  color: var(--selection-fg);
+}
+
+body.is-file-dragging #panes::after {
+  content: 'Drop Markdown files to open';
+  position: absolute;
+  inset: 12px;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  font: 600 15px var(--font-ui);
+  pointer-events: none;
+}
+
+#preview.is-editable {
+  outline: none;
+  caret-color: var(--caret);
+}
+
+#preview.is-editable > *:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+#preview.is-editable > [contenteditable='false'] {
+  cursor: pointer;
+  position: relative;
+}
+
+#preview.is-editable > [contenteditable='false']:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* ----------------------------------------------------------------- statusbar */
+
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-faint);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.sb-grow {
+  flex: 1 1 auto;
+}
+
+.sb-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--border);
+}
+
+/* A status reading that happens to be clickable — it stays as quiet as the
+   text beside it until the pointer is on it. */
+.sb-btn {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border-radius: 3px;
+  cursor: default;
+}
+
+.sb-btn:hover {
+  color: var(--fg-muted);
+  background: var(--bg);
+}
+
+.sb-btn[data-width='wide'] {
+  color: var(--fg-muted);
+}
+
+/* Digits that change under the caret, so they are held to one width — a
+   proportional 1 would otherwise make the whole reading twitch as you type. */
+.sb-cursor {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#status-msg {
+  color: var(--fg-muted);
+  transition: opacity 0.4s ease;
+}
+
+/* The vim mode, as a pill beside the editing mode. It reads as a badge rather
+   than as more status text because it changes under your hands. */
+.sb-vim {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 3px;
+  color: var(--accent-fg);
+  background: var(--fg-faint);
+}
+
+.sb-vim[hidden] {
+  display: none;
+}
+
+.sb-vim[data-mode='normal'] {
+  background: var(--accent);
+}
+
+.sb-vim[data-mode='insert'] {
+  background: var(--syn-string);
+}
+
+.sb-vim[data-mode='visual'] {
+  background: var(--syn-heading);
+}
+
+.sb-vim[data-mode='replace'] {
+  background: var(--syn-keyword);
+}
+
+/* The active document lives beside its mode, directly above the tab names. */
+.doc-path {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 52vw;
+  max-width: 52vw;
+  min-width: 0;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--fg-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+.doc-path:hover {
+  color: var(--fg-muted);
+  border-color: var(--border);
+  background: var(--bg);
+}
+
+.doc-path-icon {
+  flex: none;
+  opacity: 0.85;
+}
+
+.doc-path-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.setting-seg {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.setting-seg .btn.is-active {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ------------------------------------------------------------------ dialog */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, #000 38%, transparent);
+  z-index: 20;
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(660px, 100%);
+  max-height: min(560px, 100%);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 32%);
+  overflow: hidden;
+}
+
+/* One quiet focus ring for everything in the dialog. */
+.dialog :focus {
+  outline: none;
+}
+
+.dialog :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.icon-btn {
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 7px;
+  cursor: default;
+}
+
+.icon-btn:hover {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.dialog-nav {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.nav-btn {
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 5px 8px 7px;
+  cursor: default;
+}
+
+.nav-btn.is-active {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+
+.dialog-body {
+  overflow: auto;
+  padding: 16px;
+}
+
+.field {
+  margin-bottom: 22px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.field-hint {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  margin-bottom: 10px;
+  line-height: 1.5;
+}
+
+.btn {
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  cursor: default;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+}
+
+/* ------------------------------------------------------------ content width */
+
+.width-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.width-row {
+  display: grid;
+  grid-template-columns: 54px 1fr 58px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+/* The row whose width is currently in force reads as the live one. */
+.width-row.is-active {
+  color: var(--fg);
+}
+
+.width-row.is-active .width-name {
+  font-weight: 600;
+}
+
+.width-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.width-value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* -------------------------------------------------------------- vim keys */
+
+.vim-help {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vim-help-row {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.vim-help-name {
+  color: var(--fg-muted);
+}
+
+.vim-help-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* Keys that belong to one idea stay together, so `d c y p` does not read as a
+   single run with `dd cc yy`. */
+.vim-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.vim-help kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 1px 5px;
+  color: var(--fg);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------- skins */
+
+.skins {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.skin {
+  font: inherit;
+  text-align: left;
+  padding: 5px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: default;
+  color: inherit;
+}
+
+.skin:hover {
+  border-color: var(--border-strong);
+}
+
+.skin.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Each swatch carries its own `data-theme`, so the theme's own tokens paint it. */
+.skin-swatch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.skin-bar {
+  width: 22px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fg-muted);
+}
+
+.skin-text {
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.skin-accent {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.skin-name {
+  display: block;
+  padding: 6px 3px 2px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.accent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.accent-input {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: default;
+}
+
+.accent-presets {
+  display: flex;
+  gap: 6px;
+}
+
+.accent-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent);
+  border-radius: 50%;
+  cursor: default;
+}
+
+.accent-dot.is-active {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--fg-muted);
+}
+
+/* --------------------------------------------------------------- shortcuts */
+
+.shortcut-note {
+  margin-bottom: 16px;
+}
+
+.shortcut-group {
+  margin-bottom: 18px;
+}
+
+.shortcut-group .field-label {
+  margin-bottom: 6px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.shortcut-label {
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.shortcut-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 7px;
+  min-width: 34px;
+  cursor: default;
+}
+
+.chip:hover {
+  border-color: var(--accent);
+}
+
+.chip.is-recording {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Kept out of the way until the row is under the pointer. */
+.chip-remove {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--fg-faint);
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  cursor: default;
+  visibility: hidden;
+}
+
+.shortcut-row:hover .chip-remove,
+.chip-remove:focus-visible {
+  visibility: visible;
+}
+
+.chip-remove:hover {
+  color: var(--fg);
+}
+
+.chip-add {
+  font-family: var(--font-ui);
+  min-width: 0;
+  padding: 3px 8px;
+  color: var(--fg-muted);
+}
+
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.shortcut-status {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+/* ------------------------------------------------------------------- about */
+
+.dialog-narrow {
+  width: min(420px, 100%);
+}
+
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.about-icon {
+  border-radius: 14px;
+  flex: none;
+}
+
+.about-name {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.about-tagline {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  line-height: 1.5;
+  margin-top: 3px;
+}
+
+.about-version {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  margin-top: 6px;
+}
+
+.about-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 0 0 20px;
+  font-size: 12px;
+}
+
+.about-facts dt {
+  color: var(--fg-muted);
+}
+
+.about-facts dd {
+  margin: 0;
+}
+
+.about-link {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: default;
+}
+
+.about-link:hover {
+  text-decoration: underline;
+}
+
+.about-sponsor {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.about-sponsor-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+}
+
+.about-heart {
+  color: #db61a2;
+}
+
+/* --------------------------------------------------------------------- vim */
+
+/* The vim block cursor and its `:` line ship with colours of their own, set
+   through CodeMirror's style modules. Those mount at the very top of `<head>`,
+   so a plain rule here outranks them at equal specificity and the caret follows
+   the skin like every other one. */
+.cm-editor .cm-fat-cursor {
+  background: var(--caret);
+  color: var(--bg);
+}
+
+.cm-editor:not(.cm-focused) .cm-fat-cursor {
+  background: none;
+  outline: 1px solid var(--caret);
+}
+
+/* The panel that carries `:command`, `/search` and vim's own messages. */
+.cm-editor .cm-vim-panel {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 3px 12px;
+  color: var(--fg);
+}
+
+.cm-editor .cm-vim-panel input {
+  flex: 1;
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: none;
+  padding: 0;
+  caret-color: var(--caret);
+}
+
+/* Thin, unobtrusive scrollbars in both panes. */
+.pane::-webkit-scrollbar,
+.cm-scroller::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.pane::-webkit-scrollbar-thumb,
+.cm-scroller::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid var(--bg);
+  border-radius: 6px;
+}
+
+.pane::-webkit-scrollbar-thumb:hover,
+.cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-faint);
+}
+
+.pane::-webkit-scrollbar-track,
+.cm-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}

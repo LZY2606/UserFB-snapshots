@@ -1,0 +1,7 @@
+{
+  "name": "jmd-lifecycle-source",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "scripts": { "test": "bash task_support/run.sh target" }
+}
