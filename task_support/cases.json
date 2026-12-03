@@ -1,0 +1,11 @@
+{
+  "target": "test/mapped-breakpoints.mjs",
+  "groups": [
+    "inverse",
+    "sections",
+    "install",
+    "resolved",
+    "lifecycle",
+    "legacy"
+  ]
+}
