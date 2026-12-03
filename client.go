@@ -28,6 +28,14 @@ type Client struct {
 	disconnect chan struct{}
 	State      *State // additional information to associate with client
 	blocking   bool   // whether to block request handling
+
+	// The fields below coordinate an in-progress server graceful shutdown.
+	// gate is non-nil only for connections owned by a Server.
+	gate          *drainGate
+	disconnOne    sync.Once // ensures disconnect is closed exactly once
+	forceOnce     sync.Once // ensures pending calls are completed once
+	codecOnce     sync.Once // ensures the codec is closed once
+	codecCloseErr error
 }
 
 // NewClient returns a new Client to handle requests to the
@@ -53,8 +61,21 @@ func NewClientWithCodec(codec Codec) *Client {
 // SetBlocking puts the client in blocking mode.
 // In blocking mode, received requests are processes synchronously.
 // If you have methods that may take a long time, other subsequent requests may time out.
+//
+// Because the read loop runs the handler, a blocking handler cannot make a
+// reverse call that waits for a response on the same connection: the response
+// could only be read by the loop that is busy running the handler.
 func (c *Client) SetBlocking(blocking bool) {
+	c.mutex.Lock()
 	c.blocking = blocking
+	c.mutex.Unlock()
+}
+
+func (c *Client) isBlocking() bool {
+	c.mutex.Lock()
+	blocking := c.blocking
+	c.mutex.Unlock()
+	return blocking
 }
 
 // Run the client's read loop.
@@ -69,9 +90,16 @@ func (c *Client) DisconnectNotify() chan struct{} {
 	return c.disconnect
 }
 
+// HandleContext is like Handle but the handler's first argument is a
+// context.Context, so a client-side handler can also associate any reverse
+// calls it makes back into the server with the request being handled.
+func (c *Client) HandleContext(method string, handlerFunc interface{}) {
+	addHandler(c.handlers, method, handlerFunc, true)
+}
+
 // Handle registers the handler function for the given method. If a handler already exists for method, Handle panics.
 func (c *Client) Handle(method string, handlerFunc interface{}) {
-	addHandler(c.handlers, method, handlerFunc)
+	addHandler(c.handlers, method, handlerFunc, false)
 }
 
 // readLoop reads messages from codec.
@@ -102,44 +130,115 @@ func (c *Client) readLoop() {
 		}
 	}
 	// Terminate pending calls.
-	c.sending.Lock()
 	c.mutex.Lock()
-	c.shutdown = true
 	closing := c.closing
-	if err == io.EOF {
+	// A forced shutdown sets shutdown before closing the codec, so a read
+	// error caused by that close should still report ErrShutdown rather than
+	// whatever error the transport surfaced.
+	shutdown := c.shutdown
+	c.mutex.Unlock()
+	if shutdown {
+		err = ErrShutdown
+	} else if err == io.EOF {
 		if closing {
 			err = ErrShutdown
 		} else {
 			err = io.ErrUnexpectedEOF
 		}
 	}
-	for _, call := range c.pending {
-		call.Error = err
-		call.done()
-	}
-	c.mutex.Unlock()
-	c.sending.Unlock()
+	c.completePending(err)
 	if err != io.EOF && !closing && !c.server {
 		debugln("rpc2: client protocol error:", err)
 	}
-	close(c.disconnect)
+	c.closeDisconnect()
 	if !closing {
-		c.codec.Close()
+		c.closeCodec()
 	}
 }
 
-func (c *Client) handleRequest(req Request, method *handler, argv reflect.Value) {
+// completePending sets err on every pending call and signals each Done
+// channel. It runs at most once: whichever of the read loop and an explicit
+// forced shutdown gets here first does the work, so callers see exactly one
+// completion notification per call.
+// completePending sets err on every pending call and signals each Done
+// channel. It runs at most once: whichever of the read loop and an explicit
+// forced shutdown gets here first does the work, so callers see exactly one
+// completion notification per call.
+//
+// It deliberately takes only c.mutex and never c.sending. c.sending is held
+// across a codec write, which can block indefinitely on a stuck transport;
+// forceStop must be able to complete calls without waiting for that writer.
+// The pending map itself is guarded by c.mutex, which send only holds for map
+// updates, never across I/O.
+func (c *Client) completePending(err error) {
+	c.forceOnce.Do(func() {
+		c.mutex.Lock()
+		c.shutdown = true
+		pending := c.pending
+		c.pending = make(map[uint64]*Call)
+		c.mutex.Unlock()
+
+		for _, call := range pending {
+			call.Error = err
+			call.releaseReverse()
+			call.done()
+		}
+	})
+}
+
+// closeDisconnect closes the DisconnectNotify channel at most once.
+func (c *Client) closeDisconnect() {
+	c.disconnOne.Do(func() { close(c.disconnect) })
+}
+
+// closeCodec closes the underlying codec at most once, so the teardown paths
+// (Close, forceStop and the read loop) cannot double-close it.
+func (c *Client) closeCodec() error {
+	c.codecOnce.Do(func() { c.codecCloseErr = c.codec.Close() })
+	return c.codecCloseErr
+}
+
+// forceStop aborts the connection immediately. It never waits on a codec
+// read or write: pending calls and the disconnect channel are notified
+// exactly once, and the codec is closed to unblock any goroutine stuck in
+// transport I/O.
+func (c *Client) forceStop(err error) {
+	c.mutex.Lock()
+	c.shutdown = true
+	c.mutex.Unlock()
+
+	c.completePending(err)
+	c.closeCodec()
+	c.closeDisconnect()
+}
+
+func (c *Client) handleRequest(req Request, method *handler, argv reflect.Value, scope *requestScope) {
 	// Invoke the method, providing a new value for the reply.
 	replyv := reflect.New(method.replyType.Elem())
 
-	returnValues := method.fn.Call([]reflect.Value{reflect.ValueOf(c), argv, replyv})
+	var returnValues []reflect.Value
+	if method.wantsContext {
+		ctx := context.Background()
+		if scope != nil {
+			ctx = scope.context()
+		}
+		returnValues = method.fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), argv, replyv})
+	} else {
+		returnValues = method.fn.Call([]reflect.Value{reflect.ValueOf(c), argv, replyv})
+	}
 
 	// Do not send response if request is a notification.
 	if req.Seq == 0 {
+		if scope != nil {
+			scope.finish()
+		}
 		return
 	}
 
-	// The return value for the method is an error.
+	// A top-level request may still be answered after draining starts; only a
+	// forced shutdown stops response writes. The write is attempted before the
+	// scope is finished so the peer sees the completion, and a failed write
+	// (codec closed) cannot block drain indefinitely.
 	errInter := returnValues[0].Interface()
 	errmsg := ""
 	if errInter != nil {
@@ -149,23 +248,61 @@ func (c *Client) handleRequest(req Request, method *handler, argv reflect.Value)
 		Seq:   req.Seq,
 		Error: errmsg,
 	}
-	if err := c.codec.WriteResponse(resp, replyv.Interface()); err != nil {
-		debugln("rpc2: error writing response:", err.Error())
+	if c.gate == nil || !c.gate.isForced() {
+		if err := c.codec.WriteResponse(resp, replyv.Interface()); err != nil {
+			debugln("rpc2: error writing response:", err.Error())
+		}
+	}
+	if scope != nil {
+		scope.finish()
 	}
 }
 
 func (c *Client) readRequest(req *Request) error {
+	// Requests arriving at a server connection are top-level (peer-initiated)
+	// requests. Once draining has begun they are rejected, but their body is
+	// still consumed so that responses to in-flight reverse calls keep flowing
+	// over the same connection. Requests arriving at a plain client are
+	// reverse calls made by the server and are always handled.
+	var scope *requestScope
+	if c.server && c.gate != nil {
+		if !c.gate.enterTopLevel() {
+			if err := c.codec.ReadRequestBody(nil); err != nil {
+				return err
+			}
+			if req.Seq == 0 {
+				return nil
+			}
+			resp := &Response{
+				Seq:   req.Seq,
+				Error: ErrShutdown.Error(),
+			}
+			return c.codec.WriteResponse(resp, resp)
+		}
+		scope = &requestScope{conn: c, gate: c.gate}
+	}
+
 	method, ok := c.handlers[req.Method]
 	if !ok {
 		if err := c.codec.ReadRequestBody(nil); err != nil {
+			if scope != nil {
+				scope.finish()
+			}
 			return err
 		}
 		if req.Seq == 0 {
+			if scope != nil {
+				scope.finish()
+			}
 			return nil
 		}
 		resp := &Response{
 			Seq:   req.Seq,
 			Error: "rpc2: can't find method " + req.Method,
+		}
+		if scope != nil {
+			defer scope.finish()
+			return c.codec.WriteResponse(resp, resp)
 		}
 		return c.codec.WriteResponse(resp, resp)
 	}
@@ -181,16 +318,19 @@ func (c *Client) readRequest(req *Request) error {
 	}
 	// argv guaranteed to be a pointer now.
 	if err := c.codec.ReadRequestBody(argv.Interface()); err != nil {
+		if scope != nil {
+			scope.finish()
+		}
 		return err
 	}
 	if argIsValue {
 		argv = argv.Elem()
 	}
 
-	if c.blocking {
-		c.handleRequest(*req, method, argv)
+	if c.isBlocking() {
+		c.handleRequest(*req, method, argv, scope)
 	} else {
-		go c.handleRequest(*req, method, argv)
+		go c.handleRequest(*req, method, argv, scope)
 	}
 
 	return nil
@@ -224,12 +364,14 @@ func (c *Client) readResponse(resp *Response) error {
 		if err != nil {
 			err = errors.New("reading error body: " + err.Error())
 		}
+		call.releaseReverse()
 		call.done()
 	default:
 		err = c.codec.ReadResponseBody(call.Reply)
 		if err != nil {
 			call.Error = errors.New("reading body " + err.Error())
 		}
+		call.releaseReverse()
 		call.done()
 	}
 
@@ -245,7 +387,7 @@ func (c *Client) Close() error {
 	}
 	c.closing = true
 	c.mutex.Unlock()
-	return c.codec.Close()
+	return c.closeCodec()
 }
 
 // Go invokes the function asynchronously.  It returns the Call structure representing
@@ -269,12 +411,41 @@ func (c *Client) Go(method string, args interface{}, reply interface{}, done cha
 		}
 	}
 	call.Done = done
-	c.send(call)
+	// A call refused by send already carries ErrShutdown and has strobed Done.
+	c.send(call, nil)
 	return call
+}
+
+// CallContext is like Call but explicitly associates the call with the
+// top-level request being handled. Pass the context.Context the handler
+// received (see Server.HandleContext); the reverse call is then allowed to
+// complete even after a graceful shutdown has begun, as long as that
+// top-level request is still in flight on this connection.
+//
+// A context without an rpc2 request scope (for example
+// context.Background()) is still accepted on a plain client, but on a
+// server connection after draining has started such a call is refused with
+// ErrShutdown: there is no way to tell which in-flight request it belongs to.
+func (c *Client) CallContext(ctx context.Context, method string, args, reply interface{}) error {
+	call, err := c.goWithScope(method, args, reply, make(chan *Call, 1), scopeFromContext(ctx))
+	if err != nil {
+		return err
+	}
+	select {
+	case <-call.Done:
+		return call.Error
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // CallWithContext invokes the named function, waits for it to complete, and
 // returns its error status, or an error from Context timeout.
+//
+// The context only bounds how long the caller waits; it does not associate
+// the call with a request (see CallContext). If the context is cancelled the
+// call remains pending internally so that its eventual response is still
+// consumed from the connection.
 func (c *Client) CallWithContext(ctx context.Context, method string, args interface{}, reply interface{}) error {
 	call := c.Go(method, args, reply, make(chan *Call, 1))
 	select {
@@ -301,6 +472,15 @@ func (call *Call) done() {
 	}
 }
 
+// releaseReverse gives back the graceful-shutdown slot reserved for this
+// reverse call, if any. It is safe to call more than once.
+func (call *Call) releaseReverse() {
+	if call.gate != nil {
+		call.gate.leaveReverse()
+		call.gate = nil
+	}
+}
+
 // ServerError represents an error that has been returned from
 // the remote side of the RPC connection.
 type ServerError string
@@ -319,19 +499,50 @@ type Call struct {
 	Reply  interface{} // The reply from the function (*struct).
 	Error  error       // After completion, the error status.
 	Done   chan *Call  // Strobes when call is complete.
+
+	// gate tracks the graceful-shutdown slot reserved for this reverse call.
+	// It is set for calls sent on a server connection.
+	gate *drainGate
 }
 
-func (c *Client) send(call *Call) {
+// goWithScope is Go with an optional explicit request scope that associates
+// the call with an in-flight top-level request.
+func (c *Client) goWithScope(method string, args, reply interface{}, done chan *Call, scope *requestScope) (*Call, error) {
+	call := new(Call)
+	call.Method = method
+	call.Args = args
+	call.Reply = reply
+	if done == nil {
+		done = make(chan *Call, 10) // buffered.
+	} else if cap(done) == 0 {
+		log.Panic("rpc2: done channel is unbuffered")
+	}
+	call.Done = done
+	return call, c.send(call, scope)
+}
+
+// send registers and encodes a call. On a server connection it first reserves
+// a graceful-shutdown slot, refusing calls that are not allowed to proceed.
+func (c *Client) send(call *Call, scope *requestScope) error {
 	c.sending.Lock()
 	defer c.sending.Unlock()
 
 	// Register this call.
 	c.mutex.Lock()
 	if c.shutdown || c.closing {
-		call.Error = ErrShutdown
 		c.mutex.Unlock()
+		call.Error = ErrShutdown
 		call.done()
-		return
+		return ErrShutdown
+	}
+	if c.server && c.gate != nil && !c.gate.beginReverse(c, scope) {
+		c.mutex.Unlock()
+		call.Error = ErrShutdown
+		call.done()
+		return ErrShutdown
+	}
+	if c.gate != nil {
+		call.gate = c.gate
 	}
 	seq := c.seq
 	c.seq++
@@ -344,18 +555,33 @@ func (c *Client) send(call *Call) {
 	err := c.codec.WriteRequest(&c.request, call.Args)
 	if err != nil {
 		c.mutex.Lock()
-		call = c.pending[seq]
+		removed := c.pending[seq]
 		delete(c.pending, seq)
 		c.mutex.Unlock()
-		if call != nil {
-			call.Error = err
-			call.done()
+		if removed != nil {
+			removed.Error = err
+			removed.releaseReverse()
+			removed.done()
 		}
+		return err
 	}
+	return nil
 }
 
 // Notify sends a request to the receiver but does not wait for a return value.
 func (c *Client) Notify(method string, args interface{}) error {
+	return c.notifyWithScope(method, args, nil)
+}
+
+// NotifyContext is like Notify but explicitly associates the notification with
+// the top-level request whose context the handler received (see
+// Server.HandleContext). If the context carries no request scope, NotifyContext
+// behaves like Notify.
+func (c *Client) NotifyContext(ctx context.Context, method string, args interface{}) error {
+	return c.notifyWithScope(method, args, scopeFromContext(ctx))
+}
+
+func (c *Client) notifyWithScope(method string, args interface{}, scope *requestScope) error {
 	c.sending.Lock()
 	defer c.sending.Unlock()
 
@@ -363,6 +589,16 @@ func (c *Client) Notify(method string, args interface{}) error {
 	closed := c.shutdown || c.closing
 	c.mutex.Unlock()
 	if closed {
+		return ErrShutdown
+	}
+	// Notifications have no reply to drain, so during a graceful shutdown they
+	// are only allowed when explicitly associated with an in-flight request.
+	if c.server && c.gate != nil && c.gate.isDraining() {
+		if !c.gate.allowAssociatedReverse(c, scope) {
+			return ErrShutdown
+		}
+	}
+	if c.gate != nil && c.gate.isForced() {
 		return ErrShutdown
 	}
 
