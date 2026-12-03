@@ -23,6 +23,13 @@ func (h *hub) closed() bool {
 	return !h.open.Load()
 }
 
+// markShutdownClosed flips the hub into its closed state after a graceful
+// Shutdown drain completed. Unlike exit it does not enqueue close frames or
+// clear the session map (drains unregister their own sessions).
+func (h *hub) markShutdownClosed() {
+	h.open.Store(false)
+}
+
 func (h *hub) len() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

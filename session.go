@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -19,6 +20,26 @@ type Session struct {
 	melody     *Melody
 	open       bool
 	rwmutex    sync.RWMutex
+
+	// cbWG counts message callbacks that passed the shutdown admission
+	// boundary. It is only awaited by the graceful Shutdown drain; the
+	// immediate Close path never waits for in-flight callbacks.
+	cbWG sync.WaitGroup
+
+	// sendSealed is set once the session's accepted callbacks have all
+	// returned during a Shutdown drain; later Send calls fail with
+	// ErrShuttingDown.
+	sealMu     sync.Mutex
+	sendSealed bool
+
+	// drainActive marks a session whose teardown is owned by Shutdown.
+	drainActive atomic.Bool
+	// readEnded is closed by the HandleRequest goroutine after readPump
+	// returns.
+	readEnded chan struct{}
+	// drainDone is closed by the drain goroutine after the single
+	// disconnect callback has run.
+	drainDone chan struct{}
 }
 
 func (s *Session) writeMessage(message envelope) {
@@ -85,11 +106,28 @@ loop:
 	for {
 		select {
 		case msg := <-s.output:
+			// Drain barrier: every envelope ahead of it has been processed
+			// by this single goroutine, including write completion and the
+			// corresponding sent callback.
+			if msg.barrier {
+				if msg.ack != nil {
+					close(msg.ack)
+				}
+				continue
+			}
+
 			err := s.writeRaw(msg)
 
 			if err != nil {
 				s.melody.errorHandler(s, err)
+				if msg.ack != nil {
+					close(msg.ack)
+				}
 				break loop
+			}
+
+			if msg.ack != nil {
+				close(msg.ack)
 			}
 
 			if msg.t == websocket.CloseMessage {
@@ -139,10 +177,23 @@ func (s *Session) readPump() {
 			break
 		}
 
+		// Admission boundary: reading the message is not enough; processing
+		// is accepted only here, ordered against the Shutdown switch. A
+		// message that loses that ordering never starts a callback.
+		if !s.melody.shut.admitMessage(s) {
+			continue
+		}
+
+		// admitMessage already did cbWG.Add(1) for the accepted callback;
+		// each dispatch path must call Done exactly once.
 		if s.melody.Config.ConcurrentMessageHandling {
-			go s.handleMessage(t, message)
+			go func() {
+				defer s.cbWG.Done()
+				s.handleMessage(t, message)
+			}()
 		} else {
 			s.handleMessage(t, message)
+			s.cbWG.Done()
 		}
 	}
 }
@@ -158,8 +209,8 @@ func (s *Session) handleMessage(t int, message []byte) {
 
 // Write writes message to session.
 func (s *Session) Write(msg []byte) error {
-	if s.closed() {
-		return ErrSessionClosed
+	if err := s.sendAdmissionError(); err != nil {
+		return err
 	}
 
 	s.writeMessage(envelope{t: websocket.TextMessage, msg: msg})
@@ -169,8 +220,8 @@ func (s *Session) Write(msg []byte) error {
 
 // WriteBinary writes a binary message to session.
 func (s *Session) WriteBinary(msg []byte) error {
-	if s.closed() {
-		return ErrSessionClosed
+	if err := s.sendAdmissionError(); err != nil {
+		return err
 	}
 
 	s.writeMessage(envelope{t: websocket.BinaryMessage, msg: msg})
@@ -269,8 +320,8 @@ func (s *Session) WebsocketConnection() *websocket.Conn {
 // WriteWithDeadline writes a text message to the session with a custom write deadline.
 // If deadline is 0, uses Config.WriteWait.
 func (s *Session) WriteWithDeadline(msg []byte, deadline time.Duration) error {
-	if s.closed() {
-		return ErrSessionClosed
+	if err := s.sendAdmissionError(); err != nil {
+		return err
 	}
 
 	s.writeMessage(envelope{
@@ -285,8 +336,8 @@ func (s *Session) WriteWithDeadline(msg []byte, deadline time.Duration) error {
 // WriteBinaryWithDeadline writes a binary message to the session with a custom write deadline.
 // If deadline is 0, uses Config.WriteWait.
 func (s *Session) WriteBinaryWithDeadline(msg []byte, deadline time.Duration) error {
-	if s.closed() {
-		return ErrSessionClosed
+	if err := s.sendAdmissionError(); err != nil {
+		return err
 	}
 
 	s.writeMessage(envelope{

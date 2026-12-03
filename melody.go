@@ -46,6 +46,7 @@ type Melody struct {
 	disconnectHandler        handleSessionFunc
 	pongHandler              handleSessionFunc
 	hub                      *hub
+	shut                     *shutdownState
 }
 
 // New creates a new melody instance with default Upgrader and Config.
@@ -69,6 +70,7 @@ func New() *Melody {
 		disconnectHandler:        func(*Session) {},
 		pongHandler:              func(*Session) {},
 		hub:                      newHub(),
+		shut:                     newShutdownState(),
 	}
 }
 
@@ -143,10 +145,42 @@ func (m *Melody) HandleRequest(w http.ResponseWriter, r *http.Request) error {
 
 // HandleRequestWithKeys does the same as HandleRequest but populates session.Keys with keys.
 func (m *Melody) HandleRequestWithKeys(w http.ResponseWriter, r *http.Request, keys map[string]any) error {
-	if m.hub.closed() {
+	// Order the upgrade against the Shutdown switch. A nil ticket means
+	// shutdown already started: answer HTTP 503 before the 101 and report
+	// ErrShuttingDown. This is checked before the immediate-Close gate so
+	// Shutdown (which keeps the hub open while draining) is distinguished
+	// from the original Close entry.
+	ticket := m.shut.admitUpgrade()
+	if ticket == nil {
+		if m.hub.closed() && !m.shut.isStarted() {
+			return ErrClosed
+		}
+		if w != nil {
+			http.Error(w, "melody: service is shutting down", http.StatusServiceUnavailable)
+		}
+		return ErrShuttingDown
+	}
+
+	// The ticket represents the upgrade work until the upgrade fails or the
+	// session is handed off. The deferred release only covers early returns;
+	// the normal handoff releases it explicitly so upgradeWG does not span
+	// the connection lifetime.
+	ticketReleased := false
+	releaseTicket := func() {
+		if !ticketReleased {
+			ticketReleased = true
+			ticket.release()
+		}
+	}
+	defer releaseTicket()
+
+	// Preserve the original immediate-Close pre-upgrade rejection.
+	if m.hub.closed() && !m.shut.isStarted() {
 		return ErrClosed
 	}
 
+	// Never hold a global lock while upgrading: Upgrader.Upgrade may block in
+	// the user-provided CheckOrigin or on network I/O.
 	conn, err := m.Upgrader.Upgrade(w, r, w.Header())
 
 	if err != nil {
@@ -161,15 +195,41 @@ func (m *Melody) HandleRequestWithKeys(w http.ResponseWriter, r *http.Request, k
 		outputDone: make(chan struct{}),
 		melody:     m,
 		open:       true,
+		readEnded:  make(chan struct{}),
+		drainDone:  make(chan struct{}),
+	}
+
+	// Decide handoff atomically with the force-deadline state. An upgrade
+	// that finishes after the forced deadline has its fresh socket reaped
+	// and never triggers HandleConnect.
+	reap, _ := m.shut.handOffSession(session)
+	if reap {
+		_ = conn.Close()
+		releaseTicket()
+		return nil
 	}
 
 	m.hub.register(session)
+
+	// Upgrade work is done: the session is registered and, when shutting
+	// down, its drain goroutine is attached and counted.
+	releaseTicket()
 
 	m.connectHandler(session)
 
 	go session.writePump()
 
 	session.readPump()
+
+	if session.drainIsActive() {
+		// Shutdown owns this connection's ordered teardown. The drain
+		// goroutine waits for admitted callbacks and pending writes, emits
+		// the 1001 frame, closes the transport and runs the single
+		// disconnect callback. Only after that does the request call return.
+		session.markReadEnded()
+		<-session.drainDone
+		return nil
+	}
 
 	if !m.hub.closed() {
 		m.hub.unregister(session)

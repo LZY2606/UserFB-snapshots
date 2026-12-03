@@ -109,6 +109,56 @@ func main() {
 
 ### [More examples](https://github.com/olahol/melody/tree/master/examples)
 
+## Graceful Shutdown and the calc-server example
+
+`Melody.Shutdown(ctx context.Context) error` stops the instance before it
+stops serving: the admission switch is ordered against upgrades and message
+processing, so every message already admitted runs its callback exactly once
+(in both `Config.ConcurrentMessageHandling` modes; the default mode still
+handles each connection sequentially). Accepted callbacks may keep replying
+through `Session.Write`, `Session.WriteBinary` and the deadline variants;
+after all callbacks of a connection return, its send admission is sealed
+(later sends return `ErrShuttingDown`), queued and in-flight reply frames are
+written and their sent callbacks run, then a `1001 Going Away` close frame is
+sent and the transport is closed. `HandleDisconnect` fires exactly once and
+only after that connection's accepted callbacks have returned. `Shutdown`
+returns nil only after upgrade work, callbacks, pending writes and disconnect
+notifications have all finished.
+
+Requests entering `HandleRequest`/`HandleRequestWithKeys` after the switch
+get an HTTP `503` before the `101` and the method returns `ErrShuttingDown`;
+ordinary routes sharing the HTTP mux (for example `/health`) keep working. A
+nil context returns `ErrInvalidContext`; an already canceled context returns
+its error, and neither changes the instance. The first effective call's
+context decides the forced teardown deadline: when it expires, transports are
+closed and that context's error is returned while running callbacks are left
+to finish and still produce one disconnect notification. Later `Shutdown`
+calls join the same result; their contexts only bound their own wait. The
+original `Close`/`CloseWithMsg` remain the immediate close entry points.
+
+[`cmd/calc-server`](cmd/calc-server/main.go) is a small standard-library
+integer square calculation service (no chat system): text frame `"7"` is
+answered with `"49"`, a one-byte binary frame `9` is answered with the
+two-byte big-endian value `0x00 0x51` (81). It wires the `/ws` upgrade
+entry, both calculation callbacks, a `/health` route and shutdown triggers
+(SIGINT/SIGTERM and `POST /shutdown`) through `Shutdown`.
+
+```bash
+go run ./cmd/calc-server -addr :8080
+# connect a WebSocket client to ws://127.0.0.1:8080/ws and send "7" -> "49"
+# stop with Ctrl-C / SIGTERM, or: curl -X POST http://127.0.0.1:8080/shutdown
+
+go run ./cmd/calc-server -selftest
+# really starts the service, sends text+binary requests and triggers
+# Shutdown; prints CALC_SHUTDOWN_OK on success
+```
+
+The shutdown interleavings (admission races, 503 gate, blocked upgrade,
+queued/stuck writes, deadline force teardown and shared routes) are replayed
+with real `httptest` servers and Gorilla clients in `shutdown_test.go`, grouped
+as `TestShutdownAdmission`, `TestShutdownHandlers`, `TestShutdownReplies` and
+`TestShutdownDeadline`.
+
 ## [Documentation](https://godoc.org/github.com/olahol/melody)
 
 ## Contributors
