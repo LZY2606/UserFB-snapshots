@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Component checks</title>
+<style>li{height:40px;list-style:none}ul{width:260px;padding:0;height:240px;overflow:auto}.sortable-selected{background:#bdf}</style>
+<script type="module">
+import Sortable from '/entry/entry-complete.js';
+import {runContract} from '/task_support/contract.mjs';
+window.runChecks = async (target, groups) => {
+  const module = await import('/' + target);
+  return runContract(module.default, Sortable, groups);
+};
+</script>

@@ -1,0 +1,24 @@
+import './source-loader.mjs';
+import './dom-fixture.mjs';
+import assert from 'node:assert/strict';
+const {default: Sortable} = await import('../entry/entry-complete.js');
+const list = document.createElement('ul'); document.body.appendChild(list);
+for (let i = 0; i < 6; i++) { const item = document.createElement('li'); item.setAttribute('data-id', i); list.appendChild(item); }
+let selectCount = 0, deselectCount = 0;
+const sortable = new Sortable(list, {multiDrag: true, forceFallback: true, supportPointer: false, onSelect: () => selectCount++, onDeselect: () => deselectCount++});
+const item = list.children[1];
+const event = {type: 'touchstart', cancelable: true, target: item, touches: [{target:item,clientX:10,clientY:50}], preventDefault() {}, stopPropagation() {}};
+sortable._onTapStart(event);
+sortable._onDrop({...event, type:'touchend', touches:[]});
+assert.equal(item.classList.contains('sortable-selected'), true);
+assert.equal(selectCount, 1);
+sortable._onTapStart(event);
+sortable._onDrop({...event, type:'touchend', touches:[]});
+assert.equal(item.classList.contains('sortable-selected'), false);
+assert.equal(deselectCount, 1);
+Sortable.utils.select(list.children[0]); Sortable.utils.select(list.children[2]);
+assert.equal(list.querySelectorAll('.sortable-selected').length, 2);
+sortable.sort(['2','0','1','3','4','5']);
+assert.deepEqual(sortable.toArray(), ['2','0','1','3','4','5']);
+sortable.destroy();
+console.log('SORTABLE_SOURCE_BASELINE_OK touch_tap_toggle=2 selected=2 order=2,0,1,3,4,5');
