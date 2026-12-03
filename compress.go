@@ -17,13 +17,16 @@ import (
 const acceptEncoding string = "Accept-Encoding"
 
 type compressResponseWriter struct {
-	compressor io.Writer
-	w          http.ResponseWriter
+	compressor  io.Writer
+	w           http.ResponseWriter
+	wroteHeader bool
+	wroteBody   bool
 }
 
 func (cw *compressResponseWriter) WriteHeader(c int) {
 	cw.w.Header().Del("Content-Length")
 	cw.w.WriteHeader(c)
+	cw.wroteHeader = true
 }
 
 func (cw *compressResponseWriter) Write(b []byte) (int, error) {
@@ -32,11 +35,13 @@ func (cw *compressResponseWriter) Write(b []byte) (int, error) {
 		h.Set("Content-Type", http.DetectContentType(b))
 	}
 	h.Del("Content-Length")
+	cw.wroteBody = true
 
 	return cw.compressor.Write(b)
 }
 
 func (cw *compressResponseWriter) ReadFrom(r io.Reader) (int64, error) {
+	cw.wroteBody = true
 	return io.Copy(cw.compressor, r)
 }
 
@@ -53,6 +58,7 @@ func (cw *compressResponseWriter) Flush() {
 	if f, ok := cw.w.(http.Flusher); ok {
 		f.Flush()
 	}
+	cw.wroteHeader = true
 }
 
 // CompressHandler gzip compresses HTTP responses for clients that support it
@@ -113,7 +119,6 @@ func CompressHandlerLevel(h http.Handler, level int) http.Handler {
 		} else if encoding == flateEncoding {
 			encWriter, _ = flate.NewWriter(w, level)
 		}
-		defer encWriter.Close()
 
 		w.Header().Set("Content-Encoding", encoding)
 		r.Header.Del(acceptEncoding)
@@ -122,6 +127,26 @@ func CompressHandlerLevel(h http.Handler, level int) http.Handler {
 			w:          w,
 			compressor: encWriter,
 		}
+
+		defer func() {
+			if p := recover(); p != nil {
+				// A panic is unwinding through the compressor. If
+				// nothing has been committed to the client yet,
+				// withhold the compressor trailer and the
+				// Content-Encoding header so that an outer recovery
+				// middleware can still render an uncompressed error
+				// page instead of a plaintext fragment glued to a
+				// compressed stream. Otherwise finalize the stream
+				// so the client receives valid compressed data.
+				if !cw.wroteHeader && !cw.wroteBody {
+					w.Header().Del("Content-Encoding")
+				} else {
+					_ = encWriter.Close()
+				}
+				panic(p)
+			}
+			_ = encWriter.Close()
+		}()
 
 		w = httpsnoop.Wrap(w, httpsnoop.Hooks{
 			Write: func(httpsnoop.WriteFunc) httpsnoop.WriteFunc {
