@@ -95,43 +95,113 @@ class CommandRegistry {
    *
    * @param id - The id of the command of interest.
    *
-   * @returns `true` if the command is registered, `false` otherwise.
+   * @returns `true` if the command has at least one live contribution,
+   *   `false` otherwise.
    */
   hasCommand(id: string): boolean {
-    return id in this._commands;
+    let entry = this._commands[id];
+    return !!entry && entry.layers.length > 0;
   }
 
   /**
-   * Add a command to the registry.
+   * Add a command to the registry as the direct (bottom) contribution.
    *
    * @param id - The unique id of the command.
    *
    * @param options - The options for the command.
    *
-   * @returns A disposable which will remove the command.
+   * @returns A disposable which will remove only this contribution.
    *
-   * @throws An error if the given `id` is already registered.
+   * @throws An error if the given `id` already has any live contribution,
+   *   including plugin overlays registered through a command scope.
+   *
+   * #### Notes
+   * Direct registration is the built-in/base layer for a command id. The
+   * first direct contribution for an id can only be created while the id
+   * has no live contributions at all. Plugin contributions added via
+   * `Application.commandScope()` stack above it and do not go through this
+   * duplicate check.
    */
   addCommand(id: string, options: CommandRegistry.ICommandOptions): IDisposable {
-    // Throw an error if the id is already registered.
-    if (id in this._commands) {
+    // Throw an error if the id already has any live contribution.
+    if (this.hasCommand(id)) {
       throw new Error(`Command '${id}' already registered.`);
     }
 
-    // Add the command to the registry.
-    this._commands[id] = Private.createCommand(options);
+    // Add the direct (unowned) bottom layer.
+    return this._addLayer(id, options, null);
+  }
 
-    // Emit the `commandChanged` signal.
-    this._commandChanged.emit({ id, type: 'added' });
+  /**
+   * Add a layered command contribution owned by a plugin activation.
+   *
+   * @param id - The id of the command.
+   *
+   * @param options - The options for the command.
+   *
+   * @param owner - The activation generation which owns the contribution.
+   *
+   * @returns A disposable which will remove only this contribution.
+   *
+   * #### Notes
+   * This is the backing implementation for the object returned by
+   * `Application.commandScope()`. Each contribution is inserted at the top
+   * of the stack for the id; the most recently registered surviving
+   * contribution is the current command seen by every query and execute
+   * entry point.
+   */
+  addCommandLayer(
+    id: string,
+    options: CommandRegistry.ICommandOptions,
+    owner: object
+  ): IDisposable {
+    return this._addLayer(id, options, owner);
+  }
 
-    // Return a disposable which will remove the command.
-    return new DisposableDelegate(() => {
-      // Remove the command from the registry.
-      delete this._commands[id];
+  /**
+   * Remove all command layers owned by the given activation generations.
+   *
+   * @param owners - The owner generations whose layers should be removed.
+   *
+   * @returns The command ids whose visible contribution changed, sorted
+   *   in lexicographic order.
+   *
+   * #### Notes
+   * All visible state is updated before any signal is emitted. For each
+   * affected id, `commandChanged` is emitted exactly once, in id order:
+   * `'removed'` when no layer survives, and `'changed'` when a lower layer
+   * becomes the visible command. Layers which were hidden beneath another
+   * surviving layer produce no notification.
+   */
+  removeCommandLayers(owners: ReadonlySet<object>): string[] {
+    let changed: CommandRegistry.ICommandChangedArgs[] = [];
 
-      // Emit the `commandChanged` signal.
-      this._commandChanged.emit({ id, type: 'removed' });
-    });
+    // Detach the owned layers and commit the new visible state first.
+    for (let id of Object.keys(this._commands)) {
+      let entry = this._commands[id];
+      if (!entry) {
+        continue;
+      }
+      let previousTop = entry.layers[entry.layers.length - 1];
+      let remaining = entry.layers.filter(layer => !owners.has(layer.owner));
+      if (remaining.length === entry.layers.length) {
+        continue;
+      }
+      entry.layers = remaining;
+      if (remaining.length === 0) {
+        delete this._commands[id];
+        changed.push({ id, type: 'removed' });
+      } else if (remaining[remaining.length - 1] !== previousTop) {
+        changed.push({ id, type: 'changed' });
+      }
+    }
+
+    // Notify once per affected id, in lexicographic id order.
+    changed.sort((a, b) => (a.id! < b.id! ? -1 : a.id! > b.id! ? 1 : 0));
+    for (let args of changed) {
+      this._commandChanged.emit(args);
+    }
+    return changed.map(args => args.id!);
   }
 
   /**
@@ -150,7 +220,7 @@ class CommandRegistry {
    * This will cause the `commandChanged` signal to be emitted.
    */
   notifyCommandChanged(id?: string): void {
-    if (id !== undefined && !(id in this._commands)) {
+    if (id !== undefined && !this.hasCommand(id)) {
       throw new Error(`Command '${id}' is not registered.`);
     }
     this._commandChanged.emit({ id, type: id ? 'changed' : 'many-changed' });
@@ -167,7 +237,7 @@ class CommandRegistry {
    *   if the command is not registered.
    */
   label(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.label.call(undefined, args) : '';
   }
 
@@ -182,7 +252,7 @@ class CommandRegistry {
    *   command is not registered.
    */
   mnemonic(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): number {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.mnemonic.call(undefined, args) : -1;
   }
 
@@ -204,7 +274,7 @@ class CommandRegistry {
    *   the command is not registered.
    */
   iconClass(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.iconClass.call(undefined, args) : '';
   }
 
@@ -219,7 +289,7 @@ class CommandRegistry {
    *   the command is not registered.
    */
   iconLabel(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.iconLabel.call(undefined, args) : '';
   }
 
@@ -234,7 +304,7 @@ class CommandRegistry {
    *   command is not registered.
    */
   caption(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.caption.call(undefined, args) : '';
   }
 
@@ -249,7 +319,7 @@ class CommandRegistry {
    *   the command is not registered.
    */
   usage(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.usage.call(undefined, args) : '';
   }
 
@@ -264,7 +334,7 @@ class CommandRegistry {
    *   the command is not registered.
    */
   className(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): string {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.className.call(undefined, args) : '';
   }
 
@@ -279,7 +349,7 @@ class CommandRegistry {
    *   the command is not registered.
    */
   dataset(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): CommandRegistry.Dataset {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.dataset.call(undefined, args) : {};
   }
 
@@ -294,7 +364,7 @@ class CommandRegistry {
    *   or `false` if the command is not registered.
    */
   isEnabled(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): boolean {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.isEnabled.call(undefined, args) : false;
   }
 
@@ -309,7 +379,7 @@ class CommandRegistry {
    *   or `false` if the command is not registered.
    */
   isToggled(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): boolean {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.isToggled.call(undefined, args) : false;
   }
 
@@ -324,7 +394,7 @@ class CommandRegistry {
    *   or `false` if the command is not registered.
    */
   isVisible(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): boolean {
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     return cmd ? cmd.isVisible.call(undefined, args) : false;
   }
 
@@ -343,7 +413,7 @@ class CommandRegistry {
    */
   execute(id: string, args: ReadonlyJSONObject = JSONExt.emptyObject): Promise<any> {
     // Reject if the command is not registered.
-    let cmd = this._commands[id];
+    let cmd = this._currentCommand(id);
     if (!cmd) {
       return Promise.reject(new Error(`Command '${id}' not registered.`));
     }
@@ -561,10 +631,86 @@ class CommandRegistry {
   private _keydownEvents: KeyboardEvent[] = [];
   private _keyBindings: CommandRegistry.IKeyBinding[] = [];
   private _exactKeyMatch: CommandRegistry.IKeyBinding | null = null;
-  private _commands: { [id: string]: Private.ICommand } = Object.create(null);
+  private _commands: { [id: string]: Private.ICommandEntry } = Object.create(null);
   private _commandChanged = new Signal<this, CommandRegistry.ICommandChangedArgs>(this);
   private _commandExecuted = new Signal<this, CommandRegistry.ICommandExecutedArgs>(this);
   private _keyBindingChanged = new Signal<this, CommandRegistry.IKeyBindingChangedArgs>(this);
+
+  /**
+   * Add a normalized command layer to the stack for an id.
+   *
+   * The layer is appended in registration order, so the last surviving
+   * layer is the current command. The appropriate `commandChanged` event
+   * is emitted after the visible state has been committed.
+   */
+  private _addLayer(
+    id: string,
+    options: CommandRegistry.ICommandOptions,
+    owner: object | null
+  ): IDisposable {
+    let command = Private.createCommand(options);
+    let layer: Private.ICommandLayer = { id, command, owner };
+    let entry = this._commands[id];
+    if (!entry) {
+      // First contribution for this id: the command appears.
+      entry = { layers: [] };
+      this._commands[id] = entry;
+      entry.layers.push(layer);
+      this._commandChanged.emit({ id, type: 'added' });
+    } else {
+      // A newer contribution replaces the current visible command.
+      entry.layers.push(layer);
+      this._commandChanged.emit({ id, type: 'changed' });
+    }
+
+    // Return a disposable which removes only this registration.
+    return new DisposableDelegate(() => {
+      this._removeLayer(layer);
+    });
+  }
+
+  /**
+   * Remove a single command layer from its stack.
+   *
+   * Removal is identity based and safe to invoke repeatedly; the
+   * disposable wrapper already guarantees the callback runs at most once.
+   * A notification is emitted only when the visible top layer changes or
+   * the last contribution disappears.
+   */
+  private _removeLayer(layer: Private.ICommandLayer): void {
+    let entry = this._commands[layer.id];
+    if (!entry) {
+      return;
+    }
+    let index = entry.layers.indexOf(layer);
+    if (index === -1) {
+      return;
+    }
+    let wasTop = index === entry.layers.length - 1;
+    entry.layers.splice(index, 1);
+
+    if (entry.layers.length === 0) {
+      // The final contribution for the id is gone.
+      delete this._commands[layer.id];
+      this._commandChanged.emit({ id: layer.id, type: 'removed' });
+    } else if (wasTop) {
+      // The visible top was removed and the next layer is now current.
+      this._commandChanged.emit({ id: layer.id, type: 'changed' });
+    }
+    // Removing a hidden middle/bottom layer changes nothing visible.
+  }
+
+  /**
+   * Get the normalized command for the current (topmost surviving) layer
+   * of an id, or `undefined` when the id has no live contributions.
+   */
+  private _currentCommand(id: string): Private.ICommand | undefined {
+    let entry = this._commands[id];
+    if (!entry || entry.layers.length === 0) {
+      return undefined;
+    }
+    return entry.layers[entry.layers.length - 1].command;
+  }
 }
 
 
@@ -1148,6 +1294,30 @@ namespace Private {
     readonly isEnabled: CommandFunc<boolean>;
     readonly isToggled: CommandFunc<boolean>;
     readonly isVisible: CommandFunc<boolean>;
+  }
+
+  /**
+   * A single registered contribution to a command id.
+   *
+   * #### Notes
+   * Layers are kept in registration order. The last surviving layer is
+   * the current command. `owner` is the plugin activation generation which
+   * owns a plugin contribution, or `null` for a direct
+   * `CommandRegistry.addCommand()` registration.
+   */
+  export
+  interface ICommandLayer {
+    readonly id: string;
+    readonly command: ICommand;
+    readonly owner: object | null;
+  }
+
+  /**
+   * The stack of live contributions for a command id.
+   */
+  export
+  interface ICommandEntry {
+    layers: ICommandLayer[];
   }
 
   /**

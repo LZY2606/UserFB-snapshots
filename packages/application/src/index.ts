@@ -14,6 +14,10 @@ import {
 } from '@phosphor/coreutils';
 
 import {
+  DisposableSet, IDisposable
+} from '@phosphor/disposable';
+
+import {
   ContextMenu, Menu, Widget
 } from '@phosphor/widgets';
 
@@ -103,8 +107,35 @@ interface IPlugin<T, U> {
    *
    * This function will not be called unless all of its required
    * services can be fulfilled.
+   *
+   * Command contributions made through `app.commandScope(id)` during
+   * this call are tied to the activation attempt: if the returned
+   * promise rejects, all of them are revoked. The scope remains usable
+   * across `await` points within the same activation.
    */
   activate: (app: T, ...args: any[]) => U | Promise<U>;
+
+  /**
+   * A function invoked when the plugin is unloaded.
+   *
+   * @param app - The application which owns the plugin.
+   *
+   * @returns Nothing, or a promise which resolves when deactivation
+   *   is complete.
+   *
+   * #### Notes
+   * This is called by `Application.unloadPlugin()` after all of the
+   * plugin's command contributions and command scopes have been
+   * invalidated and the restored lower command layers are visible.
+   * Plugins are deactivated in consumer-before-provider order. If the
+   * hook throws or rejects, cleanup of the remaining plugins still
+   * proceeds and the unload promise rejects with an `AggregateError`
+   * containing the original errors in cleanup order.
+   *
+   * The plugin remains registered after unloading and may be activated
+   * again (for example, when a required service is resolved).
+   */
+  deactivate?: (app: T) => void | Promise<void>;
 }
 
 
@@ -201,6 +232,11 @@ class Application<T extends Widget> {
    * by another plugin, the new service will override the old service.
    */
   registerPlugin(plugin: IPlugin<this, any>): void {
+    // Reject registration while an unload is in progress.
+    if (this._unloading) {
+      throw new Error('Cannot register a plugin while an unload operation is in progress.');
+    }
+
     // Throw an error if the plugin id is already registered.
     if (plugin.id in this._pluginMap) {
       throw new Error(`Plugin '${plugin.id}' is already registered.`);
@@ -236,6 +272,182 @@ class Application<T extends Widget> {
   }
 
   /**
+   * Get a command scope for a plugin.
+   *
+   * @param pluginId - The id of the plugin whose command contributions
+   *   are managed by the scope.
+   *
+   * @returns A scope whose `addCommand()` adds a layered command
+   *   contribution owned by the plugin's current activation attempt.
+   *
+   * @throws An error if the plugin is unknown, has never been activated
+   *   and is not currently activating, or has been unloaded and its
+   *   previous scope generation invalidated.
+   *
+   * #### Notes
+   * The returned scope uses the same `addCommand(id, options)` signature
+   * and returns the same kind of disposable as `CommandRegistry.addCommand()`.
+   * Each registration is one layer in a per-id stack; the most recently
+   * registered surviving layer is the current command for every query and
+   * execution entry point.
+   *
+   * A scope obtained while `activate()` is pending stays valid across
+   * `await` points because it is bound to the activation generation rather
+   * than a global "current plugin". If that activation fails, or the plugin
+   * is unloaded, the generation is invalidated: the scope's `addCommand()`
+   * throws and every contribution from the generation is revoked. A retry
+   * starts a new generation and a new scope.
+   */
+  commandScope(pluginId: string): Application.ICommandScope {
+    let data = this._pluginMap[pluginId];
+    if (!data) {
+      throw new Error(`Plugin '${pluginId}' is not registered.`);
+    }
+    let generation = data.generation;
+    if (!generation || !generation.alive) {
+      throw new Error(`Plugin '${pluginId}' is not active and is not currently activating.`);
+    }
+    // Return the stable scope handle for this generation; a new activation
+    // attempt creates a new generation and therefore a new scope.
+    if (!generation.scope) {
+      generation.scope = new Private.PluginCommandScope(this.commands, generation);
+    }
+    return generation.scope;
+  }
+
+  /**
+   * Unload a registered plugin and, optionally, its active consumers.
+   *
+   * @param id - The id of the plugin to unload.
+   *
+   * @param options - Unload options.
+   *
+   * @returns A promise resolving to the ids actually cleaned up, in
+   *   consumer-before-provider cleanup order.
+   *
+   * #### Notes
+   * An unknown id rejects. A registered plugin which has never been
+   * activated, or which was already unloaded, resolves to an empty array.
+   *
+   * With `cascade` false (the default), the call rejects if any active
+   * plugin directly or indirectly holds a service provided by the target;
+   * in that case no command, service, or plugin state changes. With
+   * `cascade` true, the transitive closure of active consumers is unloaded
+   * together with the target.
+   *
+   * Dependency edges are fixed when a plugin successfully activates using
+   * the provider identity it actually received; an optional service which
+   * resolves to `null` creates no edge, and a later provider registered for
+   * the same token never rewrites an existing edge.
+   *
+   * The command contributions and scopes of every plugin in the cleanup
+   * set are invalidated before the first `deactivate()` call or command
+   * change signal; restored lower layers are then visible everywhere.
+   * Command change notifications are emitted once per affected command id
+   * in lexicographic id order. `deactivate()` hooks are awaited one at a
+   * time in cleanup order; failures are collected and cleanup continues,
+   * and the returned promise rejects with an `AggregateError` whose
+   * `errors` array preserves the original errors in cleanup order.
+   *
+   * Plugins remain in `listPlugins()` after unloading; they are no longer
+   * active services and may be activated again by `activatePlugin()` or
+   * `resolveRequiredService()`.
+   */
+  unloadPlugin(
+    id: string,
+    options: Application.IUnloadOptions = {}
+  ): Promise<string[]> {
+    return this._unloadPlugin(id, options.cascade === true);
+  }
+
+  /**
+   * The internal implementation of `unloadPlugin()`.
+   */
+  private async _unloadPlugin(id: string, cascade: boolean): Promise<string[]> {
+    // Nested/re-entrant unload calls are rejected while cleanup is running.
+    if (this._unloading) {
+      throw new Error('An unload operation is already in progress.');
+    }
+
+    let data = this._pluginMap[id];
+    if (!data) {
+      return Promise.reject(new Error(`Plugin '${id}' is not registered.`));
+    }
+
+    // Unloading is not supported while any activation is still in flight:
+    // its service edges and command layers could change the plan.
+    if (Private.hasActivationInFlight(this._pluginMap)) {
+      throw new Error('Cannot unload plugins while a plugin activation is in progress.');
+    }
+
+    // A registered plugin that was never activated, or one that was already
+    // unloaded, has no live state to clean up.
+    if (!data.activated || !data.generation) {
+      return [];
+    }
+
+    // Compute the consumer closure and the deterministic cleanup order.
+    let plan = Private.planUnload(this._pluginMap, id, cascade);
+    if ('error' in plan) {
+      throw plan.error;
+    }
+    let order = plan.order;
+
+    // Enter the unload window: activation, registration, and nested unload
+    // are refused for the duration of the cleanup.
+    this._unloading = true;
+    try {
+      // Phase 1: invalidate every scope generation and detach all command
+      // layers owned by the cleanup set. The registry commits the visible
+      // stack state and emits the sorted, coalesced change signals before
+      // any deactivate hook runs.
+      let generations = order.map(pluginId => this._pluginMap[pluginId].generation!);
+      for (let generation of generations) {
+        generation.alive = false;
+      }
+      this.commands.removeCommandLayers(new Set<Private.IActivationGeneration>(generations));
+      for (let generation of generations) {
+        // Dispose the tracked registration handles. Their removal callbacks
+        // are no-ops for layers already detached in bulk, and repeated
+        // disposal remains harmless.
+        generation.contributions.dispose();
+      }
+
+      // Phase 2: run the optional deactivate hooks in cleanup order,
+      // awaiting each one and continuing past failures.
+      let errors: any[] = [];
+      for (let pluginId of order) {
+        let pluginData = this._pluginMap[pluginId];
+        try {
+          if (pluginData.deactivate) {
+            await pluginData.deactivate.call(undefined, this);
+          }
+        } catch (error) {
+          errors.push(error);
+        }
+
+        // The plugin stays registered but is no longer an active service;
+        // its old generation and dependency edges are discarded.
+        pluginData.activated = false;
+        pluginData.service = null;
+        pluginData.generation = null;
+        pluginData.dependencies = [];
+      }
+
+      if (errors.length > 0) {
+        throw new AggregateError(
+          errors,
+          `Failed to deactivate ${errors.length} plugin(s) while unloading '${id}'.`
+        );
+      }
+
+      return order.slice();
+    } finally {
+      this._unloading = false;
+    }
+  }
+
+  /**
    * Activate the plugin with the given id.
    *
    * @param id - The ID of the plugin of interest.
@@ -244,6 +456,13 @@ class Application<T extends Widget> {
    *   or rejects with an error if it cannot be activated.
    */
   activatePlugin(id: string): Promise<void> {
+    // Refuse new activations while an unload cleanup is in progress.
+    if (this._unloading) {
+      return Promise.reject(new Error(
+        `Cannot activate plugin '${id}' while an unload operation is in progress.`
+      ));
+    }
+
     // Reject the promise if the plugin is not registered.
     let data = this._pluginMap[id];
     if (!data) {
@@ -260,6 +479,16 @@ class Application<T extends Widget> {
       return data.promise;
     }
 
+    // Begin a fresh activation generation. Scope objects bound to previous
+    // attempts are invalidated when this attempt settles.
+    let generation = Private.createGeneration(data.id);
+    data.generation = generation;
+
+    // Capture the provider identity selected for each service slot at the
+    // start of the attempt. Resolution uses these same map lookups.
+    let requiredProviders = data.requires.map(t => this._serviceMap.get(t) || null);
+    let optionalProviders = data.optional.map(t => this._serviceMap.get(t) || null);
+
     // Resolve the required services for the plugin.
     let required = data.requires.map(t => this.resolveRequiredService(t));
 
@@ -271,13 +500,40 @@ class Application<T extends Widget> {
 
     // Setup the resolver promise for the plugin.
     data.promise = Promise.all(promises).then(services => {
+      // Record the dependency edges from the provider identities actually
+      // obtained. An optional slot which received `null` forms no edge.
+      let dependencies: string[] = [];
+      let addDependency = (providerId: string | null): void => {
+        if (providerId && dependencies.indexOf(providerId) === -1) {
+          dependencies.push(providerId);
+        }
+      };
+      for (let i = 0; i < data.requires.length; ++i) {
+        addDependency(requiredProviders[i]);
+      }
+      for (let i = 0; i < data.optional.length; ++i) {
+        let service = services[data.requires.length + i];
+        if (service !== null && service !== undefined) {
+          addDependency(optionalProviders[i]);
+        }
+      }
+      data.dependencies = dependencies;
+
       return data.activate.apply(undefined, [this, ...services]);
     }).then(service => {
       data.service = service;
       data.activated = true;
       data.promise = null;
     }).catch(error => {
+      // The activation attempt failed: invalidate its scope generation and
+      // revoke every command contribution it registered. Other plugins'
+      // layers (including overlays added while this attempt was pending)
+      // remain in the stack and keep their positions.
       data.promise = null;
+      data.generation = null;
+      data.dependencies = [];
+      generation.alive = false;
+      generation.contributions.dispose();
       throw error;
     });
 
@@ -519,6 +775,7 @@ class Application<T extends Widget> {
   }
 
   private _started = false;
+  private _unloading = false;
   private _pluginMap = Private.createPluginMap();
   private _serviceMap = Private.createServiceMap();
   private _delegate = new PromiseDelegate<void>();
@@ -548,6 +805,46 @@ namespace Application {
      * A custom renderer for the context menu.
      */
     contextMenuRenderer?: Menu.IRenderer;
+  }
+
+  /**
+   * A scoped interface for adding command contributions owned by a plugin.
+   *
+   * #### Notes
+   * The scope is obtained from `Application.commandScope(pluginId)` and is
+   * bound to a single activation generation. Its `addCommand()` method has
+   * the same parameters and return value as `CommandRegistry.addCommand()`.
+   */
+  export
+  interface ICommandScope {
+    /**
+     * Add a layered command contribution to the registry.
+     *
+     * @param id - The id of the command to add.
+     *
+     * @param options - The options for the command.
+     *
+     * @returns A disposable which removes only this contribution.
+     *
+     * @throws An error if the owning activation generation has been
+     *   invalidated (failed activation or unload).
+     */
+    addCommand(id: string, options: CommandRegistry.ICommandOptions): IDisposable;
+  }
+
+  /**
+   * An options object for unloading a plugin.
+   */
+  export
+  interface IUnloadOptions {
+    /**
+     * Whether to also unload the active plugins which directly or
+     * indirectly consume the services provided by the target plugin.
+     *
+     * The default is `false`, in which case an active consumer causes the
+     * unload to be rejected with all state unchanged.
+     */
+    cascade?: boolean;
   }
 
   /**
@@ -622,6 +919,12 @@ namespace Private {
     readonly activate: (app: any, ...args: any[]) => any;
 
     /**
+     * The function which deactivates the plugin when it is unloaded,
+     * or `null` if the plugin does not define one.
+     */
+    readonly deactivate: ((app: any) => void | Promise<void>) | null;
+
+    /**
      * Whether the plugin has been activated.
      */
     activated: boolean;
@@ -635,6 +938,85 @@ namespace Private {
      * The pending resolver promise, or `null`.
      */
     promise: Promise<void> | null;
+
+    /**
+     * The provider plugin ids whose services were actually obtained
+     * during the most recent successful activation.
+     */
+    dependencies: string[];
+
+    /**
+     * The activation generation for the current or most recent attempt,
+     * or `null` when the plugin is not activating and is not active.
+     */
+    generation: IActivationGeneration | null;
+  }
+
+  /**
+   * One activation attempt of a plugin.
+   *
+   * #### Notes
+   * A new generation is created for every activation attempt. Command
+   * contributions registered through the plugin's command scope carry
+   * this generation as their owner. When the attempt fails or the plugin
+   * is unloaded, the generation is marked dead and its contribution
+   * disposables are revoked; scopes bound to it can no longer add
+   * commands. A retry creates a fresh generation.
+   */
+  export
+  interface IActivationGeneration {
+    /**
+     * The id of the owning plugin.
+     */
+    readonly pluginId: string;
+
+    /**
+     * Whether the generation may still own new contributions.
+     */
+    alive: boolean;
+
+    /**
+     * Disposables for every command contribution registered during
+     * this generation.
+     */
+    readonly contributions: DisposableSet;
+
+    /**
+     * The stable scope handle for this generation, created lazily.
+     */
+    scope: Application.ICommandScope | null;
+  }
+
+  /**
+   * A command scope bound to a single activation generation.
+   */
+  export
+  class PluginCommandScope implements Application.ICommandScope {
+    /**
+     * Construct a new plugin command scope.
+     *
+     * @param commands - The application command registry.
+     *
+     * @param generation - The activation generation owning the scope.
+     */
+    constructor(
+      private readonly _commands: CommandRegistry,
+      private readonly _generation: IActivationGeneration
+    ) { }
+
+    /**
+     * Add a layered command contribution owned by the generation.
+     */
+    addCommand(id: string, options: CommandRegistry.ICommandOptions): IDisposable {
+      if (!this._generation.alive) {
+        throw new Error(
+          `Command scope for plugin '${this._generation.pluginId}' is no longer valid.`
+        );
+      }
+      let disposable = this._commands.addCommandLayer(id, options, this._generation);
+      this._generation.contributions.add(disposable);
+      return disposable;
+    }
   }
 
   /**
@@ -675,12 +1057,164 @@ namespace Private {
       service: null,
       promise: null,
       activated: false,
+      dependencies: [],
+      generation: null,
       activate: plugin.activate,
+      deactivate: plugin.deactivate || null,
       provides: plugin.provides || null,
       autoStart: plugin.autoStart || false,
       requires: plugin.requires ? plugin.requires.slice() : [],
       optional: plugin.optional ? plugin.optional.slice() : []
     };
+  }
+
+  /**
+   * Create a fresh activation generation for a plugin id.
+   */
+  export
+  function createGeneration(pluginId: string): IActivationGeneration {
+    return {
+      pluginId,
+      alive: true,
+      contributions: new DisposableSet(),
+      scope: null
+    };
+  }
+
+  /**
+   * Test whether any plugin currently has an activation in flight.
+   */
+  export
+  function hasActivationInFlight(pluginMap: PluginMap): boolean {
+    for (let id in pluginMap) {
+      if (pluginMap[id].promise) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The result of planning an unload.
+   */
+  export
+  type UnloadPlan = { order: string[] } | { error: Error };
+
+  /**
+   * Plan the cleanup set and deterministic cleanup order for an unload.
+   *
+   * @param pluginMap - The current plugin map.
+   *
+   * @param targetId - The plugin requested for unloading.
+   *
+   * @param cascade - Whether active consumers should be included.
+   *
+   * @returns An `order` array in consumer-before-provider cleanup order,
+   *   or an `error` when `cascade` is false and active consumers exist.
+   *
+   * #### Notes
+   * Edges come from the dependency identities recorded at successful
+   * activation, never from the current service token map, so a later
+   * provider registered for the same token cannot rewrite them.
+   *
+   * The order is a topological ordering of the consumer-to-provider
+   * graph restricted to the cleanup set; when several plugins are ready
+   * at the same step, the lexicographically smallest id is chosen. Each
+   * node appears exactly once (diamond graphs are handled by the closure
+   * and Kahn traversal).
+   */
+  export
+  function planUnload(pluginMap: PluginMap, targetId: string, cascade: boolean): UnloadPlan {
+    // Build the reverse dependency graph: provider id -> active consumers.
+    let reverse = new Map<string, Set<string>>();
+    for (let id in pluginMap) {
+      let data = pluginMap[id];
+      if (!data.activated) {
+        continue;
+      }
+      for (let providerId of data.dependencies) {
+        let consumers = reverse.get(providerId);
+        if (!consumers) {
+          consumers = new Set<string>();
+          reverse.set(providerId, consumers);
+        }
+        consumers.add(id);
+      }
+    }
+
+    // Compute the transitive closure of active consumers of the target.
+    let inSet = new Set<string>([targetId]);
+    let stack: string[] = [targetId];
+    while (stack.length > 0) {
+      let current = stack.pop()!;
+      let consumers = reverse.get(current);
+      if (!consumers) {
+        continue;
+      }
+      consumers.forEach(consumer => {
+        if (!inSet.has(consumer)) {
+          inSet.add(consumer);
+          stack.push(consumer);
+        }
+      });
+    }
+
+    let consumers = Array.from(inSet).filter(id => id !== targetId).sort();
+    if (!cascade && consumers.length > 0) {
+      return {
+        error: new Error(
+          `Plugin '${targetId}' cannot be unloaded because it is still consumed ` +
+          `by active plugin(s): ${consumers.join(', ')}.`
+        )
+      };
+    }
+
+    // Build the forward graph restricted to the cleanup set and the
+    // per-node indegree for the consumer -> provider ordering.
+    let indegree = new Map<string, number>();
+    let providers = new Map<string, Set<string>>();
+    inSet.forEach(id => {
+      indegree.set(id, 0);
+      providers.set(id, new Set<string>());
+    });
+    inSet.forEach(consumerId => {
+      let data = pluginMap[consumerId];
+      for (let providerId of data.dependencies) {
+        if (inSet.has(providerId)) {
+          providers.get(consumerId)!.add(providerId);
+          indegree.set(providerId, (indegree.get(providerId) || 0) + 1);
+        }
+      }
+    });
+
+    // Kahn's algorithm with lexicographic tie-breaking among ready nodes.
+    let order: string[] = [];
+    let ready: string[] = [];
+    indegree.forEach((degree, id) => {
+      if (degree === 0) {
+        ready.push(id);
+      }
+    });
+    while (ready.length > 0) {
+      ready.sort();
+      let next = ready.shift()!;
+      order.push(next);
+      providers.get(next)!.forEach(providerId => {
+        let degree = (indegree.get(providerId) || 0) - 1;
+        indegree.set(providerId, degree);
+        if (degree === 0) {
+          ready.push(providerId);
+        }
+      });
+    }
+
+    // The registration-time cycle check prevents cycles; this fallback
+    // keeps every node in the result if an unexpected cycle appears.
+    if (order.length !== inSet.size) {
+      let remaining = Array.from(inSet).filter(id => order.indexOf(id) === -1).sort();
+      order = order.concat(remaining);
+    }
+    return { order };
   }
 
   /**
