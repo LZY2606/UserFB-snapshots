@@ -4,3 +4,6 @@ dist/
 prompts/
 .env.json
 .idea
+
+# Local documentation/release settings (not the example)
+/scripts/local-config.json

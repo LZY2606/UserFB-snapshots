@@ -20,7 +20,7 @@ setTimeout(() => {
 
 function deploy() {
     let https = require('https');
-    let { DOCS_DEPLOY_URL } = require('./.env.json')
+    let { DOCS_DEPLOY_URL } = require('./local-config.json')
 
     https.get(DOCS_DEPLOY_URL, (resp) => {
         resp.on('end', () => console.log('\n\n Successfully deployed!'))
