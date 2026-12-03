@@ -32,6 +32,15 @@ type Tags = Readonly<Record<string, TagFunc<Element>>> & {
   [K in keyof HTMLElementTagNameMap]: TagFunc<HTMLElementTagNameMap[K]>
 }
 
+export type ErrorSource = "render" | "binding" | "derive"
+
+export interface ErrorBoundaryOptions {
+  readonly render: BindingFunc
+  readonly fallback: BindingFunc
+  readonly resetKey?: unknown
+  readonly onError?: (error: Error, source: ErrorSource) => void
+}
+
 declare function state<T>(): State<T>
 declare function state<T>(initVal: T): State<T>
 
@@ -41,6 +50,7 @@ export interface Van {
   readonly add: (dom: Element | DocumentFragment, ...children: readonly ChildDom[]) => Element
   readonly tags: Tags & ((namespaceURI: string) => Readonly<Record<string, TagFunc<Element>>>)
   readonly hydrate: <T extends Node>(dom: T, f: (dom: T) => T | null | undefined) => void
+  readonly errorBoundary: (options: ErrorBoundaryOptions) => Node
 }
 
 declare const van: Van
