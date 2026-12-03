@@ -72,6 +72,20 @@ func main() {
 <h1>Hello {{.}}.</h1>
 ~~~
 
+### Content Negotiation
+`Negotiate` serves one resource in several representations from a single handler. The application declares the offered variants (in preference order) and the request's `Accept` header picks one; only the selected representation is rendered, using the existing HTML, JSON or XML engines. An empty `Accept` header selects the first (default) representation, and if nothing matches a `406 Not Acceptable` is written and `render.ErrNotAcceptable` is returned. `Accept` is merged into the `Vary` header, and HEAD requests select the same representation and `Content-Type` as GET without writing a body.
+
+~~~ go
+mux.HandleFunc("/greeting", func(w http.ResponseWriter, req *http.Request) {
+    greeting := Greeting{One: "hello", Two: "world"}
+    r.Negotiate(w, req, http.StatusOK,
+        render.Representation{ContentType: render.ContentHTML, Template: "greeting", Data: greeting},
+        render.Representation{ContentType: render.ContentJSON, Data: greeting},
+        render.Representation{ContentType: render.ContentXML, Data: greeting},
+    )
+})
+~~~
+
 ### Available Options
 Render comes with a variety of configuration options _(Note: these are not the default option values. See the defaults below.)_:
 
