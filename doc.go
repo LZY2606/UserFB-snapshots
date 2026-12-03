@@ -203,5 +203,25 @@ at once: it's sessions.Save(). Here's an example:
 
 This is possible because when we call Get() from a session store, it adds the
 session to a common registry. Save() uses it to save all registered sessions.
+
+A CookieStore can explicitly enable sharded sessions when some workspaces do
+not fit in a single cookie. The session is encoded once, split into
+authenticated fragments of at most ShardOptions.MaxBytes each, and saved as
+one cookie per fragment. Get, Save and the Registry API are unchanged:
+
+	store := sessions.NewCookieStore([]byte(os.Getenv("SESSION_KEY")))
+	store.Options.Secure = true
+	err := store.EnableSharding(sessions.ShardOptions{
+		MaxBytes:  3800, // encoded bytes per fragment cookie
+		MaxShards: 16,   // at most 16 cookies per save
+	})
+
+On read, a session whose fragment cookies are present is accepted only if
+the whole group is present and valid. Missing, duplicated, reordered,
+tampered, or mixed-generation fragments reject the group as a unit; the store
+never accepts a partial prefix and never silently falls back to the legacy
+single cookie. When no fragment cookie exists, the legacy single cookie is
+still read, so upgrading is non-breaking. See the README for capacity
+planning.
 */
 package sessions
