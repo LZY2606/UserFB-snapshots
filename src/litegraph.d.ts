@@ -547,6 +547,16 @@ export declare class LGraph {
     setDirtyCanvas(fg: boolean, bg: boolean): void;
     /** Destroys a link */
     removeLink(link_id: number): void;
+    /**
+     * Moves the target input of an existing link while preserving its LLink
+     * object, id and cached data. Returns { ok, reason } with reason === null
+     * on success and a non-empty displayable string on failure.
+     */
+    reconnectLink(
+        linkId: number,
+        targetNodeId: number,
+        targetSlot: number
+    ): { ok: boolean; reason: string | null };
     /** Creates a Object containing all the info about this graph, it can be serialized */
     serialize<T extends serializedLGraph>(): T;
     /**
@@ -898,6 +908,21 @@ export declare class LGraphNode {
         slot: number | string,
         out?: Vector2
     ): Vector2;
+    /**
+     * Shared geometry of a collapsed graph/subgraph compact interface panel:
+     * every input/output slot occupies its own NODE_SLOT_HEIGHT row. Used by
+     * drawNode, getConnectionPos, getSlotInPosition and getBounding.
+     */
+    getCollapsedPanelLayout(): {
+        width: number;
+        rows: number;
+        inputRows: number[];
+        outputRows: number[];
+        titleHeight: number;
+        slotHeight: number;
+        height: number;
+        rowY(index: number): number;
+    };
     /** Force align to grid */
     alignToGrid(): void;
     /** Console output */

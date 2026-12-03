@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>LiteGraph port rewire on collapsed subgraphs</title>
+<link rel="stylesheet" href="../css/litegraph.css" />
+<style>
+    html, body {
+        margin: 0;
+        height: 100%;
+        background: #1e1e1e;
+        color: #ddd;
+        font-family: Tahoma, sans-serif;
+    }
+    #app { display: flex; flex-direction: column; height: 100%; }
+    #bar {
+        padding: 8px 12px;
+        background: #2a2a2a;
+        border-bottom: 1px solid #444;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+    #bar h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: normal; }
+    #status {
+        flex: 1;
+        min-width: 260px;
+        padding: 6px 10px;
+        border-radius: 4px;
+        background: #111;
+        border: 1px solid #444;
+        font-family: "Courier New", monospace;
+        font-size: 12px;
+        white-space: pre-wrap;
+    }
+    #status.ok { border-color: #4a4; color: #9f9; }
+    #status.bad { border-color: #a44; color: #f99; }
+    button {
+        background: #383838;
+        color: #ddd;
+        border: 1px solid #555;
+        border-radius: 3px;
+        padding: 5px 10px;
+        cursor: pointer;
+    }
+    button:hover { background: #454545; }
+    #hint { padding: 6px 12px; font-size: 12px; color: #aaa; background: #222; }
+    canvas { flex: 1; width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+    <div id="bar">
+        <h1>Collapsed subgraph port rewire</h1>
+        <button id="toggle">Expand / collapse subgraph</button>
+        <button id="reset">Reset graph</button>
+        <div id="status">Drag from a connected input port (the subgraph panel or a sink) to another input.</div>
+    </div>
+    <div id="hint">
+        Green <b>number</b> targets accept the link; the <b>string</b> sink is rejected through the
+        wildcard boundary chain; the occupied sink stays untouched. The original LLink keeps its id
+        and cached data on every successful rewire.
+    </div>
+    <canvas id="canvas" width="1200" height="760" tabindex="1"></canvas>
+</div>
+
+<script src="../src/litegraph.js"></script>
+<script src="../src/nodes/base.js"></script>
+<script>
+(function () {
+    var canvas = document.getElementById("canvas");
+    var statusEl = document.getElementById("status");
+
+    function setStatus(text, ok) {
+        statusEl.textContent = text;
+        statusEl.className = ok === undefined ? "" : ok ? "ok" : "bad";
+    }
+
+    //custom typed nodes ----------------------------------------------------
+    function NumberSource() {
+        this.addOutput("value", "number");
+        this.properties = { value: 7 };
+    }
+    NumberSource.title = "Number source";
+    NumberSource.prototype.onExecute = function () {
+        this.setOutputData(0, this.properties.value);
+    };
+
+    function NumberSink() {
+        this.addInput("value", "number");
+        this.seen = null;
+    }
+    NumberSink.title = "Number sink";
+    NumberSink.prototype.onExecute = function () {
+        this.seen = this.getInputData(0);
+    };
+
+    function StringSink() {
+        this.addInput("value", "string");
+        this.seen = null;
+    }
+    StringSink.title = "String sink";
+    StringSink.prototype.onExecute = function () {
+        this.seen = this.getInputData(0);
+    };
+
+    LiteGraph.registerNodeType("demo/number_source", NumberSource);
+    LiteGraph.registerNodeType("demo/number_sink", NumberSink);
+    LiteGraph.registerNodeType("demo/string_sink", StringSink);
+
+    function add(graph, type, x, y) {
+        var node = LiteGraph.createNode(type);
+        node.pos = [x, y];
+        graph.add(node);
+        return node;
+    }
+    function innerInput(graph, name, type) {
+        var node = add(graph, "graph/input", 0, 0);
+        node.setProperty("name", name);
+        node.setProperty("type", type);
+        return node;
+    }
+
+    var graph, subgraph, source, freeNumberSink, stringSink, occupiedSink;
+
+    function build() {
+        graph = new LiteGraph.LGraph();
+
+        source = add(graph, "demo/number_source", 40, 260);
+
+        //collapsed subgraph with two wildcard interfaces:
+        //  "ok"      ends at an internal number terminal  (valid path)
+        //  "broken"  ends at an internal string terminal  (rejected path)
+        subgraph = add(graph, "graph/subgraph", 300, 120);
+        subgraph.size = [170, 120];
+
+        var okIn = innerInput(subgraph.subgraph, "ok", "*");
+        var okTerminal = add(subgraph.subgraph, "demo/number_sink", 240, 60);
+        okIn.connect(0, okTerminal, 0);
+
+        var badIn = innerInput(subgraph.subgraph, "broken", "*");
+        var badTerminal = add(subgraph.subgraph, "demo/string_sink", 240, 180);
+        badIn.connect(0, badTerminal, 0);
+
+        freeNumberSink = add(graph, "demo/number_sink", 720, 140);
+        stringSink = add(graph, "demo/string_sink", 720, 300);
+        occupiedSink = add(graph, "demo/number_sink", 720, 460);
+
+        //the link we will rewire, plus an occupant for the last sink
+        var firstLink = source.connect(0, subgraph, subgraph.findInputSlot("ok"));
+        firstLink._data = { note: "cached link data survives rewires" };
+        var secondSource = add(graph, "demo/number_source", 40, 520);
+        secondSource.connect(0, occupiedSink, 0);
+
+        subgraph.collapse();
+        return graph;
+    }
+
+    build();
+    var lgraphCanvas = new LiteGraph.LGraphCanvas(canvas, graph);
+    lgraphCanvas.allow_reconnect_links = true;
+
+    //surface the {ok, reason} result of every drop -------------------------
+    var originalMouseUp = lgraphCanvas.processMouseUp.bind(lgraphCanvas);
+    lgraphCanvas.processMouseUp = function (e) {
+        originalMouseUp(e);
+        var result = lgraphCanvas.last_reconnect_result;
+        if (!result) {
+            return;
+        }
+        if (result.ok) {
+            setStatus("rewire accepted (reason = null)", true);
+        } else {
+            setStatus("rewire rejected: " + result.reason, false);
+        }
+    };
+
+    document.getElementById("toggle").addEventListener("click", function () {
+        subgraph.collapse();
+        setStatus(
+            "subgraph " + (subgraph.flags.collapsed ? "collapsed" : "expanded") +
+            "; type judgments are unchanged",
+            undefined
+        );
+        lgraphCanvas.setDirty(true, true);
+    });
+
+    document.getElementById("reset").addEventListener("click", function () {
+        build();
+        lgraphCanvas.setGraph(graph);
+        setStatus("graph reset; the subgraph starts collapsed again", undefined);
+    });
+})();
+</script>
+</body>
+</html>

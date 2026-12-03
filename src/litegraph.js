@@ -720,6 +720,436 @@
         },
 
         /**
+         * Wildcard slot types do not add any type constraint: 0, null, "" and "*".
+         * @method isWildcardSlotType
+         */
+        isWildcardSlotType: function(type) {
+            return (
+                type === 0 ||
+                type === null ||
+                type === undefined ||
+                type === "" ||
+                type === "*"
+            );
+        },
+
+        /**
+         * The strict boundary check used by connect/reconnect only supports a
+         * single string type name or a wildcard. Event ports and comma separated
+         * union types keep the legacy isValidConnection behaviour.
+         * @method isSimpleDataSlotType
+         */
+        isSimpleDataSlotType: function(type) {
+            if (LiteGraph.isWildcardSlotType(type)) {
+                return true;
+            }
+            if (type === LiteGraph.EVENT || type === LiteGraph.ACTION) {
+                return false;
+            }
+            if (typeof type !== "string") {
+                return false;
+            }
+            return type.indexOf(",") === -1;
+        },
+
+        /**
+         * Validates a candidate output->input connection following the data flow
+         * across subgraph boundaries. Subgraph input ports are treated as aliases
+         * of the inner graph/input outputs sharing the same name, and inner
+         * graph/output inputs as aliases of the shell output port sharing the
+         * same name, recursively through any nesting depth. Every non-wildcard
+         * type found along each path made of real links and boundary aliases must
+         * be equal (case insensitive, like isValidConnection).
+         *
+         * Returns { ok: true, reason: null } or { ok: false, reason: String }.
+         * @method checkCrossBoundaryConnection
+         */
+        checkCrossBoundaryConnection: function(originNode, originSlot, targetNode, targetSlot) {
+            if (
+                !originNode ||
+                !originNode.outputs ||
+                originSlot >= originNode.outputs.length
+            ) {
+                return { ok: false, reason: "origin output slot not found" };
+            }
+            if (
+                !targetNode ||
+                !targetNode.inputs ||
+                targetSlot >= targetNode.inputs.length
+            ) {
+                return { ok: false, reason: "target input slot not found" };
+            }
+
+            var outType = originNode.outputs[originSlot].type;
+            var inType = targetNode.inputs[targetSlot].type;
+            if (
+                !LiteGraph.isSimpleDataSlotType(outType) ||
+                !LiteGraph.isSimpleDataSlotType(inType)
+            ) {
+                if (
+                    outType === LiteGraph.EVENT ||
+                    inType === LiteGraph.EVENT ||
+                    outType === LiteGraph.ACTION ||
+                    inType === LiteGraph.ACTION
+                ) {
+                    return {
+                        ok: false,
+                        reason: "event/action ports are not supported for boundary-checked connections"
+                    };
+                }
+                return {
+                    ok: false,
+                    reason: "comma-separated union types are not supported for boundary-checked connections"
+                };
+            }
+
+            var visited = new Map(); // node object -> set of "dir:slot" states
+
+            function resetVisited() {
+                visited = new Map();
+            }
+
+            function stateKey(isOutput, slot) {
+                return (isOutput ? "o:" : "i:") + slot;
+            }
+
+            function markVisited(node, isOutput, slot) {
+                var set = visited.get(node);
+                var key = stateKey(isOutput, slot);
+                if (!set) {
+                    set = {};
+                    visited.set(node, set);
+                }
+                if (set[key]) {
+                    return false;
+                }
+                set[key] = true;
+                return true;
+            }
+
+            function concrete(type) {
+                if (LiteGraph.isWildcardSlotType(type)) {
+                    return null;
+                }
+                return String(type).toLowerCase();
+            }
+
+            function fail(typeA, typeB) {
+                return (
+                    'incompatible types along subgraph boundary: "' +
+                    typeA +
+                    '" vs "' +
+                    typeB +
+                    '"'
+                );
+            }
+
+            function findBoundaryNodes(subgraphNode, nodeType, name) {
+                var result = [];
+                if (!subgraphNode || !subgraphNode.subgraph) {
+                    return result;
+                }
+                var nodes = subgraphNode.subgraph._nodes;
+                for (var i = 0; i < nodes.length; ++i) {
+                    var n = nodes[i];
+                    if (
+                        n.type === nodeType &&
+                        n.properties &&
+                        n.properties.name === name
+                    ) {
+                        result.push(n);
+                    }
+                }
+                return result;
+            }
+
+            //every concrete (non-wildcard) type found anywhere along the
+            //candidate flow; wildcards contribute nothing.
+            var traceVisited = new Map(); //node object -> set of "dir:slot"
+            function traceMark(node, isOutput, slot) {
+                var set = traceVisited.get(node);
+                var key = (isOutput ? "o:" : "i:") + slot;
+                if (!set) {
+                    set = {};
+                    traceVisited.set(node, set);
+                }
+                if (set[key]) {
+                    return false;
+                }
+                set[key] = true;
+                return true;
+            }
+
+            //backward trace of the concrete type feeding an output endpoint,
+            //following only single-link input chains (boundary aliases). Fan-out
+            //siblings never participate, so a wildcard output split over several
+            //terminals does not fabricate a conflict on its own.
+            function traceOriginConcrete(node, slot) {
+                if (!node.outputs || slot >= node.outputs.length) {
+                    return null;
+                }
+                if (!traceMark(node, true, slot)) {
+                    return null; //boundary loop already inspected
+                }
+                var own = concrete(node.outputs[slot].type);
+                if (own) {
+                    return own;
+                }
+
+                //graph/input output is fed by the enclosing shell input port
+                if (node.type === "graph/input") {
+                    var shell = node.graph && node.graph._subgraph_node;
+                    if (shell && shell.inputs) {
+                        var shellSlot = shell.findInputSlot(node.properties.name);
+                        if (shellSlot !== -1) {
+                            return traceInputConcrete(shell, shellSlot);
+                        }
+                    }
+                    return null;
+                }
+
+                //a subgraph shell output is fed by the inner graph/output inputs
+                if (node.type === "graph/subgraph" && node.subgraph) {
+                    var innerOutputs = findBoundaryNodes(
+                        node,
+                        "graph/output",
+                        node.outputs[slot].name
+                    );
+                    var traced = null;
+                    for (var i = 0; i < innerOutputs.length; ++i) {
+                        var t = traceInputConcrete(innerOutputs[i], 0);
+                        if (t) {
+                            if (traced && traced !== t) {
+                                return "__conflict__";
+                            }
+                            traced = t;
+                        }
+                    }
+                    return traced;
+                }
+                return null;
+            }
+
+            //concrete type feeding an input endpoint through its single link
+            function traceInputConcrete(node, slot) {
+                if (!node.inputs || slot >= node.inputs.length) {
+                    return null;
+                }
+                if (!traceMark(node, false, slot)) {
+                    return null;
+                }
+                var own = concrete(node.inputs[slot].type);
+                if (own) {
+                    return own;
+                }
+                //graph/output input is an alias of the shell output port
+                if (node.type === "graph/output") {
+                    var shell = node.graph && node.graph._subgraph_node;
+                    if (shell && shell.outputs) {
+                        var shellSlot = shell.findOutputSlot(node.properties.name);
+                        if (shellSlot !== -1) {
+                            var viaShell = traceOriginConcrete(shell, shellSlot);
+                            if (viaShell) {
+                                return viaShell;
+                            }
+                        }
+                    }
+                    //fall through: the real internal link may carry the type
+                } else if (node.type === "graph/subgraph") {
+                    var innerInputs = findBoundaryNodes(
+                        node,
+                        "graph/input",
+                        node.inputs[slot].name
+                    );
+                    var traced = null;
+                    for (var i = 0; i < innerInputs.length; ++i) {
+                        var t = traceOriginConcrete(innerInputs[i], 0);
+                        if (t) {
+                            if (traced && traced !== t) {
+                                return "__conflict__";
+                            }
+                            traced = t;
+                        }
+                    }
+                    if (traced) {
+                        return traced;
+                    }
+                    //fall through: an outer link may still feed the shell port
+                }
+                var feedId = node.inputs[slot].link;
+                if (feedId != null) {
+                    var feedLink = node.graph.links[feedId];
+                    if (feedLink) {
+                        var feedNode = node.graph.getNodeById(feedLink.origin_id);
+                        if (feedNode) {
+                            return traceOriginConcrete(feedNode, feedLink.origin_slot);
+                        }
+                    }
+                }
+                return null;
+            }
+
+            //forward per-path walk: every individual root-to-terminal path must
+            //keep one concrete type; seenType is the type carried on this path
+            function walkOutput(node, slot, seenType) {
+                if (!node.outputs || slot >= node.outputs.length) {
+                    return null;
+                }
+                if (!markVisited(node, true, slot)) {
+                    return null; //boundary loop already expanded
+                }
+                var t = concrete(node.outputs[slot].type);
+                if (t) {
+                    if (seenType && t !== seenType) {
+                        return fail(seenType, t);
+                    }
+                    seenType = t;
+                }
+
+                //graph/input output is an alias of the enclosing subgraph input port
+                if (node.type === "graph/input") {
+                    var shellGraph = node.graph;
+                    var shell = shellGraph && shellGraph._subgraph_node;
+                    if (shell && shell.inputs) {
+                        var shellSlot = shell.findInputSlot(node.properties.name);
+                        if (shellSlot !== -1) {
+                            var reason = walkInput(shell, shellSlot, seenType, true);
+                            if (reason) {
+                                return reason;
+                            }
+                        }
+                    }
+                    //then continue through the real internal links of this output
+                }
+
+                //a subgraph shell output is an alias of inner graph/output inputs
+                if (node.type === "graph/subgraph" && node.subgraph) {
+                    var innerOutputs = findBoundaryNodes(
+                        node,
+                        "graph/output",
+                        node.outputs[slot].name
+                    );
+                    for (var oi = 0; oi < innerOutputs.length; ++oi) {
+                        var innerReason = walkInput(innerOutputs[oi], 0, seenType, false);
+                        if (innerReason) {
+                            return innerReason;
+                        }
+                    }
+                }
+
+                //regular output: follow every real link (all fan-out branches)
+                var output = node.outputs[slot];
+                if (!output.links) {
+                    return null;
+                }
+                for (var i = 0; i < output.links.length; ++i) {
+                    var link = node.graph.links[output.links[i]];
+                    if (!link) {
+                        continue;
+                    }
+                    var target = node.graph.getNodeById(link.target_id);
+                    if (!target) {
+                        continue;
+                    }
+                    var reason = walkInput(target, link.target_slot, seenType, false);
+                    if (reason) {
+                        return reason;
+                    }
+                }
+                return null;
+            }
+
+            //process an input endpoint, expanding boundary aliases;
+            //shellPass means we arrived through a graph/input alias of a shell port
+            function walkInput(node, slot, seenType, shellPass) {
+                if (!node.inputs || slot >= node.inputs.length) {
+                    return null;
+                }
+                if (!markVisited(node, false, slot)) {
+                    return null;
+                }
+                var t = concrete(node.inputs[slot].type);
+                if (t) {
+                    if (seenType && t !== seenType) {
+                        return fail(seenType, t);
+                    }
+                    seenType = t;
+                }
+
+                //graph/output input is an alias of the enclosing subgraph output port
+                if (node.type === "graph/output") {
+                    var shell = node.graph && node.graph._subgraph_node;
+                    if (shell && shell.outputs) {
+                        var shellSlot = shell.findOutputSlot(node.properties.name);
+                        if (shellSlot !== -1) {
+                            var reason = walkOutput(shell, shellSlot, seenType);
+                            if (reason) {
+                                return reason;
+                            }
+                        }
+                    }
+                    //the real internal link feeding the graph/output input
+                    var feedId = node.inputs[slot].link;
+                    if (feedId != null) {
+                        var feedLink = node.graph.links[feedId];
+                        if (feedLink) {
+                            var feedNode = node.graph.getNodeById(feedLink.origin_id);
+                            if (feedNode) {
+                                reason = walkOutput(
+                                    feedNode,
+                                    feedLink.origin_slot,
+                                    seenType
+                                );
+                                if (reason) {
+                                    return reason;
+                                }
+                            }
+                        }
+                    }
+                    return null;
+                }
+
+                //entering a subgraph: continue through every matching inner graph/input
+                if (node.type === "graph/subgraph" && !shellPass) {
+                    var name = node.inputs[slot].name;
+                    var inputs = findBoundaryNodes(node, "graph/input", name);
+                    for (var i = 0; i < inputs.length; ++i) {
+                        var reason = walkOutput(inputs[i], 0, seenType);
+                        if (reason) {
+                            return reason;
+                        }
+                    }
+                    //no inner graph/input connected: the shell declaration is the whole path
+                    return null;
+                }
+
+                //normal compute node input is a terminal, no type conversion is inferred
+                return null;
+            }
+
+            //the anchor is the concrete type actually feeding the origin slot;
+            //a wildcard-only origin leaves it null (free fan-out while unconnected)
+            var anchor = traceOriginConcrete(originNode, originSlot);
+            if (anchor === "__conflict__") {
+                return {
+                    ok: false,
+                    reason: "incompatible types already feed this boundary output"
+                };
+            }
+            resetVisited();
+            var reason = walkOutput(originNode, originSlot, anchor);
+            if (reason) {
+                return { ok: false, reason: reason };
+            }
+            resetVisited();
+            reason = walkInput(targetNode, targetSlot, anchor, false);
+            if (reason) {
+                return { ok: false, reason: reason };
+            }
+            return { ok: true, reason: null };
+        },
+
+        /**
          * Register a string in the search box so when the user types it it will recommend this node
          * @method registerSearchboxExtra
          * @param {String} node_type the node recommended
@@ -2174,6 +2604,198 @@
         if (node) {
             node.disconnectInput(link.target_slot);
         }
+    };
+
+    /**
+     * Moves the target input of an existing link of this graph, keeping the
+     * same LLink object, id and cached data. Only the target side changes.
+     *
+     * @method reconnectLink
+     * @param {Number} linkId id of the link to move
+     * @param {Number} targetNodeId id of the node receiving the link
+     * @param {Number} targetSlot input slot index on the target node
+     * @return {Object} { ok: Boolean, reason: String|null }
+     */
+    LGraph.prototype.reconnectLink = function(linkId, targetNodeId, targetSlot) {
+        var link = this.links[linkId];
+        if (!link) {
+            return { ok: false, reason: "link not found in the current graph" };
+        }
+
+        var targetNode = this.getNodeById(targetNodeId);
+        if (!targetNode) {
+            return { ok: false, reason: "target node not found in the current graph" };
+        }
+        if (
+            !targetNode.inputs ||
+            targetSlot === null ||
+            targetSlot === undefined ||
+            targetSlot < 0 ||
+            targetSlot >= targetNode.inputs.length
+        ) {
+            return { ok: false, reason: "target input slot not found" };
+        }
+
+        //rewiring to the very same place is a successful no-op
+        if (link.target_id === targetNode.id && link.target_slot === targetSlot) {
+            return { ok: true, reason: null };
+        }
+
+        var originNode = this.getNodeById(link.origin_id);
+        if (
+            !originNode ||
+            !originNode.outputs ||
+            link.origin_slot >= originNode.outputs.length
+        ) {
+            return { ok: false, reason: "origin output of the link no longer exists" };
+        }
+
+        var output = originNode.outputs[link.origin_slot];
+        var targetInput = targetNode.inputs[targetSlot];
+
+        //an input occupied by a different link is never displaced
+        if (targetInput.link != null && targetInput.link !== link.id) {
+            return { ok: false, reason: "target input is already connected to another link" };
+        }
+
+        if (
+            !LiteGraph.isSimpleDataSlotType(output.type) ||
+            !LiteGraph.isSimpleDataSlotType(targetInput.type)
+        ) {
+            if (
+                output.type === LiteGraph.EVENT ||
+                targetInput.type === LiteGraph.EVENT ||
+                output.type === LiteGraph.ACTION ||
+                targetInput.type === LiteGraph.ACTION
+            ) {
+                return {
+                    ok: false,
+                    reason: "event/action ports are not supported by reconnectLink"
+                };
+            }
+            return {
+                ok: false,
+                reason: "comma-separated union types are not supported by reconnectLink"
+            };
+        }
+
+        //cross-boundary type validation before anything is touched
+        var check = LiteGraph.checkCrossBoundaryConnection(
+            originNode,
+            link.origin_slot,
+            targetNode,
+            targetSlot
+        );
+        if (!check.ok) {
+            return check;
+        }
+
+        //veto callbacks run first, so a rejection leaves every reference intact
+        if (targetNode.onConnectInput) {
+            if (
+                targetNode.onConnectInput(
+                    targetSlot,
+                    output.type,
+                    output,
+                    originNode,
+                    link.origin_slot
+                ) === false
+            ) {
+                return {
+                    ok: false,
+                    reason: "target node rejected the connection (onConnectInput returned false)"
+                };
+            }
+        }
+        if (originNode.onConnectOutput) {
+            if (
+                originNode.onConnectOutput(
+                    link.origin_slot,
+                    targetInput.type,
+                    targetInput,
+                    targetNode,
+                    targetSlot
+                ) === false
+            ) {
+                return {
+                    ok: false,
+                    reason: "origin node rejected the connection (onConnectOutput returned false)"
+                };
+            }
+        }
+
+        this.beforeChange();
+
+        var oldTarget = this.getNodeById(link.target_id);
+        var oldSlot = link.target_slot;
+        var oldInput =
+            oldTarget && oldTarget.inputs ? oldTarget.inputs[oldSlot] : null;
+        if (oldInput && oldInput.link === link.id) {
+            oldInput.link = null;
+        }
+
+        //migrate the same LLink instance to the new target
+        link.target_id = targetNode.id;
+        link.target_slot = targetSlot;
+        if (LiteGraph.isWildcardSlotType(link.type)) {
+            link.type = targetInput.type || output.type || link.type;
+        }
+        targetInput.link = link.id;
+
+        this._version++;
+
+        //callbacks observe the already completed topology; the other fan-out
+        //links of the origin output are never rebuilt
+        if (oldTarget && oldTarget.onConnectionsChange) {
+            oldTarget.onConnectionsChange(
+                LiteGraph.INPUT,
+                oldSlot,
+                false,
+                link,
+                oldInput || targetInput
+            );
+        }
+        if (targetNode.onConnectionsChange) {
+            targetNode.onConnectionsChange(
+                LiteGraph.INPUT,
+                targetSlot,
+                true,
+                link,
+                targetInput
+            );
+        }
+        if (originNode.onConnectionsChange) {
+            originNode.onConnectionsChange(
+                LiteGraph.OUTPUT,
+                link.origin_slot,
+                true,
+                link,
+                output
+            );
+        }
+        if (this.onNodeConnectionChange) {
+            if (oldTarget) {
+                this.onNodeConnectionChange(LiteGraph.INPUT, oldTarget, oldSlot);
+            }
+            this.onNodeConnectionChange(
+                LiteGraph.INPUT,
+                targetNode,
+                targetSlot,
+                originNode,
+                link.origin_slot
+            );
+            this.onNodeConnectionChange(
+                LiteGraph.OUTPUT,
+                originNode,
+                link.origin_slot,
+                targetNode,
+                targetSlot
+            );
+        }
+
+        this.afterChange();
+        this.connectionChange(originNode, link);
+        return { ok: true, reason: null };
     };
 
     //save and recover app state ***************************************
@@ -3905,9 +4527,15 @@
         out[2] = isCollapsed ?
             (this._collapsed_width || LiteGraph.NODE_COLLAPSED_WIDTH) + right_offset :
             nodeSize[0] + right_offset;
-        out[3] = isCollapsed ?
-            LiteGraph.NODE_TITLE_HEIGHT + bottom_offset :
-            nodeSize[1] + LiteGraph.NODE_TITLE_HEIGHT + bottom_offset;
+        if (isCollapsed && this.type === "graph/subgraph") {
+            //the compact panel must cover the title plus every slot row
+            var panel_layout = this.getCollapsedPanelLayout();
+            out[3] = panel_layout.height + bottom_offset;
+        } else {
+            out[3] = isCollapsed ?
+                LiteGraph.NODE_TITLE_HEIGHT + bottom_offset :
+                nodeSize[1] + LiteGraph.NODE_TITLE_HEIGHT + bottom_offset;
+        }
 
         if (this.onBounding) {
             this.onBounding(out);
@@ -3931,15 +4559,20 @@
         }
         if (this.flags && this.flags.collapsed) {
             //if ( distance([x,y], [this.pos[0] + this.size[0]*0.5, this.pos[1] + this.size[1]*0.5]) < LiteGraph.NODE_COLLAPSED_RADIUS)
+            var collapsed_width =
+                this._collapsed_width || LiteGraph.NODE_COLLAPSED_WIDTH;
+            var collapsed_height = LiteGraph.NODE_TITLE_HEIGHT;
+            if (this.type === "graph/subgraph") {
+                collapsed_height = this.getCollapsedPanelLayout().height;
+            }
             if (
                 isInsideRectangle(
                     x,
                     y,
                     this.pos[0] - margin,
                     this.pos[1] - LiteGraph.NODE_TITLE_HEIGHT - margin,
-                    (this._collapsed_width || LiteGraph.NODE_COLLAPSED_WIDTH) +
-                        2 * margin,
-                    LiteGraph.NODE_TITLE_HEIGHT + 2 * margin
+                    collapsed_width + 2 * margin,
+                    collapsed_height + 2 * margin
                 )
             ) {
                 return true;
@@ -4390,6 +5023,30 @@
 			//console.debug("valid connection",output.type, input.type);
 		}
 
+        //strict cross-boundary type validation on the supported simple data
+        //ports; event and comma-union ports keep the legacy connect behaviour.
+        //This runs before any existing input link is disconnected.
+        var boundary_input = target_node.inputs[target_slot];
+        if (
+            boundary_input &&
+            LiteGraph.isSimpleDataSlotType(output.type) &&
+            LiteGraph.isSimpleDataSlotType(boundary_input.type)
+        ) {
+            var boundary_check = LiteGraph.checkCrossBoundaryConnection(
+                this,
+                slot,
+                target_node,
+                target_slot
+            );
+            if (!boundary_check.ok) {
+                this.setDirtyCanvas(false, true);
+                if (changed) {
+                    this.graph.connectionChange(this, link_info);
+                }
+                return null;
+            }
+        }
+
         //allows nodes to block connection, callback
         if (target_node.onConnectInput) {
             if ( target_node.onConnectInput(target_slot, output.type, output, this, slot) === false ) {
@@ -4744,6 +5401,49 @@
     };
 
     /**
+     * Collapsed subgraph panels render every input/output slot as a labeled
+     * row. This single layout is shared by drawNode, getConnectionPos,
+     * getSlotInPosition, getBounding, hit testing and connection drop points so
+     * they always agree after zoom/pan or serialization.
+     * @method getCollapsedPanelLayout
+     * @return {Object} { width, rows, inputRows, outputRows, titleHeight, slotHeight, height }
+     */
+    LGraphNode.prototype.getCollapsedPanelLayout = function() {
+        var titleHeight = LiteGraph.NODE_TITLE_HEIGHT;
+        var slotHeight = LiteGraph.NODE_SLOT_HEIGHT;
+        var inputCount = this.inputs ? this.inputs.length : 0;
+        var outputCount = this.outputs ? this.outputs.length : 0;
+        var rows = Math.max(inputCount, outputCount, 1);
+        var width = this._collapsed_width || LiteGraph.NODE_COLLAPSED_WIDTH;
+        var height = titleHeight + rows * slotHeight;
+
+        function rowY(index) {
+            //center of the nth row relative to node.pos (title bar sits above y=0)
+            return (index + 0.5) * slotHeight;
+        }
+
+        var inputRows = new Array(inputCount);
+        for (var i = 0; i < inputCount; ++i) {
+            inputRows[i] = rowY(i);
+        }
+        var outputRows = new Array(outputCount);
+        for (var j = 0; j < outputCount; ++j) {
+            outputRows[j] = rowY(j);
+        }
+
+        return {
+            width: width,
+            rows: rows,
+            inputRows: inputRows,
+            outputRows: outputRows,
+            titleHeight: titleHeight,
+            slotHeight: slotHeight,
+            height: height,
+            rowY: rowY
+        };
+    };
+
+    /**
      * returns the center of a connection point in canvas coords
      * @method getConnectionPos
      * @param {boolean} is_input true if if a input slot, false if it is an output
@@ -4775,6 +5475,25 @@
                     out[1] = this.pos[1] - LiteGraph.NODE_TITLE_HEIGHT;
                 } else {
                     out[1] = this.pos[1];
+                }
+            } else if (this.type === "graph/subgraph") {
+                //compact interface panel: every slot gets its own row
+                if (slot_number && slot_number.constructor === String) {
+                    slot_number = is_input
+                        ? this.findInputSlot(slot_number)
+                        : this.findOutputSlot(slot_number);
+                }
+                var layout = this.getCollapsedPanelLayout();
+                if (is_input) {
+                    out[0] = this.pos[0];
+                    out[1] =
+                        this.pos[1] +
+                        layout.inputRows[slot_number];
+                } else {
+                    out[0] = this.pos[0] + layout.width;
+                    out[1] =
+                        this.pos[1] +
+                        layout.outputRows[slot_number];
                 }
             } else {
                 if (is_input) {
@@ -5375,6 +6094,9 @@ LGraphNode.prototype.executeAction = function(action)
         this.multi_select = false; //allow selecting multi nodes without pressing extra keys
         this.allow_searchbox = true;
         this.allow_reconnect_links = true; //allows to change a connection with having to redo it again
+        //identity-preserving rewire gesture (drag from a connected input slot)
+        this.reconnect_drag = null; //{ linkId, nodeId, slot, signature }
+        this.last_reconnect_result = null; //{ ok, reason } of the last drop attempt
 		this.align_to_grid = false; //snap to grid
 
         this.drag_mode = false;
@@ -6034,9 +6756,10 @@ LGraphNode.prototype.executeAction = function(action)
                 } //if it wasn't selected?
 
                 //not dragging mouse to connect two slots
-                if ( this.allow_interaction && !this.connecting_node && !node.flags.collapsed && !this.live_mode ) {
+                if ( this.allow_interaction && !this.connecting_node && (!node.flags.collapsed || node.type === "graph/subgraph") && !this.live_mode ) {
                     //Search for corner for resize
                     if ( !skip_action &&
+                        !node.flags.collapsed &&
                         node.resizable !== false &&
                         isInsideRectangle( e.canvasX,
                             e.canvasY,
@@ -6132,25 +6855,40 @@ LGraphNode.prototype.executeAction = function(action)
                                         }
 
                                         if (
-                                            this.allow_reconnect_links ||
-											//this.move_destination_link_without_shift ||
-                                            e.shiftKey
+                                            !LiteGraph.click_do_break_link_to &&
+                                            link_info &&
+                                            (this.allow_reconnect_links || e.shiftKey)
                                         ) {
-                                            if (!LiteGraph.click_do_break_link_to){
-                                                node.disconnectInput(i);
-                                            }
-                                            this.connecting_node = this.graph._nodes_by_id[
+                                            //identity-preserving rewire: the original
+                                            //link stays in the graph until a valid drop
+                                            var origin_node = this.graph._nodes_by_id[
                                                 link_info.origin_id
                                             ];
-                                            this.connecting_slot =
-                                                link_info.origin_slot;
-                                            this.connecting_output = this.connecting_node.outputs[
-                                                this.connecting_slot
-                                            ];
-                                            this.connecting_pos = this.connecting_node.getConnectionPos( false, this.connecting_slot );
-                                            
-                                            this.dirty_bgcanvas = true;
-                                            skip_action = true;
+                                            if (
+                                                origin_node &&
+                                                origin_node.outputs &&
+                                                origin_node.outputs[link_info.origin_slot]
+                                            ) {
+                                                this.connecting_node = origin_node;
+                                                this.connecting_slot = link_info.origin_slot;
+                                                this.connecting_output =
+                                                    origin_node.outputs[link_info.origin_slot];
+                                                this.connecting_output.slot_index =
+                                                    link_info.origin_slot;
+                                                this.connecting_pos = origin_node.getConnectionPos(
+                                                    false,
+                                                    link_info.origin_slot
+                                                );
+                                                this.reconnect_drag =
+                                                    this.startReconnectDrag(
+                                                        link_info,
+                                                        node,
+                                                        i
+                                                    );
+                                                this.last_reconnect_result = null;
+                                                this.dirty_bgcanvas = true;
+                                                skip_action = true;
+                                            }
                                         }
 
                                         
@@ -6469,6 +7207,14 @@ LGraphNode.prototype.executeAction = function(action)
         //get node over
         var node = this.graph.getNodeOnPos(e.canvasX,e.canvasY,this.visible_nodes);
 
+        //an in-flight rewire whose endpoint was deleted or renumbered is
+        //cancelled regardless of what is under the cursor
+        if (this.reconnect_drag && !this.isReconnectDragValid()) {
+            this.cancelReconnectDrag("the original port changed during the drag");
+            e.preventDefault();
+            return false;
+        }
+
         if (this.dragging_rectangle)
 		{
             this.dragging_rectangle[2] = e.canvasX - this.dragging_rectangle[0];
@@ -6541,7 +7287,16 @@ LGraphNode.prototype.executeAction = function(action)
 
                 //if dragging a link
                 if (this.connecting_node) {
-                    
+
+                    //a stale rewire gesture (deleted port/link) never reaches a drop
+                    if (this.reconnect_drag && !this.isReconnectDragValid()) {
+                        this.cancelReconnectDrag(
+                            "the original port changed during the drag"
+                        );
+                        e.preventDefault();
+                        return false;
+                    }
+
                     if (this.connecting_output){
                         
                         var pos = this._highlight_input || [0, 0]; //to store the output of isOverNodeInput
@@ -6554,7 +7309,34 @@ LGraphNode.prototype.executeAction = function(action)
                             var slot = this.isOverNodeInput( node, e.canvasX, e.canvasY, pos );
                             if (slot != -1 && node.inputs[slot]) {
                                 var slot_type = node.inputs[slot].type;
-                                if ( LiteGraph.isValidConnection( this.connecting_output.type, slot_type ) ) {
+                                var highlight_ok = LiteGraph.isValidConnection(
+                                    this.connecting_output.type,
+                                    slot_type
+                                );
+                                //the rewire preview must match the drop check,
+                                //including occupancy and cross-boundary types
+                                if (highlight_ok && this.reconnect_drag) {
+                                    var occupied =
+                                        node.inputs[slot].link != null &&
+                                        node.inputs[slot].link !==
+                                            this.reconnect_drag.linkId;
+                                    if (occupied) {
+                                        highlight_ok = false;
+                                    } else if (
+                                        LiteGraph.isSimpleDataSlotType(
+                                            this.connecting_output.type
+                                        ) &&
+                                        LiteGraph.isSimpleDataSlotType(slot_type)
+                                    ) {
+                                        highlight_ok = LiteGraph.checkCrossBoundaryConnection(
+                                            this.connecting_node,
+                                            this.connecting_slot,
+                                            node,
+                                            slot
+                                        ).ok;
+                                    }
+                                }
+                                if ( highlight_ok ) {
                                     this._highlight_input = pos;
 									this._highlight_input_slot = node.inputs[slot]; // XXX CHECK THIS
                                 }
@@ -6816,7 +7598,29 @@ LGraphNode.prototype.executeAction = function(action)
 
                 var connInOrOut = this.connecting_output || this.connecting_input;
                 var connType = connInOrOut.type;
-                
+
+                //identity-preserving rewire: the original link stays until a
+                //legal drop, otherwise the gesture is simply discarded
+                if (this.reconnect_drag) {
+                    if (!this.isReconnectDragValid()) {
+                        this.cancelReconnectDrag(
+                            "the original port changed during the drag"
+                        );
+                    } else {
+                        this.processReconnectDrop(e, node);
+                        this.reconnect_drag = null;
+                        this.clearConnectingState();
+                    }
+                    this.dirty_canvas = true;
+                    this.dirty_bgcanvas = true;
+                    this.graph.change();
+                    this.pointer_is_down = false;
+                    this.pointer_is_double = false;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    return false;
+                }
+
                 //node below mouse
                 if (node) {
                     
@@ -7134,6 +7938,141 @@ LGraphNode.prototype.executeAction = function(action)
         return -1;
     };
 
+    /* ***************************************************************
+     * Identity-preserving link rewire gesture
+     * ***************************************************************/
+
+    /**
+     * Captures the structural identity of the input being dragged away.
+     * Display-name/label changes do not cancel the gesture, but deleting the
+     * link, the node or a slot (which renumbers the remaining slots) does.
+     * @method startReconnectDrag
+     */
+    LGraphCanvas.prototype.startReconnectDrag = function(linkInfo, targetNode, targetSlot) {
+        var originNode = this.graph.getNodeById(linkInfo.origin_id);
+        return {
+            linkId: linkInfo.id,
+            nodeId: targetNode.id,
+            slot: targetSlot,
+            slotObject: targetNode.inputs[targetSlot],
+            originSlotObject:
+                originNode && originNode.outputs
+                    ? originNode.outputs[linkInfo.origin_slot]
+                    : null
+        };
+    };
+
+    /**
+     * The gesture is only valid while every captured object still occupies the
+     * same slot index and the original LLink is still present in the graph.
+     * @method isReconnectDragValid
+     */
+    LGraphCanvas.prototype.isReconnectDragValid = function() {
+        var drag = this.reconnect_drag;
+        if (!drag || !this.graph) {
+            return false;
+        }
+        var link = this.graph.links[drag.linkId];
+        if (!link) {
+            return false;
+        }
+        var node = this.graph.getNodeById(drag.nodeId);
+        if (!node || !node.inputs || node.inputs[drag.slot] !== drag.slotObject) {
+            return false;
+        }
+        if (node.inputs[drag.slot].link !== drag.linkId) {
+            return false;
+        }
+        var origin = this.graph.getNodeById(link.origin_id);
+        if (
+            !origin ||
+            !origin.outputs ||
+            !origin.outputs[link.origin_slot] ||
+            origin.outputs[link.origin_slot] !== drag.originSlotObject
+        ) {
+            return false;
+        }
+        return true;
+    };
+
+    /**
+     * Clears the transient connecting state without touching the original link.
+     * @method clearConnectingState
+     */
+    LGraphCanvas.prototype.clearConnectingState = function() {
+        this.connecting_output = null;
+        this.connecting_input = null;
+        this.connecting_pos = null;
+        this.connecting_node = null;
+        this.connecting_slot = -1;
+        this._highlight_input = null;
+        this._highlight_input_slot = null;
+        this._highlight_output = null;
+    };
+
+    /**
+     * Aborts a rewire gesture; the existing link stays untouched.
+     * @method cancelReconnectDrag
+     */
+    LGraphCanvas.prototype.cancelReconnectDrag = function(reason) {
+        this.reconnect_drag = null;
+        this.last_reconnect_result = {
+            ok: false,
+            reason: reason || "reconnect gesture cancelled"
+        };
+        this.clearConnectingState();
+        this.dirty_canvas = true;
+        this.dirty_bgcanvas = true;
+    };
+
+    /**
+     * Resolves a rewire drop: only a legal free input commits reconnectLink,
+     * anything else (empty space, incompatible, occupied, stale gesture)
+     * leaves the original link in place and records a displayable reason.
+     * @method processReconnectDrop
+     */
+    LGraphCanvas.prototype.processReconnectDrop = function(e, node) {
+        if (!this.isReconnectDragValid()) {
+            this.reconnect_drag = null;
+            this.clearConnectingState();
+            return;
+        }
+        var drag = this.reconnect_drag;
+        var linkId = drag.linkId;
+
+        if (!node) {
+            this.last_reconnect_result = {
+                ok: false,
+                reason: "dropped outside of any node, original link kept"
+            };
+            return;
+        }
+
+        var slot = this.isOverNodeInput(node, e.canvasX, e.canvasY);
+        if (slot === -1) {
+            this.last_reconnect_result = {
+                ok: false,
+                reason: "dropped outside of an input slot, original link kept"
+            };
+            return;
+        }
+
+        var input = node.inputs[slot];
+        if (input.link != null && input.link !== linkId) {
+            this.last_reconnect_result = {
+                ok: false,
+                reason: "target input is already connected to another link"
+            };
+            return;
+        }
+
+        this.last_reconnect_result = this.graph.reconnectLink(
+            linkId,
+            node.id,
+            slot
+        );
+    };
+
     /**
      * process a key event
      * @method processKey
@@ -7161,6 +8100,12 @@ LGraphNode.prototype.executeAction = function(action)
                 //esc
                 if(this.node_panel) this.node_panel.close();
                 if(this.options_panel) this.options_panel.close();
+                //abort any connection drag; an in-flight rewire keeps its link
+                if (this.reconnect_drag) {
+                    this.cancelReconnectDrag("reconnect cancelled with Escape");
+                } else if (this.connecting_node) {
+                    this.clearConnectingState();
+                }
                 block_default = true;
             }
 
@@ -8600,6 +9545,13 @@ LGraphNode.prototype.executeAction = function(action)
                 size[0] = node._collapsed_width;
                 size[1] = 0;
             }
+            //collapsed subgraphs keep their compact interface panel geometry
+            if (node.type === "graph/subgraph") {
+                var panel = node.getCollapsedPanelLayout();
+                size[0] = panel.width;
+                node._collapsed_width = panel.width;
+                size[1] = panel.rows * panel.slotHeight;
+            }
         }
 
         if (node.clip_area) {
@@ -8881,6 +9833,9 @@ LGraphNode.prototype.executeAction = function(action)
                 );
             }
         } else if (this.render_collapsed_slots) {
+            if (node.type === "graph/subgraph") {
+                this.drawCollapsedSubgraphPanel(node, ctx);
+            } else {
             //if collapsed
             var input_slot = null;
             var output_slot = null;
@@ -8957,6 +9912,7 @@ LGraphNode.prototype.executeAction = function(action)
                 ctx.fill();
                 //ctx.stroke();
             }
+            }
         }
 
         if (node.clip_area) {
@@ -8964,6 +9920,110 @@ LGraphNode.prototype.executeAction = function(action)
         }
 
         ctx.globalAlpha = 1.0;
+    };
+
+    /**
+     * Draws the compact interface panel of a collapsed subgraph: every input
+     * and output slot occupies its own row on the matching side. The geometry
+     * is exactly getCollapsedPanelLayout()/getConnectionPos() so hit testing
+     * and drop points always agree.
+     * @method drawCollapsedSubgraphPanel
+     */
+    LGraphCanvas.prototype.drawCollapsedSubgraphPanel = function(node, ctx) {
+        var layout = node.getCollapsedPanelLayout();
+        var editor_alpha = this.editor_alpha;
+        var slot_pos = new Float32Array(2);
+
+        function drawDot(x, y, slot) {
+            ctx.beginPath();
+            if (
+                slot.type === LiteGraph.EVENT ||
+                slot.shape === LiteGraph.BOX_SHAPE
+            ) {
+                ctx.rect(x - 7 + 0.5, y - 4, 14, 8);
+            } else if (slot.shape === LiteGraph.ARROW_SHAPE) {
+                ctx.moveTo(x + 8, y);
+                ctx.lineTo(x - 4, y - 4);
+                ctx.lineTo(x - 4, y + 4);
+                ctx.closePath();
+            } else {
+                ctx.arc(x, y, 4, 0, Math.PI * 2);
+            }
+            ctx.fill();
+        }
+
+        ctx.font = this.inner_text_font;
+        ctx.textAlign = "left";
+        ctx.lineWidth = 1;
+
+        //row separators make every interface row visible even when unconnected
+        ctx.globalAlpha = 0.25 * editor_alpha;
+        ctx.strokeStyle = "#000";
+        for (var r = 0; r <= layout.rows; ++r) {
+            var sepY = r * layout.slotHeight;
+            ctx.beginPath();
+            ctx.moveTo(0, sepY + 0.5);
+            ctx.lineTo(layout.width, sepY + 0.5);
+            ctx.stroke();
+        }
+        ctx.globalAlpha = editor_alpha;
+
+        if (node.inputs) {
+            for (var i = 0; i < node.inputs.length; ++i) {
+                var input = node.inputs[i];
+                var pos = node.getConnectionPos(true, i, slot_pos);
+                var x = pos[0] - node.pos[0];
+                var y = pos[1] - node.pos[1];
+                ctx.globalAlpha =
+                    this.connecting_output &&
+                    !LiteGraph.isValidConnection(input.type, this.connecting_output.type)
+                        ? 0.4 * editor_alpha
+                        : editor_alpha;
+                ctx.fillStyle =
+                    input.link != null
+                        ? input.color_on ||
+                          this.default_connection_color.input_on
+                        : input.color_off ||
+                          this.default_connection_color_byTypeOff[input.type] ||
+                          this.default_connection_color.input_off;
+                drawDot(x, y, input);
+                ctx.fillStyle = LiteGraph.NODE_TEXT_COLOR;
+                ctx.fillText(
+                    String(input.label || input.name || ""),
+                    8,
+                    y + layout.slotHeight * 0.35
+                );
+            }
+        }
+
+        if (node.outputs) {
+            for (var j = 0; j < node.outputs.length; ++j) {
+                var output = node.outputs[j];
+                var opos = node.getConnectionPos(false, j, slot_pos);
+                var ox = opos[0] - node.pos[0];
+                var oy = opos[1] - node.pos[1];
+                ctx.globalAlpha = editor_alpha;
+                ctx.fillStyle =
+                    output.links && output.links.length
+                        ? output.color_on ||
+                          this.default_connection_color.output_on
+                        : output.color_off ||
+                          this.default_connection_color_byTypeOff[output.type] ||
+                          this.default_connection_color.output_off;
+                drawDot(ox, oy, output);
+                ctx.fillStyle = LiteGraph.NODE_TEXT_COLOR;
+                var label = String(output.label || output.name || "");
+                ctx.textAlign = "right";
+                ctx.fillText(
+                    label,
+                    layout.width - 8,
+                    oy + layout.slotHeight * 0.35
+                );
+                ctx.textAlign = "left";
+            }
+        }
+
+        ctx.globalAlpha = editor_alpha;
     };
 
 	//used by this.over_link_center

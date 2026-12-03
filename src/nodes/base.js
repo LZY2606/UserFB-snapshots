@@ -177,13 +177,10 @@
     // }
     Subgraph.prototype.onMouseDown = function (e, localpos, graphcanvas) {
         var y = this.size[1] - LiteGraph.NODE_TITLE_HEIGHT + 0.5;
-        console.log(0)
         if (localpos[1] > y) {
             if (localpos[0] < this.size[0] / 2) {
-                console.log(1)
                 graphcanvas.showSubgraphPropertiesDialog(this);
             } else {
-                console.log(2)
                 graphcanvas.showSubgraphPropertiesDialogRight(this);
             }
         }
