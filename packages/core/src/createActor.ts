@@ -22,8 +22,18 @@ import {
   bookSessionId,
   Clock,
   createRuntimeSystem,
-  resolveActorId
+  resolveActorId,
+  type SuspendedTimer
 } from './system.ts';
+import {
+  PauseQueueOverflowError,
+  collectActorSubtree,
+  isActorPaused,
+  normalizePauseOptions,
+  readPauseOverflowHandler,
+  readPauseQueueLimit,
+  resolvePauseConfig
+} from './pause.ts';
 
 // those are needed to make JSDoc `@link` work properly
 // oxlint-disable no-unused-vars
@@ -60,7 +70,9 @@ import type {
   ActorLogicTransitionResult,
   LogicalTimer,
   ReservedMachineEvent,
-  SerializedActorRef
+  SerializedActorRef,
+  PauseOptions,
+  PauseQueueOverflowHandler
 } from './types.ts';
 import { getTimerKey } from './timerKey.ts';
 import {
@@ -244,6 +256,38 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   >;
   private _mailboxStarted = false;
 
+  /**
+   * Whether this actor itself requested a pause via {@link Actor.pause}.
+   * Pauses requested by an ancestor are derived through the parent chain;
+   * this flag is the actor's own independent pause and survives a parent's
+   * resume.
+   *
+   * @internal
+   */
+  public _ownPaused = false;
+  /**
+   * Delivery gate: while `true`, `_send` buffers events in
+   * {@link _pauseQueue} instead of the live mailbox. Maintained by
+   * `_reconcilePause` for the actor and its covered tree.
+   */
+  private _pauseGate = false;
+  /** Bounded FIFO of events received while the actor is paused. */
+  private _pauseQueue: Array<ActorMailboxEvent<EventFromLogic<TLogic>>> | null =
+    null;
+  /** Maximum number of events retained in {@link _pauseQueue}. */
+  private _pauseQueueLimit: number = Number.POSITIVE_INFINITY;
+  /** Dedicated overflow reporter configured via options or `pause()`. */
+  private _pauseOverflowHandler: PauseQueueOverflowHandler | undefined;
+  /** Overflow listeners registered via {@link Actor.onQueueOverflow}. */
+  private _pauseOverflowListeners?: Set<
+    (error: PauseQueueOverflowError) => void
+  >;
+  /**
+   * Timers disarmed when this actor entered the paused state, with their
+   * remaining durations. `null` means pause machinery is not engaged.
+   */
+  private _suspendedTimers: readonly SuspendedTimer[] | null = null;
+
   private observers?: Set<Observer<SnapshotFrom<TLogic>>>;
   /** Whether a consumer subscribed to this actor's error after it errored. */
   private _errorObserved = false;
@@ -411,6 +455,10 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     this.options = resolvedOptions as ActorOptions<TLogic> &
       typeof defaultOptions;
     this.src = resolvedOptions.src ?? logic;
+
+    const pauseConfig = resolvePauseConfig(resolvedOptions);
+    this._pauseQueueLimit = pauseConfig.limit;
+    this._pauseOverflowHandler = pauseConfig.handler;
     if (resolvedOptions.simulate === true) {
       this.simulate = {
         childDone: ({ id, output }) => this._simulateChildDone(id, output)
@@ -943,6 +991,235 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     }
   }
 
+  /**
+   * Pauses this actor and its entire descendant tree without stopping it.
+   *
+   * The current snapshot (state), child actors and registered delayed
+   * transitions are all retained. The actor's timers are disarmed and their
+   * remaining durations recorded, so advancing the clock (including a
+   * {@link SimulatedClock}) while paused does not move the actor's logical
+   * time forward. Events sent to any actor in the paused tree enter a
+   * bounded FIFO per actor instead of being processed.
+   *
+   * Pausing a parent covers the whole subtree; a child that paused itself
+   * stays paused when the parent is resumed (see {@link Actor.resume}).
+   *
+   * Pass `{ queueLimit }` (or a number) to override the configured FIFO
+   * capacity for this pause session.
+   *
+   * @returns This actor, for chaining.
+   */
+  public pause(options?: PauseOptions | number): this {
+    if (this._processingStatus === ProcessingStatus.Stopped) {
+      return this;
+    }
+    if (options !== undefined) {
+      const normalizedOptions = normalizePauseOptions(options);
+      const limit = readPauseQueueLimit(normalizedOptions);
+      if (limit !== undefined) {
+        this._pauseQueueLimit = limit;
+      }
+      const handler = readPauseOverflowHandler(normalizedOptions);
+      if (handler) {
+        this._pauseOverflowHandler = handler;
+      }
+    }
+    this._ownPaused = true;
+    this._reconcilePauseTree();
+    return this;
+  }
+
+  /**
+   * Resumes this actor after {@link Actor.pause} and reconciles its
+   * descendant tree.
+   *
+   * For each released actor, the bounded FIFO is drained in arrival order
+   * through the normal mailbox first; only then are the suspended timers
+   * re-armed with their preserved remaining durations. Already-started
+   * invokes and state entry actions are never re-executed because pause
+   * never stops or recreates actors.
+   *
+   * Clearing a parent's pause does not clear a descendant's own pause.
+   *
+   * @returns This actor, for chaining.
+   */
+  public resume(): this {
+    if (this._processingStatus === ProcessingStatus.Stopped) {
+      return this;
+    }
+    this._ownPaused = false;
+    this._reconcilePauseTree();
+    return this;
+  }
+
+  /**
+   * Whether this actor is currently paused — either by its own
+   * {@link Actor.pause} call or by a paused ancestor.
+   */
+  public isPaused(): boolean {
+    return isActorPaused(this);
+  }
+
+  /** Whether this actor is currently effectively paused. */
+  public get paused(): boolean {
+    return isActorPaused(this);
+  }
+
+  /** The number of events currently held in this actor's paused FIFO. */
+  public getPauseQueueSize(): number {
+    return this._pauseQueue?.length ?? 0;
+  }
+
+  /**
+   * Registers a handler for `PauseQueueOverflowError`s reported while this
+   * actor's pause queue is full. The returned subscription unregisters it.
+   */
+  public onQueueOverflow(handler: PauseQueueOverflowHandler): Subscription {
+    (this._pauseOverflowListeners ??= new Set()).add(
+      handler as (error: PauseQueueOverflowError) => void
+    );
+    return {
+      unsubscribe: () => {
+        this._pauseOverflowListeners?.delete(
+          handler as (error: PauseQueueOverflowError) => void
+        );
+      }
+    };
+  }
+
+  /** @internal Reconciles pause engagement for this actor and its subtree. */
+  public _reconcilePauseTree(): void {
+    for (const actor of collectActorSubtree(this)) {
+      (actor as Actor<AnyActorLogic>)._reconcilePause();
+    }
+  }
+
+  /** @internal Engages or releases pause machinery for this one actor. */
+  public _reconcilePause(): void {
+    if (this._processingStatus === ProcessingStatus.Stopped) {
+      this._discardPauseState();
+      return;
+    }
+    if (isActorPaused(this)) {
+      this._engagePause();
+    } else {
+      this._releasePause();
+    }
+  }
+
+  private _engagePause(): void {
+    this._pauseGate = true;
+    this._pauseQueue ??= [];
+    if (this._suspendedTimers === null) {
+      // Disarm this actor's armed timers and record their remaining time.
+      // Already-suspended timers (e.g. a self-paused child covered by a
+      // parent pause) are preserved.
+      this._suspendedTimers = this.system.suspendActorTimers(this);
+    }
+  }
+
+  private _releasePause(): void {
+    const queue = this._pauseQueue;
+    const suspended = this._suspendedTimers;
+    // Open the delivery gate before draining: events produced by the
+    // draining transitions (e.g. raised self-events) must enter the live
+    // mailbox and be processed in order rather than being re-buffered.
+    this._pauseGate = false;
+    this._pauseQueue = null;
+    this._suspendedTimers = null;
+
+    // 1) Process the bounded FIFO in arrival order through the regular
+    //    mailbox. Each enqueue flushes synchronously at rest; events
+    //    produced mid-transition chain behind the current item.
+    if (queue?.length) {
+      for (const item of queue) {
+        if (this._processingStatus === ProcessingStatus.Stopped) {
+          // A queued event terminated the actor; drop the remainder.
+          break;
+        }
+        this._enqueue(item);
+      }
+    }
+
+    if (this._processingStatus === ProcessingStatus.Stopped) {
+      return;
+    }
+
+    // 2) Let the delayed events re-enter scheduling with their remaining
+    //    durations. Timers cancelled by the FIFO drain are skipped inside
+    //    the system helper.
+    if (suspended?.length) {
+      this.system.resumeActorTimers(this, suspended);
+    }
+  }
+
+  /** @internal Drops all pause-held events and timer restorations. */
+  public _discardPauseState(): void {
+    this._pauseGate = false;
+    this._pauseQueue = null;
+    this._suspendedTimers = null;
+  }
+
+  private _enqueuePauseItem(
+    item: ActorMailboxEvent<EventFromLogic<TLogic>>
+  ): void {
+    const queue = (this._pauseQueue ??= []);
+    const limit = this._pauseQueueLimit;
+    if (queue.length >= limit) {
+      const error = new PauseQueueOverflowError({
+        actorId: this.id,
+        address: this.address,
+        limit: Number.isFinite(limit) ? limit : Number.MAX_SAFE_INTEGER,
+        queueSize: queue.length,
+        event: item.event as EventObject
+      });
+      this._reportPauseOverflow(error, item);
+      return;
+    }
+    queue.push(item);
+  }
+
+  private _reportPauseOverflow(
+    error: PauseQueueOverflowError,
+    item: ActorMailboxEvent<EventFromLogic<TLogic>>
+  ): void {
+    // XState's delivery-boundary error entry: rejected events become dead
+    // letters and reach `system.onRejectedEvent` / the `onRejectedEvent`
+    // createActor option.
+    try {
+      this.system.deadLetter(
+        item.sourceRef,
+        this as AnyActor,
+        error.event,
+        'pauseQueueOverflow',
+        { error }
+      );
+    } catch (reportError) {
+      reportUnhandledError(reportError);
+    }
+
+    let handled = false;
+    if (this._pauseOverflowHandler) {
+      handled = true;
+      safeCall(
+        this._pauseOverflowHandler as (arg: PauseQueueOverflowError) => void,
+        error
+      );
+    }
+    if (this._pauseOverflowListeners?.size) {
+      handled = true;
+      for (const listener of [...this._pauseOverflowListeners]) {
+        safeCall(listener, error);
+      }
+    }
+    // A system-level rejection listener is itself an explicit error entry.
+    if (!handled && !this.system._hasRejectionListeners?.()) {
+      // Fail fast: the caller's `send` surfaces the overflow explicitly;
+      // the event was not queued and nothing was silently dropped.
+      throw error;
+    }
+  }
+
   private _start(): this {
     if (this._processingStatus === ProcessingStatus.Running) {
       // Do not restart the service if it is already started
@@ -1101,6 +1378,14 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
 
     this._mailboxStarted = true;
     this.mailbox?.start();
+
+    if (isActorPaused(this)) {
+      // The actor was paused before (or during) start: initial entry effects
+      // have just armed this actor's timers, so suspend them now and keep
+      // the delivery gate closed until `resume()`.
+      this._suspendedTimers = null;
+      this._reconcilePause();
+    }
 
     return this;
   }
@@ -1374,13 +1659,23 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     if (this._processingStatus === ProcessingStatus.Stopped) {
       return this;
     }
+    // Stopping discards every pending pause recovery task for this actor:
+    // buffered events and suspended-timer restorations are never resumed.
+    this._discardPauseState();
     this.mailbox?.clear();
     if (this._processingStatus === ProcessingStatus.NotStarted) {
       this._processingStatus = ProcessingStatus.Stopped;
       this.system._unregister(this);
       return this;
     }
-    this._send({ type: XSTATE_STOP } as EventFromLogic<TLogic>);
+    // Enqueue the stop directly into the live mailbox: `_send` would route
+    // it into the pause FIFO while the gate is engaged. The stop transition
+    // tears down child actors recursively, including individually paused
+    // descendants whose own `_stop` takes this same forced path.
+    this._enqueue({
+      event: { type: XSTATE_STOP } as EventFromLogic<TLogic>,
+      sourceRef: undefined
+    });
     this.system._unregister(this);
 
     return this;
@@ -1502,6 +1797,9 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
     // Cancel all delayed events
     this.system.cancelAllTimers(this);
 
+    // Drop pause FIFO contents and suspended-timer restoration plans.
+    this._discardPauseState();
+
     // TODO: mailbox.reset
     this.mailbox?.clear();
     this.mailbox = undefined;
@@ -1526,6 +1824,13 @@ export class Actor<TLogic extends AnyActorLogic> implements ActorInstance<
   public _send(event: EventFromLogic<TLogic>, sourceRef?: AnyActor) {
     if (this._processingStatus === ProcessingStatus.Stopped) {
       this.system.deadLetter(sourceRef, this as AnyActor, event, 'stopped');
+      return;
+    }
+    if (this._pauseGate) {
+      // Paused: buffer into the bounded FIFO instead of entering the
+      // mailbox. `_stop` bypasses this gate via `_enqueue` directly so a
+      // paused actor can still be stopped.
+      this._enqueuePauseItem({ event, sourceRef });
       return;
     }
     this._enqueue({ event, sourceRef });

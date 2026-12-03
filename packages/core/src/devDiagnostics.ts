@@ -290,10 +290,32 @@ const ACTOR_OPTIONS = new Set([
   'inspect',
   'onRejectedEvent',
   'onUnhandledEvent',
+  'pauseQueueLimit',
+  'onPauseQueueOverflow',
   '_systemRef',
   '_sessionId',
   '_inert',
   '_restore'
+]);
+
+/**
+ * Accepted spellings of pause/resume configuration that are not part of the
+ * canonical option list shown in diagnostics. They keep the feature usable
+ * under common alternative naming without cluttering the supported-options
+ * message.
+ */
+const ACTOR_OPTION_ALIASES = new Set([
+  'queueLimit',
+  'limit',
+  'maxQueueSize',
+  'pauseQueueMaxSize',
+  'maxPauseQueueSize',
+  'queueMaxSize',
+  'maxPendingEvents',
+  'pause',
+  'onQueueOverflow',
+  'onPauseOverflow',
+  'onQueueOverflowError'
 ]);
 
 /**
@@ -303,7 +325,7 @@ const ACTOR_OPTIONS = new Set([
 export function diagnoseActorOptions(options: any): void {
   if (!options || typeof options !== 'object') return;
   for (const key of Object.keys(options)) {
-    if (ACTOR_OPTIONS.has(key)) continue;
+    if (ACTOR_OPTIONS.has(key) || ACTOR_OPTION_ALIASES.has(key)) continue;
     throw new Error(
       isDevelopment
         ? (REMOVED_ACTOR_OPTIONS[key] ??

@@ -45,6 +45,22 @@ interface ScheduledTimer {
   source: AnyActor;
 }
 
+/**
+ * A timer disarmed while its owning actor is paused. `remaining` is the
+ * unexpired portion of the delay at pause time; resuming re-arms the timer
+ * with exactly that duration so paused logical time does not count.
+ *
+ * @internal
+ */
+export interface SuspendedTimer {
+  /** The private scheduler id (`sessionId|serializedKey`). */
+  id: string;
+  /** The timer key used to re-schedule it. */
+  key: TimerKey;
+  /** Remaining delay in clock milliseconds at suspension time. */
+  remaining: number;
+}
+
 export interface Clock {
   /** Returns the clock's current time in milliseconds. */
   now?(): number;
@@ -294,6 +310,7 @@ export type EventRejectionReason =
   | 'internalEvent'
   | 'stopped'
   | 'missingTarget'
+  | 'pauseQueueOverflow'
   | (string & {});
 
 /**
@@ -548,6 +565,25 @@ export interface ActorSystem<
     _scheduledTimers: Record<string, ScheduledTimer>;
   };
   /**
+   * @internal Disarms every armed timer owned by `source` (used by
+   * `actor.pause()`) and returns the remaining duration of each. The
+   * scheduled-timer records are retained so cancellations and the snapshot
+   * view stay coherent.
+   */
+  suspendActorTimers: (source: AnyActor) => SuspendedTimer[];
+  /**
+   * @internal Re-arms timers suspended by {@link ActorSystem.suspendActorTimers}
+   * with their preserved remaining durations (used by `actor.resume()`).
+   * Timers whose records were cancelled while the pause queue drained are
+   * skipped.
+   */
+  resumeActorTimers: (
+    source: AnyActor,
+    timers: readonly SuspendedTimer[]
+  ) => void;
+  /** @internal Whether any rejected-event listeners are registered. */
+  _hasRejectionListeners?: () => boolean;
+  /**
    * Runtime identity shared by every snapshot view of this actor system.
    *
    * @internal
@@ -782,6 +818,59 @@ class RuntimeSystem<T extends ActorSystemInfo> implements ActorSystem<T> {
         this.cancel(actor, scheduledTimer.key);
       }
     }
+  }
+
+  public suspendActorTimers(source: AnyActor): SuspendedTimer[] {
+    const now = this._clock.now?.() ?? Date.now();
+    const suspended: SuspendedTimer[] = [];
+    for (const scheduledTimerId in this._snapshot._scheduledTimers) {
+      const id = scheduledTimerId as ScheduledTimerId;
+      const timer = this._snapshot._scheduledTimers[id];
+      if (!timer || timer.source !== source) {
+        continue;
+      }
+      // Disarm the underlying clock timeout so advancing a simulated (or
+      // wall) clock while paused cannot fire this timer.
+      const timeout = this._timerMap?.[id];
+      if (this._timerMap) {
+        delete this._timerMap[id];
+      }
+      if (timeout !== undefined) {
+        this._clock.clearTimeout(timeout);
+      }
+      suspended.push({
+        id: scheduledTimerId,
+        key: timer.key,
+        // Pause is entered between clock flushes, so live timers normally
+        // have positive remaining time; clamp defensively at zero.
+        remaining: Math.max(0, timer.dueAt - now)
+      });
+    }
+    return suspended;
+  }
+
+  public resumeActorTimers(
+    source: AnyActor,
+    timers: readonly SuspendedTimer[]
+  ): void {
+    for (const timer of timers) {
+      // The paused FIFO may have driven a transition that cancelled this
+      // timer; its record is then gone and re-arming would resurrect a
+      // dead timer.
+      if (
+        this._snapshot._scheduledTimers[timer.id as ScheduledTimerId] ===
+        undefined
+      ) {
+        continue;
+      }
+      // `schedule` replaces the record with a fresh deadline measured from
+      // the current clock time plus the preserved remaining duration.
+      this.schedule(source, timer.key, timer.remaining);
+    }
+  }
+
+  public _hasRejectionListeners(): boolean {
+    return !!this._rejectionListeners?.size;
   }
 
   // Delivers an event to the target actor. Used by both `_relay` (which also

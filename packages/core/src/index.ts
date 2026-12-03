@@ -146,6 +146,20 @@ export type {
 } from './inspection.ts';
 export { SimulatedClock } from './SimulatedClock.ts';
 export {
+  PauseQueueOverflowError,
+  QueueOverflowError,
+  PauseOverflowError,
+  PauseQueueFullError,
+  QueueFullError,
+  PauseQueueLimitError,
+  pauseActor,
+  resumeActor,
+  isActorPaused,
+  collectActorSubtree
+} from './pause.ts';
+// `PauseOptions` and `PauseQueueOverflowHandler` are exported via
+// `export type * from './types.ts'` below.
+export {
   initialSystemTransition,
   systemTransition,
   advanceSystemTime,

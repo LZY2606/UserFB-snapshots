@@ -1991,6 +1991,41 @@ export interface ActorRestoreHook {
   error?: (error: unknown) => any;
 }
 
+/**
+ * Options for pausing a co-located actor.
+ *
+ * @public
+ */
+export interface PauseOptions {
+  /**
+   * Maximum number of events held in the bounded FIFO while the actor is
+   * paused.
+   *
+   * Events sent while paused are buffered in arrival order and drained in
+   * that order when the actor resumes. When the queue is full, further
+   * sends report a `PauseQueueOverflowError` through the overflow entry
+   * points instead of being silently dropped.
+   *
+   * Defaults to unbounded. `0` means no event may be buffered.
+   */
+  queueLimit?: number;
+  /**
+   * Called when a send is rejected because the paused event queue reached
+   * its limit. When provided, overflow is reported through this handler
+   * (and the system's rejected-event channel) rather than thrown from
+   * `send`.
+   */
+  onOverflow?: (error: unknown) => void;
+}
+
+/**
+ * Handles a paused-queue overflow. The argument is a
+ * `PauseQueueOverflowError` (exported from the package entry).
+ *
+ * @public
+ */
+export type PauseQueueOverflowHandler = (error: unknown) => void;
+
 /** @public */
 export interface ActorOptions<TLogic extends AnyActorLogic> {
   /**
@@ -2162,6 +2197,53 @@ export interface ActorOptions<TLogic extends AnyActorLogic> {
     event: EventFromLogic<TLogic>,
     snapshot: SnapshotFrom<TLogic>
   ) => void;
+
+  /**
+   * Bounded capacity of the FIFO that buffers external events while the
+   * actor is paused via `actor.pause()`.
+   *
+   * While paused the actor keeps its snapshot, child actors and registered
+   * delayed transitions; logical time does not advance for its timers. On
+   * resume the queued events are processed in arrival order first, then the
+   * suspended timers continue with their remaining durations.
+   *
+   * When the queue is full, an overflow is reported through
+   * {@link ActorOptions.onPauseQueueOverflow}, `actor.onQueueOverflow(...)`
+   * and the system's `onRejectedEvent` channel (reason
+   * `'pauseQueueOverflow'`); with no handler the `send` call throws a
+   * `PauseQueueOverflowError`. Events are never silently dropped.
+   *
+   * Defaults to unbounded.
+   */
+  pauseQueueLimit?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  queueLimit?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  maxQueueSize?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  pauseQueueMaxSize?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  maxPauseQueueSize?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  queueMaxSize?: number;
+  /** Alias for {@link ActorOptions.pauseQueueLimit}. */
+  maxPendingEvents?: number;
+  /**
+   * Pause configuration for the actor. `queueLimit` and `onOverflow` are
+   * equivalent to the flat `pauseQueueLimit` and
+   * `onPauseQueueOverflow` options.
+   */
+  pause?: PauseOptions | boolean;
+  /**
+   * Reports a paused-queue overflow (see {@link ActorOptions.pauseQueueLimit}).
+   */
+  onPauseQueueOverflow?: PauseQueueOverflowHandler;
+  /** Alias for {@link ActorOptions.onPauseQueueOverflow}. */
+  onQueueOverflow?: PauseQueueOverflowHandler;
+  /** Alias for {@link ActorOptions.onPauseQueueOverflow}. */
+  onPauseOverflow?: PauseQueueOverflowHandler;
+  /** Alias for {@link ActorOptions.onPauseQueueOverflow}. */
+  onQueueOverflowError?: PauseQueueOverflowHandler;
 }
 
 /** @public */
@@ -2381,6 +2463,28 @@ export interface ActorRuntime<
   /** @internal */
   _send: (event: TEvent) => void;
   start: () => this;
+  /**
+   * Pauses the actor and its descendant tree without stopping it: the
+   * snapshot, child actors and registered delayed transitions are retained,
+   * and timers resume with their remaining durations. Events sent while
+   * paused are buffered in the bounded FIFO.
+   */
+  pause: (options?: PauseOptions | number) => this;
+  /**
+   * Resumes the actor after {@link ActorRuntime.pause}. Queued events are
+   * drained in arrival order first; suspended timers then continue with
+   * their remaining time. Resuming a parent does not release a descendant
+   * that paused itself.
+   */
+  resume: () => this;
+  /** Whether the actor is paused by its own request or a paused ancestor. */
+  isPaused: () => boolean;
+  /** Whether the actor is currently effectively paused. */
+  readonly paused: boolean;
+  /** Number of events currently buffered in the paused FIFO. */
+  getPauseQueueSize?: () => number;
+  /** Registers a handler for paused-queue overflow errors. */
+  onQueueOverflow?: (handler: PauseQueueOverflowHandler) => Subscription;
   getPersistedSnapshot: () => Snapshot<unknown>;
   stop: () => void;
   toJSON?: () => any;
