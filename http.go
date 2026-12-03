@@ -28,6 +28,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(k, v)
 	}
 
+	// Optional multi-stream entry point: a request that names several
+	// streams (or explicitly opts in with multi=1) is multiplexed over this
+	// one connection. The classic single-stream ?stream=id path below is
+	// unchanged.
+	if isMultiStreamRequest(r) {
+		s.serveMulti(w, r)
+		return
+	}
+
 	// Get the StreamID from the URL
 	streamID := r.URL.Query().Get("stream")
 	if streamID == "" {

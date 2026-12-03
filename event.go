@@ -20,6 +20,10 @@ type Event struct {
 	Event     []byte
 	Retry     []byte
 	Comment   []byte
+	// Stream is the explicit source stream ID carried by multi-stream
+	// connections (the SSE "stream:" field). It is empty on the original
+	// single-stream endpoint. It is never derived from ID.
+	Stream []byte
 }
 
 func (e *Event) hasContent() bool {

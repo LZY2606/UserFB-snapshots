@@ -21,6 +21,11 @@ type Server struct {
 	EventTTL time.Duration
 	// Specifies the size of the message buffer for each stream
 	BufferSize int
+	// MultiPendingSize is the maximum number of events buffered for each
+	// individual stream within one multi-stream HTTP connection before the
+	// explicit overflow policy detaches that stream and sends a control
+	// event. Zero defaults to DefaultMultiPendingSize.
+	MultiPendingSize int
 	// Encodes all data as base64
 	EncodeBase64 bool
 	// Splits an events data into multiple data: entries
@@ -41,24 +46,26 @@ type Server struct {
 // New will create a server and setup defaults
 func New() *Server {
 	return &Server{
-		BufferSize: DefaultBufferSize,
-		AutoStream: false,
-		AutoReplay: true,
-		streams:    make(map[string]*Stream),
-		Headers:    map[string]string{},
+		BufferSize:       DefaultBufferSize,
+		MultiPendingSize: DefaultMultiPendingSize,
+		AutoStream:       false,
+		AutoReplay:       true,
+		streams:          make(map[string]*Stream),
+		Headers:          map[string]string{},
 	}
 }
 
 // NewWithCallback will create a server and setup defaults with callback function
 func NewWithCallback(onSubscribe, onUnsubscribe func(streamID string, sub *Subscriber)) *Server {
 	return &Server{
-		BufferSize:    DefaultBufferSize,
-		AutoStream:    false,
-		AutoReplay:    true,
-		streams:       make(map[string]*Stream),
-		Headers:       map[string]string{},
-		OnSubscribe:   onSubscribe,
-		OnUnsubscribe: onUnsubscribe,
+		BufferSize:       DefaultBufferSize,
+		MultiPendingSize: DefaultMultiPendingSize,
+		AutoStream:       false,
+		AutoReplay:       true,
+		streams:          make(map[string]*Stream),
+		Headers:          map[string]string{},
+		OnSubscribe:      onSubscribe,
+		OnUnsubscribe:    onUnsubscribe,
 	}
 }
 

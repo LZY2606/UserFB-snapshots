@@ -38,6 +38,20 @@ func (e *EventLog) Replay(s *Subscriber) {
 	}
 }
 
+// ReplayTo enqueues historical events whose numeric ID is at least minID into
+// ch. It is used by multi-stream subscriptions: replay events enter the same
+// bounded per-stream queue as live events and are drained by the same fair
+// scheduler. The send is blocking so a bounded queue provides backpressure
+// instead of growing without limit.
+func (e *EventLog) ReplayTo(ch chan<- *Event, minID int) {
+	for i := 0; i < len(*e); i++ {
+		id, _ := strconv.Atoi(string((*e)[i].ID))
+		if id >= minID {
+			ch <- (*e)[i]
+		}
+	}
+}
+
 func (e *EventLog) currentindex() string {
 	return strconv.Itoa(len(*e))
 }
