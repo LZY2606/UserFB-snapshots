@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Form binding baseline</title>
+<div id="form"><input id="quantity" data-bind="textInput: quantity"><output id="total" data-bind="text: total"></output><button id="add" data-bind="click: add">Add</button></div>
+<pre id="result">PENDING</pre><script src="../.task-build/knockout.js"></script>
+<script>
+(async function(){
+ const result=document.getElementById('result');
+ let checks=0;
+ function equal(a,b,message){checks++;if(a!==b)throw Error(message+': '+a+' != '+b)}
+ try{
+  const form=document.getElementById('form');
+  const quantity=ko.observable('2');
+  const total=ko.computed(()=>Number(quantity())*7+3);
+  ko.applyBindings({quantity,total,add:()=>quantity(String(Number(quantity())+1))},form);
+  equal(document.getElementById('total').textContent,'17','initial binding');
+  const input=document.getElementById('quantity');
+  input.value='3';input.dispatchEvent(new Event('input',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,15));
+  equal(quantity(),'3','input model');
+  equal(document.getElementById('total').textContent,'24','input derived DOM');
+  document.getElementById('add').click();
+  equal(quantity(),'4','click model');
+  equal(input.value,'4','model input');
+  equal(document.getElementById('total').textContent,'31','click derived DOM');
+  ko.cleanNode(form);total.dispose();
+  equal(quantity.getSubscriptionsCount(),0,'binding cleanup');
+  result.textContent='BROWSER_BASELINE_OK initial=17 input=24 click=31 subscriptions=0 assertions='+checks;
+ }catch(error){result.textContent='BROWSER_FAIL '+error.stack;}
+})();
+</script>
