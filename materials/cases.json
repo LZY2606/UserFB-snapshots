@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "valid_chunks": 2,
+        "final_manifest": "missing"
+      },
+      "expected": "整体拒绝，预览与明文下载均为空"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "chunk_order": [
+          0,
+          2,
+          1
+        ],
+        "manifest_count": 3
+      },
+      "expected": "拒绝换序，不发布已通过认证的前缀"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "plaintext_length": 0,
+        "chunks": [],
+        "manifest": "valid"
+      },
+      "expected": "合法空文件，需有认证结束清单"
+    }
+  ]
+}
