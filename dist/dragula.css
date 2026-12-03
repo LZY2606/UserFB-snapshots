@@ -20,3 +20,8 @@
   -ms-filter: "progid:DXImageTransform.Microsoft.Alpha(Opacity=20)";
   filter: alpha(opacity=20);
 }
+.gu-pending {
+  outline: 2px dashed #e08a1e;
+  outline-offset: -2px;
+  cursor: progress;
+}

@@ -90,6 +90,8 @@ dragula(containers, {
   accepts: function (el, target, source, sibling) {
     return true; // elements can be dropped in any of the `containers` by default
   },
+  approve: null,                      // optional async landing approval, see below
+  pendingClass: 'gu-pending',         // class added to a placeholder awaiting approval
   invalid: function (el, handle) {
     return false; // don't prevent any drags from initiating by default
   },
@@ -155,6 +157,36 @@ You can define a `moves` method which will be invoked with `(el, source, handle,
 You can set `accepts` to a method with the following signature: `(el, target, source, sibling)`. It'll be called to make sure that an element `el`, that came from container `source`, can be dropped on container `target` before a `sibling` element. The `sibling` can be `null`, which would mean that the element would be placed as the last element in the container. Note that if `options.copy` is set to `true`, `el` will be set to the copy, instead of the originally dragged element.
 
 Also note that **the position where a drag starts is always going to be a valid place where to drop the element**, even if `accepts` returned `false` for all cases.
+
+#### `options.approve` _(asynchronous drop approval)_
+
+Set `approve` to a function with the signature `(el, target, source, sibling, op)` that returns a `Promise<boolean>` (or a synchronous boolean). When a drop reaches an accepted target and this hook is configured, dragula does **not** emit `drop` immediately. Instead, the dropped node stays in `target` at the previewed position, gets the `pendingClass` class (default `gu-pending`) and becomes a _pending placeholder_; the drag gesture itself ends right away (the mirror is removed and `drake.dragging` becomes `false`), so several approvals can be in flight at once and the user can keep dragging other items.
+
+- The Promise resolving to a truthy value commits the placeholder **at its current position**: the standard `drop` event is emitted with a live `sibling` (the node currently after the placeholder), and the `approved` event follows. Dragula never re-inserts the node using the stale `sibling` captured at drop time.
+- Resolving to a falsy value, or rejecting the Promise, removes that operation's placeholder and emits `rejected`.
+- If the target container is deleted or replaced by another page update while the Promise is pending, a `MutationObserver` detects the detached placeholder and settles the operation as `lost` (`pendingCancel` with reason `target-removed`).
+- `op.cancel(reason)` or `drake.cancelPending(idOrOp)` cancels one pending operation; `drake.cancel()` with no active gesture cancels the most recent one; `drake.destroy()` cancels and removes every pending placeholder. Each operation settles exactly once, and every terminal path removes only its own placeholder — later operations' elements are never touched.
+
+The fifth argument `op` is the handle that identifies a pending drag in the new events: `op.id` (stable unique id), `op.state` (`pending` → `approved` / `rejected` / `canceled` / `lost` / `destroyed`), `op.el` / `op.placeholder`, `op.target`, `op.source`, `op.sibling` (drop-time reference, diagnostic only) and `op.cancel(reason)`. `drake.getPending()` returns a copy of the active handles and `drake.pending` is the live array. The hook is also accepted under the aliases `asyncAccepts`, `acceptAsync`, `onApprove`, and `approval`.
+
+This is opt-in: without `approve` (or with the hook absent), the synchronous `accepts` gate and the ordinary move/copy behavior are unchanged. A complete template-panel example with manual Promise-order controls and deterministic scripts lives in [`approval.html`](approval.html); its deterministic test suite is [`test/async-approval.cjs`](test/async-approval.cjs) and [`test/approval-page.cjs`](test/approval-page.cjs) (`node test/async-approval.cjs`).
+
+```js
+var drake = dragula([templatePanel, board], {
+  copy: function (el, source) { return source === templatePanel; }, // templates are never consumed
+  accepts: function (el, target) { return target === board; },       // sync gate unchanged
+  approve: function (el, target, source, sibling, op) {
+    return fetch('/api/drop-approval', {
+      method: 'POST',
+      body: JSON.stringify({ id: op.id, name: el.dataset.name })
+    }).then(function (res) { return res.ok; }); // Promise<boolean>
+  }
+});
+
+drake.on('pending', function (el, target, source, sibling, op) {
+  approvalQueue.add(op); // op.id identifies this pending drag in your UI
+});
+```
 
 #### `options.copy`
 
@@ -273,6 +305,11 @@ Event Name | Listener Arguments               | Event Description
 `over`     | `el, container, source`          | `el` is over `container`, and originally came from `source`
 `out`      | `el, container, source`          | `el` was dragged out of `container` or dropped, and originally came from `source`
 `cloned`   | `clone, original, type`          | DOM element `original` was cloned as `clone`, of `type` _(`'mirror'` or `'copy'`)_. Fired for mirror images and when `copy: true`
+`pending`  | `el, target, source, sibling, op` | A drop with an `approve` hook is waiting for its Promise: `el` is the `gu-pending` placeholder already at its previewed position. The `op` handle (5th argument) identifies this pending drag via `op.id` / `op.state`; aliases: `dropPending`, `pendingDrop`, `approval`, `drop:pending`
+`approved` | `el, target, source, sibling, op` | The approval Promise accepted and the placeholder was committed in place; the standard `drop` event is emitted just before this. Aliases: `dropApproved`, `pendingApproved`
+`rejected` | `el, target, source, op, reason` | The approval Promise resolved falsy or rejected (`reason` is `rejected` or `promise-rejected`); the placeholder was removed. Aliases: `dropRejected`, `pendingRejected`
+`pendingCancel` | `el, target, source, op, reason` | A pending operation was ended without approval: explicit `op.cancel()` / `drake.cancelPending()` (`reason` `cancel` or custom), target container disappeared or was replaced (`target-removed`, `op.state` is `lost`), or `drake.destroy()` (`destroy`, state `destroyed`). Only this operation's placeholder is removed. Aliases: `canceled`, `pendingCanceled`, `dropCanceled`
+`pendingEnd` | `el, target, source, op, state, reason` | Fired once when any pending operation reaches its terminal state (`approved`, `rejected`, `canceled`, `lost`, `destroyed`); each operation completes exactly once
 
 #### `drake.canMove(item)`
 
@@ -284,16 +321,25 @@ Returns whether the `drake` instance can accept drags for a DOM element `item`. 
 
 #### `drake.destroy()`
 
-Removes all drag and drop events used by `dragula` to manage drag and drop between the `containers`. If `.destroy` is called while an element is being dragged, the drag will be effectively cancelled.
+Removes all drag and drop events used by `dragula` to manage drag and drop between the `containers`. If `.destroy` is called while an element is being dragged, the drag will be effectively cancelled. Any pending asynchronous approvals are also settled as `destroyed` and their placeholders removed.
+
+#### `drake.pending` / `drake.getPending()`
+
+`drake.pending` is the live array of active pending-approval handles (one per drop currently waiting on its `approve` Promise); `drake.getPending()` returns a copy. Each handle has `id`, `state`, `el`/`placeholder`, `target`, `source`, `sibling`, `reason`, and `cancel(reason)`.
+
+#### `drake.cancelPending(idOrOp, reason)`
+
+Cancels a single pending approval identified by its `op.id` string or its handle object. Its placeholder is removed and a `pendingCancel` event (reason defaults to `'cancel'`) is emitted. Returns `true` if the operation was still active and was cancelled, `false` otherwise. Calling `drake.cancel()` when no drag gesture is active cancels the most recent pending operation instead.
 
 ## CSS
 
-Dragula uses only four CSS classes. Their purpose is quickly explained below, but you can check [`dist/dragula.css`][12] to see the corresponding CSS rules.
+Dragula uses five CSS classes. Their purpose is quickly explained below, but you can check [`dist/dragula.css`][12] to see the corresponding CSS rules.
 
 - `gu-unselectable` is added to the `mirrorContainer` element when dragging. You can use it to style the `mirrorContainer` while something is being dragged.
 - `gu-transit` is added to the source element when its mirror image is dragged. It just adds opacity to it.
 - `gu-mirror` is added to the mirror image. It handles fixed positioning and `z-index` _(and removes any prior margins on the element)_. Note that the mirror image is appended to the `mirrorContainer`, not to its initial container. Keep that in mind when styling your elements with nested rules, like `.list .item { padding: 10px; }`.
 - `gu-hide` is a helper class to apply `display: none` to an element.
+- `gu-pending` is added to a drop placeholder that is waiting on an `approve` Promise (the class name is configurable via `options.pendingClass`). Style it to communicate the pending-confirmation state.
 
 # Contributing
 

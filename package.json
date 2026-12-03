@@ -13,6 +13,8 @@
     "sync": "git checkout gh-pages ; git merge master ; git push ; git checkout master",
     "lint": "jshint . --reporter node_modules/jshint-stylish/index.js",
     "test": "npm run lint && browserify test/*.js | tape-run",
+    "test:approval": "node test/async-approval.cjs && node test/approval-page.cjs",
+    "test:approval:node-test": "node --test test/async-approval.cjs test/approval-page.cjs",
     "test-watch": "hihat test/*.js -p tap-dev-tool"
   },
   "repository": {

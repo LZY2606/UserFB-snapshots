@@ -25,6 +25,9 @@ function dragula (initialContainers, options) {
   var _renderTimer; // timer for setTimeout renderMirrorImage
   var _lastDropTarget = null; // last container item was over
   var _grabbed; // holds mousedown context until first mousemove
+  var _pendingOps = []; // pending asynchronous drop approvals, oldest first
+  var _pendingSeq = 0; // monotonic id source for pending operations
+  var _pendingObserver = null; // MutationObserver watching containers being replaced
 
   var o = options || {};
   if (o.moves === void 0) { o.moves = always; }
@@ -39,6 +42,15 @@ function dragula (initialContainers, options) {
   if (o.direction === void 0) { o.direction = 'vertical'; }
   if (o.ignoreInputTextSelection === void 0) { o.ignoreInputTextSelection = true; }
   if (o.mirrorContainer === void 0) { o.mirrorContainer = doc.body; }
+  if (typeof o.approve !== 'function') {
+    // `approve` is the canonical async landing-approval hook. The other
+    // names are accepted as aliases.
+    o.approve = typeof o.asyncAccepts === 'function' ? o.asyncAccepts
+      : typeof o.acceptAsync === 'function' ? o.acceptAsync
+      : typeof o.onApprove === 'function' ? o.onApprove
+      : typeof o.approval === 'function' ? o.approval : null;
+  }
+  if (o.pendingClass === void 0) { o.pendingClass = 'gu-pending'; }
 
   var drake = emitter({
     containers: o.containers,
@@ -48,6 +60,9 @@ function dragula (initialContainers, options) {
     remove: remove,
     destroy: destroy,
     canMove: canMove,
+    cancelPending: cancelPending,
+    getPending: getPendingOps,
+    pending: _pendingOps,
     dragging: false
   });
 
@@ -83,6 +98,8 @@ function dragula (initialContainers, options) {
   function destroy () {
     events(true);
     release({});
+    cancelAllPending('destroy');
+    stopPendingObserver();
   }
 
   function preventGrabbed (e) {
@@ -260,9 +277,18 @@ function dragula (initialContainers, options) {
     }
     if (isInitialPlacement(target)) {
       drake.emit('cancel', item, _source, _source);
-    } else {
-      drake.emit('drop', item, target, _source, _currentSibling);
+      cleanup();
+      return;
     }
+    if (o.approve) {
+      // Async landing approval: leave the dropped node in place as the
+      // pending placeholder, end the gesture so another drag can start,
+      // and only emit the successful `drop` once the Promise accepts.
+      beginPendingApproval(item, target);
+      cleanup();
+      return;
+    }
+    drake.emit('drop', item, target, _source, _currentSibling);
     cleanup();
   }
 
@@ -281,6 +307,13 @@ function dragula (initialContainers, options) {
 
   function cancel (revert) {
     if (!drake.dragging) {
+      // No gesture in flight: an explicit cancel targets the most recent
+      // pending approval. Use `drake.cancelPending(idOrOp)` to target a
+      // specific operation when several approvals are in flight.
+      var latest = _pendingOps[_pendingOps.length - 1];
+      if (latest) {
+        cancelPending(latest, 'cancel');
+      }
       return;
     }
     var reverts = arguments.length > 0 ? revert : o.revertOnSpill;
@@ -320,6 +353,246 @@ function dragula (initialContainers, options) {
     }
     drake.emit('dragend', item);
     _source = _item = _copy = _initialSibling = _currentSibling = _renderTimer = _lastDropTarget = null;
+  }
+
+  // ------------------------------------------------------------------
+  // Asynchronous landing approval
+  //
+  // When an `approve` hook is configured, a drop that would normally emit
+  // `drop` is instead parked as a pending operation: the dropped node is
+  // left in its target at the previewed position and tagged with
+  // `o.pendingClass` (default `gu-pending`) as the confirmation
+  // placeholder. The gesture itself is fully cleaned up (mirror removed,
+  // `drake.dragging` set back to `false`) before the Promise settles, so
+  // several approvals can overlap and the user can drag another template
+  // while earlier ones are still waiting.
+  //
+  // Every pending operation has a stable handle (`op`) carrying `id` and
+  // its current `state`. Each operation settles exactly once: a resolved
+  // acceptance commits the placeholder in place and emits the standard
+  // `drop`; rejection, target loss, explicit cancellation and `destroy`
+  // only remove that operation's own placeholder.
+  // ------------------------------------------------------------------
+
+  function createPendingOp (item, target, source, sibling) {
+    var op = {
+      id: 'dragula-pending-' + (++_pendingSeq),
+      el: item,
+      placeholder: item,
+      target: target,
+      source: source,
+      sibling: sibling, // reference captured at drop time; diagnostic only
+      state: 'pending', // pending | approved | rejected | canceled | lost | destroyed
+      reason: null,
+      error: null,
+      settled: false,
+      cancel: function (reason) {
+        return cancelPending(op, reason || 'cancel');
+      }
+    };
+    _pendingOps.push(op);
+    return op;
+  }
+
+  function getPendingOps () {
+    return _pendingOps.slice();
+  }
+
+  function resolvePendingOp (idOrOp) {
+    if (!idOrOp) {
+      return null;
+    }
+    if (typeof idOrOp === 'object') {
+      for (var i = 0; i < _pendingOps.length; i++) {
+        if (_pendingOps[i] === idOrOp) {
+          return _pendingOps[i];
+        }
+      }
+      // Handles of already settled operations stay usable so `op.cancel()`
+      // and repeated `cancelPending(op)` calls become harmless no-ops.
+      if (idOrOp.settled === true) {
+        return idOrOp;
+      }
+      return null;
+    }
+    var id = String(idOrOp);
+    for (var j = 0; j < _pendingOps.length; j++) {
+      if (_pendingOps[j].id === id) {
+        return _pendingOps[j];
+      }
+    }
+    return null;
+  }
+
+  function cancelPending (idOrOp, reason) {
+    var op = resolvePendingOp(idOrOp);
+    if (!op) {
+      return false;
+    }
+    return settlePendingOp(op, 'canceled', reason || 'cancel');
+  }
+
+  function cancelAllPending (reason) {
+    var ops = _pendingOps.slice();
+    for (var i = 0; i < ops.length; i++) {
+      settlePendingOp(ops[i], 'destroyed', reason || 'destroy');
+    }
+  }
+
+  function beginPendingApproval (item, target) {
+    var op = createPendingOp(item, target, _source, _currentSibling);
+    classes.add(item, o.pendingClass);
+    // The canonical `pending` event is how an application identifies a
+    // waiting drag: its fifth argument is the operation handle. The extra
+    // alias events carry the same arguments for integrations that use a
+    // different vocabulary.
+    drake.emit('pending', item, target, op.source, op.sibling, op);
+    drake.emit('dropPending', item, target, op.source, op.sibling, op);
+    drake.emit('pendingDrop', item, target, op.source, op.sibling, op);
+    drake.emit('approval', item, target, op.source, op.sibling, op);
+    drake.emit('drop:pending', item, target, op.source, op.sibling, op);
+    ensurePendingObserver();
+    requestApproval(op);
+    return op;
+  }
+
+  function requestApproval (op) {
+    var result;
+    try {
+      result = o.approve(op.el, op.target, op.source, op.sibling, op);
+    } catch (err) {
+      result = global.Promise.reject(err);
+    }
+    // Always normalize through a microtask so the `pending` event and the
+    // placeholder are established before any terminal event can fire.
+    global.Promise.resolve(result).then(onApprovalResolved, onApprovalRejected);
+
+    function onApprovalResolved (decision) {
+      if (isAcceptanceDecision(decision)) {
+        settlePendingOp(op, 'approved', 'approved');
+      } else {
+        settlePendingOp(op, 'rejected', 'rejected');
+      }
+    }
+
+    function onApprovalRejected (err) {
+      op.error = err;
+      settlePendingOp(op, 'rejected', 'promise-rejected');
+    }
+  }
+
+  function isAcceptanceDecision (decision) {
+    return decision !== false && decision !== 0 && decision !== '' &&
+      decision !== null && decision !== void 0 && !!decision;
+  }
+
+  // outcome is one of: approved | rejected | canceled | lost | destroyed.
+  function settlePendingOp (op, outcome, reason) {
+    if (op.settled) {
+      return false; // the same operation can only complete once
+    }
+    op.settled = true;
+    op.reason = reason || outcome;
+    var index = _pendingOps.indexOf(op);
+    if (index !== -1) {
+      _pendingOps.splice(index, 1);
+    }
+    if (outcome === 'approved' && isPendingAttached(op)) {
+      commitPendingOp(op);
+    } else if (outcome === 'approved') {
+      // Approval arrived after the target (or the placeholder) was removed
+      // by a page update; there is nothing valid to commit.
+      discardPendingOp(op, 'lost', 'target-removed');
+    } else {
+      discardPendingOp(op, outcome, op.reason);
+    }
+    return true;
+  }
+
+  function isPendingAttached (op) {
+    var el = op.placeholder;
+    var target = op.target;
+    if (!el || !target || !target.ownerDocument) {
+      return false;
+    }
+    return target.ownerDocument.contains(target) && target.contains(el);
+  }
+
+  function commitPendingOp (op) {
+    var el = op.placeholder;
+    var target = op.target;
+    classes.rm(el, o.pendingClass);
+    // Commit at the placeholder's current position. We must NOT re-insert
+    // using `op.sibling`: it was the reference node at drop time and can
+    // be stale after later operations or page updates, which would move
+    // this item across elements that landed afterwards.
+    var liveSibling = nextEl(el);
+    op.state = 'approved';
+    op.finalSibling = liveSibling;
+    drake.emit('drop', el, target, op.source, liveSibling);
+    drake.emit('approved', el, target, op.source, liveSibling, op);
+    drake.emit('dropApproved', el, target, op.source, liveSibling, op);
+    drake.emit('pendingApproved', el, target, op.source, liveSibling, op);
+    drake.emit('pendingEnd', el, target, op.source, op, op.state, op.reason);
+  }
+
+  function discardPendingOp (op, state, reason) {
+    var el = op.placeholder;
+    if (el && el.parentNode) {
+      el.parentNode.removeChild(el); // only this operation's placeholder
+    }
+    if (el) {
+      classes.rm(el, o.pendingClass);
+    }
+    op.state = state;
+    emitPendingTerminal(op, state, reason);
+  }
+
+  function emitPendingTerminal (op, state, reason) {
+    var el = op.placeholder;
+    var target = op.target;
+    var source = op.source;
+    if (state === 'rejected') {
+      drake.emit('rejected', el, target, source, op, reason);
+      drake.emit('dropRejected', el, target, source, op, reason);
+      drake.emit('pendingRejected', el, target, source, op, reason);
+    } else {
+      // canceled (explicit), lost (target disappeared), destroyed
+      drake.emit('pendingCancel', el, target, source, op, reason);
+      drake.emit('canceled', el, target, source, op, reason);
+      drake.emit('pendingCanceled', el, target, source, op, reason);
+      drake.emit('dropCanceled', el, target, source, op, reason);
+    }
+    drake.emit('pendingEnd', el, target, source, op, state, reason);
+  }
+
+  function ensurePendingObserver () {
+    if (_pendingObserver) {
+      return;
+    }
+    var Observer = global.MutationObserver || global.WebKitMutationObserver;
+    if (!Observer) {
+      return;
+    }
+    _pendingObserver = new Observer(sweepPendingTargets);
+    _pendingObserver.observe(doc.body, { childList: true, subtree: true });
+  }
+
+  function stopPendingObserver () {
+    if (_pendingObserver) {
+      _pendingObserver.disconnect();
+      _pendingObserver = null;
+    }
+  }
+
+  function sweepPendingTargets () {
+    var ops = _pendingOps.slice();
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      if (!op.settled && !isPendingAttached(op)) {
+        settlePendingOp(op, 'lost', 'target-removed');
+      }
+    }
   }
 
   function isInitialPlacement (target, s) {

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dragula · 异步落点审批面板</title>
+  <link rel="stylesheet" href="dist/dragula.css" type="text/css">
+  <link rel="stylesheet" href="approval/approval.css" type="text/css">
+</head>
+<body>
+  <h1>dragula 模板面板 · 异步落点审批</h1>
+  <p class="subtitle">
+    左侧是<strong>永不消耗</strong>的模板库（<code>copy</code> 语义），右侧是用户编排的内容区。
+    模板拖入右侧时先出现 <code>gu-pending</code> 待确认占位；<code>approve</code> 钩子返回 Promise，
+    由本页的控制器决定每笔操作接收（通过）或拒绝。确认前不会向外发出成功 <code>drop</code>，
+    源模板始终留在左侧。等待期间可以继续拖别的模板，也可以删除 / 替换右侧容器。
+  </p>
+
+  <div class="layout">
+    <!-- 左：永不消耗的模板 -->
+    <section class="card">
+      <h2>① 模板库（源，不消耗）</h2>
+      <p class="hint">按住模板拖到右侧编排区。每次拖拽都产生一个独立的待确认操作。</p>
+      <div id="tpl-panel" class="panel templates" data-empty="模板加载中…">
+        <div class="tpl" data-tpl="basic" data-name="基础卡片">基础卡片 <span class="tpl-tag">TPL-01</span></div>
+        <div class="tpl" data-tpl="chart" data-name="图表区块">图表区块 <span class="tpl-tag">TPL-02</span></div>
+        <div class="tpl" data-tpl="form" data-name="表单区块">表单区块 <span class="tpl-tag">TPL-03</span></div>
+        <div class="tpl" data-tpl="gallery" data-name="图集区块">图集区块 <span class="tpl-tag">TPL-04</span></div>
+      </div>
+      <div class="toolbar">
+        <button class="btn" id="btn-drag-a" type="button">脚本拖入「基础卡片」</button>
+        <button class="btn" id="btn-drag-b" type="button">脚本拖入「图表区块」</button>
+      </div>
+    </section>
+
+    <!-- 右：用户编排的内容 + 容器生命周期操作 -->
+    <section class="card">
+      <h2>② 编排区（审批落点）</h2>
+      <p class="hint">占位会停在拖拽预览的当前位置；通过后原地转为正式内容，拒绝则移除。</p>
+      <div id="compose-wrap">
+        <div id="compose-board" class="panel board" data-empty="把左侧模板拖到这里，等待审批确认…"></div>
+      </div>
+      <div class="toolbar">
+        <button class="btn danger" id="btn-delete-board" type="button">删除右侧目标容器</button>
+        <button class="btn warn" id="btn-replace-board" type="button">用页面更新替换容器</button>
+        <button class="btn" id="btn-soft-reset" type="button">清空编排区 / 取消全部待审</button>
+        <button class="btn" id="btn-reload" type="button">重置整页</button>
+      </div>
+      <div class="stats">
+        <div class="stat s-pending"><b id="stat-pending">0</b>待确认</div>
+        <div class="stat s-approved"><b id="stat-approved">0</b>已通过</div>
+        <div class="stat s-rejected"><b id="stat-rejected">0</b>已拒绝/取消</div>
+      </div>
+    </section>
+
+    <!-- 第三列：每笔 Promise 的完成顺序控制器 + 事件日志 -->
+    <section class="card">
+      <h2>③ Promise 完成顺序控制器</h2>
+      <p class="hint">每笔待确认拖动对应一个 <code>op.id</code>，按钮直接 resolve 该笔 Promise。可任意排序完成。</p>
+      <ul class="queue" id="pending-queue"></ul>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-script-order" type="button">
+          确定性脚本：第二笔先通过 → 第一笔后拒绝
+        </button>
+        <button class="btn primary" id="btn-script-target" type="button">
+          确定性脚本：目标被删除
+        </button>
+      </div>
+      <h2 style="margin-top:18px">事件日志</h2>
+      <div class="log" id="event-log"></div>
+    </section>
+  </div>
+
+  <!-- 新增事件说明 -->
+  <section class="card docs">
+    <h2>新增事件：如何识别一笔待确认拖动</h2>
+    <p class="hint">
+      配置 <code>approve(el, target, source, sibling, op)</code> 后，拖入有效目标不再立刻触发成功
+      <code>drop</code>，而是先触发 <code>pending</code>。<strong>最后一个参数 <code>op</code> 就是这笔待确认拖动的句柄</strong>：
+      <code>op.id</code> 全局唯一且与控制器行一一对应，<code>op.state</code> 从 <code>pending</code> 变为
+      <code>approved / rejected / canceled / lost / destroyed</code>，<code>op.cancel(reason)</code> 可显式取消本笔。
+      也可以用 <code>drake.getPending()</code> 枚举、<code>drake.cancelPending(idOrOp)</code> 取消指定一笔。
+    </p>
+    <table>
+      <thead>
+        <tr><th>事件</th><th>参数</th><th>时机 / 含义</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>pending</code><br><span class="hint">别名 <code>dropPending</code> / <code>pendingDrop</code></span></td>
+          <td><code>el, target, source, sibling, op</code></td>
+          <td>占位已插入目标并加上 <code>gu-pending</code>，手势已结束、镜像已移除；<code>approve</code> 已被调用。用第 5 个参数 <code>op</code> 识别这笔待确认拖动。</td>
+        </tr>
+        <tr>
+          <td><code>drop</code>（标准事件，延迟触发）</td>
+          <td><code>el, target, source, sibling</code></td>
+          <td>仅当 Promise 接收且占位仍在目标中时触发；<code>sibling</code> 是提交瞬间按占位<strong>当前位置</strong>实时计算的，不会用过时引用重新插入。</td>
+        </tr>
+        <tr>
+          <td><code>approved</code><br><span class="hint">别名 <code>dropApproved</code> / <code>pendingApproved</code></span></td>
+          <td><code>el, target, source, sibling, op</code></td>
+          <td>审批通过、占位原地转正（<code>gu-pending</code> 移除）。</td>
+        </tr>
+        <tr>
+          <td><code>rejected</code><br><span class="hint">别名 <code>dropRejected</code> / <code>pendingRejected</code></span></td>
+          <td><code>el, target, source, op, reason</code></td>
+          <td>Promise resolve 为假或被 reject；该笔占位被移除，<code>reason</code> 为 <code>rejected</code> / <code>promise-rejected</code>。</td>
+        </tr>
+        <tr>
+          <td><code>pendingCancel</code><br><span class="hint">别名 <code>canceled</code> / <code>pendingCanceled</code> / <code>dropCanceled</code></span></td>
+          <td><code>el, target, source, op, reason</code></td>
+          <td>显式取消（<code>op.cancel()</code> / <code>drake.cancelPending()</code> / 无手势时的 <code>drake.cancel()</code>，reason 为 <code>cancel</code> 或自定义值）、目标容器消失（<code>target-removed</code>，状态 <code>lost</code>）或 <code>drake.destroy()</code>（<code>destroy</code>，状态 <code>destroyed</code>）。只清理本笔占位。</td>
+        </tr>
+        <tr>
+          <td><code>pendingEnd</code></td>
+          <td><code>el, target, source, op, state, reason</code></td>
+          <td>任意终态后触发一次；同一笔操作保证只完成一次。</td>
+        </tr>
+      </tbody>
+    </table>
+    <pre><code>var drake = dragula([tplPanel, board], {
+  copy: function (el, source) { return source === tplPanel; }, // 模板永不消耗
+  accepts: function (el, target) { return target === board; },  // 同步落点门禁保持不变
+  approve: function (el, target, source, sibling, op) {
+    return approvalService.ask({ id: op.id, name: el.dataset.name }); // Promise&lt;boolean&gt;
+  }
+});
+
+drake.on('pending', function (el, target, source, sibling, op) {
+  // op.id 即这笔待确认拖动的唯一标识；把它放进你的审批队列 UI
+  approvalQueue.add(op);
+});
+drake.on('approved', function (el, target, source, sibling, op) { /* 已发标准 drop */ });
+drake.on('rejected', function (el, target, source, op, reason) { /* 占位已移除 */ });
+drake.on('pendingCancel', function (el, target, source, op, reason) { /* 取消/目标消失/destroy */ });
+
+// 多笔并行时精确取消其中一笔：
+drake.cancelPending('dragula-pending-3');
+// 或： op.cancel()
+// 枚举： drake.getPending()</code></pre>
+  </section>
+
+  <!-- 同步模式对照：原有能力不受影响 -->
+  <section class="card sync-demo">
+    <h2>同步 <code>accepts</code> 与普通移动模式对照（未启用 approve）</h2>
+    <p class="hint">下面两个容器使用普通 <code>dragula</code>，没有任何异步审批：拖放即时发出 <code>drop</code>，原有同步行为保持可用。</p>
+    <div class="sync-wrap">
+      <div id="sync-left" class="panel">
+        <div class="piece">同步条目 1（可移动）</div>
+        <div class="piece">同步条目 2（可移动）</div>
+      </div>
+      <div id="sync-right" class="panel">
+        <div class="piece">同步条目 A</div>
+      </div>
+    </div>
+  </section>
+
+  <p class="footnote">
+    确定性自动化测试见 <code>test/async-approval.cjs</code>（<code>node test/async-approval.cjs</code>），
+    覆盖「第二笔先通过、第一笔后拒绝、目标被删除/替换、显式 cancel、destroy、过时 sibling、并发拖入」等序列；
+    本页的脚本按钮执行同一组确定性过程。
+  </p>
+
+  <script src="dist/dragula.js"></script>
+  <script src="approval/approval-demo.js"></script>
+</body>
+</html>
