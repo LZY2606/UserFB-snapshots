@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "standby": {
+          "operator": "a",
+          "cue_revision": 1
+        },
+        "actions": [
+          "takeover:b",
+          "go:a"
+        ]
+      },
+      "expected": "拒绝旧GO，设备无新增请求"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "receipt": "unknown",
+        "action": "go-again"
+      },
+      "expected": "显示不确定，不重复发送"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "cue": "c1",
+        "actions": [
+          "standby:c1@1",
+          "edit:c1@2",
+          "go"
+        ]
+      },
+      "expected": "原待命失效，须重新待命"
+    }
+  ]
+}
