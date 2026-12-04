@@ -62,6 +62,23 @@ function Squire ( root, config ) {
     this._ignoreChange = false;
     this._ignoreAllChanges = false;
 
+    // State for an in-progress IME composition. While composing, format
+    // commands for B/I are deferred and applied to the composed word once the
+    // composition has finished and the DOM has settled.
+    this._composition = null;
+    this._compositionStartHandler =
+        this._onCompositionStart.bind( this );
+    this._compositionEndHandler =
+        this._onCompositionEnd.bind( this );
+    this._compositionInputHandler =
+        this._onCompositionInput.bind( this );
+    root.addEventListener( 'compositionstart',
+        this._compositionStartHandler, true );
+    root.addEventListener( 'compositionend',
+        this._compositionEndHandler, true );
+    root.addEventListener( 'input',
+        this._compositionInputHandler, true );
+
     if ( canObserveMutations ) {
         mutation = new MutationObserver( this._docWasChanged.bind( this ) );
         mutation.observe( root, {
@@ -251,7 +268,8 @@ proto.modifyDocument = function ( modificationCallback ) {
 // document node, since these events are fired in a custom manner by the
 // editor code.
 var customEvents = {
-    pathChange: 1, select: 1, input: 1, undoStateChange: 1
+    pathChange: 1, select: 1, input: 1, undoStateChange: 1,
+    compositionformat: 1
 };
 
 proto.fireEvent = function ( type, event ) {
@@ -305,6 +323,16 @@ proto.fireEvent = function ( type, event ) {
 proto.destroy = function () {
     var events = this._events;
     var type;
+
+    // Any pending composition intent dies with the editor; a late session
+    // event must never mutate content belonging to a new editor.
+    this._composition = null;
+    this._root.removeEventListener( 'compositionstart',
+        this._compositionStartHandler, true );
+    this._root.removeEventListener( 'compositionend',
+        this._compositionEndHandler, true );
+    this._root.removeEventListener( 'input',
+        this._compositionInputHandler, true );
 
     for ( type in events ) {
         this.removeEventListener( type );
@@ -894,6 +922,22 @@ proto.hasFormat = function ( tag, attributes, range ) {
     // 1. Normalise the arguments and get selection
     tag = tag.toUpperCase();
     if ( !attributes ) { attributes = {}; }
+    // While composing, a deferred B/I intent is layered over the format state
+    // when no explicit range is supplied, so toolbar buttons can toggle
+    // repeatedly.
+    if ( !range && this._composition ) {
+        var hasAttributes = false;
+        var attr;
+        for ( attr in attributes ) {
+            hasAttributes = true;
+            break;
+        }
+        if ( !hasAttributes ) {
+            var deferred = this._composition.intents[ tag ];
+            if ( deferred === true ) { return true; }
+            if ( deferred === false ) { return false; }
+        }
+    }
     if ( !range && !( range = this.getSelection() ) ) {
         return false;
     }
@@ -1210,6 +1254,15 @@ proto._removeFormat = function ( tag, attributes, range, partial ) {
 };
 
 proto.changeFormat = function ( add, remove, range, partial ) {
+    // While an IME composition is in flight, only the plain B/I toggles (with
+    // no explicit range) may be issued; they are recorded as intents and
+    // applied once the composition has committed. Anything else is rejected
+    // before any state (DOM, selection or history) is touched.
+    if ( this._composition ) {
+        return this._deferCompositionFormat(
+            add, remove, range, partial );
+    }
+
     // Normalise the arguments and get selection
     if ( !range && !( range = this.getSelection() ) ) {
         return this;
@@ -1238,7 +1291,605 @@ proto.changeFormat = function ( add, remove, range, partial ) {
     return this;
 };
 
-// --- Block formatting ---
+// --- Composition-aware formatting ---
+//
+// While the user is composing with an IME, the browser repeatedly rewrites the
+// candidate text and the selection. Toolbar format commands must not touch the
+// DOM during this time (that would disturb the candidate and the selection),
+// but the user still expects the buttons to toggle. We therefore record the
+// requested end state for B and I and apply it once the composition has
+// finished and the final DOM mutations have been processed.
+
+var compositionFormatTags = {
+    B: 1,
+    I: 1
+};
+
+var hasOwnAttributes = function ( attributes ) {
+    if ( attributes && typeof attributes !== 'object' ) {
+        return true;
+    }
+    for ( var key in attributes ) {
+        return true;
+    }
+    return false;
+};
+
+// Returns the uppercase tag name for a plain (attribute-less) B/I descriptor,
+// or null if this is anything else.
+var formatDescriptor = function ( descriptor ) {
+    if ( !descriptor || typeof descriptor !== 'object' ||
+            typeof descriptor.tag !== 'string' ||
+            !compositionFormatTags[ descriptor.tag.toUpperCase() ] ||
+            hasOwnAttributes( descriptor.attributes ) ) {
+        return null;
+    }
+    return descriptor.tag.toUpperCase();
+};
+
+var nodeIsAlive = function ( node, root ) {
+    return !!node && isOrContains( root, node );
+};
+
+var cloneStaticRange = function ( self, range ) {
+    try {
+        return self.createRange( range );
+    } catch ( error ) {
+        return null;
+    }
+};
+
+proto._isComposing = function () {
+    return !!this._composition;
+};
+
+proto._isInside = function ( event ) {
+    return nodeIsAlive( event.target, this._root );
+};
+
+proto._deferCompositionFormat = function (
+        add, remove, range, partial ) {
+    if ( !this._composition ) {
+        return this;
+    }
+
+    // An explicit range, or the `partial` flag, changes behaviour beyond a
+    // simple toggle; reject without side effects (no bookmark is inserted, the
+    // candidate DOM and selection are not touched).
+    if ( range || partial ) {
+        throw new Error(
+            'Squire: changeFormat with an explicit range is not supported ' +
+            'during an IME composition' );
+    }
+
+    var addTag = formatDescriptor( add );
+    var removeTag = formatDescriptor( remove );
+    if ( !addTag && !removeTag ) {
+        throw new Error(
+            'Squire: only plain bold/italic formats may be changed during ' +
+            'an IME composition' );
+    }
+    if ( addTag && removeTag ) {
+        throw new Error(
+            'Squire: changeFormat may only add or remove one bold/italic ' +
+            'format during an IME composition' );
+    }
+
+    var tag = addTag || removeTag;
+    // The last add or remove for a format wins. A plain `bold()`/`italic()`
+    // adds; `removeBold()`/`removeItalic()` removes. Anything not commanded is
+    // left exactly as it is once the composition completes.
+    this._composition.intents[ tag ] = !!addTag;
+
+    return this;
+};
+
+proto._onCompositionStart = function ( event ) {
+    if ( !this._isInside( event ) ) {
+        return;
+    }
+    // A fresh composition replaces any stale session state.
+    this._composition = {
+        intents: {},
+        baseRange: null,
+        startHTML: null,
+        candidateWords: [],
+        finalData: null,
+        lastInputData: null,
+        ended: false,
+        settleTimer: null
+    };
+    var composition = this._composition;
+    var range = this.getSelection();
+
+    composition.startHTML = this._getHTML();
+    composition.baseRange = cloneStaticRange( this, range );
+    if ( range ) {
+        composition.candidateWords.push(
+            this._cleanWord( this._wordTextInRange( range ) ) );
+    }
+
+    return this;
+};
+
+proto._onCompositionInput = function ( event ) {
+    var composition = this._composition;
+    if ( !composition ) {
+        return;
+    }
+    if ( event.isComposing === false ) {
+        // The final, non-composing input. Some browsers report the committed
+        // text here rather than on compositionend.
+        if ( !isEmptyCompositionData( event.data ) ) {
+            composition.lastInputData = event.data;
+        }
+        // If compositionend has already fired, wait for this write to settle
+        // before applying the intent.
+        if ( composition.ended ) {
+            this._rescheduleCompositionSettle( composition );
+        }
+        return;
+    }
+    // While composing, the selection/candidate range tells us which text will
+    // become the composed word; remember it so settling can find the word even
+    // in browsers that do not update the selection on `compositionend`.
+    var range = this.getSelection();
+    if ( range ) {
+        composition.candidateWords.push(
+            this._cleanWord( this._wordTextInRange( range ) ) );
+    }
+};
+
+proto._cleanWord = function ( word ) {
+    return ( word || '' ).split( ZWS ).join( '' );
+};
+
+// The text covered by a range, without trailing cursor-fixer zero-width
+// spaces. Used to remember candidate text during IME composition.
+proto._wordTextInRange = function ( range ) {
+    if ( !range || range.collapsed ) {
+        return '';
+    }
+    var text = '';
+    if ( range.startContainer === range.endContainer &&
+            range.startContainer.nodeType === TEXT_NODE ) {
+        text = range.startContainer.data.slice(
+            range.startOffset, range.endOffset );
+    } else {
+        try {
+            text = this.getSelectedText();
+        } catch ( error ) {
+            text = '';
+        }
+    }
+    return text;
+};
+
+proto._onCompositionEnd = function ( event ) {
+    if ( !this._isInside( event ) ) {
+        return;
+    }
+    var composition = this._composition;
+    if ( !composition || composition.ended ) {
+        return;
+    }
+    if ( event.isComposing ) {
+        return;
+    }
+    composition.ended = true;
+    composition.finalData = event.data;
+    this._scheduleCompositionSettle( composition );
+};
+
+proto._scheduleCompositionSettle = function ( composition ) {
+    if ( !composition || composition.settleTimer !== null ) {
+        return;
+    }
+    var self = this;
+    composition.settleTimer = setTimeout( function () {
+        if ( self._composition !== composition ) {
+            return;
+        }
+        composition.settleTimer = null;
+        self._drainMutations();
+        if ( self._composition !== composition ) {
+            return;
+        }
+        self._settleComposition( composition );
+    }, 0 );
+};
+
+proto._rescheduleCompositionSettle = function ( composition ) {
+    if ( composition.settleTimer !== null ) {
+        clearTimeout( composition.settleTimer );
+        composition.settleTimer = null;
+    }
+    this._scheduleCompositionSettle( composition );
+};
+
+// Force the MutationObserver to deliver any records it is holding, so the
+// composition intent is applied only after the final DOM rewrite.
+proto._drainMutations = function () {
+    if ( this._mutation && typeof this._mutation.takeRecords === 'function' ) {
+        var records = this._mutation.takeRecords();
+        if ( records && records.length ) {
+            this._docWasChanged();
+        }
+    }
+};
+
+var isEmptyCompositionData = function ( data ) {
+    return data === '' || data === null || data === undefined;
+};
+
+proto._effectiveCompositionData = function ( composition ) {
+    var data = composition.finalData;
+    if ( isEmptyCompositionData( data ) ) {
+        data = composition.lastInputData;
+    }
+    return isEmptyCompositionData( data ) ? '' : data;
+};
+
+proto._settleComposition = function ( composition ) {
+    if ( !composition || !composition.ended ||
+            this._composition !== composition ) {
+        return;
+    }
+    var intents = composition.intents;
+    var hasIntents = false;
+    var tag;
+    for ( tag in intents ) { hasIntents = true; }
+
+    var data = this._effectiveCompositionData( composition );
+    var structureRestored = composition.startHTML !== null &&
+        this._getHTML() === composition.startHTML;
+
+    if ( !hasIntents ) {
+        // No format was requested; there is nothing to settle or notify about.
+        this._endComposition( composition );
+        return;
+    }
+    if ( isEmptyCompositionData( data ) && structureRestored ) {
+        // The candidate was cancelled and the document was restored: discard
+        // the intent and notify applied=false.
+        this._finishComposition( composition, false );
+        return;
+    }
+
+    var range = this._rangeForComposition( composition, data );
+    var applied = false;
+    if ( range ) {
+        applied = this._applyCompositionIntents( range, intents );
+    }
+
+    // Finish the session before notifying, so a regular command issued from a
+    // notification handler is a separate history step.
+    this._finishComposition( composition, applied );
+};
+
+proto._finishComposition = function ( composition, applied ) {
+    composition.settleTimer = null;
+    if ( this._composition === composition ) {
+        this._composition = null;
+    }
+    this.fireEvent( 'compositionformat', {
+        applied: !!applied
+    });
+};
+
+proto._endComposition = function ( composition ) {
+    composition.settleTimer = null;
+    if ( this._composition === composition ) {
+        this._composition = null;
+    }
+};
+
+// The range covering the final composed word. The word is whichever of the
+// known candidate texts (or the commit `data`) is actually present immediately
+// before the final caret, or failing that, the full text ending there. Walking
+// back across text nodes copes with the browser splitting or merging them, and
+// stops short of any neighbouring text.
+proto._rangeForComposition = function ( composition, data ) {
+    var finalRange = this.getSelection();
+    composition.finalRange = finalRange;
+    var candidates = this._compositionWordCandidates( composition, data );
+    var caret, i, word, composed;
+
+    // When the browser commits without moving the selection (e.g. it was a
+    // non-collapsed selection at compositionstart and the text is unchanged),
+    // the range captured at compositionstart is authoritative.
+    if ( finalRange && finalRange.collapsed ) {
+        caret = finalRange.cloneRange();
+        for ( i = candidates.length - 1; i >= 0; i -= 1 ) {
+            word = candidates[i];
+            if ( !word || !word.length ) {
+                continue;
+            }
+            composed = this._rangeOfLengthEndingAt(
+                caret, word.length, word );
+            if ( composed ) {
+                return composed;
+            }
+        }
+        // Last resort: the caret may be inside a retained candidate text node
+        // whose word is unknown; take everything back to the node start.
+        composed = this._rangeOfLengthEndingAt(
+            caret, this._textLengthBefore( caret ) );
+        if ( composed ) {
+            return composed;
+        }
+    } else if ( finalRange ) {
+        // A non-collapsed final selection covers the committed text.
+        var selected = this._wordTextInRange( finalRange );
+        for ( i = candidates.length - 1; i >= 0; i -= 1 ) {
+            if ( candidates[i] && selected.indexOf( candidates[i] ) === 0 ) {
+                return this._trimRangeToText( finalRange, candidates[i] );
+            }
+        }
+        return finalRange.cloneRange();
+    }
+
+    if ( finalRange && !finalRange.collapsed &&
+            nodeIsAlive( finalRange.startContainer, this._root ) &&
+            nodeIsAlive( finalRange.endContainer, this._root ) ) {
+        return finalRange.cloneRange();
+    }
+
+    if ( finalRange && finalRange.collapsed ) {
+        // The caret may not have moved from the composition start (e.g. an
+        // unchanged commit); use the start range when it still covers the
+        // candidate text.
+        var baseRange = composition.baseRange;
+        if ( baseRange && !baseRange.collapsed &&
+                nodeIsAlive( baseRange.startContainer, this._root ) &&
+                nodeIsAlive( baseRange.endContainer, this._root ) &&
+                this._wordTextInRange( baseRange ) === data ) {
+            return baseRange.cloneRange();
+        }
+    }
+
+    var baseRange = composition.baseRange;
+    if ( baseRange && !baseRange.collapsed &&
+            nodeIsAlive( baseRange.startContainer, this._root ) &&
+            nodeIsAlive( baseRange.endContainer, this._root ) ) {
+        return baseRange.cloneRange();
+    }
+
+    return null;
+};
+
+// Narrow a (possibly larger) selection to exactly the given text if that text
+// starts the selection.
+proto._trimRangeToText = function ( range, text ) {
+    if ( !text || text.length >= this._wordTextInRange( range ).length ) {
+        return range.cloneRange();
+    }
+    var startContainer = range.startContainer;
+    if ( startContainer.nodeType === TEXT_NODE &&
+            range.startOffset + text.length <= startContainer.data.length ) {
+        return this.createRange( startContainer, range.startOffset,
+            startContainer, range.startOffset + text.length );
+    }
+    return range.cloneRange();
+};
+
+proto._compositionWordCandidates = function ( composition, data ) {
+    var words = [];
+    // Prefer the committed text, then the most recent candidate text.
+    if ( data && data.length ) {
+        words.push( this._cleanWord( data ) );
+    }
+    words = words.concat( composition.candidateWords );
+    // Deduplicate, keeping the newest occurrences.
+    var result = [];
+    var i, word, seen;
+    for ( i = words.length - 1; i >= 0; i -= 1 ) {
+        word = words[i];
+        if ( !word ) {
+            continue;
+        }
+        seen = false;
+        for ( var j = 0; j < result.length; j += 1 ) {
+            if ( result[j] === word ) { seen = true; break; }
+        }
+        if ( !seen ) {
+            result.unshift( word );
+        }
+    }
+    return result;
+};
+
+// Number of text characters from the start of the caret's text node.
+proto._textLengthBefore = function ( caret ) {
+    var container = caret.startContainer;
+    if ( container.nodeType === TEXT_NODE ) {
+        return caret.startOffset;
+    }
+    var node = getNodeBefore( container, caret.startOffset );
+    if ( !node ) {
+        return 0;
+    }
+    if ( node.nodeType !== TEXT_NODE ) {
+        var walker = new TreeWalker( node, SHOW_TEXT );
+        walker.currentNode = node;
+        var last = null, next;
+        while ( ( next = walker.nextNode() ) ) { last = next; }
+        node = last;
+    }
+    return node ? node.data.length : 0;
+};
+
+// Returns a range covering `length` characters ending at the start position of
+// the supplied collapsed range. Zero-width spaces added as cursor fixers are
+// not counted as part of the word.
+var isZeroWidth = function ( character ) {
+    return character === ZWS;
+};
+
+proto._rangeOfLengthEndingAt = function ( caret, length, expected ) {
+    var root = this._root;
+    var container = caret.startContainer;
+    var offset = caret.startOffset;
+    var endContainer, endOffset, node;
+
+    if ( !nodeIsAlive( container, root ) ) {
+        return null;
+    }
+
+    if ( container.nodeType === TEXT_NODE ) {
+        endContainer = container;
+        endOffset = offset;
+    } else {
+        node = getNodeBefore( container, offset );
+        if ( !node ) {
+            return null;
+        }
+        if ( node.nodeType !== TEXT_NODE ) {
+            var walker = new TreeWalker( node, SHOW_TEXT );
+            walker.currentNode = node;
+            var last = null;
+            var next;
+            while ( ( next = walker.nextNode() ) ) {
+                last = next;
+            }
+            // If the previous sibling is a leaf/empty element, fall back to
+            // the nearest text node before it.
+            node = last || this._previousTextNode( node );
+        }
+        if ( !node ) {
+            return null;
+        }
+        endContainer = node;
+        endOffset = node.data.length;
+    }
+
+    // Walk backwards, skipping zero-width cursor fixers, collecting the text
+    // to verify it matches the expected word.
+    var remaining = length;
+    var startContainer = endContainer;
+    var startOffset = endOffset;
+    var collected = '';
+    node = endContainer;
+    while ( node ) {
+        var available = node === endContainer ? endOffset : node.data.length;
+        var data = node.data;
+        var take = 0;
+        var index = available;
+        // Collect up to `remaining` non-zero-width characters from this node.
+        while ( index > 0 && remaining > 0 ) {
+            index -= 1;
+            if ( isZeroWidth( data.charAt( index ) ) ) {
+                continue;
+            }
+            take += 1;
+            remaining -= 1;
+            collected = data.charAt( index ) + collected;
+        }
+        if ( remaining === 0 ) {
+            startContainer = node;
+            startOffset = index;
+            break;
+        }
+        node = this._previousTextNode( node );
+    }
+    if ( remaining !== 0 || !node ) {
+        return null;
+    }
+    // If a known expected string was supplied, make sure we found it.
+    if ( expected && collected !== expected ) {
+        return null;
+    }
+
+    try {
+        return this.createRange(
+            startContainer, startOffset, endContainer, endOffset );
+    } catch ( error ) {
+        return null;
+    }
+};
+
+proto._previousTextNode = function ( node ) {
+    var walker = new TreeWalker( this._root, SHOW_TEXT );
+    walker.currentNode = node;
+    return walker.previousPONode();
+};
+
+// Whether any B/I element intersects the range (even partially).
+proto._rangeContainsFormat = function ( range, tag ) {
+    var elements = this._root.getElementsByTagName( tag );
+    var i, l, el;
+    for ( i = 0, l = elements.length; i < l; i += 1 ) {
+        el = elements[i];
+        if ( isNodeContainedInRange( range, el, true ) ) {
+            return true;
+        }
+    }
+    return false;
+};
+
+proto._rangeHasFormat = function ( range, tag ) {
+    try {
+        return this.hasFormat( tag, {}, range.cloneRange() );
+    } catch ( error ) {
+        return false;
+    }
+};
+
+// Apply all deferred intents as one history operation.
+proto._applyCompositionIntents = function ( range, intents ) {
+    var workRange = range.cloneRange();
+    var removes = [];
+    var adds = [];
+    var tag, desired;
+    var changed = false;
+
+    for ( tag in intents ) {
+        if ( !compositionFormatTags[ tag ] ) {
+            continue;
+        }
+        desired = !!intents[ tag ];
+        if ( desired ) {
+            // Add only if some text in the word is not already formatted.
+            if ( !this._rangeHasFormat( workRange, tag ) ) {
+                adds.push( tag );
+            }
+        } else {
+            // Remove only if the format actually intersects the word.
+            if ( this._rangeContainsFormat( workRange, tag ) ) {
+                removes.push( tag );
+            }
+        }
+    }
+
+    if ( !removes.length && !adds.length ) {
+        return false;
+    }
+
+    // One undo checkpoint covers the whole deferred adjustment.
+    this.saveUndoState( workRange );
+
+    var i, l;
+    for ( i = 0, l = removes.length; i < l; i += 1 ) {
+        workRange = this._removeFormat( removes[i], {}, workRange, false );
+        changed = true;
+    }
+    for ( i = 0, l = adds.length; i < l; i += 1 ) {
+        workRange = this._addFormat( adds[i], {}, workRange );
+        changed = true;
+    }
+
+    this.setSelection( workRange );
+    this._updatePath( workRange, true );
+
+    // Seal this adjustment so a format command issued synchronously from the
+    // compositionformat handler becomes a separate history step.
+    this._isInUndoState = false;
+    if ( !canObserveMutations ) {
+        this._docWasChanged();
+    }
+
+    return changed;
+};
 
 var tagAfterSplit = {
     DT:  'DD',
@@ -1674,6 +2325,8 @@ proto.getHTML = function ( withBookMark ) {
 
 proto.setHTML = function ( html ) {
     var config = this._config;
+    // A new document invalidates any composition still in flight.
+    this._composition = null;
     var sanitizeToDOMFragment = config.isSetHTMLSanitized ?
             config.sanitizeToDOMFragment : null;
     var root = this._root;

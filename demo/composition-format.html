@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Squire — 组合输入（IME）格式工具栏</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { padding: 24px; box-sizing: border-box;
+    font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", sans-serif; color: #1f2937; background: #f8fafc; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p.hint { margin: 0 0 16px; color: #6b7280; max-width: 720px; }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+  .toolbar button {
+    min-width: 64px; padding: 6px 12px; border: 1px solid #cbd5e1;
+    border-radius: 6px; background: #fff; cursor: pointer; font: inherit;
+  }
+  .toolbar button[aria-pressed="true"] {
+    background: #1d4ed8; border-color: #1d4ed8; color: #fff;
+  }
+  .editor-wrap { background: #fff; border: 1px solid #cbd5e1;
+    border-radius: 8px; padding: 12px; min-height: 160px; }
+  .editor { min-height: 140px; outline: none;
+    font-size: 18px; line-height: 1.7; }
+  .editor:focus { outline: 2px solid #bfdbfe; }
+  .status { margin-top: 16px; font: 12px/1.4 ui-monospace, Menlo, monospace;
+    color: #374151; white-space: pre-wrap; }
+  .status .evt { color: #047857; }
+  .status .evt.false { color: #b45309; }
+</style>
+</head>
+<body>
+<h1>Squire 组合输入格式演示</h1>
+<p class="hint">
+  在编辑框中输入中文（使用系统输入法）。<b>候选还在改写时</b>（组合过程中）
+  点击「加粗 / 取消加粗 / 斜体 / 取消斜体」，工具栏按钮会立即反映意图，
+  但候选文字不会被改动。提交候选后，格式会自动应用到最终成词上，并发出
+  <code>compositionformat</code> 通知（<code>event.applied</code> 表示是否真的改变了格式）。
+</p>
+
+<div class="toolbar" id="toolbar">
+  <button type="button" data-command="bold" aria-pressed="false">加粗</button>
+  <button type="button" data-command="removeBold" aria-pressed="false">取消加粗</button>
+  <button type="button" data-command="italic" aria-pressed="false">斜体</button>
+  <button type="button" data-command="removeItalic" aria-pressed="false">取消斜体</button>
+</div>
+
+<div class="editor-wrap">
+  <div class="editor" id="editor" contenteditable="true"></div>
+</div>
+
+<pre class="status" id="status">就绪。</pre>
+
+<script src="../build/squire-raw.js"></script>
+<script>
+( function () {
+  var editorNode = document.getElementById( 'editor' );
+  var toolbar = document.getElementById( 'toolbar' );
+  var status = document.getElementById( 'status' );
+
+  // Squire source is concatenated into build/squire-raw.js by `node build.js`.
+  if ( typeof Squire === 'undefined' ) {
+    status.textContent = '未找到 build/squire-raw.js：请先在仓库根目录执行 ' +
+      '`node build.js`，然后重新加载此页面。';
+    return;
+  }
+
+  var editor = new Squire( editorNode );
+  editor.setHTML( '<div>甲<b>旧</b>乙</div>' );
+
+  var buttons = {};
+  Array.prototype.forEach.call(
+    toolbar.querySelectorAll( 'button' ),
+    function ( button ) {
+      buttons[ button.getAttribute( 'data-command' ) ] = button;
+      // The application prevents the toolbar pointerdown default so the
+      // editor keeps focus (and any in-progress composition).
+      button.addEventListener( 'pointerdown', function ( event ) {
+        event.preventDefault();
+      });
+      button.addEventListener( 'click', function () {
+        var command = button.getAttribute( 'data-command' );
+        editor[ command ]();
+        refreshButtons();
+      });
+    }
+  );
+
+  function refreshButtons () {
+    var boldOn = editor.hasFormat( 'B' );
+    var italicOn = editor.hasFormat( 'I' );
+    Array.prototype.forEach.call(
+      toolbar.querySelectorAll( 'button' ),
+      function ( button ) {
+        var command = button.getAttribute( 'data-command' );
+        // Add-buttons show the current effective state; remove-buttons are
+        // plain actions and are never marked as pressed.
+        var active = command === 'bold' ? boldOn :
+            command === 'italic' ? italicOn : false;
+        button.setAttribute( 'aria-pressed', active ? 'true' : 'false' );
+      }
+    );
+  }
+
+  var log = [ '就绪。' ];
+  function appendLog ( text, cls ) {
+    log.push( text );
+    if ( log.length > 24 ) { log.shift(); }
+    status.textContent = log.join( '\n' );
+  }
+
+  editor.addEventListener( 'compositionformat', function ( event ) {
+    appendLog( 'compositionformat applied=' + event.applied );
+    refreshButtons();
+  });
+
+  [ 'input', 'pathChange', 'select', 'cursor', 'undoStateChange' ].forEach(
+    function ( type ) {
+      editor.addEventListener( type, function () {
+        refreshButtons();
+      });
+    }
+  );
+
+  refreshButtons();
+  editorNode.focus();
+  // Put the caret at the end so the toolbar is immediately usable, even before
+  // the user has clicked into the editor.
+  editor.moveCursorToEnd();
+}() );
+</script>
+</body>
+</html>

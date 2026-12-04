@@ -106,6 +106,7 @@ Attach an event listener to the editor. The handler can be either a function or 
 * **cursor**: The user cleared their selection or moved the cursor to a
   different position.
 * **undoStateChange**: The availability of undo and/or redo has changed. The event object has two boolean properties, `canUndo` and `canRedo` to let you know the new state.
+* **compositionformat**: The deferred bold/italic intent requested during an IME composition has been resolved. The event object has an `applied` boolean: `true` if the document's formatting actually changed, `false` if there was no change (e.g. the composition was cancelled, or the intents net to the original state). The event fires at most once per composition, after the final non-composing `input` event and pending DOM mutations have settled. A regular formatting command issued synchronously from this handler is recorded as a separate history step.
 * **willPaste**: The user is pasting content into the document. The content that will be inserted is available as either the `fragment` property on the event object, or the `text` property for plain text being inserted into a `<pre>`. You can modify this text/fragment in your event handler to change what will be pasted. You can also call the `preventDefault` on the event object to cancel the paste operation.
 
 The method takes two arguments:
@@ -311,6 +312,33 @@ Removes any italic formatting from the selected text.
 
 Returns self (the Squire instance).
 
+### IME composition
+
+While the user is composing with an input method editor (IME), the browser
+repeatedly rewrites the candidate text and the selection. During that period
+Squire does not touch the DOM: `bold`, `italic`, `removeBold` and `removeItalic`
+(and a `changeFormat` call that omits its `range` argument) record the requested
+bold/italic end state instead. `hasFormat( 'B' )` and `hasFormat( 'I' )` called
+without an explicit range report the format state with that recorded intent layered
+over it, so a toolbar button can toggle repeatedly while the candidate is still
+being edited. Any other format change, and any `changeFormat` call with an explicit
+`range` (or the `partial` flag), throws during composition before modifying the
+DOM, selection or undo history.
+
+When the composition finishes — after either a `compositionend` followed by the
+final non-composing `input`, or the other order — and the resulting DOM mutations
+have been observed, the recorded intent is applied to the range of the final
+composed word as a single undo step and a `compositionformat` event is fired with
+`event.applied` set accordingly. Text and elements outside that word (including
+links, their attributes and event listeners) are left untouched. An empty `compositionend`
+data whose document has been restored to the composition-start state cancels the
+intent (`applied` is `false`). `setHTML()` and `destroy()` discard any unresolved
+intent, so late composition events cannot format new content. Each editor instance
+keeps its own composition state.
+
+A minimal manual demo is included at `demo/composition-format.html`; see
+[Testing the composition demo](#testing-the-composition-demo) below.
+
 ### removeUnderline
 
 Removes any underline formatting from the selected text.
@@ -501,3 +529,31 @@ This is useful when the document needs to be changed programmatically, but those
 This is the regular expression used to automatically mark up links when inserting HTML or after pressing space. You can change it if you want to use a custom regular expression for detecting links, or set to `null` to turn off link detection.
 
 
+
+Testing the composition demo
+----------------------------
+
+A manual demo for the IME composition behaviour is provided at
+`demo/composition-format.html`. It uses the concatenated source bundle:
+
+1. From the repository root, run `node build.js` to create
+   `build/squire-raw.js`.
+2. Open `demo/composition-format.html` in a browser (any recent Chrome,
+   Firefox or Safari). The file uses a relative `../build/squire-raw.js`
+   path, so you can open it directly from disk without a server.
+3. Click into the editor and type with your system Chinese/Japanese/Korean
+   IME. While the candidate is still being composed, click the **加粗**,
+   **取消加粗**, **斜体** and **取消斜体** toolbar buttons. The buttons update
+   immediately, but the candidate text is not modified (the toolbar buttons
+   call `preventDefault()` on `pointerdown`, so the editor keeps focus and the
+   composition continues).
+4. Commit or cancel the candidate. On commit, the chosen format is applied to
+   the final word only and a `compositionformat applied=true` line is appended
+   to the status panel. On cancel, `applied=false` is shown instead.
+
+The automated contract test (`test/task-contract.cjs`) is run by
+`node task_support/target.cjs` after installing the bundled jsdom runtime with
+`node task_support/install.cjs`. It covers the same example plus collapsed
+insertion, cross-style replacement, node splitting/merging, both final-event
+orders, identical-text commits, cancellation, continuous toggles, re-entrant
+notification handlers and two independent editor instances.
