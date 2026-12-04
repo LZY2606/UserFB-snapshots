@@ -95,6 +95,62 @@ export default function App() {
 }
 ```
 
+## Waiting for stores before form submit
+
+By default `<file-pond>` pushes the current form value (the server id returned by a store
+extension such as `FormPostStore`, or the raw `File` when nothing is stored yet) to the native
+form associated value immediately, and the browser submits the form as usual.
+
+For pages where files are saved asynchronously and the server-returned string id is the only
+valid form value, opt into **wait-for-submit** mode with the `wait-for-submit` attribute (or the
+`waitForSubmit` property / `defineFilePond({ waitForSubmit: true })` option):
+
+```html
+<form action="/submit" method="POST">
+    <file-pond name="documents" wait-for-submit>
+        <!-- FormPostStore uploads each file and resolves to the server id -->
+    </file-pond>
+    <button type="submit">Submit</button>
+</form>
+
+<script type="module">
+    import { defineFilePond } from 'filepond';
+    import { FormPostStore } from 'filepond/extensions';
+
+    defineFilePond({
+        extensions: [[FormPostStore, { url: '/api/files', name: 'entry' }]],
+        waitForSubmit: true,
+    });
+</script>
+```
+
+When the submit button is clicked the control:
+
+1. Cancels the native submit and remembers the original `submitter`.
+2. Snapshots the file set currently present in every wait-enabled control of the form (by entry
+   id). Files added after the snapshot are not added to the wait.
+3. Starts/waits for storage of the snapshot items. A shared per-form coordinator makes sure
+   multiple `<file-pond>` controls in one form trigger exactly one resumed submission.
+4. Resumes the native submission once with `form.requestSubmit(originalSubmitter)` after every
+   snapshot item is stored (or removed / cleanly reverted).
+
+If an item is removed while waiting, its late store success can never write back into the form
+value (the gate resolves items against the live entry tree by id). A failed undo/release keeps
+the real server id in the form value and blocks the submit; a store/validation failure or a
+control disconnect ends the wait so the user can retry. Repeated submit clicks while a cycle is
+running are swallowed and never cause a second submission.
+
+A scripted, no-server demonstration with a controllable fake `XMLHttpRequest` (two controls,
+removed-item late success, failed undo and retry) lives in `task_support/gate-scenarios/` and can
+be run with:
+
+```
+node task_support/run-gate-scenarios.mjs
+```
+
+The browser-level coverage (real custom element, `ElementInternals` FormData and native submit) is
+`test/ui/file-pond-wait-submit.test.js`, run as part of `npm test`.
+
 ## License
 
 [MIT](LICENSE.md)

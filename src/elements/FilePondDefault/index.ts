@@ -513,6 +513,16 @@ export interface DefineFilePondOptions {
 
     /** Location of web workers */
     workersURL?: URL;
+
+    /**
+     * Enable the optional wait-for-submit mode for FilePond controls created after
+     * `defineFilePond` is called. When enabled the form submit is intercepted: the control
+     * snapshots the entries present at submit time, waits for those items to finish storing
+     * (for example via `FormPostStore`), and then resumes the native submission once with the
+     * original submitter. Can also be toggled per element with the `wait-for-submit` attribute
+     * or the `waitForSubmit` property. Defaults to `false`, preserving the original behavior.
+     */
+    waitForSubmit?: boolean;
 }
 
 /**

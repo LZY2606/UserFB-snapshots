@@ -35,6 +35,13 @@ import { Status } from '../../common/status.js';
 import { HTMLElementSafe } from '../../common/ssr.js';
 import { arrayRemoveFalsy, EMPTY_ARRAY } from '../../utils/array.js';
 import { createFilePondEntryTree } from './createFilePondEntryTree.js';
+import { attachWaitSubmitControl, isWaitSubmitCycleActive } from './formSubmitGate.js';
+import type {
+    WaitSubmitCancelDetail,
+    WaitSubmitCompleteDetail,
+    WaitSubmitFailureDetail,
+    WaitSubmitStartDetail,
+} from './formSubmitGate.js';
 import { FileInputSource } from '../../extensions/file-input-source.js';
 import { ValueCallbackStore } from '../../extensions/value-callback-store.js';
 import defaultStyles from './index.css?inline';
@@ -118,13 +125,23 @@ const GenericAttributes = ['required', 'name', 'id'];
 const InteractionAttributes = ['disabled', 'accept', 'capture', 'webkitdirectory'];
 
 // these attributes when set on the custom element have their boolean values (which read as '') auto-converted to `true`
-const BooleanAttributes = ['disabled', 'required', 'webkitdirectory'];
+const BooleanAttributes = [
+    'disabled',
+    'required',
+    'webkitdirectory',
+    'wait-for-submit',
+    'wait-submit',
+];
 
 export interface FilePondInputElementEventMap {
     change: CustomEvent<null>;
     entrieschange: CustomEvent<FilePondEntry[]>;
     connected: CustomEvent<null>;
     disconnected: CustomEvent<null>;
+    'wait-submit-start': CustomEvent<WaitSubmitStartDetail>;
+    'wait-submit-complete': CustomEvent<WaitSubmitCompleteDetail>;
+    'wait-submit-failed': CustomEvent<WaitSubmitFailureDetail>;
+    'wait-submit-cancelled': CustomEvent<WaitSubmitCancelDetail>;
 }
 
 interface FilePondInputElementEvents {
@@ -192,6 +209,9 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
     /** Holds references to event subscriptions so we can more easily unsub */
     #connectedSubs: (() => void)[] = [];
 
+    /** Detaches this control from the per-form wait-for-submit coordinator */
+    #detachWaitSubmit: (() => void) | null = null;
+
     //#region getters and setters for <file-pond> custom element attributes
     /** Returns a reference to the shadow root element */
     get _root() {
@@ -213,6 +233,12 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
             'capture',
             'accept',
             'nobrowse',
+
+            //
+            // opt-in wait-for-submit gate, see formSubmitGate.ts
+            //
+            'wait-for-submit',
+            'wait-submit',
 
             //
             // apart from 'max-files' these are convenience attributes for validation extensions
@@ -406,6 +432,39 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
         }
 
         setBooleanAttribute(this, 'nobrowse', this.#noBrowse);
+    }
+
+    /**
+     * Enables the optional wait-for-submit mode.
+     *
+     * When enabled, submitting the surrounding form is intercepted: the control snapshots the
+     * entries present at submit time, waits for those entries to finish storing (using the
+     * configured store extension, for example `FormPostStore`), and then resumes the native form
+     * submission once with the original submitter. Entries added after the snapshot are not part
+     * of the wait. Defaults to `false`, which keeps the original immediate-submit behavior.
+     */
+    set waitForSubmit(value: boolean) {
+        setBooleanAttribute(this, 'wait-for-submit', !!value);
+    }
+
+    /** Returns whether wait-for-submit mode is enabled */
+    get waitForSubmit(): boolean {
+        return this.hasAttribute('wait-for-submit') || this.hasAttribute('wait-submit');
+    }
+
+    /** Alias for the `wait-for-submit` mode, convenient for programmatic configuration */
+    set waitSubmit(value: boolean) {
+        this.waitForSubmit = value;
+    }
+
+    /** Alias for {@link FilePondInputElement.waitForSubmit} */
+    get waitSubmit(): boolean {
+        return this.waitForSubmit;
+    }
+
+    /** Whether a wait-for-submit cycle is currently in progress for this element's form */
+    get waitForSubmitPending(): boolean {
+        return isWaitSubmitCycleActive(this.form);
     }
 
     /** Min file size setter, accepts a number of bytes or a natural filesize string like 1MB */
@@ -870,12 +929,20 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
             })
         );
 
+        // register the control with the per-form wait-for-submit coordinator, this is a no-op
+        // when the control is not associated with a form
+        this.#detachWaitSubmit = attachWaitSubmitControl(this);
+
         // the custom element logic is now connected
         dispatchCustomEvent(this, 'connected');
     }
 
     /** Called each time the element is removed from the document. */
     disconnectedCallback() {
+        // leave the wait-for-submit coordinator, this cancels an active wait cycle for the form
+        this.#detachWaitSubmit?.();
+        this.#detachWaitSubmit = null;
+
         // destroy, we'll recreate it later
         this.#extensionManager.destroy();
 
@@ -953,11 +1020,16 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
 
     /** Validates the current state of the field */
     checkValidity(): boolean | undefined {
+        // wait-for-submit mode coordinates pending storage itself: while a submit cycle is (or
+        // will be) waiting for store completion the "busy / awaiting completion" states must not
+        // block the native `submit` event. Real error and validation states still invalidate.
+        const waitForSubmit = this.waitForSubmit;
+
         // get labels
         const { validationInvalidBusy = '', validationInvalidState = '' } = this.#locale || {};
 
         // need to know if extensions are currently working on files, if so, we show busy validity state
-        if (hasBusyEntries(this.currentEntries)) {
+        if (hasBusyEntries(this.currentEntries) && !waitForSubmit) {
             // already in custom busy state
             if (this.#internals.validity.customError === true) {
                 return;
@@ -996,6 +1068,12 @@ export class FilePondInputElement extends HTMLElementSafe implements FilePondInp
         for (const { status } of Object.values(extensionStates)) {
             // skip irrelevant extensions
             if (!status || status.type !== Status.Error) {
+                continue;
+            }
+
+            // in wait-for-submit mode a missing store id is resolved by the submit gate rather than
+            // reported as a validation error that would prevent the `submit` event from firing
+            if (waitForSubmit && status.code === 'STORE_AWAITING_COMPLETION') {
                 continue;
             }
 
