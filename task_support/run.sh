@@ -7,7 +7,8 @@ export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
 export GOCACHE="$PWD/.task-build/gocache" GOMODCACHE="$PWD/.task-build/modcache"
 if [[ $mode == target ]]; then
   test -s modulegraph/graph_test.go
-  output_log=$(mktemp)
+  td="${TMPDIR:-/tmp}"
+  output_log=$(mktemp "${td%/}/modulegraph.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test ./modulegraph -count=1 -v >"$output_log" 2>&1
