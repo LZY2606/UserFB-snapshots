@@ -1,0 +1,4 @@
+{
+  "test": "test/style-scope.js",
+  "example": "examples/style-scope.js"
+}
