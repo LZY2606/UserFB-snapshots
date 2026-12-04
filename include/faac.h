@@ -212,6 +212,47 @@ typedef struct faac_params {
     uint32_t                max_bit_rate;  /* whole-stream peak bits/sec; 0 = unlimited */
 
     enum faac_rate_control  rate_control;  /* see enum; AUTO = ABR if bit_rate, else VBR */
+
+    /* The appended block below starts with reserved_pad[], which fills the four
+     * bytes that were the old struct's trailing padding. This deliberately
+     * pushes correlated_pns past the old sizeof(faac_params) (80 bytes on LP64)
+     * so the new field never reuses old padding; the old fields keep their
+     * offsets and the legacy layout is unchanged. */
+
+    /* Correlated perceptual noise substitution (PNS), appended after
+     * rate_control. OFF by default; a caller whose struct_size predates this
+     * field is treated as having it off.
+     *
+     * AAC already has a way to correlate the noise of a CPE's two channels:
+     * the ms_used flag in the common-window M/S mask. For a scalefactor band
+     * and window group that both channels end up coding as noise, setting
+     * ms_used tells the decoder to derive the right channel's random vector
+     * from the left's, rather than generate it independently. No M/S
+     * transform is applied to such a band; the two noise energies stay
+     * independent (each keeps its own scalefactor), so the original
+     * left/right amplitude ratio is preserved while the image is stable.
+     *
+     * When a band is eligible, this mode sets ms_used for it iff the
+     * pre-transform L/R spectra are strongly enough correlated:
+     *
+     *     EL = sum(L*L), ER = sum(R*R), C = sum(L*R)
+     *     shareable iff EL > 0, ER > 0, C > 0, C*C >= 0.81 * EL * ER
+     *
+     * i.e. a normalized correlation magnitude (cosine) of at least 0.9. The
+     * comparison is done in double precision and rearranged to avoid the
+     * EL*ER product overflow. Bands that are not shareable -- anti
+     * correlated, uncorrelated, or silent -- keep ms_used = 0 and thus
+     * independent noise. This only enables a flag that would otherwise be
+     * 0; it never forces a band to noise, never changes which bands existing
+     * PNS selection picks, and never turns a frame mono.
+     *
+     * Honored only for AAC-LC (the LOW object type) stereo CPEs under
+     * FAAC_JOINT_MS with MPEG-4; every other configuration still opens the
+     * encoder but ignores the option. With it off (or ignored) the emitted
+     * bytes are identical to the legacy path. */
+    uint8_t                 reserved_pad[4]; /* explicit pad; must remain 0 */
+    bool                    correlated_pns;
+    uint8_t                 reserved2[7];  /* explicit pad; must remain 0 */
 } faac_params;
 
 /* Upper bound on faac_params.max_bit_rate: far above any real stream rate, and

@@ -65,6 +65,20 @@ _Static_assert((int)FAAC_INPUT_NULL  == INPUT_NULL  && (int)FAAC_INPUT_16BIT == 
 #define PARAMS_BASELINE_SIZE \
     ((uint32_t)(offsetof(faac_params, max_bit_rate) + sizeof(uint32_t)))
 
+/* Byte offset at which the correlated_pns field's storage begins: the end of
+ * the layout that shipped before it (the old sizeof(faac_params), 80). The four
+ * bytes of the old struct's trailing padding are claimed by an explicit
+ * reserved_pad[] first, so the new field never reuses them; the old field
+ * offsets therefore stay put. A caller whose struct_size reaches past this
+ * offset supplied the field together with its trailing pad (reserved2), so the
+ * library may read correlated_pns and check the reserved bytes. A smaller
+ * struct_size -- including exactly the old size -- means the field must be
+ * treated as off. */
+#define PARAMS_CORRELATED_PNS_OFFSET \
+    ((uint32_t)offsetof(faac_params, correlated_pns))
+#define PARAMS_CORRELATED_PNS_SIZE \
+    ((uint32_t)(sizeof(bool) + sizeof(((faac_params *)0)->reserved2)))
+
 /* Same pattern as PARAMS_BASELINE_SIZE above. */
 #define LIBRARY_INFO_BASELINE_SIZE \
     ((uint32_t)(offsetof(faac_library_info, sbr_decimation) + sizeof(uint32_t)))
@@ -127,6 +141,8 @@ FAACAPI faac_status faac_params_init(faac_params *p, uint32_t caller_size)
     tmp.output_format = FAAC_STREAM_ADTS;
     tmp.input_format  = FAAC_INPUT_16BIT;
     tmp.short_control = FAAC_SHORTCTL_NORMAL;
+    /* Off by default; callers that want correlated noise opt in explicitly. */
+    tmp.correlated_pns = false;
 
     /* Write at most the caller's struct_size so a newer library cannot overrun
      * an older, smaller faac_params; report the byte count actually set. */
@@ -134,6 +150,13 @@ FAACAPI faac_status faac_params_init(faac_params *p, uint32_t caller_size)
     tmp.struct_size = n;
     memcpy(p, &tmp, n);
     return FAAC_OK;
+}
+
+/* True when the caller's struct_size covers the correlated_pns field. Older
+ * callers fall short, which reads as "off". */
+static inline bool params_has_correlated_pns(const faac_params *p)
+{
+    return p->struct_size >= PARAMS_CORRELATED_PNS_OFFSET + PARAMS_CORRELATED_PNS_SIZE;
 }
 
 /* Validate the enumerated/range fields the caller supplied. Returns FAAC_OK,
@@ -215,6 +238,16 @@ static faac_status validate_params(const faac_params *p)
     /* reserved padding must be zero so future fields can claim it safely */
     if (p->reserved[0])
         return FAAC_ERR_INVALID_ARGUMENT;
+    /* Only validate the appended block when the caller's struct_size reaches
+     * it; older callers never supplied the bytes. */
+    if (params_has_correlated_pns(p)) {
+        for (size_t i = 0; i < sizeof(p->reserved_pad); i++)
+            if (p->reserved_pad[i])
+                return FAAC_ERR_INVALID_ARGUMENT;
+        for (size_t i = 0; i < sizeof(p->reserved2); i++)
+            if (p->reserved2[i])
+                return FAAC_ERR_INVALID_ARGUMENT;
+    }
     return FAAC_OK;
 }
 
@@ -259,6 +292,9 @@ FAACAPI faac_status faac_encoder_open(const faac_params *p, faac_encoder **out)
     cfg->inputFormat   = (unsigned int)p->input_format;
     cfg->shortctl      = (int)p->short_control;
     cfg->usePns        = p->use_pns ? 1 : 0;
+    /* A struct_size that predates the field reads as off. The library re-checks
+     * the object/version/joint-mode scope in faacEncApplyConfig. */
+    cfg->useCorrelatedPns = params_has_correlated_pns(p) && p->correlated_pns ? 1 : 0;
     cfg->maxBitRate    = p->max_bit_rate;
     cfg->rateControl   = (unsigned int)p->rate_control;
     if (p->channel_map) {

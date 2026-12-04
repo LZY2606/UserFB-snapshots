@@ -99,6 +99,53 @@ void StereoConfigure(StereoConfig *cfg, JointMode mode, int sampleRate, unsigned
     }
 }
 
+/* Correlated-PNS threshold: shareable when the normalized L/R correlation
+ * magnitude is at least CORR_MIN (cos^2 = 0.81). Strictly greater than zero on
+ * the cross term, so anti-phase and uncorrelated bands never share. */
+#define CORR_MIN 0.9
+
+/* EL, ER, C are accumulated in double: the pre-transform spectra can be large
+ * enough that a float sum loses the precision the C*C vs EL*ER comparison
+ * needs, and doubles keep the rearranged test far from overflow. */
+typedef struct {
+    double el, er, c;
+} BandCorrelation;
+
+/* Sum the requested window-group window and scalefactor band of the two
+ * channels. Called before apply_ms_full/apply_is mutate the spectra, so the
+ * correlation always describes the original L/R signal. */
+static inline BandCorrelation measure_correlation(const float * restrict sl0,
+                                                  const float * restrict sr0,
+                                                  int start, int len,
+                                                  int wstart, int wend)
+{
+    BandCorrelation out = {0.0, 0.0, 0.0};
+    int win, i;
+
+    for (win = wstart; win < wend; win++) {
+        const float * restrict sl = sl0 + win * BLOCK_LEN_SHORT + start;
+        const float * restrict sr = sr0 + win * BLOCK_LEN_SHORT + start;
+        for (i = 0; i < len; i++) {
+            double l = (double)sl[i], r = (double)sr[i];
+            out.el += l * l;
+            out.er += r * r;
+            out.c  += l * r;
+        }
+    }
+    return out;
+}
+
+/* 1 when |C|/sqrt(EL*ER) >= CORR_MIN with C > 0 and both channels carrying
+ * energy. Rearranged as C*C >= CORR_MIN^2 * EL*ER, with the product computed in
+ * double so large coefficient magnitudes cannot overflow it. The exact
+ * boundary is excluded on the anti-phase side by requiring C > 0. */
+static inline int correlation_shareable(const BandCorrelation *bc)
+{
+    if (!(bc->el > 0.0) || !(bc->er > 0.0) || !(bc->c > 0.0))
+        return 0;
+    return bc->c * bc->c >= (CORR_MIN * CORR_MIN) * (bc->el * bc->er);
+}
+
 /* Accumulate channel energies and cross-correlation for a scale factor band.
  * Using three independent accumulators maximizes instruction-level parallelism
  * by avoiding read-after-write dependencies on the FPU pipeline. */
@@ -186,7 +233,8 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
                                AACElement * restrict element,
                                float * restrict sl0, float * restrict sr0,
                                int * restrict sfcnt, int g, int wstart, int wend,
-                               float inv_isthr, int is_start, int ms_end)
+                               float inv_isthr, int is_start, int ms_end,
+                               int corr_enabled)
 {
     int sfb, msused = 0;
     const int * restrict sfb_offset = cl->sfb_offset;
@@ -204,6 +252,15 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
         tl += el;
         tr += er;
         element->msInfo.ms_used[band] = 0;
+        if (corr_enabled) {
+            /* Measured here, before the M/S/intensity passes below overwrite
+             * the spectra, so it always describes the original L/R signal. */
+            BandCorrelation bc = measure_correlation(sl0, sr0, start, len, wstart, wend);
+            element->corr_el[band] = (float)bc.el;
+            element->corr_er[band] = (float)bc.er;
+            element->corr_c[band]  = (float)bc.c;
+            element->corr_share[band] = (uint8_t)correlation_shareable(&bc);
+        }
 
         float es   = el + er + 2.0f*elr;
         float ed   = el + er - 2.0f*elr;
@@ -262,7 +319,7 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
 }
 
 void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s[MAX_CHANNELS],
-               float quality, const StereoConfig *cfg)
+               float quality, const StereoConfig *cfg, int correlatedPns)
 {
     float inv_quality = 1.0f / quality;
     float isthr;
@@ -288,6 +345,18 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
 
     for (int e = 0; e < numElements; e++) {
         AACElement *elem = &elements[e];
+        int ncorr = 0;
+        /* Reset the correlation bookkeeping even for elements this pass leaves
+         * alone (non-CPE, or without a common window), so stale values from a
+         * previous frame can never be read. */
+        memset(elem->corr_share, 0, sizeof(elem->corr_share));
+        memset(elem->corr_el, 0, sizeof(elem->corr_el));
+        memset(elem->corr_er, 0, sizeof(elem->corr_er));
+        memset(elem->corr_c, 0, sizeof(elem->corr_c));
+        memset(elem->ms_stereo, 0, sizeof(elem->ms_stereo));
+        elem->ms_stereo_present = false;
+        elem->measured_bands = 0;
+
         if (elem->type != ID_CPE) continue;
 
         int lch = elem->channels[0];
@@ -295,6 +364,9 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
 
         elem->common_window = false;
         elem->msInfo.is_present = false;
+
+        if (correlatedPns)
+            ncorr = coder[lch].groups.n * coder[lch].sfbn;
 
         if (coder[lch].block_type != coder[rch].block_type || coder[lch].groups.n != coder[rch].groups.n)
             continue;
@@ -321,12 +393,84 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         for (int g = 0; g < coder[lch].groups.n; g++) {
             int end = start + coder[lch].groups.len[g];
             msused |= process_cpe(coder+lch, coder+rch, elem, s[lch], s[rch],
-                                  &sfcnt, g, start, end, inv_isthr, is_start, ms_end);
+                                  &sfcnt, g, start, end, inv_isthr, is_start, ms_end, ncorr > 0);
             start = end;
         }
         elem->msInfo.is_present = msused;
+        if (correlatedPns) {
+            /* Freeze the stereo pass's mask. Each quantization attempt restores
+             * this before deciding its own correlated-noise flags; without the
+             * snapshot a flag set for one attempt's PNS bands would survive into
+             * the next attempt, whose codebooks may differ. */
+            int n = coder[lch].groups.n * coder[lch].sfbn;
+            memcpy(elem->ms_stereo, elem->msInfo.ms_used, (size_t)n);
+            elem->ms_stereo_present = msused != 0;
+            elem->measured_bands = sfcnt;   /* bands this pass actually filled */
+        }
         /* Mid and side levels would skew each channel's allocation; keep the
          * group reference on the L/R energies. */
         coder[lch].useRef = coder[rch].useRef = ms_end > 0;
+    }
+}
+
+void AACstereoRestoreMsMask(CoderInfo *coder, AACElement *elements,
+                            int numElements, int enabled)
+{
+    if (!enabled) return;
+
+    for (int e = 0; e < numElements; e++) {
+        AACElement *elem = &elements[e];
+        if (elem->type != ID_CPE || !elem->common_window)
+            continue;
+
+        int lch = elem->channels[0];
+        int n = coder[lch].groups.n * coder[lch].sfbn;
+        memcpy(elem->msInfo.ms_used, elem->ms_stereo, (size_t)n);
+        /* Only the bands the stereo pass measured are meaningful; any band past
+         * measured_bands is an unmeasured region (a max_sfb divergence) and is
+         * left untouched rather than given a stale flag. */
+        for (int band = elem->measured_bands; band < n; band++)
+            elem->msInfo.ms_used[band] = 0;
+        /* The stereo pass's own decision, before any PNS reclassification; the
+         * correlated pass below re-derives it from the final mask. */
+        elem->msInfo.is_present = elem->ms_stereo_present;
+    }
+}
+
+/* The final correlated-PNS mask is only known once quantization has assigned
+ * the codebooks, so this runs after BlocQuant. A flag is set only where both
+ * channels of this common window are coded as noise, which is what the spec
+ * keys the shared-noise generator on; everywhere else -- including ordinary
+ * M/S bands, intensity bands, and bands not eligible for sharing -- ms_used
+ * stays exactly what the M/S pass produced. is_present is re-derived so a
+ * frame whose only set bits are correlated-noise flags still transmits the
+ * mask. */
+void AACstereoResolveCorrelatedPns(CoderInfo *coder, AACElement *elements,
+                                   int numElements, int enabled)
+{
+    if (!enabled) return;
+
+    for (int e = 0; e < numElements; e++) {
+        AACElement *elem = &elements[e];
+        if (elem->type != ID_CPE || !elem->common_window)
+            continue;
+
+        int lch = elem->channels[0];
+        int rch = elem->channels[1];
+        int n = coder[lch].groups.n * coder[lch].sfbn;
+        int any = 0;
+
+        for (int band = 0; band < n; band++) {
+            /* Both channels must have survived as noise; a band coded as noise
+             * on only one side has no shared vector to express. Past the
+             * measured region there is no correlation decision, so leave the
+             * restored (zero) bit alone. */
+            if (band < elem->measured_bands
+                && coder[lch].book[band] == HCB_PNS
+                && coder[rch].book[band] == HCB_PNS)
+                elem->msInfo.ms_used[band] = elem->corr_share[band];
+            any |= elem->msInfo.ms_used[band] != 0;
+        }
+        elem->msInfo.is_present = any;
     }
 }

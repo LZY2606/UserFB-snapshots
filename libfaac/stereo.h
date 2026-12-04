@@ -36,6 +36,30 @@ void AACstereo(CoderInfo *coder,
                int numElements,
                float *s[MAX_CHANNELS],
                float quality,
-               const StereoConfig *cfg);
+               const StereoConfig *cfg,
+               int correlatedPns);
+
+/* Second half of the correlated-PNS decision, run after quantization because
+ * it depends on the codebooks that finally resulted from this pass. For every
+ * CPE common window whose two channels both ended up in HCB_PNS for a band,
+ * set ms_used to the band's pre-transform correlation decision: 1 when the
+ * L/R spectra were strongly in phase, 0 otherwise. This flag only selects
+ * shared-noise generation in the decoder; it never triggers an M/S transform
+ * (the decoder skips M/S on noise bands). Bands that are not dual-noise are
+ * left exactly as the ordinary M/S pass set them. is_present is re-derived
+ * from the resulting mask, so a frame whose only 1-bits are correlated-noise
+ * flags still carries them. */
+void AACstereoResolveCorrelatedPns(CoderInfo *coder,
+                                   AACElement *elements,
+                                   int numElements,
+                                   int enabled);
+
+/* Re-install the M/S mask from the stereo pass before a (re)quantization
+ * attempt. The mask's length follows the element's channel layout, whose
+ * groups/sfbn are fixed for the frame, so the snapshot can be restored whole.
+ * Taking the coder array lets the length be computed per element exactly as
+ * the stereo pass did. No-op unless correlated PNS is enabled. */
+void AACstereoRestoreMsMask(CoderInfo *coder, AACElement *elements,
+                            int numElements, int enabled);
 
 #endif

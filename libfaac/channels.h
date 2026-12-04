@@ -98,6 +98,25 @@ typedef struct {
     int channels[2];
     bool common_window;
     MSInfo msInfo;
+    /* Correlated-noise bookkeeping for this CPE, one entry per (group, band)
+     * band index (same layout as msInfo.ms_used). Filled from the pre-stereo
+     * spectrum by AACstereo when the correlated-PNS option is on; the raw
+     * accumulated energies are kept for read-only debugging, corr_share is
+     * the 0/1 threshold decision. Zero for every band when the option is off
+     * or the element never became a common window. */
+    uint8_t corr_share[MAX_SCFAC_BANDS];
+    float corr_el[MAX_SCFAC_BANDS];
+    float corr_er[MAX_SCFAC_BANDS];
+    float corr_c[MAX_SCFAC_BANDS];
+    /* The M/S mask exactly as the stereo pass left it, plus its is_present.
+     * Each quantization attempt restores the mask from these and then re-applies
+     * only the correlated-noise flags for the bands that attempt finally codes
+     * as dual noise, so a mask from an earlier attempt (or an earlier frame)
+     * can never leak into the emitted bitstream. */
+    uint8_t ms_stereo[MAX_SCFAC_BANDS];
+    bool ms_stereo_present;
+    int measured_bands;      /* count of (group, band) entries AACstereo filled
+                              * for this element; masks are sized to this */
 } AACElement;
 
 /**

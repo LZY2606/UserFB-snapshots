@@ -61,6 +61,7 @@ typedef struct faacEncConfiguration
     unsigned int useLfe;
     unsigned int useTns;
     unsigned int usePns;             /* level resolved on apply; MPEG-2 forces it off */
+    unsigned int useCorrelatedPns;   /* correlated PNS via the M/S noise flag; see faac_params */
     unsigned long bitRate;           /* per channel */
     unsigned int bandWidth;
     unsigned long quantqual;

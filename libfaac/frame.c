@@ -182,6 +182,11 @@ int faacEncApplyConfig(faacEncStruct* hEncoder,
     hEncoder->config.outputFormat = config->outputFormat;
     hEncoder->config.inputFormat = config->inputFormat;
     hEncoder->config.shortctl = config->shortctl;
+    /* Correlated PNS rides on MPEG-4 AAC-LC only: SBR's HE core has its own
+     * noise handling and MPEG-2 has no PNS at all (forced off below). Keep
+     * the option request so faacEncApplyConfig can narrow it after AUTO
+     * resolves -- but only where a CPE exists to carry the flag. */
+    hEncoder->config.useCorrelatedPns = config->useCorrelatedPns;
 
     assert((hEncoder->config.outputFormat == 0) || (hEncoder->config.outputFormat == 1));
 
@@ -330,6 +335,23 @@ int faacEncApplyConfig(faacEncStruct* hEncoder,
 
     if (config->mpegVersion == MPEG2)
         config->usePns = 0;
+    hEncoder->config.usePns = config->usePns;
+
+    /* Correlated PNS needs a stereo CPE, which InitElements produces for every
+     * channel count except mono (exactly 2 channels: one CPE; 3+: a leading
+     * SCE plus CPEs). AAC-LC without SBR, MPEG-4, and FAAC_JOINT_MS are the
+     * rest of the scope. Outside it the encoder still opens and simply ignores
+     * the request -- an optional enhancement, not a configuration constraint --
+     * and the flag is cleared so the per-frame paths stay byte-identical to
+     * the legacy output. */
+    if (hEncoder->config.useCorrelatedPns) {
+        if (config->aacObjectType != LOW
+            || hEncoder->config.mpegVersion != MPEG4
+            || hEncoder->config.jointmode != JOINT_MS
+            || !config->usePns
+            || hEncoder->numChannels < 2)
+            hEncoder->config.useCorrelatedPns = 0;
+    }
 
     {
         /* sampleRate is the core rate, halved above for HE-AAC. Narrowband mono
@@ -964,7 +986,8 @@ int faacEncEncode(faacEncHandle hpEncoder,
         ResetCoderSections(&coderInfo[channel]);
 
     AACstereo(coderInfo, hEncoder->elements, hEncoder->numElements, hEncoder->freqBuff,
-              (float)hEncoder->aacquantCfg.quality/DEFQUAL, &hEncoder->stereoCfg);
+              (float)hEncoder->aacquantCfg.quality/DEFQUAL, &hEncoder->stereoCfg,
+              (int)hEncoder->config.useCorrelatedPns);
 
     /* AACstereo has already consumed freqBuff in place and BlocQuant
      * accumulates into sf[] while reading book[], so a retry can re-run
@@ -1029,6 +1052,14 @@ int faacEncEncode(faacEncHandle hpEncoder,
      * exact-fit: an exact fit can fail to terminate on pathological input. */
     for (attempt = 0; attempt <= PEAK_MAX_RETRIES; attempt++)
     {
+        /* Correlated PNS is decided against the codebooks of THIS attempt: the
+         * stereo pass's mask is restored first, discarding any PNS-driven or
+         * correlated-noise bits the previous attempt left, and the decision is
+         * re-derived after quantization below. A fresh attempt (or a new frame)
+         * therefore never inherits the last one's flags. */
+        AACstereoRestoreMsMask(coderInfo, hEncoder->elements, hEncoder->numElements,
+                               (int)hEncoder->config.useCorrelatedPns);
+
         for (channel = 0; channel < numChannels; channel++) {
             BlocQuant(&coderInfo[channel], hEncoder->freqBuff[channel],
                       &(hEncoder->aacquantCfg));
@@ -1041,6 +1072,12 @@ int faacEncEncode(faacEncHandle hpEncoder,
             if (cir)
                 cil->sfbn = cir->sfbn = max(cil->sfbn, cir->sfbn);
         }
+
+        /* Now that the final codebooks exist, mark the dual-noise bands whose
+         * pre-transform L/R spectra are correlated. This only rewrites ms_used
+         * bits; it does not force noise, change books, or apply a transform. */
+        AACstereoResolveCorrelatedPns(coderInfo, hEncoder->elements, hEncoder->numElements,
+                                      (int)hEncoder->config.useCorrelatedPns);
 
         /* Write the AAC bitstream; the write doubles as the size probe. */
         bitStream = OpenBitStream(bufferSize, outputBuffer);
@@ -1084,6 +1121,7 @@ int faacEncEncode(faacEncHandle hpEncoder,
      * sticky, one hard frame drags the stream down (2% BD-rate), and with
      * bitRate == 0 nothing below ever claws the quality back. */
     hEncoder->aacquantCfg.quality = baseQuality;
+    hEncoder->peakRetries = (unsigned int)attempt;
 
 #ifdef FAAC_STATS
     if (attempt > 0)

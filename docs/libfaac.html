@@ -185,6 +185,65 @@ scalefactors, so a small enough cap is still exceeded on a few percent of frames
 roughly 64 kbit/s and starts to slip around 48). Callers that must guarantee the
 packet fits should check <i>bytes_written</i> and drop the frame themselves.
 
+<a name="api-correlated-pns">
+<h5>Correlated noise substitution</h5>
+Perceptual noise substitution (PNS) drops a band's coefficients entirely and
+lets the decoder fill them with generated noise of the same energy. By default
+each channel of a channel pair gets its own random noise, so a naturally
+coherent stereo bed &mdash; highly correlated left and right noise &mdash; loses
+its stable image and turns into two independent noises panned apart.
+<i>faac_params.correlated_pns</i>, off by default, keeps that image: for bands
+that PNS already selects on <em>both</em> channels of a stereo CPE, it uses the
+shared-noise representation AAC already defines.
+<br><br>
+The mechanism is the CPE's common-window M/S mask. In ISO/IEC 14496-3, when the
+same scalefactor band and window group is coded with the noise codebook in both
+channels, the <i>ms_used</i> bit does not select an M/S transform &mdash; decoders
+skip M/S on noise bands &mdash; it selects whether the right channel's random
+vector is derived from the left's (shared, i.e. correlated) or generated
+independently. The encoder therefore sets a band's <i>ms_used</i> bit for
+correlated noise exactly where the bitstream writer of an ordinary M/S band
+would. This is a distinct meaning for the same syntax bit; it is never used to
+perform an actual M/S transform. Shared and independent noise are chosen per
+(group, band) and the two noise energies stay independent, each with its own
+scalefactor, so the original left/right amplitude ratio is preserved while
+the correlation is restored.
+<br><br>
+The band is shareable when, measured on the stereo-transform's input, with
+<i>EL = sum(L*L)</i>, <i>ER = sum(R*R)</i> and <i>C = sum(L*R)</i> over all
+spectral lines of that group and band:
+<pre>
+    EL &gt; 0  and  ER &gt; 0  and  C &gt; 0  and  C*C &gt;= 0.81 * EL*ER
+</pre>
+That is a normalized correlation magnitude (cosine) of at least 0.9, evaluated
+in double precision and rearranged so the <i>EL*ER</i> product cannot overflow.
+Bands that are anti-phase, uncorrelated, or silent (zero energy on a side) keep
+<i>ms_used</i> = 0 and independent noise. The mode only flips a flag on bands
+that <em>already</em> became dual-channel noise: it never forces a band to PNS,
+never changes which bands PNS selects, never changes the quantizer's budget, and
+never makes a frame mono. The ordinary M/S decision on non-noise bands is
+untouched.
+<br><br>
+The option is honored only for a stereo CPE in AAC-LC (<i>FAAC_OBJ_LOW</i>,
+which excludes HE-AAC and its SBR core), under <i>FAAC_JOINT_MS</i>, with
+<i>FAAC_MPEG4</i>. Any other configuration still opens the encoder but ignores
+the option, and the emitted bytes are then identical to the legacy path. With
+the option off, or ignored, output is bit-identical to the legacy encoder.
+<br><br>
+The decision is tied to the attempt that produced the frame: when the peak
+limiter re-quantizes a frame, the shared/independent choice is re-derived from
+that attempt's final codebooks, never carried over from an earlier attempt, from
+a previous frame, or from a previous window group. Bands that do not end up
+noise on both channels are coded as ordinary spectrum exactly as before, and the
+weighted noise energies keep the existing PNS scalefactor rounding and delta
+coding rules. Since <i>correlated_pns</i> was appended after
+<i>rate_control</i> and is guarded by <i>struct_size</i>, a caller that passes a
+smaller (older) <i>faac_params</i> is simply treated as having it off; the
+field's storage begins past the old <i>sizeof(faac_params)</i> and does not reuse
+the old struct's trailing padding. See
+<i>tests/correlated_pns.c</i> for a complete encode of a correlated noise bed to
+an ADTS file.
+
 <a name="porting">
 <h4>Porting from the legacy faacEnc* API</h4>
 The classic <i>faacEnc*</i> surface (<i>faacEncOpen</i>,

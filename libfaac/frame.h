@@ -113,6 +113,12 @@ typedef struct faacEncStruct {
     int *peakSnap[MAX_CHANNELS];
 
     RateControl rc;
+
+    /* Read-only debug observations for tests and diagnostics; the encoder
+     * never reads them back. peakRetries counts the re-quantization passes
+     * the most recently emitted frame actually needed (0 = it fit first
+     * time); reset at the top of each frame's retry loop. */
+    unsigned int peakRetries;
 } faacEncStruct;
 
 /* Configuration worker behind faac_encoder_open(): validates the config,
