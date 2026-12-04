@@ -20,10 +20,12 @@ int main(void) {
             checks = 0;
             if (task_cases[i].run() || !checks) return 4;
             printf("CASE %s %s checks=%u\n", groups[g], task_cases[i].name, checks);
+            fflush(stdout);
             ++ran; n += checks; ++total;
         }
         if (!ran || !n) return 5;
         printf("GROUP %s cases=%u checks=%u COMPLETE\n", groups[g], ran, n);
+        fflush(stdout);
     }
     if (total != task_case_count) return 6;
     printf("TARGET_COMPLETE cases=%u\n", total);

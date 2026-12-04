@@ -40,8 +40,14 @@ enum { Numerator = 8, Denominator = 7 };
 
 /*************************  define the DieHard heap ************************/
 
-class TheLargeHeap : public OneHeap<LargeHeap<MmapWrapper> > {
-  typedef OneHeap<LargeHeap<MmapWrapper> > Super;
+#if defined(DIEHARD_GUARDED_LARGE) && DIEHARD_GUARDED_LARGE
+typedef LargeHeap<MmapWrapper, true> TheLargeHeapImpl;
+#else
+typedef LargeHeap<MmapWrapper, false> TheLargeHeapImpl;
+#endif
+
+class TheLargeHeap : public OneHeap<TheLargeHeapImpl> {
+  typedef OneHeap<TheLargeHeapImpl> Super;
 public:
   inline void * malloc(size_t sz) {
     auto ptr = Super::malloc(sz);

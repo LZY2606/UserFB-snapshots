@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "heaplayers.h"
+#include "guard_api.h"
 
 #include <unordered_map>
 
@@ -16,13 +17,19 @@ using namespace HL;
  * Thread-safety: All public methods are protected by a mutex because the
  * internal std::unordered_map is not thread-safe for concurrent access.
  */
-template <class Mapper>
+template <class Mapper, bool Guarded = false>
 class LargeHeap {
 public:
 
   enum { Alignment = Mapper::Alignment };
 
   void * malloc (size_t sz) {
+    if constexpr (Guarded) {
+      void * guarded = nullptr;
+      if (diehard_guard::allocate(sz, &guarded)) {
+        return guarded;
+      }
+    }
     void * ptr = Mapper::map (sz);
     std::lock_guard<std::mutex> lock(_mutex);
     set (ptr, sz);
@@ -30,6 +37,14 @@ public:
   }
 
   bool free (void * ptr) {
+    if constexpr (Guarded) {
+      bool owned = false;
+      if (diehard_guard::deallocate(ptr, &owned) && owned) {
+        return true;
+      }
+      // Not a live guarded object: fall through to the normal map so
+      // pointers from before the mode started still behave normally.
+    }
     std::lock_guard<std::mutex> lock(_mutex);
     // If we allocated this object, free it.
     size_t sz = get(ptr);
@@ -43,6 +58,12 @@ public:
   }
 
   size_t getSize (void * ptr) {
+    if constexpr (Guarded) {
+      size_t guarded_size = 0;
+      if (diehard_guard::get_size(ptr, &guarded_size)) {
+        return guarded_size;
+      }
+    }
     std::lock_guard<std::mutex> lock(_mutex);
     size_t s = get(ptr);
     return s;

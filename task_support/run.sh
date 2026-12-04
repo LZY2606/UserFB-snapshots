@@ -11,7 +11,7 @@ if [[ $mode == target ]]; then
   test -s examples/guard_fault.cpp
 c++ -std=c++20 -pthread -Isrc -Isrc/include -Isrc/include/layers -Isrc/include/util -Isrc/include/math -Isrc/include/static -Isrc/include/rng -Ivendor/Heap-Layers -Ivendor/printf -I. tests/guard_cases.cpp -x c++ task_support/driver.c -x none .task-build/libdiehard.a -o .task-build/target
 c++ -std=c++20 -pthread -Isrc -Isrc/include -Isrc/include/layers -Isrc/include/util -Isrc/include/math -Isrc/include/static -Isrc/include/rng -Ivendor/Heap-Layers -Ivendor/printf -I. examples/guard_fault.cpp .task-build/libdiehard.a -o .task-build/guard_fault
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/diehard-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
