@@ -94,7 +94,19 @@ class MenubarToggle extends BaseMenuToggle {
    */
   close() {
     if (this.isOpen) {
-      const hadFocus = this.elements.controlledMenu.focusState !== "none";
+      const menu = this.elements.controlledMenu;
+      const root = menu.elements.rootMenu;
+      const active =
+        menu.dom.menu.ownerDocument && menu.dom.menu.ownerDocument.activeElement;
+
+      // Only restore focus to the entry point when the focus actually belongs
+      // to the branch being closed. Focus elsewhere must not be stolen.
+      const hadFocus =
+        !this._suppressFocusRestore &&
+        active !== null &&
+        active !== undefined &&
+        root !== null &&
+        root._elementInMenuSubtree(active, menu);
 
       // Close all children.
       this.closeChildren();

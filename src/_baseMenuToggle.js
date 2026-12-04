@@ -234,6 +234,12 @@ class BaseMenuToggle {
       "aria-labelledby",
       this.dom.toggle.id
     );
+
+    // Keep aria-controls pointed at the controlled menu.
+    this.dom.toggle.setAttribute(
+      "aria-controls",
+      this.elements.controlledMenu.dom.menu.id
+    );
   }
 
   /**

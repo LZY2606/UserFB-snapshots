@@ -31,6 +31,50 @@ The following codepens are available as examples of how to use `accessible-menu`
 - [Navigation Menubar](https://codepen.io/nickdjm/pen/wvZvXvP)
 - [Navigation Treeview](https://codepen.io/nickdjm/pen/KKYKewB)
 
+## Moving a menubar submenu to a shared layer
+
+A root `Menubar` can hand an already-initialized submenu branch to another
+entry point and place it in a shared floating host:
+
+```js
+menu.moveSubmenu(submenu, ownerItem, host);
+```
+
+- `submenu` is an existing non-root menu in the same tree.
+- `ownerItem` is an initialized menu item in the same root. It must either be
+  an ordinary item, or the item that currently owns this branch.
+- `host` is a connected `HTMLElement` in the same document. The submenu DOM is
+  appended to it. Pass `null` to place the submenu back inside
+  `ownerItem.dom.item`.
+
+The call returns the original `submenu` object. Menu and menu item objects,
+their DOM, and listeners bound by the application are preserved; the tree is
+never re-initialized.
+
+`moveSubmenu` may only be called on the root menu. It throws before making
+any change when the submenu or target item belongs to another root, when the
+target is the root menu, when the entry point is inside the moved subtree,
+when the entry item already controls another branch, or when the host is
+cross-document, detached, or inside the moved subtree.
+
+### Browser demo
+
+The demo uses plain ES modules and imports `src/menubar.js` directly, so no
+build step or framework is required. Serve the repository root over HTTP and
+open the page (file:// URLs cannot load module imports in most browsers):
+
+```sh
+# From the repository root, using any static server, for example:
+python3 -m http.server 8000
+# then browse to http://localhost:8000/demo/portal-transfer.html
+```
+
+If the project's dev dependencies are installed, `npx vite` works as well.
+
+The page shows two three-level menubars sharing a single floating host, with
+buttons to transfer a branch to a new entry, move it into the shared layer,
+and move it back.
+
 ## Sponsors
 
 <p align="center">

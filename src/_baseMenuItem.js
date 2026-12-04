@@ -46,6 +46,18 @@ class BaseMenuItem {
   _submenu = false;
 
   /**
+   * A token identifying the current focus generation of this item.
+   *
+   * Queued focus actions capture the token so they can be discarded if the
+   * menu tree is restructured before the action runs.
+   *
+   * @protected
+   *
+   * @type {object}
+   */
+  _focusToken = {};
+
+  /**
    * Constructs a new `BaseMenuItem`.
    *
    * @param {object}          options                         - The options for generating the menu item.
@@ -121,6 +133,86 @@ class BaseMenuItem {
   }
 
   /**
+   * Makes this item a submenu item or reverts it to a normal item.
+   *
+   * When turning an item into a submenu item the child menu and toggle are
+   * attached. When reverting, both are cleared. DOM roles are not changed
+   * here; callers that update the DOM handle role changes themselves.
+   *
+   * @protected
+   *
+   * @param {boolean}         value               - Whether the item controls a submenu.
+   * @param {?BaseMenu}       [childMenu = null]  - The menu controlled by the item.
+   * @param {?BaseMenuToggle} [toggle = null]     - The toggle controlling the menu.
+   */
+  _setSubmenuItem(value, childMenu = null, toggle = null) {
+    this._submenu = value;
+    this._elements.childMenu = value ? childMenu : null;
+    this._elements.toggle = value ? toggle : null;
+  }
+
+  /**
+   * Builds a snapshot of the menu ownership path containing this item.
+   *
+   * The path is used to detect whether a queued focus action is still valid.
+   *
+   * @protected
+   *
+   * @return {Object} The path snapshot.
+   */
+  _focusSnapshot() {
+    const path = [];
+    let menu = this.elements.parentMenu;
+
+    while (menu) {
+      path.push(menu);
+      menu = menu.elements.parentMenu;
+    }
+
+    return {
+      path,
+      serial:
+        this.elements.parentMenu?.elements.rootMenu?._transferSerial ?? 0,
+      token: this._focusToken,
+    };
+  }
+
+  /**
+   * Checks whether a focus snapshot still matches the current ownership path.
+   *
+   * @protected
+   *
+   * @param {Object} snapshot - The snapshot taken when the action was queued.
+   *
+   * @return {boolean} Whether the queued action is still valid.
+   */
+  _isFocusSnapshotCurrent(snapshot) {
+    if (this._focusToken !== snapshot.token) {
+      return false;
+    }
+
+    const current = this._focusSnapshot();
+
+    if (
+      current.serial !== snapshot.serial ||
+      current.path.length !== snapshot.path.length
+    ) {
+      return false;
+    }
+
+    return current.path.every((menu, index) => menu === snapshot.path[index]);
+  }
+
+  /**
+   * Invalidates any focus or blur actions queued before this call.
+   *
+   * @protected
+   */
+  _invalidateFocus() {
+    this._focusToken = {};
+  }
+
+  /**
    * Focuses the menu item's link if the parent menu's
    * shouldFocus value is `true`.
    *
@@ -128,8 +220,12 @@ class BaseMenuItem {
    */
   focus() {
     if (this.elements.parentMenu.shouldFocus) {
+      const snapshot = this._focusSnapshot();
+
       requestAnimationFrame(() => {
-        this.dom.link.focus();
+        if (this._isFocusSnapshotCurrent(snapshot)) {
+          this.dom.link.focus();
+        }
       });
     }
   }
@@ -142,8 +238,12 @@ class BaseMenuItem {
    */
   blur() {
     if (this.elements.parentMenu.shouldFocus) {
+      const snapshot = this._focusSnapshot();
+
       requestAnimationFrame(() => {
-        this.dom.link.blur();
+        if (this._isFocusSnapshotCurrent(snapshot)) {
+          this.dom.link.blur();
+        }
       });
     }
   }

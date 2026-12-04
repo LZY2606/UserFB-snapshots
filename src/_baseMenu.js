@@ -14,6 +14,7 @@ import {
   isTag,
 } from "./validate.js";
 import { preventEvent, keyPress } from "./eventHandlers.js";
+import { registerMenu, getMenuOwner, addClass, removeClass } from "./domHelpers.js";
 
 /**
  * An accessible navigation element in the DOM.
@@ -306,6 +307,27 @@ class BaseMenu {
   _errors = [];
 
   /**
+   * A counter increased whenever a submenu branch is transferred.
+   *
+   * Queued focus actions capture this value so stale actions from a previous
+   * ownership path can be discarded.
+   *
+   * @protected
+   *
+   * @type {number}
+   */
+  _transferSerial = 0;
+
+  /**
+   * A flag used to suppress focus restoration while a branch is transferred.
+   *
+   * @protected
+   *
+   * @type {boolean}
+   */
+  _suppressFocusRestore = false;
+
+  /**
    * Constructs a new `BaseMenu`.
    *
    * @param {object}             options                                    - The options for generating the menu.
@@ -476,6 +498,9 @@ class BaseMenu {
 
     this._createChildElements();
     this._setTransitionDurations();
+
+    // Record the logical owner of this menu's DOM element.
+    registerMenu(this.dom.menu, this);
   }
 
   /**
@@ -1382,6 +1407,551 @@ class BaseMenu {
   }
 
   /**
+   * Determines whether a menu is a descendant of another menu.
+   *
+   * @protected
+   *
+   * @param {BaseMenu} menu     - The menu to check.
+   * @param {BaseMenu} ancestor - The potential ancestor.
+   *
+   * @return {boolean} Whether `menu` is a descendant of `ancestor`.
+   */
+  _isDescendantMenu(menu, ancestor) {
+    let current = menu.elements.parentMenu;
+
+    while (current) {
+      if (current === ancestor) {
+        return true;
+      }
+
+      current = current.elements.parentMenu;
+    }
+
+    return false;
+  }
+
+  /**
+   * Checks whether a menu is a descendant of another menu, including itself.
+   *
+   * @protected
+   *
+   * @param {BaseMenu} menu     - The menu to check.
+   * @param {BaseMenu} ancestor - The potential ancestor.
+   *
+   * @return {boolean} Whether `menu` is at or below `ancestor`.
+   */
+  _isDescendantOrSelf(menu, ancestor) {
+    return menu === ancestor || this._isDescendantMenu(menu, ancestor);
+  }
+
+  /**
+   * Checks whether an element belongs to the subtree rooted at a menu.
+   *
+   * Physical containment and logical menu ownership are both considered so
+   * relocated submenus are still recognised as part of their branch.
+   *
+   * @protected
+   *
+   * @param {?HTMLElement} element - The element to check.
+   * @param {BaseMenu}     menu    - The subtree root.
+   *
+   * @return {boolean} Whether the element belongs to the subtree.
+   */
+  _elementInMenuSubtree(element, menu) {
+    if (!element) {
+      return false;
+    }
+
+    if (menu.dom.menu.contains(element)) {
+      return true;
+    }
+
+    const owner = getMenuOwner(element);
+
+    if (!owner) {
+      return false;
+    }
+
+    return owner === menu || this._isDescendantMenu(owner, menu);
+  }
+
+  /**
+   * Moves an existing submenu branch to a different entry item.
+   *
+   * The submenu itself and all of its descendant menus keep their DOM
+   * elements, menu objects, and application listeners. Only ownership
+   * relationships, ARIA attributes, and the physical location of the submenu
+   * DOM change. The tree is never re-initialized.
+   *
+   * `host` must be a connected `HTMLElement` in the same document when
+   * provided; the submenu DOM is then appended to it. Passing `null` places
+   * the submenu back inside the new owner item's element.
+   *
+   * @public
+   *
+   * @throws {Error} When called on a non-root menu, with invalid objects,
+   *                 across roots, across documents, when the submenu is
+   *                 detached, or when the owner item already controls a branch.
+   *
+   * @param {BaseMenu}         submenu   - A non-root menu in this tree.
+   * @param {BaseMenuItem}     ownerItem - An initialized item in this tree.
+   * @param {?HTMLElement}     [host = null] - Connected element to place the submenu under.
+   *
+   * @return {BaseMenu} The original submenu object.
+   */
+  moveSubmenu(submenu, ownerItem, host = null) {
+    if (!this.isTopLevel) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu can only be called on a root menu."
+      );
+    }
+
+    if (
+      !isValidInstance(BaseMenu, { submenu }).status ||
+      !isValidInstance(BaseMenuItem, { ownerItem }).status
+    ) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu requires a menu and a menu item."
+      );
+    }
+
+    if (submenu.isTopLevel) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot move a root menu."
+      );
+    }
+
+    if (submenu.elements.rootMenu !== this) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot move a menu from another root menu."
+      );
+    }
+
+    if (ownerItem.elements.parentMenu === null) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu requires an initialized menu item."
+      );
+    }
+
+    if (ownerItem.elements.parentMenu.elements.rootMenu !== this) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot target an item from another root menu."
+      );
+    }
+
+    if (this._elementInMenuSubtree(ownerItem.dom.item, submenu)) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot use an entry point inside the moved subtree."
+      );
+    }
+
+    // Locate the toggle that currently controls this menu. Nested menus do not
+    // store a controller, so it is found through their owner item instead.
+    const currentToggle =
+      submenu.elements.controller || this._findToggleForMenu(submenu, this);
+
+    if (!currentToggle) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu requires a menu with an entry point."
+      );
+    }
+
+    // Capture the current entry item before ownership is changed. It is only
+    // needed when the branch is moved back into its original entry point or
+    // when its old entry item must be reverted.
+    const previousOwner = submenu.elements.parentMenu;
+    const previousOwnerToggle = currentToggle;
+    const previousOwnerItem = this._findItemForToggle(
+      this,
+      previousOwnerToggle
+    );
+
+    if (ownerItem.isSubmenuItem && ownerItem.elements.childMenu !== submenu) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot replace an item that already controls a submenu."
+      );
+    }
+
+    if (host !== null) {
+      if (!(host instanceof HTMLElement)) {
+        throw new Error("AccessibleMenu: moveSubmenu host must be an element.");
+      }
+
+      const documentRef = this.dom.menu.ownerDocument;
+
+      if (
+        host.ownerDocument !== documentRef ||
+        submenu.dom.menu.ownerDocument !== documentRef
+      ) {
+        throw new Error(
+          "AccessibleMenu: moveSubmenu cannot move between documents."
+        );
+      }
+
+      if (!host.isConnected) {
+        throw new Error(
+          "AccessibleMenu: moveSubmenu host must be connected to the document."
+        );
+      }
+
+      if (this._elementInMenuSubtree(host, submenu)) {
+        throw new Error(
+          "AccessibleMenu: moveSubmenu host cannot be inside the moved subtree."
+        );
+      }
+    }
+
+    if (!submenu.dom.menu.isConnected) {
+      throw new Error(
+        "AccessibleMenu: moveSubmenu cannot move a detached menu."
+      );
+    }
+
+    const ownerMenu = ownerItem.elements.parentMenu;
+    const documentRef = this.dom.menu.ownerDocument;
+    const focusedElement = documentRef.activeElement;
+    const branchHadFocus =
+      focusedElement !== null &&
+      this._elementInMenuSubtree(focusedElement, submenu);
+
+    // Resolve the focused item now, before the DOM is reparented (moving a
+    // focused node can synchronously clear the document's active element).
+    const focusedItem = branchHadFocus
+      ? this._findItemForElement(focusedElement, this)
+      : null;
+
+    // Capture the open state before ownership changes.
+    const wasOpen = previousOwnerToggle.isOpen;
+
+    // Create a new toggle for the owner item. This toggle drives the existing
+    // menu and takes over ARIA attributes, but does not re-initialize the tree.
+    const newToggle = new this._MenuToggleType({
+      menuToggleElement: ownerItem.dom.link,
+      parentElement: ownerItem.dom.item,
+      controlledMenu: submenu,
+      parentMenu: ownerMenu,
+    });
+
+    // Keep the entry point's existing ID when it has one; otherwise adopt the
+    // ID generated for the new toggle. The menu's aria-labelledby always
+    // points at the current entry point.
+    if (ownerItem.dom.link.id !== "" && ownerItem.dom.link.id !== newToggle.dom.toggle.id) {
+      newToggle.dom.toggle.id = ownerItem.dom.link.id;
+    }
+
+    // Detach the old toggle from its item before the physical DOM changes.
+    const oldToggleElement = previousOwnerToggle.dom.toggle;
+
+    if (oldToggleElement !== ownerItem.dom.link) {
+      oldToggleElement.setAttribute("aria-expanded", "false");
+      oldToggleElement.removeAttribute("aria-controls");
+      oldToggleElement.removeAttribute("aria-haspopup");
+    }
+
+    if (previousOwnerItem) {
+      previousOwnerItem._setSubmenuItem(false, null, null);
+    }
+
+    if (previousOwner) {
+      previousOwner._elements.submenuToggles =
+        previousOwner.elements.submenuToggles.filter(
+          (toggle) => toggle !== previousOwnerToggle
+        );
+
+      if (previousOwnerItem) {
+        const index = previousOwner.dom.submenuItems.indexOf(
+          previousOwnerItem.dom.item
+        );
+
+        if (index !== -1) previousOwner.dom.submenuItems.splice(index, 1);
+      }
+
+      previousOwner._dom.submenus = previousOwner.dom.submenus.filter(
+        (element) => element !== submenu.dom.menu
+      );
+    }
+
+    // Adopt the item and toggle in the new owner menu's lists.
+    ownerMenu._elements.submenuToggles.push(newToggle);
+
+    if (!ownerMenu.dom.submenuItems.includes(ownerItem.dom.item)) {
+      ownerMenu.dom.submenuItems.push(ownerItem.dom.item);
+    }
+
+    if (!ownerMenu.dom.submenus.includes(submenu.dom.menu)) {
+      ownerMenu.dom.submenus.push(submenu.dom.menu);
+    }
+
+    // Update the menu tree relationships.
+    ownerItem._setSubmenuItem(true, submenu, newToggle);
+    submenu._elements.controller = newToggle;
+    submenu._elements.parentMenu = ownerMenu;
+    submenu._elements.rootMenu = this;
+
+    // Point the ARIA relationships at the current owner.
+    newToggle._setIds();
+    newToggle._setAriaAttributes();
+    newToggle.isOpen = wasOpen;
+
+    // The old toggle no longer controls anything; clear its open flag so it
+    // cannot be mistaken for an open branch.
+    previousOwnerToggle.isOpen = false;
+
+    if (wasOpen) {
+      newToggle.dom.toggle.setAttribute("aria-expanded", "true");
+      addClass(submenu.openClass, submenu.dom.menu);
+      removeClass(submenu.closeClass, submenu.dom.menu);
+    }
+
+    // Physically place the submenu at its new location. Reparenting happens
+    // only after every object relationship is consistent, so any synchronous
+    // observation of the tree sees the final layout.
+    const targetParent = host !== null ? host : ownerItem.dom.item;
+
+    if (submenu.dom.menu.parentElement !== targetParent) {
+      targetParent.appendChild(submenu.dom.menu);
+    }
+
+    // Invalidate queued focus actions from the old ownership path. Items in
+    // the moved branch and all of its descendants are refreshed; the new path
+    // is free to queue its own actions afterwards.
+    this._transferSerial++;
+    this._invalidateFocusInTree(submenu);
+
+    if (branchHadFocus) {
+      this._reapplyFocusPath(submenu, focusedItem);
+    }
+
+    return submenu;
+  }
+
+  /**
+   * Invalidates queued focus actions for all items in a menu tree.
+   *
+   * @protected
+   *
+   * @param {BaseMenu} menu - The subtree root.
+   */
+  _invalidateFocusInTree(menu) {
+    menu.elements.menuItems.forEach((item) => {
+      item._invalidateFocus();
+
+      if (item.isSubmenuItem && item.elements.childMenu) {
+        this._invalidateFocusInTree(item.elements.childMenu);
+      }
+    });
+  }
+
+  /**
+   * Applies focus state along the updated ownership path.
+   *
+   * When the moved branch contained focus the previously focused leaf stays
+   * focused while the ancestor selections and focus state follow the new path.
+   * Menus that are no longer ancestors have their open descendants collapsed.
+   *
+   * @protected
+   *
+   * @param {BaseMenu}     submenu    - The moved menu.
+   * @param {BaseMenuItem[]} focusPath - Items on the previous focus path, innermost first.
+   * @param {BaseMenuItem} ownerItem  - The new entry item.
+   */
+  _reapplyFocusPath(submenu, leaf) {
+    if (!leaf) return;
+
+    // Build the menu chain from the root down to the menu containing the
+    // focused leaf. Each entry knows the item that owns the next menu down.
+    const chain = [];
+    let menu = leaf.elements.parentMenu;
+
+    while (menu) {
+      chain.unshift(menu);
+      menu = menu.elements.parentMenu;
+    }
+
+    chain.forEach((pathMenu, index) => {
+      const nextMenu = chain[index + 1];
+      const item = nextMenu
+        ? this._findItemForMenu(nextMenu, pathMenu)
+        : leaf;
+
+      if (item) {
+        const itemIndex = pathMenu.elements.menuItems.indexOf(item);
+
+        if (itemIndex !== -1) pathMenu._currentChild = itemIndex;
+      }
+
+      // The leaf's menu holds the focus itself; every ancestor above it only
+      // holds a focused child.
+      pathMenu._focusState = index === chain.length - 1 ? "self" : "child";
+    });
+
+    // Collapse open branches that are no longer on the focus path.
+    this._closeOffPathBranches(this, chain);
+
+    // The root keeps a single tab stop: the item leading to the focused branch.
+    const rootItem =
+      chain.length > 1 ? this._findItemForMenu(chain[1], this) : leaf;
+
+    this.elements.menuItems.forEach((item) => {
+      item.dom.link.tabIndex = item === rootItem ? 0 : -1;
+    });
+
+    // Queue a focus action for the leaf through the new path. Its focus token
+    // was reset during the transfer, so this action is considered current.
+    leaf.focus();
+  }
+
+  /**
+   * Collapses branches that are not part of the new focus path.
+   *
+   * @protected
+   *
+   * @param {BaseMenu}   menu       - The menu to inspect.
+   * @param {BaseMenu[]} focusPath  - Menus on the active focus path.
+   * @param {BaseMenu}   [root = null] - The root menu.
+   */
+  _closeOffPathBranches(menu, focusPath) {
+    menu.elements.submenuToggles.forEach((toggle) => {
+      const child = toggle.elements.controlledMenu;
+
+      if (!focusPath.includes(child) && toggle.isOpen) {
+        toggle._suppressFocusRestore = true;
+
+        try {
+          toggle.close();
+        } finally {
+          toggle._suppressFocusRestore = false;
+        }
+      }
+
+      this._closeOffPathBranches(child, focusPath);
+    });
+  }
+
+  /**
+   * Finds the menu item whose link contains an element.
+   *
+   * @protected
+   *
+   * @param {?HTMLElement} element - The element to look for.
+   * @param {BaseMenu}     menu    - The tree to search.
+   *
+   * @return {?BaseMenuItem} The matching item, or `null`.
+   */
+  _findItemForElement(element, menu) {
+    if (!element) return null;
+
+    const found = menu.elements.menuItems.find((item) =>
+      item.dom.link.contains(element)
+    );
+
+    if (found) return found;
+
+    for (const item of menu.elements.menuItems) {
+      if (item.isSubmenuItem && item.elements.childMenu) {
+        const nested = this._findItemForElement(
+          element,
+          item.elements.childMenu
+        );
+
+        if (nested) return nested;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Finds the menu item that owns a toggle within a tree.
+   *
+   * @protected
+   *
+   * @param {BaseMenu}       menu   - The tree root to search.
+   * @param {BaseMenuToggle} toggle - The toggle to locate.
+   *
+   * @return {?BaseMenuItem} The owning item, or `null`.
+   */
+  _findItemForToggle(menu, toggle) {
+    const found = menu.elements.menuItems.find(
+      (item) => item.elements.toggle === toggle
+    );
+
+    if (found) {
+      return found;
+    }
+
+    for (const item of menu.elements.menuItems) {
+      if (item.isSubmenuItem && item.elements.childMenu) {
+        const nested = this._findItemForToggle(item.elements.childMenu, toggle);
+
+        if (nested) {
+          return nested;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Finds the menu item that owns a menu within a tree.
+   *
+   * @protected
+   *
+   * @param {BaseMenu} menu - The menu to locate.
+   * @param {BaseMenu} tree - The tree to search.
+   *
+   * @return {?BaseMenuItem} The owning item, or `null`.
+   */
+  _findItemForMenu(menu, tree) {
+    const found = tree.elements.menuItems.find(
+      (item) => item.elements.childMenu === menu
+    );
+
+    if (found) return found;
+
+    for (const item of tree.elements.menuItems) {
+      if (item.isSubmenuItem && item.elements.childMenu) {
+        const nested = this._findItemForMenu(menu, item.elements.childMenu);
+
+        if (nested) return nested;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Finds the toggle that controls a menu within a tree.
+   *
+   * @protected
+   *
+   * @param {BaseMenu} menu - The menu to locate.
+   * @param {BaseMenu} tree - The tree to search.
+   *
+   * @return {?BaseMenuToggle} The controlling toggle, or `null`.
+   */
+  _findToggleForMenu(menu, tree) {
+    const found = tree.elements.submenuToggles.find(
+      (toggle) => toggle.elements.controlledMenu === menu
+    );
+
+    if (found) return found;
+
+    for (const toggle of tree.elements.submenuToggles) {
+      const nested = this._findToggleForMenu(
+        menu,
+        toggle.elements.controlledMenu
+      );
+
+      if (nested) return nested;
+    }
+
+    return null;
+  }
+
+
+  /**
    * Creates and initializes all menu items and submenus.
    *
    * @protected
@@ -1478,6 +2048,45 @@ class BaseMenu {
   }
 
   /**
+   * Determines the root menu that logically owns a DOM element.
+   *
+   * Ownership follows the menu tree rather than physical containment, so
+   * submenus relocated into a shared host are still attributed to the root
+   * menu whose branch contains them.
+   *
+   * @protected
+   *
+   * @param {?Node} node - The node to inspect.
+   *
+   * @return {?BaseMenu} The owning root menu, or `null`.
+   */
+  _logicalOwnerRoot(node) {
+    if (!node || typeof node.nodeType !== "number") {
+      return null;
+    }
+
+    const owner = getMenuOwner(node);
+
+    return owner ? owner.elements.rootMenu : null;
+  }
+
+  /**
+   * Checks whether the root menu logically owns a DOM element.
+   *
+   * Clicks inside a submenu owned by this root are treated as internal even
+   * when the submenu has been relocated into a shared host.
+   *
+   * @protected
+   *
+   * @param {?Node} node - The node to check.
+   *
+   * @return {boolean} Whether the root owns the node.
+   */
+  _rootOwnsElement(node) {
+    return this._logicalOwnerRoot(node) === this.elements.rootMenu;
+  }
+
+  /**
    * Handles focus events throughout the menu for proper menu use.
    *
    * - Adds a `focus` listener to every menu item so when it gains focus,
@@ -1506,6 +2115,18 @@ class BaseMenu {
           parent.currentChild = parentIndex;
           menu = parent;
         }
+
+        // Only the root keeps a roving tab stop, and it must follow the item
+        // whose branch currently holds focus.
+        const root = this.elements.rootMenu;
+
+        if (root && root.isTopLevel) {
+          const rootIndex = root.elements.menuItems.findIndex(
+            (item) => item.elements.childMenu === this
+          );
+
+          if (rootIndex !== -1) root._currentChild = rootIndex;
+        }
       });
     });
 
@@ -1513,7 +2134,7 @@ class BaseMenu {
       if (
         this.currentEvent !== "keyboard" ||
         event.relatedTarget === null ||
-        this.dom.menu.contains(event.relatedTarget)
+        this._ownsLogicalDescendant(event.relatedTarget)
       ) {
         return;
       }
@@ -1522,6 +2143,42 @@ class BaseMenu {
 
       if (this._closeChildrenOnBlur) this.closeChildren();
     });
+  }
+
+  /**
+   * Checks whether a node belongs to this menu or a logical descendant menu.
+   *
+   * This uses menu ownership instead of physical containment so focus moving
+   * into a relocated submenu is not treated as leaving the menu.
+   *
+   * @protected
+   *
+   * @param {?Node} node - The node to check.
+   *
+   * @return {boolean} Whether the node belongs to the logical subtree.
+   */
+  _ownsLogicalDescendant(node) {
+    if (this.dom.menu && this.dom.menu.contains(node)) {
+      return true;
+    }
+
+    const owner = getMenuOwner(node);
+
+    if (!owner) {
+      return false;
+    }
+
+    let menu = owner;
+
+    while (menu) {
+      if (menu === this) {
+        return true;
+      }
+
+      menu = menu.elements.parentMenu;
+    }
+
+    return false;
   }
 
   /**
@@ -1577,12 +2234,20 @@ class BaseMenu {
       );
 
       // Properly toggle submenus open and closed.
-      if (item.isSubmenuItem) {
-        item.elements.toggle.dom.toggle.addEventListener("click", (event) => {
-          this.currentEvent = "mouse";
-          toggleToggle(this, item.elements.toggle, event);
-        });
-      }
+      //
+      // This listener is attached to every menu item link, not just items that
+      // are submenu items at initialization time. Submenu branches may be
+      // transferred between items later, and the guard below keeps normal
+      // links behaving as normal links while allowing the branch to be
+      // toggled from whichever item currently owns it.
+      item.dom.link.addEventListener("click", (event) => {
+        if (!item.isSubmenuItem || !item.elements.toggle) {
+          return;
+        }
+
+        this.currentEvent = "mouse";
+        toggleToggle(this, item.elements.toggle, event);
+      });
     });
 
     if (this._closeChildrenOnActivation) {
@@ -1608,20 +2273,18 @@ class BaseMenu {
     }
 
     // If the menu has no open children, set hasOpened to false.
-    document.addEventListener("click", (event) => {
-      if (this.focusState !== "none") {
-        this.currentEvent = "mouse";
+    if (this.isTopLevel) {
+      document.addEventListener("click", (event) => {
+        if (this.focusState !== "none") {
+          this.currentEvent = "mouse";
 
-        if (
-          !this.dom.menu.contains(event.target) &&
-          !this.dom.menu !== event.target
-        ) {
-          this.elements.rootMenu.hasOpened = this.elements.submenuToggles.some(
-            (toggle) => toggle.isOpen
-          );
+          if (!this._rootOwnsElement(event.target)) {
+            this.elements.rootMenu.hasOpened =
+              this.elements.submenuToggles.some((toggle) => toggle.isOpen);
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   /**

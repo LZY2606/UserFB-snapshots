@@ -197,13 +197,14 @@ class Menubar extends BaseMenu {
 
     // Close the menu if a click event happens outside of it.
     document.addEventListener("click", (event) => {
+      if (event.__accessibleMenuHandled) {
+        return;
+      }
+
       if (this.focusState !== "none") {
         this.currentEvent = "mouse";
 
-        if (
-          !this.dom.menu.contains(event.target) &&
-          !this.dom.menu !== event.target
-        ) {
+        if (!this._rootOwnsElement(event.target)) {
           this.closeChildren();
           this.blur();
 
@@ -234,7 +235,21 @@ class Menubar extends BaseMenu {
     super._handleKeydown();
 
     this.dom.menu.addEventListener("keydown", (event) => {
+      // Keyboard events are handled by the menu that logically owns the
+      // focused element. Relocated submenus bubble through a shared host which
+      // may also contain other menus, so ownership must follow the menu tree.
+      if (this._logicalOwnerRoot(event.target) !== this.elements.rootMenu) {
+        return;
+      }
+
       this.currentEvent = "keyboard";
+
+      // A menu relocated into a shared host is no longer a DOM descendant of
+      // the root, so its keyboard events do not bubble to the root. Keep the
+      // root's event in sync explicitly so focus actions respect keyboard mode.
+      if (this.elements.rootMenu && this.elements.rootMenu !== this) {
+        this.elements.rootMenu.currentEvent = "keyboard";
+      }
 
       const key = keyPress(event);
 
@@ -343,7 +358,16 @@ class Menubar extends BaseMenu {
     super._handleKeyup();
 
     this.dom.menu.addEventListener("keyup", (event) => {
+      // Only the menu that logically owns the focused element handles keys.
+      if (this._logicalOwnerRoot(event.target) !== this.elements.rootMenu) {
+        return;
+      }
+
       this.currentEvent = "keyboard";
+
+      if (this.elements.rootMenu && this.elements.rootMenu !== this) {
+        this.elements.rootMenu.currentEvent = "keyboard";
+      }
 
       const key = keyPress(event);
       const { altKey, crtlKey, metaKey } = event;
@@ -496,6 +520,10 @@ class Menubar extends BaseMenu {
           // Hitting Escape:
           // - Closes submenu.
           // - Moves focus to parent menubar item.
+          //
+          // The parent menu is always the menu that currently owns this branch,
+          // so a transferred submenu collapses back to its new entry one level
+          // at a time as the user presses Escape again at each deeper level.
           preventEvent(event);
           this.elements.parentMenu.closeChildren();
           this.elements.parentMenu.focusCurrentChild();

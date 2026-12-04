@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Portal transfer demo — accessible-menu</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        padding: 2rem;
+        line-height: 1.5;
+      }
+
+      h1 {
+        font-size: 1.4rem;
+      }
+
+      .bars {
+        display: flex;
+        gap: 2rem;
+        flex-wrap: wrap;
+      }
+
+      nav ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        gap: 0.25rem;
+      }
+
+      nav li {
+        position: relative;
+      }
+
+      nav a {
+        display: block;
+        padding: 0.5rem 0.75rem;
+        text-decoration: none;
+        color: #113;
+        background: #eef;
+        border-radius: 4px;
+      }
+
+      nav a[aria-expanded="true"] {
+        background: #ccf;
+      }
+
+      nav ul ul {
+        display: none;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        flex-direction: column;
+        min-width: 12rem;
+        padding: 0.25rem;
+        background: #fff;
+        border: 1px solid #99a;
+        border-radius: 4px;
+        z-index: 10;
+      }
+
+      nav ul ul.show {
+        display: flex;
+      }
+
+      nav ul ul.hide {
+        display: none;
+      }
+
+      /* The shared floating layer is the moveSubmenu() host. */
+      #portal {
+        position: fixed;
+        top: 8rem;
+        right: 2rem;
+        min-width: 14rem;
+        padding: 0.5rem;
+        background: #fff8e6;
+        border: 1px dashed #b94;
+        border-radius: 6px;
+      }
+
+      #portal > ul {
+        display: none;
+      }
+
+      #portal > ul.show {
+        display: flex;
+      }
+
+      .note {
+        margin-top: 1.5rem;
+        color: #334;
+        font-size: 0.9rem;
+      }
+
+      button {
+        font: inherit;
+        padding: 0.4rem 0.7rem;
+        margin-right: 0.4rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Menubar submenu transfer into a shared floating host</h1>
+
+    <div class="bars">
+      <nav aria-label="First menubar">
+        <ul id="first">
+          <li>
+            <a href="#file" id="file">File</a>
+            <ul id="file-menu">
+              <li>
+                <a href="#export" id="export">Export</a>
+                <ul id="export-menu">
+                  <li><a href="#pdf" id="pdf">PDF</a></li>
+                  <li><a href="#svg" id="svg">SVG</a></li>
+                </ul>
+              </li>
+              <li><a href="#recent" id="recent">Recent</a></li>
+            </ul>
+          </li>
+          <li><a href="#edit" id="edit">Edit</a></li>
+        </ul>
+      </nav>
+
+      <nav aria-label="Second menubar">
+        <ul id="second">
+          <li>
+            <a href="#view" id="view">View</a>
+            <ul id="view-menu">
+              <li>
+                <a href="#html" id="html">HTML</a>
+                <ul id="html-menu">
+                  <li><a href="#h1" id="h1">H1</a></li>
+                  <li>
+                    <a href="#tags" id="tags">Tags</a>
+                    <ul id="tags-menu">
+                      <li><a href="#one" id="one">One</a></li>
+                      <li><a href="#two" id="two">Two</a></li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li><a href="#other" id="other">Other</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <section id="portal" aria-label="Shared submenu layer">
+      <button id="static" type="button">Static button</button>
+    </section>
+
+    <div class="note">
+      <p>
+        Both menubars can move a branch into the same <code>#portal</code> host.
+        While a branch lives there, keyboard, focusout, and click ownership follow
+        the menu tree rather than the host's physical contents.
+      </p>
+      <p>
+        <button id="move-export-edit" type="button">Move Export menu → Edit</button>
+        <button id="move-export-file" type="button">Move Export menu back → File</button>
+        <button id="move-html-other" type="button">Move HTML menu → Other</button>
+        <button id="move-html-view" type="button">Move HTML menu back → View</button>
+      </p>
+      <p>
+        Try it: open <em>File → Export</em> with the keyboard, focus PDF, then
+        press <em>Move Export menu → Edit</em>. Focus stays on PDF, and Escape
+        now returns to <em>Edit</em> instead of <em>Export</em>.
+      </p>
+      <p id="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <script type="module">
+      import Menubar from "../src/menubar.js";
+
+      const portal = document.querySelector("#portal");
+      const status = document.querySelector("#status");
+
+      const first = new Menubar({
+        menuElement: document.querySelector("#first"),
+        transitionClass: "",
+      });
+      const second = new Menubar({
+        menuElement: document.querySelector("#second"),
+        transitionClass: "",
+      });
+
+      const fileItem = first.elements.menuItems[0];
+      const editItem = first.elements.menuItems[1];
+      const fileMenu = fileItem.elements.childMenu;
+      const exportItem = fileMenu.elements.menuItems[0];
+      const exportMenu = exportItem.elements.childMenu;
+
+      const viewItem = second.elements.menuItems[0];
+      const otherItem = second.elements.menuItems[1];
+      const viewMenu = viewItem.elements.childMenu;
+      const htmlItem = viewMenu.elements.menuItems[0];
+      const htmlMenu = htmlItem.elements.childMenu;
+
+      const say = (message) => {
+        status.textContent = message;
+      };
+
+      document
+        .querySelector("#move-export-edit")
+        .addEventListener("click", () => {
+          first.moveSubmenu(exportMenu, editItem, portal);
+          say("Export branch now belongs to Edit in the shared host.");
+        });
+
+      document
+        .querySelector("#move-export-file")
+        .addEventListener("click", () => {
+          first.moveSubmenu(exportMenu, exportItem, null);
+          say("Export branch moved back inside File.");
+        });
+
+      document.querySelector("#move-html-other").addEventListener("click", () => {
+        second.moveSubmenu(htmlMenu, otherItem, portal);
+        say("HTML branch now belongs to Other in the shared host.");
+      });
+
+      document
+        .querySelector("#move-html-view")
+        .addEventListener("click", () => {
+          second.moveSubmenu(htmlMenu, htmlItem, null);
+          say("HTML branch moved back inside View.");
+        });
+    </script>
+  </body>
+</html>
