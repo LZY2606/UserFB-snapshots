@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "active": "f@1",
+        "replace": "f@2",
+        "next_global_call": "f"
+      },
+      "expected": "活动帧继续f@1；新全局调用进入f@2"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "closure_created_from": "f@1",
+        "replace": "f@2",
+        "call": "old-closure"
+      },
+      "expected": "仍使用f@1的代码和捕获环境"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "new_source": "syntax-error"
+      },
+      "expected": "拒绝发布新版本，旧程序可继续单步"
+    }
+  ]
+}
