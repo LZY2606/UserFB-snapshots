@@ -16,7 +16,61 @@ export {
   setPath
 } from './path.js'
 
+/**
+ * A single matched leaf in a {@link PathsDiff}. `path` is the dot-joined
+ * path with special characters escaped, `keys` are the raw path segments.
+ */
+export interface PathDiffEntry {
+  keys: string[]
+  path: string
+  value: unknown
+}
+
+export interface PathChangeEntry extends PathDiffEntry {
+  oldValue: unknown
+}
+
+/**
+ * Diff of the matched leaf set between two store values. Every group is
+ * sorted by path. A key holding an explicit `undefined` still counts as
+ * present: it appears in `added`/`removed`, while a missing key appears in
+ * no group at all.
+ */
+export interface PathsDiff {
+  added: PathDiffEntry[]
+  changed: PathChangeEntry[]
+  removed: PathDiffEntry[]
+}
+
 export type DeepMapStore<T extends BaseDeepMap> = {
+  /**
+   * Watch the deep leaves matched by a path pattern and receive
+   * `{ added, changed, removed }` diffs sorted by path.
+   *
+   * A plain pattern segment matches an object key or an array index, `*`
+   * matches exactly one level, and `\.`, `\*`, `\\` escape special
+   * characters inside a segment. Invalid patterns throw before any
+   * listener is mounted.
+   *
+   * ```js
+   * $store.listenPaths('sections.*.items.*.price', diff => {
+   *   console.log(diff.added, diff.changed, diff.removed)
+   * })
+   * ```
+   *
+   * The callback fires once immediately with all current matches in
+   * `added`, then after every `setKey()`/`set()` that changes the matched
+   * set.
+   *
+   * @param pattern Dot-separated path pattern.
+   * @param callback Diff callback.
+   * @returns Function to remove the listener.
+   */
+  listenPaths(
+    pattern: string,
+    callback: (diff: PathsDiff) => void
+  ): () => void
+
   /**
    * Subscribe to store changes.
    *
@@ -95,6 +149,21 @@ export type DeepMapStore<T extends BaseDeepMap> = {
  * @deprecated Use `@nanostores/deepmap`.
  */
 export function deepMap<T extends BaseDeepMap>(init?: T): DeepMapStore<T>
+
+/**
+ * Watch the deep leaves of any store with an object value matched by a path
+ * pattern. Same as {@link DeepMapStore#listenPaths}.
+ *
+ * @param store The store to watch.
+ * @param pattern Dot-separated path pattern, `*` matches one level.
+ * @param callback Diff callback.
+ * @returns Function to remove the listener.
+ */
+export function listenPaths<T extends BaseDeepMap>(
+  store: AnyStore<T>,
+  pattern: string,
+  callback: (diff: PathsDiff) => void
+): () => void
 
 /**
  * Get a value by key from a store with an object value.

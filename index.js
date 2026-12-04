@@ -5,6 +5,7 @@ export {
   deepMap,
   getKey,
   getPath,
+  listenPaths,
   setByKey,
   setPath
 } from './deep-map/index.js'
