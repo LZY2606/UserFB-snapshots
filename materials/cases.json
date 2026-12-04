@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "old": "v1",
+        "new": "v2",
+        "migration": "fail"
+      },
+      "expected": "v1继续接单，v2无已发布资源"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "active_calls": 1,
+        "upgrade": "waiting",
+        "action": "cancel-upgrade"
+      },
+      "expected": "取消升级但旧调用继续，v1恢复接单"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "active_generation": 3,
+        "callback_generation": 1,
+        "action": "register-command"
+      },
+      "expected": "拒绝旧代次资源注册"
+    }
+  ]
+}
