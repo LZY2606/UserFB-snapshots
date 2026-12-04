@@ -1,0 +1,11 @@
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/kvazaar_objects.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/kvazaar.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/dist.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/distcheck.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/test.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec/CMakeFiles/install/strip.dir

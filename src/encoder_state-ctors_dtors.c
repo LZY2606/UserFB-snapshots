@@ -43,6 +43,7 @@
 #include "encoderstate.h"
 #include "image.h"
 #include "imagelist.h"
+#include "joint_intra_internal.h"
 #include "kvazaar.h"
 #include "threadqueue.h"
 #include "videoframe.h"
@@ -379,6 +380,8 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
   child_state->must_code_qp_delta = false;
   child_state->tqj_bitstream_written = NULL;
   child_state->tqj_recon_done = NULL;
+  // Only leaf states ever get a joint intra scratch LCU.
+  child_state->joint_scratch = NULL;
   
   if (!parent_state) {
     const encoder_control_t * const encoder = child_state->encoder_control;
@@ -747,6 +750,16 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
 #ifdef KVZ_DEBUG_PRINT_THREADING_INFO
   if (!parent_state) encoder_state_dump_graphviz(child_state);
 #endif //KVZ_DEBUG_PRINT_THREADING_INFO
+
+  // Only leaf states run LCU searches and therefore need a joint scratch.
+  if (child_state->is_leaf) {
+    kvz_joint_intra_state_init(child_state);
+    if (child_state->encoder_control->cfg.joint_intra &&
+        !child_state->joint_scratch) {
+      fprintf(stderr, "Failed to allocate the joint intra scratch LCU.\n");
+      return 0;
+    }
+  }
   return 1;
 }
 
@@ -787,6 +800,8 @@ void kvz_encoder_state_finalize(encoder_state_t * const state) {
   }
 
   kvz_bitstream_finalize(&state->stream);
+
+  kvz_joint_intra_state_free(state);
 
   kvz_threadqueue_free_job(&state->tqj_recon_done);
   kvz_threadqueue_free_job(&state->tqj_bitstream_written);

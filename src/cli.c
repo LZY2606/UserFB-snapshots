@@ -175,6 +175,7 @@ static const struct option long_options[] = {
   { "no-force-inter",           no_argument, NULL, 0 },
   { "intra-chroma-search",      no_argument, NULL, 0 },
   { "no-intra-chroma-search",   no_argument, NULL, 0 },
+  { "joint-intra",         required_argument, NULL, 0 },
   { "fast-bipred",              no_argument, NULL, 0 },
   { "no-fast-bipred",           no_argument, NULL, 0 },
   { "enable-logging",           no_argument, NULL, 0 },
@@ -721,6 +722,9 @@ void print_help(void)
     "                               [disabled]\n"
     "      --(no-)intra-chroma-search : Test non-derived intra chroma modes.\n"
     "                                   [disabled]\n"
+    "      --joint-intra <0|1>    : Exhaustive joint intra search (luma,\n"
+    "                               chroma and transform tree decided together)\n"
+    "                               [0]\n"
     "      --(no-)transform-skip  : Try transform skip [disabled]\n"
     "      --me <string>          : Integer motion estimation algorithm [hexbs]\n"
     "                                   - hexbs: Hexagon Based Search\n"

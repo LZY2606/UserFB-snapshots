@@ -11,4 +11,17 @@ The included example file will split frames into four regions with the top regio
 ```
 2 2
 5 5 0 0
-``` 
+```
+
+## Joint intra search demo
+
+`joint_intra_demo.c` encodes a small, directionally conflicting 4:2:0 sequence
+with the exhaustive joint intra search enabled (`--joint-intra=1`), writes an
+Annex-B HEVC bitstream and prints the number of encoded frames together with
+the joint search statistics (committed CUs, evaluated candidates and winning
+SSE). It only uses the public Kvazaar library API.
+
+```
+joint_intra_demo output.hevc
+```
+ 

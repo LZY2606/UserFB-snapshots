@@ -547,6 +547,15 @@ typedef struct kvz_config
    *         access mini-GOP and places the periodic key pictures. */
   int8_t adaptive_gop;
 
+  /**
+   * \brief Exhaustive joint intra search (luma mode, chroma mode and the
+   *        transform tree decided together). Default 0 (disabled).
+   *
+   * Only a restricted single-threaded fixed-QP configuration is supported,
+   * checked when the encoder is opened. See the README and encoder_open.
+   */
+  int32_t joint_intra;
+
 } kvz_config;
 
 /**

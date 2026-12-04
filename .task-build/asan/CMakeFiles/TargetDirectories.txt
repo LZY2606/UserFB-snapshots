@@ -1,0 +1,11 @@
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/kvazaar_objects.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/kvazaar.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/dist.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/distcheck.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/test.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/asan/CMakeFiles/install/strip.dir

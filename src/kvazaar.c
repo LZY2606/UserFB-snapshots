@@ -46,6 +46,7 @@
 #include "global.h"
 #include "image.h"
 #include "input_frame_buffer.h"
+#include "joint_intra.h"
 #include "kvazaar_internal.h"
 #include "strategyselector.h"
 #include "threadqueue.h"
@@ -107,6 +108,8 @@ static kvz_encoder * kvazaar_open(const kvz_config *cfg)
   if (!encoder->control) {
     goto kvazaar_open_failure;
   }
+  // Back pointer for the read-only joint intra candidate observer.
+  ((encoder_control_t *)encoder->control)->joint_encoder = encoder;
 
   encoder->num_encoder_states = encoder->control->cfg.owf + 1;
   encoder->cur_state_num = 0;

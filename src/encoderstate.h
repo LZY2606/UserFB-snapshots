@@ -388,9 +388,14 @@ typedef struct encoder_state_t {
   threadqueue_job_t * tqj_recon_done; //Reconstruction is done
   threadqueue_job_t * tqj_bitstream_written; //Bitstream is written
 
-  //Constraint structure  
+  //Constraint structure
   void * constraint;
 
+  /**
+   * \brief Private scratch LCU for the exhaustive joint intra search.
+   *        NULL unless joint-intra is enabled.
+   */
+  void *joint_scratch;
 
 } encoder_state_t;
 

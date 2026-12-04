@@ -37,6 +37,7 @@
 
 #include "cfg.h"
 #include "gop.h"
+#include "joint_intra_internal.h"
 #include "rdo.h"
 #include "strategyselector.h"
 #include "kvz_math.h"
@@ -148,6 +149,15 @@ encoder_control_t* kvz_encoder_control_init(const kvz_config *const cfg)
     goto init_failed;
   }
 
+  // The exhaustive joint intra search only supports a restricted setup.
+  if (!kvz_joint_intra_config_supported(cfg)) {
+    fprintf(stderr, "Joint intra search requires 8-bit progressive 4:2:0, "
+                    "fixed QP, rd=5, intra-chroma-search=1, rdoq=0, signhide=0, "
+                    "trskip=0, threads=1, owf=0, wpp=0, a single tile, gop=0, "
+                    "no ROI/VAQ/rate control.\n");
+    goto init_failed;
+  }
+
   encoder = calloc(1, sizeof(encoder_control_t));
   if (!encoder) {
     fprintf(stderr, "Failed to allocate encoder control.\n");
@@ -188,6 +198,14 @@ encoder_control_t* kvz_encoder_control_init(const kvz_config *const cfg)
   if (encoder->cfg.intra_period == 1) {
     encoder->cfg.gop_len = 0;
     encoder->cfg.intra_qp_offset = 0;
+  }
+
+  // The joint search enumerates transform trees all the way down to 4x4, so
+  // the SPS must advertise the full intra transform hierarchy depth. The
+  // exhaustive search still chooses whether any split is used; this only
+  // widens the range of legal split_transform_flag values.
+  if (encoder->cfg.joint_intra && encoder->cfg.tr_depth_intra < 2) {
+    encoder->cfg.tr_depth_intra = 2;
   }
 
   encoder->poc_lsb_bits = MAX(4, kvz_math_ceil_log2(encoder->cfg.gop_len * 2 + 1));

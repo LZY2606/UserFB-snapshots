@@ -1,0 +1,446 @@
+[
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/bitstream.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/bitstream.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/bitstream.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/bitstream.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/cabac.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cabac.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cabac.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/cabac.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/cfg.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cfg.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cfg.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/cfg.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/checkpoint.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/checkpoint.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/checkpoint.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/checkpoint.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/constraint.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/constraint.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/constraint.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/constraint.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/context.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/context.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/context.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/context.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/cu.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cu.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/cu.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/cu.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encode_coding_tree.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encode_coding_tree.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encode_coding_tree.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encode_coding_tree.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encoder.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encoder.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encoder_state-bitstream.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-bitstream.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-bitstream.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encoder_state-bitstream.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encoder_state-ctors_dtors.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-ctors_dtors.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-ctors_dtors.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encoder_state-ctors_dtors.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encoder_state-geometry.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-geometry.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoder_state-geometry.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encoder_state-geometry.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/encoderstate.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoderstate.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/encoderstate.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/encoderstate.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/fast_coeff_cost.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/fast_coeff_cost.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/fast_coeff_cost.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/fast_coeff_cost.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/filter.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/filter.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/filter.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/filter.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/image.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/image.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/image.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/image.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/imagelist.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/imagelist.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/imagelist.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/imagelist.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/input_frame_buffer.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/input_frame_buffer.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/input_frame_buffer.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/input_frame_buffer.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/inter.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/inter.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/inter.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/inter.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/intra.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/intra.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/intra.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/intra.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/joint_intra.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/joint_intra.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/joint_intra.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/joint_intra.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/kvazaar.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/kvazaar.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/kvazaar.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/kvazaar.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/lookahead.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/lookahead.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/lookahead.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/lookahead.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/ml_classifier_intra_depth_pred.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/ml_classifier_intra_depth_pred.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/ml_classifier_intra_depth_pred.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/ml_classifier_intra_depth_pred.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/ml_intra_cu_depth_pred.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/ml_intra_cu_depth_pred.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/ml_intra_cu_depth_pred.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/ml_intra_cu_depth_pred.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/nal.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/nal.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/nal.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/nal.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/rate_control.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/rate_control.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/rate_control.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/rate_control.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/rdo.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/rdo.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/rdo.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/rdo.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/reconstruct.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/reconstruct.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/reconstruct.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/reconstruct.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/sao.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/sao.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/sao.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/sao.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/scalinglist.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/scalinglist.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/scalinglist.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/scalinglist.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/search.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/search.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/search_inter.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search_inter.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search_inter.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/search_inter.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/search_intra.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search_intra.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/search_intra.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/search_intra.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategyselector.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategyselector.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategyselector.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategyselector.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/tables.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/tables.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/tables.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/tables.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/temporal_filter.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/temporal_filter.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/temporal_filter.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/temporal_filter.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/threadqueue.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/threadqueue.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/threadqueue.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/threadqueue.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/transform.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/transform.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/transform.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/transform.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/videoframe.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/videoframe.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/videoframe.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/videoframe.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/work_tree_pool.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/work_tree_pool.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/work_tree_pool.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/work_tree_pool.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/altivec/picture-altivec.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/altivec/picture-altivec.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/altivec/picture-altivec.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/altivec/picture-altivec.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/dct-avx2.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/dct-avx2.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/dct-avx2.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/dct-avx2.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/encode_coding_tree-avx2.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/encode_coding_tree-avx2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/encode_coding_tree-avx2.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/encode_coding_tree-avx2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/intra-avx2.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/intra-avx2.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/intra-avx2.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/intra-avx2.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/ipol-avx2.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/ipol-avx2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/ipol-avx2.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/ipol-avx2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/picture-avx2.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/picture-avx2.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/picture-avx2.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/picture-avx2.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/quant-avx2.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/quant-avx2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/quant-avx2.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/quant-avx2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/sao-avx2.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/sao-avx2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/avx2/sao-avx2.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/avx2/sao-avx2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/dct-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/dct-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/dct-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/dct-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/encode_coding_tree-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/encode_coding_tree-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/encode_coding_tree-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/encode_coding_tree-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/intra-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/intra-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/intra-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/intra-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/ipol-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/ipol-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/ipol-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/ipol-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/nal-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/nal-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/nal-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/nal-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/picture-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/picture-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/picture-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/picture-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/quant-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/quant-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/quant-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/quant-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/generic/sao-generic.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/sao-generic.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/generic/sao-generic.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/generic/sao-generic.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/dct-neon.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/dct-neon.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/dct-neon.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/dct-neon.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/intra-neon.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/intra-neon.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/intra-neon.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/intra-neon.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/ipol-neon.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/ipol-neon.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/ipol-neon.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/ipol-neon.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/c++ -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/picture-neon.cpp.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/picture-neon.cpp",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/picture-neon.cpp",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/picture-neon.cpp.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/quant-neon.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/quant-neon.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/quant-neon.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/quant-neon.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/neon/sao-neon.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/sao-neon.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/neon/sao-neon.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/neon/sao-neon.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/sse2/picture-sse2.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/sse2/picture-sse2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/sse2/picture-sse2.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/sse2/picture-sse2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/sse41/picture-sse41.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/sse41/picture-sse41.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/sse41/picture-sse41.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/sse41/picture-sse41.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-dct.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-dct.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-dct.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-dct.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-encode.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-encode.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-encode.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-encode.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-intra.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-intra.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-intra.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-intra.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-ipol.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-ipol.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-ipol.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-ipol.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-nal.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-nal.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-nal.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-nal.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-picture.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-picture.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-picture.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-picture.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-quant.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-quant.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-quant.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-quant.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-sao.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-sao.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies/strategies-sao.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/strategies/strategies-sao.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DCMAKE_BUILD -DKVZ_BIT_DEPTH=8 -DKVZ_DLL_EXPORTS -DKVZ_VERSION_MAJOR=2 -DKVZ_VERSION_MINOR=3 -DKVZ_VERSION_REVISION=2 -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras -I/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/strategies -O3 -DNDEBUG -fvisibility=hidden -ffp-contract=off -o CMakeFiles/kvazaar_objects.dir/src/extras/libmd5.c.o -c /Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras/libmd5.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/Z20059/attempts/20261204T160025896244Z/repo/src/extras/libmd5.c",
+  "output": "CMakeFiles/kvazaar_objects.dir/src/extras/libmd5.c.o"
+}
+]

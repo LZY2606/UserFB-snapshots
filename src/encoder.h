@@ -40,6 +40,7 @@
 
 #include "global.h" // IWYU pragma: keep
 #include "kvazaar.h"
+#include "joint_intra.h"
 #include "scalinglist.h"
 #include "threadqueue.h"
 #include "fast_coeff_cost.h"
@@ -160,6 +161,12 @@ typedef struct encoder_control_t
 
   //! Lookahead, NULL if not used. Accessed only from the API thread.
   struct kvz_lookahead *lookahead;
+
+  /** \brief Joint intra search counters, zero when joint-intra is off. */
+  kvz_joint_intra_stats_t joint_stats;
+
+  /** \brief Back pointer used by the read-only candidate observer. */
+  const struct kvz_encoder *joint_encoder;
 
 } encoder_control_t;
 

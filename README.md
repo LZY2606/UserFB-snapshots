@@ -265,6 +265,16 @@ Compression tools:
                                [disabled]
       --(no-)intra-chroma-search : Test non-derived intra chroma modes.
                                    [disabled]
+      --(no-)joint-intra     : Exhaustive joint intra search. When enabled,
+                               the luma direction, the chroma direction and
+                               the transform tree of every covered 8x8 and
+                               16x16 2Nx2N intra CU are decided together from
+                               the actual reconstruction cost J = D + lambda R.
+                               All 35 luma modes, the five legal chroma
+                               choices of each mode and all transform trees
+                               down to 4x4 (2 trees for 8x8, 17 for 16x16) are
+                               evaluated with no heuristic early-out.
+                               [disabled]
       --(no-)transform-skip  : Try transform skip [disabled]
       --me <string>          : Integer motion estimation algorithm [hexbs]
                                    - hexbs: Hexagon Based Search
@@ -508,6 +518,65 @@ When using the static Kvazaar library on Windows, macro `KVZ_STATIC_LIB`
 must be defined. On other platforms it's not strictly required.
 
 The needed linker and compiler flags can be obtained with pkg-config.
+
+
+## Joint intra search
+
+The optional exhaustive joint intra search (`joint_intra` in
+[kvazaar.h](src/kvazaar.h), `--joint-intra` on the command line) changes how
+an intra coding unit is optimized. The conventional pipeline first picks a
+luma direction and only then selects a chroma direction and a transform tree.
+With joint intra enabled, the three decisions are made simultaneously from
+the real reconstruction cost of every combination.
+
+For each fully contained 8x8 and 16x16 2Nx2N intra CU the search evaluates
+the complete Cartesian product of:
+
+- all 35 luma intra prediction modes;
+- the five HEVC-legal chroma choices of the chosen luma mode (planar,
+  vertical, horizontal, DC and derived, applying the mode-34 replacement rule
+  when a canonical chroma direction collides with the luma direction);
+- every legal shared luma/chroma transform quadtree from the CU root down to
+  the 4x4 level, which is two trees for an 8x8 CU and seventeen for a 16x16 CU.
+
+Every candidate starts from the same committed neighbourhood and entropy
+state, runs the ordinary intra prediction, quantization, inverse transform
+and clipping reconstruction in normal block order, and is scored with
+
+```
+J = D + lambda * R
+```
+
+where `D` is the equal-weight integer SSE over the valid luma and chroma
+samples of the CU and `R` is the complete syntax cost (luma and chroma
+prediction modes, transform split flags, coded-block flags and coefficient
+syntax) measured with the search CABAC from the common initial state. No
+SATD, transform-domain error or heuristic early termination is used, and each
+syntax element is counted once. Exact ties are resolved by, in order, lower
+rate, lower luma mode number, lower chroma syntax index and the
+lexicographically smaller pre-order transform split bit string (a `0` leaf
+bit sorts before a `1` split bit).
+
+Rejected candidates run on a private scratch LCU and never affect the
+committed neighbourhood, the reference pictures or the shared entropy state;
+only the winning combination is written back. Other CU sizes, partially
+outside CUs and the inter/frame-split competition keep the standard search.
+The loop filters (deblocking and SAO) and the reference pictures work
+unchanged.
+
+Joint intra is restricted to a deterministic configuration so that the
+exhaustive result is reproducible: 8-bit, progressive, 4:2:0 input, fixed QP
+(no rate control, ROI or VAQ), `rd=5`, `intra-chroma-search=1`, `rdoq=0`,
+`signhide=0`, `transform-skip=0`, a single thread, `owf=0`, `wpp=0`, a single
+tile and no GOP. An unsupported combination is rejected when the encoder is
+opened. Disabling the option leaves the produced bitstream unchanged.
+
+The public header [joint_intra.h](src/joint_intra.h) exposes per-encoder
+counters through `kvz_joint_intra_get_stats()`: the number of committed joint
+CUs, the number of complete candidates evaluated for them and the cumulative
+winning SSE. All three counters read as zero when the feature is disabled.
+The example program in [examples/joint_intra_demo.c](examples/joint_intra_demo.c)
+shows the full workflow.
 
 
 ## Compiling Kvazaar

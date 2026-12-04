@@ -42,6 +42,7 @@
 #include "imagelist.h"
 #include "inter.h"
 #include "intra.h"
+#include "joint_intra_internal.h"
 #include "kvazaar.h"
 #include "rdo.h"
 #include "search_inter.h"
@@ -908,8 +909,21 @@ static FORCE_INLINE double search_cu_csp(encoder_state_t * const state, int x, i
     if (can_use_intra && !skip_intra) {
       int8_t intra_mode;
       double intra_cost;
-      kvz_search_cu_intra(state, x, y, depth, lcu,
-                          &intra_mode, &intra_cost);
+      // The exhaustive joint search fully reconstructs and commits the
+      // winner (modes, transform tree, CBFs, coefficients and pixels); other
+      // sizes and partially outside CUs keep the conventional search.
+      uint64_t joint_trials = 0;
+      uint64_t joint_sse = 0;
+      int joint_intra_done = 0;
+      if (ctrl->cfg.joint_intra &&
+          kvz_joint_search_cu(state, x, y, depth, lcu,
+                              &intra_mode, &intra_cost,
+                              &joint_trials, &joint_sse)) {
+        joint_intra_done = 1;
+      } else {
+        kvz_search_cu_intra(state, x, y, depth, lcu,
+                            &intra_mode, &intra_cost);
+      }
 #ifdef COMPLETE_PRED_MODE_BITS
       // Technically counting these bits would be correct, however counting
       // them universally degrades quality so this block is disabled by default
@@ -927,6 +941,10 @@ static FORCE_INLINE double search_cu_csp(encoder_state_t * const state, int x, i
         cur_cu->intra.mode = intra_mode;
         cur_cu->skipped = 0;
         cur_cu->merged = 0;
+        cur_cu->joint_committed = joint_intra_done;
+        if (joint_intra_done) {
+          kvz_joint_intra_commit(state, joint_trials, joint_sse);
+        }
       }
     }
 
@@ -934,6 +952,12 @@ static FORCE_INLINE double search_cu_csp(encoder_state_t * const state, int x, i
     // mode search of adjacent CUs.
     if (cur_cu->type == CU_INTRA) {
       assert(cur_cu->part_size == SIZE_2Nx2N || cur_cu->part_size == SIZE_NxN);
+      if (cur_cu->joint_committed) {
+        // The joint search already committed the full reconstruction, CBFs,
+        // coefficients and both directions. Propagate the committed CU data
+        // over every SCU without re-running the prediction.
+        lcu_fill_cu_info(lcu, x_local, y_local, cu_width, cu_width, cur_cu);
+      } else {
       cur_cu->intra.mode_chroma = cur_cu->intra.mode;
       lcu_fill_cu_info(lcu, x_local, y_local, cu_width, cu_width, cur_cu);
       kvz_intra_recon_cu(state,
@@ -957,6 +981,7 @@ static FORCE_INLINE double search_cu_csp(encoder_state_t * const state, int x, i
                            depth,
                            -1, cur_cu->intra.mode_chroma, // skip luma
                            NULL, lcu, false, false);
+      }
       }
     } else if (cur_cu->type == CU_INTER) {
 

@@ -215,6 +215,9 @@ int kvz_config_init(kvz_config *cfg)
   cfg->cutree_qg32 = -1;
   cfg->adaptive_gop = 0;
 
+  // The exhaustive joint intra search is opt-in.
+  cfg->joint_intra = 0;
+
   return 1;
 }
 
@@ -1501,6 +1504,17 @@ int kvz_config_parse(kvz_config *cfg, const char *name, const char *value)
   }
   else if OPT("cross-comp-pred") {
     cfg->enable_cross_component_prediction = atobool(value);
+  }
+  else if OPT("joint-intra") {
+    // Only the explicit 0/1 values are accepted.
+    if (!strcmp(value, "0")) {
+      cfg->joint_intra = 0;
+    } else if (!strcmp(value, "1")) {
+      cfg->joint_intra = 1;
+    } else {
+      fprintf(stderr, "Input error: --joint-intra must be 0 or 1\n");
+      return 0;
+    }
   }
   else {
     return 0;
