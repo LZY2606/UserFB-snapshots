@@ -424,6 +424,330 @@ public class ProresEncoder extends VideoEncoder {
         return new EncodedFrame(out, true);
     }
 
+    /**
+     * Encodes a progressive, 4:4:4 ProRes frame with a separate, lossless
+     * 16-bit alpha plane.
+     *
+     * The picture must use {@link ColorSpace#YUV444}; the high bytes and the
+     * two low bits follow the regular {@link Picture} high bit depth
+     * representation. Alpha samples are laid out row by row using the picture
+     * storage width and are interpreted as unsigned 0..65535.
+     *
+     * @param picture source 4:4:4 picture, not modified
+     * @param alpha16 alpha plane in the picture storage layout, not modified
+     * @param output destination buffer
+     * @return the encoded icpf frame
+     */
+    public EncodedFrame encodeFrameWithAlpha(Picture picture, short[] alpha16, ByteBuffer output) {
+        return encodeFrameWithAlphaDepth(picture, alpha16, output, 2);
+    }
+
+    EncodedFrame encodeFrameWithAlphaDepth(Picture picture, short[] alpha16, ByteBuffer output, int alphaInfo) {
+        if (alphaInfo != 1 && alphaInfo != 2)
+            throw new IllegalArgumentException("Unsupported alpha depth");
+        if (interlaced)
+            throw new IllegalArgumentException("Alpha encoding only supports progressive frames");
+        if (output == null)
+            throw new IllegalArgumentException("Output buffer is null");
+        if (picture == null || picture.getColor() != ColorSpace.YUV444)
+            throw new IllegalArgumentException("A YUV444 picture is required");
+
+        int width = picture.getWidth();
+        int height = picture.getHeight();
+        int croppedWidth = picture.getCroppedWidth();
+        int croppedHeight = picture.getCroppedHeight();
+        if (width <= 0 || height <= 0 || croppedWidth <= 0 || croppedHeight <= 0)
+            throw new IllegalArgumentException("Invalid picture dimensions");
+        if (croppedWidth > width || croppedHeight > height)
+            throw new IllegalArgumentException("Cropped dimensions exceed picture storage");
+        if (((width + 15) >> 4) != ((croppedWidth + 15) >> 4)
+                || ((height + 15) >> 4) != ((croppedHeight + 15) >> 4))
+            throw new IllegalArgumentException("Picture storage and display dimensions must round to the same macroblock grid");
+
+        byte[][] data = picture.getData();
+        byte[][] lowBits = picture.getLowBits();
+        int planeSize = width * height;
+        if (data == null || data.length < 3)
+            throw new IllegalArgumentException("YUV444 picture must have three planes");
+        for (int i = 0; i < 3; i++) {
+            if (data[i] == null || data[i].length < planeSize)
+                throw new IllegalArgumentException("Missing or short picture plane " + i);
+        }
+        if (lowBits != null) {
+            if (lowBits.length < 3)
+                throw new IllegalArgumentException("YUV444 picture must have three low bit planes");
+            for (int i = 0; i < 3; i++) {
+                if (lowBits[i] == null || lowBits[i].length < planeSize)
+                    throw new IllegalArgumentException("Missing or short low bit plane " + i);
+            }
+        }
+        if (alpha16 == null || alpha16.length < planeSize)
+            throw new IllegalArgumentException("Alpha plane is null or shorter than the picture storage");
+
+        ByteBuffer out = output.duplicate();
+        ByteBuffer fork = out.duplicate();
+
+        int[] scan = progressive_scan;
+        ProresConsts.FrameHeader header = new ProresConsts.FrameHeader(0, croppedWidth, croppedHeight, 0, true, scan,
+                profile.qmatLuma, profile.qmatChroma, 3);
+        header.alphaInfo = alphaInfo;
+        header.version = 1;
+        writeFrameHeader(out, header);
+
+        encodePicture444WithAlpha(out, scaledLuma, scaledChroma, scan, picture, alpha16, width, height, croppedWidth,
+                croppedHeight, alphaInfo);
+
+        out.flip();
+        fork.putInt(out.remaining());
+        return new EncodedFrame(out, true);
+    }
+
+    private void encodePicture444WithAlpha(ByteBuffer out, int[][] scaledLuma, int[][] scaledChroma, int[] scan,
+            Picture picture, short[] alpha16, int storageWidth, int storageHeight, int displayWidth, int displayHeight,
+            int alphaInfo) {
+
+        int mbWidth = (displayWidth + 15) >> 4;
+        int mbHeight = (displayHeight + 15) >> 4;
+        int qp = profile.firstQp;
+
+        int nSlices = calcNSlices(mbWidth, mbHeight);
+        writePictureHeader(LOG_DEFAULT_SLICE_MB_WIDTH, nSlices, out);
+        ByteBuffer fork = out.duplicate();
+        NIOUtils.skip(out, nSlices << 1);
+
+        int i = 0;
+        for (int mbY = 0; mbY < mbHeight; mbY++) {
+            int mbX = 0;
+            int sliceMbCount = DEFAULT_SLICE_MB_WIDTH;
+            while (mbX < mbWidth) {
+                while (mbWidth - mbX < sliceMbCount)
+                    sliceMbCount >>= 1;
+
+                int sliceStart = out.position();
+                qp = encodeSlice444(out, scaledLuma, scaledChroma, scan, sliceMbCount, mbX, mbY, picture, alpha16,
+                        storageWidth, storageHeight, displayWidth, displayHeight, alphaInfo, qp);
+                int sliceSize = out.position() - sliceStart;
+                if (sliceSize > 0xffff)
+                    throw new IllegalArgumentException("Slice size exceeds 16-bit field: " + sliceSize);
+                fork.putShort((short) sliceSize);
+
+                mbX += sliceMbCount;
+                i++;
+            }
+        }
+    }
+
+    private int encodeSlice444(ByteBuffer out, int[][] scaledLuma, int[][] scaledChroma, int[] scan, int sliceMbCount,
+            int mbX, int mbY, Picture picture, short[] alpha16, int storageWidth, int storageHeight, int displayWidth,
+            int displayHeight, int alphaInfo, int prevQp) {
+
+        Picture striped = fillSlice444(picture, mbX, mbY, sliceMbCount, storageWidth, storageHeight, displayWidth,
+                displayHeight);
+        byte[][] data = striped.getData();
+        byte[][] lowBits = striped.getLowBits();
+        int blocks = sliceMbCount << 2;
+        int[][] ac = new int[][] { new int[blocks << 6], new int[blocks << 6], new int[blocks << 6] };
+        int rectW = sliceMbCount << 4;
+        dct444Plane(data[0], lowBits == null ? null : lowBits[0], blocks, rectW, false, ac[0]);
+        dct444Plane(data[1], lowBits == null ? null : lowBits[1], blocks, rectW, true, ac[1]);
+        dct444Plane(data[2], lowBits == null ? null : lowBits[2], blocks, rectW, true, ac[2]);
+
+        int est = (sliceMbCount >> 2) * profile.bitrate;
+        int low = est - (est >> 3);
+        int high = est + (est >> 3);
+        int qp = prevQp;
+
+        int hdrSize = 8;
+        out.put((byte) (hdrSize << 3));
+        ByteBuffer fork = out.duplicate();
+        NIOUtils.skip(out, hdrSize - 1);
+        int rem = out.position();
+        int[] sizes = new int[3];
+        encodeSliceData444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, blocks, ac, sizes);
+        if (bits(sizes) > high && qp < profile.lastQp) {
+            do {
+                ++qp;
+                out.position(rem);
+                encodeSliceData444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, blocks, ac, sizes);
+            } while (bits(sizes) > high && qp < profile.lastQp);
+        } else if (bits(sizes) < low && qp > profile.firstQp) {
+            do {
+                --qp;
+                out.position(rem);
+                encodeSliceData444(out, scaledLuma[qp - 1], scaledChroma[qp - 1], scan, blocks, ac, sizes);
+            } while (bits(sizes) < low && qp > profile.firstQp);
+        }
+
+        for (int i = 0; i < 3; i++) {
+            if (sizes[i] > 0xffff)
+                throw new IllegalArgumentException("Plane size exceeds 16-bit field: " + sizes[i]);
+        }
+
+        writeAlphaPlane(out, alpha16, sliceMbCount << 4, 16, mbX << 4, mbY << 4, storageWidth, storageHeight,
+                displayWidth, displayHeight, alphaInfo == 2 ? 16 : 8);
+
+        fork.put((byte) qp);
+        fork.putShort((short) sizes[0]);
+        fork.putShort((short) sizes[1]);
+        fork.putShort((short) sizes[2]);
+
+        return qp;
+    }
+
+    static final void encodeSliceData444(ByteBuffer out, int[] qmatLuma, int[] qmatChroma, int[] scan, int blocks,
+            int[][] ac, int[] sizes) {
+        sizes[0] = onePlane(out, blocks, qmatLuma, scan, ac[0]);
+        sizes[1] = onePlane(out, blocks, qmatChroma, scan, ac[1]);
+        sizes[2] = onePlane(out, blocks, qmatChroma, scan, ac[2]);
+    }
+
+    /**
+     * Gathers the blocks of one 4:4:4 plane for a slice and runs the 10-bit
+     * DCT over them. Chroma blocks use the ProRes TL, BL, TR, BR order; luma
+     * keeps the existing TL, TR, BL, BR order.
+     */
+    private void dct444Plane(byte[] src, byte[] hibd, int blocks, int stride, boolean chromaOrder, int[] dst) {
+        for (int b = 0; b < blocks; b++) {
+            int mb = b >> 2;
+            int sub = b & 3;
+            int bx, by;
+            if (chromaOrder) {
+                // ProRes 4:4:4 chroma is serialized as TL, BL, TR, BR
+                bx = sub < 2 ? 0 : 8;
+                by = (sub & 1) == 0 ? 0 : 8;
+            } else {
+                // luma raster order TL, TR, BL, BR
+                bx = (sub & 1) == 0 ? 0 : 8;
+                by = sub < 2 ? 0 : 8;
+            }
+            int off = (by * stride) + mb * 16 + bx;
+            int dstOff = b << 6;
+            for (int i = 0; i < 8; i++) {
+                for (int j = 0; j < 8; j++) {
+                    int v = ((src[off + j] + 128) << 2);
+                    if (hibd != null)
+                        v += hibd[off + j];
+                    dst[dstOff++] = v;
+                }
+                off += stride;
+            }
+        }
+        for (int b = 0; b < blocks; b++)
+            fdctProres10(dst, b << 6);
+    }
+
+    private Picture fillSlice444(Picture picture, int mbX, int mbY, int sliceMbCount, int storageWidth,
+            int storageHeight, int displayWidth, int displayHeight) {
+        int rectW = sliceMbCount << 4;
+        Picture out = Picture.createCroppedHiBD(rectW, 16, picture.getLowBitsNum(), ColorSpace.YUV444, null);
+        int x0 = mbX << 4;
+        int y0 = mbY << 4;
+        for (int pl = 0; pl < 3; pl++) {
+            byte[] dst = out.getPlaneData(pl);
+            byte[] dstLow = out.getLowBits() == null ? null : out.getLowBits()[pl];
+            byte[] src = picture.getPlaneData(pl);
+            byte[] srcLow = picture.getLowBits() == null ? null : picture.getLowBits()[pl];
+            for (int y = 0; y < 16; y++) {
+                int sy = Math.min(y0 + y, displayHeight - 1);
+                int dstOff = y * rectW;
+                int srcOff = sy * storageWidth;
+                for (int x = 0; x < rectW; x++) {
+                    int sx = Math.min(x0 + x, displayWidth - 1);
+                    dst[dstOff + x] = src[srcOff + sx];
+                    if (dstLow != null)
+                        dstLow[dstOff + x] = srcLow[srcOff + sx];
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Encodes the alpha samples of one slice rectangle in raster scan order
+     * using ProRes differential and run codes. Samples are replicated at the
+     * right and bottom edges. The predictor restarts at 65535 for every slice.
+     * Source data is never modified.
+     */
+    private static void writeAlphaPlane(ByteBuffer out, short[] alpha16, int rectW, int rectH, int x0, int y0,
+            int storageWidth, int storageHeight, int displayWidth, int displayHeight, int depth) {
+        BitWriter bits = new BitWriter(out);
+        int mask = (1 << depth) - 1;
+        int prev = mask;
+        int deltaBits = depth == 16 ? 16 : 8;
+        int run = 0;
+        boolean first = true;
+        boolean pendingDelta = false;
+        for (int y = 0; y < rectH; y++) {
+            int sy = Math.min(y0 + y, displayHeight - 1);
+            int row = sy * storageWidth;
+            for (int x = 0; x < rectW; x++) {
+                int sx = Math.min(x0 + x, displayWidth - 1);
+                int val = alpha16[row + sx] & mask;
+                if (first) {
+                    // The first sample is a bare differential value.
+                    writeAlphaDelta(bits, val - prev, deltaBits);
+                    prev = val;
+                    first = false;
+                } else if (pendingDelta) {
+                    // A flushed run is always followed by a delta; the decoder
+                    // does not read a control bit in between.
+                    writeAlphaDelta(bits, val - prev, deltaBits);
+                    prev = val;
+                    pendingDelta = false;
+                } else if (val == prev) {
+                    run++;
+                    // A single run code carries at most 2047 samples. When the
+                    // limit is reached, flush the run; the next real sample is
+                    // then emitted as a delta, which keeps the stream aligned.
+                    if (run == 2047) {
+                        writeAlphaRun(bits, run);
+                        run = 0;
+                        pendingDelta = true;
+                    }
+                } else {
+                    writeAlphaRun(bits, run);
+                    run = 0;
+                    writeAlphaDelta(bits, val - prev, deltaBits);
+                    prev = val;
+                }
+            }
+        }
+        if (run > 0)
+            writeAlphaRun(bits, run);
+        bits.flush();
+    }
+
+    static final void writeAlphaDelta(BitWriter bits, int delta, int depth) {
+        int mask = (1 << depth) - 1;
+        int d = delta & mask;
+        if (d >= (1 << (depth - 1)))
+            d -= (1 << depth);
+        int mag = getLevel(d);
+        int shortBits = depth == 16 ? 7 : 4;
+        int maxShort = (1 << shortBits) >> 1;
+        if (mag == 0 || mag > maxShort) {
+            bits.write1Bit(1);
+            bits.writeNBit(delta & mask, depth);
+        } else {
+            bits.write1Bit(0);
+            bits.writeNBit(((mag - 1) << 1) | (d < 0 ? 1 : 0), shortBits);
+        }
+    }
+
+    static final void writeAlphaRun(BitWriter bits, int run) {
+        if (run == 0) {
+            bits.write1Bit(1);
+        } else {
+            bits.write1Bit(0);
+            if (run < 16) {
+                bits.writeNBit(run, 4);
+            } else {
+                bits.writeNBit(0, 4);
+                bits.writeNBit(run, 11);
+            }
+        }
+    }
+
     public static void writeFrameHeader(ByteBuffer outp, ProresConsts.FrameHeader header) {
 
         short headerSize = 148;
@@ -431,16 +755,21 @@ public class ProresEncoder extends VideoEncoder {
         outp.put(new byte[] { 'i', 'c', 'p', 'f' });
 
         outp.putShort(headerSize); // header size
-        outp.putShort((short) 0);
+        outp.putShort((short) header.version);
 
         outp.put(new byte[] { 'a', 'p', 'l', '0' });
 
         outp.putShort((short) header.width);
         outp.putShort((short) header.height);
 
-        outp.put((byte) (header.frameType == 0 ? 0x83 : 0x87)); // {10}(422){00}[{00}(frame),{01}(field)}{11}
+        int chromaType = header.chromaType;
+        outp.put((byte) ((chromaType << 6) | (header.frameType == 0 ? 0x03 : 0x07))); // {frame,field}{chroma}
 
-        outp.put(new byte[] { 0, 2, 2, 6, 32, 0 });
+        // reserved, colour primaries, transfer, matrix, pixel format, reserved
+        // The alpha info is carried in the low nibble. Frames without alpha
+        // keep the historical 0x20 byte so existing outputs stay unchanged.
+        int pixFmt = header.alphaInfo != 0 ? (header.alphaInfo & 0xf) : 0x20;
+        outp.put(new byte[] { 0, 2, 2, 6, (byte) pixFmt, 0 });
 
         outp.put((byte) 3); // flags2
         writeQMat(outp, header.qMatLuma);
