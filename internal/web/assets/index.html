@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>热替换教学调试器</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>函数热替换教学调试器</h1>
+    <p class="subtitle">
+      受限语言：let / fn / if / return / 整数四则运算 / 函数调用 / print。
+      暂停在语句边界时替换函数，观察旧栈帧为何不会自动变成新代码。
+    </p>
+  </header>
+
+  <main>
+    <section class="panel controls">
+      <div class="btn-row">
+        <button id="btn-into" type="button">单步进入 (into)</button>
+        <button id="btn-over" type="button">单步越过 (over)</button>
+        <button id="btn-out" type="button">单步跳出 (out)</button>
+        <button id="btn-run" type="button">继续到断点 (run)</button>
+        <button id="btn-reset" type="button" class="warn">重置会话</button>
+      </div>
+      <div class="status-row">
+        <span id="status-pill" class="pill">—</span>
+        <span id="pause-why" class="muted"></span>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>调用栈（每帧显示自己的实际版本）</h2>
+        <div id="frames" class="frames"></div>
+        <div id="mismatch" class="notice hidden"></div>
+      </section>
+
+      <section class="panel">
+        <h2>当前帧源码与变量</h2>
+        <div id="frame-meta" class="frame-meta muted"></div>
+        <pre id="source-view" class="source"></pre>
+        <div id="vars-view" class="vars"></div>
+      </section>
+    </div>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>函数版本与热替换</h2>
+        <label class="field-label" for="fn-select">选择要替换的函数</label>
+        <select id="fn-select"></select>
+        <div id="version-chips" class="chips"></div>
+        <label class="field-label" for="editor">新版本草稿（必须是同名的单个 fn 声明）</label>
+        <textarea id="editor" spellcheck="false" rows="10"></textarea>
+        <div class="btn-row">
+          <button id="btn-check" type="button">检查草稿（不发布）</button>
+          <button id="btn-replace" type="button" class="primary">在暂停点发布替换</button>
+        </div>
+        <div id="editor-msg" class="editor-msg"></div>
+      </section>
+
+      <section class="panel">
+        <h2>断点（绑定函数版本 + 语句身份）</h2>
+        <p class="muted small">
+          在下方当前帧源码的可断点行上点击行号即可设置。替换后无法唯一映射的断点会
+          <strong>悬置</strong>，必须在此确认，不会自动挪到同一行。
+        </p>
+        <div id="bp-list"></div>
+        <div id="bp-confirm" class="confirm-box hidden"></div>
+      </section>
+    </div>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>print 输出</h2>
+        <pre id="output" class="output"></pre>
+      </section>
+      <section class="panel">
+        <h2>可重放调试动作</h2>
+        <p class="muted small">所有单步、替换（含被拒绝的）、断点操作都按序记录，可保存后在新会话重放。</p>
+        <div class="btn-row">
+          <button id="btn-actions" type="button">刷新动作脚本</button>
+          <button id="btn-download" type="button">下载 replay.json</button>
+          <button id="btn-replay" type="button" class="primary">重放粘贴的脚本</button>
+        </div>
+        <textarea id="replay-box" spellcheck="false" rows="8" placeholder='粘贴 { "schema": 1, "initial": "...", "actions": [...] }'></textarea>
+        <div id="replay-msg" class="editor-msg"></div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
