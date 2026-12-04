@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "next_index": 0,
+        "received_index": 3,
+        "tag": "bad"
+      },
+      "expected": "链序号仍0，跳过缓存和明文均不变"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "receive_order": [
+          2,
+          0,
+          1,
+          0
+        ],
+        "all_tags": "valid"
+      },
+      "expected": "2、0、1各交付一次，最后重复0拒绝"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "persist": "fail",
+        "retry_same_ciphertext": true
+      },
+      "expected": "第一次无状态提交或明文发布，重试可正常接收"
+    }
+  ]
+}
