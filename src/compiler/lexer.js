@@ -180,7 +180,9 @@ const lexAttributes = function(tagToken, state) {
     let attrValue = {
       name: attrName,
       value: "",
-      meta: {}
+      meta: {},
+      start: current,
+      end: current
     }
 
     if(noValue === true) {
@@ -200,11 +202,17 @@ const lexAttributes = function(tagToken, state) {
       incrementChar();
     }
 
+    // Mark the start of the raw attribute value content (excluding quotes)
+    attrValue.start = current;
+
     // Find the end of it
     while(current < len && char !== quoteType) {
       attrValue.value += char;
       incrementChar();
     }
+
+    // Mark the end of the raw attribute value content (excluding quotes)
+    attrValue.end = current;
 
     // Exit the end of it
     incrementChar();

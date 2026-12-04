@@ -140,6 +140,15 @@ const generateMeta = function(meta) {
 	return metaCode;
 }
 
+const findLoopProp = function(props) {
+	for(let propKey in props) {
+		if(props[propKey].name === "m-for") {
+			return props[propKey];
+		}
+	}
+	return null;
+}
+
 const generateNode = function(node, parent, state) {
 	if(typeof node === "string") {
 		const compiled = compileTemplate(node, state.dependencies, true);
@@ -162,6 +171,22 @@ const generateNode = function(node, parent, state) {
 
 		let meta = defaultMetadata();
 		node.meta = meta;
+
+		// Push the m-for lexical scope before props/children generation so
+		// m-model on the repeated element itself resolves loop aliases.
+		let loopFrame = null;
+		const loopProp = findLoopProp(node.props);
+		if(loopProp !== null) {
+			loopFrame = createLoopFrame(loopProp, state, state.template);
+			// Snapshot where this frame's dependency collection begins so
+			// its aliases can be removed without touching outer data roots.
+			loopFrame.dependencyStart = state.dependencies.length;
+			state.loopScopes.push(loopFrame);
+			if(parent !== undefined) {
+				parent.deep = true;
+			}
+			meta.shouldRender = true;
+		}
 
 		const propsCode = generateProps(node, parent, state);
 		let specialDirectivesAfter = state.specialDirectivesAfter;
@@ -196,6 +221,9 @@ const generateNode = function(node, parent, state) {
 		call += childrenCode;
 		call += ")";
 
+		// Same-node afterGenerate directives (e.g. m-if) run while the loop
+		// frame is still active, so their expressions resolve loop aliases
+		// exactly like child nodes do.
 		if(specialDirectivesAfter !== null) {
 			let specialDirectiveAfter;
 			for(let specialDirectiveKey in specialDirectivesAfter) {
@@ -204,17 +232,41 @@ const generateNode = function(node, parent, state) {
 			}
 		}
 
+		if(loopFrame !== null) {
+			// Remove this frame's aliases from the collected dependencies.
+			// Only alias names are pruned; genuine data roots used inside
+			// the loop remain. Scoped removal keeps an outer same-named
+			// dependency (or an outer loop alias) untouched.
+			const frameAliasNames = {};
+			for(let a = 0; a < loopFrame.aliases.length; a++) {
+				frameAliasNames[loopFrame.aliases[a].name] = true;
+			}
+			for(let d = state.dependencies.length - 1; d >= loopFrame.dependencyStart; d--) {
+				if(frameAliasNames[state.dependencies[d]] === true) {
+					state.dependencies.splice(d, 1);
+				}
+			}
+			state.loopScopes.pop();
+			const params = loopFrame.aliases.map(function(alias) {
+				return alias.name;
+			}).join(",");
+			call = `Moon.renderLoop(${loopFrame.collection}, function(${params}) { return ${call}; })`;
+		}
+
 		return call;
 	}
 }
 
-const generate = function(tree) {
+const generate = function(tree, template) {
 	let root = tree.children[0];
 
 	let state = {
 		hasAttrs: false,
 		specialDirectivesAfter: null,
-		dependencies: []
+		dependencies: [],
+		template: template,
+		loopScopes: [],
+		loopCounter: 0
 	};
 
 	const rootCode = generateNode(root, undefined, state);

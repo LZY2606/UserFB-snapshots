@@ -27,6 +27,7 @@ let eventModifiers = {};
 //=require compiler/template.js
 //=require compiler/lexer.js
 //=require compiler/parser.js
+//=require compiler/model.js
 //=require compiler/generator.js
 //=require compiler/compiler.js
 

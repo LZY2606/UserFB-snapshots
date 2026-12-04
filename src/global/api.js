@@ -182,3 +182,85 @@ Moon.renderLoop = function(iteratable, item) {
  Moon.renderEventModifier = function(keyCode, modifier) {
   return keyCode === eventModifiers[modifier];
  }
+
+/**
+ * Resolves one serialized model segment into a property key.
+ * Dynamic variables are evaluated against the captured loop scope;
+ * names not introduced by a loop are read from the instance data.
+ * Dot-member chains walk their object before being used as a key.
+ */
+const resolveModelSegment = function(segment, scope, instance) {
+  if(segment.k !== undefined) {
+    return segment.k;
+  }
+  if(segment.i !== undefined) {
+    return segment.i;
+  }
+  if(segment.c !== undefined) {
+    const names = segment.c;
+    let value;
+    if(Object.prototype.hasOwnProperty.call(scope, names[0])) {
+      value = scope[names[0]];
+    } else {
+      value = instance.get(names[0]);
+    }
+    for(let i = 1; i < names.length; i++) {
+      value = value[names[i]];
+    }
+    return value;
+  }
+  const name = segment.v;
+  if(Object.prototype.hasOwnProperty.call(scope, name)) {
+    return scope[name];
+  }
+  return instance.get(name);
+}
+
+/**
+ * Writes an m-model value back through its owning loop instance's
+ * collection slot and notifies the binding's real data root.
+ *
+ * The plan ({root, notify, segments}) is walked exactly once: each
+ * intermediate member is read a single time, dynamic bracket variables
+ * are evaluated at event time, and string keys (which may contain dots
+ * or spaces) are kept atomic because segments are never joined into a
+ * dotted string.
+ *
+ * @param {Object} instance Moon instance
+ * @param {Object} plan     serialized binding plan
+ * @param {Object} scope    loop alias values captured at render time
+ * @param {Any}    val      value coming from the DOM event
+ */
+Moon.setModel = function(instance, plan, scope, val) {
+  const observer = instance.$observer;
+  const segments = plan.segments;
+
+  if(segments.length === 0) {
+    // Bare data root binding: keep the classic set() semantics, including
+    // custom computed setters.
+    instance.set(plan.root, val);
+    return;
+  }
+
+  // Single walk from the data root to the parent of the target slot
+  let target = instance.get(plan.root);
+  for(let i = 0; i < segments.length - 1; i++) {
+    target = target[resolveModelSegment(segments[i], scope, instance)];
+  }
+
+  // Assign directly into the final slot (replaces array slots for bare
+  // loop item aliases instead of mutating callback locals)
+  target[resolveModelSegment(segments[segments.length - 1], scope, instance)] = val;
+
+  // Invoke a custom setter registered on the notified root, if any
+  const setter = observer.setters[plan.notify];
+  if(setter !== undefined) {
+    setter.call(instance, val);
+  }
+
+  // Notify the real data root (e.g. "groups"), never a synthesized alias
+  observer.notify(plan.notify, val);
+
+  // Queue a build
+  queueBuild(instance);
+}
