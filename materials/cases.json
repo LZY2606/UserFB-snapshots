@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "old": "a AND b",
+        "new": "a OR b",
+        "input_order": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": "最小反例01，旧输出0、新输出1"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "instances": {
+          "x": "m@1",
+          "y": "m@1"
+        },
+        "upgrade_only": "x->m@2"
+      },
+      "expected": "y继续绑定m@1，不被共享对象修改污染"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "upgrade_removes_port": "p",
+        "existing_wire_to": "p"
+      },
+      "expected": "整次换版拒绝，原实例和连线保留"
+    }
+  ]
+}
