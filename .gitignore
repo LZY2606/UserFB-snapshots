@@ -1,0 +1,3 @@
+# Keep the fixed offline runtime dependencies in the initial snapshot.
+!node_modules/
+!node_modules/**
