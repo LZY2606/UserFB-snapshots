@@ -1,6 +1,116 @@
 import { AbstractEditor } from '../editor.js'
-import { extend, generateUUID, trigger } from '../utilities.js'
+import { extend, generateUUID, trigger, deepCopy } from '../utilities.js'
 import rules from './array.css.js'
+
+/* Discriminate the composite editor shapes. Note ObjectEditor also keeps a
+   `rows` array (category tabs), so arrays must be detected via
+   getElementEditor rather than Array.isArray(rows) alone. */
+function editorKind (editor) {
+  if (!editor) return null
+  if (Array.isArray(editor.editors) && typeof editor.switchEditor === 'function') return 'multiple'
+  if (editor.cached_editors && typeof editor.addObjectProperty === 'function') return 'object'
+  if (Array.isArray(editor.rows) && typeof editor.getElementEditor === 'function') return 'array'
+  return 'leaf'
+}
+
+/* Duck-typed editor tree walk used by row-draft migration. The container
+   shapes are: ObjectEditor.cached_editors (object map),
+   MultipleEditor.editors (sparse branch array) and ArrayEditor.rows. */
+function collectSubtreeEditors (editor, out = [], seen = new Set()) {
+  if (!editor || seen.has(editor)) return out
+  seen.add(editor)
+  out.push(editor)
+
+  const kind = editorKind(editor)
+  if (kind === 'multiple') {
+    editor.editors.forEach(child => collectSubtreeEditors(child, out, seen))
+  } else if (kind === 'object') {
+    Object.values(editor.cached_editors).forEach(child => collectSubtreeEditors(child, out, seen))
+  } else if (kind === 'array') {
+    editor.rows.forEach(child => collectSubtreeEditors(child, out, seen))
+  }
+  return out
+}
+
+/* Capture the complete editable draft state of a row subtree: the active
+   oneOf branch selection plus every built branch's own drafts, and nested
+   arrays/objects. The result is plain data with no editor/DOM references,
+   so it can be replayed into a freshly built independent copy. */
+function captureRowDrafts (editor) {
+  if (!editor) return null
+
+  const kind = editorKind(editor)
+  if (kind === 'multiple') {
+    return {
+      kind: 'multiple',
+      type: typeof editor.type === 'number' ? editor.type : 0,
+      branches: editor.editors.map(branch => captureRowDrafts(branch))
+    }
+  }
+
+  if (kind === 'object') {
+    const props = {}
+    Object.keys(editor.cached_editors).forEach(key => {
+      const child = editor.cached_editors[key]
+      if (child) props[key] = captureRowDrafts(child)
+    })
+    return { kind: 'object', props }
+  }
+
+  if (kind === 'array') {
+    return { kind: 'array', rows: editor.rows.map(row => captureRowDrafts(row)) }
+  }
+
+  return { kind: 'value', value: deepCopy(editor.value) }
+}
+
+/* Replay a capture produced by captureRowDrafts() into a freshly built row
+   editor tree. */
+function restoreRowDrafts (editor, snapshot) {
+  if (!editor || !snapshot) return
+
+  if (snapshot.kind === 'multiple') {
+    snapshot.branches.forEach((branchSnapshot, i) => {
+      if (!branchSnapshot) return
+      if (!editor.editors[i]) editor.buildChildEditor(i)
+      restoreRowDrafts(editor.editors[i], branchSnapshot)
+    })
+    /* Go through switchEditor so the recorded branch becomes registered,
+       visible and dependency-recomputed at the current index before the
+       change is published. */
+    editor.switchEditor(snapshot.type)
+    return
+  }
+
+  if (snapshot.kind === 'object') {
+    Object.keys(snapshot.props).forEach(key => {
+      let child = editor.cached_editors && editor.cached_editors[key]
+      if (!child && editor.editors && editor.editors[key]) child = editor.editors[key]
+      if (!child && typeof editor.addObjectProperty === 'function') {
+        editor.addObjectProperty(key)
+        child = (editor.editors && editor.editors[key]) || (editor.cached_editors && editor.cached_editors[key])
+      }
+      if (child) restoreRowDrafts(child, snapshot.props[key])
+    })
+    if (typeof editor.refreshValue === 'function') editor.refreshValue()
+    return
+  }
+
+  if (snapshot.kind === 'array') {
+    snapshot.rows.forEach(rowSnapshot => {
+      const row = editor.addRow()
+      restoreRowDrafts(row, rowSnapshot)
+    })
+    if (typeof editor.refreshValue === 'function') editor.refreshValue(true)
+    return
+  }
+
+  if (typeof editor.setValue === 'function') {
+    editor.setValue(deepCopy(snapshot.value))
+  } else {
+    editor.value = deepCopy(snapshot.value)
+  }
+}
 
 export class ArrayEditor extends AbstractEditor {
   askConfirmation () {
@@ -85,6 +195,31 @@ export class ArrayEditor extends AbstractEditor {
     this.hide_add_button = this.options.disable_array_add || this.jsoneditor.options.disable_array_add
     this.show_copy_button = this.options.enable_array_copy || this.jsoneditor.options.enable_array_copy
     this.array_controls_top = this.options.array_controls_top || this.jsoneditor.options.array_controls_top
+
+    /* preserve_row_drafts migrates the whole row edit state (oneOf branch
+       selection and every branch draft, including nested objects/arrays)
+       through reorder/copy/delete instead of only the active getValue()
+       payload. Configured arrays opt in explicitly; descendant arrays of a
+       preserved row inherit the mode so nested structure ops use the same
+       identity rules. Unconfigured arrays keep the historical index/value
+       behaviour. */
+    this.preserveRowDrafts = this._resolvePreserveRowDrafts()
+  }
+
+  _resolvePreserveRowDrafts () {
+    const local = this.options.preserve_row_drafts ??
+      (this.schema && this.schema.options && this.schema.options.preserve_row_drafts) ??
+      this.jsoneditor.options.preserve_row_drafts
+    if (local === true) return true
+
+    let parent = this.parent
+    while (parent) {
+      if (parent && parent.preserveRowDrafts === true && Array.isArray(parent.rows)) {
+        return true
+      }
+      parent = parent.parent
+    }
+    return false
   }
 
   build () {
@@ -353,6 +488,13 @@ export class ArrayEditor extends AbstractEditor {
     /* Make sure value has between minItems and maxItems items in it */
     value = this.ensureArraySize(value)
 
+    /* A business-side setValue replaces the whole array: discard every
+       dormant row draft and rebuild branch state from the supplied values.
+       Row identity is never inferred from value equality or references. */
+    if (this.preserveRowDrafts && !initial) {
+      return this._preserveReplaceAll(value)
+    }
+
     const serialized = JSON.stringify(value)
     if (serialized === this.serialized) {
       if (initial) {
@@ -480,6 +622,213 @@ export class ArrayEditor extends AbstractEditor {
     this.serialized = JSON.stringify(this.value)
   }
 
+  /* ------------------------------------------------------------------ */
+  /* preserve_row_drafts: identity-migrating structural operations        */
+  /* ------------------------------------------------------------------ */
+
+  /* Replace every row from a business value, destroying the old editor
+     subtrees (and all of their dormant oneOf/array drafts and watchers). */
+  _preserveReplaceAll (value) {
+    this.empty(true)
+
+    value.forEach((val) => {
+      const editor = this.addRow(val)
+      this.jsoneditor.trigger('addRow', editor)
+    })
+
+    this.active_tab = this.rows.length ? this.rows[0].tab : null
+
+    this.refreshValue(true)
+    this.refreshTabs(true)
+    this.refreshTabs()
+    this.onChange(true)
+  }
+
+  /* Reorder live row editor instances (and their DOM) from `from` to `to`
+     using the same remove/insert semantics as the legacy value swap. The
+     whole subtree is then re-pathed so getEditor(path), control names and
+     relative dependency paths reflect the new indices. */
+  _preserveMoveRow (from, to) {
+    if (from === to || from < 0 || to < 0 || from >= this.rows.length || to >= this.rows.length) {
+      return this.rows[to] || this.rows[from]
+    }
+
+    const [moved] = this.rows.splice(from, 1)
+    this.rows.splice(to, 0, moved)
+    this.row_cache = this.rows.slice()
+
+    this._syncRowDomOrder()
+    this._repathRows()
+    this._syncButtonIndices()
+
+    this.refreshValue(true)
+    this.refreshTabs(true)
+    this.refreshTabs()
+
+    return moved
+  }
+
+  /* Hard-remove one row: destroy its full editor subtree (releasing
+     dependency/schema watchers), drop its cache slot and remap the rows
+     that shifted up. */
+  _preserveDeleteRow (i) {
+    const row = this.rows[i]
+    if (!row) return null
+
+    this.destroyRow(row, true)
+    this.rows.splice(i, 1)
+    if (Array.isArray(this.row_cache)) this.row_cache.splice(i, 1)
+
+    this._syncRowDomOrder()
+    this._repathRows()
+    this._syncButtonIndices()
+
+    this.refreshValue(true)
+    this.refreshTabs(true)
+    this.refreshTabs()
+
+    return row
+  }
+
+  /* Duplicate a row as a brand-new independent editor tree replayed from
+     a plain-data capture of the source's full draft state. Returns the
+     new copy row (the final last position). */
+  _preserveCopyRow (i) {
+    const source = this.rows[i]
+    if (!source) return null
+
+    const snapshot = captureRowDrafts(source)
+    const copy = this.addRow()
+    restoreRowDrafts(copy, snapshot)
+
+    this._syncButtonIndices()
+    this.refreshValue(true)
+    this.refreshTabs(true)
+    this.refreshTabs()
+
+    return this.rows[this.rows.length - 1] || copy
+  }
+
+  _syncRowDomOrder () {
+    if (!this.row_holder) return
+    this.rows.forEach(row => {
+      if (row.container) this.row_holder.appendChild(row.container)
+    })
+
+    /* Tabs formats keep a separate tab strip; keep it in the same order. */
+    if (this.tabs_holder) {
+      const tabsStrip = this.tabs_holder.children && this.tabs_holder.children[0]
+      if (tabsStrip) {
+        this.rows.forEach(row => {
+          if (row.tab) tabsStrip.appendChild(row.tab)
+        })
+      }
+    }
+  }
+
+  _syncButtonIndices () {
+    this.rows.forEach((row, i) => {
+      /* A row created at index 0 never got a move-up button; after an
+         identity migration it may now sit at a non-first index, so create
+         the missing control with the shared handler. */
+      const controlsHolder = row.title_controls || row.array_controls
+      if (i > 0 && !row.moveup_button && controlsHolder && !this.hide_move_buttons) {
+        row.moveup_button = this._createMoveUpButton(i, controlsHolder)
+      }
+
+      [row.delete_button, row.copy_button, row.moveup_button, row.movedown_button].forEach(button => {
+        if (button) button.setAttribute('data-i', i)
+      })
+
+      if (row.moveup_button) {
+        if (this.hide_move_buttons) {
+          row.moveup_button.style.display = 'none'
+        } else {
+          this.setButtonState(row.moveup_button, i > 0)
+        }
+      }
+    })
+  }
+
+  _rowPathIndex (row) {
+    const prefix = `${this.path}.`
+    if (row.path && row.path.startsWith(prefix)) {
+      const segment = row.path.slice(prefix.length).split('.')[0]
+      const n = Number(segment)
+      if (Number.isInteger(n)) return n
+    }
+    return null
+  }
+
+  _repathRows () {
+    /* Coordinated remap: all old-path registry entries and watcher
+       subscriptions are torn down before any path is rewritten, otherwise
+       a swapping row's old-path unregister() would null the other row's
+       freshly registered new-path keys (oneOf branches share the multiple
+       editor's path segment). */
+    const moves = []
+    this.rows.forEach((row, newIndex) => {
+      const oldIndex = this._rowPathIndex(row)
+      if (oldIndex !== null && oldIndex !== newIndex) {
+        moves.push({ row, oldIndex, newIndex })
+      }
+    })
+    if (!moves.length) return
+
+    const allEditors = []
+    moves.forEach(({ row }) => collectSubtreeEditors(row, allEditors))
+    const seen = new Set()
+    const editors = allEditors.filter(editor => {
+      if (seen.has(editor)) return false
+      seen.add(editor)
+      return true
+    })
+
+    /* 1. Remove every moved subtree from jsoneditor.editors at old paths. */
+    moves.forEach(({ row }) => row.unregister())
+
+    /* 2. Remove dependency subscriptions bound at the old paths. */
+    editors.forEach(editor => {
+      if (typeof editor.unregisterDependencies === 'function') editor.unregisterDependencies()
+    })
+
+    /* 3. Rewrite paths, form names and control identity attributes. */
+    moves.forEach(({ row, oldIndex, newIndex }) => {
+      const oldPrefix = `${this.path}.${oldIndex}`
+      const newPrefix = `${this.path}.${newIndex}`
+      collectSubtreeEditors(row).forEach(editor => {
+        if (!editor.path) return
+        let nextPath = editor.path
+        if (editor.path === oldPrefix) {
+          nextPath = newPrefix
+        } else if (editor.path.startsWith(`${oldPrefix}.`)) {
+          nextPath = `${newPrefix}${editor.path.slice(oldPrefix.length)}`
+        }
+        if (nextPath !== editor.path) {
+          if (typeof editor.repath === 'function') editor.repath(nextPath)
+          else editor.path = nextPath
+        }
+      })
+    })
+
+    /* 4. Re-bind dependency watchers at the current (new) paths. */
+    editors.forEach(editor => {
+      if (typeof editor.registerDependencies === 'function') editor.registerDependencies()
+    })
+
+    /* 5. Re-register moved subtrees at their new indices (moves are in
+       current row order). */
+    moves.forEach(({ row }) => row.register())
+
+    /* 6. Recompute dependency state for live contexts. Inactive oneOf
+       branches are skipped by the context gate. */
+    editors.forEach(editor => {
+      if (editor.options && editor.options.dependencies && typeof editor.evaluateDependencies === 'function') {
+        editor.evaluateDependencies()
+      }
+    })
+  }
+
   addRow (value, initial) {
     const i = this.rows.length
 
@@ -546,6 +895,28 @@ export class ArrayEditor extends AbstractEditor {
       }
 
       const i = e.currentTarget.getAttribute('data-i') * 1
+
+      if (this.preserveRowDrafts) {
+        const editor = this.rows[i]
+        /* deleteRow keeps the original deleted value argument, captured
+           before the subtree is destroyed. */
+        const editorValue = editor ? editor.getValue() : undefined
+
+        this._preserveDeleteRow(i)
+
+        let newActiveTab = (this.rows[i] && this.rows[i].tab) || (this.rows[i - 1] && this.rows[i - 1].tab) || null
+        if (newActiveTab) {
+          this.active_tab = newActiveTab
+          this.refreshTabs()
+        }
+
+        this.onChange(true)
+        /* Callbacks reading editor.getValue() here observe the final array
+           because refreshValue() ran inside _preserveDeleteRow. */
+        this.jsoneditor.trigger('deleteRow', editorValue)
+        return
+      }
+
       const newval = this.getValue().filter((row, j) => j !== i)
       let newActiveTab = null
 
@@ -581,10 +952,21 @@ export class ArrayEditor extends AbstractEditor {
     button.classList.add('copy', 'json-editor-btntype-copy')
     button.setAttribute('data-i', i)
     button.addEventListener('click', e => {
-      const value = this.getValue()
       e.preventDefault()
       e.stopPropagation()
       const i = e.currentTarget.getAttribute('data-i') * 1
+
+      if (this.preserveRowDrafts) {
+        /* Full independent clone of the row's branch selections and drafts,
+           including nested objects/arrays/oneOf. copyRow receives the new
+           copy editor at its final (last) index. */
+        const copy = this._preserveCopyRow(i)
+        this.onChange(true)
+        this.jsoneditor.trigger('copyRow', copy)
+        return
+      }
+
+      const value = this.getValue()
 
       value.forEach((row, j) => {
         if (j === i) {
@@ -623,6 +1005,18 @@ export class ArrayEditor extends AbstractEditor {
       const i = e.currentTarget.getAttribute('data-i') * 1
 
       if (i <= 0) return
+
+      if (this.preserveRowDrafts) {
+        this._preserveMoveRow(i, i - 1)
+        const moved = this.rows[i - 1]
+        this.active_tab = moved && moved.tab
+        this.refreshTabs()
+
+        this.onChange(true)
+        this.jsoneditor.trigger('moveRow', moved)
+        return
+      }
+
       const rows = this.getValue()
       const tmp = rows[i - 1]
       rows[i - 1] = rows[i]
@@ -652,6 +1046,18 @@ export class ArrayEditor extends AbstractEditor {
       e.stopPropagation()
       const i = e.currentTarget.getAttribute('data-i') * 1
 
+      if (this.preserveRowDrafts) {
+        if (i >= this.rows.length - 1) return
+        this._preserveMoveRow(i, i + 1)
+        const moved = this.rows[i + 1]
+        this.active_tab = moved && moved.tab
+        this.refreshTabs()
+        this.onChange(true)
+
+        this.jsoneditor.trigger('moveRow', moved)
+        return
+      }
+
       const rows = this.getValue()
       if (i >= rows.length - 1) return
       const tmp = rows[i + 1]
@@ -674,6 +1080,20 @@ export class ArrayEditor extends AbstractEditor {
 
   _supportDragDrop (tab, useTrigger) {
     supportDragDrop(tab, (i, j) => {
+      if (this.preserveRowDrafts) {
+        /* Same identity migration as the move buttons: i/j are DOM positions
+           in the row holder, which stay in sync with this.rows. */
+        this._preserveMoveRow(i, j)
+        const moved = this.rows[j]
+        this.active_tab = moved && moved.tab
+        this.refreshTabs()
+
+        this.onChange(true)
+
+        this.jsoneditor.trigger('moveRow', moved)
+        return
+      }
+
       const rows = this.getValue()
       const tmp = rows[i]
       rows.splice(i, 1)
@@ -752,7 +1172,12 @@ export class ArrayEditor extends AbstractEditor {
       e.stopPropagation()
       const i = this.rows.length
       let editor
-      if (this.row_cache[i]) {
+      if (this.preserveRowDrafts) {
+        /* Never revive a cached/destroyed slot: deleted rows were hard
+           destroyed and their cache entries removed, so a new row is built
+           from schema defaults with no dormant drafts. */
+        editor = this.addRow()
+      } else if (this.row_cache[i]) {
         editor = this.rows[i] = this.row_cache[i]
         this.rows[i].setValue(this.rows[i].getDefault(), true)
         // override cached value, so optional properties are not checked.
@@ -765,7 +1190,7 @@ export class ArrayEditor extends AbstractEditor {
       } else {
         editor = this.addRow()
       }
-      this.active_tab = this.rows[i].tab
+      this.active_tab = this.rows[i] ? this.rows[i].tab : editor.tab
       this.refreshTabs()
       this.refreshValue()
       this.onChange(true)
@@ -784,6 +1209,25 @@ export class ArrayEditor extends AbstractEditor {
 
       if (!this.askConfirmation()) {
         return false
+      }
+
+      if (this.preserveRowDrafts) {
+        const lastIndex = this.rows.length - 1
+        if (lastIndex < 0) return
+        const lastRow = this.rows[lastIndex]
+        const editorValue = lastRow ? lastRow.getValue() : undefined
+
+        this._preserveDeleteRow(lastIndex)
+
+        const remaining = this.rows[this.rows.length - 1]
+        if (remaining && remaining.tab) {
+          this.active_tab = remaining.tab
+          this.refreshTabs()
+        }
+
+        this.onChange(true)
+        this.jsoneditor.trigger('deleteRow', editorValue)
+        return
       }
 
       const rows = this.getValue()

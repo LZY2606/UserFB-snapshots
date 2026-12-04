@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JSON Editor · preserve_row_drafts 行草稿迁移示例</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; margin: 0; background: #f5f6f8; color: #1f2933; }
+    .page { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+    h1 { font-size: 22px; margin: 0 0 8px; }
+    .desc { background: #eef4ff; border: 1px solid #c7d8ff; border-radius: 8px; padding: 12px 16px; font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
+    .desc code { background: #dde7ff; padding: 1px 6px; border-radius: 4px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+    .toolbar button { border: 1px solid #2f6fed; background: #2f6fed; color: #fff; border-radius: 6px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+    .toolbar button.secondary { background: #fff; color: #2f6fed; }
+    .toolbar button:hover { filter: brightness(1.05); }
+    #editor { background: #fff; border: 1px solid #d9dee7; border-radius: 8px; padding: 16px; }
+    .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    @media (max-width: 860px) { .panels { grid-template-columns: 1fr; } }
+    .panel { background: #fff; border: 1px solid #d9dee7; border-radius: 8px; padding: 12px 16px; }
+    .panel h2 { font-size: 14px; margin: 0 0 8px; }
+    pre { background: #0f172a; color: #d7e3ff; border-radius: 6px; padding: 12px; font-size: 12px; line-height: 1.5; overflow: auto; max-height: 320px; margin: 0; white-space: pre-wrap; word-break: break-all; }
+    #log { max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.6; }
+    #log .entry { border-bottom: 1px dashed #e2e6ee; padding: 4px 0; }
+    #log .ev { color: #2f6fed; font-weight: 600; }
+    .hint { font-size: 12px; color: #6b7280; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>数组选项 <code>preserve_row_drafts: true</code> —— 整行编辑草稿随结构操作迁移</h1>
+    <div class="desc">
+      这个示例使用 <code>keep_oneof_values: false</code>：每行的 <code>choice</code> 是一个 oneOf，
+      切换到 <b>Detail</b> 分支后填写的 <code>memo</code>、嵌套 <code>tags</code> 数组及其内部 oneOf 草稿都会保留在该行上。
+      开启 <code>preserve_row_drafts</code> 后：<br />
+      · <b>上移 / 下移 / 拖放</b>：整行编辑器（所有分支选择与隐藏草稿，含多层嵌套）跟随原行移动，路径与控件 name 同步为新索引；<br />
+      · <b>复制</b>：完整深拷贝整行状态，两个副本之后互不影响；<br />
+      · <b>删除</b>：整行草稿连同依赖监听一起销毁，再新增只得到 schema 默认值；<br />
+      · 外部调用 <code>editor.setValue(...)</code> 会替换整份数组并丢弃旧草稿；<br />
+      · 未激活 oneOf 分支内的依赖回调不会改写休眠草稿，重新激活时按当前索引重算。<br />
+      <span class="hint">提示：ES 模块需要通过 HTTP 访问本目录，例如在仓库根目录运行 <code>python3 -m http.server 8000</code> 后打开
+      <code>http://localhost:8000/examples/row-drafts.html</code>。</span>
+    </div>
+
+    <div class="toolbar">
+      <button id="btn-get" type="button">读取 getValue()（仅激活分支业务 JSON）</button>
+      <button id="btn-reset" class="secondary" type="button">外部 setValue 为相同 JSON（丢弃全部草稿）</button>
+      <button id="btn-clear-log" class="secondary" type="button">清空事件日志</button>
+    </div>
+
+    <div id="editor"></div>
+
+    <div class="panels">
+      <div class="panel">
+        <h2>editor.getValue()</h2>
+        <pre id="value-out">（点击“读取 getValue()”）</pre>
+      </div>
+      <div class="panel">
+        <h2>结构事件日志（moveRow / copyRow / deleteRow / addRow）</h2>
+        <div id="log"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { JSONEditor } from '../src/core.js'
+
+    const schema = {
+      type: 'array',
+      title: 'Rows with oneOf drafts',
+      options: {
+        enable_array_copy: true,
+        preserve_row_drafts: true
+      },
+      items: {
+        type: 'object',
+        title: 'Row',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', title: 'Name', default: '' },
+          enabled: { type: 'boolean', title: 'Enabled (row sibling dependency)', format: 'checkbox', default: true },
+          choice: {
+            title: 'Choice (oneOf)',
+            oneOf: [
+              { title: 'Label', type: 'string' },
+              {
+                title: 'Detail',
+                type: 'object',
+                properties: {
+                  flag: { type: 'boolean', title: 'Detail flag', format: 'checkbox', default: true },
+                  memo: {
+                    type: 'string',
+                    title: 'Hidden-branch memo draft',
+                    options: { dependencies: { flag: true } }
+                  },
+                  tags: {
+                    type: 'array',
+                    title: 'Nested tags (descendant array inherits preserve_row_drafts)',
+                    options: { enable_array_copy: true },
+                    items: {
+                      type: 'object',
+                      properties: {
+                        label: { type: 'string', title: 'Tag label' },
+                        kind: {
+                          title: 'Tag kind (nested oneOf)',
+                          oneOf: [
+                            { title: 'Text', type: 'string' },
+                            { title: 'Code', type: 'object', properties: { value: { type: 'string', title: 'Code value' } } }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            options: { dependencies: { enabled: true } }
+          }
+        }
+      }
+    }
+
+    const logEl = document.getElementById('log')
+    const valueOut = document.getElementById('value-out')
+    const log = (event, detail) => {
+      const entry = document.createElement('div')
+      entry.className = 'entry'
+      const time = new Date().toLocaleTimeString()
+      entry.textContent = `[${time}] `
+      const ev = document.createElement('span')
+      ev.className = 'ev'
+      ev.textContent = event
+      entry.appendChild(ev)
+      entry.appendChild(document.createTextNode(` ${detail}`))
+      logEl.insertBefore(entry, logEl.firstChild)
+    }
+
+    const editor = new JSONEditor(document.getElementById('editor'), {
+      schema,
+      keep_oneof_values: false,
+      show_errors: 'always',
+      prompt_before_delete: false,
+      startval: [
+        { name: 'row-1', enabled: true, choice: 'same active value' },
+        { name: 'row-2', enabled: true, choice: 'same active value' }
+      ]
+    })
+
+    await editor.promise
+
+    editor.on('moveRow', row => log('moveRow', `moved editor at final path ${row && row.path}`))
+    editor.on('copyRow', row => log('copyRow', `new copy editor at final path ${row && row.path}`))
+    editor.on('deleteRow', value => log('deleteRow', `deleted value=${JSON.stringify(value)}; getValue() length=${editor.getValue().length}`))
+    editor.on('addRow', row => log('addRow', `new row editor at path ${row && row.path}`))
+    editor.on('change', () => {
+      // 校验结果在 rAF 中更新；这里仅在有错误时提示
+      const errors = editor.validate()
+      if (errors && errors.length) log('validation', `${errors.length} error(s)`)
+    })
+
+    document.getElementById('btn-get').addEventListener('click', () => {
+      valueOut.textContent = JSON.stringify(editor.getValue(), null, 2)
+    })
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      editor.setValue([
+        { name: 'row-1', enabled: true, choice: 'same active value' },
+        { name: 'row-2', enabled: true, choice: 'same active value' }
+      ])
+      valueOut.textContent = JSON.stringify(editor.getValue(), null, 2)
+      log('setValue', 'business array replaced; dormant drafts discarded and branches rebuilt from values')
+    })
+
+    document.getElementById('btn-clear-log').addEventListener('click', () => {
+      logEl.innerHTML = ''
+    })
+
+    log('ready', 'JSONEditor ready — try switching a row to Detail, typing drafts, then move/copy/delete rows')
+  </script>
+</body>
+</html>

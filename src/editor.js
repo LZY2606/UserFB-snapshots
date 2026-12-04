@@ -31,6 +31,12 @@ export class AbstractEditor {
     this.watchLoop = false
     this.optInWidget = this.options.opt_in_widget ?? this.jsoneditor.options.opt_in_widget
 
+    /* Dependency watcher bookkeeping. Each subscription keeps the stable
+       callback reference so it can be removed (row moves, copies teardown,
+       destroy) and re-bound after an index/path remap without duplicates. */
+    this.dependency_watchers = []
+    this._dependencyWatcher = null
+
     if (options.container) this.setContainer(options.container)
     this.registerDependencies()
   }
@@ -97,6 +103,21 @@ export class AbstractEditor {
     }
   }
 
+  resolveDependencyPath (dependency) {
+    const isFullPath = dependency.startsWith(this.jsoneditor.root.path)
+
+    if (isFullPath) {
+      return dependency
+    }
+
+    /* Relative dependency: sibling field inside the same editor object.
+       The resulting path contains the current array index segment, so it
+       follows the row when the row editor subtree is remapped. */
+    const path = this.path.split('.')
+    path[path.length - 1] = dependency
+    return path.join('.')
+  }
+
   registerDependencies () {
     this.dependenciesFulfilled = true
     const deps = this.options.dependencies
@@ -104,25 +125,102 @@ export class AbstractEditor {
       return
     }
 
-    Object.keys(deps).forEach(dependency => {
-      let path
-      const isFullPath = dependency.startsWith(this.jsoneditor.root.path)
+    /* Re-registration (after a row remap) must not leave the previous
+       subscription in the watchlist. */
+    this.unregisterDependencies()
 
-      if (isFullPath) {
-        path = dependency
-      } else {
-        path = this.path.split('.')
-        path[path.length - 1] = dependency
-        path = path.join('.')
-      }
-
-      this.jsoneditor.watch(path, () => {
+    if (!this._dependencyWatcher) {
+      this._dependencyWatcher = () => {
         this.evaluateDependencies()
-      })
+      }
+    }
+
+    Object.keys(deps).forEach(dependency => {
+      const path = this.resolveDependencyPath(dependency)
+      this.dependency_watchers.push({ dependency, path, callback: this._dependencyWatcher })
+      this.jsoneditor.watch(path, this._dependencyWatcher)
     })
   }
 
+  unregisterDependencies () {
+    if (!this.dependency_watchers) return
+    if (this.jsoneditor) {
+      this.dependency_watchers.forEach(({ path, callback }) => {
+        this.jsoneditor.unwatch(path, callback)
+      })
+    }
+    this.dependency_watchers = []
+  }
+
+  /* Dependency callbacks belonging to a oneOf/anyOf/if branch that is not
+     currently displayed must not rewrite the dormant draft editor's
+     fulfilled state or visibility. The draft itself stays untouched and is
+     recomputed through evaluateDependencies() when the branch is activated. */
+  isDependencyContextActive () {
+    let node = this
+    while (node) {
+      const parent = node.parent
+      if (parent && Array.isArray(parent.editors) && (parent.oneOf || parent.anyOf || parent.if)) {
+        const branchIndex = parent.editors.indexOf(node)
+        if (branchIndex !== -1 && parent.type !== branchIndex) {
+          return false
+        }
+      }
+      node = parent
+    }
+    return true
+  }
+
+  /* Move this editor (and its control identity) to a new dotted path,
+     e.g. after its array row changed index. Dependency subscriptions are
+     re-bound separately by the row migration routine. */
+  repath (newPath) {
+    const oldPath = this.path
+    if (!oldPath) {
+      this.path = newPath
+      return
+    }
+    if (oldPath === newPath) return
+
+    const oldFormname = this.formname || oldPath.replace(/\.([^.]+)/g, '[$1]')
+    const newFormname = newPath.replace(/\.([^.]+)/g, '[$1]')
+
+    this.path = newPath
+    this.formname = newFormname
+
+    if (this.parent && this.parent.path) {
+      const parentParts = this.parent.path.split('.')
+      this.key = newPath.split('.').slice(parentParts.length).join('.')
+    }
+
+    if (this.container && this.container.getAttribute) {
+      this.container.setAttribute('data-schemapath', newPath)
+    }
+
+    if (this.input) {
+      if (this.input.id === oldFormname) this.input.setAttribute('id', newFormname)
+      if (this.jsoneditor && this.jsoneditor.options && this.jsoneditor.options.use_name_attributes !== false) {
+        this.input.setAttribute('name', newFormname)
+      }
+    }
+
+    if (this.label && this.label.htmlFor === oldFormname) {
+      this.label.setAttribute('for', newFormname)
+    }
+
+    if (this.switcher && this.switcher.id === `${oldFormname}switcher`) {
+      this.switcher.setAttribute('id', `${newFormname}switcher`)
+    }
+    if (this.switcherLabel && this.switcherLabel.getAttribute('for') === `${oldFormname}switcher`) {
+      this.switcherLabel.setAttribute('for', `${newFormname}switcher`)
+    }
+  }
+
   evaluateDependencies () {
+    if (!this.isDependencyContextActive()) {
+      return
+    }
+
     const wrapper = this.container || this.control
     if (!wrapper || this.jsoneditor === null) {
       return
@@ -138,17 +236,7 @@ export class AbstractEditor {
     this.dependenciesFulfilled = true
 
     Object.keys(deps).forEach(dependency => {
-      let path
-      const isFullPath = dependency.startsWith(this.jsoneditor.root.path)
-
-      if (isFullPath) {
-        path = dependency
-      } else {
-        path = this.path.split('.')
-        path[path.length - 1] = dependency
-        path = path.join('.')
-      }
-
+      const path = this.resolveDependencyPath(dependency)
       const choices = deps[dependency]
       this.checkDependency(path, choices)
     })
@@ -629,6 +717,7 @@ export class AbstractEditor {
 
   destroy () {
     this.unregister(this)
+    this.unregisterDependencies()
     if (this.watched) {
       Object.values(this.watched).forEach(adjustedPath => this.jsoneditor.unwatch(adjustedPath, this.watch_listener))
     }

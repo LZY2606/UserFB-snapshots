@@ -83,6 +83,11 @@ export class MultipleEditor extends AbstractEditor {
       }
     })
 
+    /* The branch draft (including every nested editor) is already in place.
+       Re-evaluate this branch's dependency chain against the current index
+       paths before refreshing the value and publishing change/validation. */
+    this.refreshBranchDependencies(i)
+
     this.onChange(true, false, {
       event: 'switch',
       data: {
@@ -92,6 +97,30 @@ export class MultipleEditor extends AbstractEditor {
     })
     this.refreshValue()
     this.refreshHeaderText()
+  }
+
+  /* Re-run dependency evaluation for every editor inside one branch so a
+     branch reactivated after a row move/copy/restore reflects the dependency
+     state at its current array index. Inactive nested branches are skipped by
+     the context gate in AbstractEditor.evaluateDependencies. */
+  refreshBranchDependencies (i) {
+    const branch = this.editors[i]
+    if (!branch) return
+
+    const walk = editor => {
+      if (!editor) return
+      if (typeof editor.evaluateDependencies === 'function' && editor.options && editor.options.dependencies) {
+        editor.evaluateDependencies()
+      }
+      if (Array.isArray(editor.editors)) {
+        editor.editors.forEach(walk)
+      } else if (editor.cached_editors) {
+        Object.values(editor.cached_editors).forEach(walk)
+      } else if (Array.isArray(editor.rows)) {
+        editor.rows.forEach(walk)
+      }
+    }
+    walk(branch)
   }
 
   buildChildEditor (i) {
