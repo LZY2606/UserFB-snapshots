@@ -2,7 +2,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@vue/reactivity": "3.5.40",
     "esbuild": "0.27.4",
-    "@vue/reactivity": "3.5.40"
+    "jsdom": "^26.1.0"
   }
 }

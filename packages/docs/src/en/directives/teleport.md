@@ -60,6 +60,29 @@ Here's a contrived modal example:
 
 Notice how when toggling the modal, the actual modal contents show up AFTER the "Some other content..." element? This is because when Alpine is initializing, it sees `x-teleport="body"` and appends and initializes that element to the provided element selector.
 
+<a name="reactive-targets"></a>
+## Reactive targets
+
+The selector passed to `x-teleport` is a static string. To choose (and change) the host element reactively, add the `.target` modifier. The expression is evaluated like any other Alpine expression, and whenever its result changes Alpine moves the *same* teleported element to the new host instead of recreating it. Input values, local `x-data` and reactive subscriptions are all preserved:
+
+```alpine
+<div x-data="{ layout: window.matchMedia('(min-width: 900px)').matches ? 'wide' : 'narrow' }"
+     x-effect="window.matchMedia('(min-width: 900px)').addEventListener('change', e => layout = e.matches ? 'wide' : 'narrow')">
+    <aside id="sidebar"></aside>
+    <footer id="footer"></footer>
+
+    <!-- The same helper panel lives in the sidebar on wide screens
+         and moves into the footer on narrow screens. -->
+    <template x-teleport.target="layout === 'wide' ? '#sidebar' : '#footer'">
+        <div>Helper panel</div>
+    </template>
+</div>
+```
+
+If the element matching the expression is not in the document yet, Alpine parks the teleported element (keeping it fully alive) and inserts it automatically as soon as a matching host appears. It will never throw repeatedly or destroy the panel while waiting. Only when the original `<template>` itself is removed is the teleported element destroyed.
+
+The `.append` and `.prepend` placement modifiers can be combined with `.target`, for example `x-teleport.target.append="..."`.
+
 <a name="forwarding-events"></a>
 ## Forwarding events
 

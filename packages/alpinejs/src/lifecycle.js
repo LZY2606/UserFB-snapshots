@@ -118,7 +118,12 @@ export function initTree(el, walker = walk, intercept = () => {}) {
 }
 
 export function destroyTree(root, walker = walk) {
-    walker(root, el => {
+    walker(root, (el, skip) => {
+        // A teleported clone outlives any surrounding tree that is torn down
+        // while its owning <template x-teleport> is still alive. It is only
+        // destroyed by the teleport directive's own cleanup...
+        if (el._x_teleportBack && ! el._x_teleportBack._x_teleportDestroying) return skip ? skip() : undefined
+
         cleanupElement(el)
         cleanupAttributes(el)
         delete el._x_marker
