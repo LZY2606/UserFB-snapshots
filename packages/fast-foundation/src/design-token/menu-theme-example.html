@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>FAST DesignToken — menu theme portal example</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <style>
+            :root {
+                color-scheme: light;
+                font-family: system-ui, sans-serif;
+            }
+            body {
+                margin: 0;
+                padding: 48px;
+                background: #e2e8f0;
+                min-height: 100vh;
+            }
+            #demo-root {
+                display: flex;
+                gap: 24px;
+                align-items: flex-start;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Menu themed by the panel that opened it</h1>
+        <p>
+            The menu is appended to <code>&lt;body&gt;</code> (outside the panel), yet its
+            colors, font size and spacing resolve from the panel. Its CSS custom properties
+            are written on the menu itself so the portal does not fall back to the page
+            theme.
+        </p>
+        <div id="demo-root"></div>
+
+        <script type="module">
+            import { DOM } from "@microsoft/fast-element";
+            import { DesignToken } from "@microsoft/fast-foundation";
+            import {
+                attachMenuToPanelTheme,
+                detachMenuTheme,
+                renderExample,
+            } from "./packages/fast-foundation/src/design-token/menu-theme-example.js";
+
+            const { panel, menu, tokens } = renderExample({ DesignToken, DOM });
+
+            // Demonstrate a live theme change on the panel. Any menu descendant without a
+            // local override immediately resolves through the provider.
+            const repaint = document.createElement("button");
+            repaint.textContent = "Switch panel theme";
+            repaint.addEventListener("click", () => {
+                const light = tokens.background.getValueFor(panel) === "#1f2933";
+                tokens.background.setValueFor(panel, light ? "#f8fafc" : "#1f2933");
+                tokens.accent.setValueFor(panel, light ? "#0f172a" : "#3b82f6");
+                tokens.fontSize.setValueFor(panel, light ? 12 : 16);
+                menu.style.color = light ? "#0f172a" : "white";
+                DOM.processUpdates();
+            });
+            panel.append(repaint);
+
+            // Expose the example functions in the page for manual experimentation.
+            window.attachMenuToPanelTheme = attachMenuToPanelTheme;
+            window.detachMenuTheme = detachMenuTheme;
+            window.example = { panel, menu, tokens };
+        </script>
+    </body>
+</html>

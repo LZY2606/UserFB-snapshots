@@ -75,6 +75,20 @@ export interface DesignToken<
      * Unsubscribes a subscriber from change records for a token.
      */
     unsubscribe(subscriber: DesignTokenSubscriber<this>, target?: HTMLElement): void;
+
+    /**
+     * Sets the element that a target element's theme is inherited from. The target and any
+     * descendants that inherit their theme through the target will resolve design token values
+     * from the provided provider rather than from the target's composed DOM parent.
+     *
+     * Passing `null` removes an explicit theme parent and restores the standard composed DOM
+     * inheritance for the target.
+     *
+     * @param target - The element whose theme inheritance source should be changed.
+     * @param provider - The element to inherit the theme from, or `null` to restore composed DOM
+     * inheritance. Both elements must belong to the same document.
+     */
+    setThemeParent(target: HTMLElement, provider: HTMLElement | null): void;
 }
 
 /**
@@ -267,6 +281,23 @@ class DesignTokenImpl<T extends { createCSS?(): string }> extends CSSDirective
         return this;
     }
 
+    /**
+     * Sets the theme inheritance source for an element. See
+     * {@link (DesignToken:interface).setThemeParent}.
+     */
+    public setThemeParent(target: HTMLElement, provider: HTMLElement | null): void {
+        DesignTokenImpl.setThemeParent(target, provider);
+    }
+
+    public static setThemeParent(
+        target: HTMLElement,
+        provider: HTMLElement | null
+    ): void {
+        // Validate before creating a node so that invalid calls leave no trace.
+        validateThemeParent(target, provider);
+        DesignTokenNode.getOrCreate(target).setThemeParent(provider);
+    }
+
     public subscribe(
         subscriber: DesignTokenSubscriber<this>,
         target?: HTMLElement
@@ -375,7 +406,13 @@ class DesignTokenBindingObserver<T extends { createCSS?(): string }> {
         // allowing resolution of values synchronously.
         // TODO: https://github.com/microsoft/fast/issues/5110
         (this.observer as any).handleChange = (this.observer as any).call;
-        this.handleChange();
+    }
+
+    public evaluate(): StaticDesignTokenValue<T> {
+        return (this.observer.observe(
+            this.node.target,
+            defaultExecutionContext
+        ) as unknown) as StaticDesignTokenValue<T>;
     }
 
     public disconnect() {
@@ -387,14 +424,7 @@ class DesignTokenBindingObserver<T extends { createCSS?(): string }> {
      */
     public handleChange() {
         try {
-            this.node.store.set(
-                this.token,
-
-                (this.observer.observe(
-                    this.node.target,
-                    defaultExecutionContext
-                ) as unknown) as StaticDesignTokenValue<T>
-            );
+            this.node.store.set(this.token, this.evaluate());
         } catch (e) {
             console.error(e);
         }
@@ -437,6 +467,65 @@ const nodeCache = new WeakMap<HTMLElement, DesignTokenNode>();
 const childToParent = new WeakMap<DesignTokenNode, DesignTokenNode>();
 
 /**
+ * Explicit theme inheritance overrides, keyed by the target element. A missing
+ * entry means that the element inherits its theme from its composed DOM parent.
+ */
+const themeProviders = new WeakMap<HTMLElement, HTMLElement>();
+
+function elementDocument(element: HTMLElement): Document {
+    return element.ownerDocument || document;
+}
+
+function isElement(value: any): value is HTMLElement {
+    return value instanceof HTMLElement;
+}
+
+/**
+ * Validates a prospective theme parent relationship without mutating any state.
+ */
+function validateThemeParent(target: HTMLElement, provider: HTMLElement | null): void {
+    if (!isElement(target)) {
+        throw new TypeError("The theme parent target must be an HTMLElement.");
+    }
+
+    if (provider !== null && !isElement(provider)) {
+        throw new TypeError("The theme provider must be an HTMLElement or null.");
+    }
+
+    if (provider === null) {
+        return;
+    }
+
+    if (elementDocument(target) !== elementDocument(provider)) {
+        throw new Error(
+            "A theme provider must belong to the same document as the target."
+        );
+    }
+
+    if (provider === target) {
+        throw new Error("An element cannot be its own theme provider.");
+    }
+
+    let current: HTMLElement | null = provider;
+    const visited = new Set<HTMLElement>();
+
+    while (current !== null) {
+        if (current === target) {
+            throw new Error(
+                "Setting this theme provider would create a cycle in the theme parent chain."
+            );
+        }
+
+        if (visited.has(current)) {
+            break;
+        }
+
+        visited.add(current);
+        current = themeProviders.get(current) || composedParent(current);
+    }
+}
+
+/**
  * A node responsible for setting and getting token values,
  * emitting values to CSS custom properties, and maintaining
  * inheritance structures.
@@ -464,9 +553,20 @@ class DesignTokenNode implements Behavior, Subscriber {
     /**
      * Searches for and return the nearest parent DesignTokenNode.
      * Null is returned if no node is found or the node provided is for a default element.
+     *
+     * The parent is determined by the explicit theme provider relationship when one has
+     * been set for the node, otherwise by the composed DOM parent chain.
      */
     public static findParent(node: DesignTokenNode): DesignTokenNode | null {
         if (!(defaultElement === node.target)) {
+            const provider = themeProviders.get(node.target);
+
+            if (provider !== undefined) {
+                const providerNode = DesignTokenNode.getOrCreate(provider);
+                // The provider itself has no upstream requirement; it always exists.
+                return providerNode;
+            }
+
             let parent = composedParent(node.target);
 
             while (parent !== null) {
@@ -484,7 +584,31 @@ class DesignTokenNode implements Behavior, Subscriber {
     }
 
     /**
+     * Walks the real composed DOM parent chain, including nodes that have not yet been
+     * created, looking for the closest explicit value assignment.
+     */
+    private findComposedAssignedNode<T extends { createCSS?(): string }>(
+        token: DesignTokenImpl<T>
+    ): DesignTokenNode | null {
+        let parent = composedParent(this.target);
+
+        while (parent !== null) {
+            const node = nodeCache.get(parent);
+            if (node && node.has(token)) {
+                return node;
+            }
+            parent = composedParent(parent);
+        }
+
+        return null;
+    }
+
+    /**
      * Finds the closest node with a value explicitly assigned for a token, otherwise null.
+     *
+     * Resolution follows the effective theme chain (explicit providers, then composed DOM),
+     * and stops at the default element when no assignment is found there.
+     *
      * @param token - The token to look for
      * @param start - The node to start looking for value assignment
      * @returns
@@ -493,18 +617,36 @@ class DesignTokenNode implements Behavior, Subscriber {
         token: DesignTokenImpl<T>,
         start: DesignTokenNode
     ): DesignTokenNode | null {
+        const seen = new Set<DesignTokenNode>();
         let current: DesignTokenNode | null = start;
-        do {
+
+        while (current !== null && !seen.has(current)) {
+            seen.add(current);
+
             if (current.has(token)) {
                 return current;
             }
 
-            current = current.parent
-                ? current.parent
-                : current.target !== defaultElement
-                ? DesignTokenNode.getOrCreate(defaultElement)
-                : null;
-        } while (current !== null);
+            const parent: DesignTokenNode | null = current.parent;
+
+            if (parent === null) {
+                return null;
+            }
+
+            if (current.target !== defaultElement && parent.target === defaultElement) {
+                // Prefer an assignment that exists on the real composed DOM chain when the
+                // logical provider chain falls back to the default element.
+                const composed = current.findComposedAssignedNode(token);
+
+                if (composed !== null) {
+                    return composed;
+                }
+
+                return parent;
+            }
+
+            current = parent;
+        }
 
         return null;
     }
@@ -521,9 +663,65 @@ class DesignTokenNode implements Behavior, Subscriber {
 
     /**
      * The parent DesignTokenNode, or null.
+     *
+     * The parent is resolved lazily from the explicit theme provider relationship (when one
+     * is set for the target) or from the composed DOM parent chain. It is intentionally not
+     * cached in the child/parent map unless the node has been bound, so that values can still
+     * be resolved while an element is detached from the document.
      */
     public get parent(): DesignTokenNode | null {
-        return childToParent.get(this) || null;
+        if (childToParent.has(this)) {
+            return childToParent.get(this)!;
+        }
+
+        return DesignTokenNode.findParent(this);
+    }
+
+    /**
+     * Sets the element that this node inherits its theme from, or null to restore composed
+     * DOM inheritance. The relationship is re-wired immediately and any cached resolved values
+     * or derived bindings are refreshed.
+     */
+    public setThemeParent(provider: HTMLElement | null): void {
+        validateThemeParent(this.target, provider);
+
+        if (provider === null) {
+            themeProviders.delete(this.target);
+        } else {
+            themeProviders.set(this.target, provider);
+        }
+
+        this.reconnectParent();
+    }
+
+    /**
+     * Re-computes the parent relationship for a bound node and refreshes the entire subtree.
+     */
+    private reconnectParent(): void {
+        if (this.bound) {
+            this.rebindParent();
+        }
+    }
+
+    /**
+     * Detaches from any current parent, then attaches to the parent resolved by the current
+     * theme relationship, and refreshes the subtree's resolved values, derived bindings and
+     * CSS reflection.
+     */
+    private rebindParent(): void {
+        const previous = childToParent.get(this) || null;
+
+        if (previous !== null) {
+            previous.removeChild(this);
+        }
+
+        const parent = DesignTokenNode.findParent(this);
+
+        if (parent !== null && this.bound) {
+            parent.appendChild(this);
+        }
+
+        this.refreshSubtree();
     }
 
     /**
@@ -551,6 +749,17 @@ class DesignTokenNode implements Behavior, Subscriber {
     >();
 
     /**
+     * Derived binding sources for tokens whose observers are suspended while the node
+     * is disconnected from the document. Restored on reconnection.
+     */
+    private suspendedBindingSources = new Map<DesignTokenImpl<any>, any>();
+
+    /**
+     * Whether the node is currently attached to a parent and receiving notifications.
+     */
+    private bound = false;
+
+    /**
      * Emits notifications to token when token values
      * change the DesignTokenNode
      */
@@ -568,21 +777,121 @@ class DesignTokenNode implements Behavior, Subscriber {
 
     private updateCSSTokenReflection(source: Store, token: DesignTokenImpl<any>): void {
         if (DesignTokenImpl.isCSSDesignToken(token)) {
-            const parent = this.parent;
-            const reflecting = this.isReflecting(token);
-
-            if (parent) {
-                const parentValue = parent.get(token);
-                const sourceValue = source.get(token);
-                if (parentValue !== sourceValue && !reflecting) {
-                    this.reflectToCSS(token);
-                } else if (parentValue === sourceValue && reflecting) {
-                    this.stopReflectToCSS(token);
-                }
-            } else if (!reflecting) {
-                this.reflectToCSS(token);
-            }
+            this.reconcileCSSTokenReflection(token);
         }
+    }
+
+    /**
+     * Reconciles the CSS reflection for a token based on the *real* composed DOM parent.
+     *
+     * A CSS custom property only needs to be written to this element when the actual
+     * composed DOM parent does not already supply the same value. The logical theme parent
+     * may provide the value for token resolution while the physical parent differs (for
+     * example a portal element whose theme parent is a panel elsewhere in the DOM), in which
+     * case reflection is required.
+     */
+    private reconcileCSSTokenReflection(token: DesignTokenImpl<any>): void {
+        if (!DesignTokenImpl.isCSSDesignToken(token as any)) {
+            return;
+        }
+
+        const value = this.store.get(token);
+        const cssToken = token as CSSDesignToken<any>;
+        const reflecting = this.isReflecting(cssToken);
+        const physical = this.findPhysicalProvider(token);
+
+        if (value === undefined) {
+            if (reflecting) {
+                this.stopReflectToCSS(cssToken);
+            }
+            return;
+        }
+
+        // Suppression is decided by what the browser will actually see: the real composed
+        // DOM parent chain must already emit the same value, or the explicit theme provider
+        // itself must emit it and be placed in the physical ancestor chain of this element
+        // (in which case the browser would already inherit that value).
+        //
+        // A logical provider whose value merely equals the portal's resolved value is not
+        // enough: the portal sits under a different physical subtree, so it must emit.
+        if (
+            physical !== null &&
+            physical !== this &&
+            physical.store.get(token) === value
+        ) {
+            if (reflecting) {
+                this.stopReflectToCSS(cssToken);
+            }
+            return;
+        }
+
+        if (reflecting && this.resolveFromProviderCoversOutput(token)) {
+            this.stopReflectToCSS(cssToken);
+            return;
+        }
+
+        if (!reflecting) {
+            this.reflectToCSS(cssToken);
+        } else if (token.cssCustomProperty) {
+            // The value may still need rewriting when a reflection is already active.
+            DesignTokenNode.cssCustomPropertyReflector.handleChange({
+                token: cssToken,
+                target: this.target,
+            });
+        }
+    }
+
+    /**
+     * Determines whether the explicit theme provider (or an element above it) is physically
+     * positioned such that the browser already inherits this token's CSS custom property
+     * from it. This is only true when the provider itself is a composed DOM ancestor of the
+     * target — for a portal this is normally false, so output is retained.
+     */
+    private resolveFromProviderCoversOutput(token: DesignTokenImpl<any>): boolean {
+        const provider = themeProviders.get(this.target);
+
+        if (provider === undefined) {
+            return false;
+        }
+
+        if (!composedContains(provider, this.target)) {
+            return false;
+        }
+
+        let ancestor: HTMLElement | null = provider;
+
+        while (ancestor !== null) {
+            const node = nodeCache.get(ancestor);
+
+            if (node && node.isReflecting(token as any)) {
+                return node.store.get(token) === this.store.get(token);
+            }
+
+            ancestor = composedParent(ancestor);
+        }
+
+        return false;
+    }
+
+    /**
+     * Finds the closest DesignTokenNode on the actual composed DOM parent chain that exposes
+     * a value for the given token (either through the CSS custom property it reflects or
+     * through its resolution), or null.
+     */
+    private findPhysicalProvider(token: DesignTokenImpl<any>): DesignTokenNode | null {
+        let parent = composedParent(this.target);
+
+        while (parent !== null) {
+            const node = nodeCache.get(parent);
+
+            if (node && node.isReflecting(token as any)) {
+                return node;
+            }
+
+            parent = composedParent(parent);
+        }
+
+        return null;
     }
 
     constructor(public readonly target: HTMLElement | (HTMLElement & FASTElement)) {
@@ -663,6 +972,21 @@ class DesignTokenNode implements Behavior, Subscriber {
         } else {
             this.store.set(token, value);
         }
+
+        // Update descendants that inherit this token through the theme hierarchy.
+        this.notifyDescendants(token);
+    }
+
+    /**
+     * Re-resolves a token for each descendant that depends on this node for the token.
+     */
+    private notifyDescendants(token: DesignTokenImpl<any>): void {
+        for (const child of this.children) {
+            const nearest = DesignTokenNode.findClosestAssignedNode(token, child);
+            child.hydrate(token, nearest ? nearest.getRaw(token) : undefined);
+            child.updateCSSTokenReflection(child.store, token);
+            child.notifyDescendants(token);
+        }
     }
 
     /**
@@ -674,21 +998,38 @@ class DesignTokenNode implements Behavior, Subscriber {
         this.tearDownBindingObserver(token);
         const upstream = this.getRaw(token);
 
-        if (upstream) {
+        if (upstream !== undefined) {
             this.hydrate(token, upstream);
         } else {
             this.store.delete(token);
         }
+
+        this.notifyDescendants(token);
     }
 
     /**
      * Invoked when the DesignTokenNode.target is attached to the document
      */
     public bind(): void {
-        const parent = DesignTokenNode.findParent(this);
+        if (!this.bound) {
+            this.bound = true;
+            this.restoreBindingObservers();
+        }
 
-        if (parent) {
+        const parent = DesignTokenNode.findParent(this);
+        const current = childToParent.get(this) || null;
+
+        if (parent !== null) {
+            // Re-attach even when the parent is unchanged: unbind() removes the node from
+            // the parent (dropping its store subscription), so reconnection must restore it.
             parent.appendChild(this);
+        } else if (current !== null) {
+            current.removeChild(this);
+        }
+
+        // Re-check CSS output now that the element is connected again.
+        for (const token of this.storedTokens()) {
+            this.updateCSSTokenReflection(this.store, token);
         }
 
         for (const key of this.assignedValues.keys()) {
@@ -700,12 +1041,45 @@ class DesignTokenNode implements Behavior, Subscriber {
      * Invoked when the DesignTokenNode.target is detached from the document
      */
     public unbind(): void {
-        if (this.parent) {
-            const parent = childToParent.get(this)!;
-            parent.removeChild(this);
+        if (this.bound) {
+            this.bound = false;
+            const parent = childToParent.get(this) || null;
+
+            if (parent) {
+                parent.removeChild(this);
+            }
+
+            // Release active upstream subscriptions while disconnected. Values are still
+            // resolvable lazily; derived bindings are restored on reconnection.
+            for (const token of this.bindingObservers.keys()) {
+                this.suspendedBindingSources.set(
+                    token,
+                    this.bindingObservers.get(token)!.source
+                );
+                this.tearDownBindingObserver(token);
+            }
+
+            for (const token of this.reflecting) {
+                this.stopReflectToCSS(token);
+            }
         }
-        for (const token of this.bindingObservers.keys()) {
-            this.tearDownBindingObserver(token);
+    }
+
+    /**
+     * Recreates binding observers that were suspended while the node was disconnected.
+     */
+    private restoreBindingObservers(): void {
+        const suspended = this.suspendedBindingSources;
+        this.suspendedBindingSources = new Map();
+
+        for (const [token, source] of suspended) {
+            if (
+                !this.bindingObservers.has(token) &&
+                this.assignedValues.has(token) &&
+                DesignTokenImpl.isDerivedDesignTokenValue(this.assignedValues.get(token))
+            ) {
+                this.setupBindingObserver(token, source);
+            }
         }
     }
 
@@ -714,10 +1088,22 @@ class DesignTokenNode implements Behavior, Subscriber {
      * @param child - The child to append to the node
      */
     public appendChild(child: DesignTokenNode): void {
-        if (child.parent) {
-            childToParent.get(child)!.removeChild(child);
+        const existing = childToParent.get(child) || null;
+
+        if (existing) {
+            existing.removeChild(child);
         }
-        const reParent = this.children.filter(x => child.contains(x));
+
+        // Children that are logically contained by the new child (through the actual DOM)
+        // must be re-parented under it. Compute this before inserting the child itself. A
+        // descendant that has its own explicit theme provider only follows that provider.
+        const reParent = this.children.filter(
+            x =>
+                x !== child &&
+                child.contains(x) &&
+                (themeProviders.get(x.target) === undefined ||
+                    themeProviders.get(x.target) === child.target)
+        );
 
         childToParent.set(child, this);
         this.children.push(child);
@@ -726,14 +1112,90 @@ class DesignTokenNode implements Behavior, Subscriber {
 
         Observable.getNotifier(this.store).subscribe(child);
 
-        // How can we not notify *every* subscriber?
-        for (const [token, value] of this.store.all()) {
-            child.hydrate(
-                token,
-                this.bindingObservers.has(token) ? this.getRaw(token) : value
-            );
-            // Need to stop reflecting any tokens that can now be inherited
-            child.updateCSSTokenReflection(child.store, token);
+        child.refreshFromProvider(this);
+    }
+
+    /**
+     * Recomputes the values, derived bindings and CSS reflection for this node and its
+     * descendants when its provider changes.
+     */
+    private refreshFromProvider(provider: DesignTokenNode): void {
+        const tokens = new Set<DesignTokenImpl<any>>();
+
+        for (const [token] of provider.store.all()) {
+            tokens.add(token);
+        }
+
+        for (const token of this.storedTokens()) {
+            tokens.add(token);
+        }
+
+        for (const token of tokens) {
+            const nearest = DesignTokenNode.findClosestAssignedNode(token, this);
+            this.hydrate(token, nearest ? nearest.getRaw(token) : undefined);
+            this.updateCSSTokenReflection(this.store, token);
+        }
+
+        this.refreshDerivedBindings();
+
+        for (const child of this.children) {
+            child.refreshFromProvider(provider);
+        }
+    }
+
+    /**
+     * Re-evaluates derived bindings whose dependencies may have moved to a new provider.
+     */
+    private refreshDerivedBindings(): void {
+        // Snapshot the tokens first: re-creating an observer deletes and re-adds its entry
+        // in the map, and iterating a live Map would then re-visit the re-added key forever.
+        const tokens = [...this.bindingObservers.keys()];
+
+        for (const token of tokens) {
+            const observer = this.bindingObservers.get(token);
+
+            if (observer === undefined) {
+                continue;
+            }
+
+            const raw = this.assignedValues.get(token);
+
+            if (DesignTokenImpl.isDerivedDesignTokenValue(raw)) {
+                this.tearDownBindingObserver(token);
+                this.setupBindingObserver(token, raw as any);
+            } else {
+                // Inherited derived values must track the new provider.
+                const upstream = this.getRaw(token);
+
+                if (DesignTokenImpl.isDerivedDesignTokenValue(upstream)) {
+                    observer.handleChange();
+                }
+            }
+        }
+    }
+
+    /**
+     * Recomputes this node and its descendants after a theme relationship change.
+     */
+    private refreshSubtree(): void {
+        const tokens = this.storedTokens();
+        const parent = DesignTokenNode.findParent(this);
+
+        if (parent) {
+            for (const [token] of parent.store.all()) {
+                tokens.add(token);
+            }
+        }
+
+        for (const token of tokens) {
+            this.hydrate(token, this.getRaw(token));
+            this.updateCSSTokenReflection(this.store, token);
+        }
+
+        this.refreshDerivedBindings();
+
+        for (const child of this.children) {
+            child.refreshSubtree();
         }
     }
 
@@ -750,17 +1212,43 @@ class DesignTokenNode implements Behavior, Subscriber {
 
         Observable.getNotifier(this.store).unsubscribe(child);
 
-        if (child.parent !== this) {
+        if (childToParent.get(child) !== this) {
             return false;
         }
+
         const deleted = childToParent.delete(child);
 
-        for (const [token] of this.store.all()) {
-            child.hydrate(token, child.getRaw(token));
+        for (const token of this.storedTokens()) {
+            const nearest = DesignTokenNode.findClosestAssignedNode(token, child);
+            child.hydrate(token, nearest ? nearest.getRaw(token) : undefined);
             // Need to start reflecting any assigned values that were previously inherited
-            child.updateCSSTokenReflection(child.store, token);
+            child.refreshAfterRemoval(token);
         }
+
         return deleted;
+    }
+
+    /**
+     * Returns the set of tokens for which this node has a resolved value.
+     */
+    private storedTokens(): Set<DesignTokenImpl<any>> {
+        const tokens = new Set<DesignTokenImpl<any>>();
+        for (const [token] of this.store.all()) {
+            tokens.add(token);
+        }
+        for (const [token] of this.assignedValues) {
+            tokens.add(token);
+        }
+        return tokens;
+    }
+
+    /**
+     * Reconciles a token after a node has been detached from its provider.
+     */
+    private refreshAfterRemoval(token: DesignTokenImpl<any>): void {
+        if (DesignTokenImpl.isCSSDesignToken(token as any)) {
+            this.updateCSSTokenReflection(this.store, token);
+        }
     }
 
     /**
@@ -833,6 +1321,17 @@ class DesignTokenNode implements Behavior, Subscriber {
         value: DesignTokenValue<T>
     ) {
         if (!this.has(token)) {
+            if (value === undefined) {
+                if (this.bindingObservers.has(token)) {
+                    this.tearDownBindingObserver(token);
+                }
+
+                if (this.store.get(token) !== undefined) {
+                    this.store.delete(token);
+                }
+                return;
+            }
+
             const observer = this.bindingObservers.get(token);
 
             if (DesignTokenImpl.isDerivedDesignTokenValue(value)) {
@@ -870,6 +1369,9 @@ class DesignTokenNode implements Behavior, Subscriber {
         const binding = new DesignTokenBindingObserver(source as any, token, this);
 
         this.bindingObservers.set(token, binding);
+
+        // Evaluate immediately so that synchronous retrieval returns a value.
+        binding.handleChange();
         return binding;
     }
 
@@ -981,6 +1483,25 @@ export const DesignToken = Object.freeze({
 
         DesignTokenNode.getOrCreate(element).unbind();
         return true;
+    },
+
+    /**
+     * Sets the element that a target element's theme is inherited from.
+     *
+     * Menu surfaces and floating property editors are commonly placed under `body` while
+     * visually belonging to the panel that opened them. Setting an explicit theme parent
+     * redirects design token resolution (and any derived values or aliases) for the target
+     * and its descendants to the provider, while still writing the CSS custom properties
+     * required to override the target's actual DOM position.
+     *
+     * Passing `null` removes the explicit provider and restores composed DOM inheritance.
+     *
+     * @param target - The element whose theme inheritance source should be changed.
+     * @param provider - The element to inherit the theme from, or `null` to restore the
+     * existing composed DOM inheritance.
+     */
+    setThemeParent(target: HTMLElement, provider: HTMLElement | null): void {
+        DesignTokenImpl.setThemeParent(target, provider);
     },
 
     /**
