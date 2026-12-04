@@ -178,3 +178,149 @@
     }
   }
 }
+
+/* Path watch rows (Logger.watchPath). The DOM classes below are emitted
+   literally by src/Console/pathWatch.js, so these selectors match directly. */
+.eruda-watch {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  .eruda-watch-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 1px 0;
+  }
+  .eruda-watch-history-toggle,
+  .eruda-watch-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-family: inherit;
+    font-size: $font-size-s;
+    line-height: 20px;
+    padding: 0 6px;
+    color: var(--foreground);
+    background: var(--darker-background);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    cursor: pointer;
+    user-select: none;
+    &:hover {
+      border-color: var(--link-color);
+      color: var(--link-color);
+    }
+    &:disabled {
+      opacity: 0.45;
+      cursor: default;
+      &:hover {
+        border-color: var(--border);
+        color: var(--foreground);
+      }
+    }
+  }
+  .eruda-watch-history-toggle {
+    background: transparent;
+    border-color: transparent;
+    padding: 0 2px;
+    .eruda-watch-caret {
+      display: inline-block;
+      width: 10px;
+      text-align: center;
+      font-size: 10px;
+    }
+    .eruda-watch-history-count {
+      min-width: 16px;
+      padding: 0 4px;
+      border-radius: 8px;
+      background: var(--text-color);
+      color: #000;
+      font-size: $font-size-s;
+      line-height: 16px;
+      text-align: center;
+    }
+  }
+  .eruda-watch-path {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: Menlo, Consolas, monospace;
+    font-size: $font-size-s;
+    color: var(--link-color);
+  }
+  .eruda-watch-badge {
+    flex-shrink: 0;
+    font-size: $font-size-s;
+    line-height: 18px;
+    padding: 0 8px;
+    border-radius: 9px;
+    background: var(--darker-background);
+    color: var(--foreground);
+    &.eruda-watch-badge-value {
+      color: #1a7f37;
+    }
+    &.eruda-watch-badge-unavailable {
+      background: #ef3842;
+      color: #fff;
+    }
+  }
+  .eruda-watch-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    .eruda-abstract {
+      white-space: nowrap;
+    }
+  }
+  .eruda-watch-spacer {
+    flex: 1 1 auto;
+  }
+  .eruda-watch-stop-btn.eruda-watch-btn-stopped {
+    color: #ef3842;
+  }
+  .eruda-watch-history {
+    margin-top: 4px;
+    padding-top: 2px;
+    border-top: 1px solid var(--border);
+    max-height: 180px;
+    overflow-y: auto;
+    &.eruda-hidden {
+      display: none;
+    }
+    .eruda-watch-history-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      padding: 2px 0;
+      font-size: $font-size-s;
+      white-space: normal;
+      .eruda-watch-history-time {
+        flex-shrink: 0;
+        color: var(--link-color);
+      }
+      .eruda-watch-history-arrow {
+        flex-shrink: 0;
+        color: var(--foreground);
+      }
+      .eruda-watch-history-state {
+        min-width: 0;
+        word-break: break-all;
+      }
+    }
+  }
+  &.eruda-watch-is-unavailable .eruda-watch-value {
+    color: #ef3842;
+  }
+  &.eruda-watch-is-stopped {
+    opacity: 0.75;
+  }
+}

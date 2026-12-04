@@ -1,4 +1,5 @@
 import Log from './Log'
+import PathWatchManager from './pathWatch'
 import {
   Emitter,
   isNum,
@@ -103,16 +104,29 @@ export default class Logger extends Emitter {
       table: (data, columns) => {
         this.table(data, columns)
       },
-      keys
+      keys,
+      watchPath: (root, path) => {
+        return this.watchPath(root, path)
+      }
     }
 
     this._bindEvent()
+
+    this._pathWatch = new PathWatchManager(this)
   }
   renderAsync(flag) {
     this._asyncRender = flag
   }
   setGlobal(name, val) {
     this._global[name] = val
+  }
+  // Allocate an id from the same sequence as insertSync so watch logs keep
+  // their place in the viewport's binary-search ordering.
+  _allocLogId() {
+    return ++id
+  }
+  watchPath(root, path) {
+    return this._pathWatch.watch(root, path)
   }
   displayHeader(flag) {
     this._displayHeader = flag
@@ -122,7 +136,9 @@ export default class Logger extends Emitter {
 
     this._maxNum = val
     if (isNum(val) && logs.length > val) {
+      const removed = logs.slice(0, logs.length - val)
       this._logs = logs.slice(logs.length - val)
+      each(removed, log => this._pathWatch.stopForLog(log))
       this.render()
     }
   }
@@ -225,6 +241,7 @@ export default class Logger extends Emitter {
     ])
   }
   silentClear() {
+    this._pathWatch.handleLogsCleared(this._logs)
     this._logs = []
     this._displayLogs = []
     this._lastLog = {}
@@ -392,6 +409,7 @@ export default class Logger extends Emitter {
       const firstLog = logs[0]
       this._detachLog(firstLog)
       logs.shift()
+      this._pathWatch.stopForLog(firstLog)
     }
 
     this._attachLog(log)
