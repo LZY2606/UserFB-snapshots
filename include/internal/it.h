@@ -92,6 +92,8 @@ typedef struct IT_CHANNEL IT_CHANNEL;
 typedef struct IT_CHECKPOINT IT_CHECKPOINT;
 typedef struct IT_CALLBACKS IT_CALLBACKS;
 
+struct DUMB_IT_CLIP; /* Quantized per-channel clip lane state (itrender.c) */
+
 struct IT_MIDI {
     unsigned char SFmacro[16][16]; // read these from 0x120
     unsigned char SFmacrolen[16];
@@ -382,6 +384,10 @@ struct IT_PATTERN {
 #define IT_WAS_PROCESSED                                                       \
     8192 /* Will be set the first time a sigdata passes through a sigrenderer  \
           */
+
+#define IT_WAS_NATIVE_IT 16384 /* Set by the native IT loader; clip mode only \
+                                 * accepts real IT material                   \
+                                 */
 
 #define IT_ORDER_END 255
 #define IT_ORDER_SKIP 254
@@ -703,6 +709,11 @@ struct DUMB_IT_SIGRENDERER {
     int gvz_sub_time;
 
     int ramp_style;
+
+    /* Non-NULL when this sigrenderer runs in quantized clip/lane mode.
+     * Plain full-song renderers leave this NULL.
+     */
+    struct DUMB_IT_CLIP *clip;
 
     // int max_output;
 };

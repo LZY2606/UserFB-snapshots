@@ -483,6 +483,70 @@ void dumb_it_sr_set_tempo(DUMB_IT_SIGRENDERER *sr, int tempo);
 int dumb_it_sr_get_speed(DUMB_IT_SIGRENDERER *sr);
 void dumb_it_sr_set_speed(DUMB_IT_SIGRENDERER *sr, int speed);
 
+/* Quantized per-channel clip (lane) rendering.
+ *
+ * duh_it_start_clips() creates an IT sigrenderer in clip mode. Every source
+ * channel starts stopped; dumb_it_clip_launch()/dumb_it_clip_stop() queue
+ * lane changes which take effect on a common master-row grid, quantized to
+ * a caller supplied quantum of master rows. The returned DUH_SIGRENDERER is
+ * driven with the ordinary duh_sigrenderer_generate_samples() path (volume
+ * 1.0f and delta (float)(65536.0 / rate)), so the regular IT effects,
+ * resampling and mixing pipeline is reused unchanged. The DUH must stay
+ * alive for as long as the clip sigrenderer is in use.
+ */
+
+typedef struct DUMB_IT_CLIP_STATE DUMB_IT_CLIP_STATE;
+
+struct DUMB_IT_CLIP_STATE {
+    /* Last common master row that has started processing, and the boundary
+     * master row at which the currently queued request commits (-1 when
+     * there is no pending request).
+     */
+    long long master_row;
+    long long queued_master_row;
+
+    /* Current source row of the channel's lane: pattern/row are -1 while
+     * the lane is stopped (including before its first launch commits).
+     */
+    int pattern;
+    int row;
+
+    /* Zero-based tick within master_row; -1 before any samples are taken. */
+    int tick;
+
+    /* 1 if a launch or stop request is queued for this channel, 0 otherwise. */
+    int pending;
+};
+
+/* channels must be 1 or 2; rate must be in 8000..192000. Returns NULL for
+ * invalid arguments or material that is not a native IT file.
+ */
+DUH_SIGRENDERER *duh_it_start_clips(DUH *duh, int channels, int rate);
+
+/* Queue a clip on IT source channel 0..63: read only that channel's cells
+ * of pattern [pattern], looping over the half-open row range [first, end).
+ * quantum (1..64) selects the next quantum-aligned master-row boundary at
+ * which the request commits. Returns 0 on success, -1 for invalid arguments
+ * or for a plain (non-clip) IT sigrenderer; in the failure case no playback
+ * state and no existing request is changed.
+ */
+int dumb_it_clip_launch(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                       int pattern, int first, int end, unsigned quantum);
+
+/* Queue a quantized stop for a channel. At the commit boundary the lane
+ * stops reading new rows and its current foreground note receives one
+ * ordinary note-off; sounding NNA/ release tails keep rendering.
+ */
+int dumb_it_clip_stop(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                     unsigned quantum);
+
+/* Read the lane state without advancing music. Returns 0 on success; -1 for
+ * invalid arguments or a plain IT sigrenderer, in which case *state is not
+ * written.
+ */
+int dumb_it_clip_get_state(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                           DUMB_IT_CLIP_STATE *state);
+
 #define DUMB_IT_N_CHANNELS 64
 #define DUMB_IT_N_NNA_CHANNELS 192
 #define DUMB_IT_TOTAL_CHANNELS (DUMB_IT_N_CHANNELS + DUMB_IT_N_NNA_CHANNELS)

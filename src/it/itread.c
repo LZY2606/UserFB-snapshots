@@ -1245,6 +1245,10 @@ static sigdata_t *it_load_sigdata(DUMBFILE *f) {
     }
 
     sigdata->flags &= IT_REAL_FLAGS;
+    /* This is the native Impulse Tracker loader; other formats are read by
+     * their own readers and tag the shared IT sigdata with IT_WAS_AN_*.
+     */
+    sigdata->flags |= IT_WAS_NATIVE_IT;
 
     qsort(component, n_components, sizeof(IT_COMPONENT), &it_component_compare);
 

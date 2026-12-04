@@ -4607,8 +4607,417 @@ static void process_all_playing(DUMB_IT_SIGRENDERER *sigrenderer) {
     }
 }
 
+/* ========================================================================
+ * Quantized per-channel clip (lane) mode
+ *
+ * A clip renderer is an ordinary DUMB_IT_SIGRENDERER with ->clip set. The
+ * shared tick clock (speed ticks per common master row, song tempo) and the
+ * whole voice/effect/mix pipeline are reused unchanged. Instead of walking
+ * one order/pattern cursor for all 64 channels, each source channel owns an
+ * independent cursor into a half-open [first, end) range of one pattern.
+ * Launch/stop requests are committed together at quantum-aligned master-row
+ * boundaries, after which each lane processes its own current source row in
+ * ascending source-channel order. Sounding voices, envelopes and NNA tails
+ * are never cut by a clip change.
+ * ======================================================================== */
+
+#define DUMB_CLIP_REQ_LAUNCH 1
+#define DUMB_CLIP_REQ_STOP 2
+
+struct dumb_clip_track {
+    int active; /* A committed clip is currently driving this channel. */
+
+    /* Committed clip description. */
+    int pattern;
+    int first;
+    int end;
+
+    int cursor; /* Next source row to process. */
+    int hold; /* Extra master rows to wait out after an SEx delay. */
+
+    /* Current source row as reported by dumb_it_clip_get_state(). */
+    int cur_pattern;
+    int cur_row;
+
+    /* Latest not-yet-committed request (only the last per channel kept). */
+    int pending; /* 0, DUMB_CLIP_REQ_LAUNCH or DUMB_CLIP_REQ_STOP */
+    long long queued_row; /* Commit boundary; -1 without a pending request. */
+    int req_pattern;
+    int req_first;
+    int req_end;
+};
+
+struct clip_row_index {
+    IT_PATTERN *pattern;
+    int n_rows;
+    int *marker; /* marker[r] = entry index of the END_ROW marker of row r */
+};
+
+struct DUMB_IT_CLIP {
+    int rate;
+    long long master_row; /* Last started common master row; -1 before audio. */
+
+    struct dumb_clip_track tr[DUMB_IT_N_CHANNELS];
+
+    int n_index;
+    struct clip_row_index *index;
+};
+
+typedef struct DUMB_IT_CLIP DUMB_IT_CLIP;
+
+static long long clip_next_boundary(DUMB_IT_CLIP *clip, unsigned quantum) {
+    /* Requests made before the first master row starts take effect at row 0. */
+    if (clip->master_row < 0)
+        return 0;
+    /* Strictly the first quantum multiple strictly after master_row. */
+    return (clip->master_row / (long long)quantum + 1) * (long long)quantum;
+}
+
+static void clip_destroy(DUMB_IT_CLIP *clip) {
+    int i;
+    if (!clip)
+        return;
+    for (i = 0; i < clip->n_index; i++)
+        free(clip->index[i].marker);
+    free(clip->index);
+    free(clip);
+}
+
+static struct clip_row_index *clip_index_get(DUMB_IT_CLIP *clip,
+                                           IT_PATTERN *pattern) {
+    int i, r, e, nmark;
+    struct clip_row_index *idx;
+
+    for (i = 0; i < clip->n_index; i++) {
+        if (clip->index[i].pattern == pattern)
+            return &clip->index[i];
+    }
+
+    idx = (struct clip_row_index *)realloc(
+        clip->index, (size_t)(clip->n_index + 1) * sizeof(*clip->index));
+    if (!idx)
+        return NULL;
+    clip->index = idx;
+    idx = &clip->index[clip->n_index++];
+    idx->pattern = pattern;
+    idx->n_rows = pattern->n_rows;
+    idx->marker = (int *)malloc((size_t)(pattern->n_rows > 0
+                                             ? pattern->n_rows
+                                             : 1) *
+                                sizeof(int));
+    if (!idx->marker) {
+        clip->n_index--;
+        return NULL;
+    }
+
+    nmark = 0;
+    if (pattern->entry) {
+        for (e = 0; e < pattern->n_entries; e++) {
+            if (IT_IS_END_ROW(&pattern->entry[e])) {
+                if (nmark < pattern->n_rows)
+                    idx->marker[nmark] = e;
+                nmark++;
+            }
+        }
+    }
+    for (r = nmark; r < pattern->n_rows; r++)
+        idx->marker[r] = pattern->n_entries;
+
+    return idx;
+}
+
+static int clip_queue_request(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                              int type, int pattern, int first, int end,
+                              unsigned quantum) {
+    DUMB_IT_CLIP *clip = sigrenderer->clip;
+    struct dumb_clip_track *tr = &clip->tr[channel];
+
+    /* Only the newest legal request per channel survives. */
+    tr->pending = type;
+    tr->queued_row = clip_next_boundary(clip, quantum);
+    tr->req_pattern = pattern;
+    tr->req_first = first;
+    tr->req_end = end;
+    return 0;
+}
+
+/* Commit every due request across all channels together. This runs before
+ * any lane's row events of the boundary are processed.
+ */
+static void clip_commit_requests(DUMB_IT_SIGRENDERER *sigrenderer) {
+    DUMB_IT_CLIP *clip = sigrenderer->clip;
+    int ch;
+
+    for (ch = 0; ch < DUMB_IT_N_CHANNELS; ch++) {
+        struct dumb_clip_track *tr = &clip->tr[ch];
+        IT_CHANNEL *channel = &sigrenderer->channel[ch];
+        int type;
+
+        if (!tr->pending || tr->queued_row > clip->master_row)
+            continue;
+
+        type = tr->pending;
+        tr->pending = 0;
+        tr->queued_row = -1;
+
+        if (type == DUMB_CLIP_REQ_LAUNCH) {
+            tr->active = 1;
+            tr->pattern = tr->req_pattern;
+            tr->first = tr->req_first;
+            tr->end = tr->req_end;
+            tr->cursor = tr->first;
+            tr->hold = 0;
+            tr->cur_pattern = tr->pattern;
+            tr->cur_row = tr->first;
+
+            /* Clear clip-scoped pattern loop state. The default loop point
+             * is the clip start until an SB0 row is encountered.
+             */
+            channel->pat_loop_row = tr->first;
+            channel->pat_loop_count = 0;
+            channel->pat_loop_end_row = 0;
+
+            /* Cancel a not-yet-fired SDx delayed note from the old clip. */
+            channel->note_delay_count = 0;
+            channel->note_delay_entry = NULL;
+
+            /* Effect memories (volume, pan, slides, vibrato, ...) and the
+             * current sample/envelope/voice are deliberately preserved.
+             */
+        } else {
+            /* Stop: the lane takes no further rows. One ordinary note-off
+             * on its current foreground voice; NNA background voices and
+             * all release tails keep synthesizing through the shared path.
+             */
+            tr->active = 0;
+            tr->hold = 0;
+            tr->cur_pattern = -1;
+            tr->cur_row = -1;
+
+            channel->pat_loop_count = 0;
+            channel->pat_loop_end_row = 0;
+            channel->note_delay_count = 0;
+            channel->note_delay_entry = NULL;
+
+            if (channel->playing)
+                it_note_off(channel->playing);
+        }
+    }
+}
+
+/* Process one master boundary row for a single source channel/lane. */
+static void clip_process_track(DUMB_IT_SIGRENDERER *sigrenderer, int ch) {
+    DUMB_IT_CLIP *clip = sigrenderer->clip;
+    struct dumb_clip_track *tr = &clip->tr[ch];
+    IT_CHANNEL *channel = &sigrenderer->channel[ch];
+    IT_PATTERN *pattern;
+    struct clip_row_index *index;
+    IT_ENTRY *row_begin, *row_stop, *entry;
+    int r, start, stop, loop_jump, saw_pattern_delay, delay_rows;
+
+    if (!tr->active)
+        return;
+
+    /* SEx pattern delay: the row stays current for extra master rows and is
+     * not re-executed; the ordinary per-tick effect updates keep running.
+     */
+    if (tr->hold > 0) {
+        tr->hold--;
+        return;
+    }
+
+    r = tr->cursor;
+    pattern = &sigrenderer->sigdata->pattern[tr->pattern];
+
+    if (r < tr->first || r >= tr->end || r >= pattern->n_rows ||
+        !pattern->entry) {
+        /* Defensive: never leave the lane stuck outside its range. */
+        tr->cursor = tr->first;
+        return;
+    }
+
+    index = clip_index_get(clip, pattern);
+    if (!index)
+        return;
+
+    stop = index->marker[r]; /* Index of the row's END_ROW marker. */
+    start = (r == 0) ? 0 : index->marker[r - 1] + 1;
+    if (start > stop)
+        start = stop;
+    row_begin = pattern->entry + start;
+    row_stop = pattern->entry + stop;
+
+    tr->cur_pattern = tr->pattern;
+    tr->cur_row = r;
+
+    /* The ordinary renderer resets row-scoped channel effect memory before
+     * each new row; do the same per lane when its own row advances.
+     */
+    reset_channel_effects(channel);
+
+    /* First pass over this channel's cell: keep channel->lastS memory and
+     * run the original SBx/SE flow-control logic. Bxx/Cxx are never fed to
+     * the global order machinery; Cxx is additionally suppressed through
+     * ignore_cxx in the second pass.
+     */
+    loop_jump = 0;
+    saw_pattern_delay = 0;
+    delay_rows = 0;
+
+    for (entry = row_begin; entry < row_stop; entry++) {
+        if (entry->channel != ch)
+            continue;
+        if ((entry->mask & IT_ENTRY_EFFECT) && entry->effect == IT_S) {
+            /* update_pattern_variables() reads/writes the row cursor fields
+             * for its SB bookkeeping; point them at this lane's source row.
+             */
+            sigrenderer->row = r;
+            sigrenderer->processrow = r;
+            if (update_pattern_variables(sigrenderer, entry))
+                loop_jump = 1;
+            if ((channel->lastS >> 4) == IT_S_PATTERN_DELAY) {
+                saw_pattern_delay = 1;
+                delay_rows = channel->lastS & 15;
+            }
+        }
+    }
+
+    /* Second pass: notes, volume column and all ordinary effects. SDx is
+     * intercepted inside process_entry() using the refreshed lastS memory.
+     */
+    for (entry = row_begin; entry < row_stop; entry++) {
+        if (entry->channel != ch)
+            continue;
+        process_entry(sigrenderer, entry, 1 /* ignore_cxx: clip ignores Cxx */);
+    }
+
+    /* Advance the lane cursor according to the local flow control. */
+    if (saw_pattern_delay && delay_rows > 0) {
+        /* SEx makes the just-processed row stay current for x extra master
+         * rows; the cursor already moves past it so the hold boundaries do
+         * not re-execute the row. */
+        int next = r + 1;
+        tr->hold = delay_rows;
+        if (next >= tr->end) {
+            next = tr->first;
+            channel->pat_loop_count = 0;
+            channel->pat_loop_row = tr->first;
+            channel->pat_loop_end_row = 0;
+        }
+        tr->cursor = next;
+    } else if (loop_jump) {
+        /* SBx armed or another loop iteration: the original state machine
+         * jumps back to the SB0 marker (or the clip start when no SB0 was
+         * seen). Clamp to the clip so a loop never crosses [first, end).
+         */
+        int target = channel->pat_loop_row;
+        if (target < tr->first || target >= tr->end)
+            target = tr->first;
+        tr->cursor = target;
+    } else {
+        int next = r + 1;
+        if (next >= tr->end) {
+            /* Clip wraps to its first row: start a fresh clip iteration and
+             * clear the old pattern-loop count/marker state.
+             */
+            next = tr->first;
+            channel->pat_loop_count = 0;
+            channel->pat_loop_row = tr->first;
+            channel->pat_loop_end_row = 0;
+        }
+        tr->cursor = next;
+    }
+}
+
+/* Clip-mode counterpart of process_tick(): identical tick clock and shared
+ * per-tick voice/effect updates, with the master-row boundary driven by the
+ * per-channel clip scheduler instead of the global order/pattern walker.
+ */
+static int process_clip_tick(DUMB_IT_SIGRENDERER *sigrenderer) {
+    DUMB_IT_SIGDATA *sigdata = sigrenderer->sigdata;
+    DUMB_IT_CLIP *clip = sigrenderer->clip;
+
+    if (sigrenderer->tempo < 32 || sigrenderer->tempo > 255) // problematic
+        return 1;
+
+    if (sigrenderer->speed && --sigrenderer->tick == 0) {
+        reset_tick_counts(sigrenderer);
+        sigrenderer->tick = sigrenderer->speed;
+
+        /* A new common master row starts. */
+        clip->master_row++;
+
+        /* All due requests commit together before any lane events run. */
+        clip_commit_requests(sigrenderer);
+
+        /* Shared row-scoped slide memories are reset at every master row,
+         * mirroring reset_effects()'s global part.
+         */
+        sigrenderer->globalvolslide = 0;
+        sigrenderer->temposlide = 0;
+
+        /* Lanes execute in source-channel ascending order. */
+        {
+            int ch;
+            for (ch = 0; ch < DUMB_IT_N_CHANNELS; ch++)
+                clip_process_track(sigrenderer, ch);
+        }
+
+        if (sigdata->flags & IT_WAS_AN_OKT)
+            update_effects(sigrenderer);
+        else if (!(sigdata->flags & IT_OLD_EFFECTS))
+            update_smooth_effects(sigrenderer);
+    } else {
+        if (!(sigdata->flags & IT_WAS_AN_STM) ||
+            !(sigrenderer->tick & 15)) {
+            update_effects(sigrenderer);
+            update_tick_counts(sigrenderer);
+        }
+    }
+
+    if (sigrenderer->globalvolume == 0) {
+        if (sigrenderer->callbacks->global_volume_zero) {
+            LONG_LONG t =
+                sigrenderer->gvz_sub_time +
+                ((TICK_TIME_DIVIDEND / (sigrenderer->tempo << 8)) << 16);
+            sigrenderer->gvz_time += (int)(t >> 16);
+            sigrenderer->gvz_sub_time = (int)t & 65535;
+            if (sigrenderer->gvz_time >= 65536 * 12) {
+#ifdef BIT_ARRAY_BULLSHIT
+                sigrenderer->looped = 1;
+#endif
+                if ((*sigrenderer->callbacks->global_volume_zero)(
+                        sigrenderer->callbacks->global_volume_zero_data))
+                    return 1;
+            }
+        }
+    } else {
+        if (sigrenderer->callbacks->global_volume_zero) {
+            sigrenderer->gvz_time = 0;
+            sigrenderer->gvz_sub_time = 0;
+        }
+    }
+
+    process_all_playing(sigrenderer);
+
+    {
+        LONG_LONG t = (TICK_TIME_DIVIDEND / (sigrenderer->tempo << 8)) << 16;
+        if (sigrenderer->sigdata->flags & IT_WAS_AN_STM) {
+            t /= 16;
+        }
+        t += sigrenderer->sub_time_left;
+        sigrenderer->time_left += (int)(t >> 16);
+        sigrenderer->sub_time_left = (int)t & 65535;
+    }
+
+    return 0;
+}
+
 static int process_tick(DUMB_IT_SIGRENDERER *sigrenderer) {
     DUMB_IT_SIGDATA *sigdata = sigrenderer->sigdata;
+
+    if (sigrenderer->clip)
+        return process_clip_tick(sigrenderer);
 
     if (sigrenderer->tempo < 32 || sigrenderer->tempo > 255) // problematic
         return 1;
@@ -5992,6 +6401,117 @@ DUH_SIGRENDERER *dumb_it_start_at_order(DUH *duh, int n_channels,
     return duh_encapsulate_it_sigrenderer(itsr, n_channels, 0);
 }
 
+/* ------------------------------------------------------------------------
+ * Public clip/lane API
+ * ------------------------------------------------------------------------ */
+
+DUH_SIGRENDERER *duh_it_start_clips(DUH *duh, int channels, int rate) {
+    DUMB_IT_SIGDATA *itsd;
+    DUMB_IT_SIGRENDERER *itsr;
+    DUMB_IT_CLIP *clip;
+    int ch;
+
+    if (!duh)
+        return NULL;
+    if (channels != 1 && channels != 2)
+        return NULL;
+    if (rate < 8000 || rate > 192000)
+        return NULL;
+
+    itsd = duh_get_it_sigdata(duh);
+    if (!itsd || !(itsd->flags & IT_WAS_NATIVE_IT))
+        return NULL;
+
+    itsr = dumb_it_init_sigrenderer(itsd, channels, 0);
+    if (!itsr)
+        return NULL;
+
+    clip = (DUMB_IT_CLIP *)calloc(1, sizeof(*clip));
+    if (!clip) {
+        _dumb_it_end_sigrenderer(itsr);
+        return NULL;
+    }
+    clip->rate = rate;
+    clip->master_row = -1; /* No master row started yet. */
+    for (ch = 0; ch < DUMB_IT_N_CHANNELS; ch++) {
+        clip->tr[ch].queued_row = -1;
+        clip->tr[ch].cur_pattern = -1; /* Every lane starts stopped. */
+        clip->tr[ch].cur_row = -1;
+    }
+
+    itsr->clip = clip;
+
+    /* The caller drives the returned wrapper with
+     * duh_sigrenderer_generate_samples(..., 1.0f, (float)(65536.0/rate), ...)
+     * exactly like an ordinary IT sigrenderer.
+     */
+    return duh_encapsulate_it_sigrenderer(itsr, channels, 0);
+}
+
+int dumb_it_clip_launch(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                       int pattern, int first, int end, unsigned quantum) {
+    DUMB_IT_SIGDATA *sigdata;
+    IT_PATTERN *pat;
+
+    /* A plain full-song instance (or NULL) is not a clip renderer. */
+    if (!sigrenderer || !sigrenderer->clip)
+        return -1;
+    if (channel < 0 || channel >= DUMB_IT_N_CHANNELS)
+        return -1;
+    if (quantum < 1 || quantum > 64)
+        return -1;
+
+    sigdata = sigrenderer->sigdata;
+    if (pattern < 0 || pattern >= sigdata->n_patterns)
+        return -1;
+    pat = &sigdata->pattern[pattern];
+    if (first < 0 || end <= first || end > pat->n_rows)
+        return -1;
+
+    /* All validation passed: replace this channel's pending request. */
+    clip_queue_request(sigrenderer, channel, DUMB_CLIP_REQ_LAUNCH, pattern,
+                        first, end, quantum);
+    return 0;
+}
+
+int dumb_it_clip_stop(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                     unsigned quantum) {
+    if (!sigrenderer || !sigrenderer->clip)
+        return -1;
+    if (channel < 0 || channel >= DUMB_IT_N_CHANNELS)
+        return -1;
+    if (quantum < 1 || quantum > 64)
+        return -1;
+
+    clip_queue_request(sigrenderer, channel, DUMB_CLIP_REQ_STOP, 0, 0, 0,
+                       quantum);
+    return 0;
+}
+
+int dumb_it_clip_get_state(DUMB_IT_SIGRENDERER *sigrenderer, int channel,
+                           DUMB_IT_CLIP_STATE *state) {
+    DUMB_IT_CLIP *clip;
+    struct dumb_clip_track *tr;
+
+    if (!sigrenderer || !state || !sigrenderer->clip)
+        return -1;
+    if (channel < 0 || channel >= DUMB_IT_N_CHANNELS)
+        return -1;
+
+    clip = sigrenderer->clip;
+    tr = &clip->tr[channel];
+
+    state->master_row = clip->master_row;
+    state->queued_master_row = tr->pending ? tr->queued_row : -1;
+    state->pattern = tr->cur_pattern;
+    state->row = tr->cur_row;
+    state->tick = (clip->master_row < 0)
+                      ? -1
+                      : (sigrenderer->speed - sigrenderer->tick);
+    state->pending = tr->pending ? 1 : 0;
+    return 0;
+}
+
 static sigrenderer_t *it_start_sigrenderer(DUH *duh, sigdata_t *vsigdata,
                                            int n_channels, long pos) {
     DUMB_IT_SIGDATA *sigdata = vsigdata;
@@ -6157,6 +6677,11 @@ void _dumb_it_end_sigrenderer(sigrenderer_t *vsigrenderer) {
     int i;
 
     if (sigrenderer) {
+        if (sigrenderer->clip) {
+            clip_destroy(sigrenderer->clip);
+            sigrenderer->clip = NULL;
+        }
+
         for (i = 0; i < DUMB_IT_N_CHANNELS; i++) {
             if (sigrenderer->channel[i].playing)
                 free_playing(sigrenderer->channel[i].playing);
