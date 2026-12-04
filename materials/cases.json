@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "current": 5,
+        "delta_base": 3,
+        "delta_next": 4
+      },
+      "expected": "不应用；请求完整快照"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "opened_items": [
+          "a",
+          "b"
+        ],
+        "new_order": [
+          "b",
+          "a"
+        ],
+        "click_original_index": 0
+      },
+      "expected": "仍指向动作a，不误调b"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "source_document": "d1",
+        "active_document": "d2",
+        "click": "old:d1/save"
+      },
+      "expected": "拒绝旧点击，不保存d2"
+    }
+  ]
+}
