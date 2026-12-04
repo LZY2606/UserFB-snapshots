@@ -1,0 +1,11 @@
+{
+  "target": "test/loaded-navigation.test.mjs",
+  "groups": [
+    "ancestry",
+    "redirect_reuse",
+    "parameter_change",
+    "fallback",
+    "errors",
+    "parallel"
+  ]
+}
