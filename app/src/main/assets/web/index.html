@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>草稿文件插入</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="tabs" id="draftTabs"></div>
+  <div class="meta">
+    <span id="draftMeta"></span>
+    <button type="button" id="reloadBtn" class="ghost">重载页面（模拟 WebView 重建）</button>
+  </div>
+</header>
+
+<section id="banner" class="banner hidden"></section>
+
+<section class="editor">
+  <textarea id="draftEditor" placeholder="在此编辑草稿……"></textarea>
+</section>
+
+<section class="actions">
+  <button type="button" id="pickBtn">从系统文档选择器插入文本文件</button>
+  <div class="samples">
+    <span class="label">随包本地样例：</span>
+    <div id="sampleButtons"></div>
+  </div>
+</section>
+
+<section id="confirmCard" class="card hidden">
+  <h3>待确认插入</h3>
+  <p id="confirmInfo"></p>
+  <pre id="confirmPreview"></pre>
+  <div class="row">
+    <button type="button" id="confirmYes">确认插入</button>
+    <button type="button" id="confirmNo" class="ghost">暂不插入</button>
+  </div>
+</section>
+
+<section id="inboxSection" class="card hidden">
+  <h3>待领取区（属于其他/历史草稿的结果，不会自动插入当前文档）</h3>
+  <div id="inboxList"></div>
+</section>
+
+<section class="log card">
+  <h3>事件日志</h3>
+  <ol id="eventLog"></ol>
+</section>
+
+<script src="bridge-core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

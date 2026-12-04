@@ -1,0 +1,8 @@
+# 命令行构建产物
+/build/
+*.apk
+*.keystore
+
+# 本地检查临时文件
+*.log
+.DS_Store
