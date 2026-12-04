@@ -3,6 +3,7 @@ import { DEFAULT_THEME, Theme } from "./keyboard/types/Theme";
 import { UZIP } from "./vendor/UZIP";
 import * as TOML from 'smol-toml';
 import { AssetMeta, BackgroundAsset, DefaultAssets, genUniqueName, getFileType, IconAsset, OtherAsset } from "./assets";
+import { isValidHexColor, normalizeHexColor, normalizeTokenProject, resolveTokenProject, TokenProject, validateTokenProject } from "./token-project";
 
 export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 	if(file === undefined) throw new Error("Undefined file!");
@@ -71,6 +72,32 @@ export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 	newTheme.internal = {inheritedColors: {}};
 	for(const col of shouldInherit) {
 		newTheme.internal.inheritedColors[col] = true;
+	}
+
+	// A theme-project.json holds the full unexpanded theme inheritance
+	// graph. When present it is the editing source of truth for colors,
+	// but it must agree with the flat colors in theme.txt.
+	let tokenProject: TokenProject | null = null;
+	const projectJsonData = fdata["theme-project.json"];
+	if(projectJsonData) {
+		const parsed = JSON.parse((new TextDecoder("utf-8")).decode(projectJsonData));
+		const normalized = normalizeTokenProject(parsed);
+		const diags = validateTokenProject(normalized);
+		if(diags.length > 0) {
+			throw new Error("Invalid theme-project.json: " + diags[0].message);
+		}
+
+		const res = resolveTokenProject(normalized, normalized.activeTheme);
+		for(const role of Object.keys(newTheme.colors)) {
+			const expected = res.values[role];
+			const actual = (newTheme.colors as any)[role];
+			const actualNorm = isValidHexColor(actual) ? normalizeHexColor(actual) : null;
+			if(expected === undefined || actualNorm !== expected) {
+				throw new Error(`theme-project.json does not match theme.txt for color '${role}': the graph resolves to ${expected ?? "nothing"} but theme.txt has ${JSON.stringify(actual)}`);
+			}
+		}
+
+		tokenProject = normalized;
 	}
 
 	const assignedAssetNames: { [key: string]: string } = {};
@@ -216,5 +243,5 @@ export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 			newTheme.assets.background.actionBarOpacity = data.options?.background?.action_bar_opacity;
 	}
 
-	return { newTheme, newStore };
+	return { newTheme, newStore, tokenProject };
 }

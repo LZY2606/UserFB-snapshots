@@ -1182,3 +1182,66 @@ a {
 a:visited {
 	color: rgb(231, 170, 255);
 }
+/* Theme token graph editor */
+.theme-bar-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 4px;
+}
+
+.theme-bar-row label {
+	color: var(--fg-high);
+	font-size: 13px;
+	width: 48px;
+}
+
+#themeDiag {
+	color: var(--fg-high);
+	font-size: 12px;
+	opacity: 0.8;
+}
+
+.color-token-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.color-token-row > label {
+	color: var(--fg-high);
+	font-size: 13px;
+}
+
+.token-origin {
+	font-size: 11px;
+	opacity: 0.65;
+	white-space: nowrap;
+}
+
+.token-mode {
+	font-size: 11px;
+	max-width: 64px;
+}
+
+.token-ref {
+	width: 80px;
+	font-size: 11px;
+}
+
+.token-hex {
+	width: 72px;
+	font-size: 11px;
+}
+
+.token-swatch {
+	width: 20px;
+	height: 20px;
+	border-radius: 2px;
+	outline: 1px inset white;
+	background: linear-gradient(var(--color, transparent), var(--color, transparent)), var(--tg-checker);
+}
+
+#customTokens .color-token-row {
+	padding: 2px 4px;
+}

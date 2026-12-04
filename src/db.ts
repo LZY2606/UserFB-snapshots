@@ -7,7 +7,7 @@ import { AssetMeta, BackgroundAsset, IconAsset, mergeDicts, OtherAsset } from '.
 const DB_NAME = 'asndajfs';
 const DB_VERSION = 1;
 
-const dbPromise = openDB(DB_NAME, DB_VERSION, {
+const dbPromise = (typeof indexedDB !== "undefined") ? openDB(DB_NAME, DB_VERSION, {
 	upgrade(db, oldVersion, _newVersion, _ev) {
 		if(oldVersion === 0) {
 			const projectStore = db.createObjectStore("projects", {
@@ -34,7 +34,7 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
 	terminated() {
 		alert("Terminated.");
 	}
-});
+}) : null;
 
 type SavedAsset = {assetName: string, meta: AssetMeta, data: BackgroundAsset | IconAsset | OtherAsset};
 
@@ -42,6 +42,10 @@ async function saveProject() {
 	if(!State.isProjectLoaded) return;
 
 	const db = await dbPromise;
+	if(!db) {
+		alert("Storage is unavailable, cannot save project.");
+		return;
+	}
 	const now = Date.now();
 
 	const uid = State.projectUid;
@@ -52,6 +56,7 @@ async function saveProject() {
 		name: State.theme.name,
 		modified: now,
 		theme: State.theme,
+		tokenProject: (State as any).tokenProject ?? null,
 		assets: [] as Array<SavedAsset>
 	};
 
@@ -94,6 +99,7 @@ async function saveProject() {
 
 async function getLatestProjects(limit = 20) {
 	const db = await dbPromise;
+	if(!db) return [];
 	const index = db.transaction('projects').store.index('by-modified');
 	const projects = [];
 	let cursor = await index.openCursor(null, 'prev');
@@ -111,6 +117,7 @@ async function getLatestProjects(limit = 20) {
 
 async function loadProject(uid: string) {
 	const db = await dbPromise;
+	if(!db) throw new Error("Storage is unavailable");
 
 	const tx = db.transaction(["projects", "assets"], "readonly");
 	const projectStore = tx.objectStore("projects");
@@ -130,6 +137,7 @@ async function loadProject(uid: string) {
 
 	State.newProject("load", () => {
 		State.theme = newTheme;
+		(State as any).tokenProject = project.tokenProject ?? null;
 		(State as any).projectUid = uid;
 
 		for(const asset of (project.assets as Array<SavedAsset>)) {

@@ -16,7 +16,7 @@ export function openTomlImportPicker() {
 			const reader = new FileReader();
 			reader.onload = () => {
 				try {
-					const { newTheme, newStore } = importToml(reader.result as ArrayBuffer, true);
+					const { newTheme, newStore, tokenProject } = importToml(reader.result as ArrayBuffer, true);
 
 					for(const v of Object.values(newStore)) {
 						if(v[0].kind === "background") {
@@ -35,6 +35,7 @@ export function openTomlImportPicker() {
 					
 					State.newProject("load", () => {
 						State.theme = newTheme;
+						(State as any).tokenProject = tokenProject;
 
 						for(const [k, v] of Object.entries(newStore)) {
 							AssetStore.loadSaved(k, v[0], v[1], v[2]);
