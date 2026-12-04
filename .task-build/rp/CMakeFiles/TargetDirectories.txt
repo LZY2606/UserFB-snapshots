@@ -1,0 +1,5 @@
+/Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/.task-build/rp/CMakeFiles/rp-core.dir
+/Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/.task-build/rp/CMakeFiles/rp-osx.dir
+/Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/.task-build/rp/CMakeFiles/rp-baseline.dir
+/Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/.task-build/rp/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/.task-build/rp/CMakeFiles/rebuild_cache.dir

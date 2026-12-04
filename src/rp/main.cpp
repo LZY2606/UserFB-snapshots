@@ -1,4 +1,5 @@
 // Axel '0vercl0k' Souchet - January 12 2022
+#include "chain.hpp"
 #include "coloshell.hpp"
 #include "options.hpp"
 #include "platform.h"
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <exception>
 #include <fmt/printf.h>
+#include <fstream>
 #include <unordered_map>
 
 #define NUM_V "2.1.5"
@@ -63,8 +65,13 @@ int main(int argc, char *argv[]) {
   rp.add_flag("--allow-branches", g_opts.allow_branches,
               "allow branches in a gadget");
   rp.add_flag("--print-bytes", g_opts.print_bytes, "print the gadget bytes");
+  rp.add_option("--chain", g_opts.chain,
+                "plan an x64 load chain from the line-oriented plan file and "
+                "emit JSON on stdout");
 
   CLI11_PARSE(rp, argc, argv);
+
+  const bool chain_mode = !g_opts.chain.empty();
 
   try {
     if (g_opts.version) {
@@ -74,12 +81,14 @@ int main(int argc, char *argv[]) {
     // It has been confusing for users to run & see no rop gadget displayed..so
     // we'll default the gadget length setting for them.
     if (g_opts.display == 0 && g_opts.rop == 0) {
-      fmt::print("No rop gadget length was specified via --rop, so setting "
-                 "it to 5..\n");
+      if (!chain_mode) {
+        fmt::print("No rop gadget length was specified via --rop, so setting "
+                   "it to 5..\n");
+      }
       g_opts.rop = 5;
     }
 
-    Program p(g_opts.file, g_opts.raw);
+    Program p(g_opts.file, g_opts.raw, chain_mode);
     if (g_opts.display >= VERBOSE_LEVEL_1 &&
         g_opts.display <= VERBOSE_LEVEL_3) {
       p.display_information(VerbosityLevel(g_opts.display));
@@ -89,6 +98,48 @@ int main(int argc, char *argv[]) {
     // memory address displayed
     const uint64_t base = g_opts.va.size() > 0 ? va_to_integer(g_opts.va)
                                                : p.get_image_base_address();
+
+    if (chain_mode) {
+      rp_chain::ChainPlan plan;
+      std::ifstream plan_file(g_opts.chain);
+      if (!plan_file.is_open()) {
+        std::cerr << "cannot open chain plan file '" << g_opts.chain << "'\n";
+        rp_chain::ChainResult r;
+        r.status = rp_chain::ChainStatus::InvalidPlan;
+        r.error = "cannot open chain plan file";
+        fmt::print("{}", rp_chain::render_chain_json(r));
+        return 1;
+      }
+
+      std::string plan_error;
+      if (!rp_chain::parse_chain_plan(plan_file, plan, plan_error)) {
+        std::cerr << "chain plan error: " << plan_error << "\n";
+        rp_chain::ChainResult r;
+        r.status = rp_chain::ChainStatus::InvalidPlan;
+        r.error = plan_error;
+        fmt::print("{}", rp_chain::render_chain_json(r));
+        return 1;
+      }
+
+      if (p.get_cpu_class_name() != "x64") {
+        const std::string msg =
+            "chain planning is only supported on x64 binaries (got " +
+            p.get_cpu_class_name() + ")";
+        std::cerr << "chain error: " << msg << "\n";
+        rp_chain::ChainResult r;
+        r.status = rp_chain::ChainStatus::InvalidPlan;
+        r.error = msg;
+        fmt::print("{}", rp_chain::render_chain_json(r));
+        return 1;
+      }
+
+      // The candidate set comes from the production searcher, then every
+      // address is re-decoded from the executable sections.
+      const rp_chain::ChainResult result =
+          rp_chain::plan_chain_from_program(p, g_opts.rop, base, plan);
+      fmt::print("{}", rp_chain::render_chain_json(result));
+      return 0;
+    }
     if (g_opts.rop > 0) {
       const uint32_t options = g_opts.thumb ? 1 : 0;
       fmt::print("\nWait a few seconds, rp++ is looking for gadgets ({} "
@@ -141,6 +192,15 @@ int main(int argc, char *argv[]) {
       p.search_and_display((const uint8_t *)&val, sizeof(val), base);
     }
   } catch (const std::exception &e) {
+    if (chain_mode) {
+      // Keep stdout a single JSON document; all diagnostics go to stderr.
+      std::cerr << e.what() << "\n";
+      rp_chain::ChainResult r;
+      r.status = rp_chain::ChainStatus::InvalidPlan;
+      r.error = e.what();
+      fmt::print("{}", rp_chain::render_chain_json(r));
+      return 1;
+    }
     enable_color(COLO_RED);
     fmt::print("{}\n", e.what());
     disable_color();

@@ -19,6 +19,7 @@ struct Options_t {
   bool version = false;
   bool thumb = false;
   bool print_bytes = false;
+  std::string chain;
 };
 
 extern Options_t g_opts;

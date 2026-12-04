@@ -36,6 +36,34 @@ Other times, you might need to find pointers to specific strings. To look for th
 
 You can also use the `--va` option to specify your own base address.
 
+## Planning an x64 load chain (`--chain`)
+
+Beyond listing gadgets, rp++ can plan an x64 load chain without ever executing
+machine code. Pass a line-oriented plan file with `--chain <plan>`; the normal
+gadget search still runs and the planner only re-decodes addresses that the
+production searcher found, classifying instructions from the disassembler's
+operand structures rather than matching disassembly text. A JSON document is
+printed on stdout (diagnostics go to stderr).
+
+```
+goal rdi 0x1122334455667788   # required final register value (repeatable)
+keep rbx                      # keep the register's entry value (repeatable)
+value 0x4141414141414141      # a constant allowed in payload words (1..8 unique)
+terminal 0xdeadbeefcafebabe   # final return address (exactly one)
+bad 00 0a                     # forbidden payload bytes (optional)
+max_gadgets 0x4               # 0x1..0x6 (exactly one)
+max_states 0x186a0            # 0x1..0x30d40 (exactly one)
+```
+
+Supported gadget operations are `POP r64` (never RSP), `MOV r64,r64`,
+`XCHG r64,r64`, same-register `XOR` clears, `MOV r32,imm32` (the 32-bit write
+zeroes the high half), `NOP`, non-negative 8-byte-aligned `ADD RSP,imm` and
+near `RET` / `RET imm16`. A fragment containing any other instruction (or an
+internal branch) does not participate. Search results minimize gadget count,
+then payload size, then the lexicographic order of the payload word sequence;
+the status is `ok`, `no_solution` or `budget_exhausted`. The same interface is
+available to embedders through `src/rp/chain.hpp`.
+
 ## Build
 
 You can find shell scripts in [src/build](src/build) for every supported platforms; below is the Linux example:

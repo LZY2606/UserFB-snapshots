@@ -10,6 +10,9 @@
 #include <string>
 #include <vector>
 
+// Defined in program.cpp; loaders stay silent on stdout while in quiet mode.
+extern bool g_program_quiet;
+
 /*! \class ExecutableFormat
  *
  *  An ExecutableFormat is the second part composing a Program instance ; it is

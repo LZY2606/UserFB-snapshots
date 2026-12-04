@@ -7,6 +7,10 @@
 
 #include "elf.hpp"
 
+// True while a Program is constructed in quiet mode; the executable-format
+// loaders consult it to keep their informational messages off stdout.
+extern bool g_program_quiet;
+
 /*! \class Program
  *
  *  A program is the combination between two things: a CPU which will be used by
@@ -21,7 +25,12 @@ public:
    *  \param program_path: The path of your binary
    */
   Program(const std::string &program_path,
-          const CPU::E_CPU arch = CPU::CPU_UNKNOWN);
+          const CPU::E_CPU arch = CPU::CPU_UNKNOWN, const bool quiet = false);
+
+  // When quiet, informational messages normally written on stdout (file
+  // opening, progress..) are suppressed so that callers can emit structured
+  // output themselves.
+  void set_quiet(const bool quiet) { m_quiet = quiet; }
 
   /*!
    *  \brief Display information concerning the executable format (section
@@ -30,6 +39,11 @@ public:
    *  \param lvl: Set the verbosity level you want
    */
   void display_information(const VerbosityLevel lvl = VERBOSE_LEVEL_1);
+
+  /*!
+   *  \brief Name of the CPU class backing the program ("x64", "x86"..).
+   */
+  std::string get_cpu_class_name() const;
 
   /*!
    *  \brief Find all the rop gadgets
@@ -44,6 +58,12 @@ public:
   GadgetMultiset find_gadgets(const uint32_t depth,
                          const uint32_t disass_engine_options,
                          const size_t n_max_thread, const uint64_t base);
+
+  /*!
+   *  \brief Get the executable sections of the program. The returned sections
+   *  own their buffers and must outlive any use of their data.
+   */
+  std::vector<Section> get_executable_sections(const uint64_t base);
 
   /*!
    *  \brief Find hex values in the section of the program
@@ -69,4 +89,6 @@ private:
       m_exformat; /*!< a pointer on the ExecutableFormat used by your program*/
 
   std::ifstream m_file; /*!< the file descriptor*/
+
+  bool m_quiet = false;
 };

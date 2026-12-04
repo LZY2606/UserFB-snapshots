@@ -1,0 +1,9 @@
+Trying to open '.task-build/sample.bin'..
+FileFormat: raw, Arch: x64
+
+Wait a few seconds, rp++ is looking for gadgets (2 threads max)..
+A total of 5 gadgets found.
+You decided to keep only the unique ones, 3 unique gadgets found.
+0x2: nop ; pop rdi ; ret ; \x90\x5f\xc3 (1 found)
+0x0: pop rdi ; ret ; \x5f\xc3 (2 found)
+0x1: ret ; \xc3 (2 found)

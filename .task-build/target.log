@@ -1,0 +1,34 @@
+CASE transfers pop_transfer checks=8
+CASE transfers mov_intermediate checks=6
+CASE transfers xchg_interlocked checks=9
+CASE transfers clear_and_movimm32 checks=5
+CASE transfers keep_initial checks=7
+CASE transfers unknown_insn_excluded checks=6
+GROUP transfers cases=6 checks=41 COMPLETE
+CASE layout basic_multi_pop checks=8
+CASE layout add_rsp_skip checks=10
+CASE layout ret_imm16_order checks=9
+CASE layout add_vs_retimm checks=17
+CASE layout same_state_cheaper checks=5
+CASE layout multi_gadget_words checks=8
+GROUP layout cases=6 checks=57 COMPLETE
+CASE search budget_exhausted checks=4
+CASE search bad_extensions_counted checks=3
+CASE search duplicate_text_later checks=5
+CASE search high_bad_byte checks=3
+CASE search lexicographic_tie checks=4
+CASE search fewest_gadgets_first checks=6
+CASE search no_legal_fill checks=3
+CASE search zero_goal_no_fill checks=9
+CASE search shallow_unterminalizable checks=7
+CASE search terminal_bad_byte checks=2
+CASE search parse_validation checks=19
+GROUP search cases=11 checks=65 COMPLETE
+CASE integration raw_x64 checks=3
+CASE integration elf64 checks=4
+CASE integration pe64 checks=4
+CASE integration macho_x64 checks=4
+CASE integration other_arch_rejected checks=6
+CASE integration ownership_and_json checks=13
+GROUP integration cases=6 checks=34 COMPLETE
+TARGET_COMPLETE cases=29

@@ -60,7 +60,9 @@ private:
     uint32_t size_init = 0;
     std::array<uint8_t, EI_NIDENT> buf;
     CPU::E_CPU cpu = CPU::CPU_UNKNOWN;
-    fmt::print("Loading ELF information..\n");
+    if (!g_program_quiet) {
+      fmt::print("Loading ELF information..\n");
+    }
 
     std::streampos off = file.tellg();
     file.seekg(0, std::ios::beg);

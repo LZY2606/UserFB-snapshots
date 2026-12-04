@@ -1,0 +1,4 @@
+[EXCEPTION REPORT]:
+	 Raised in /Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/src/rp/program.cpp:32
+	 More precisely in Program
+	 Further infos: Cannot open the file

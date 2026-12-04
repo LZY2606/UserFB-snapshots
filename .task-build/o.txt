@@ -1,0 +1,5 @@
+{
+  "status": "invalid_plan",
+  "expanded": 0,
+  "error": "[EXCEPTION REPORT]:\n\t Raised in /Users/lzy/pro/UserFB/workspace/W3009/attempts/20261204T160037878880Z/repo/src/rp/program.cpp:32\n\t More precisely in Program\n\t Further infos: Cannot open the file"
+}

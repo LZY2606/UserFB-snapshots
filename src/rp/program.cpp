@@ -17,10 +17,16 @@
 #include <sstream>
 #include <thread>
 
-Program::Program(const std::string &program_path, const CPU::E_CPU arch) {
+bool g_program_quiet = false;
+
+Program::Program(const std::string &program_path, const CPU::E_CPU arch,
+                 const bool quiet) : m_quiet(quiet) {
+  g_program_quiet = quiet;
   uint32_t magic_dword = 0;
 
-  fmt::print("Trying to open '{}'..\n", program_path);
+  if (!m_quiet) {
+    fmt::print("Trying to open '{}'..\n", program_path);
+  }
   m_file.open(program_path.c_str(), std::ios::binary);
   if (!m_file.is_open()) {
     RAISE_EXCEPTION("Cannot open the file");
@@ -71,12 +77,18 @@ Program::Program(const std::string &program_path, const CPU::E_CPU arch) {
     }
   }
 
-  fmt::print("FileFormat: {}, Arch: {}\n", m_exformat->get_class_name(),
-             m_cpu->get_class_name());
+  if (!m_quiet) {
+    fmt::print("FileFormat: {}, Arch: {}\n", m_exformat->get_class_name(),
+               m_cpu->get_class_name());
+  }
 }
 
 void Program::display_information(const VerbosityLevel lvl) {
   m_exformat->display_information(lvl);
+}
+
+std::string Program::get_cpu_class_name() const {
+  return m_cpu->get_class_name();
 }
 
 GadgetMultiset Program::find_gadgets(const uint32_t depth,
@@ -131,9 +143,12 @@ GadgetMultiset Program::find_gadgets(const uint32_t depth,
   return gadgets_found;
 }
 
+std::vector<Section> Program::get_executable_sections(const uint64_t base) {
+  return m_exformat->get_executables_section(m_file, base);
+}
+
 void Program::search_and_display(const uint8_t *hex_values, const size_t size,
-                                 const uint64_t base) {
-  const auto &executable_sections =
+                                 const uint64_t base) {  const auto &executable_sections =
       m_exformat->get_executables_section(m_file, base);
   if (executable_sections.size() == 0) {
     fmt::print("It seems your binary haven't executable sections.\n");

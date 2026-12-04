@@ -14,7 +14,9 @@ public:
   std::unique_ptr<CPU> get_cpu(std::ifstream &file) override {
     RP_MACH_HEADER<x86Version> header32;
 
-    fmt::print("Loading Mach-O information..\n");
+    if (!g_program_quiet) {
+      fmt::print("Loading Mach-O information..\n");
+    }
 
     // Remember where the caller was in the file
     std::streampos off = file.tellg();

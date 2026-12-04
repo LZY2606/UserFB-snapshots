@@ -72,7 +72,9 @@ private:
     RP_IMAGE_NT_HEADERS32 imgNtHeaders32;
     CPU::E_CPU cpu = CPU::CPU_UNKNOWN;
 
-    fmt::print("Loading PE information..\n");
+    if (!g_program_quiet) {
+      fmt::print("Loading PE information..\n");
+    }
 
     // Remember where the caller was in the file
     std::streampos off = file.tellg();
