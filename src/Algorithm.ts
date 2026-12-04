@@ -266,6 +266,69 @@ export function dockPanelToPanel(layout: LayoutData, newPanel: PanelData, panel:
   return layout;
 }
 
+/**
+ * Dock a panel next to an existing subtree (panel or box) without copying any sibling.
+ * `direction` is the side of `sibling` where the new panel is inserted.
+ * @ignore
+ */
+export function dockPanelToSibling(layout: LayoutData, newPanel: PanelData, sibling: PanelData | BoxData, direction: DropDirection): LayoutData {
+  let parentBox = sibling.parent;
+  if (!parentBox) {
+    return layout;
+  }
+  let dockMode: DockMode = (direction === 'left' || direction === 'right') ? 'horizontal' : 'vertical';
+  let afterSibling = (direction === 'bottom' || direction === 'right');
+
+  let pos = parentBox.children.indexOf(sibling);
+  if (pos < 0) {
+    return layout;
+  }
+  let newParentBox = clone(parentBox);
+  if (dockMode === parentBox.mode) {
+    if (afterSibling) {
+      ++pos;
+    }
+    // keep the existing sibling size, only allocate size for the new split
+    newPanel.size = sibling.size;
+    newParentBox.children.splice(pos, 0, newPanel);
+  } else {
+    let newChildBox: BoxData = {mode: dockMode, size: sibling.size, children: []};
+    if (afterSibling) {
+      newChildBox.children = [sibling, newPanel];
+    } else {
+      newChildBox.children = [newPanel, sibling];
+    }
+    // split the sibling's existing allocation without overwriting its size
+    newPanel.size = sibling.size;
+    sibling.parent = newChildBox;
+    newPanel.parent = newChildBox;
+    newChildBox.parent = newParentBox;
+    newParentBox.children[pos] = newChildBox;
+  }
+  return replaceBox(layout, parentBox, newParentBox);
+}
+
+/**
+ * Append a panel as the last child of the root dockbox.
+ * @ignore
+ */
+export function appendPanelToDockbox(layout: LayoutData, newPanel: PanelData): LayoutData {
+  let newBox = clone(layout.dockbox);
+  newBox.children.push(newPanel);
+  return replaceBox(layout, layout.dockbox, newBox);
+}
+
+/**
+ * Insert a tab into an existing panel at `idx` and make it the active tab.
+ * @ignore
+ */
+export function insertTabIntoPanel(layout: LayoutData, panel: PanelData, tab: TabData, idx: number): LayoutData {
+  let newPanel = clone(panel);
+  newPanel.tabs.splice(idx, 0, tab);
+  newPanel.activeId = tab.id;
+  return replacePanel(layout, panel, newPanel);
+}
+
 export function dockPanelToBox(layout: LayoutData, newPanel: PanelData, box: BoxData, direction: DropDirection): LayoutData {
   let parentBox = box.parent;
   let dockMode: DockMode = (direction === 'left' || direction === 'right') ? 'horizontal' : 'vertical';

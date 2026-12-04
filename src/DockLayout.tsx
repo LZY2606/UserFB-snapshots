@@ -11,6 +11,7 @@ import {
   defaultGroup,
   DockContext,
   DockContextProvider,
+  DockMode,
   DropDirection,
   FloatPosition,
   LayoutBase,
@@ -100,6 +101,15 @@ export interface LayoutProps {
   loadTab?(tab: TabBase): TabData | null;
 
   /**
+   * Resolve a tab for {@link DockLayout.reopenClosedTab}. Receives the reference
+   * produced by {@link saveTab} when the tab was closed, and may load content
+   * asynchronously. When omitted, `tabs` and `loadTab` are used.
+   * @param savedTab Saved tab reference captured at close time.
+   * @returns Full tab definition, null when unavailable, or a promise of either.
+   */
+  loadClosedTab?(savedTab: TabBase): TabData | null | Promise<TabData | null>;
+
+  /**
    * Add application data to a saved panel by mutating it.
    * @param savedPanel Serialized panel to modify.
    * @param panel Original runtime panel.
@@ -121,6 +131,52 @@ export interface LayoutProps {
    * Render maximized panels in this DOM element or element id instead of the layout container.
    */
   maximizeTo?: string | HTMLElement;
+}
+
+/** Result of {@link DockLayout.reopenClosedTab}. */
+export type ReopenResult = 'restored' | 'unavailable' | 'stale' | 'empty';
+
+/** A box saved on the close path, used to find a surviving adjacent subtree later. */
+interface ClosedTabAnchorBox {
+  /** Child index of the closed panel/subtree in this box, at close time. */
+  index: number;
+  /** Orientation of the box, which determines the split direction to recreate. */
+  mode: DockMode;
+  /** Ids of siblings before the closed child, nearest first. */
+  left: string[];
+  /** Ids of siblings after the closed child, nearest first. */
+  right: string[];
+}
+
+/** One closed-tab record. */
+interface ClosedTabRecord {
+  /** Saved tab reference produced by `saveTab` at close time. */
+  savedTab: TabBase;
+  /** Id used to detect a tab that is already open again. */
+  id: string;
+  /** Panel id where the tab was closed. */
+  panelId: string;
+  /** Id of the tab's right neighbor in the closed panel, when any. */
+  rightId: string;
+  /** Id of the tab's left neighbor in the closed panel, when any. */
+  leftId: string;
+  /** Whether the tab was closed in the docked layout. */
+  docked: boolean;
+  /** Group name of the closed tab. */
+  group: string;
+  /** Box path from the closed panel toward the root, nearest first. */
+  anchors: ClosedTabAnchorBox[];
+}
+
+/** In-flight reopen request, shared by repeated calls while loading. */
+interface ClosedTabRequest {
+  record: ClosedTabRecord;
+  promise: Promise<ReopenResult>;
+  /** Settles the promise once; later loader results are ignored. */
+  settle(result: ReopenResult): void;
+  /** Set when the request becomes stale; late loads must not insert. */
+  stale: boolean;
+  settled: boolean;
 }
 
 interface LayoutState {
@@ -200,6 +256,22 @@ class DockPortalManager extends React.PureComponent<LayoutProps, LayoutState> {
 export class DockLayout extends DockPortalManager implements DockContext {
   /** @ignore */
   _ref: HTMLDivElement;
+
+  /** Close history, most recent last. Bounded to 20 records. */
+  private _closedTabs: ClosedTabRecord[] = [];
+
+  /** Removals waiting for the pending React update to confirm they really happened. */
+  private _pendingCloses: ClosedTabRecord[] = [];
+
+  /** In-flight reopen request, shared by repeated calls while it loads. */
+  private _pendingReopen: ClosedTabRequest = null;
+
+  /** Proposal waiting for controlled acceptance/rejection in the next update. */
+  private _pendingProposal: {record: ClosedTabRecord, request: ClosedTabRequest} = null;
+
+  /** Saved layout most recently passed to onLayoutChange. */
+  private _lastProposal: LayoutBase = null;
+
   /** @ignore */
   getRef = (r: HTMLDivElement) => {
     this._ref = r;
@@ -274,6 +346,446 @@ export class DockLayout extends DockPortalManager implements DockContext {
     this.changeLayout(layout, tab?.id, 'collapsed' in state ? 'collapse' : 'accordion');
   }
 
+  /** @ignore
+   * Capture the information needed to reopen a tab at the moment it is closed.
+   */
+  private createClosedTabRecord(tab: TabData, layout: LayoutData): ClosedTabRecord {
+    const panel = tab.parent;
+    let leftId: string;
+    let rightId: string;
+    let anchors: ClosedTabAnchorBox[] = [];
+    let docked = false;
+    if (panel) {
+      const pos = panel.tabs.indexOf(tab);
+      leftId = pos > 0 ? panel.tabs[pos - 1].id : undefined;
+      rightId = pos >= 0 && pos < panel.tabs.length - 1 ? panel.tabs[pos + 1].id : undefined;
+      docked = !!(panel.parent && (panel.parent.mode === 'horizontal' || panel.parent.mode === 'vertical'));
+      // Walk from the panel's box toward the root, recording each box's siblings.
+      // The root dockbox is included: its other children are the top-level anchors.
+      let box = docked ? panel.parent : null;
+      let index = box ? box.children.indexOf(panel) : -1;
+      while (box && box.mode !== 'float' && box.mode !== 'window' && box.mode !== 'maximize') {
+        if (index < 0) {
+          break;
+        }
+        const left: string[] = [];
+        const right: string[] = [];
+        for (let i = index - 1; i >= 0; --i) {
+          const child = box.children[i];
+          if (child.id) left.push(child.id);
+        }
+        for (let i = index + 1; i < box.children.length; ++i) {
+          const child = box.children[i];
+          if (child.id) right.push(child.id);
+        }
+        anchors.push({index, mode: box.mode, left, right});
+        if (box === layout.dockbox) {
+          break;
+        }
+        const child = box;
+        box = box.parent;
+        index = box ? box.children.indexOf(child) : -1;
+      }
+    }
+    return {
+      savedTab: this.props.saveTab ? this.props.saveTab(tab) : {id: tab.id},
+      id: tab.id,
+      panelId: panel?.id,
+      leftId,
+      rightId,
+      docked,
+      group: tab.group,
+      anchors,
+    };
+  }
+
+  /** @ignore
+   * Commit a close record immediately before the layout change that removes it.
+   */
+  private queueCloseRecord(record: ClosedTabRecord) {
+    this._pendingCloses.push(record);
+    // Keep the queue bounded independently of the history.
+    if (this._pendingCloses.length > 40) {
+      this._pendingCloses.shift();
+    }
+  }
+
+  /** @ignore
+   * Called after a removal layout change. Records are committed only when the
+   * tab is actually gone, so rejected controlled removals never enter the history.
+   */
+  private commitCloseRecords() {
+    if (!this._pendingCloses.length) return;
+    const pending = this._pendingCloses;
+    this._pendingCloses = [];
+    let changed = false;
+    for (const record of pending) {
+      if (record.id != null && !this.find(record.id, Algorithm.Filter.AnyTab)) {
+        this.pushClosedTab(record);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.reconcilePendingReopen();
+    }
+  }
+
+  /** @ignore */
+  private pushClosedTab(record: ClosedTabRecord) {
+    // A newer close of the same id supersedes the older record.
+    this._closedTabs = this._closedTabs.filter((item) => item.id !== record.id);
+    this._closedTabs.push(record);
+    if (this._closedTabs.length > 20) {
+      this._closedTabs.splice(0, this._closedTabs.length - 20);
+    }
+  }
+
+  /** @ignore
+   * Drop a closed record, for example when its tab is opened again manually.
+   */
+  private forgetClosedTab(id: string) {
+    if (id == null) return;
+    this._closedTabs = this._closedTabs.filter((record) => record.id !== id);
+  }
+
+  /** @ignore
+   * A pending reopen becomes stale if its tab is now open, or if the record was
+   * dropped from history (for example by a newer close of the same id).
+   */
+  private reconcilePendingReopen() {
+    const request = this._pendingReopen;
+    if (!request) return;
+    if (this.find(request.record.id, Algorithm.Filter.AnyTab) ||
+      !this._closedTabs.includes(request.record)) {
+      this.forgetClosedTab(request.record.id);
+      this.discardPendingReopen();
+    }
+  }
+
+  /** @ignore
+   * Drop all reopen state. `clearHistory` also forgets close records, as
+   * loadLayout, external layout replacement and unmount do.
+   */
+  private discardPendingReopen(clearHistory = false) {
+    const request = this._pendingReopen;
+    if (request) {
+      request.stale = true;
+      this._pendingReopen = null;
+      this.settleRequest(request, 'stale');
+    }
+    const proposal = this._pendingProposal;
+    if (proposal) {
+      proposal.request.stale = true;
+      this._pendingProposal = null;
+      this.settleRequest(proposal.request, 'stale');
+    }
+    if (clearHistory) {
+      this._closedTabs = [];
+      this._pendingCloses = [];
+    }
+  }
+
+  /** @ignore */
+  private settleRequest(request: ClosedTabRequest, result: ReopenResult) {
+    if (request.settled) return;
+    request.settled = true;
+    request.settle(result);
+  }
+
+  /** @ignore
+   * Consume a record only if it is still the top of the history.
+   */
+  private consumeClosedRecord(record: ClosedTabRecord): boolean {
+    const index = this._closedTabs.indexOf(record);
+    if (index < 0) {
+      return false;
+    }
+    this._closedTabs.splice(index, 1);
+    return true;
+  }
+
+  /** @ignore
+   * Find where to put a reopened tab in the current layout.
+   * Returns the target panel plus the tab insertion index, or a split target.
+   */
+  private locateReopenTarget(record: ClosedTabRecord): {
+    kind: 'panel', panel: PanelData, index: number
+  } | {
+    kind: 'split', sibling: PanelData | BoxData, direction: DropDirection
+  } | {
+    kind: 'append'
+  } {
+    const layout = this.getLayout();
+    if (!record.docked) {
+      // Tabs closed in floating, maximized or separate-window panels always
+      // fall back into the main layout; no independent window is recreated.
+      return this.locateDockedFallback(layout, record);
+    }
+    // 1. The original panel survives: prefer the tab's current right neighbor
+    //    in that panel, then its current left neighbor, otherwise append to it.
+    const originalPanel = record.panelId ? Algorithm.find(layout, record.panelId, Algorithm.Filter.AnyPanel) as PanelData : undefined;
+    if (originalPanel && Array.isArray(originalPanel.tabs)) {
+      const rightTab = record.rightId ? (Algorithm.find(layout, record.rightId, Algorithm.Filter.AnyTab) as TabData) : undefined;
+      if (rightTab && rightTab.parent === originalPanel) {
+        const index = originalPanel.tabs.indexOf(rightTab);
+        if (index >= 0) {
+          return {kind: 'panel', panel: originalPanel, index};
+        }
+      }
+      const leftTab = record.leftId ? (Algorithm.find(layout, record.leftId, Algorithm.Filter.AnyTab) as TabData) : undefined;
+      if (leftTab && leftTab.parent === originalPanel) {
+        const index = originalPanel.tabs.indexOf(leftTab);
+        if (index >= 0) {
+          return {kind: 'panel', panel: originalPanel, index: index + 1};
+        }
+      }
+      // No recorded neighbor survives in the panel; append to the panel.
+      return {kind: 'panel', panel: originalPanel, index: originalPanel.tabs.length};
+    }
+    // 2. The original panel was merged away: walk the recorded box path outward
+    //    and use the first surviving adjacent subtree, trying the right side
+    //    before the left. A right sibling keeps the reopened panel on its left,
+    //    a left sibling keeps it on its right.
+    for (const anchor of record.anchors) {
+      for (const id of anchor.right) {
+        const sibling = Algorithm.find(layout, id, Algorithm.Filter.All & ~Algorithm.Filter.Tab) as PanelData | BoxData;
+        if (sibling && sibling.parent && this.isInDockbox(layout, sibling)) {
+          // The reopened panel goes before the right neighbor in the same box.
+          return {kind: 'split', sibling, direction: this.anchorDirection(anchor.mode, false)};
+        }
+      }
+      for (const id of anchor.left) {
+        const sibling = Algorithm.find(layout, id, Algorithm.Filter.All & ~Algorithm.Filter.Tab) as PanelData | BoxData;
+        if (sibling && sibling.parent && this.isInDockbox(layout, sibling)) {
+          // The reopened panel goes after the left neighbor in the same box.
+          return {kind: 'split', sibling, direction: this.anchorDirection(anchor.mode, true)};
+        }
+      }
+    }
+    // 3. No anchor survived: append to the first panel of the same group.
+    const firstSameGroup = this.findFirstDockedPanel(layout, record.group, true);
+    if (firstSameGroup) {
+      return {kind: 'panel', panel: firstSameGroup, index: firstSameGroup.tabs.length};
+    }
+    // 4. Otherwise append to the dockbox.
+    return {kind: 'append'};
+  }
+
+  /** @ignore
+   * Fallback for tabs closed outside the docked layout: first panel of the same
+   * group, else the first ungrouped panel, else a new panel at the dockbox end.
+   */
+  private locateDockedFallback(layout: LayoutData, record: ClosedTabRecord): {
+    kind: 'panel', panel: PanelData, index: number
+  } | {
+    kind: 'append'
+  } {
+    let groupPanel = this.findFirstDockedPanel(layout, record.group, true);
+    if (groupPanel) {
+      return {kind: 'panel', panel: groupPanel, index: groupPanel.tabs.length};
+    }
+    return {kind: 'append'};
+  }
+
+  /** @ignore
+   * Split direction that places a new panel on the recorded side of a sibling,
+   * recreating the box orientation used at close time.
+   */
+  private anchorDirection(mode: DockMode, after: boolean): DropDirection {
+    if (mode === 'vertical') {
+      return after ? 'bottom' : 'top';
+    }
+    return after ? 'right' : 'left';
+  }
+
+  /** @ignore */
+  private isInDockbox(layout: LayoutData, item: PanelData | BoxData): boolean {
+    let current: PanelData | BoxData = item;
+    while (current.parent) {
+      current = current.parent;
+    }
+    return current === layout.dockbox;
+  }
+
+  /** @ignore
+   * First docked panel of the requested group, or the first ungrouped panel
+   * when `group` is undefined.
+   */
+  private findFirstDockedPanel(layout: LayoutData, group: string, docked: boolean): PanelData {
+    let exact: PanelData;
+    let ungrouped: PanelData;
+    function walk(box: BoxData) {
+      for (const child of box.children) {
+        if ('tabs' in child) {
+          if (child.tabs.length) {
+            if (group === undefined) {
+              if (!child.group && !ungrouped) {
+                ungrouped = child;
+              }
+            } else if (child.group === group && !exact) {
+              exact = child;
+            }
+          }
+        } else if ('children' in child) {
+          walk(child);
+        }
+      }
+    }
+    walk(layout.dockbox);
+    return group === undefined ? ungrouped : exact;
+  }
+
+  /** @ignore
+   * Apply a reopened tab to the layout. Returns the new layout.
+   */
+  private placeReopenedTab(layout: LayoutData, record: ClosedTabRecord, tab: TabData): LayoutData {
+    const target = this.locateReopenTarget(record);
+    if (target.kind === 'panel') {
+      return Algorithm.insertTabIntoPanel(layout, target.panel, tab, target.index);
+    }
+    if (target.kind === 'split') {
+      const newPanel: PanelData = {tabs: [tab], group: tab.group || record.group, activeId: tab.id};
+      tab.parent = newPanel;
+      return Algorithm.dockPanelToSibling(layout, newPanel, target.sibling, target.direction);
+    }
+    const newPanel: PanelData = {tabs: [tab], group: tab.group || record.group, activeId: tab.id};
+    tab.parent = newPanel;
+    return Algorithm.appendPanelToDockbox(layout, newPanel);
+  }
+
+  /** @ignore */
+  private async resolveClosedTab(record: ClosedTabRecord): Promise<TabData | null> {
+    const {loadClosedTab} = this.props;
+    try {
+      if (loadClosedTab) {
+        return await loadClosedTab(record.savedTab);
+      }
+      // Default to the same resolution used by loadTab and tabs definitions.
+      return Serializer.loadTabData(record.savedTab, this.state.tabDefinitions, this.props.loadTab, record.savedTab);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** @ignore
+   * Apply a successfully loaded tab, then consume the record. When controlled,
+   * only propose; the record is consumed after the owner accepts.
+   */
+  private applyReopenedTab(request: ClosedTabRequest, tab: TabData) {
+    const {record} = request;
+    if (tab.id !== record.id) {
+      // A loader that returns a different tab cannot restore this record.
+      this._pendingReopen = null;
+      this.settleRequest(request, 'unavailable');
+      return;
+    }
+    if (this.find(tab.id, Algorithm.Filter.AnyTab)) {
+      this.discardPendingReopen();
+      return;
+    }
+    let layout = this.getLayout();
+    layout = this.placeReopenedTab(layout, record, tab);
+    layout = Algorithm.fixLayoutData(layout, this.props.groups);
+
+    if (!this.props.layout) {
+      // Uncontrolled: consume immediately.
+      if (!this.consumeClosedRecord(record)) {
+        this._pendingReopen = null;
+        this.settleRequest(request, 'stale');
+        return;
+      }
+      this._pendingReopen = null;
+      this.settleRequest(request, 'restored');
+      this.changeLayout(layout, tab.id, 'move');
+    } else {
+      // Controlled: propose and wait for the update to be accepted or rejected.
+      this._pendingReopen = null;
+      this._pendingProposal = {record, request};
+      this.changeLayout(layout, tab.id, 'move');
+    }
+  }
+
+  /**
+   * Reopen the most recently closed tab, loading its content through
+   * {@link LayoutProps.loadClosedTab}, {@link LayoutProps.loadTab} or {@link LayoutProps.tabs}.
+   * Closing a tab unloads its content; reopening lets the application load it again.
+   * @returns `restored` when reopened, `unavailable` when it could not be loaded
+   * (the record remains retryable), `stale` when the layout was replaced or the
+   * tab is already open, or `empty` when there is no close history.
+   */
+  reopenClosedTab(): Promise<ReopenResult> {
+    const request = this._pendingReopen;
+    if (request) {
+      // Reuse the in-flight request and its single load.
+      return request.promise;
+    }
+    if (this._pendingProposal) {
+      // A controlled proposal is waiting for the owner's acceptance.
+      return this._pendingProposal.request.promise;
+    }
+    if (!this._closedTabs.length) {
+      return Promise.resolve('empty');
+    }
+    const record = this._closedTabs[this._closedTabs.length - 1];
+    if (this.find(record.id, Algorithm.Filter.AnyTab)) {
+      // The tab is already open; discard the stale record without touching it.
+      this.forgetClosedTab(record.id);
+      return Promise.resolve('stale');
+    }
+    let settleResolve: (result: ReopenResult) => void;
+    const promise = new Promise<ReopenResult>((resolve) => {
+      settleResolve = resolve;
+    });
+    const newRequest: ClosedTabRequest = {
+      record,
+      promise,
+      settle: settleResolve,
+      stale: false,
+      settled: false,
+    };
+    this._pendingReopen = newRequest;
+
+    // Asynchronous or synchronous, resolve on a microtask so the caller always
+    // observes a promise and the layout stays responsive during loading.
+    this.resolveClosedTab(record).then(
+      (tab) => {
+        if (!newRequest.stale && this._pendingReopen === newRequest) {
+          this.onClosedTabLoaded(newRequest, tab);
+        }
+      },
+      () => {
+        if (!newRequest.stale && this._pendingReopen === newRequest) {
+          this._pendingReopen = null;
+          this.settleRequest(newRequest, 'unavailable');
+        }
+      }
+    );
+    return promise;
+  }
+
+  /** @ignore */
+  private onClosedTabLoaded(request: ClosedTabRequest, tab: TabData | null) {
+    if (request.stale || this._pendingReopen !== request) {
+      return;
+    }
+    if (tab && tab.id == null) {
+      // A definition without an id cannot be matched to the closed record.
+      tab = {...tab, id: request.record.id};
+    }
+    if (!tab) {
+      this._pendingReopen = null;
+      this.settleRequest(request, 'unavailable');
+      return;
+    }
+    if (this.find(request.record.id, Algorithm.Filter.AnyTab)) {
+      // Already open again; drop the record and the request.
+      this.forgetClosedTab(request.record.id);
+      this.discardPendingReopen();
+      return;
+    }
+    this.applyReopenedTab(request, tab);
+  }
+
   /** @inheritDoc */
   dockMove(
     sourceData: TabBase | PanelBase,
@@ -301,6 +813,12 @@ export class DockLayout extends DockPortalManager implements DockContext {
       }
     }
     let layout = this.getLayout();
+    // Only a single tab closed through the close control (`dockMove(tab, null,
+    // 'remove')`) enters the reopen history. Dragging and whole-panel removal do not.
+    let closeRecord: ClosedTabRecord;
+    if (direction === 'remove' && target == null && !('tabs' in sourceData) && (source as TabData).parent) {
+      closeRecord = this.createClosedTabRecord(source as TabData, layout);
+    }
     if (direction === 'maximize') {
       layout = Algorithm.maximize(layout, source);
       this.panelToFocus = source.id;
@@ -353,6 +871,16 @@ export class DockLayout extends DockPortalManager implements DockContext {
       layout = Algorithm.fixLayoutData(layout, this.props.groups);
       const currentTabId: string = source.hasOwnProperty('tabs') ? (source as PanelData).activeId : (source as TabData).id;
       this.changeLayout(layout, currentTabId, direction);
+    }
+    if (closeRecord) {
+      this.queueCloseRecord(closeRecord);
+      // Uncontrolled removals are already applied; controlled ones wait for the owner.
+      if (!this.props.layout) {
+        this.commitCloseRecords();
+      }
+    } else if (direction !== 'float' && direction !== 'front' && direction !== 'maximize' && direction !== 'new-window') {
+      // A tab may have been opened manually; a matching pending reopen is stale.
+      this.reconcilePendingReopen();
     }
     this.onDragStateChange(false);
   }
@@ -661,6 +1189,39 @@ export class DockLayout extends DockPortalManager implements DockContext {
    * move focus to panelToFocus
    */
   componentDidUpdate(prevProps: Readonly<LayoutProps>, prevState: Readonly<LayoutState>, snapshot?: any) {
+    const {layout} = this.props;
+    const propWasReplaced = layout !== prevProps.layout;
+    if (propWasReplaced && layout && layout !== this._lastProposal) {
+      // An external controlled layout replace invalidates reopen state.
+      this.discardPendingReopen(true);
+    }
+    if (!layout) {
+      // Uncontrolled removals are applied synchronously.
+      this.commitCloseRecords();
+    } else if (layout === this._lastProposal) {
+      // The owner adopted the proposed layout: removals really happened.
+      this.commitCloseRecords();
+    } else {
+      // Rejected removals never enter the history.
+      this._pendingCloses = [];
+    }
+    // Resolve a pending controlled reopen proposal against this update. The
+    // owner rejects by not adopting the proposed layout in the same update.
+    const proposal = this._pendingProposal;
+    if (proposal) {
+      this._pendingProposal = null;
+      if (layout === this._lastProposal) {
+        // Accepted: consume the record only after the owner adopts the layout.
+        if (!this.consumeClosedRecord(proposal.record)) {
+          this.settleRequest(proposal.request, 'stale');
+        } else {
+          this.settleRequest(proposal.request, 'restored');
+        }
+      } else {
+        // Rejected in this same update; the record remains retryable.
+        this.settleRequest(proposal.request, 'unavailable');
+      }
+    }
     if (this.panelToFocus) {
       let panel = this._ref.querySelector(`.dock-panel[data-dockid="${this.panelToFocus}"]`) as HTMLElement;
       if (panel && !panel.contains(this._ref.ownerDocument.activeElement)) {
@@ -676,6 +1237,7 @@ export class DockLayout extends DockPortalManager implements DockContext {
     globalThis.removeEventListener?.('resize', this._onWindowResize);
     DragManager.removeDragStateListener(this.onDragStateChange);
     this._onWindowResize.cancel();
+    this.discardPendingReopen(true);
     this._isMounted = false;
   }
 
@@ -708,6 +1270,7 @@ export class DockLayout extends DockPortalManager implements DockContext {
     if (onLayoutChange) {
       savedLayout = Serializer.saveLayoutData(layoutData, this.props.saveTab, this.props.afterPanelSaved);
       layoutData.loadedFrom = savedLayout;
+      this._lastProposal = savedLayout;
       onLayoutChange(savedLayout, currentTabId, direction);
       if (layout) {
         // if layout prop is defined, we need to force an update to make sure it's either updated or reverted back
@@ -748,6 +1311,9 @@ export class DockLayout extends DockPortalManager implements DockContext {
    * @param savedLayout Previously saved or application-provided layout.
    */
   loadLayout(savedLayout: LayoutBase) {
+    // Replacing the layout invalidates any pending reopen and clears history.
+    this.discardPendingReopen(true);
+    this._pendingProposal = null;
     this.setLayout(DockLayout.loadLayoutData(savedLayout, this.props, this._ref.offsetWidth, this._ref.offsetHeight, this.state.tabDefinitions));
   }
 
