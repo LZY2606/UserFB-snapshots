@@ -1,0 +1,35 @@
+import * as api from '../src/index.js';
+const {define,html}=api;
+const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+export async function run(check){
+ let renders=0;
+ define({tag:'support-style-normal',color:'red',render:({color})=>{renders++;return html`<input value="start"><span>normal</span>`.style(`span{color:${color}}`);}});
+ const el=document.createElement('support-style-normal');document.body.append(el);await frame();
+ const root=el.shadowRoot,input=root.querySelector('input'),span=root.querySelector('span');
+ check.equal(getComputedStyle(span).color,'rgb(255, 0, 0)','initial production style');
+ input.value='edited';input.setSelectionRange(1,4);
+ const external=new CSSStyleSheet();external.replaceSync(':host{--external:kept}');
+ root.adoptedStyleSheets=[external,...root.adoptedStyleSheets];
+ el.color='blue';await frame();
+ check.equal(getComputedStyle(span).color,'rgb(0, 0, 255)','reactive style update');
+ check.equal(root.querySelector('input'),input,'template node retained');
+ check.equal(input.value,'edited','edit retained');
+ check.equal(input.selectionStart,1,'selection retained');
+ check.equal(root.adoptedStyleSheets[0],external,'external sheet retained');
+ check.equal(renders,2,'reactive render count');
+ const sheet=root.adoptedStyleSheets[1];
+ el.color='blue';await frame();
+ check.equal(root.adoptedStyleSheets[1],sheet,'equal CSS sheet reuse');
+ const holder=document.createElement('div');document.body.append(holder);const fallback=holder.attachShadow({mode:'open'});
+ Object.defineProperty(fallback,'adoptedStyleSheets',{get:()=>undefined});
+ const template=()=>html`<strong>fallback</strong>`;
+ template().style('strong{color:green}')(holder,fallback);
+ check.equal(getComputedStyle(fallback.querySelector('strong')).color,'rgb(0, 128, 0)','style element backend');
+ const strong=fallback.querySelector('strong');
+ template().style('strong{color:purple}')(holder,fallback);
+ check.equal(fallback.querySelector('strong'),strong,'fallback node reuse');
+ check.equal(getComputedStyle(strong).color,'rgb(128, 0, 128)','fallback style replacement');
+ check.equal(fallback.querySelectorAll('style').length,1,'fallback no accumulation');
+ el.remove();holder.remove();
+ console.log('BASELINE_HYBRIDS_NORMAL_OK');
+}

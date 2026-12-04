@@ -1,0 +1,4 @@
+{
+  "test": "test/live-theme.js",
+  "example": "examples/live-theme.js"
+}
