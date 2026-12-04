@@ -5,7 +5,7 @@ let version = process.argv[2]
 let prevVersion = getFromPackageDotJson('alpinejs', 'version')
 let fs = require('fs')
 let axios = require('axios').create({
-    headers: { Authorization: `Bearer ${require('./.env.json').GITHUB_TOKEN}` }
+    headers: { Authorization: `Bearer ${require('./local-config.json').GITHUB_TOKEN}` }
 })
 
 if (! version) {
