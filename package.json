@@ -1,0 +1,8 @@
+{
+  "name": "component-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}
