@@ -1,0 +1,4 @@
+# Build output of the stage service
+stage/stagecue
+*.log
+.DS_Store

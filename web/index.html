@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小剧场提示台 · 主控</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="console-page">
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>小剧场提示台</h1>
+      <p class="subtitle">灯光 / 幕布 · 本地模拟舞台</p>
+    </div>
+  </div>
+  <div class="control-strip">
+    <div id="controlPill" class="pill pill-idle">无主控</div>
+    <input id="operator" class="operator-input" maxlength="40" placeholder="操作员姓名" autocomplete="off">
+    <button id="joinBtn" class="btn">接入控制</button>
+    <button id="takeoverBtn" class="btn btn-takeover">接管控制</button>
+    <button id="releaseBtn" class="btn btn-ghost" disabled>释放控制</button>
+    <a class="btn btn-ghost" href="stage.html" target="_blank" rel="noopener">打开舞台视图 ↗</a>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="panel cue-panel">
+    <div class="panel-head">
+      <h2>提示表</h2>
+      <span class="hint">待命绑定提示版本与当前主控身份</span>
+    </div>
+    <div class="rehearsal-bar">
+      <div>
+        <span class="label">排练展示位置</span>
+        <strong id="positionText">—</strong>
+      </div>
+      <div class="rehearsal-actions">
+        <button id="backBtn" class="btn btn-small" disabled>← 回退展示</button>
+        <button id="forwardBtn" class="btn btn-small" disabled>前进展示 →</button>
+      </div>
+      <span class="hint">只移动展示位置，不撤销已执行效果</span>
+    </div>
+    <div id="cueList" class="cue-list" aria-live="polite"></div>
+  </section>
+
+  <aside class="side">
+    <section class="panel standby-panel">
+      <div class="panel-head">
+        <h2>待命 / GO</h2>
+        <span id="standbyBadge" class="badge">未待命</span>
+      </div>
+      <div id="standbyBox" class="standby-box standby-empty">
+        <p class="standby-title">尚未待命</p>
+        <p class="standby-meta">先在提示表中对待执行的提示点击“待命”。</p>
+      </div>
+      <button id="goBtn" class="btn btn-go" disabled>GO</button>
+      <p class="hint go-hint">GO 只执行本窗口、本主控身份且版本未变的待命提示。</p>
+    </section>
+
+    <section class="panel device-panel">
+      <div class="panel-head">
+        <h2>模拟设备</h2>
+        <span class="hint">仅本地回执</span>
+      </div>
+      <label class="field">
+        <span>下一次执行回复</span>
+        <select id="simReply">
+          <option value="ok">正常确认</option>
+          <option value="lost">回复失联（效果不确定）</option>
+        </select>
+      </label>
+      <p class="hint">回复失联时收据记为“不确定”，普通 GO 不会重发。</p>
+    </section>
+
+    <section class="panel receipt-panel">
+      <div class="panel-head">
+        <h2>执行收据</h2>
+        <span id="receiptCount" class="badge">0</span>
+      </div>
+      <div id="receiptList" class="receipt-list"></div>
+    </section>
+
+    <section class="panel audit-panel">
+      <div class="panel-head">
+        <h2>操作记录</h2>
+      </div>
+      <div id="eventList" class="event-list"></div>
+    </section>
+  </aside>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<dialog id="retryDialog" class="retry-dialog">
+  <form method="dialog" id="retryForm">
+    <h3>明确重试</h3>
+    <p id="retryContext" class="hint"></p>
+    <label class="field">
+      <span>重试原因（必填）</span>
+      <textarea id="retryReason" rows="3" maxlength="300" placeholder="例如：确认前一请求未到达设备，需要重新发出"></textarea>
+    </label>
+    <p class="hint">重试会生成新的请求 ID，不会沿用失联请求。</p>
+    <div class="dialog-actions">
+      <button type="button" id="retryCancel" class="btn btn-ghost">取消</button>
+      <button type="submit" id="retryConfirm" class="btn btn-warn">生成新请求并重试</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="api.js"></script>
+<script src="console.js"></script>
+</body>
+</html>

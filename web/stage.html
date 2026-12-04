@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小剧场提示台 · 只读舞台视图</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="stage-page">
+<header class="topbar stage-bar">
+  <div class="brand">
+    <span class="brand-mark stage" aria-hidden="true"></span>
+    <div>
+      <h1>舞台视图</h1>
+      <p class="subtitle">只读 · 不驱动设备</p>
+    </div>
+  </div>
+  <div class="stage-meta">
+    <div id="stageControl" class="pill pill-idle">无主控</div>
+    <div class="clock" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<div class="stage-layout">
+  <section class="now-card">
+    <span class="label">当前展示</span>
+    <strong id="nowTitle">—</strong>
+    <span id="nowMeta" class="now-meta"></span>
+  </section>
+
+  <section class="standby-lamp" id="stageStandby">
+    <span class="label">待命</span>
+    <strong id="stageStandbyTitle">无待命</strong>
+    <span id="stageStandbyMeta" class="now-meta"></span>
+  </section>
+
+  <section class="last-effect">
+    <span class="label">最近执行效果</span>
+    <strong id="lastEffect">尚无执行记录</strong>
+    <span id="lastEffectMeta" class="now-meta"></span>
+  </section>
+</div>
+
+<section class="stage-table-wrap">
+  <table class="stage-table">
+    <thead>
+      <tr><th>#</th><th>提示</th><th>类型</th><th>版本</th><th>状态</th></tr>
+    </thead>
+  <tbody id="stageTable"></tbody>
+  <tfoot>
+    <tr><td colspan="5" id="positionFoot"></td></tr>
+  </tfoot>
+</section>
+
+<section class="stage-log">
+  <div class="panel-head"><h2>最新收据</h2><span class="hint">每 2 秒同步一次</span></div>
+  <div id="stageReceipts" class="receipt-list"></div>
+</section>
+
+<script src="api.js"></script>
+<script src="stage.js"></script>
+</body>
+</html>
