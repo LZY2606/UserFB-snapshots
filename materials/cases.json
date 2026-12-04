@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "slides": [
+          "a",
+          "b",
+          "c"
+        ],
+        "current": "b",
+        "new_slides": [
+          "a",
+          "c"
+        ]
+      },
+      "expected": "切到c，备注按c身份加载"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "current": "a",
+        "command_ids": [
+          "x",
+          "x"
+        ],
+        "operation": "next"
+      },
+      "expected": "只切到b一次"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "command_revision": 1,
+        "current_revision": 2
+      },
+      "expected": "拒绝旧版翻页，要求遥控端同步新版本"
+    }
+  ]
+}
