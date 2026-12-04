@@ -773,6 +773,37 @@ export default class jsMind {
         }
     }
     /**
+     * Replace the whole relation set and refresh the view.
+     * Relations are directed edges between existing nodes; collapsing a
+     * branch reroutes them to the visible ancestor instead of deleting them.
+     * @param {Array<{id:string, from:string, to:string}>} relations
+     * @throws {Error} if any relation is invalid; the current set and the view are left untouched
+     */
+    set_relations(relations) {
+        if (!this.mind) {
+            throw new Error('no mind map is loaded');
+        }
+        this.mind.set_relations(relations);
+        this.layout.layout();
+        this.view.show(false);
+    }
+    /**
+     * Get a copy of the current relations with their original endpoints,
+     * in the order they were passed to set_relations.
+     * @returns {Array<{id:string, from:string, to:string}>}
+     */
+    get_relations() {
+        return !!this.mind ? this.mind.get_relations() : [];
+    }
+    /**
+     * Get the current relation layout: aggregated visible groups with line
+     * endpoints in layout coordinates, plus the port rows of visible nodes.
+     * @returns {{groups: Array, nodes: Array}}
+     */
+    get_relation_layout() {
+        return this.layout.get_relation_layout();
+    }
+    /**
      * @param {string | import('./jsmind.node.js').Node} node
      * @returns {void}
      */

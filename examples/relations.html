@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>jsMind - directed relations between branches</title>
+    <link rel="stylesheet" href="../style/jsmind.css" />
+    <style>
+        body {
+            font-family: Verdana, Arial, Helvetica, sans-serif;
+            font-size: 13px;
+            margin: 0;
+            padding: 12px;
+            color: #333;
+        }
+        #toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 16px;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        #toolbar fieldset {
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            padding: 4px 8px;
+        }
+        #toolbar legend {
+            color: #666;
+            font-size: 11px;
+        }
+        #toolbar input[type='text'] {
+            width: 70px;
+        }
+        #jsmind_container {
+            width: 100%;
+            height: 460px;
+            border: solid 1px #ccc;
+            border-radius: 4px;
+            background: #f4f4f4;
+        }
+        #panels {
+            display: flex;
+            gap: 12px;
+            margin-top: 8px;
+        }
+        #panels > div {
+            flex: 1;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            padding: 6px 8px;
+            min-width: 0;
+        }
+        #panels h2 {
+            font-size: 12px;
+            margin: 0 0 4px 0;
+            color: #666;
+        }
+        #panels pre {
+            margin: 0;
+            max-height: 220px;
+            overflow: auto;
+            font-size: 11px;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+        #relation_list {
+            list-style: none;
+            margin: 0 0 6px 0;
+            padding: 0;
+        }
+        #relation_list li {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 1px 0;
+        }
+        #relation_list button {
+            font-size: 11px;
+        }
+        .error {
+            color: #c00;
+        }
+    </style>
+</head>
+<body>
+    <h1>Directed relations between branches</h1>
+    <div id="toolbar">
+        <fieldset>
+            <legend>line engine</legend>
+            <label><input type="radio" name="engine" value="svg" checked /> SVG</label>
+            <label><input type="radio" name="engine" value="canvas" /> Canvas</label>
+        </fieldset>
+        <fieldset>
+            <legend>theme</legend>
+            <select id="theme">
+                <option value="">(default)</option>
+                <option value="primary">primary</option>
+                <option value="warning">warning</option>
+                <option value="danger">danger</option>
+                <option value="success">success</option>
+                <option value="info">info</option>
+                <option value="greensea">greensea</option>
+                <option value="nephrite">nephrite</option>
+                <option value="belizehole">belizehole</option>
+                <option value="wisteria">wisteria</option>
+                <option value="asphalt">asphalt</option>
+                <option value="orange">orange</option>
+                <option value="pumpkin">pumpkin</option>
+                <option value="pomegranate">pomegranate</option>
+                <option value="clouds">clouds</option>
+                <option value="asbestos">asbestos</option>
+            </select>
+        </fieldset>
+        <fieldset>
+            <legend>branches</legend>
+            <button id="btn_collapse_all">collapse all</button>
+            <button id="btn_expand_all">expand all</button>
+            <button id="btn_toggle_a">toggle branch a</button>
+            <button id="btn_toggle_b">toggle branch b</button>
+        </fieldset>
+        <fieldset>
+            <legend>add relation</legend>
+            <input type="text" id="rel_id" placeholder="id" />
+            <input type="text" id="rel_from" placeholder="from" />
+            <input type="text" id="rel_to" placeholder="to" />
+            <button id="btn_add_rel">add</button>
+            <span id="rel_error" class="error"></span>
+        </fieldset>
+    </div>
+    <div id="jsmind_container"></div>
+    <div id="panels">
+        <div>
+            <h2>original relations (get_relations)</h2>
+            <ul id="relation_list"></ul>
+            <pre id="relations_json"></pre>
+        </div>
+        <div>
+            <h2>current aggregation (get_relation_layout)</h2>
+            <pre id="relation_layout_json"></pre>
+        </div>
+    </div>
+
+    <script type="module">
+        import jsMind from '../src/jsmind.js';
+
+        const MIND_DATA = {
+            meta: { name: 'relations', author: 'jsmind', version: '0.1' },
+            format: 'node_array',
+            data: [
+                { id: 'root', topic: 'Root', isroot: true },
+                { id: 'a', topic: 'Branch A', parentid: 'root', direction: 'right' },
+                { id: 'b', topic: 'Branch B', parentid: 'root', direction: 'right' },
+                { id: 'a1', topic: 'A1', parentid: 'a' },
+                { id: 'a2', topic: 'A2', parentid: 'a' },
+                { id: 'b1', topic: 'B1', parentid: 'b' },
+                { id: 'b2', topic: 'B2', parentid: 'b' },
+            ],
+        };
+
+        const INITIAL_RELATIONS = [
+            { id: 'r1', from: 'a1', to: 'b1' },
+            { id: 'r2', from: 'a2', to: 'b1' },
+            { id: 'r3', from: 'a1', to: 'a2' },
+            { id: 'r4', from: 'b2', to: 'a' },
+        ];
+
+        let relations = INITIAL_RELATIONS.map(r => ({ ...r }));
+        let jm = null;
+
+        function current_engine() {
+            return document.querySelector('input[name="engine"]:checked').value;
+        }
+
+        function create_jm() {
+            const container = document.getElementById('jsmind_container');
+            container.innerHTML = '';
+            jm = new jsMind({
+                container: 'jsmind_container',
+                editable: true,
+                theme: document.getElementById('theme').value || null,
+                view: { engine: current_engine(), line_style: 'curved' },
+            });
+            jm.show(MIND_DATA);
+            jm.set_relations(relations);
+            jm.add_event_listener(() => render_panels());
+            render_panels();
+        }
+
+        function apply_relations(next) {
+            const error = document.getElementById('rel_error');
+            try {
+                jm.set_relations(next);
+                relations = jm.get_relations();
+                error.textContent = '';
+            } catch (e) {
+                error.textContent = e.message;
+            }
+            render_panels();
+        }
+
+        function render_panels() {
+            if (!jm) {
+                return;
+            }
+            const list = document.getElementById('relation_list');
+            list.innerHTML = '';
+            for (const r of jm.get_relations()) {
+                const li = document.createElement('li');
+                const label = document.createElement('span');
+                label.textContent = `${r.id}: ${r.from} → ${r.to}`;
+                const del = document.createElement('button');
+                del.textContent = 'remove';
+                del.onclick = () => apply_relations(relations.filter(x => x.id !== r.id));
+                li.appendChild(label);
+                li.appendChild(del);
+                list.appendChild(li);
+            }
+            document.getElementById('relations_json').textContent = JSON.stringify(
+                jm.get_relations(),
+                null,
+                1
+            );
+            document.getElementById('relation_layout_json').textContent = JSON.stringify(
+                jm.get_relation_layout(),
+                null,
+                1
+            );
+        }
+
+        document.querySelectorAll('input[name="engine"]').forEach(radio => {
+            radio.addEventListener('change', create_jm);
+        });
+
+        document.getElementById('theme').addEventListener('change', e => {
+            jm.set_theme(e.target.value || null);
+            // re-measure the theme itself after the style change, then refresh
+            requestAnimationFrame(() => {
+                for (const id of Object.keys(jm.mind.nodes)) {
+                    jm.view.update_node(jm.get_node(id));
+                }
+                jm.layout.layout();
+                jm.view.show(false);
+                render_panels();
+            });
+        });
+
+        document.getElementById('btn_collapse_all').onclick = () => jm.collapse_all();
+        document.getElementById('btn_expand_all').onclick = () => jm.expand_all();
+        document.getElementById('btn_toggle_a').onclick = () => jm.toggle_node('a');
+        document.getElementById('btn_toggle_b').onclick = () => jm.toggle_node('b');
+
+        document.getElementById('btn_add_rel').onclick = () => {
+            const id = document.getElementById('rel_id').value.trim();
+            const from = document.getElementById('rel_from').value.trim();
+            const to = document.getElementById('rel_to').value.trim();
+            apply_relations([...relations, { id, from, to }]);
+        };
+
+        create_jm();
+    </script>
+</body>
+</html>

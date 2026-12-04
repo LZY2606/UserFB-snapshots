@@ -9,6 +9,13 @@
 import { $ } from './jsmind.dom.js';
 import { logger } from './jsmind.common.js';
 
+/** Color of relation lines between branches. */
+const RELATION_LINE_COLOR = '#8b5cf6';
+/** Width of relation lines in pixels. */
+const RELATION_LINE_WIDTH = 2;
+/** Length of the relation line arrow head in pixels. */
+const RELATION_ARROW_SIZE = 9;
+
 /**
  * SVG-based graph renderer.
  */
@@ -30,6 +37,25 @@ class SvgGraph {
             curved: this._bezier_to,
         };
         this.init_line_render();
+        this._init_relation_arrow_marker();
+    }
+    /** Define the arrow head marker used by relation lines. */
+    _init_relation_arrow_marker() {
+        var defs = SvgGraph.c('defs');
+        var marker = SvgGraph.c('marker');
+        marker.setAttribute('id', 'jsmind-relation-arrow');
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('refX', '9');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('markerWidth', '7');
+        marker.setAttribute('markerHeight', '7');
+        marker.setAttribute('orient', 'auto-start-reverse');
+        var arrow = SvgGraph.c('path');
+        arrow.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+        arrow.setAttribute('fill', RELATION_LINE_COLOR);
+        marker.appendChild(arrow);
+        defs.appendChild(marker);
+        this.e_svg.appendChild(defs);
     }
     /** @param {string} tag */
     static c(tag) {
@@ -87,6 +113,29 @@ class SvgGraph {
             pin.y + offset.y,
             pout.x + offset.x,
             pout.y + offset.y
+        );
+    }
+    /**
+     * Draw a directed relation line with an arrow head at the end point.
+     * @param {{x:number,y:number}} start - Start point in layout coordinates
+     * @param {{x:number,y:number}} end - End point in layout coordinates
+     * @param {{x:number,y:number}} offset - View offset, applied here only
+     */
+    draw_relation_line(start, end, offset) {
+        var line = SvgGraph.c('path');
+        line.setAttribute('stroke', RELATION_LINE_COLOR);
+        line.setAttribute('stroke-width', RELATION_LINE_WIDTH);
+        line.setAttribute('fill', 'transparent');
+        line.setAttribute('marker-end', 'url(#jsmind-relation-arrow)');
+        line.setAttribute('pointer-events', 'none');
+        this.lines.push(line);
+        this.e_svg.appendChild(line);
+        this.drawing(
+            line,
+            start.x + offset.x,
+            start.y + offset.y,
+            end.x + offset.x,
+            end.y + offset.y
         );
     }
 
@@ -217,6 +266,38 @@ class CanvasGraph {
         ctx.lineWidth = this.opts.line_width;
         ctx.lineCap = 'round';
         this.drawing(ctx, pin.x + offset.x, pin.y + offset.y, pout.x + offset.x, pout.y + offset.y);
+    }
+    /**
+     * Draw a directed relation line with an arrow head at the end point.
+     * @param {{x:number,y:number}} start - Start point in layout coordinates
+     * @param {{x:number,y:number}} end - End point in layout coordinates
+     * @param {{x:number,y:number}} offset - View offset, applied here only
+     */
+    draw_relation_line(start, end, offset) {
+        var ctx = this.canvas_ctx;
+        var x1 = start.x + offset.x;
+        var y1 = start.y + offset.y;
+        var x2 = end.x + offset.x;
+        var y2 = end.y + offset.y;
+        ctx.strokeStyle = RELATION_LINE_COLOR;
+        ctx.fillStyle = RELATION_LINE_COLOR;
+        ctx.lineWidth = RELATION_LINE_WIDTH;
+        ctx.lineCap = 'round';
+        this.drawing(ctx, x1, y1, x2, y2);
+        var angle = Math.atan2(y2 - y1, x2 - x1);
+        var spread = Math.PI / 7;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+            x2 - RELATION_ARROW_SIZE * Math.cos(angle - spread),
+            y2 - RELATION_ARROW_SIZE * Math.sin(angle - spread)
+        );
+        ctx.lineTo(
+            x2 - RELATION_ARROW_SIZE * Math.cos(angle + spread),
+            y2 - RELATION_ARROW_SIZE * Math.sin(angle + spread)
+        );
+        ctx.closePath();
+        ctx.fill();
     }
     /** @param {CanvasRenderingContext2D} dest_canvas_ctx @param {(()=>void)=} callback */
     copy_to(dest_canvas_ctx, callback) {

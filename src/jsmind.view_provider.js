@@ -9,6 +9,7 @@ import { logger, EventType } from './jsmind.common.js';
 import { $ } from './jsmind.dom.js';
 import { init_graph } from './jsmind.graph.js';
 import { util } from './jsmind.util.js';
+import { RELATION_ROW_HEIGHT } from './jsmind.layout_provider.js';
 
 export class ViewProvider {
     /**
@@ -569,6 +570,43 @@ export class ViewProvider {
             node_element.style.visibility = 'visible';
             this._show_expander(node, view_offset);
         }
+        this._show_relation_ports(view_offset);
+    }
+    /**
+     * Render relation port rows below the node bodies. Each visible
+     * aggregated relation group occupies one real DOM row showing the
+     * number of original relations it carries.
+     * @param {{x:number,y:number}} view_offset
+     */
+    _show_relation_ports(view_offset) {
+        if (!this.e_relation_ports || !this.e_relation_ports.parentNode) {
+            this.e_relation_ports = $.c('jmrelations');
+            this.e_nodes.appendChild(this.e_relation_ports);
+        }
+        this.e_relation_ports.innerHTML = '';
+        var relation_layout = this.layout.get_relation_layout();
+        var nodes = this.jm.mind.nodes;
+        for (var i = 0; i < relation_layout.nodes.length; i++) {
+            var node_info = relation_layout.nodes[i];
+            if (node_info.rows.length === 0) {
+                continue;
+            }
+            var node = nodes[node_info.id];
+            var p = this.layout.get_node_point(node);
+            var width = node._data.view.width;
+            for (var r = 0; r < node_info.rows.length; r++) {
+                var row = node_info.rows[r];
+                var outgoing = row.from === node_info.id;
+                var e = $.c('jmrelationport');
+                e.className = outgoing ? 'out' : 'in';
+                e.style.left = view_offset.x + p.x + 'px';
+                e.style.top =
+                    view_offset.y + p.y + node_info.baseHeight + RELATION_ROW_HEIGHT * r + 'px';
+                e.style.width = width + 'px';
+                $.t(e, (outgoing ? '→ ' : '← ') + row.ids.length);
+                this.e_relation_ports.appendChild(e);
+            }
+        }
     }
     /** @param {import('./jsmind.node.js').Node} node @param {{x:number,y:number}} view_offset */
     _show_expander(node, view_offset) {
@@ -721,6 +759,17 @@ export class ViewProvider {
             pout = this.layout.get_node_point_out(node.parent);
             color = node.data['leading-line-color'];
             this.graph.draw_line(pout, pin, _offset, color);
+        }
+        this._show_relation_lines(_offset);
+    }
+    /**
+     * Draw directed relation lines after the tree edges.
+     * @param {{x:number,y:number}} offset - View offset
+     */
+    _show_relation_lines(offset) {
+        var groups = this.layout.get_relation_layout().groups;
+        for (var i = 0; i < groups.length; i++) {
+            this.graph.draw_relation_line(groups[i].start, groups[i].end, offset);
         }
     }
     // Drag the whole mind map with your mouse, when it's larger that the container

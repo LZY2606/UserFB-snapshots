@@ -7,6 +7,19 @@
  */
 import { logger, Direction, EventType } from './jsmind.common.js';
 
+/** Fixed height in pixels of one relation port row below a node. */
+export const RELATION_ROW_HEIGHT = 12;
+
+/**
+ * Compare two strings by UTF-16 code unit order.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function _code_unit_compare(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export class LayoutProvider {
     /**
      * Layout engine for positioning nodes and lines.
@@ -20,6 +33,11 @@ export class LayoutProvider {
         this.bounds = null;
 
         this.cache_valid = false;
+
+        /** @type {Array<{from:string, to:string, ids:string[]}>} visible relation groups, sorted by (from, to) */
+        this.relation_groups = [];
+        /** @type {Record<string, Array<{from:string, to:string, ids:string[]}>>} port rows per visible node id */
+        this.relation_rows = {};
     }
     /** Initialize layout provider. */
     init() {
@@ -29,6 +47,8 @@ export class LayoutProvider {
     reset() {
         logger.debug('layout.reset');
         this.bounds = { n: 0, s: 0, w: 0, e: 0 };
+        this.relation_groups = [];
+        this.relation_rows = {};
     }
     /**
      * Decide the next child's direction for a parent node.
@@ -54,8 +74,201 @@ export class LayoutProvider {
     /** Perform layout and offsets recalculation. */
     layout() {
         logger.debug('layout.layout');
+        this._sync_relations();
         this.layout_direction();
         this.layout_offset();
+    }
+    /**
+     * Recompute relation port rows and apply the extra port height to nodes.
+     * Must run before any offset calculation, including the partial
+     * collapse/expand fast path.
+     * @private
+     */
+    _sync_relations() {
+        this._compute_relation_ports();
+        this._sync_relation_node_heights();
+    }
+    /**
+     * Group relations by their visible endpoint proxies, in code unit order.
+     * @private
+     */
+    _compute_relation_ports() {
+        var groups = [];
+        var rows = {};
+        this.relation_groups = groups;
+        this.relation_rows = rows;
+        var mind = this.jm.mind;
+        if (!mind || !mind.relations || mind.relations.length === 0) {
+            return;
+        }
+        var group_map = {};
+        for (var i = 0; i < mind.relations.length; i++) {
+            var relation = mind.relations[i];
+            var from_node = this._visible_relation_endpoint(mind.nodes[relation.from]);
+            var to_node = this._visible_relation_endpoint(mind.nodes[relation.to]);
+            if (!from_node || !to_node || from_node.id === to_node.id) {
+                // both endpoints collapse to the same visible node: hidden for now
+                continue;
+            }
+            var key = from_node.id + '' + to_node.id;
+            var group = group_map[key];
+            if (!group) {
+                group = { from: from_node.id, to: to_node.id, ids: [] };
+                group_map[key] = group;
+                groups.push(group);
+            }
+            group.ids.push(relation.id);
+        }
+        groups.sort(function (g1, g2) {
+            return (
+                _code_unit_compare(g1.from, g2.from) || _code_unit_compare(g1.to, g2.to)
+            );
+        });
+        for (var j = 0; j < groups.length; j++) {
+            var g = groups[j];
+            g.ids.sort(_code_unit_compare);
+            var from_rows = rows[g.from] || (rows[g.from] = []);
+            g._from_row = from_rows.length;
+            from_rows.push(g);
+            var to_rows = rows[g.to] || (rows[g.to] = []);
+            g._to_row = to_rows.length;
+            to_rows.push(g);
+        }
+    }
+    /**
+     * Resolve the visible endpoint of a relation: the node itself when visible,
+     * otherwise the first expanded=false ancestor on the path from the root.
+     * @private
+     * @param {import('./jsmind.node.js').Node} node
+     * @returns {import('./jsmind.node.js').Node | null}
+     */
+    _visible_relation_endpoint(node) {
+        if (!node) {
+            return null;
+        }
+        var endpoint = node;
+        var current = node.parent;
+        while (!!current) {
+            if (current.expanded === false) {
+                endpoint = current;
+            }
+            current = current.parent;
+        }
+        return endpoint;
+    }
+    /**
+     * Apply port row heights to node view data. The theme-measured height is
+     * kept as base_height; the effective height is base_height + 12 * rows.
+     * Re-measurement (theme change, topic update) is detected and becomes the
+     * new base height, so heights never accumulate across refreshes.
+     * @private
+     */
+    _sync_relation_node_heights() {
+        var mind = this.jm.mind;
+        if (!mind) {
+            return;
+        }
+        var nodes = mind.nodes;
+        for (var node_id in nodes) {
+            var view_data = nodes[node_id]._data.view;
+            if (!view_data) {
+                continue;
+            }
+            var rows = this.relation_rows[node_id];
+            var extra = rows ? rows.length * RELATION_ROW_HEIGHT : 0;
+            if (view_data._relation_adjusted) {
+                if (view_data.height !== view_data._relation_height) {
+                    // height was re-measured outside the layout: new base height
+                    view_data.base_height = view_data.height;
+                }
+                view_data.height = view_data.base_height + extra;
+                if (extra === 0) {
+                    view_data._relation_adjusted = false;
+                } else {
+                    view_data._relation_height = view_data.height;
+                }
+            } else if (extra > 0) {
+                view_data.base_height = view_data.height;
+                view_data.height = view_data.base_height + extra;
+                view_data._relation_adjusted = true;
+                view_data._relation_height = view_data.height;
+            }
+        }
+    }
+    /**
+     * Get the theme-measured height of a node, without relation port rows.
+     * @private
+     * @param {import('./jsmind.node.js').Node} node
+     * @returns {number}
+     */
+    _node_base_height(node) {
+        var view_data = node._data.view;
+        return view_data._relation_adjusted ? view_data.base_height : view_data.height;
+    }
+    /**
+     * Get the current relation layout: aggregated visible groups with line
+     * endpoints in layout coordinates (same coordinate space as
+     * get_node_point_in; the view offset is only added at draw time), plus
+     * the port rows of every visible node.
+     * @returns {{groups: Array<{from:string, to:string, ids:string[], start:{x:number,y:number}, end:{x:number,y:number}}>, nodes: Array<{id:string, baseHeight:number, height:number, rows:Array<{from:string, to:string, ids:string[]}>}>}}
+     */
+    get_relation_layout() {
+        this._compute_relation_ports();
+        var mind = this.jm.mind;
+        var result = { groups: [], nodes: [] };
+        if (!mind) {
+            return result;
+        }
+        for (var i = 0; i < this.relation_groups.length; i++) {
+            var g = this.relation_groups[i];
+            var from_node = mind.nodes[g.from];
+            var to_node = mind.nodes[g.to];
+            var point_from = this.get_node_point(from_node);
+            var point_to = this.get_node_point(to_node);
+            var width_from = from_node._data.view.width;
+            var width_to = to_node._data.view.width;
+            var center_from = point_from.x + width_from / 2;
+            var center_to = point_to.x + width_to / 2;
+            result.groups.push({
+                from: g.from,
+                to: g.to,
+                ids: g.ids.slice(),
+                start: {
+                    x: center_to < center_from ? point_from.x : point_from.x + width_from,
+                    y:
+                        point_from.y +
+                        this._node_base_height(from_node) +
+                        RELATION_ROW_HEIGHT * (g._from_row + 0.5),
+                },
+                end: {
+                    x: center_from <= center_to ? point_to.x : point_to.x + width_to,
+                    y:
+                        point_to.y +
+                        this._node_base_height(to_node) +
+                        RELATION_ROW_HEIGHT * (g._to_row + 0.5),
+                },
+            });
+        }
+        var nodes = mind.nodes;
+        for (var node_id in nodes) {
+            var node = nodes[node_id];
+            if (!this.is_visible(node)) {
+                continue;
+            }
+            var rows = this.relation_rows[node_id] || [];
+            result.nodes.push({
+                id: node_id,
+                baseHeight: this._node_base_height(node),
+                height: node._data.view.height,
+                rows: rows.map(function (g) {
+                    return { from: g.from, to: g.to, ids: g.ids.slice() };
+                }),
+            });
+        }
+        result.nodes.sort(function (n1, n2) {
+            return _code_unit_compare(n1.id, n2.id);
+        });
+        return result;
     }
     /** Calculate and set direction for all nodes. */
     layout_direction() {
@@ -492,6 +705,7 @@ export class LayoutProvider {
     part_layout(node) {
         var root = this.jm.mind.root;
         if (!!root) {
+            this._sync_relations();
             var root_layout_data = root._data.layout;
             if (node.isroot) {
                 root_layout_data.outer_height_right = this._layout_offset_subnodes_height(

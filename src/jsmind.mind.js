@@ -26,6 +26,73 @@ export class Mind {
         this.selected = null;
         /** @type {Record<string, Node>} */
         this.nodes = {};
+        /** @type {Array<{id:string, from:string, to:string}>} */
+        this.relations = [];
+    }
+    /**
+     * Replace the whole relation set. Relations are directed edges between
+     * existing nodes and survive collapse/expand of their endpoints.
+     * @param {Array<{id:string, from:string, to:string}>} relations
+     * @throws {Error} if any relation is invalid; the current set is left untouched
+     */
+    set_relations(relations) {
+        if (!Array.isArray(relations)) {
+            throw new Error('relations must be an array');
+        }
+        var next = [];
+        var ids = {};
+        for (var i = 0; i < relations.length; i++) {
+            var r = relations[i];
+            if (
+                !r ||
+                typeof r.id !== 'string' ||
+                r.id.length === 0 ||
+                typeof r.from !== 'string' ||
+                r.from.length === 0 ||
+                typeof r.to !== 'string' ||
+                r.to.length === 0
+            ) {
+                throw new Error('invalid relation at index ' + i + ': id, from and to must be non-empty strings');
+            }
+            if (r.id in ids) {
+                throw new Error("duplicate relation id '" + r.id + "'");
+            }
+            if (r.from === r.to) {
+                throw new Error("relation '" + r.id + "' must connect two different nodes");
+            }
+            if (!(r.from in this.nodes)) {
+                throw new Error("relation '" + r.id + "': node[id=" + r.from + '] can not be found');
+            }
+            if (!(r.to in this.nodes)) {
+                throw new Error("relation '" + r.id + "': node[id=" + r.to + '] can not be found');
+            }
+            ids[r.id] = true;
+            next.push({ id: r.id, from: r.from, to: r.to });
+        }
+        this.relations = next;
+    }
+    /**
+     * Get a copy of the current relations with their original endpoints,
+     * in the order they were passed to set_relations.
+     * @returns {Array<{id:string, from:string, to:string}>}
+     */
+    get_relations() {
+        return this.relations.map(function (r) {
+            return { id: r.id, from: r.from, to: r.to };
+        });
+    }
+    /**
+     * Drop relations whose endpoints no longer exist.
+     * @private
+     */
+    _clean_relations() {
+        if (this.relations.length === 0) {
+            return;
+        }
+        var nodes = this.nodes;
+        this.relations = this.relations.filter(function (r) {
+            return r.from in nodes && r.to in nodes;
+        });
     }
     /**
      * Get a node by id.
@@ -325,6 +392,8 @@ export class Mind {
         }
         // remove from global nodes
         delete this.nodes[node.id];
+        // drop relations that referenced the removed subtree
+        this._clean_relations();
         // clean all properties
         for (var k in node) {
             delete node[k];

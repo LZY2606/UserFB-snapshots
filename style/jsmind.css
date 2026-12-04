@@ -102,6 +102,27 @@ jmexpander:hover {
     border-color: #000;
 }
 
+/* relation port rows below node bodies */
+jmrelations {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+}
+jmrelationport {
+    position: absolute;
+    display: block;
+    height: 12px;
+    line-height: 12px;
+    font-size: 9px;
+    font-family: Verdana, Arial, Helvetica, sans-serif;
+    color: #8b5cf6;
+    text-align: center;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+}
+
 @media screen and (max-device-width: 1024px) {
     jmnode {
         padding: 5px;
