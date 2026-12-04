@@ -1,0 +1,8 @@
+[
+  {"id":"rebind_top","op":"rebind","moduleId":"top","version":1,"changes":[{"nodeId":"x","fullId":"m@2"}]},
+  {"id":"cmp_top","op":"compare","old":"top@1","new":"top@2"},
+  {"id":"eval_top2","op":"eval","full":"top@2","input":{"a":true,"b":false}},
+  {"id":"rebind_bad","op":"rebind","moduleId":"host","version":1,"changes":[{"nodeId":"z","fullId":"q@2"}]},
+  {"id":"host_unchanged","op":"eval","full":"host@1","input":{"a":true,"b":false}},
+  {"id":"rebind_cycle","op":"rebind","moduleId":"top","version":1,"changes":[{"nodeId":"x","fullId":"m@2"},{"nodeId":"y","fullId":"m@2"}]}
+]

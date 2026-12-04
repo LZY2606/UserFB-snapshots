@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>层级布尔模块编辑器</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>层级布尔模块编辑器</h1>
+  <div class="hint">门限 AND / OR / NOT / XOR · 端口按稳定 ID 连接 · 版本不可变 · 纯标准库实现</div>
+</header>
+<main>
+  <aside id="sidebar">
+    <section>
+      <h2>模块库 <button id="btnReset" class="small" title="恢复内置示例库">重置示例</button></h2>
+      <div id="library"></div>
+    </section>
+    <section>
+      <h2>草稿</h2>
+      <div id="draftMeta" class="muted">尚未打开模块</div>
+      <div class="row">
+        <button id="btnNewModule">新建模块草稿</button>
+        <button id="btnReload" class="small">放弃修改重载</button>
+      </div>
+    </section>
+    <section>
+      <h2>添加</h2>
+      <div class="row wrap">
+        <button data-gate="AND">AND</button>
+        <button data-gate="OR">OR</button>
+        <button data-gate="NOT">NOT</button>
+        <button data-gate="XOR">XOR</button>
+      </div>
+      <div class="row wrap">
+        <button id="btnAddInPort">加输入端口</button>
+        <button id="btnAddOutPort">加输出端口</button>
+      </div>
+      <div class="row">
+        <select id="instanceSelect"></select>
+        <button id="btnAddInstance">加实例</button>
+      </div>
+    </section>
+    <section>
+      <h2>选中对象</h2>
+      <div id="inspector" class="muted">点击节点 / 连线 / 端口查看</div>
+      <button id="btnDelete" class="danger" hidden>删除选中</button>
+    </section>
+    <section>
+      <h2>实例换版（原子提交）</h2>
+      <div id="rebindList" class="muted">草稿中的实例会列在这里</div>
+      <button id="btnRebind" class="primary">检查并整次提交换版</button>
+    </section>
+  </aside>
+
+  <section id="canvasWrap">
+    <div id="wireHint" class="muted">先点一个输出引脚，再点一个输入引脚即可连线；再点一次输出引脚取消。</div>
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="row">
+      <button id="btnCommit" class="primary">提交为新版本</button>
+      <span id="draftStatus" class="muted"></span>
+    </div>
+    <div id="problems"></div>
+  </section>
+
+  <aside id="rightbar">
+    <section>
+      <h2>根版本等价比较</h2>
+      <label>旧版 <select id="cmpOld"></select></label>
+      <label>新版 <select id="cmpNew"></select></label>
+      <button id="btnCompare" class="primary">比较（穷举 2ⁿ）</button>
+      <div id="compareResult"></div>
+    </section>
+    <section>
+      <h2>单向量求值</h2>
+      <label>版本 <select id="evalVersion"></select></label>
+      <div id="evalInputs"></div>
+      <button id="btnEval">求值</button>
+      <div id="evalResult"></div>
+    </section>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

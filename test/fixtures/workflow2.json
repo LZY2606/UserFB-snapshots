@@ -1,0 +1,18 @@
+[
+  {"id":"incompat","op":"compare","old":"q@1","new":"q@2"},
+  {"id":"xor3","op":"commit","version":{
+    "moduleId":"xor3",
+    "ports":[{"id":"a","name":"a","dir":"in"},{"id":"b","name":"b","dir":"in"},{"id":"c","name":"c","dir":"in"},{"id":"y","name":"y","dir":"out"}],
+    "nodes":[{"id":"x1","kind":"gate","gate":"XOR","pos":{"x":1,"y":1}},{"id":"x2","kind":"gate","gate":"XOR","pos":{"x":2,"y":2}}],
+    "wires":[
+      {"srcNode":"","srcPort":"a","dstNode":"x1","dstPort":"in1"},
+      {"srcNode":"","srcPort":"b","dstNode":"x1","dstPort":"in2"},
+      {"srcNode":"x1","srcPort":"out","dstNode":"x2","dstPort":"in1"},
+      {"srcNode":"","srcPort":"c","dstNode":"x2","dstPort":"in2"},
+      {"srcNode":"x2","srcPort":"out","dstNode":"","dstPort":"y"}
+    ]
+  }},
+  {"id":"xor3eval","op":"eval","full":"xor3@1","input":{"a":true,"b":false,"c":true}},
+  {"id":"batch_rebind","op":"rebind","moduleId":"top","version":1,"changes":[{"nodeId":"x","fullId":"m@2"},{"nodeId":"y","fullId":"q@2"}]},
+  {"id":"lib_after","op":"library"}
+]
