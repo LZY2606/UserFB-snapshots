@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "monitor_scale": [
+          1,
+          2
+        ],
+        "rect": [
+          100,
+          50,
+          400,
+          300
+        ],
+        "roundtrips": 10
+      },
+      "expected": "逻辑矩形仍为100,50,400,300"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "group_min_widths": [
+          250,
+          250,
+          250
+        ],
+        "available_width": 600
+      },
+      "expected": "各窗不小于250，组允许横向滚动"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "saved_monitor": "gone",
+        "group": [
+          "left",
+          "right"
+        ],
+        "primary": "m1"
+      },
+      "expected": "整组迁到m1，不拆散到不同屏"
+    }
+  ]
+}
