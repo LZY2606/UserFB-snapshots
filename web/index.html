@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <!-- 布局视口决定文档尺寸；viewport-fit=cover 启用安全区；resizes-visual 让键盘
+       以收缩可视视口的方式呈现，与面板的显式模型一致；控制器对两种模式都自适应。 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <meta name="description" content="移动应用壳：布局/可视视口锚定、内层滚动表单、软键盘与工具栏收缩补偿，含显式视口模型重放面板与 visualViewport 真实观测。">
+  <title>视口锚定工作台 · 移动应用壳</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="modulepreload" href="js/viewport-core.mjs">
+  <!-- 真实设备观测走 window.visualViewport + DOM 矩形（js/app.mjs）；
+       面板内的键盘/旋转/安全区重放走显式模型（js/sim-scenarios.mjs），两者分开标记。 -->
+</head>
+<body>
+  <div id="app" data-toolbar="expanded" data-panel="closed">
+    <!-- ============ 固定顶部工具栏 ============ -->
+    <header id="topBar" class="topbar">
+      <div class="topbar-inner">
+        <button type="button" id="btnPanel" class="btn btn-ghost btn-sm" aria-controls="vpPanel" aria-expanded="false">
+          <span aria-hidden="true">▦</span> 视口模型
+        </button>
+        <h1 class="app-title">锚定工作台</h1>
+        <span id="anchorChip" class="anchor-chip" hidden>⚑ <b id="anchorChipId"></b></span>
+        <button type="button" id="btnCollapse" class="btn btn-ghost btn-sm" title="收缩顶部工具栏">
+          <span aria-hidden="true">⌃</span> 收缩
+        </button>
+      </div>
+    </header>
+
+    <button type="button" id="toolbarRestore" class="toolbar-restore" hidden>
+      <span aria-hidden="true">⌄</span> 展开工具栏
+    </button>
+
+    <!-- ============ 长内容区（外层可滚动容器） ============ -->
+    <main id="pageScroll" class="page-scroll" aria-label="长内容阅读区">
+      <div class="page-inner">
+        <section class="hero card">
+          <p class="eyebrow">Go 本地服务 · 原生浏览器 · 无布局框架</p>
+          <h2>软键盘弹出时，底部编辑框不再被遮住</h2>
+          <p>
+            本壳包含长内容区、固定工具栏、<strong>内层滚动表单</strong>与底部操作条。
+            焦点光标矩形始终换算到布局视口坐标并留在安全显露区内：
+            先消费最内层容器的滚动余量，不足再向外层传递；连续事件合并为一次基于最新布局的调整。
+          </p>
+          <p class="hint">桌面验证：打开开发者工具 → 设备工具栏 → 选择 390×844（iPhone 14）并刷新；真实手机访问 Go 服务的局域网地址。</p>
+        </section>
+
+        <section class="read-block card" data-anchor="reading-anchor-1">
+          <div class="read-head">
+            <h3>第一章 · 布局视口与可视视口</h3>
+            <button type="button" class="mini-btn anchor-set" data-anchor-set="reading-anchor-1">⚑ 设为阅读锚点</button>
+          </div>
+          <p>布局视口（layout viewport）决定文档的布局尺寸，也就是 <code>document.documentElement.clientWidth/Height</code> 所描述的初始包含块；页面的长内容、固定工具栏与底部操作条都以它为坐标系。可视视口（visual viewport）是用户当前真正能看到的范围，软键盘、双指缩放与浏览器地址栏收缩都会改变它，<code>visualViewport.offsetTop/offsetLeft/width/height</code> 给出它在布局视口坐标系中的位置与大小。</p>
+          <p>所有观测首先换算到布局视口 CSS 逻辑像素：<code>getBoundingClientRect()</code> 与光标 Range 矩形本就处在该坐标系；再用可视视口矩形、<code>env(safe-area-inset-*)</code> 安全区以及顶/底固定条的矩形取交集，得到焦点光标允许停留的安全显露矩形。</p>
+          <p>当光标底边超出安全底边时，规划器计算最小位移；滚动链按「最内层可滚容器 → 外层长内容区」排列，内层在当前方向上还有多少余量就先消费多少，剩余量才传给外层。当前已经可见时位移为 0，绝不进行多余滚动。</p>
+        </section>
+
+        <!-- ============ 内层滚动表单 ============ -->
+        <section class="form-card" aria-labelledby="formTitle">
+          <div class="form-card-head">
+            <h3 id="formTitle">内层滚动表单</h3>
+            <p>表单本身在 <code>#formScroll</code> 内独立滚动（max-height 受限）。请聚焦最下方的「备注」多行框，或逐个切换字段，观察面板中的坐标与滚动增量。</p>
+          </div>
+          <div id="formScroll" class="form-scroll" tabindex="-1" aria-label="内层滚动表单容器">
+            <form id="demoForm" novalidate>
+              <div class="field">
+                <label for="f-name">姓名</label>
+                <input id="f-name" name="name" type="text" autocomplete="name" placeholder="例如：林晓" value="林晓">
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label for="f-phone">手机号</label>
+                  <input id="f-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="13800000000">
+                </div>
+                <div class="field">
+                  <label for="f-email">邮箱</label>
+                  <input id="f-email" name="email" type="email" autocomplete="email" placeholder="name@example.com">
+                </div>
+              </div>
+              <div class="field">
+                <label for="f-city">所在城市</label>
+                <input id="f-city" name="city" type="text" autocomplete="address-level2" placeholder="杭州">
+              </div>
+              <div class="field">
+                <label for="f-address">详细地址</label>
+                <input id="f-address" name="address" type="text" autocomplete="street-address" placeholder="街道、门牌号、楼层">
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label for="f-type">工单类型</label>
+                  <select id="f-type" name="type">
+                    <option>功能建议</option>
+                    <option selected>视口锚定问题</option>
+                    <option>数据同步</option>
+                    <option>其他</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-budget">预估预算（元）</label>
+                  <input id="f-budget" name="budget" type="number" inputmode="decimal" min="0" step="100" placeholder="0">
+                </div>
+              </div>
+              <div class="field">
+                <label for="f-channel">常用设备</label>
+                <div class="check-row" id="f-channel">
+                  <label class="check"><input type="checkbox" name="channel" value="ios" checked> iPhone</label>
+                  <label class="check"><input type="checkbox" name="channel" value="android"> Android</label>
+                  <label class="check"><input type="checkbox" name="channel" value="desktop"> 桌面浏览器</label>
+                </div>
+              </div>
+              <div class="field">
+                <label for="f-rating">体验评分</label>
+                <div class="check-row" id="f-rating">
+                  <label class="check"><input type="radio" name="rating" value="5" checked> 5 分</label>
+                  <label class="check"><input type="radio" name="rating" value="4"> 4 分</label>
+                  <label class="check"><input type="radio" name="rating" value="3"> 3 分</label>
+                </div>
+              </div>
+              <div class="field">
+                <label for="f-note">备注（最底部字段，重点观察）</label>
+                <textarea id="f-note" name="note" rows="5" placeholder="聚焦这里并输入多行文字，软键盘弹出后光标矩形应保持在安全显露区内，且不被底部操作条遮住。">这是一段较长的备注内容。
+第一行：验证内层容器先滚动。
+第二行：内层余量不足时，剩余位移传给外层长内容区。
+第三行：连续 resize 与焦点切换只合并执行一次。
+第四行：坐标与增量可在视口模型面板中核对。</textarea>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="read-block card" data-anchor="reading-anchor-2">
+          <div class="read-head">
+            <h3>第二章 · 内层优先与余量外溢</h3>
+            <button type="button" class="mini-btn anchor-set" data-anchor-set="reading-anchor-2">⚑ 设为阅读锚点</button>
+          </div>
+          <p>调整器每次刷新都从环境读取最新快照：光标矩形、安全矩形以及链上每个容器当前的 <code>scrollTop / scrollHeight / clientHeight</code>。规划器返回每一级的绝对目标位置，写入时直接赋值 <code>el.scrollTop = to</code>，而不是在旧值上反复 <code>scrollBy</code> 补偿——这从根上避免了事件连发时补偿被重复累加。</p>
+          <p>你可以把某段内容标记为阅读锚点。纯布局变化（工具栏收缩、旋转、安全区变化）发生时，若锚点仍在安全区内则调整量为 0；只有真正越界才按最小位移修正，用户已经选定的阅读位置不会被重置到顶部或被强行带走。</p>
+          <p>面板中的「键盘弹出」重放精确复现了用例数值：光标底边 480、安全底边 450、内层仅剩 20px 余量，于是内层滚动 20、外层再滚动 10，光标最终落在 450。该场景与 <code>materials/cases.json</code> 的 normal 用例由 <code>test/checks.mjs</code> 自动断言。</p>
+        </section>
+
+        <section class="read-block card" data-anchor="reading-anchor-3">
+          <div class="read-head">
+            <h3>第三章 · 合并调度与观测分级</h3>
+            <button type="button" class="mini-btn anchor-set" data-anchor-set="reading-anchor-3">⚑ 设为阅读锚点</button>
+          </div>
+          <p>连续的 <code>resize</code>、<code>scroll</code>、<code>focusin</code> 都会调用同一个 <code>request(reason)</code>：同一帧内只登记一次刷新，待执行的理由与最新几何以最后一次为准；下一帧只做一次测量、一次规划、一组绝对写入，并产出一条带完整坐标的轨迹记录。</p>
+          <p>面板把观测严格分成两列：<span class="src-badge src-sim">模拟 SIM</span> 来自显式视口模型脚本（键盘高度、工具栏高度、旋转、安全区均可调），<span class="src-badge src-real">真实 REAL</span> 来自真实浏览器的 <code>visualViewport</code> 与 DOM 矩形。两者使用同一个规划核心，但记录的 <code>source</code> 字段不同，模拟数据永远不会被标记成真实设备结果；真实记录还会 POST 给 Go 服务的 <code>/api/receipts</code> 留档。</p>
+          <div id="fillerReading" class="filler-reading" aria-hidden="false"></div>
+        </section>
+      </div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- ============ 底部操作条（固定，参与安全矩形交集） ============ -->
+    <footer id="actionBar" class="action-bar">
+      <button type="button" id="btnReset" class="btn btn-ghost" form="demoForm">重置</button>
+      <button type="submit" id="btnSubmit" class="btn btn-primary" form="demoForm">提交操作条</button>
+    </footer>
+
+    <div id="panelBackdrop" class="panel-backdrop"></div>
+
+    <!-- ============ 显式视口模型面板 ============ -->
+    <aside id="vpPanel" class="vp-panel" role="dialog" aria-modal="false" aria-labelledby="vpPanelTitle" aria-hidden="true">
+      <div class="panel-head">
+        <h2 id="vpPanelTitle">视口模型面板</h2>
+        <button type="button" id="btnPanelClose" class="btn btn-dark btn-sm" aria-label="关闭面板">✕</button>
+      </div>
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3>观测源（严格区分）</h3>
+          <div class="source-row">
+            <span class="src-badge src-sim">模拟 SIM</span>
+            <span class="source-desc">显式模型脚本重放，坐标可复现</span>
+          </div>
+          <div class="source-row">
+            <span class="src-badge src-real" id="realApiBadge">真实 REAL</span>
+            <span class="source-desc" id="realApiDesc">检测中…</span>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3>模型坐标（布局视口 CSS px）</h3>
+          <table class="coord-table">
+            <tbody>
+              <tr><td class="k">布局视口</td><td class="v" id="mLayout">—</td></tr>
+              <tr><td class="k">可视视口 x/y/w/h</td><td class="v" id="mVisual">—</td></tr>
+              <tr><td class="k">缩放 scale</td><td class="v" id="mScale">—</td></tr>
+              <tr><td class="k">安全区 T/R/B/L</td><td class="v" id="mSafe">—</td></tr>
+              <tr><td class="k">工具栏 / 操作条高</td><td class="v" id="mChrome">—</td></tr>
+              <tr><td class="k">键盘 inset</td><td class="v" id="mKb">—</td></tr>
+              <tr><td class="k">安全显露矩形 T/B</td><td class="v" id="mSafeRect">—</td></tr>
+              <tr><td class="k">当前目标</td><td class="v" id="mTarget">—</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="panel-section">
+          <h3>场景重放（点击即合并执行一次调整）</h3>
+          <div id="scenarioGrid" class="scenario-grid"></div>
+          <p class="section-note" id="scenarioNote">选择一个场景开始重放。</p>
+          <div class="panel-actions">
+            <button type="button" id="btnMergeDemo" class="btn btn-accent btn-sm">连续事件合并演示</button>
+            <button type="button" id="btnSimReset" class="btn btn-ghost btn-sm">重置模型</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3>显式模型滑块（事件经 rAF 合并）</h3>
+          <label class="slider-row"><span>键盘高</span><input type="range" id="slKb" min="0" max="460" step="4" value="394"><span class="slider-val" id="slKbVal">394</span></label>
+          <label class="slider-row"><span>工具栏高</span><input type="range" id="slToolbar" min="0" max="80" step="2" value="56"><span class="slider-val" id="slToolbarVal">56</span></label>
+          <label class="slider-row"><span>安全顶</span><input type="range" id="slSafeT" min="0" max="60" step="1" value="0"><span class="slider-val" id="slSafeTVal">0</span></label>
+          <label class="slider-row"><span>安全底</span><input type="range" id="slSafeB" min="0" max="60" step="1" value="0"><span class="slider-val" id="slSafeBVal">0</span></label>
+          <label class="slider-row"><span>安全左右</span><input type="range" id="slSafeSide" min="0" max="60" step="1" value="0"><span class="slider-val" id="slSafeSideVal">0</span></label>
+        </section>
+
+        <section class="panel-section">
+          <h3>坐标示意图（最新一条轨迹）</h3>
+          <div class="diagram-wrap">
+            <svg id="vpDiagram" viewBox="0 0 390 844" preserveAspectRatio="xMidYMid meet" role="img" aria-label="视口坐标示意图">
+              <rect id="dgLayout" x="0" y="0" width="390" height="844" fill="none" stroke="#64748b" stroke-width="2"/>
+              <rect id="dgVisual" x="0" y="0" width="390" height="844" fill="rgba(59,130,246,0.16)" stroke="#3b82f6" stroke-width="2"/>
+              <rect id="dgToolbar" x="0" y="0" width="390" height="56" fill="rgba(245,158,11,0.28)" stroke="#f59e0b" stroke-width="2"/>
+              <rect id="dgBar" x="0" y="780" width="390" height="64" fill="rgba(239,68,68,0.22)" stroke="#ef4444" stroke-width="2"/>
+              <rect id="dgSafe" x="0" y="56" width="390" height="724" fill="none" stroke="#22c55e" stroke-width="2" stroke-dasharray="8 5"/>
+              <rect id="dgCaretBefore" x="16" y="460" width="344" height="20" fill="rgba(220,38,38,0.55)" stroke="#dc2626" stroke-width="2"/>
+              <rect id="dgCaretAfter" x="16" y="430" width="344" height="20" fill="rgba(22,163,74,0.55)" stroke="#16a34a" stroke-width="2"/>
+            </svg>
+          </div>
+          <p class="diagram-caption" id="dgCaption">尚未运行轨迹</p>
+        </section>
+
+        <section class="panel-section log-block">
+          <div class="log-head">
+            <h3>模拟观测记录</h3>
+            <button type="button" class="mini-btn" id="btnClearSim">清空</button>
+          </div>
+          <ol id="simLog" class="log-list" aria-live="polite"></ol>
+        </section>
+
+        <section class="panel-section log-block">
+          <div class="log-head">
+            <h3>真实观测记录（visualViewport）</h3>
+            <button type="button" class="mini-btn" id="btnClearReal">清空</button>
+          </div>
+          <ol id="realLog" class="log-list" aria-live="polite"></ol>
+        </section>
+
+        <section class="panel-section">
+          <div class="panel-actions">
+            <button type="button" id="btnCopyJson" class="btn btn-ghost btn-sm">复制全部记录 JSON</button>
+            <span id="copyStatus" class="copy-status"></span>
+          </div>
+          <p class="section-note">每条记录含 model / safeRect / caretBefore / plan.steps / writes / caretAfter，可逐项核对坐标与滚动增量；真实记录同时上报 Go 服务 <code>GET /api/receipts</code>。</p>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 无头浏览器自检报告（仅 #selftest 哈希下由 js/selftest.mjs 填充） -->
+  <pre id="selftest-report" class="selftest-report" hidden></pre>
+
+  <script type="module" src="js/app.mjs"></script>
+</body>
+</html>
