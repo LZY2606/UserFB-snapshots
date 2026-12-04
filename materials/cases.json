@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "html": "<p>ca<strong>fé</strong></p>",
+        "query": "CAFE"
+      },
+      "expected": "一个结果，复制原文café，最后字素含重音"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "html": "<p>ab</p><p>cd</p>",
+        "query": "abcd"
+      },
+      "expected": "无结果，块边界换行不被删除"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "request_document": "v1",
+        "current_document": "v2"
+      },
+      "expected": "迟到v1结果不画到v2"
+    }
+  ]
+}
