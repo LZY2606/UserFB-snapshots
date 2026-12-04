@@ -12,6 +12,8 @@ import ignore from '../utils/ignore';
 import unignore from '../utils/unignore';
 import cls from '../utils/cls';
 import hasSelection from '../utils/hasSelection';
+import ScopedView from './ScopedView';
+import * as scoped from '../utils/scoped';
 
 // =====================================================================================================================
 //  D E C L A R A T I O N S
@@ -45,6 +47,34 @@ const classes = stylize('StyleEditor', {
             pointerEvents: 'none',
         },
     },
+    scopeBar: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        marginBottom: 6,
+        paddingBottom: 6,
+        borderBottom: '1px solid silver',
+        flexWrap: 'wrap',
+    },
+    viewButton: {
+        font: 'inherit',
+        fontSize: '12px',
+        padding: '2px 10px',
+        border: 'solid 1px #bbb',
+        background: '#f6f6f6',
+        color: 'black',
+        cursor: 'pointer',
+        borderRadius: 3,
+    },
+    viewButtonActive: {
+        background: 'rgb(0, 116, 232)',
+        borderColor: 'rgb(0, 116, 232)',
+        color: 'white',
+    },
+    scopeBarHint: {
+        color: '#888',
+        fontSize: '11px',
+    },
 });
 let hasControlledWarning = false;
 
@@ -58,6 +88,11 @@ class StyleEditor extends React.Component {
     memoCSS = ''; // a simulation of `memoize-one`
     isControlled = false;
 
+    // Editor-owned override rules per context+selector, kept across controlled
+    // value echoes. Cleared when an external source replaces our last output.
+    scopeLedger = new Map();
+    emittedCss = null;
+
     /**
      *
      */
@@ -68,6 +103,8 @@ class StyleEditor extends React.Component {
             isEditing: false,
             hasArea: false,
             internalValue: props.defaultValue,
+            view: props.scope ? 'scope' : 'tree',
+            scopedPath: scoped.scopePath(props.scope) || [],
         };
     }
 
@@ -75,15 +112,38 @@ class StyleEditor extends React.Component {
      *
      */
     render() {
-        const {value, className, readOnly, ...other} = this.props;
-        const {isEditing, hasArea, internalValue} = this.state;
+        const {value, className, readOnly, scope, ...other} = this.props;
+        const {isEditing, hasArea, internalValue, view, scopedPath: scopedPathState} = this.state;
         delete other.outputFormats; // not used in render
 
+        const hasScope = !!scope;
         this.isControlled = checkIsControlled(this.props);
         const usedValue = this.isControlled ? value : internalValue;
 
         this.currentRules = typeof usedValue === 'string' ? this.computeRules(usedValue) : usedValue;
+        this.currentSource = typeof usedValue === 'string' ? usedValue : stringify(this.currentRules);
         const isEmpty = !this.currentRules.length;
+
+        // A source string that is not the result of our own last commit is new
+        // author input (e.g. an external controlled value): drop the ownership
+        // ledger and re-locate the context from the new text.
+        if (hasScope && this.emittedCss != null && this.currentSource !== this.emittedCss && this.scopeLedger.size) {
+            this.scopeLedger = new Map();
+        }
+
+        const scopedPath = scopedPathState || scoped.scopePath(scope) || [];
+        let scopeModel = null;
+        let scopeLedgerEntry = null;
+        if (hasScope) {
+            const scopeCtxKey = scoped.scopeContextKey(scopedPath, scope.selector);
+            scopeLedgerEntry = this.scopeLedger.get(scopeCtxKey) || null;
+            const ownedKeys = scopeLedgerEntry ? scopeLedgerEntry.decls.map((d) => d.key) : null;
+            scopeModel = scoped.buildScopeModel(
+                this.currentRules,
+                {selector: scope.selector, mediaPath: scopedPath},
+                ownedKeys,
+            );
+        }
 
         return (
             <div
@@ -97,7 +157,30 @@ class StyleEditor extends React.Component {
                     className
                 )}
             >
-                {!isEmpty && (
+                {hasScope && (
+                    <div className={classes.scopeBar} data-testid="scope-toolbar">
+                        <button
+                            type="button"
+                            data-testid="view-tree"
+                            className={cls(classes.viewButton, view === 'tree' && classes.viewButtonActive)}
+                            onClick={this.onSwitchViewTree}
+                        >
+                            规则树
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="view-scope"
+                            className={cls(classes.viewButton, view === 'scope' && classes.viewButtonActive)}
+                            onClick={this.onSwitchViewScope}
+                        >
+                            上下文覆盖
+                        </button>
+                        <span className={classes.scopeBarHint}>
+                            scope {String(scope.selector)} · mediaPath [{scopedPath.join(',')}]
+                        </span>
+                    </div>
+                )}
+                {!isEmpty && (!hasScope || view === 'tree') && (
                     <Rule
                         selector={'root'}
                         kids={this.currentRules}
@@ -117,8 +200,31 @@ class StyleEditor extends React.Component {
                         onBlur={this.onAreaBlur}
                     />
                 )}
+                {hasScope && view === 'scope' && (
+                    <ScopedView
+                        model={scopeModel}
+                        ledgerEntry={scopeLedgerEntry}
+                        onSelectPath={this.onScopeSelectPath}
+                        onCreate={this.onScopeCreate}
+                        onUpsert={this.onScopeUpsert}
+                        onRemove={this.onScopeRemove}
+                        onAdd={this.onScopeAdd}
+                    />
+                )}
             </div>
         );
+    }
+
+    /**
+     * External `scope` prop changes (a parent driving the branch) re-locate the
+     * selected media path. In-panel branch clicks only update internal state.
+     */
+    componentDidUpdate(prevProps) {
+        if (this.props.scope === prevProps.scope) return;
+        const prevKey = JSON.stringify(prevProps.scope || null);
+        const nextKey = JSON.stringify(this.props.scope || null);
+        if (prevKey === nextKey) return;
+        this.setState({scopedPath: scoped.scopePath(this.props.scope) || []});
     }
 
     /**
@@ -189,6 +295,7 @@ class StyleEditor extends React.Component {
         const {onChange} = this.props;
         if (onChange) {
             const freshBlob = computeBlobFromPayload(this.currentRules, id, payload);
+            this.emittedCss = freshBlob;
             this.announceOnChange(freshBlob);
         }
     };
@@ -241,9 +348,11 @@ class StyleEditor extends React.Component {
             // there's no need to do anything else. Our parent already has the payload from the onChange event
         } else {
             // uncontrolled
+            const endBlob = computeBlobFromPayload(this.currentRules, id, payload);
+            this.emittedCss = endBlob;
             this.setState({
                 isEditing: false,
-                internalValue: computeBlobFromPayload(this.currentRules, id, payload),
+                internalValue: endBlob,
             });
         }
     };
@@ -253,6 +362,7 @@ class StyleEditor extends React.Component {
      */
     onTick = (id, desiredTick) => {
         const freshBlob = desiredTick ? unignore(this.currentRules, id) : ignore(this.currentRules, id);
+        this.emittedCss = freshBlob;
         this.announceOnChange(freshBlob);
         if (!this.isControlled) {
             this.setState({
@@ -310,6 +420,109 @@ class StyleEditor extends React.Component {
                 internalValue: payload.selector,
             });
         }
+    };
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // S C O P E D   M E D I A - C O N T E X T   O V E R R I D E S
+    // -----------------------------------------------------------------------------------------------------------------
+
+    onSwitchViewTree = () => this.setState({view: 'tree'});
+    onSwitchViewScope = () => this.setState({view: 'scope'});
+    onScopeSelectPath = (path) => this.setState({scopedPath: path});
+
+    scopeContext = () => {
+        const scopeProp = this.props.scope || {};
+        const path = this.state.scopedPath || scoped.scopePath(scopeProp) || [];
+        const selector = scopeProp.selector;
+        return {scopeProp, path, selector, ctxKey: scoped.scopeContextKey(path, selector)};
+    };
+
+    scopeCommit = (result, ctxKey, ledgerEntry) => {
+        if (!result || !result.ok) return false;
+        this.emittedCss = result.css;
+        if (ledgerEntry) this.scopeLedger.set(ctxKey, ledgerEntry);
+        else this.scopeLedger.delete(ctxKey);
+        // Reuse the exact output pipeline as rule-tree edits.
+        this.announceOnChange(result.css);
+        if (!this.isControlled) this.setState({internalValue: result.css});
+        return true;
+    };
+
+    onScopeCreate = (row) => {
+        const ctx = this.scopeContext();
+        const ledgerEntry = this.scopeLedger.get(ctx.ctxKey) || null;
+        const entry = {
+            key: row.key,
+            name: row.name,
+            value: row.effective.value,
+            important: !!row.effective.important,
+        };
+        const result = scoped.applyScopeUpsert(
+            this.currentSource,
+            {selector: ctx.selector, mediaPath: ctx.path},
+            entry,
+            ledgerEntry ? ledgerEntry.decls : null,
+        );
+        this.scopeCommit(result, ctx.ctxKey, result.ok ? {path: ctx.path, selector: ctx.selector, decls: result.decls} : null);
+    };
+
+    onScopeUpsert = (key, patch) => {
+        const ctx = this.scopeContext();
+        const ledgerEntry = this.scopeLedger.get(ctx.ctxKey) || null;
+        let current = null;
+        if (ledgerEntry && ledgerEntry.decls) {
+            current = ledgerEntry.decls.find((d) => d.key === key) || null;
+        }
+        const entry = {
+            key,
+            name: current ? current.name : key,
+            value: patch.value != null ? patch.value : current ? current.value : '',
+            important: patch.important != null ? !!patch.important : current ? !!current.important : false,
+        };
+        const result = scoped.applyScopeUpsert(
+            this.currentSource,
+            {selector: ctx.selector, mediaPath: ctx.path},
+            entry,
+            ledgerEntry ? ledgerEntry.decls : null,
+        );
+        this.scopeCommit(result, ctx.ctxKey, result.ok ? {path: ctx.path, selector: ctx.selector, decls: result.decls} : null);
+    };
+
+    onScopeRemove = (key) => {
+        const ctx = this.scopeContext();
+        const ledgerEntry = this.scopeLedger.get(ctx.ctxKey) || null;
+        const result = scoped.applyScopeRemove(
+            this.currentSource,
+            {selector: ctx.selector, mediaPath: ctx.path},
+            key,
+            ledgerEntry ? ledgerEntry.decls : null,
+        );
+        if (!result.ok) {
+            this.scopeCommit(result, ctx.ctxKey, null);
+            return;
+        }
+        if (result.decls && result.decls.length) {
+            this.scopeCommit(result, ctx.ctxKey, {path: ctx.path, selector: ctx.selector, decls: result.decls});
+        } else {
+            // Last override withdrawn: the editor rule and its newlines are gone.
+            this.scopeLedger.delete(ctx.ctxKey);
+            this.emittedCss = result.css;
+            this.announceOnChange(result.css);
+            if (!this.isControlled) this.setState({internalValue: result.css});
+        }
+    };
+
+    onScopeAdd = (entry) => {
+        const ctx = this.scopeContext();
+        const ledgerEntry = this.scopeLedger.get(ctx.ctxKey) || null;
+        const key = scoped.propertyKey(entry.name);
+        const result = scoped.applyScopeUpsert(
+            this.currentSource,
+            {selector: ctx.selector, mediaPath: ctx.path},
+            {key, name: entry.name, value: entry.value, important: !!entry.important},
+            ledgerEntry ? ledgerEntry.decls : null,
+        );
+        this.scopeCommit(result, ctx.ctxKey, result.ok ? {path: ctx.path, selector: ctx.selector, decls: result.decls} : null);
     };
 }
 
