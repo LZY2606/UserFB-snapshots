@@ -1,6 +1,45 @@
 export type WizardNavigation = "all" | "nav" | "buttons";
 export type WizardTrigger = "next" | "prev" | "nav.forward" | "nav.backward";
 
+export interface BranchEdgeWhen {
+    field: string;
+    equals: string;
+}
+
+export interface BranchEdge {
+    to: string | null;
+    when?: BranchEdgeWhen;
+}
+
+export interface BranchStepConfig {
+    id: string;
+    dependsOn: string[];
+    next: BranchEdge[];
+}
+
+export interface BranchingConfig {
+    start: string;
+    steps: BranchStepConfig[];
+}
+
+export interface BranchCompletionReceipt {
+    prefix: string[];
+    dependencies: Record<string, string>;
+}
+
+export interface BranchDraftSnapshot {
+    version: 1;
+    values: Record<string, string>;
+    current: string;
+    completed: Record<string, BranchCompletionReceipt>;
+}
+
+export interface BranchState {
+    path: string[];
+    current: string;
+    completed: string[];
+}
+
 export interface WizardInstance {
     getCurrentStep(): number;
     getRoot(): HTMLElement;
@@ -41,6 +80,10 @@ export interface WizardI18n {
     random: string;
     already_defined: string;
     title: string;
+    branch_conflict: string;
+    branch_config: string;
+    branch_control: string;
+    branch_draft: string;
 }
 
 export interface ResolvedWizardOptions {
@@ -70,6 +113,7 @@ export interface ResolvedWizardOptions {
     prev: string;
     finish: string;
     before_step_change: BeforeStepChangeHook | null;
+    branching: BranchingConfig | null;
     highlight_type: HighlightTypeMap;
     i18n: WizardI18n;
 }

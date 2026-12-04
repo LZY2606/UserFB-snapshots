@@ -1,4 +1,5 @@
 import { DEFAULT_OPTIONS, INTERNAL_CLASSES, createOptions } from "./defaults";
+import { BranchController } from "./branch";
 import {
     addClassFromSelector,
     addClassNames,
@@ -10,6 +11,7 @@ import {
 import { validateFields } from "./validation";
 import type {
     BeforeStepChangeContext,
+    BranchingConfig,
     ResolvedWizardOptions,
     ValidationResult,
     WizardErrorDetail,
@@ -61,6 +63,7 @@ class Wizard implements ResolvedWizardOptions {
     root: HTMLElement | null;
     navEventsBound: boolean;
     buttonEventsBound: boolean;
+    branch: BranchController | null;
 
     constructor(args: WizardOptions = {}) {
         this.options = createOptions(args);
@@ -82,9 +85,14 @@ class Wizard implements ResolvedWizardOptions {
         this.root = null;
         this.navEventsBound = false;
         this.buttonEventsBound = false;
+        this.branch = null;
     }
 
     init(): void {
+        if (this.options.branching && this.options.before_step_change) {
+            throw new Error(this.i18n.branch_conflict);
+        }
+
         const wizardRoot = document.querySelector<HTMLElement>(this.wz_class);
         if (!wizardRoot) {
             throw new Error(this.i18n.empty_wz);
@@ -100,6 +108,12 @@ class Wizard implements ResolvedWizardOptions {
 
         this.root = wizardRoot;
         this.form = wizardRoot.tagName === "FORM";
+
+        if (this.options.branching) {
+            // Full configuration/DOM validation runs before any DOM mutation.
+            this.branch = new BranchController(this, this.options.branching as BranchingConfig);
+            this.branch.validateAndRegister(wizardRoot);
+        }
 
         this.decorateStructuralClasses(wizardRoot);
         wizardRoot.classList.add(this.wz_ori.replace(".", ""));
@@ -137,6 +151,13 @@ class Wizard implements ResolvedWizardOptions {
 
     reset(): void {
         const wizardRoot = this.getRoot();
+        if (this.branch) {
+            this.branch.resetView();
+            wizardRoot.dispatchEvent(new Event("wz.reset", {
+                bubbles: this.bubbles
+            }));
+            return;
+        }
         this.setCurrentStep(0);
         this.syncUI(wizardRoot);
         wizardRoot.dispatchEvent(new Event("wz.reset", {
@@ -304,6 +325,11 @@ class Wizard implements ResolvedWizardOptions {
     }
 
     checkAndPrepare(wizardRoot: HTMLElement): void {
+        if (this.branch) {
+            this.branch.prepare(wizardRoot);
+            return;
+        }
+
         this.setNav(wizardRoot);
 
         const wizardContent = this.getContentElement(wizardRoot);
@@ -359,6 +385,11 @@ class Wizard implements ResolvedWizardOptions {
             wizardRoot.dispatchEvent(new Event("wz.lock", {
                 bubbles: this.bubbles
             }));
+            return;
+        }
+
+        if (this.branch) {
+            this.branch.handleClick(element);
             return;
         }
 
@@ -431,6 +462,10 @@ class Wizard implements ResolvedWizardOptions {
 
     onClickFinish(): void {
         const wizardRoot = this.getRoot();
+        if (this.branch) {
+            this.branch.finish();
+            return;
+        }
         if (this.form) {
             const checkForm = this.checkForm();
             if (!checkForm.error) {
@@ -700,6 +735,11 @@ class Wizard implements ResolvedWizardOptions {
     }
 
     syncUI(wizardRoot: HTMLElement): void {
+        if (this.branch) {
+            this.branch.syncUI(wizardRoot);
+            return;
+        }
+
         const wizardContent = this.getContentElement(wizardRoot);
         const contentSteps = Array.from(wizardContent.querySelectorAll<HTMLElement>(this.wz_step));
 

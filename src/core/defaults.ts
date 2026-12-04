@@ -41,6 +41,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
     prev: "Prev",
     finish: "Submit",
     before_step_change: null,
+    branching: null,
     highlight_type: {
         error: "error",
         warning: "warning",
@@ -58,7 +59,11 @@ export const DEFAULT_OPTIONS = Object.freeze({
         diff_steps: "Discordance between the steps of nav and content.",
         random: "There has been a problem, check the configuration and use of the wizard.",
         already_defined: "This item is already defined",
-        title: "Step"
+        title: "Step",
+        branch_conflict: "branching mode does not support before_step_change; use the linear wizard for async step changes.",
+        branch_config: "Invalid branching configuration: {reason}.",
+        branch_control: "Branching mode only supports text inputs, textareas and single-select selects with unique data-field-id; unsupported control found in step '{step}'.",
+        branch_draft: "Invalid branch draft snapshot."
     }
 } satisfies ResolvedWizardOptions);
 

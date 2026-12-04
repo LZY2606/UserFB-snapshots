@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wizard-JS 条件分支向导 · 个人 / 机构申请</title>
+<link rel="stylesheet" href="/dist/main.min.css">
+<style>
+    :root { --brand:#198fd1; --done:#19d184; --err:tomato; --border:#dee2e6; --ink:#1f2933; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; color:var(--ink); background:#f5f7fa; }
+    .page { max-width:1180px; margin:0 auto; padding:24px 20px 80px; }
+    header.demo-head h1 { font-size:24px; margin:0 0 6px; }
+    header.demo-head p { margin:0 0 20px; color:#52606d; line-height:1.7; }
+    .layout { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:24px; align-items:start; }
+    @media (max-width:960px) { .layout { grid-template-columns:1fr; } }
+    .card { background:#fff; border:1px solid var(--border); border-radius:10px; padding:22px 24px; box-shadow:0 1px 3px rgba(31,41,51,.06); }
+    .wizard-card { overflow:visible; }
+    .wizard { background:#fff; }
+    .wizard .wizard-nav { margin:34px 0 8px; }
+    .wizard .wizard-nav .wizard-step { user-select:none; }
+    .wizard .wizard-nav .wizard-step.is-completed .dot { background:var(--done); box-shadow:0 0 0 2px rgb(255,255,255); }
+    .wizard .wizard-nav .wizard-step.is-completed > span:last-child { color:#0e9f6e; font-weight:600; }
+    .wizard .wizard-nav .wizard-step.nav-locked { opacity:.4; }
+    .wizard .wizard-nav .wizard-step.nav-locked > span:last-child::after { content:" 🔒"; font-size:11px; }
+    .wizard-content { padding:1.5rem 0 1rem; }
+    .wizard-step h2 { font-size:18px; margin:0 0 4px; }
+    .wizard-step .step-hint { color:#7b8794; font-size:13px; margin:0 0 18px; line-height:1.6; }
+    .field { display:block; margin-bottom:16px; }
+    .field > span.label { display:block; font-size:14px; font-weight:600; margin-bottom:6px; }
+    .field .req { color:var(--err); margin-left:2px; }
+    .field input, .field textarea, .field select {
+        width:100%; padding:9px 11px; font-size:14px; color:var(--ink);
+        border:1px solid #cbd2d9; border-radius:6px; background:#fff; outline:none; transition:border-color .15s, box-shadow .15s;
+    }
+    .field input:focus, .field textarea:focus, .field select:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(25,143,209,.15); }
+    .field textarea { min-height:72px; resize:vertical; }
+    .field.invalid input, .field.invalid select, .field.invalid textarea { border-color:var(--err); box-shadow:0 0 0 3px rgba(255,99,71,.12); }
+    .summary { border:1px dashed #cbd2d9; border-radius:8px; padding:12px 16px; background:#f8fafc; margin-bottom:14px; }
+    .summary dl { display:grid; grid-template-columns:110px 1fr; gap:6px 12px; margin:0; font-size:13px; }
+    .summary dt { color:#7b8794; }
+    .summary dd { margin:0; word-break:break-all; }
+    .wizard-buttons { margin-top:8px; }
+    .wizard-buttons .wizard-btn { font-size:14px; padding:9px 22px; border-radius:6px; }
+    .side { display:flex; flex-direction:column; gap:18px; position:sticky; top:16px; }
+    @media (max-width:960px) { .side { position:static; } }
+    .panel h3 { font-size:15px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+    .panel h3::before { content:""; width:4px; height:15px; background:var(--brand); border-radius:2px; }
+    .panel pre { background:#0f172a; color:#dbeafe; border-radius:8px; padding:12px; font-size:12px; line-height:1.55; overflow:auto; max-height:260px; margin:0; white-space:pre-wrap; word-break:break-all; }
+    .panel pre.light { background:#f1f5f9; color:#334155; max-height:220px; }
+    .draft-box { width:100%; min-height:130px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; border:1px solid #cbd2d9; border-radius:8px; padding:10px; resize:vertical; }
+    .btn-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    .demo-btn { appearance:none; border:1px solid var(--brand); background:#fff; color:var(--brand); font-size:13px; font-weight:600; padding:8px 14px; border-radius:6px; cursor:pointer; transition:background .15s,color .15s; }
+    .demo-btn:hover { background:rgba(25,143,209,.08); }
+    .demo-btn.primary { background:var(--brand); color:#fff; }
+    .demo-btn.primary:hover { background:#127bb8; }
+    .demo-btn.warn { border-color:#d97706; color:#b45309; }
+    .demo-btn.warn:hover { background:#fffbeb; }
+    .guide ol { margin:0; padding-left:20px; font-size:13px; line-height:1.75; color:#334155; }
+    .guide li { margin-bottom:6px; }
+    .guide code { background:#eef2f7; padding:1px 5px; border-radius:4px; font-size:12px; }
+    #toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%) translateY(20px); background:#111827; color:#fff; padding:10px 18px; border-radius:8px; font-size:13px; opacity:0; pointer-events:none; transition:all .25s; max-width:80vw; }
+    #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+    .dom-order { font-size:12px; color:#7b8794; margin-top:8px; word-break:break-all; }
+    .log-line { font-size:12px; color:#475569; padding:3px 0; border-bottom:1px dashed #e2e8f0; }
+    .log-line:last-child { border-bottom:0; }
+</style>
+</head>
+<body>
+<div class="page">
+    <header class="demo-head">
+        <h1>申请表 · 条件分支向导（Wizard-JS branching）</h1>
+        <p>选择 <strong>个人</strong> 走 person 分支，选择 <strong>机构</strong> 走 company 分支，两条路在 review 汇合。
+        路径由 <code>branching.start</code> 与当前字段值逐边计算；旧分支输入保留在 DOM 中，但不会进入当前提交，也不会沿用旧的完成状态。</p>
+    </header>
+
+    <div class="layout">
+        <section class="card wizard-card">
+            <form class="wizard" id="applyWizard" novalidate>
+                <div class="wizard-content">
+                    <section class="wizard-step" data-id="kind" data-wz-title="申请类型">
+                        <h2>1. 选择申请类型</h2>
+                        <p class="step-hint">这是分支选择字段。改选会重新计算路径，并从新旧路径第一个分歧处失效后继完成记录（含汇合的 review）。</p>
+                        <label class="field">
+                            <span class="label">申请类型<span class="req">*</span></span>
+                            <select data-field-id="kind" name="kind" required>
+                                <option value="">请选择…</option>
+                                <option value="person">个人申请</option>
+                                <option value="company">机构申请</option>
+                            </select>
+                        </label>
+                    </section>
+
+                    <section class="wizard-step" data-id="person" data-wz-title="个人信息">
+                        <h2>2. 个人信息</h2>
+                        <p class="step-hint">个人分支。与机构页的机构名称共用 <code>name="applicant"</code>，身份始终以全局唯一的 <code>data-field-id</code> 为准。</p>
+                        <label class="field">
+                            <span class="label">姓名<span class="req">*</span></span>
+                            <input data-field-id="personName" name="applicant" type="text" required autocomplete="name" placeholder="例如：林晓">
+                        </label>
+                        <label class="field">
+                            <span class="label">身份证号<span class="req">*</span></span>
+                            <input data-field-id="personId" name="personId" type="text" required placeholder="18 位证件号">
+                        </label>
+                    </section>
+
+                    <section class="wizard-step" data-id="company" data-wz-title="机构信息">
+                        <h2>2. 机构信息</h2>
+                        <p class="step-hint">机构分支。<strong>地区</strong>不参与选边，但被 review 的 <code>dependsOn</code> 引用：修改它会同时撤销机构页与 review 的完成记录。</p>
+                        <label class="field">
+                            <span class="label">机构名称<span class="req">*</span></span>
+                            <input data-field-id="companyName" name="applicant" type="text" required placeholder="例如：云栖科技有限公司">
+                        </label>
+                        <label class="field">
+                            <span class="label">统一社会信用代码<span class="req">*</span></span>
+                            <input data-field-id="creditCode" name="creditCode" type="text" required placeholder="18 位信用代码">
+                        </label>
+                        <label class="field">
+                            <span class="label">所在地区<span class="req">*</span></span>
+                            <select data-field-id="region" name="region" required>
+                                <option value="">请选择地区…</option>
+                                <option value="east">华东</option>
+                                <option value="north">华北</option>
+                                <option value="south">华南</option>
+                                <option value="west">西部</option>
+                            </select>
+                        </label>
+                    </section>
+
+                    <section class="wizard-step" data-id="review" data-wz-title="确认提交">
+                        <h2>3. 核对并提交</h2>
+                        <p class="step-hint">两条分支在此汇合。Finish 会校验整条当前路径的必填项与完成资格；本页可在这次操作中校验并完成，前面任何一页未完成都不能提交。</p>
+                        <div class="summary" id="reviewSummary"><dl></dl></div>
+                        <label class="field">
+                            <span class="label">信息确认<span class="req">*</span></span>
+                            <select data-field-id="reviewConfirm" name="reviewConfirm" required>
+                                <option value="">请选择…</option>
+                                <option value="yes">我已核对，信息无误</option>
+                            </select>
+                        </label>
+                    </section>
+                </div>
+            </form>
+        </section>
+
+        <aside class="side">
+            <section class="card panel guide">
+                <h3>建议演示路径</h3>
+                <ol>
+                    <li>选「个人申请」，填姓名/证件号，一路 Next 到 review，确认后 Submit（看到 <code>wz.form.submit</code> 的路径投影）。</li>
+                    <li>连续 Prev 回到类型页，改选「机构申请」：机构页空必填会挡住 Next；旧个人字段仍在，但不在提交内容里。</li>
+                    <li>填完机构与地区并提交；回退到机构页把地区改成另一个值：review 的完成状态被撤销，需要重走 Next 并再次 Submit。</li>
+                    <li>回类型页切回「个人」：旧值可见，但导航不能跳过未重走的步骤。</li>
+                    <li>点「导出草稿」→「调换 DOM 顺序」→「导入草稿」，值与当前步骤按 ID 恢复，与 DOM 下标无关。</li>
+                </ol>
+            </section>
+
+            <section class="card panel">
+                <h3>getBranchState()</h3>
+                <pre class="light" id="stateOut">（等待初始化）</pre>
+            </section>
+
+            <section class="card panel">
+                <h3>wz.form.submit · detail.values</h3>
+                <pre id="submitOut">（尚未提交）</pre>
+            </section>
+
+            <section class="card panel">
+                <h3>草稿 export / import</h3>
+                <textarea class="draft-box" id="draftBox" placeholder="点「导出草稿」后这里出现 JSON；也可直接粘贴快照后导入。"></textarea>
+                <div class="btn-row">
+                    <button type="button" class="demo-btn primary" id="exportBtn">导出草稿</button>
+                    <button type="button" class="demo-btn primary" id="importBtn">导入草稿</button>
+                    <button type="button" class="demo-btn warn" id="reorderBtn">调换 DOM 顺序</button>
+                    <button type="button" class="demo-btn" id="autoDraftBtn">演示：导出→调换→恢复</button>
+                    <button type="button" class="demo-btn" id="reloadBtn">重置页面</button>
+                </div>
+                <div class="dom-order" id="domOrder"></div>
+            </section>
+
+            <section class="card panel">
+                <h3>事件日志</h3>
+                <pre class="light" id="logOut" style="max-height:180px"></pre>
+            </section>
+        </aside>
+    </div>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import Wizard from '/src/core/wizard.js';
+
+const branching = {
+    start: 'kind',
+    steps: [
+        {
+            id: 'kind',
+            dependsOn: ['kind'],
+            next: [
+                { to: 'person', when: { field: 'kind', equals: 'person' } },
+                { to: 'company', when: { field: 'kind', equals: 'company' } },
+                { to: null }
+            ]
+        },
+        { id: 'person', dependsOn: ['personName', 'personId'], next: [{ to: 'review' }] },
+        { id: 'company', dependsOn: ['companyName', 'creditCode', 'region'], next: [{ to: 'review' }] },
+        { id: 'review', dependsOn: ['reviewConfirm', 'region'], next: [{ to: null }] }
+    ]
+};
+
+const wizard = new Wizard({
+    wz_class: '.wizard',
+    nav: true,
+    buttons: true,
+    navigation: 'all',
+    highlight: true,
+    next: '下一步',
+    prev: '上一步',
+    finish: '提交申请',
+    i18n: { form_validation: '当前路径上还有必填项未完成，请检查标红字段。' },
+    branching
+});
+wizard.init();
+window.wizard = wizard;
+
+const form = document.getElementById('applyWizard');
+const stateOut = document.getElementById('stateOut');
+const submitOut = document.getElementById('submitOut');
+const draftBox = document.getElementById('draftBox');
+const logOut = document.getElementById('logOut');
+const domOrder = document.getElementById('domOrder');
+const toast = document.getElementById('toast');
+const summaryDl = document.querySelector('#reviewSummary dl');
+
+const FIELD_LABELS = {
+    kind: '申请类型', personName: '姓名', personId: '身份证号',
+    companyName: '机构名称', creditCode: '信用代码', region: '地区', reviewConfirm: '信息确认'
+};
+const OPTION_LABELS = {
+    kind: { person: '个人申请', company: '机构申请' },
+    region: { east: '华东', north: '华北', south: '华南', west: '西部' },
+    reviewConfirm: { yes: '信息无误' }
+};
+
+let toastTimer = null;
+function showToast(message) {
+    toast.textContent = message;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+}
+
+function log(message) {
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    line.textContent = `[${time}] ${message}`;
+    logOut.appendChild(line);
+    while (logOut.children.length > 40) logOut.removeChild(logOut.firstChild);
+    logOut.scrollTop = logOut.scrollHeight;
+}
+
+function renderState() {
+    const state = wizard.getBranchState();
+    stateOut.textContent = JSON.stringify(state, null, 2);
+    renderSummary();
+    renderDomOrder();
+}
+
+function renderSummary() {
+    const values = wizard.getBranchValues();
+    const rows = Object.entries(values).map(([id, value]) => {
+        const label = FIELD_LABELS[id] || id;
+        let display = value === '' ? '（未填写）' : value;
+        if (OPTION_LABELS[id] && OPTION_LABELS[id][value]) display = OPTION_LABELS[id][value];
+        return `<dt>${label}</dt><dd>${escapeHtml(display)}</dd>`;
+    }).join('');
+    summaryDl.innerHTML = rows || '<dt>路径</dt><dd>尚未选择申请类型</dd>';
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function renderDomOrder() {
+    const order = Array.from(form.querySelectorAll('.wizard-content .wizard-step')).map((s) => s.getAttribute('data-id'));
+    domOrder.textContent = '当前 DOM 步骤顺序：' + order.join(' → ');
+}
+
+// Sync the readouts on every real field edit (including branch switches).
+form.addEventListener('input', renderState);
+form.addEventListener('change', renderState);
+['wz.btn.next', 'wz.btn.prev', 'wz.nav.forward', 'wz.nav.backward', 'wz.error', 'wz.reset'].forEach((name) => {
+    form.addEventListener(name, (event) => {
+        const detail = event.detail || {};
+        if (name === 'wz.error') {
+            const count = Array.isArray(detail.target) ? detail.target.length : 0;
+            log(`wz.error（${detail.id || 'form_validation'}，${count} 个字段）`);
+            showToast('校验未通过，请检查必填项');
+        } else {
+            log(name);
+        }
+        renderState();
+    });
+});
+form.addEventListener('wz.form.submit', (event) => {
+    const values = event.detail.values;
+    submitOut.textContent = JSON.stringify(values, null, 2);
+    log(`wz.form.submit CustomEvent · ${Object.keys(values).length} 个路径字段`);
+    showToast('提交成功（演示环境不会真正发请求）');
+    renderState();
+});
+
+document.getElementById('exportBtn').addEventListener('click', () => {
+    const snapshot = wizard.exportBranchDraft();
+    const text = JSON.stringify(snapshot, null, 2);
+    draftBox.value = text;
+    try { localStorage.setItem('wizard-branch-draft', text); } catch (_) { /* storage optional */ }
+    log('exportBranchDraft() → 已写入草稿框 / localStorage');
+    showToast('草稿已导出（含全部字段与完成回执）');
+});
+
+document.getElementById('importBtn').addEventListener('click', () => {
+    let text = draftBox.value.trim();
+    if (!text) {
+        try { text = localStorage.getItem('wizard-branch-draft') || ''; } catch (_) { text = ''; }
+    }
+    if (!text) {
+        showToast('草稿框为空，请先导出或粘贴快照');
+        return;
+    }
+    let snapshot;
+    try {
+        snapshot = JSON.parse(text);
+    } catch (error) {
+        showToast('草稿 JSON 解析失败，导入已拒绝');
+        log('importBranchDraft: JSON 解析失败');
+        return;
+    }
+    const ok = wizard.importBranchDraft(snapshot);
+    log(`importBranchDraft() → ${ok}`);
+    showToast(ok ? '草稿已按字段 ID 恢复，路径已重算' : '草稿身份/版本/类型校验失败，状态未改变');
+    renderState();
+});
+
+function reorderSteps() {
+    const content = form.querySelector('.wizard-content');
+    const ids = Array.from(content.querySelectorAll(':scope > .wizard-step')).map((s) => s.getAttribute('data-id'));
+    // Reverse the step order while keeping every element/identity intact.
+    ids.reverse().forEach((id) => {
+        const section = content.querySelector(`.wizard-step[data-id="${id}"]`);
+        content.appendChild(section);
+    });
+    log('已调换内容步骤的 DOM 顺序（身份与监听器不变）');
+    renderState();
+}
+
+document.getElementById('reorderBtn').addEventListener('click', reorderSteps);
+
+document.getElementById('autoDraftBtn').addEventListener('click', () => {
+    const snapshot = wizard.exportBranchDraft();
+    draftBox.value = JSON.stringify(snapshot, null, 2);
+    reorderSteps();
+    const ok = wizard.importBranchDraft(snapshot);
+    log(`演示：导出 → 调换 DOM → 导入（${ok ? '成功' : '失败'}），当前回到 ${wizard.getBranchState().current}`);
+    showToast(ok ? '草稿恢复成功：值与当前步骤按 ID 归位' : '草稿恢复失败');
+    renderState();
+});
+
+document.getElementById('reloadBtn').addEventListener('click', () => window.location.reload());
+
+renderState();
+log('branching wizard ready');
+</script>
+</body>
+</html>

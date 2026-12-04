@@ -9,11 +9,18 @@ required-field behavior with a small DOM fixture. The fixture models only the
 DOM operations used by the component; it does not implement browser layout or
 all native HTML constraint rules.
 
-`node task_support/run.cjs target` loads the future branch.test.cjs. Export an
-async run({Wizard,fixture,group,check}) function, await each group, and call
-check(condition,message) inside routing, invalidation and draft. Empty groups,
-missing files and an early process.exit(0) fail the runner.
+`node task_support/run.cjs target` loads `branch.test.cjs`, which exports an
+async run({Wizard,fixture,group,check}) function and exercises the branching
+mode (`branching:{start,steps}`) through three groups — `routing`,
+`invalidation` and `draft` — with 190+ real DOM/Event assertions covering
+button and nav events, value retention and submit projection, same-name
+fields, dependency/path invalidation, atomic configuration and draft
+rejection, and two independent wizards. Empty groups, missing files and an
+early process.exit(0) fail the runner.
 
-`node task_support/serve.cjs` serves the original linear example locally.
+`node task_support/serve.cjs` serves the examples locally
+(`http://127.0.0.1:8080/demo/linear.html` and
+`http://127.0.0.1:8080/demo/branching.html`).
 The server erases source types and serves the included CSS without a CDN.
-Add the branching demonstration at demo/branching.html.
+The branching demo is a personal-vs-organisation application with a shared
+review step, draft export/import and DOM reorder controls.
