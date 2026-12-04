@@ -28,6 +28,6 @@ export async function run({api,load,check}) {
   check(s.doc.firstChild.child(1).textContent,'DEF','other row untouched');
   const repair=api.fixTables(s);check(Boolean(repair),true,'paste width requires existing normalization');
   s=s.apply(repair);check(Boolean(api.fixTables(s)),false,'width normalization reaches clean grid');
-  check(typeof api.moveCellArea,'undefined','simultaneous overlapping cut command is absent');
-  console.log('UPSTREAM_TABLE merge insertCells span_split clean_grid move_api_absent');
+  check(typeof api.moveCellArea,'function','overlapping cell-area move command is exported');
+  console.log('UPSTREAM_TABLE merge insertCells span_split clean_grid move_api_present');
 }

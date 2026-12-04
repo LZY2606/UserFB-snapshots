@@ -24,6 +24,10 @@ import {
 } from './util';
 import { moveColumn } from './utils/move-column';
 import { moveRow } from './utils/move-row';
+import {
+  buildMovedCellAreaTable,
+  validateCellAreaMove,
+} from './utils/move-cell-area';
 
 /**
  * @public
@@ -986,5 +990,86 @@ export function moveTableColumn(options: MoveTableColumnOptions): Command {
       return true;
     }
     return false;
+  };
+}
+
+/**
+ * Options for moveCellArea
+ *
+ * @public
+ */
+export interface MoveCellAreaOptions {
+  /**
+   * The document position directly before the table node.
+   */
+  tablePos: number;
+
+  /**
+   * The half-open rectangle of the area to move, expressed in logical
+   * grid coordinates.
+   */
+  source: Rect;
+
+  /**
+   * The top-left corner of the destination area. The destination has
+   * the same dimensions as `source` and may overlap it.
+   */
+  target: { left: number; top: number };
+}
+
+/**
+ * Move a rectangular area of a table onto another same-sized area of
+ * the same table. Unlike row/column moves, the source and target areas
+ * may overlap: the whole move is computed from the grid captured before
+ * the transaction, so the source content overwrites the target while
+ * the part of the source that does not overlap the target is emptied.
+ *
+ * The rectangles may cut through colspan/rowspan cells. The cells they
+ * cross are split along the rectangles' boundaries first, without
+ * growing the table or changing its number of rows and columns. The
+ * rich text of an original cell stays with the fragment containing its
+ * original top-left grid point.
+ *
+ * Returns `false` (without dispatching) for empty rectangles,
+ * out-of-bounds or non-integer coordinates, a missing or malformed
+ * table, or an in-place move.
+ *
+ * @public
+ */
+export function moveCellArea(options: MoveCellAreaOptions): Command {
+  const { tablePos, source, target } = options;
+  return (state, dispatch) => {
+    const resolved = validateCellAreaMove(
+      state.doc,
+      tablePos,
+      source,
+      target,
+    );
+    if (!resolved) return false;
+    if (dispatch) {
+      const { table, tableStart } = resolved;
+      const areaWidth = source.right - source.left;
+      const areaHeight = source.bottom - source.top;
+      const targetRect: Rect = {
+        left: target.left,
+        top: target.top,
+        right: target.left + areaWidth,
+        bottom: target.top + areaHeight,
+      };
+      const newTable = buildMovedCellAreaTable(table, source, targetRect);
+      const tr = state.tr;
+      tr.replaceWith(tablePos, tablePos + table.nodeSize, newTable);
+      const map = TableMap.get(newTable);
+      // Use the map directly: a target corner slot may be covered by a
+      // colspan/rowspan fragment whose cell starts on an earlier row or
+      // column, which positionAt() would skip over.
+      const cellAt = (row: number, col: number) =>
+        tr.doc.resolve(tableStart + map.map[row * map.width + col]);
+      const anchor = cellAt(targetRect.top, targetRect.left);
+      const head = cellAt(targetRect.bottom - 1, targetRect.right - 1);
+      tr.setSelection(new CellSelection(anchor, head));
+      dispatch(tr);
+    }
+    return true;
   };
 }
