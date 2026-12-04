@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "recovery-cancel",
+  "name": "recovery · 阈值内移动后 pointercancel",
+  "caseRef": "recovery",
+  "description": "对应 materials/cases.json 的 recovery：down 后只移动 4/2 像素（不足 6），随后 pointercancel。不提交拖动；竞争中止产生一次取消，本次会话的捕获释放一次，已发布预览（本例尚未发布）保持干净。",
+  "config": {
+    "threshold": 6,
+    "pinchThreshold": 6,
+    "tieBreak": "vertical",
+    "pinchEnabled": true
+  },
+  "steps": [
+    { "t": 0, "type": "pointerdown", "pointerId": 1, "pointerType": "mouse", "x": 520, "y": 320, "zone": "canvas-card", "cardId": "canvas-2", "targetSelector": "[data-card-id=\"canvas-2\"]" },
+    { "t": 16, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 524, "y": 322, "zone": "canvas-card", "cardId": "canvas-2", "targetSelector": "[data-card-id=\"canvas-2\"]" },
+    { "t": 32, "type": "pointercancel", "pointerId": 1, "pointerType": "mouse", "x": 524, "y": 322, "zone": "canvas-card", "cardId": "canvas-2", "targetSelector": "[data-card-id=\"canvas-2\"]" }
+  ]
+}

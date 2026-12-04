@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "cancel-after-win-rollback",
+  "name": "附加 · 拖动已发布预览后 pointercancel → 回滚无残留",
+  "caseRef": "recovery-rollback",
+  "description": "画布卡片横向移动 10px 使 drag 胜出并发布跟随预览（transform 已写入）；随后 pointercancel 中断：drag 收到一次取消，处理器把 transform 恢复为初始值，不提交位移，捕获释放一次。",
+  "config": {
+    "threshold": 6,
+    "pinchThreshold": 6,
+    "tieBreak": "vertical",
+    "pinchEnabled": true
+  },
+  "steps": [
+    { "t": 0, "type": "pointerdown", "pointerId": 1, "pointerType": "mouse", "x": 520, "y": 320, "zone": "canvas-card", "cardId": "canvas-3", "targetSelector": "[data-card-id=\"canvas-3\"]" },
+    { "t": 16, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 532, "y": 320, "zone": "canvas-card", "cardId": "canvas-3", "targetSelector": "[data-card-id=\"canvas-3\"]" },
+    { "t": 32, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 560, "y": 336, "zone": "canvas-card", "cardId": "canvas-3", "targetSelector": "[data-card-id=\"canvas-3\"]" },
+    { "t": 48, "type": "pointercancel", "pointerId": 1, "pointerType": "mouse", "x": 560, "y": 336, "zone": "canvas-card", "cardId": "canvas-3", "targetSelector": "[data-card-id=\"canvas-3\"]" }
+  ]
+}

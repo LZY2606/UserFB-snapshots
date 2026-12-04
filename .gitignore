@@ -1,0 +1,11 @@
+# Go 服务运行时持久化数据（config.json、scripts/*.json）
+/data/
+
+# 编译产物
+/gesturelab
+/gesturelab.exe
+*.test
+*.tmp
+
+# 系统/编辑器
+.DS_Store

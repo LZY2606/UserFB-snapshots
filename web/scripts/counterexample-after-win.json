@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "counterexample-after-win",
+  "name": "counterexample · 拖动胜出后第二触点才加入",
+  "caseRef": "counterexample",
+  "description": "对应 materials/cases.json 的 counterexample：drag 先在画布卡片上横向越阈获胜，之后第二触点 pointerdown。该触点被标记 rejected，不能改成缩放，原拖动保持并最终提交。",
+  "config": {
+    "threshold": 6,
+    "pinchThreshold": 6,
+    "tieBreak": "vertical",
+    "pinchEnabled": true
+  },
+  "steps": [
+    { "t": 0, "type": "pointerdown", "pointerId": 1, "pointerType": "mouse", "x": 520, "y": 320, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 16, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 530, "y": 320, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 32, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 540, "y": 326, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 48, "type": "pointerdown", "pointerId": 2, "pointerType": "touch", "x": 660, "y": 400, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 64, "type": "pointermove", "pointerId": 2, "pointerType": "touch", "x": 672, "y": 412, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 80, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 548, "y": 330, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 96, "type": "pointerup", "pointerId": 2, "pointerType": "touch", "x": 672, "y": 412, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 112, "type": "pointerup", "pointerId": 1, "pointerType": "mouse", "x": 548, "y": 330, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" }
+  ]
+}

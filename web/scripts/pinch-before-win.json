@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "pinch-before-win",
+  "name": "附加 · 第二触点在胜出前加入 → 双指缩放",
+  "caseRef": "pinch",
+  "description": "第一触点落在画布卡片上（drag 候选已登记但尚未越阈），第二触点在任何识别器胜出前加入，pinch-zoom 解锁；随后两指间距从 120 增大到 126（变化 6 达到阈值），pinch 获胜，drag 收到一次落败取消，画布按 126/120 缩放。",
+  "config": {
+    "threshold": 6,
+    "pinchThreshold": 6,
+    "tieBreak": "vertical",
+    "pinchEnabled": true
+  },
+  "steps": [
+    { "t": 0, "type": "pointerdown", "pointerId": 1, "pointerType": "mouse", "x": 380, "y": 300, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 10, "type": "pointerdown", "pointerId": 2, "pointerType": "touch", "x": 500, "y": 300, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 20, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 380, "y": 300, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 36, "type": "pointermove", "pointerId": 2, "pointerType": "touch", "x": 506, "y": 300, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 52, "type": "pointermove", "pointerId": 2, "pointerType": "touch", "x": 540, "y": 300, "zone": "canvas", "targetSelector": "#canvasViewport" },
+    { "t": 68, "type": "pointerup", "pointerId": 1, "pointerType": "mouse", "x": 380, "y": 300, "zone": "canvas-card", "cardId": "canvas-1", "targetSelector": "[data-card-id=\"canvas-1\"]" },
+    { "t": 84, "type": "pointerup", "pointerId": 2, "pointerType": "touch", "x": 540, "y": 300, "zone": "canvas", "targetSelector": "#canvasViewport" }
+  ]
+}

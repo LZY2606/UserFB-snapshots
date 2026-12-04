@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "normal-tie",
+  "name": "normal · 侧栏卡片对角 6/6（相等竖向优先）",
+  "caseRef": "normal",
+  "description": "对应 materials/cases.json 的 normal：目标 sidebar-card，位移 delta=[6,6]。同一步竖向与横向都达到 6 逻辑像素，相等时竖向优先，侧栏滚动获胜，卡片拖动收到恰好一次取消。",
+  "config": {
+    "threshold": 6,
+    "pinchThreshold": 6,
+    "tieBreak": "vertical",
+    "pinchEnabled": true
+  },
+  "steps": [
+    { "t": 0, "type": "pointerdown", "pointerId": 1, "pointerType": "mouse", "x": 220, "y": 260, "zone": "sidebar-card", "cardId": "side-3", "targetSelector": "[data-card-id=\"side-3\"]" },
+    { "t": 16, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 226, "y": 266, "zone": "sidebar-card", "cardId": "side-3", "targetSelector": "[data-card-id=\"side-3\"]" },
+    { "t": 32, "type": "pointermove", "pointerId": 1, "pointerType": "mouse", "x": 226, "y": 282, "zone": "sidebar-card", "cardId": "side-3", "targetSelector": "[data-card-id=\"side-3\"]" },
+    { "t": 48, "type": "pointerup", "pointerId": 1, "pointerType": "mouse", "x": 226, "y": 282, "zone": "sidebar-card", "cardId": "side-3", "targetSelector": "[data-card-id=\"side-3\"]" }
+  ]
+}

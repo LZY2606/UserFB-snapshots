@@ -1,0 +1,9 @@
+{
+  "scripts": [
+    "normal-tie.json",
+    "counterexample-after-win.json",
+    "recovery-cancel.json",
+    "pinch-before-win.json",
+    "cancel-after-win-rollback.json"
+  ]
+}

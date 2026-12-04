@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>手势仲裁实验室 · 嵌套手势竞争（Pointer Events + Go）</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">✥</span>
+      <div>
+        <h1>手势仲裁实验室</h1>
+        <p class="brand-sub">可滚动侧栏 · 可拖动卡片 · 双指缩放画布 —— 原生 Pointer Events 仲裁组件</p>
+      </div>
+    </div>
+    <div class="config-box" id="configBox">
+      <label class="cfg-field">
+        触发阈值
+        <input id="cfgThreshold" type="number" min="1" max="200" step="1" value="6" />
+        <span class="unit">逻辑像素</span>
+      </label>
+      <label class="cfg-field">
+        相等裁决
+        <select id="cfgTieBreak" disabled>
+          <option value="vertical">竖向优先</option>
+        </select>
+      </label>
+      <button id="cfgSave" class="btn btn-primary" type="button">保存到 Go</button>
+      <button id="cfgReload" class="btn" type="button" title="从 Go 重新拉取配置">刷新配置</button>
+      <span id="cfgState" class="cfg-state" title="配置保存在 Go 服务端 data/config.json；进行中的手势使用开始时的快照">默认 6px · 会话快照</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左：可滚动侧栏（内含 sidebar-card，同时是 drag 候选） -->
+    <aside class="sidebar" id="sidebar" data-zone="sidebar" aria-label="可滚动侧栏">
+      <div class="sidebar-head">
+        <h2>组件库 · 侧栏</h2>
+        <p>竖向拖动先越 6px → 滚动获胜；侧栏卡片上 6/6 等距对角 → 竖向优先，拖动收到取消。</p>
+      </div>
+      <div class="sidebar-list" id="sidebarList"><!-- app.js 生成侧栏卡片 --></div>
+    </aside>
+
+    <!-- 右：画布工作区 -->
+    <section class="canvas-panel">
+      <div class="canvas-toolbar">
+        <div class="canvas-title">
+          <h2>原型画布</h2>
+          <span class="badge" id="zoomBadge">100%</span>
+        </div>
+        <div class="zoom-controls">
+          <button id="zoomOut" class="btn btn-icon" type="button" aria-label="缩小">−</button>
+          <button id="zoomReset" class="btn" type="button">复位视图</button>
+          <button id="zoomIn" class="btn btn-icon" type="button" aria-label="放大">＋</button>
+        </div>
+      </div>
+      <div class="canvas-viewport" id="canvasViewport" data-zone="canvas">
+        <div class="canvas-stage" id="canvasStage">
+          <!-- app.js 生成画布卡片 -->
+        </div>
+        <div class="canvas-hint">在画布卡片上<b>横向</b>拖动超过 6px → 拖动获胜；胜出前加入第二触点并改变间距 → 双指缩放。</div>
+      </div>
+      <div class="statusbar" id="statusBar" aria-live="polite">
+        <span class="status-item"><i class="dot dot-idle" id="statusDot"></i><span id="statusPhase">空闲</span></span>
+        <span class="status-item">当前胜者：<b id="statusWinner">—</b></span>
+        <span class="status-item">取消次数：<b id="statusCancels">0</b></span>
+        <span class="status-item">捕获 获取/释放：<b id="statusCapture">0 / 0</b></span>
+        <span class="status-item" id="statusSnapshot">会话阈值：—</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底：鼠标驱动双触点模拟器 + 脚本重放台 -->
+  <section class="dock" id="simDock">
+    <div class="dock-head">
+      <h2>双触点模拟器 · 合成脚本重放台</h2>
+      <div class="sim-controls">
+        <label class="switch-row">
+          <input type="checkbox" id="companionToggle" />
+          <span class="switch"></span>
+          <span>鼠标双指模式（真实鼠标 = 触点1，自动合成触点2）</span>
+        </label>
+        <label class="spread-row">
+          双指间距
+          <input id="simSpread" type="range" min="40" max="300" step="2" value="120" />
+          <b id="simSpreadValue">120px</b>
+          <span class="hint-inline">按住画布拖动时用滚轮调整间距即可触发缩放</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="dock-body">
+      <div class="script-library">
+        <h3>脚本库（Go 保存于 data/scripts，内置脚本随二进制嵌入）</h3>
+        <div class="script-buttons" id="scriptLibrary"><!-- app.js 生成脚本按钮 --></div>
+        <div class="script-editor-box">
+          <details>
+            <summary>编辑 / 保存当前脚本到 Go（JSON）</summary>
+            <textarea id="scriptEditor" spellcheck="false"></textarea>
+            <div class="editor-actions">
+              <button id="scriptSave" class="btn btn-primary" type="button">保存脚本到 Go</button>
+              <span id="scriptSaveState" class="cfg-state"></span>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="replay-panel">
+        <div class="replay-toolbar">
+          <div class="replay-meta">
+            <span id="replayName" class="replay-name">未选择脚本</span>
+            <span id="replaySource" class="source-badge source-js">轨迹来源：JS 核心</span>
+          </div>
+          <div class="replay-buttons">
+            <label class="sync-check"><input type="checkbox" id="syncDom" checked /> 同步派发真实 PointerEvent</label>
+            <select id="playSpeed" class="speed-select" aria-label="播放速度">
+              <option value="420">慢</option>
+              <option value="200" selected>标准</option>
+              <option value="90">快</option>
+            </select>
+            <button id="playBtn" class="btn btn-primary" type="button">▶ 播放</button>
+            <button id="stepBtn" class="btn" type="button">⏭ 单步</button>
+            <button id="resetReplayBtn" class="btn" type="button">⏮ 重置</button>
+            <button id="goReplayBtn" class="btn" type="button" title="调用 Go /api/replay 用服务端移植仲裁器重放">Go 服务端重放</button>
+          </div>
+        </div>
+        <div class="trace-wrap">
+          <table class="trace-table">
+            <thead>
+              <tr><th class="col-seq">#</th><th class="col-event">步骤事件</th><th>每步候选（轴·距离/阈值）</th><th class="col-winner">胜者</th><th class="col-cancel">取消</th></tr>
+            </thead>
+            <tbody id="traceBody">
+              <tr class="trace-empty"><td colspan="5">选择左侧脚本后，这里会逐步给出每个候选、胜者与取消次数。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="replay-summary" id="replaySummary"></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

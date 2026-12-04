@@ -1,0 +1,17 @@
+{
+  "name": "gesture-arbitration-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "触屏原型编辑应用的嵌套手势竞争仲裁组件：原生 JS Pointer Events + Go 配置/脚本持久化与可重放轨迹",
+  "scripts": {
+    "materials": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "smoke": "node test/smoke-app.mjs",
+    "test:go": "go test ./...",
+    "start": "go run ."
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
