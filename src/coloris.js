@@ -10,6 +10,7 @@
   let container, picker, colorArea, colorMarker, colorPreview, colorValue, clearButton, closeButton,
       hueSlider, hueMarker, alphaSlider, alphaMarker, currentEl, currentFormat, oldColor, keyboardNav,
       formatChoice, colorAreaDims = {};
+  let gradientTrack, positionInput, addStopButton, deleteStopButton;
 
   // Default settings
   const settings = {
@@ -34,6 +35,7 @@
     clearLabel: 'Clear',
     closeButton: false,
     closeLabel: 'Close',
+    gradient: false,
     onChange: () => undefined,
     a11y: {
       open: 'Open color picker',
@@ -54,6 +56,189 @@
   let currentInstanceId = '';
   let defaultInstance = {};
   let hasInstance = false;
+
+  // ---------------------------------------------------------------------------
+  // Gradient session state
+  //
+  // A gradient field edits a fixed 90deg linear gradient with 2 to 8 color
+  // stops. Stops keep a stable identity for the whole editing session (a unique
+  // id plus a creation order) so they can never be confused with an array index
+  // or a color value, even when they cross or share a position.
+  // ---------------------------------------------------------------------------
+  let gradientSession = null;
+  let stopUid = 0;
+  let stopButtonEls = new Map();
+  let dragSession = null;
+
+  const GRADIENT_HEX_RE = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  const GRADIENT_STOP_RE = /^\s*(#[0-9a-f]{6}(?:[0-9a-f]{2})?)\s+(\d{1,3})%\s*$/i;
+  const GRADIENT_HEADER_RE = /^linear-gradient\(\s*90deg\s*,([\s\S]*?)\s*\)$/;
+
+  /**
+   * Parse a strict fixed-format gradient string:
+   * linear-gradient(90deg, #RRGGBB[AA] P%, ...) with 2 to 8 stops.
+   * Colors are normalized to lowercase 8-digit hex; the field itself is not
+   * rewritten until the first actual edit.
+   * @param {string} str The field value.
+   * @return {Array<{color:string, position:number}>|null} Parsed stops or null when invalid.
+   */
+  function parseGradient(str) {
+    if (typeof str !== 'string') {
+      return null;
+    }
+
+    const header = GRADIENT_HEADER_RE.exec(str);
+    if (!header) {
+      return null;
+    }
+
+    const parts = header[1].split(',');
+    if (parts.length < 2 || parts.length > 8) {
+      return null;
+    }
+
+    const stops = [];
+    for (const part of parts) {
+      const match = GRADIENT_STOP_RE.exec(part);
+      if (!match) {
+        return null;
+      }
+
+      const position = match[2] * 1;
+      if (position < 0 || position > 100) {
+        return null;
+      }
+
+      stops.push({ color: normalizeHex8(match[1]), position });
+    }
+
+    return stops;
+  }
+
+  /**
+   * Expand a 6 or 8-digit hex string to a lowercase 8-digit hex string.
+   * @param {string} hex A #RRGGBB or #RRGGBBAA string.
+   * @return {string} A lowercase #RRGGBBAA string.
+   */
+  function normalizeHex8(hex) {
+    let value = hex.toLowerCase();
+    if (value.length === 7) {
+      value += 'ff';
+    }
+    return value;
+  }
+
+  /**
+   * Convert RGBA values to a lowercase 8-digit hex string.
+   * @param {object} rgba Red, green, blue and alpha values.
+   * @return {string} A lowercase #RRGGBBAA string.
+   */
+  function rgbaToHex8(rgba) {
+    const toHex = value => {
+      const hex = Math.round(value).toString(16);
+      return hex.length < 2 ? '0' + hex : hex;
+    };
+    const alpha = rgba.a === undefined ? 1 : rgba.a;
+    return `#${toHex(rgba.r)}${toHex(rgba.g)}${toHex(rgba.b)}${toHex(alpha * 255)}`;
+  }
+
+  /**
+   * Parse a 6 or 8-digit hex string to RGBA without touching the canvas.
+   * @param {string} hex A #RRGGBB or #RRGGBBAA string.
+   * @return {object} Red, green, blue and alpha values.
+   */
+  function hexToRGBA(hex) {
+    const value = hex.slice(1);
+    return {
+      r: parseInt(value.slice(0, 2), 16),
+      g: parseInt(value.slice(2, 4), 16),
+      b: parseInt(value.slice(4, 6), 16),
+      a: value.length === 8 ? parseInt(value.slice(6, 8), 16) / 255 : 1
+    };
+  }
+
+  /**
+   * Sort stops by ascending position, ties broken by session creation order.
+   * @param {Array} stops The stops to sort (not mutated).
+   * @return {Array} A sorted copy.
+   */
+  function sortedStops(stops) {
+    return stops.slice().sort((a, b) => (a.position - b.position) || (a.order - b.order));
+  }
+
+  /**
+   * Serialize a session's stops to the canonical gradient string.
+   * @param {object} session The gradient session.
+   * @return {string} linear-gradient(90deg, #rrggbbaa P%, ...)
+   */
+  function serializeSession(session) {
+    const parts = sortedStops(session.stops)
+      .map(stop => `${stop.color} ${stop.position}%`)
+      .join(', ');
+    return `linear-gradient(90deg, ${parts})`;
+  }
+
+  /**
+   * Start a gradient editing session for a field.
+   * @param {object} field The linked input field.
+   * @param {Array} parsed Stops returned by parseGradient.
+   */
+  function startGradientSession(field, parsed) {
+    teardownGradient();
+    const stops = parsed.map((stop, index) => ({
+      id: `clr-stop-${++stopUid}`,
+      color: stop.color,
+      position: stop.position,
+      order: index
+    }));
+
+    gradientSession = {
+      field,
+      stops,
+      activeId: stops[0].id,
+      originalStops: stops.map(stop => ({ ...stop })),
+      originalValue: field.value
+    };
+    dragSession = null;
+  }
+
+  /**
+   * Tear down any gradient session and reset the gradient UI.
+   */
+  function teardownGradient() {
+    gradientSession = null;
+    dragSession = null;
+    stopButtonEls = new Map();
+    if (gradientTrack) {
+      gradientTrack.textContent = '';
+    }
+    if (picker) {
+      picker.dataset.gradient = 'false';
+    }
+  }
+
+  /**
+   * Find a stop by its stable id.
+   * @param {string} id The stop id.
+   * @return {object|null} The stop or null.
+   */
+  function findStop(id) {
+    if (!gradientSession) {
+      return null;
+    }
+    return gradientSession.stops.find(stop => stop.id === id) || null;
+  }
+
+  /**
+   * Return the active stop.
+   * @return {object|null}
+   */
+  function activeStop() {
+    if (!gradientSession) {
+      return null;
+    }
+    return findStop(gradientSession.activeId);
+  }
 
   /**
    * Configure the color picker.
@@ -166,7 +351,7 @@
 
           if (settings.inline) {
             const defaultColor = options.defaultColor || settings.defaultColor;
-            
+
             currentFormat = getColorFormatFromStr(defaultColor);
             updatePickerPosition();
             setColorFromStr(defaultColor);
@@ -203,6 +388,9 @@
         case 'closeLabel':
           settings.closeLabel = options.closeLabel;
           closeButton.textContent = settings.closeLabel;
+          break;
+        case 'gradient':
+          settings.gradient = !!options.gradient;
           break;
         case 'a11y':
           const labels = options.a11y;
@@ -310,6 +498,13 @@
     }
   }
 
+  // Selectors and elements already bound, so configuring the same `el` twice
+  // (the init default plus an explicit configure call) does not register
+  // duplicate delegated listeners. Duplicated open/input handlers would fire
+  // a second session on one click and break reentrant opens.
+  const boundSelectors = new Set();
+  const boundElements = new WeakSet();
+
   /**
    * Bind the color picker to input fields that match the selector.
    * @param {(string|HTMLElement|HTMLElement[])} selector A CSS selector string, a DOM element or a list of DOM elements.
@@ -317,14 +512,22 @@
   function bindFields(selector) {
     if (selector instanceof HTMLElement) {
       selector = [selector];
-    } 
+    }
 
     if (Array.isArray(selector)) {
       selector.forEach(field => {
+        if (boundElements.has(field)) {
+          return;
+        }
+        boundElements.add(field);
         addListener(field, 'click', openPicker);
         addListener(field, 'input', updateColorPreview);
       });
-    } else  {   
+    } else  {
+      if (boundSelectors.has(selector)) {
+        return;
+      }
+      boundSelectors.add(selector);
       addListener(document, 'click', selector, openPicker);
       addListener(document, 'input', selector, updateColorPreview);
     }
@@ -340,22 +543,69 @@
       return;
     }
 
-    // Apply any per-instance options first
-    attachVirtualInstance(event.target);
+    const field = event.target;
 
-    currentEl = event.target;
-    oldColor = currentEl.value;
+    // The field may be bound twice (the default selector plus an explicit
+    // configure call); a duplicated open event for the field that already
+    // owns the picker must not start another session or re-attach options.
+    if (currentEl === field && picker.classList.contains('clr-open')) {
+      return;
+    }
+
+    // Opening another field while one is open commits the current session first
+    if (currentEl && currentEl !== field) {
+      closePicker(false);
+    }
+
+    // Apply any per-instance options first
+    attachVirtualInstance(field);
+
+    const isGradient = !!settings.gradient;
+
+    if (isGradient) {
+      const parsed = parseGradient(field.value);
+
+      if (!parsed) {
+        // Keep the field, mark it invalid and refuse to open. The shared
+        // picker must not stay attached to the previously focused field, and
+        // any per-instance options just attached to this field are reverted
+        // so they cannot leak into the next field's session.
+        field.setAttribute('aria-invalid', 'true');
+        if (hasInstance) {
+          resetVirtualInstance();
+        }
+        if (!currentEl) {
+          picker.classList.remove('clr-open');
+        }
+        return;
+      }
+
+      field.removeAttribute('aria-invalid');
+      startGradientSession(field, parsed);
+    } else {
+      // Never leak gradient state into a plain color field
+      teardownGradient();
+    }
+
+    currentEl = field;
+    oldColor = field.value;
     currentFormat = getColorFormatFromStr(oldColor);
     picker.classList.add('clr-open');
-    
+    picker.dataset.gradient = isGradient ? 'true' : 'false';
+
     updatePickerPosition();
-    setColorFromStr(oldColor);
+
+    if (isGradient) {
+      renderGradientUI();
+    } else {
+      setColorFromStr(oldColor);
+    }
 
     if (settings.focusInput || settings.selectInput) {
       colorValue.focus({ preventScroll: true });
       colorValue.setSelectionRange(currentEl.selectionStart, currentEl.selectionEnd);
     }
-    
+
     if (settings.selectInput) {
       colorValue.select();
     }
@@ -366,7 +616,7 @@
     }
 
     // Trigger an "open" event
-    currentEl.dispatchEvent(new Event('open', { bubbles: false }));
+    field.dispatchEvent(new Event('open', { bubbles: false }));
   }
 
   /**
@@ -437,7 +687,7 @@
       offset.x += picker.offsetLeft;
       offset.y += picker.offsetTop;
     }
-    
+
     colorAreaDims = {
       width: colorArea.offsetWidth,
       height: colorArea.offsetHeight,
@@ -479,7 +729,12 @@
       button.type = 'button';
       button.setAttribute('aria-labelledby', 'clr-open-label');
       wrapper.className = classes;
-      wrapper.style.color = field.value;
+      if (typeof field.value === 'string' && field.value.startsWith('linear-gradient(')) {
+        wrapper.classList.add('clr-gradient-field');
+        wrapper.style.setProperty('--clr-field-gradient', field.value);
+      } else {
+        wrapper.style.color = field.value;
+      }
       wrapper.appendChild(button);
 
       parentNode.insertBefore(wrapper, field);
@@ -495,8 +750,20 @@
     const parent = event.target.parentNode;
 
     // Only update the preview if the field has been previously wrapped
-    if (parent.classList.contains('clr-field')) {
-      parent.style.color = event.target.value;
+    if (parent.classList && parent.classList.contains('clr-field')) {
+      const value = event.target.value;
+
+      if (typeof value === 'string' && value.startsWith('linear-gradient(')) {
+        // A gradient is not a valid `color`, so preview it via a custom
+        // property that the swatch button paints as a background
+        parent.classList.add('clr-gradient-field');
+        parent.style.setProperty('--clr-field-gradient', value);
+        parent.style.color = '';
+      } else {
+        parent.classList.remove('clr-gradient-field');
+        parent.style.removeProperty('--clr-field-gradient');
+        parent.style.color = value;
+      }
     }
   }
 
@@ -505,11 +772,31 @@
    * @param {boolean} [revert] If true, revert the color to the original value.
    */
   function closePicker(revert) {
-    if (currentEl && !settings.inline) {
-      const prevEl = currentEl;
+    if (!currentEl || settings.inline) {
+      return;
+    }
 
-      // Revert the color to the original value if needed
-      if (revert) {
+    const prevEl = currentEl;
+    const prevOldColor = oldColor;
+    const prevSession = gradientSession;
+    const wasGradient = !!prevSession && prevSession.field === prevEl;
+
+    // A pending gesture is discarded; its late pointer events are no-ops
+    dragSession = null;
+
+    // Revert the value to the original one if needed
+    if (revert) {
+      if (wasGradient) {
+        // Block the colorValue "change" handler from committing a typed color
+        currentEl = undefined;
+        restoreGradientSession(prevSession);
+        if (oldColor !== prevEl.value) {
+          prevEl.value = oldColor;
+
+          // Trigger an "input" event to force update the thumbnail next to the input field
+          prevEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      } else {
         // This will prevent the "change" event on the colorValue input to execute its handler
         currentEl = undefined;
 
@@ -520,94 +807,506 @@
           prevEl.dispatchEvent(new Event('input', { bubbles: true }));
         }
       }
+    }
 
-      // Blur the colorValue field so its "change" event commits a typed value
-      if (document.activeElement === colorValue) {
-        colorValue.blur();
+    // Blur the colorValue field so its "change" event commits a typed value
+    if (document.activeElement === colorValue) {
+      colorValue.blur();
+    }
+
+    // Trigger a "change" event if needed. Capturing the original value here
+    // keeps a later session on another field from suppressing this field's
+    // deferred change.
+    setTimeout(() => { // Add this to the end of the event loop
+      if (prevOldColor !== prevEl.value) {
+        prevEl.dispatchEvent(new Event('change', { bubbles: true }));
       }
+    });
 
-      // Trigger a "change" event if needed
-      setTimeout(() => { // Add this to the end of the event loop
-        if (oldColor !== prevEl.value) {
-          prevEl.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-      });
+    // Reset any previously set per-instance options before the close event,
+    // whose callbacks may synchronously open another session
+    if (hasInstance) {
+      resetVirtualInstance();
+    }
 
+    // Release the current field before the close event so a callback that
+    // opens another field starts a fresh session instead of recursively
+    // closing this one
+    currentEl = undefined;
+
+    // Trigger a "close" event. A callback may synchronously open another
+    // field; in that case the new session owns the picker and the rest of the
+    // cleanup is skipped.
+    prevEl.dispatchEvent(new Event('close', { bubbles: false }));
+
+    const reentered = !!currentEl && currentEl !== prevEl;
+    if (!reentered) {
       // Hide the picker dialog
       picker.classList.remove('clr-open');
-
-      // Reset any previously set per-instance options
-      if (hasInstance) {
-        resetVirtualInstance();
-      }
-
-      // Trigger a "close" event
-      prevEl.dispatchEvent(new Event('close', { bubbles: false }));
 
       if (settings.focusInput) {
         prevEl.focus({ preventScroll: true });
       }
 
-      // This essentially marks the picker as closed
-      currentEl = undefined;
+      if (gradientSession === prevSession) {
+        teardownGradient();
+      }
     }
   }
 
   /**
-   * Set the active color from a string.
-   * @param {string} str String representing a color.
+   * Restore a gradient session to the stops and string it had when opened.
+   * Stable ids are preserved, only their color/position/order state is reset.
+   * @param {object} session The session to restore.
    */
-  function setColorFromStr(str) {
-    const rgba = strToRGBA(str);
-    const hsva = RGBAtoHSVA(rgba);
+  function restoreGradientSession(session) {
+    session.stops = session.originalStops.map(stop => ({ ...stop }));
+    session.activeId = session.stops.length ? session.stops[0].id : null;
+    renderGradientUI();
+  }
 
-    updateMarkerA11yLabel(hsva.s, hsva.v);
-    updateColor(rgba, hsva);
+  // ---------------------------------------------------------------------------
+  // Gradient UI rendering
+  // ---------------------------------------------------------------------------
 
-    // Update the UI
-    hueSlider.value = hsva.h;
-    picker.style.color = `hsl(${hsva.h}, 100%, 50%)`;
-    hueMarker.style.left = `${hsva.h / 360 * 100}%`;
+  /**
+   * Render every part of the gradient UI from the current session state.
+   */
+  function renderGradientUI() {
+    if (!gradientSession) {
+      return;
+    }
 
-    colorMarker.style.left = `${colorAreaDims.width * hsva.s / 100}px`;
-    colorMarker.style.top = `${colorAreaDims.height - (colorAreaDims.height * hsva.v / 100)}px`;
+    renderStopTrack();
+    syncActiveStopControls();
 
-    alphaSlider.value = hsva.a * 100;
-    alphaMarker.style.left = `${hsva.a * 100}%`;
+    const stop = activeStop();
+    positionInput.value = stop ? String(stop.position) : '';
+    addStopButton.disabled = gradientSession.stops.length >= 8;
+    deleteStopButton.disabled = gradientSession.stops.length <= 2;
   }
 
   /**
-   * Guess the color format from a string.
-   * @param {string} str String representing a color.
-   * @return {string} The color format.
+   * Reconcile the stop buttons with the session state. Buttons are keyed by
+   * the stable stop id and only created/removed when the member set changes;
+   * during a drag the existing nodes are updated in place so pointer capture
+   * is never interrupted.
    */
-  function getColorFormatFromStr(str) {
-    const format = str.substring(0, 3).toLowerCase();
-
-    if (format === 'rgb' || format === 'hsl' ) {
-      return format;
+  function renderStopTrack() {
+    const session = gradientSession;
+    if (!session) {
+      return;
     }
 
-    return 'hex';
+    const ordered = sortedStops(session.stops);
+    gradientTrack.style.background = `linear-gradient(90deg, ${ordered
+      .map(stop => `${stop.color} ${stop.position}%`)
+      .join(', ')})`;
+
+    if (!dragSession) {
+      // Structural reconcile: drop buttons of removed stops
+      for (const [id, button] of stopButtonEls) {
+        if (!findStop(id)) {
+          button.remove();
+          stopButtonEls.delete(id);
+        }
+      }
+
+      // Create missing buttons then reorder all of them by (position, order)
+      for (const stop of ordered) {
+        let button = stopButtonEls.get(stop.id);
+        if (!button) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'clr-stop';
+          button.setAttribute('role', 'option');
+          button.dataset.stopId = stop.id;
+          stopButtonEls.set(stop.id, button);
+        }
+        gradientTrack.appendChild(button);
+      }
+    }
+
+    // Refresh the state of every existing button in place
+    for (const stop of ordered) {
+      const button = stopButtonEls.get(stop.id);
+      if (!button) {
+        continue;
+      }
+      button.style.left = `${stop.position}%`;
+      button.style.background = stop.color;
+      button.setAttribute('aria-valuenow', String(stop.position));
+      button.setAttribute('aria-selected', stop.id === session.activeId ? 'true' : 'false');
+      button.classList.toggle('clr-active', stop.id === session.activeId);
+    }
   }
 
   /**
-   * Copy the active color to the linked input field.
-   * @param {number} [color] Color value to override the active color.
+   * Load the active stop's color into the shared color controls (swatch area,
+   * hue, alpha and color text). Switching the active stop never fires an
+   * input event on the field.
    */
-  function pickColor(color) {
-    color = color !== undefined ? color : colorValue.value;
-
-    if (currentEl && !currentEl.disabled) {
-      currentEl.value = color;
-      currentEl.dispatchEvent(new Event('input', { bubbles: true }));
+  function syncActiveStopControls() {
+    const stop = activeStop();
+    if (stop) {
+      setColorFromStr(stop.color);
     }
+  }
+
+  /**
+   * Select a stop by its stable id.
+   * @param {string} id The stop id.
+   * @param {boolean} [focus] Whether to move keyboard focus to its button.
+   */
+  function selectStop(id, focus) {
+    const stop = findStop(id);
+    if (!stop || !gradientSession) {
+      return;
+    }
+
+    gradientSession.activeId = id;
+    renderStopTrack();
+    syncActiveStopControls();
+    positionInput.value = String(stop.position);
+
+    if (focus) {
+      const button = stopButtonEls.get(id);
+      if (button) {
+        button.focus();
+      }
+    }
+  }
+
+  /**
+   * Push the current session state to the field and fire a single bubbling
+   * input event. Track, color controls, field value and preview are already
+   * consistent when this runs.
+   */
+  function commitGradient() {
+    const session = gradientSession;
+    if (!session || !currentEl || currentEl.disabled) {
+      return;
+    }
+
+    const value = serializeSession(session);
+    currentEl.value = value;
+    currentEl.dispatchEvent(new Event('input', { bubbles: true }));
 
     if (settings.onChange) {
-      settings.onChange.call(window, color, currentEl);
+      settings.onChange.call(window, value, currentEl);
     }
 
-    document.dispatchEvent(new CustomEvent('coloris:pick', { detail: { color, currentEl } }));
+    document.dispatchEvent(new CustomEvent('coloris:pick', { detail: { color: value, currentEl } }));
+  }
+
+  /**
+   * Apply a new 8-digit hex color to the active stop.
+   * @param {string} hex8 A lowercase #RRGGBBAA string.
+   */
+  function applyActiveColor(hex8) {
+    const stop = activeStop();
+    if (!stop || stop.color === hex8) {
+      return;
+    }
+
+    stop.color = hex8;
+    syncActiveStopControls();
+    renderStopTrack();
+    commitGradient();
+  }
+
+  /**
+   * Move the active stop to a new position.
+   * @param {number} position An integer between 0 and 100.
+   */
+  function applyActivePosition(position) {
+    const stop = activeStop();
+    position = position < 0 ? 0 : position > 100 ? 100 : Math.round(position);
+    if (!stop || stop.position === position) {
+      return;
+    }
+
+    stop.position = position;
+    renderStopTrack();
+    positionInput.value = String(position);
+    commitGradient();
+  }
+
+  /**
+   * Add a stop duplicating the active color at the position typed in the
+   * position field. No-op once 8 stops exist.
+   */
+  function addStop() {
+    const session = gradientSession;
+    const active = activeStop();
+    if (!session || !active || session.stops.length >= 8) {
+      return;
+    }
+
+    let position = parseInt(positionInput.value, 10);
+    if (isNaN(position)) {
+      position = active.position;
+    }
+    position = position < 0 ? 0 : position > 100 ? 100 : position;
+
+    const maxOrder = session.stops.reduce((max, stop) => Math.max(max, stop.order), -1);
+    const stop = {
+      id: `clr-stop-${++stopUid}`,
+      color: active.color,
+      position,
+      order: maxOrder + 1
+    };
+
+    session.stops.push(stop);
+    renderGradientUI();
+    selectStop(stop.id, true);
+    commitGradient();
+  }
+
+  /**
+   * Remove the active stop, keeping at least two stops. The successor in the
+   * sorted list becomes active; when there is no successor the predecessor
+   * does.
+   */
+  function deleteStop() {
+    const session = gradientSession;
+    const active = activeStop();
+    if (!session || !active || session.stops.length <= 2) {
+      return;
+    }
+
+    const ordered = sortedStops(session.stops);
+    const index = ordered.findIndex(stop => stop.id === active.id);
+    const next = ordered[index + 1] || ordered[index - 1];
+
+    // A stop under an active pointer gesture stops being draggable the moment
+    // it is removed: end the gesture so its node can be reconciled away and
+    // its late pointer events become no-ops
+    if (dragSession && dragSession.id === active.id) {
+      finishDrag();
+    }
+
+    session.stops = session.stops.filter(stop => stop.id !== active.id);
+    session.activeId = next.id;
+    renderGradientUI();
+    selectStop(next.id, true);
+    commitGradient();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer and keyboard gestures on the stop track
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Map a clientX coordinate to a 0-100 position using the track's real
+   * rectangle, rounding to the nearest integer and clipping at both ends.
+   * @param {number} clientX The pointer coordinate.
+   * @return {number} An integer between 0 and 100.
+   */
+  function clientXToPosition(clientX) {
+    const rect = gradientTrack.getBoundingClientRect();
+    const width = rect.width || 0;
+
+    if (!width) {
+      return 0;
+    }
+
+    let ratio = (clientX - rect.left) / width;
+    ratio = ratio < 0 ? 0 : ratio > 1 ? 1 : ratio;
+    return Math.round(ratio * 100);
+  }
+
+  /**
+   * Start dragging a stop. The initiating pointer is captured; any other
+   * pointer is ignored for the whole gesture.
+   * @param {object} event The pointerdown event.
+   */
+  function onStopPointerDown(event) {
+    // The pointer that started a drag owns the gesture until up/cancel;
+    // any other pointer is ignored
+    if (dragSession) {
+      return;
+    }
+
+    const button = event.target.closest('.clr-stop');
+    const stop = button && gradientSession && findStop(button.dataset.stopId);
+
+    if (!stop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    selectStop(stop.id);
+
+    if (button.setPointerCapture) {
+      button.setPointerCapture(event.pointerId);
+    }
+
+    dragSession = {
+      id: stop.id,
+      pointerId: event.pointerId,
+      startPosition: stop.position,
+      lastPosition: stop.position,
+      button
+    };
+  }
+
+  /**
+   * Drag the captured stop. Crossing other stops keeps editing the same id.
+   * @param {object} event The pointermove event.
+   */
+  function onStopPointerMove(event) {
+    if (!dragSession || event.pointerId !== dragSession.pointerId) {
+      return;
+    }
+
+    const stop = findStop(dragSession.id);
+    if (!stop) {
+      // The dragged stop was removed mid-gesture; its late events must no-op
+      finishDrag();
+      return;
+    }
+
+    const position = clientXToPosition(event.clientX);
+    if (position === dragSession.lastPosition) {
+      return;
+    }
+
+    dragSession.lastPosition = position;
+    stop.position = position;
+    renderStopTrack();
+    positionInput.value = String(position);
+    commitGradient();
+  }
+
+  /**
+   * End a drag. Repeated up events produce no additional changes.
+   * @param {object} event The pointerup event.
+   */
+  function onStopPointerUp(event) {
+    if (!dragSession || event.pointerId !== dragSession.pointerId) {
+      return;
+    }
+
+    const drag = finishDrag();
+
+    // Final structural render so crossing stops are reordered correctly
+    renderStopTrack();
+    const button = stopButtonEls.get(drag.id);
+    if (button) {
+      button.focus();
+    }
+  }
+
+  /**
+   * Cancel a drag: restore the position the gesture started from. Color edits
+   * made through the color controls in the meantime are intentionally kept.
+   * @param {object} event The pointercancel event.
+   */
+  function onStopPointerCancel(event) {
+    if (!dragSession || event.pointerId !== dragSession.pointerId) {
+      return;
+    }
+
+    const drag = finishDrag();
+    const stop = findStop(drag.id);
+
+    if (stop && stop.position !== drag.startPosition) {
+      stop.position = drag.startPosition;
+      renderStopTrack();
+      positionInput.value = String(drag.startPosition);
+      commitGradient();
+    } else {
+      renderStopTrack();
+      positionInput.value = stop ? String(stop.position) : positionInput.value;
+    }
+
+    // Keep focus and activity on the dragged stop, identified by its id
+    if (stop) {
+      selectStop(drag.id, true);
+    }
+  }
+
+  /**
+   * An unexpected capture loss is treated like a cancellation.
+   * @param {object} event The lostpointercapture event.
+   */
+  function onLostPointerCapture(event) {
+    if (!dragSession || event.pointerId !== dragSession.pointerId) {
+      return;
+    }
+
+    onStopPointerCancel(event);
+  }
+
+  /**
+   * End the current gesture and release its pointer capture. A second call
+   * (or an event arriving after the picker closed or the stop was removed)
+   * is a no-op because dragSession is already null.
+   * @return {object|null} The drag state that ended.
+   */
+  function finishDrag() {
+    if (!dragSession) {
+      return null;
+    }
+
+    const drag = dragSession;
+    dragSession = null;
+    releaseCapture(drag);
+    return drag;
+  }
+
+  /**
+   * Release the captured pointer if the button still owns it.
+   * @param {object} drag The drag state.
+   */
+  function releaseCapture(drag) {
+    if (drag.button && drag.button.releasePointerCapture && drag.button.hasPointerCapture &&
+        drag.button.hasPointerCapture(drag.pointerId)) {
+      drag.button.releasePointerCapture(drag.pointerId);
+    }
+  }
+
+  /**
+   * Keyboard handling for the focused stop button: arrows move by 1% (10%
+   * with Shift), Home/End jump to 0/100%. Focus and activity follow the
+   * stable id even when the buttons are reordered.
+   * @param {object} event The keydown event.
+   */
+  function onStopKeydown(event) {
+    const button = event.target.closest('.clr-stop');
+    const stop = button && gradientSession && findStop(button.dataset.stopId);
+
+    if (!stop) {
+      return;
+    }
+
+    let position;
+    switch (event.key) {
+      case 'ArrowLeft':
+        position = stop.position - (event.shiftKey ? 10 : 1);
+        break;
+      case 'ArrowRight':
+        position = stop.position + (event.shiftKey ? 10 : 1);
+        break;
+      case 'Home':
+        position = 0;
+        break;
+      case 'End':
+        position = 100;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    applyActivePosition(position);
+
+    // The buttons may have been reordered; focus and activity follow the
+    // stable id, never the old array index
+    selectStop(stop.id, true);
   }
 
   /**
@@ -680,7 +1379,7 @@
   /**
    * Move the color marker when the arrow keys are pressed.
    * @param {number} offsetX The horizontal amount to move.
-   * @param {number} offsetY The vertical amount to move.
+   * @param {number} offsetY The vertical amount.
    */
   function moveMarkerOnKeydown(offsetX, offsetY) {
     let x = colorMarker.style.left.replace('px', '') * 1 + offsetX;
@@ -741,6 +1440,12 @@
     alphaMarker.nextElementSibling.style.display = 'none';
     alphaMarker.nextElementSibling.offsetHeight;
     alphaMarker.nextElementSibling.style.display = '';
+
+    if (gradientSession) {
+      // Gradient stops always use lowercase 8-digit hex
+      colorValue.value = rgbaToHex8(currentColor);
+      return;
+    }
 
     if (format === 'mixed') {
       format = currentColor.a === 1 ? 'hex' : 'rgb';
@@ -882,6 +1587,12 @@
     const regex = /^((rgba)|rgb)[\D]+([\d.]+)[\D]+([\d.]+)[\D]+([\d.]+)[\D]*?([\d.]+|$)/i;
     let match, rgba;
 
+    // Hex strings are parsed directly so gradient stops (always 6/8-digit
+    // hex) never depend on the canvas host's color normalization
+    if (typeof str === 'string' && /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(str.trim())) {
+      return hexToRGBA(str.trim());
+    }
+
     // Default to black for invalid color strings
     ctx.fillStyle = '#000';
 
@@ -908,6 +1619,29 @@
     }
 
     return rgba;
+  }
+
+  /**
+   * Normalize any supported color string to a lowercase 8-digit hex string.
+   * Used by gradient sessions, where every stop color is stored as hex8.
+   * @param {string} str String representing a color.
+   * @return {string|null} A #RRGGBBAA string or null when unparseable.
+   */
+  function strToHex8(str) {
+    if (typeof str !== 'string') {
+      return null;
+    }
+
+    const trimmed = str.trim();
+    if (GRADIENT_HEX_RE.test(trimmed)) {
+      return normalizeHex8(trimmed);
+    }
+
+    try {
+      return rgbaToHex8(strToRGBA(trimmed));
+    } catch (error) {
+      return null;
+    }
   }
 
   /**
@@ -972,6 +1706,76 @@
   }
 
   /**
+   * Set the active color from a string.
+   * @param {string} str String representing a color.
+   */
+  function setColorFromStr(str) {
+    const rgba = strToRGBA(str);
+    const hsva = RGBAtoHSVA(rgba);
+
+    updateMarkerA11yLabel(hsva.s, hsva.v);
+    updateColor(rgba, hsva);
+
+    // Update the UI
+    hueSlider.value = hsva.h;
+    picker.style.color = `hsl(${hsva.h}, 100%, 50%)`;
+    hueMarker.style.left = `${hsva.h / 360 * 100}%`;
+
+    colorMarker.style.left = `${colorAreaDims.width * hsva.s / 100}px`;
+    colorMarker.style.top = `${colorAreaDims.height - (colorAreaDims.height * hsva.v / 100)}px`;
+
+    alphaSlider.value = hsva.a * 100;
+    alphaMarker.style.left = `${hsva.a * 100}%`;
+  }
+
+  /**
+   * Guess the color format from a string.
+   * @param {string} str String representing a color.
+   * @return {string} The color format.
+   */
+  function getColorFormatFromStr(str) {
+    const format = str.substring(0, 3).toLowerCase();
+
+    if (format === 'rgb' || format === 'hsl' ) {
+      return format;
+    }
+
+    return 'hex';
+  }
+
+  /**
+   * Copy the active color to the linked input field.
+   * @param {number} [color] Color value to override the active color.
+   */
+  function pickColor(color) {
+    color = color !== undefined ? color : colorValue.value;
+
+    if (gradientSession) {
+      // Every shared color control edits the active stop, identified by id
+      const hex8 = strToHex8(color);
+      if (hex8) {
+        applyActiveColor(hex8);
+      } else {
+        // An unparseable typed value leaves the stop untouched and the text
+        // field is snapped back to the active stop's color
+        syncActiveStopControls();
+      }
+      return;
+    }
+
+    if (currentEl && !currentEl.disabled) {
+      currentEl.value = color;
+      currentEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    if (settings.onChange) {
+      settings.onChange.call(window, color, currentEl);
+    }
+
+    document.dispatchEvent(new CustomEvent('coloris:pick', { detail: { color, currentEl } }));
+  }
+
+  /**
    * Init the color picker.
    */
   function init() {
@@ -980,7 +1784,8 @@
     picker = document.createElement('div');
     picker.setAttribute('id', 'clr-picker');
     picker.className = 'clr-picker';
-    
+    picker.dataset.gradient = 'false';
+
     const markup =
     '<input id="clr-color-value" name="clr-color-value" class="clr-color" type="text" value="" spellcheck="false">'+
     '<div id="clr-color-area" class="clr-gradient" role="application">'+
@@ -994,6 +1799,17 @@
       '<input id="clr-alpha-slider" name="clr-alpha-slider" type="range" min="0" max="100" step="1">'+
       '<div id="clr-alpha-marker"></div>'+
       '<span></span>'+
+    '</div>'+
+    '<div id="clr-gradient-panel" class="clr-gradient-panel">'+
+      '<div id="clr-stop-track" class="clr-stop-track" role="listbox" aria-label="Gradient color stops"></div>'+
+      '<div class="clr-stop-controls">'+
+        '<label class="clr-stop-position">'+
+          '<span>Position %</span>'+
+          '<input id="clr-stop-position" name="clr-stop-position" type="number" min="0" max="100" step="1">'+
+        '</label>'+
+        '<button type="button" id="clr-stop-add" class="clr-stop-btn clr-stop-add">Add</button>'+
+        '<button type="button" id="clr-stop-delete" class="clr-stop-btn clr-stop-delete">Delete</button>'+
+      '</div>'+
     '</div>'+
     '<div id="clr-format" class="clr-format">'+
       '<fieldset class="clr-segmented">'+
@@ -1033,6 +1849,10 @@
     alphaSlider = getEl('clr-alpha-slider');
     alphaMarker = getEl('clr-alpha-marker');
     formatChoice = getEl('clr-format');
+    gradientTrack = getEl('clr-stop-track');
+    positionInput = getEl('clr-stop-position');
+    addStopButton = getEl('clr-stop-add');
+    deleteStopButton = getEl('clr-stop-delete');
 
     // Apply the default labels
     configure({
@@ -1070,8 +1890,55 @@
       document.addEventListener('touchmove', moveMarker, { passive: false });
     });
 
+    // Gradient stop track: pointer capture gestures and keyboard moves
+    addListener(gradientTrack, 'pointerdown', onStopPointerDown);
+    addListener(gradientTrack, 'pointermove', onStopPointerMove);
+    addListener(gradientTrack, 'pointerup', onStopPointerUp);
+    addListener(gradientTrack, 'pointercancel', onStopPointerCancel);
+    addListener(gradientTrack, 'lostpointercapture', onLostPointerCapture);
+    addListener(gradientTrack, 'click', '.clr-stop', event => {
+      const stop = findStop(event.target.dataset.stopId);
+      if (stop) {
+        selectStop(stop.id);
+      }
+    });
+    addListener(gradientTrack, 'keydown', onStopKeydown);
+
+    addListener(positionInput, 'change', () => {
+      if (gradientSession) {
+        const stop = activeStop();
+        let position = parseInt(positionInput.value, 10);
+        if (isNaN(position)) {
+          position = stop ? stop.position : 0;
+        }
+        applyActivePosition(position);
+
+        // Always resync the field, including when the typed value was invalid
+        const current = activeStop();
+        positionInput.value = current ? String(current.position) : '';
+      }
+    });
+
+    addListener(addStopButton, 'click', addStop);
+    addListener(deleteStopButton, 'click', deleteStop);
+
     addListener(colorValue, 'change', event => {
       const value = colorValue.value;
+
+      if (gradientSession) {
+        if (currentEl && value !== '') {
+          const hex8 = strToHex8(value);
+          if (hex8) {
+            applyActiveColor(hex8);
+          } else {
+            syncActiveStopControls();
+          }
+        } else {
+          // An emptied field never clears a stop; snap back to its color
+          syncActiveStopControls();
+        }
+        return;
+      }
 
       if (currentEl || settings.inline) {
         const color = value === '' ? value : setColorFromStr(value);
@@ -1080,6 +1947,10 @@
     });
 
     addListener(clearButton, 'click', event => {
+      if (gradientSession) {
+        // A gradient always needs at least two stops, clearing is not allowed
+        return;
+      }
       pickColor('');
       closePicker();
     });
@@ -1099,7 +1970,7 @@
       setColorFromStr(event.target.textContent);
       pickColor();
 
-      if (settings.swatchesOnly) {
+      if (settings.swatchesOnly && !gradientSession) {
         closePicker();
       }
     });

@@ -398,6 +398,124 @@ input.clr-color:focus {
   display: none;
 }
 
+/** Gradient (multi-stop) mode **/
+
+.clr-gradient-panel {
+  display: none;
+  order: 1;
+  width: calc(100% - 32px);
+  margin: 0 16px 16px;
+}
+
+.clr-picker[data-gradient="true"] .clr-gradient-panel {
+  display: block;
+}
+
+.clr-stop-track {
+  position: relative;
+  height: 28px;
+  margin-bottom: 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background-image: repeating-linear-gradient(45deg, #aaa 25%, transparent 25%, transparent 75%, #aaa 75%, #aaa), repeating-linear-gradient(45deg, #aaa 25%, #fff 25%, #fff 75%, #aaa 75%, #aaa);
+  background-position: 0 0, 4px 4px;
+  background-size: 8px 8px;
+  touch-action: none;
+}
+
+.clr-stop {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background-color: currentColor;
+  background-image: none;
+  box-shadow: 0 0 1px #888, inset 0 0 0 1px rgba(0, 0, 0, .25);
+  cursor: grab;
+  z-index: 1;
+}
+
+.clr-stop.clr-active {
+  z-index: 2;
+  box-shadow: 0 0 0 2px #1e90ff, 0 0 2px 2px #fff;
+}
+
+.clr-stop:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #1e90ff, 0 0 2px 2px #fff;
+}
+
+.clr-stop-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clr-stop-position {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: sans-serif;
+  font-size: 12px;
+  color: #666;
+}
+
+.clr-stop-position input {
+  width: 64px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.clr-stop-btn {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  color: #fff;
+  background-color: #666;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.clr-stop-btn:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.clr-dark .clr-stop-track {
+  border-color: #777;
+}
+
+.clr-dark .clr-stop-position {
+  color: #ccc;
+}
+
+.clr-dark .clr-stop-position input {
+  color: #fff;
+  border-color: #777;
+  background-color: #555;
+}
+
+/* A gradient field previews the whole gradient on its swatch button */
+.clr-field.clr-gradient-field button:after {
+  background-color: transparent;
+  background-image: var(--clr-field-gradient, none);
+}
+
+.clr-field.clr-gradient-field button {
+  background-image: none;
+}
+
 .clr-picker[data-minimal="true"] {
   padding-top: 16px;
 }

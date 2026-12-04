@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coloris gradient 模式演示</title>
+  <link rel="stylesheet" href="../src/coloris.css">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      margin: 24px;
+      color: #222;
+    }
+    h1 { font-size: 20px; }
+    .row {
+      display: flex;
+      gap: 24px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .field-card {
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      padding: 16px;
+      min-width: 280px;
+    }
+    .field-card h2 {
+      font-size: 14px;
+      margin: 0 0 10px;
+    }
+    .field-card input {
+      width: 260px;
+      padding: 8px 10px;
+      border: 1px solid #bbb;
+      border-radius: 8px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+    }
+    .field-card input[aria-invalid="true"] {
+      border-color: #d00;
+      box-shadow: 0 0 0 2px rgba(221, 0, 0, .2);
+    }
+    .actions { margin: 16px 0; }
+    .actions button {
+      padding: 6px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #444;
+      color: #fff;
+      cursor: pointer;
+    }
+    #log {
+      width: 100%;
+      max-width: 900px;
+      height: 180px;
+      box-sizing: border-box;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 8px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      overflow: auto;
+      background: #fafafa;
+    }
+    .note {
+      max-width: 900px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #555;
+    }
+    .clr-field { display: block; margin-top: 8px; }
+    .clr-field input { width: 220px; }
+  </style>
+</head>
+<body>
+  <h1>Coloris <code>gradient: true</code> 外观编辑演示</h1>
+
+  <form class="row" onsubmit="return false;">
+    <div class="field-card">
+      <h2>普通单色字段（默认）</h2>
+      <input id="plain" data-coloris value="#ff0000" aria-label="单色">
+    </div>
+
+    <div class="field-card">
+      <h2>渐变字段 A（双色硬边可拖动交叉）</h2>
+      <input id="gradient-a" class="gradient-field" data-coloris
+             value="linear-gradient(90deg, #ff0000 0%, #0000ff 100%)" aria-label="渐变 A">
+    </div>
+
+    <div class="field-card">
+      <h2>渐变字段 B（三停、含透明度）</h2>
+      <input id="gradient-b" class="gradient-field" data-coloris
+             value="linear-gradient(90deg, #111111 0%, #22222280 50%, #333333 100%)" aria-label="渐变 B">
+    </div>
+  </form>
+
+  <div class="actions">
+    <button type="button" id="invalidate">把渐变 A 改成非法值，再点该字段验证拒绝打开</button>
+    <button type="button" id="restore">恢复渐变 A 的合法值</button>
+  </div>
+
+  <h2>事件日志</h2>
+  <pre id="log" aria-live="polite"></pre>
+
+  <p class="note">
+    操作：点击字段打开共享弹层；在色标轨道上按住色标使用真实指针拖动（Pointer Events +
+    <code>setPointerCapture</code>，按轨道实际矩形映射 0–100%），色标交叉后仍编辑同一身份；
+    选中色标后可用 ←/→ 每次移动 1%、Shift+←/→ 移动 10%、Home/End 跳到 0/100%。
+    色板、色相、透明度和颜色文本框始终只编辑当前活动色标；位置输入框与“Add/Delete”管理色标成员（2–8 个）。
+    Escape 恢复整场会话，点击外部或关闭按钮提交。
+  </p>
+
+  <script src="../src/coloris.js"></script>
+  <script>
+    Coloris({
+      el: '[data-coloris]',
+      alpha: true,
+      closeButton: true,
+      focusInput: false,
+      swatches: ['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00']
+    });
+
+    // 渐变字段通过虚拟实例启用 gradient 模式，单色字段保持默认行为
+    Coloris.setInstance('.gradient-field', { gradient: true, alpha: true });
+
+    const log = document.getElementById('log');
+    const write = line => {
+      log.textContent += `${new Date().toLocaleTimeString()}  ${line}\n`;
+      log.scrollTop = log.scrollHeight;
+    };
+
+    for (const id of ['plain', 'gradient-a', 'gradient-b']) {
+      const el = document.getElementById(id);
+      el.addEventListener('open', () => write(`open      ${id}`));
+      el.addEventListener('input', () => write(`input     ${id} = ${el.value}`));
+      el.addEventListener('change', () => write(`change    ${id} = ${el.value}`));
+      el.addEventListener('close', () => write(`close     ${id}`));
+    }
+
+    document.addEventListener('coloris:pick', event => {
+      write(`pick      ${event.detail.currentEl.id} = ${event.detail.color}`);
+    });
+
+    const gradientA = document.getElementById('gradient-a');
+    document.getElementById('invalidate').addEventListener('click', () => {
+      gradientA.value = 'linear-gradient(45deg, #ff0000 0%, #0000ff 100%)';
+      write('渐变 A 已被置为非法 45deg 字符串（aria-invalid 在尝试打开时设置）');
+    });
+    document.getElementById('restore').addEventListener('click', () => {
+      gradientA.value = 'linear-gradient(90deg, #ff0000 0%, #0000ff 100%)';
+      gradientA.removeAttribute('aria-invalid');
+      write('渐变 A 已恢复合法值');
+    });
+  </script>
+</body>
+</html>
