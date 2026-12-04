@@ -1,1 +1,13 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>文案预览</title><body><h1>文案预览</h1><form><label>语言<input name="lng" value="de-CH"></label><label>namespace<input name="ns" value="catalog"></label><label>键<input name="key" value="item_other"></label><label>文案<input name="value" value="{{count}} Artikel"></label><button>修改资源</button></form><main id="preview"></main><script type="module" src="app/browser.js"></script></body></html>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>文案预览</title><style>
+body{font:15px/1.5 system-ui,sans-serif;margin:2rem;max-width:60rem}
+form{display:flex;flex-wrap:wrap;gap:.6rem 1rem;margin-bottom:1.5rem}
+label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem}
+#preview{display:grid;gap:1rem}
+article{border:1px solid #ccc;border-radius:6px;padding:.6rem 1rem}
+article.changed{border-color:#c60;background:#fff8ec}
+article h3{margin:.2rem 0}
+article pre{white-space:pre-wrap;margin:.3rem 0;background:#f6f6f6;padding:.4rem .6rem;border-radius:4px}
+details{margin:.2rem 0 .2rem 1rem}
+details>.children{margin-left:.8rem}
+summary{cursor:pointer;font-size:.85rem;color:#444}
+</style><body><h1>文案预览</h1><form><label>语言<input name="lng" value="de-CH"></label><label>namespace<input name="ns" value="catalog"></label><label>键<input name="key" value="item_other"></label><label>文案<input name="value" value="{{count}} Artikel"></label><button>修改资源</button></form><main id="preview"></main><script type="module" src="app/browser.js"></script></body></html>
