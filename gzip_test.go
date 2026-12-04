@@ -393,7 +393,9 @@ func TestGzipHandlerDoubleWriteHeader(t *testing.T) {
 	}
 	assert.Empty(t, body)
 	header := rec.Header()
-	assert.Equal(t, "gzip", header.Get("Content-Encoding"))
+	// A 304 must not be compressed: the handler must not add
+	// Content-Encoding: gzip and no gzip stream or footer is emitted.
+	assert.Empty(t, header.Get("Content-Encoding"))
 	assert.Equal(t, "Accept-Encoding", header.Get("Vary"))
 	assert.Equal(t, 304, rec.Code)
 }
