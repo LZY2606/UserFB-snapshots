@@ -7,6 +7,8 @@
     this.callback_ = callback;
     this.piskel_ = null;
     this.layers_ = [];
+    // Linked-cel groups read from the file, indexed by layer index.
+    this.linkedCelGroups_ = [];
   };
 
   ns.Deserializer.deserialize = function (data, onSuccess, onError) {
@@ -45,6 +47,11 @@
     var layerData = JSON.parse(layerString);
     var layer = new pskl.model.Layer(layerData.name);
     layer.setOpacity(layerData.opacity);
+
+    // Old files (and files saved before linked cels) have no linkedCelGroups
+    // field: every slot is then loaded as an independent cel.
+    this.linkedCelGroups_[index] = Array.isArray(layerData.linkedCelGroups) ?
+      layerData.linkedCelGroups : [];
 
     // Backward compatibility: if the layerData is not chunked but contains a single base64PNG,
     // create a fake chunk, expected to represent all frames side-by-side.
@@ -90,6 +97,10 @@
       this.layers_.forEach(function (layer) {
         this.piskel_.addLayer(layer);
       }.bind(this));
+      // Re-alias slots that shared a cel in the saved document. Each loaded
+      // Frame is fresh and private to this deserialization, so groups never
+      // leak across documents or share cels with the pre-load document.
+      pskl.model.LinkedCels.applyGroups(this.piskel_, this.linkedCelGroups_);
       this.callback_(this.piskel_);
     }
   };

@@ -39,7 +39,12 @@
       var layerToSerialize = {
         name : layer.getName(),
         opacity : layer.getOpacity(),
-        frameCount : frames.length
+        frameCount : frames.length,
+        // Linked-cel groups scoped to this layer: arrays of ascending slot
+        // indices sharing one mutable cel. Empty for files without links.
+        // The PNG chunks still contain one image cell per slot and keep their
+        // existing pixel meaning; this metadata only restores aliasing.
+        linkedCelGroups : pskl.model.LinkedCels.getLinkGroups(layer)
       };
 
       // A layer spritesheet data can be chunked in case the spritesheet PNG is to big to be

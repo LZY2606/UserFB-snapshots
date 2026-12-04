@@ -177,7 +177,54 @@
         layerStartIndex += Math.ceil(5 + layerNameLength + (dataUriLength / 2));
       }
 
-      return buffer;
+      return ns.ArrayBufferSerializer.appendLinkedCelTrailer_(buffer, piskel);
+    },
+
+    /**
+     * Append the linked-cel table to the binary buffer.
+     *
+     * Trailer layout (appended after the legacy layer data):
+     *   [link table payload : ASCII JSON]
+     *   [magic : 4 bytes 'P','L','K','1']
+     *   [payload length : uint32 little-endian]
+     *
+     * The payload is the same per-layer group table as the JSON format, e.g.
+     * [[[0,1]],[],[[0,2]]]. Buffers without the trailer (old history snapshots
+     * or files) deserialize with every slot independent.
+     * @private
+     */
+    appendLinkedCelTrailer_ : function (buffer, piskel) {
+      var payload = JSON.stringify(pskl.model.LinkedCels.serializeGroups(piskel));
+      // The legacy parser wraps the whole buffer in a Uint16Array, so the total
+      // byte length must stay even. Pad the JSON payload with a trailing space
+      // (valid JSON whitespace) when its length is odd.
+      if (payload.length % 2 === 1) {
+        payload += ' ';
+      }
+      var payloadLength = payload.length;
+      var trailerLength = payloadLength + 8;
+      var finalBuffer = new ArrayBuffer(buffer.byteLength + trailerLength);
+      var final8 = new Uint8Array(finalBuffer);
+      final8.set(new Uint8Array(buffer), 0);
+
+      var offset = buffer.byteLength;
+      for (var i = 0; i < payloadLength; i++) {
+        final8[offset + i] = payload.charCodeAt(i) & 0xff;
+      }
+
+      var magicOffset = offset + payloadLength;
+      final8[magicOffset] = 0x50;       // 'P'
+      final8[magicOffset + 1] = 0x4c;  // 'L'
+      final8[magicOffset + 2] = 0x4b;  // 'K'
+      final8[magicOffset + 3] = 0x31;  // '1'
+
+      var lengthOffset = magicOffset + 4;
+      final8[lengthOffset] = payloadLength & 0xff;
+      final8[lengthOffset + 1] = (payloadLength >> 8) & 0xff;
+      final8[lengthOffset + 2] = (payloadLength >> 16) & 0xff;
+      final8[lengthOffset + 3] = (payloadLength >>> 24) & 0xff;
+
+      return finalBuffer;
     }
   };
 })();

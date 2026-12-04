@@ -66,6 +66,18 @@
     this.frames.splice(index, 0, frame);
   };
 
+  /**
+   * Replace the frame at the provided index. Used by linked-cel unlinking and by
+   * deserialization when re-aliasing slots into a shared cel group.
+   */
+  ns.Layer.prototype.setFrameAt = function (frame, index) {
+    if (this.frames[index]) {
+      this.frames[index] = frame;
+    } else {
+      console.error('Invalid index in setFrameAt : %s (size : %s)', index, this.size());
+    }
+  };
+
   ns.Layer.prototype.removeFrame = function (frame) {
     var index = this.frames.indexOf(frame);
     this.removeFrameAt(index);

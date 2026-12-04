@@ -180,3 +180,132 @@
   border: 3px dashed var(--highlight-color);
   background-color: rgba(255, 215,0, 0.2);
 }
+
+/**
+ * Linked cels UI.
+ * The filmstrip wrapper becomes a column so the labeled action toolbar sits
+ * above the scrolling frame list without changing tile layout.
+ */
+
+.preview-list-wrapper {
+  display: flex;
+  flex-direction: column;
+}
+
+.linked-cels-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 2px 9px 4px 0;
+}
+
+.linked-cel-tool-button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #eee;
+  background-color: #2a2a2a;
+  border: 1px solid #666;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.linked-cel-tool-button:hover {
+  border-color: var(--highlight-color);
+  color: var(--highlight-color);
+}
+
+.preview-list-scroller {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* The scroll fade indicators are anchored to the wrapper: shift them below
+   the linked-cels toolbar (~30px tall). */
+.preview-list-wrapper .top-overflow {
+  top: 32px;
+}
+
+.preview-list-wrapper.top-overflow-visible .top-overflow {
+  top: 32px;
+}
+
+/* Linked tile gets a blue-ish outline in addition to the normal states. */
+.preview-tile.linked-cel-tile {
+  border-color: #6fa8ff;
+  box-shadow: inset 0 0 0 1px rgba(111, 168, 255, 0.55);
+}
+
+.preview-tile.linked-cel-tile:hover {
+  border-color: #9cc0ff;
+}
+
+.preview-tile.linked-cel-tile.selected,
+.preview-tile.linked-cel-tile.selected:hover {
+  border-color: var(--highlight-color);
+  box-shadow: inset 0 0 0 1px rgba(255, 215, 0, 0.45);
+}
+
+/* Per-tile linked-duplicate button (top edge, between tile count and delete). */
+.preview-tile .tile-overlay.linked-duplicate-frame-action {
+  top: 0;
+  left: 30px;
+  width: 36px;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+/* Per-tile unlink button (bottom edge, between drag handle and duplicate).
+   It is only displayed (inline display) on tiles that belong to a group and
+   stays visible rather than relying on hover. */
+.preview-tile .tile-overlay.unlink-cel-action {
+  bottom: 0;
+  left: 30px;
+  width: 36px;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 0.95;
+  background-color: rgba(74, 116, 214, 0.8);
+}
+
+.preview-tile .tile-overlay.unlink-cel-action:hover {
+  background-color: rgba(96, 140, 240, 0.95);
+}
+
+.linked-action-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 9px;
+  font-weight: bold;
+  color: #fff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Persistent chain marker on linked tiles. */
+.preview-tile .linked-cel-mark {
+  z-index: 10;
+  position: absolute;
+  top: 31px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 3px;
+  background-color: rgba(74, 116, 214, 0.85);
+  pointer-events: none;
+}
+
+.linked-cel-mark-glyph {
+  font-size: 11px;
+  line-height: 16px;
+}

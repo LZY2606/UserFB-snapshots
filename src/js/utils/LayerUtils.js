@@ -2,9 +2,23 @@
   var ns = $.namespace('pskl.utils');
 
   ns.LayerUtils = {
+    /**
+     * Clone a layer. Every frame gets an independent pixel copy from the source
+     * layer (the clone never shares a mutable cel with the original layer), but
+     * link relationships inside the source layer are preserved: slots that
+     * shared a Frame in the source share the matching cloned Frame here.
+     */
     clone : function (layer) {
+      var clonePairs = [];
       var clonedFrames = layer.getFrames().map(function (frame) {
-        return frame.clone();
+        for (var i = 0; i < clonePairs.length; i++) {
+          if (clonePairs[i].source === frame) {
+            return clonePairs[i].clone;
+          }
+        }
+        var clone = frame.clone();
+        clonePairs.push({source : frame, clone : clone});
+        return clone;
       });
       return pskl.model.Layer.fromFrames(layer.getName() + ' (clone)', clonedFrames);
     },

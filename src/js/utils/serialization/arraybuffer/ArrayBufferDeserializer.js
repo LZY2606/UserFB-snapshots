@@ -2,6 +2,45 @@
   var ns = $.namespace('pskl.utils.serialization.arraybuffer');
 
   /**
+   * Read the optional linked-cel trailer written by ArrayBufferSerializer.
+   * Returns the per-layer group table (see LinkedCels.serializeGroups) or []
+   * when the buffer has no trailer (legacy history snapshots / old data).
+   * Trailer layout: [ASCII JSON payload][magic 'PLK1'][uint32 LE payload length].
+   * @param  {Uint8Array} arr8
+   * @return {Array<Array<Array<Number>>>}
+   */
+  var readLinkedCelTrailer_ = function (arr8) {
+    try {
+      var total = arr8.length;
+      if (total < 8) {
+        return [];
+      }
+      var payloadLength = arr8[total - 4] +
+        arr8[total - 3] * 256 +
+        arr8[total - 2] * 65536 +
+        arr8[total - 1] * 16777216;
+      var magicOffset = total - 8;
+      var hasMagic = arr8[magicOffset] === 0x50 &&
+        arr8[magicOffset + 1] === 0x4c &&
+        arr8[magicOffset + 2] === 0x4b &&
+        arr8[magicOffset + 3] === 0x31;
+      if (!hasMagic || payloadLength <= 0 || magicOffset - payloadLength < 0) {
+        return [];
+      }
+      var payload = '';
+      var payloadStart = magicOffset - payloadLength;
+      for (var i = 0; i < payloadLength; i++) {
+        payload += String.fromCharCode(arr8[payloadStart + i]);
+      }
+      var groups = JSON.parse(payload);
+      return Array.isArray(groups) ? groups : [];
+    } catch (error) {
+      console.error('Failed to read linked-cel trailer, treating all frames as independent', error);
+      return [];
+    }
+  };
+
+  /**
    * The array buffer serialization-deserialization should only be used when when backing
    * up the animation in memory. If you actually need to dump the animation to a string
    * use the regular serialization helpers.
@@ -19,6 +58,9 @@
       var arr8 = new Uint8Array(buffer);
       var arr16 = new Uint16Array(arr8.buffer);
       var sub;
+
+      // Linked-cel groups appended as a trailer (absent in legacy buffers).
+      var linkedGroups = readLinkedCelTrailer_(arr8);
 
       /********/
       /* META */
@@ -103,6 +145,8 @@
 
           loadedLayers++;
           if (loadedLayers == layerCount) {
+            // Re-establish linked cels after every layer's frames are decoded.
+            pskl.model.LinkedCels.applyGroups(piskel, linkedGroups);
             cb(piskel);
           }
         };

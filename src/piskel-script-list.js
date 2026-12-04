@@ -72,6 +72,7 @@
   // Models
   "js/model/Frame.js",
   "js/model/Layer.js",
+  "js/model/LinkedCels.js",
   "js/model/piskel/Descriptor.js",
   "js/model/frame/CachedFrameProcessor.js",
   "js/model/frame/AsyncCachedFrameProcessor.js",

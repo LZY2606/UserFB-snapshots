@@ -168,6 +168,13 @@
     var lastState = this.stateQueue[index + 1];
     if (lastState) {
       this.setupState(lastState);
+    } else if (snapshotIndex === index && this.stateQueue[index]) {
+      // Forward navigation landing directly on a state that carried its own
+      // snapshot (initial load or an automatic SNAPSHOT_PERIOD boundary): its
+      // action is not replayed, so setPiskel reset the selection to (0, 0).
+      // Restore the frame/layer recorded for that checkpoint so undo/redo
+      // bring back the selection together with pixels and linked groups.
+      this.setupState(this.stateQueue[index]);
     }
 
     this.currentIndex = index;

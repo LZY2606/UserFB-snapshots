@@ -5,7 +5,11 @@
     SELECT : 'select',
     CLONE : 'clone',
     DELETE : 'delete',
-    NEW_FRAME : 'newframe'
+    NEW_FRAME : 'newframe',
+    LINKED_CLONE : 'linkedclone',
+    UNLINK_CEL : 'unlinkcel',
+    LINKED_CLONE_CURRENT : 'linkedclone-current',
+    UNLINK_CURRENT : 'unlink-current'
   };
 
   ns.FramesListController = function (piskelController, container) {
@@ -95,12 +99,26 @@
     var action = target.dataset.tileAction;
     var index = parseInt(target.dataset.tileNumber, 10);
 
-    if (action === ACTION.CLONE) {
+    if (action === ACTION.LINKED_CLONE_CURRENT) {
+      // Toolbar entry: linked-duplicate the currently selected frame slot.
+      this.piskelController.duplicateLinkedFrameAt(this.piskelController.getCurrentFrameIndex());
+    } else if (action === ACTION.UNLINK_CURRENT) {
+      // Toolbar entry: split the current layer/current slot from its group.
+      this.piskelController.unlinkCurrentCel();
+    } else if (action === ACTION.CLONE) {
       this.piskelController.duplicateFrameAt(index);
       var clonedTile = this.createPreviewTile_(index + 1);
       this.previewList.insertBefore(clonedTile, this.tiles[index].nextSibling);
       this.tiles.splice(index, 0, clonedTile);
       this.updateScrollerOverflows();
+    } else if (action === ACTION.LINKED_CLONE) {
+      // Insert a slot after the clicked tile, sharing the same mutable cel.
+      this.piskelController.duplicateLinkedFrameAt(index);
+      this.updateScrollerOverflows();
+    } else if (action === ACTION.UNLINK_CEL) {
+      // Tile entry: make the clicked slot the current one, then detach it.
+      this.piskelController.setCurrentFrameIndex(index);
+      this.piskelController.unlinkCurrentCel();
     } else if (action === ACTION.DELETE) {
       this.piskelController.removeFrameAt(index);
       this.previewList.removeChild(this.tiles[index]);
@@ -145,6 +163,8 @@
           );
         }
       }
+
+      this.updateLinkedTileState_(i);
     }
 
     // Hide/Show buttons if needed
@@ -156,6 +176,38 @@
 
     // Add selected class
     this.tiles[this.piskelController.getCurrentFrameIndex()].classList.add('selected');
+  };
+
+  /**
+   * Reflect the linked-cel group of the tile's slot (current layer only):
+   * highlight the tile, reveal the persistent unlink button and the link marker.
+   * @private
+   */
+  ns.FramesListController.prototype.updateLinkedTileState_ = function (index) {
+    var tile = this.tiles[index];
+    if (!tile) {
+      return;
+    }
+    var layerIndex = this.piskelController.getCurrentLayerIndex();
+    var linkedIndices = this.piskelController.getLinkedFrameIndices(layerIndex, index) || [];
+    var isLinked = linkedIndices.length > 1;
+    var slotLabels = linkedIndices.map(function (i) { return i + 1; }).join(', ');
+
+    tile.classList.toggle('linked-cel-tile', isLinked);
+
+    var unlinkButton = tile.querySelector('.unlink-cel-action');
+    if (unlinkButton) {
+      unlinkButton.style.display = isLinked ? 'block' : 'none';
+      unlinkButton.setAttribute('title', isLinked ?
+        'Unlink this cel: split slot ' + (index + 1) + ' from linked slots ' + slotLabels + ' (current layer)' :
+        'Unlink this cel');
+    }
+
+    var linkedMark = tile.querySelector('.linked-cel-mark');
+    if (linkedMark) {
+      linkedMark.style.display = isLinked ? 'block' : 'none';
+      linkedMark.setAttribute('title', 'Shared cel with slot(s) ' + slotLabels + ' in this layer');
+    }
   };
 
   ns.FramesListController.prototype.createPreviews_ = function () {
@@ -266,9 +318,41 @@
     cloneFrameButton.setAttribute('data-placement', 'right');
     cloneFrameButton.setAttribute('data-tile-number', tileNumber);
     cloneFrameButton.setAttribute('data-tile-action', ACTION.CLONE);
-    cloneFrameButton.setAttribute('title', 'Duplicate this frame');
+    cloneFrameButton.setAttribute('title', 'Duplicate this frame (independent copy)');
     cloneFrameButton.className = 'tile-overlay duplicate-frame-action icon-frame-duplicate-white';
     previewTileRoot.appendChild(cloneFrameButton);
+
+    // Add linked-duplicate button: the new slot shares this tile's mutable cel.
+    var linkedCloneButton = document.createElement('button');
+    linkedCloneButton.setAttribute('rel', 'tooltip');
+    linkedCloneButton.setAttribute('data-placement', 'right');
+    linkedCloneButton.setAttribute('data-tile-number', tileNumber);
+    linkedCloneButton.setAttribute('data-tile-action', ACTION.LINKED_CLONE);
+    linkedCloneButton.setAttribute('title', 'Linked duplicate: new slot shares this cel, edits sync between linked slots');
+    linkedCloneButton.className = 'tile-overlay linked-duplicate-frame-action';
+    linkedCloneButton.innerHTML = '<span class="linked-action-glyph">Link+</span>';
+    previewTileRoot.appendChild(linkedCloneButton);
+
+    // Add unlink button: visible (persistently) only while the tile's cel belongs
+    // to a linked group; clicking splits just this slot into an independent cel.
+    var unlinkCelButton = document.createElement('button');
+    unlinkCelButton.setAttribute('rel', 'tooltip');
+    unlinkCelButton.setAttribute('data-placement', 'right');
+    unlinkCelButton.setAttribute('data-tile-number', tileNumber);
+    unlinkCelButton.setAttribute('data-tile-action', ACTION.UNLINK_CEL);
+    unlinkCelButton.setAttribute('title', 'Unlink this cel: split this slot into an independent frame');
+    unlinkCelButton.className = 'tile-overlay unlink-cel-action';
+    unlinkCelButton.style.display = 'none';
+    unlinkCelButton.innerHTML = '<span class="linked-action-glyph">Unlink</span>';
+    previewTileRoot.appendChild(unlinkCelButton);
+
+    // Add a small marker shown on tiles that are members of a linked group.
+    var linkedMark = document.createElement('div');
+    linkedMark.className = 'linked-cel-mark';
+    linkedMark.setAttribute('title', 'This slot shares its cel with other slots in this layer');
+    linkedMark.style.display = 'none';
+    linkedMark.innerHTML = '<span class="linked-cel-mark-glyph">&#128279;</span>';
+    previewTileRoot.appendChild(linkedMark);
 
     // Add delete button
     var deleteButton = document.createElement('button');

@@ -152,6 +152,44 @@
     this.setCurrentFrameIndex(index + 1);
   };
 
+  /**
+   * Insert a new time slot after `index` in every layer. In each layer the new
+   * slot is linked to that layer's slot at `index`: both reference the same
+   * mutable Frame/cel (see pskl.model.LinkedCels). Layers keep their own groups.
+   * The newly inserted slot is selected.
+   */
+  ns.PiskelController.prototype.duplicateLinkedFrameAt = function (index) {
+    this.getLayers().forEach(function (l) {
+      pskl.model.LinkedCels.duplicateLinkedAt(l, index);
+    });
+    this.setCurrentFrameIndex(index + 1);
+  };
+
+  /**
+   * Split the slot at (layerIndex, frameIndex) out of its linked-cel group by
+   * replacing it with an independent frame copy. Other layers and group members
+   * are untouched. Returns whether a link was actually broken.
+   */
+  ns.PiskelController.prototype.unlinkCelAt = function (layerIndex, frameIndex) {
+    var layer = this.getLayerAt(layerIndex);
+    if (!layer) {
+      return false;
+    }
+    return pskl.model.LinkedCels.unlinkAt(layer, frameIndex);
+  };
+
+  /**
+   * Ascending indices of the slots linked to (layerIndex, frameIndex) within
+   * that same layer. An independent slot returns [frameIndex].
+   */
+  ns.PiskelController.prototype.getLinkedFrameIndices = function (layerIndex, frameIndex) {
+    var layer = this.getLayerAt(layerIndex);
+    if (!layer) {
+      return [];
+    }
+    return pskl.model.LinkedCels.getLinkedFrameIndices(layer, frameIndex);
+  };
+
   ns.PiskelController.prototype.moveFrame = function (fromIndex, toIndex) {
     this.getLayers().forEach(function (l) {
       l.moveFrame(fromIndex, toIndex);

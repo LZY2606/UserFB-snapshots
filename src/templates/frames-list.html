@@ -1,4 +1,18 @@
 <div id="preview-list-wrapper" class="preview-list-wrapper">
+  <div class="linked-cels-toolbar" id="linked-cels-toolbar">
+    <button type="button"
+            class="linked-cel-tool-button linked-duplicate-tool-button"
+            data-tile-action="linkedclone-current"
+            title="Linked duplicate: insert a slot after the selected frame in every layer; each new slot shares its layer's cel and edits sync between linked slots">
+      Linked duplicate
+    </button>
+    <button type="button"
+            class="linked-cel-tool-button unlink-cel-tool-button"
+            data-tile-action="unlink-current"
+            title="Unlink cel: split the selected frame of the current layer out of its linked group into an independent frame">
+      Unlink cel
+    </button>
+  </div>
   <div id="preview-list-scroller" class="preview-list-scroller">
     <ul class="preview-list" id="preview-list"></ul>
   </div>

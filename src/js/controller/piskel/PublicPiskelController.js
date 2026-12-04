@@ -113,4 +113,47 @@
   ns.PublicPiskelController.prototype.replay = function (frame, replayData) {
     replayData.fn.apply(this.piskelController, replayData.args);
   };
+
+  /**
+   * Linked duplicate: insert a slot after `index` in every layer and share the
+   * source cel within each layer's own link group. The new slot is selected.
+   * Recorded as a single REPLAY history action, exactly like duplicateFrameAt.
+   */
+  ns.PublicPiskelController.prototype.duplicateLinkedFrameAt = function (index) {
+    var stateInfo = this.getStateInfo_();
+    this.piskelController.duplicateLinkedFrameAt(index);
+    this.raiseSaveStateEvent_(this.piskelController.duplicateLinkedFrameAt, [index], stateInfo);
+    $.publish(Events.PISKEL_RESET);
+  };
+
+  /**
+   * Detach the current layer's current slot from its linked-cel group. Only this
+   * slot becomes an independent cel; the other members of its group (same layer)
+   * and every other layer keep their relationships. Calling this on an already
+   * independent slot is a no-op that records no history entry and fires no event.
+   * @return {Boolean} true when a linked cel was actually split
+   */
+  ns.PublicPiskelController.prototype.unlinkCurrentCel = function () {
+    var layerIndex = this.piskelController.currentLayerIndex;
+    var frameIndex = this.piskelController.currentFrameIndex;
+    var linkedIndices = this.getLinkedFrameIndices(layerIndex, frameIndex);
+    if (linkedIndices.length <= 1) {
+      return false;
+    }
+
+    var stateInfo = this.getStateInfo_();
+    this.piskelController.unlinkCelAt(layerIndex, frameIndex);
+    this.raiseSaveStateEvent_(this.piskelController.unlinkCelAt, [layerIndex, frameIndex], stateInfo);
+    $.publish(Events.PISKEL_RESET);
+    return true;
+  };
+
+  /**
+   * Public read-only view of a link group: ascending slot indices sharing the
+   * cel at (layerIndex, frameIndex) within that same layer. Independent slots
+   * return an array containing only their own index.
+   */
+  ns.PublicPiskelController.prototype.getLinkedFrameIndices = function (layerIndex, frameIndex) {
+    return this.piskelController.getLinkedFrameIndices(layerIndex, frameIndex);
+  };
 })();
