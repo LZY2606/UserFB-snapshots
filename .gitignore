@@ -1,0 +1,2 @@
+# Include the supplied offline task inputs even with user-level Git excludes.
+!README.local.md
