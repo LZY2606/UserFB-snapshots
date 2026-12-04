@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>宿主对话框代理 · 重入等待链</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⌘</span>
+      <div>
+        <h1>宿主对话框代理</h1>
+        <p>插件请求 → 宿主渲染确认框 · 原生浏览器页面 · 本地 Node.js 服务</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span id="conn-badge" class="badge badge-muted">连接中…</span>
+      <span class="seq-label">服务端事件序号 <b id="seq">—</b></span>
+      <button id="reset-btn" class="btn btn-ghost" type="button">重置状态</button>
+      <a class="btn btn-ghost" href="/api/state" target="_blank" rel="noreferrer">状态 JSON</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <main class="workspace">
+      <section id="windows" class="windows" aria-label="两个应用窗口"></section>
+
+      <section class="panel queue-panel">
+        <div class="panel-head">
+          <h2>请求队列</h2>
+          <span class="hint">同窗无关请求按到达顺序串行；显式子框可越过父框的串行等待</span>
+        </div>
+        <div id="queue" class="queue"></div>
+      </section>
+    </main>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head"><h2>等待关系</h2><span id="edge-count" class="hint"></span></div>
+        <div id="wait-graph" class="wait-graph"></div>
+        <div id="cycle-banner" class="cycle-global" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>演示</h2><span class="hint">确定性脚本，经过同一引擎</span></div>
+        <div id="scenarios" class="scenarios"></div>
+        <div id="scenario-result" class="scenario-result" hidden></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>服务端事件</h2><span id="stats" class="hint"></span></div>
+        <div id="last-action" class="last-action">—</div>
+        <ol id="event-log" class="event-log"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="foot">
+    <span>所有超时、点击、关闭事件都携带同一单调服务端事件序号；请求终态只提交一次。</span>
+    <span class="foot-links">
+      <a href="/api/scenarios" target="_blank" rel="noreferrer">场景列表</a>
+      <span>·</span>
+      <span>无系统原生弹窗</span>
+    </span>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
