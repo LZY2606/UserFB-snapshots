@@ -91,6 +91,113 @@ const getBoundingClientRect = target => {
     return new DOMRect(left, top, right - left, bottom - top)
 }
 
+// Split a text node into grapheme clusters, returning the UTF-16
+// [start, end) offsets of each cluster. Each grapheme belongs to exactly
+// one fragment; no grapheme is joined across adjacent text nodes.
+const graphemeSegments = text => {
+    const segments = []
+    if (typeof Intl?.Segmenter === 'function') {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        for (const { index, segment } of segmenter.segment(text))
+            segments.push([index, index + segment.length])
+        return segments
+    }
+    // fallback: split at code points, keeping surrogate pairs together
+    for (let i = 0; i < text.length; i++) {
+        const cp = text.codePointAt(i)
+        const width = cp > 0xffff ? 2 : 1
+        segments.push([i, i + width])
+        if (width === 2) i++
+    }
+    return segments
+}
+
+// Collect text/cdata nodes in document order, descending into elements but
+// rejecting script/style subtrees. A manual walk keeps the traversal
+// independent of environment TreeWalker quirks.
+const collectTextNodes = (node, out) => {
+    for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === 3 || child.nodeType === 4) out.push(child)
+        else if (child.nodeType === 1) {
+            const name = child.localName?.toLowerCase()
+            if (name === 'script' || name === 'style') continue
+            collectTextNodes(child, out)
+        }
+    }
+    return out
+}
+
+// The first client rect with a positive area. Returns undefined when the
+// range has no measurable rect (e.g. display: none, or an empty/whitespace
+// span collapsed by the layout).
+const firstPositiveRect = target => {
+    for (const rect of target.getClientRects())
+        if (rect.width > 0 && rect.height > 0) return rect
+    return undefined
+}
+
+// Collect the visible text fragments for the viewport [start, end), using
+// the paginator's `mapRect` to normalise every rect to a logical, LTR,
+// horizontal coordinate space. `start` is inclusive and `end` exclusive.
+//
+// Fragments are per text node: consecutive in-view graphemes in the same
+// text node form one Range; fragments never span text nodes, so bidi text
+// that is split into two visible runs while staying the same node is kept
+// as separate ranges in DOM order. Script/style subtrees and text without a
+// positive-area rect are skipped. Returns an array of Ranges.
+export const getVisibleFragments = (doc, start, end, mapRect) => {
+    const ranges = []
+    const nodes = collectTextNodes(doc.body, [])
+
+    for (const node of nodes) {
+        const text = node.nodeValue ?? ''
+        if (!text) continue
+        const segments = graphemeSegments(text)
+        if (!segments.length) continue
+
+        // cheap reject: if no positive-area rect of the whole node intersects
+        // the mapped viewport, none of its graphemes can be visible
+        const nodeRange = doc.createRange()
+        nodeRange.selectNodeContents(node)
+        let intersects = false
+        for (const r of nodeRange.getClientRects()) {
+            if (!(r.width > 0 && r.height > 0)) continue
+            const m = mapRect(r)
+            if (m.right >= start && m.left <= end) {
+                intersects = true
+                break
+            }
+        }
+        if (!intersects) continue
+
+        // Determine, per grapheme, whether its centre lies in [start, end)
+        // after mapping. Fragments are built from consecutive in-view
+        // graphemes within this node only. A grapheme with no positive rect
+        // breaks the run (it is not visible and cannot bridge a gap).
+        let runStart, runEnd
+        const flush = () => {
+            if (runStart != null) ranges.push(makeRange(doc, node, runStart, runEnd))
+            runStart = runEnd = undefined
+        }
+        for (const [from, to] of segments) {
+            const range = doc.createRange()
+            range.setStart(node, from)
+            range.setEnd(node, to)
+            const rect = firstPositiveRect(range)
+            if (!rect) { flush(); continue }
+            const mapped = mapRect(rect)
+            const centre = (mapped.left + mapped.right) / 2
+            const inView = centre >= start && centre < end
+            if (inView) {
+                if (runStart == null) runStart = from
+                runEnd = to
+            } else flush()
+        }
+        flush()
+    }
+    return ranges
+}
+
 const getVisibleRange = (doc, start, end, mapRect) => {
     // first get all visible nodes
     const acceptNode = node => {
@@ -949,16 +1056,39 @@ export class Paginator extends HTMLElement {
         return getVisibleRange(this.#view.document,
             this.start - size, this.end - size, this.#getRectMapper())
     }
+    #getVisibleFragments() {
+        if (!this.#view?.document) return []
+        if (this.scrolled) return getVisibleFragments(this.#view.document,
+            this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
+        const size = this.#rtl ? -this.size : this.size
+        return getVisibleFragments(this.#view.document,
+            this.start - size, this.end - size, this.#getRectMapper())
+    }
     #afterScroll(reason) {
         const range = this.#getVisibleRange()
+        const visibleRanges = this.#getVisibleFragments()
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
-        if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
-            this.#anchor = range
+        if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor') {
+            // after a page turn or scroll, resume from the start of the first
+            // visible fragment. A purely graphical screen leaves the previous
+            // valid text anchor intact when there is one.
+            const first = visibleRanges[0]
+            if (first) this.#anchor = first
+            else {
+                // an empty (e.g. image-only) screen keeps a prior valid text
+                // anchor, but never one from a chapter that has been unloaded
+                const previous = this.#anchor
+                const node = previous?.startContainer
+                const body = this.#view.document.body
+                if (!node || node.ownerDocument !== body.ownerDocument)
+                    this.#anchor = range
+            }
+        }
         else this.#justAnchored = true
 
         const index = this.#index
-        const detail = { reason, range, index }
+        const detail = { reason, range, index, visibleRanges }
         if (this.scrolled) detail.fraction = this.start / this.viewSize
         else if (this.pages > 0) {
             const { page, pages } = this

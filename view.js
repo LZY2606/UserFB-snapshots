@@ -326,12 +326,20 @@ export class View extends HTMLElement {
     #emit(name, detail, cancelable) {
         return this.dispatchEvent(new CustomEvent(name, { detail, cancelable }))
     }
-    #onRelocate({ reason, range, index, fraction, size }) {
+    #onRelocate({ reason, range, index, fraction, size, visibleRanges }) {
         const progress = this.#sectionProgress?.getProgress(index, fraction, size) ?? {}
         const tocItem = this.#tocProgress?.getProgress(index, range)
         const pageItem = this.#pageProgress?.getProgress(index, range)
         const cfi = this.getCFI(index, range)
-        this.lastLocation = { ...progress, tocItem, pageItem, cfi, range }
+        // Fragment output is owned by the current section. A stale array
+        // from a previous section must never be carried over.
+        const doc = this.renderer.getContents().find(x => x.index === index)?.doc
+        const fragments = doc && Array.isArray(visibleRanges)
+            ? visibleRanges.filter(range => range?.startContainer?.ownerDocument === doc)
+            : []
+        const visibleCFIs = fragments.map(range => this.getCFI(index, range))
+        this.lastLocation = { ...progress, tocItem, pageItem, cfi, range,
+            visibleRanges: fragments, visibleCFIs }
         if (reason === 'snap' || reason === 'page' || reason === 'scroll')
             this.history.replaceState(cfi)
         this.#emit('relocate', this.lastLocation)
