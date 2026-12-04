@@ -1,0 +1,156 @@
+{
+  "name": "accessible-menu",
+  "version": "4.5.0",
+  "description": "A JavaScript library to help you generate WCAG accessible menus in the DOM.",
+  "type": "module",
+  "sponsor": {
+    "url": "https://github.com/nickdjm/accessible-menu?sponsor=1"
+  },
+  "jsdelivr": "dist/accessible-menu.iife.js",
+  "unpkg": "dist/accessible-menu.iife.js",
+  "browser": "dist/accessible-menu.iife.js",
+  "main": "dist/accessible-menu.cjs.js",
+  "module": "dist/accessible-menu.es.js",
+  "files": [
+    "index.js",
+    "dist/",
+    "src/"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/accessible-menu.es.js",
+      "require": "./dist/accessible-menu.cjs.js"
+    },
+    "./disclosure-menu": {
+      "import": "./dist/disclosure-menu.es.js",
+      "require": "./dist/disclosure-menu.cjs.js"
+    },
+    "./menubar": {
+      "import": "./dist/menubar.es.js",
+      "require": "./dist/menubar.cjs.js"
+    },
+    "./top-link-disclosure-menu": {
+      "import": "./dist/top-link-disclosure-menu.es.js",
+      "require": "./dist/top-link-disclosure-menu.cjs.js"
+    },
+    "./treeview": {
+      "import": "./dist/treeview.es.js",
+      "require": "./dist/treeview.cjs.js"
+    },
+    "./src/disclosureMenu.js": {
+      "import": "./src/disclosureMenu.js"
+    },
+    "./src/disclosureMenuItem.js": {
+      "import": "./src/disclosureMenuItem.js"
+    },
+    "./src/disclosureMenuToggle.js": {
+      "import": "./src/disclosureMenuToggle.js"
+    },
+    "./src/menubar.js": {
+      "import": "./src/menubar.js"
+    },
+    "./src/menubarItem.js": {
+      "import": "./src/menubarItem.js"
+    },
+    "./src/menubarToggle.js": {
+      "import": "./src/menubarToggle.js"
+    },
+    "./src/topLinkDisclosureMenu.js": {
+      "import": "./src/topLinkDisclosureMenu.js"
+    },
+    "./src/topLinkDisclosureMenuItem.js": {
+      "import": "./src/topLinkDisclosureMenuItem.js"
+    },
+    "./src/topLinkDisclosureMenuToggle.js": {
+      "import": "./src/topLinkDisclosureMenuToggle.js"
+    },
+    "./src/treeview.js": {
+      "import": "./src/treeview.js"
+    },
+    "./src/treeviewItem.js": {
+      "import": "./src/treeviewItem.js"
+    },
+    "./src/treeviewToggle.js": {
+      "import": "./src/treeviewToggle.js"
+    },
+    "./src/domHelpers.js": {
+      "import": "./src/domHelpers.js"
+    },
+    "./src/eventHandlers.js": {
+      "import": "./src/eventHandlers.js"
+    },
+    "./src/validate.js": {
+      "import": "./src/validate.js"
+    }
+  },
+  "scripts": {
+    "prepare": "husky || true",
+    "commit": "git cz",
+    "eslint": "eslint .",
+    "prettier": "prettier **/*.{js,cjs}",
+    "lint": "npm run eslint -- --fix && npm run prettier -- --write",
+    "release": "commit-and-tag-version -a",
+    "prebuild": "rm -rf dist && npm run docs:build",
+    "build": "rolldown --config",
+    "dev": "vite",
+    "demo:build": "vite build --base=./ --outDir docs/.vitepress/dist/demo",
+    "test": "vitest",
+    "test:ui": "vitest --ui",
+    "test:run": "vitest run",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs && npm run demo:build",
+    "docs:preview": "vitepress preview docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NickDJM/accessible-menu.git"
+  },
+  "keywords": [
+    "menu",
+    "accessible",
+    "accessibility",
+    "wai-aria",
+    "aria",
+    "a11y",
+    "nav",
+    "navigation",
+    "menubar",
+    "disclosure menu",
+    "treeview"
+  ],
+  "author": "Nick Milton",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/NickDJM/accessible-menu/issues"
+  },
+  "homepage": "https://github.com/NickDJM/accessible-menu#readme",
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "@eslint/js": "^10.0.1",
+    "@vitest/ui": "^5.0.5",
+    "commit-and-tag-version": "^13.3.0",
+    "commitizen": "^4.3.2",
+    "cz-conventional-changelog": "^3.3.0",
+    "eslint": "^10.13.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-jsdoc": "^65.4.0",
+    "globals": "^17.13.0",
+    "husky": "^9.1.7",
+    "jsdoc": "^4.0.5",
+    "jsdoc-typeof-plugin": "^1.0.0",
+    "jsdom": "^30.1.3",
+    "lint-staged": "^17.6.0",
+    "prettier": "^3.9.10",
+    "rolldown": "^1.2.15",
+    "vite": "^8.3.5",
+    "vitepress": "^1.6.4",
+    "vitest": "^5.0.5",
+    "vitest-axe": "^0.1.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "esbuild@0.21.5": true,
+    "fsevents@2.3.3": true
+  }
+}
