@@ -4,12 +4,16 @@ import {
   getInstanceMethodKeys,
   setHiddenKey
 } from './tools.js'
-import { data } from './data.js'
-import { enqueue, __batched } from './batcher.js'
-
-const { computedStack, trackerSymbol } = data
+import {
+  createNode,
+  unitFor,
+  trackRead,
+  recordMutation,
+  isInternalKey
+} from './reactive.js'
 
 const observedSymbol = Symbol('__observed')
+const HANDLER_KEY = '__handler'
 
 /**
  * @typedef {Object} Options - Observe options.
@@ -22,6 +26,23 @@ const observedSymbol = Symbol('__observed')
  * @prop {boolean} [deep] - Recursively observe nested objects and when setting new properties.
  * @prop {boolean} [bind] - Automatically bind methods to the observed object.
  */
+
+function isArrayIndexKey(key) {
+  if (typeof key !== 'string') return false
+  if (key === '-0') return false
+  const n = Number(key)
+  return Number.isInteger(n) && n >= 0 && String(n) === key
+}
+
+function descriptorSig(desc) {
+  if (!desc) return null
+  return [desc.enumerable, desc.configurable, desc.writable, desc.value]
+}
+
+function sameDescriptorSig(a, b) {
+  if (a === null || b === null) return a === b
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && Object.is(a[3], b[3])
+}
 
 /**
  * Observes an object or an array and returns a proxified version which reacts on mutations.
@@ -42,8 +63,9 @@ export function observe(obj, options = {}) {
     bind
   } = options
 
-  // Ignore if the object is already observed
-  if(obj[observedSymbol]) {
+  // Ignore if the object is already observed (access through the proxy so the
+  // observedSymbol trap answers for proxies created by a previous call).
+  if (obj && obj[observedSymbol]) {
     return obj
   }
 
@@ -60,128 +82,239 @@ export function observe(obj, options = {}) {
             !(typeof ignore === 'function' && ignore(prop, value))
     )
 
+  // Read tracking / structural projection only covers watched, non-internal keys.
+  const isTracked = (prop, value) => !isInternalKey(prop) && isWatched(prop, value)
+
   // If the deep flag is set, observe nested objects/arrays
-  if(deep) {
+  if (deep && obj && typeof obj === 'object') {
     Object.entries(obj).forEach(function([key, val]) {
-      if(isObj(val) && isWatched(key, val)) {
+      if (isObj(val) && isWatched(key, val)) {
         obj[key] = observe(val, options)
         // If bubble is set, we add keys to the object used to bubble up the mutation
-        if(bubble) {
+        if (bubble) {
           defineBubblingProperties(obj[key], key, obj)
         }
       }
     })
   }
 
-  // For each observed object, each property is mapped with a set of computed functions depending on this property.
-  // Whenever a property is set, we re-run each one of the functions stored inside the matching Set.
-  const propertiesMap = new Map()
+  // One reactive node per proxy/target pair. Read units (value/has/keys/
+  // descriptor) hold the computed subscribers.
+  const node = createNode(obj, { batch, isTracked })
 
-  // Proxify the object in order to intercept get/set on props
+  // Proxify the object in order to intercept get/has/ownKeys/descriptor and
+  // every mutation path (set/delete/defineProperty).
   const proxy = new Proxy(obj, {
-    get(_, prop) {
-      if(prop === observedSymbol)
+    get(target, prop) {
+      if (prop === observedSymbol)
         return true
 
-      // If the prop is watched
-      if(isWatched(prop, obj[prop])) {
-        // If a computed function is being run
-        if(computedStack.length) {
-          const computedFn = computedStack[0]
-          // Tracks object and properties accessed during the function call
-          const tracker = computedFn[trackerSymbol]
-          if(tracker) {
-            let trackerSet = tracker.get(obj)
-            if(!trackerSet) {
-              trackerSet = new Set()
-              tracker.set(obj, trackerSet)
-            }
-            trackerSet.add(prop)
-          }
-          // Link the computed function and the property being accessed
-          let propertiesSet = propertiesMap.get(prop)
-          if(!propertiesSet) {
-            propertiesSet = new Set()
-            propertiesMap.set(prop, propertiesSet)
-          }
-          propertiesSet.add(computedFn)
-        }
+      // Track the actual value read (Object.is comparison on the core side).
+      if (isTracked(prop, target[prop])) {
+        trackRead(node, 'get', prop)
       }
 
-      return obj[prop]
+      return target[prop]
     },
-    set(_, prop, value) {
-      if(prop === '__handler') {
-        // Don't track bubble handlers
-        setHiddenKey(obj, '__handler', value)
-      } else if(!isWatched(prop, value)) {
-        // If the prop is ignored
-        obj[prop] = value
-      } else if(Array.isArray(obj) && prop === 'length' || obj[prop] !== value) {
-        // If the new/old value are not equal
-        const deeper = deep && isObj(value)
 
-        // Remove bubbling infrastructure and pass old value to handlers
-        const oldValue = obj[prop]
-        if(isObj(oldValue))
-          delete obj[prop]
+    has(target, prop) {
+      if (isTracked(prop, target[prop])) {
+        trackRead(node, 'has', prop)
+      }
+      return Reflect.has(target, prop)
+    },
 
-        // If the deep flag is set we observe the newly set value
-        obj[prop] = deeper ? observe(value, options) : value
+    ownKeys(target) {
+      // The ordered key array unit. Symbol keys stay as-is.
+      trackRead(node, 'keys', null)
+      return Reflect.ownKeys(target)
+    },
 
-        // Co-opt assigned object into bubbling if appropriate
-        if(deeper && bubble) {
-          defineBubblingProperties(obj[prop], prop, obj)
-        }
+    getOwnPropertyDescriptor(target, prop) {
+      if (isTracked(prop, target[prop])) {
+        trackRead(node, 'desc', prop)
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop)
+    },
 
-        const ancestry = [ prop ]
-        let parent = obj
-        while(parent) {
-          // If a handler explicitly returns 'false' then stop propagation
-          if(parent.__handler && parent.__handler(ancestry, value, oldValue, proxy) === false) {
-            break
-          }
-          // Continue propagation, traversing the mutated property's object hierarchy & call any __handlers along the way
-          if(parent.__key && parent.__parent) {
-            ancestry.unshift(parent.__key)
-            parent = parent.__parent
-          } else {
-            parent = null
-          }
-        }
+    set(target, prop, value) {
+      if (prop === HANDLER_KEY) {
+        // Don't track bubble handlers as data.
+        setHiddenKey(target, HANDLER_KEY, value)
+        return true
+      }
 
-        const dependents = propertiesMap.get(prop)
-        if(dependents) {
-          // Retrieve the computed functions depending on the prop
-          for(const dependent of dependents) {
-            const tracker = dependent[trackerSymbol]
-            const trackedObj = tracker && tracker.get(obj)
-            const tracked = trackedObj && trackedObj.has(prop)
-            // If the function has been disposed or if the prop has not been used
-            // during the latest function call, delete the function reference
-            if(dependent.__disposed || tracker && !tracked) {
-              dependents.delete(dependent)
-            } else if(dependent !== computedStack[0]) {
-              // Run the computed function
-              if(typeof batch !== 'undefined' && batch !== false) {
-                enqueue(dependent, batch)
-                dependent[__batched] = true
-              } else {
-                dependent()
-              }
-            }
+      if (!isWatched(prop, value)) {
+        // If the prop is ignored / not selected, write through without reacting.
+        target[prop] = value
+        return true
+      }
+
+      const isLength = Array.isArray(target) && prop === 'length'
+      const oldValue = target[prop]
+
+      // Plain assignment to an identical value is a no-op (length writes are
+      // always inspected because truncation deletes indexed properties).
+      if (!isLength && Object.is(oldValue, value)) {
+        return true
+      }
+
+      const preDesc = Reflect.getOwnPropertyDescriptor(target, prop)
+      const preKeys = isLength ? Reflect.ownKeys(target) : null
+      // Snapshot the indexed elements before a length truncation removes them.
+      const preIndexInfo = new Map()
+      if (isLength && Array.isArray(target)) {
+        for (const key of preKeys) {
+          if (isArrayIndexKey(key)) {
+            preIndexInfo.set(key, {
+              value: target[key],
+              desc: Reflect.getOwnPropertyDescriptor(target, key)
+            })
           }
         }
       }
+      const deletedIndexKeys = []
 
+      const deeper = deep && isObj(value)
+      const storedValue = deeper ? observe(value, options) : value
+
+      if (isLength) {
+        // Assigning length applies the truncation/growth and the engine removes
+        // the surplus indexed own properties.
+        target.length = value
+        const postKeys = Reflect.ownKeys(target)
+        const postSet = new Set(postKeys)
+        for (const key of preKeys) {
+          if (isArrayIndexKey(key) && !postSet.has(key)) {
+            deletedIndexKeys.push(key)
+          }
+        }
+      } else {
+        target[prop] = storedValue
+      }
+
+      // Co-opt assigned object into bubbling if appropriate.
+      if (deeper && bubble) {
+        defineBubblingProperties(storedValue, prop, target)
+      }
+
+      const units = []
+      const seeds = []
+
+      if (isLength) {
+        const lengthChanged = !Object.is(oldValue, target.length)
+        if (lengthChanged) {
+          units.push(unitFor(node, 'get', 'length'))
+        }
+        if (deletedIndexKeys.length > 0 || !sameKeyOrder(preKeys, Reflect.ownKeys(target))) {
+          units.push(node.keysUnit)
+        }
+        if (lengthChanged) {
+          seeds.push({ key: 'length', entryValue: oldValue, entryDesc: preDesc })
+        }
+        // Truncation deletes indices: each deleted index is its own change for
+        // get/has/descriptor readers and for handler coalescing.
+        for (const key of deletedIndexKeys) {
+          units.push(
+            unitFor(node, 'get', key),
+            unitFor(node, 'has', key),
+            unitFor(node, 'desc', key)
+          )
+          const info = preIndexInfo.get(key)
+          seeds.push({
+            key,
+            entryValue: info ? info.value : undefined,
+            entryDesc: info ? info.desc : undefined
+          })
+        }
+      } else {
+        const postDesc = Reflect.getOwnPropertyDescriptor(target, prop)
+        if (!Object.is(oldValue, target[prop])) {
+          units.push(unitFor(node, 'get', prop))
+        }
+        units.push(unitFor(node, 'desc', prop))
+        if (!preDesc || !postDesc) {
+          units.push(unitFor(node, 'has', prop))
+          units.push(node.keysUnit)
+        }
+        seeds.push({ key: prop, entryValue: oldValue, entryDesc: preDesc })
+      }
+
+      recordMutation(node, units, seeds)
+      return true
+    },
+
+    deleteProperty(target, prop) {
+      if (isInternalKey(prop)) {
+        return Reflect.deleteProperty(target, prop)
+      }
+      if (!isWatched(prop, target[prop])) {
+        return Reflect.deleteProperty(target, prop)
+      }
+
+      const preDesc = Reflect.getOwnPropertyDescriptor(target, prop)
+      if (!preDesc) {
+        return true
+      }
+      const oldValue = target[prop]
+      const ok = Reflect.deleteProperty(target, prop)
+      if (!ok) return false
+
+      recordMutation(node, [
+        unitFor(node, 'get', prop),
+        unitFor(node, 'has', prop),
+        unitFor(node, 'desc', prop),
+        node.keysUnit
+      ], [{ key: prop, entryValue: oldValue, entryDesc: preDesc }])
+      return true
+    },
+
+    defineProperty(target, prop, descriptor) {
+      if (isInternalKey(prop)) {
+        return Reflect.defineProperty(target, prop, descriptor)
+      }
+      if (!isWatched(prop, target[prop])) {
+        return Reflect.defineProperty(target, prop, descriptor)
+      }
+
+      const preDesc = Reflect.getOwnPropertyDescriptor(target, prop)
+      const oldValue = target[prop]
+      const ok = Reflect.defineProperty(target, prop, descriptor)
+      if (!ok) return false
+      const postDesc = Reflect.getOwnPropertyDescriptor(target, prop)
+
+      if (sameDescriptorSig(descriptorSig(preDesc), descriptorSig(postDesc))) {
+        return true
+      }
+
+      const units = [unitFor(node, 'desc', prop)]
+      if (!preDesc || !postDesc) {
+        units.push(unitFor(node, 'has', prop))
+        units.push(node.keysUnit)
+      }
+      if (!Object.is(oldValue, target[prop])) {
+        units.push(unitFor(node, 'get', prop))
+      }
+
+      recordMutation(node, units, [{ key: prop, entryValue: oldValue, entryDesc: preDesc }])
       return true
     }
   })
 
-  if(bind) {
+  node.proxy = proxy
+
+  if (bind) {
     // Need this for binding es6 classes methods which are stored in the object prototype
     getInstanceMethodKeys(obj).forEach(key => obj[key] = obj[key].bind(proxy))
   }
 
   return proxy
+}
+
+function sameKeyOrder(a, b) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false
+  }
+  return true
 }
