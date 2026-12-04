@@ -1,0 +1,15 @@
+{
+  "name": "shared-worker-lease-lifecycle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SharedWorker 多标签共享章节索引计算的租约挂起/恢复生命周期演示（离线、零依赖）",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "check-inputs": "node task_support/check-inputs.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>共享章节索引 · 租约生命周期演示</title>
+<style>
+  body { font-family: system-ui, -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 20px; background: #f6f7f9; color: #1f2933; }
+  h1 { font-size: 18px; }
+  .panel { background: #fff; border: 1px solid #d9dee4; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { border: 1px solid #3a6ea5; background: #eef4fb; color: #1d4e89; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #dce9f8; }
+  button.danger { border-color: #b04a4a; background: #fbeeec; color: #9b2c2c; }
+  button.warn { border-color: #b7791f; background: #fdf6e3; color: #8a5a00; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; }
+  .pill.live { background: #e3f6e8; color: #1c7a3d; }
+  .pill.frozen { background: #e8ecf1; color: #52606d; }
+  .pill.closed { background: #fbeeec; color: #9b2c2c; }
+  code { background: #f0f2f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .view, .task { padding: 6px 8px; border-bottom: 1px solid #eef0f3; font-size: 13px; }
+  .view.done { color: #1c7a3d; }
+  .state-running { color: #1d4e89; }
+  .state-cancelled { color: #9b2c2c; }
+  .state-done { color: #1c7a3d; }
+  #event-log { max-height: 320px; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1f2933; color: #d9e2ec; border-radius: 8px; padding: 10px; }
+  .log-line { padding: 2px 0; white-space: pre-wrap; word-break: break-all; }
+  .log-line.bad { color: #fc8181; }
+  .log-line.ok { color: #9ae6b4; }
+  .log-line.warn { color: #f6ad55; }
+  .log-line.meta { color: #90cdf4; }
+  .hint { font-size: 12px; color: #52606d; line-height: 1.7; }
+  select { padding: 6px; border-radius: 6px; border: 1px solid #cbd2d9; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>共享章节索引计算 — SharedWorker 租约生命周期</h1>
+
+  <div class="panel">
+    <div class="row">
+      <strong>本标签租约：</strong><code id="lease-id">…</code>
+      <span id="state-pill" class="pill live">运行中</span>
+    </div>
+    <p class="hint">
+      演示步骤：打开两个标签（本页 URL 加 <code>?tab=2</code> 便于区分），各自订阅同一章节 → 点“单步释放”观察共享任务 →
+      在一个标签点“模拟冻结”，另一标签仍持续收到结果 → 单租约时冻结会取消任务并留下可重启标记 →
+      “恢复”建立新端口代次 → 用“旧端口迟到消息”验证旧代次无法更新页面。
+      清理不依赖 unload：直接“关闭端口”后点“立即心跳清扫”，Worker 超时兜底回收租约。
+    </p>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <label>章节：<select id="chapter-select"></select></label>
+      <button id="btn-subscribe">订阅（独立租约）</button>
+      <button id="btn-step">单步释放工作结果</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btn-freeze" class="warn">模拟冻结（记录未确认请求并释放租约）</button>
+      <button id="btn-resume">恢复（新端口代次）</button>
+      <button id="btn-close-port" class="danger">关闭端口（不发 unload）</button>
+      <button id="btn-sweep">立即心跳清扫</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btn-late-on-old-port" class="danger">旧端口重放迟到完成消息</button>
+      <button id="btn-late-run" class="danger">底层迟到完成消息（runId 守卫）</button>
+      <button id="btn-refresh">刷新 Worker 快照</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <strong>本页面视图（仅当前代次可写）</strong>
+    <div id="views" style="margin-top:8px"></div>
+  </div>
+
+  <div class="panel">
+    <strong>Worker 内共享任务状态</strong>
+    <div id="snapshot" style="margin-top:8px"></div>
+    <div class="hint" style="margin-top:6px">指标：<code id="metrics"></code></div>
+  </div>
+
+  <div class="panel">
+    <strong>事件日志</strong>
+    <div id="event-log" style="margin-top:8px"></div>
+  </div>
+
+  <script type="module" src="/page.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "chapters": [
+    {
+      "id": "ch-1",
+      "title": "第一章 共享与租约",
+      "content": "SharedWorker lets many tabs share one background worker.\nEach page opens its own port and holds an independent lease.\nReleasing the last lease cancels the shared task.\nA cancelled task keeps a restartable marker for later resumes."
+    },
+    {
+      "id": "ch-2",
+      "title": "第二章 挂起与恢复",
+      "content": "冻结的页面无法保证 unload 事件被执行。\n挂起前先记录未确认请求，再释放自己的租约。\n恢复时建立严格递增的新端口代次。\n只有新代次的回复允许更新当前页面状态。\n旧端口迟到的完成消息必须被丢弃，不能复活已取消任务。"
+    },
+    {
+      "id": "ch-3",
+      "title": "第三章 内容哈希缓存",
+      "content": "Identical content always maps to the same content hash.\nWhen another tab has already finished the index, the result is cached.\nA resumed tab reuses the cached result by hash.\nNo duplicate indexing work runs for identical material."
+    }
+  ]
+}
