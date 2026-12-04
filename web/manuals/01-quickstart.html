@@ -1,0 +1,101 @@
+<h1>快速入门：查找侧栏</h1>
+<p>本手册是「手册阅读应用」的第一份本地文档。左侧查找侧栏由原生 JavaScript 实现，
+不依赖任何搜索库；Go 服务把 <code>web/manuals/</code> 下的 HTML 手册嵌入二进制并提供同源访问。
+搜索时不会修改手册源文件，<code>&lt;mark&gt;</code> 高亮只在运行时动态包裹真实 DOM 文本。</p>
+
+<h2>三分钟上手</h2>
+<ol>
+  <li>在左侧搜索框输入关键词，结果列表会实时更新（输入做了轻量防抖）。</li>
+  <li>点击任意结果，正文会平滑滚动到对应的<strong>真实 DOM Range</strong>，并把命中原文设为当前选区；按 <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> 复制的是原字，不是标准化后的投影串。</li>
+  <li>用 <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> 或侧栏的上下按钮在结果间跳转。</li>
+  <li>用顶部工具栏的「隐藏演示段落」「编辑正文」「重新加载」体验失效与竞态保护。</li>
+</ol>
+
+<h2>演示一：结果跨越多个行内标签</h2>
+<div class="demo-box">
+  <p id="demo-cross-strong" data-demo="cross-strong">
+    <span class="demo-tag">跨节点</span>请搜索短语「跨多个行内标签」。
+    在下面这个真实句子里，同一个短语被三个行内元素切开，标签之间没有任何额外字符：
+    <span class="split-part">跨多个</span><strong class="split-part">行内</strong><em class="split-part">标签</em>
+    不会在标签边界断开匹配；一次命中会在三个文本片段上分别高亮，并合并为一个覆盖完整短语的 Range。
+  </p>
+  <p>把鼠标停在结果条目上可以看到它所属的标题；点击后，三处高亮会同时进入活动态。</p>
+</div>
+
+<h2>演示二：忽略重音，但选中完整原字素簇</h2>
+<div class="demo-box">
+  <p id="demo-accents" data-demo="accents">
+    <span class="demo-tag">重音</span>投影规则是：对每个字素簇做 NFD，去掉 Unicode 组合标记（属性 <code>M</code>），
+    再只把 ASCII 大写 <code>A–Z</code> 改成小写。请搜索 <code>CAFE</code> 或 <code>cafe</code>，
+    下表中所有形式都会命中；映回原文时，<code>e</code> 加组合重音会作为<strong>一个完整字素簇</strong>一起高亮。
+  </p>
+  <table>
+    <thead>
+      <tr><th>原文（始终保留不动）</th><th>投影结果</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>café</strong></td>
+        <td><code>cafe</code></td>
+        <td>预组合 <code>é</code>（U+00E9）</td>
+      </tr>
+      <tr>
+        <td><span>cafe&#769;</span></td>
+        <td><code>cafe</code></td>
+        <td><code>e</code> + 组合重音 U+0301，高亮必须覆盖整个字素簇</td>
+      </tr>
+      <tr>
+        <td><strong>CAFÉ</strong></td>
+        <td><code>cafe</code></td>
+        <td><code>É</code>（U+00C9）NFD 后是 ASCII <code>E</code> + 组合记号</td>
+      </tr>
+      <tr>
+        <td><em>Résumé</em></td>
+        <td><code>resume</code></td>
+        <td>两个重音记号都被剥离，<code>R</code> 走 ASCII 小写折叠</td>
+      </tr>
+      <tr>
+        <td><span>España</span></td>
+        <td><code>espana</code></td>
+        <td><code>ñ</code>（U+00F1）分解为 <code>n</code> + 组合波浪号 U+0303</td>
+      </tr>
+      <tr>
+        <td><code>Año</code></td>
+        <td><code>ano</code></td>
+        <td>西班牙语「年份」</td>
+      </tr>
+    </tbody>
+  </table>
+  <blockquote>
+    <p>规则边界（反例）：搜索 <code>lodz</code> <strong>不会</strong>命中 <code>Łódź</code>。
+    因为 <code>Ł</code>（U+0141）不是 ASCII 大写字母，也没有 NFD 规范分解，按定义它保持原样；
+    只有 ASCII <code>A–Z</code> 会被折叠为小写。</p>
+  </blockquote>
+</div>
+
+<h2>演示三：动态隐藏段落</h2>
+<div class="demo-box">
+  <p id="demo-dynamic-p" data-demo="dynamic-hidden">
+    <span class="demo-tag">动态隐藏</span>这一段是可以动态隐藏的演示段落，其中的暗号词是
+    <strong class="demo-keyword">流萤暗号</strong>。点击顶部工具栏的「隐藏演示段落」按钮后，
+    本段会被设置 <code>hidden</code> 属性（等价于 <code>display:none</code> 子树），
+    扫描器会整体跳过它；此时再搜索该暗号，结果数变为 0。点击「显示演示段落」后，结果立即恢复。
+  </p>
+  <p id="demo-css-hidden" class="css-hidden-note" data-demo="css-hidden">
+    样式表隐藏段落：本段带有 class <code>css-hidden-note</code>，由 <code>styles.css</code> 中的
+    <code>display:none !important</code> 隐藏，关键词「深蓝回廊」仍在 DOM 中，但永远不会进入搜索投影。
+  </p>
+</div>
+
+<h2>搜索如何处理结构</h2>
+<ul>
+  <li><strong>行内标签不打断匹配：</strong>先按文档顺序拼接文本流，再分字素簇；<code>strong</code>、<code>em</code>、<code>span</code>、<code>code</code> 等行内元素边界不产生分隔。</li>
+  <li><strong>块边界插入换行：</strong><code>p</code>、<code>h1–h6</code>、<code>li</code>、<code>table</code> 等块级元素边界会插入一个 <code>\n</code>，所以 <code>&lt;p&gt;ab&lt;/p&gt;&lt;p&gt;cd&lt;/p&gt;</code> 搜 <code>abcd</code> 没有结果。</li>
+  <li><strong>隐藏子树不搜索：</strong><code>hidden</code> 属性、内联 <code>display:none</code> 与计算样式为 <code>none</code> 的子树都会被跳过。</li>
+  <li><strong>不搜索脚本与样式：</strong><code>script</code>、<code>style</code>、<code>template</code> 以及表单控件值不进入投影。</li>
+</ul>
+
+<h2>继续阅读</h2>
+<p>侧栏中的另外两份手册分别是<a href="#" data-doc-link="accents">《重音与字素投影手册》</a>与
+<a href="#" data-doc-link="reference">《查找引擎参考》</a>；也可以直接用左侧导航切换。
+切换文档是异步加载：旧文档的迟到结果不会绘制到新页面。</p>

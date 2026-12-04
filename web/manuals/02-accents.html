@@ -1,0 +1,66 @@
+<h1>重音与字素投影手册</h1>
+<p>这份手册专门演示搜索投影对重音、组合记号与大小写的处理。所有示例都在同一份受控 HTML 中，
+由 <code>web/search-core.mjs</code> 的真实实现处理；你可以在侧栏直接输入下表的投影词验证。</p>
+
+<h2>字素簇：组合重音必须和基字一起选中</h2>
+<p>Unicode 中「é」至少有两种写法：预组合字符 <code>é</code>（U+00E9，一个码位），
+以及基字 <code>e</code> 后面紧跟组合锐音符 <code>&#769;</code>（U+0301，两个码位）。
+浏览器 <code>Intl.Segmenter</code> 的 <code>grapheme</code> 粒度会把后者视为<strong>一个字素簇</strong>。
+本应用先按字素簇切原文，再对簇做 NFD 与记号剥离，所以无论哪种写法，
+高亮映回时都会覆盖完整的 <code>e + &#769;</code>，不会只高亮 <code>e</code> 而把重音留在外面。</p>
+
+<div class="demo-box">
+  <p id="demo-dynamic-p" data-demo="dynamic-hidden-cross">
+    <span class="demo-tag">动态隐藏 · 跨节点</span>本段的暗号词被拆在两个行内节点里：
+    <span>潮汐</span><strong>重音</strong>。点击工具栏「隐藏演示段落」后，
+    搜索 <code>潮汐重音</code> 将得到 0 个结果；显示后恢复，且命中会同时高亮 span 与 strong 两段。
+  </p>
+  <p id="demo-css-hidden-accents" class="css-hidden-note" data-demo="css-hidden">
+    本段通过样式表隐藏，暗号词「雾蓝诗篇」不会被搜索到，即使它的每个字素都在 DOM 中。
+  </p>
+</div>
+
+<h2>多语言重音对照表</h2>
+<table>
+  <thead>
+    <tr><th>语言</th><th>原文（可直接复制）</th><th>投影（可搜索）</th><th>被剥离的记号</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>法语</td><td><strong>café</strong> / <span>cafe&#769;</span></td><td><code>cafe</code></td><td>U+0301 组合锐音</td></tr>
+    <tr><td>法语</td><td><em>Français</em></td><td><code>francais</code></td><td>U+0327 下加符（cedilla）</td></tr>
+    <tr><td>法语</td><td><code>où</code>、<code>maçon</code></td><td><code>ou</code>、<code>macon</code></td><td>U+0300、U+0327</td></tr>
+    <tr><td>西班牙语</td><td><span>corazón</span></td><td><code>corazon</code></td><td>U+0301</td></tr>
+    <tr><td>西班牙语</td><td><strong>España</strong>、<em>Pingüino</em></td><td><code>espana</code>、<code>pinguino</code></td><td>U+0303 波浪号、U+0308 分音</td></tr>
+    <tr><td>德语</td><td><code>Überblick</code></td><td><code>uberblick</code></td><td>U+0308；Ü 的基字是 ASCII U，随后小写为 u</td></tr>
+    <tr><td>葡萄牙语</td><td><code>Açúcar</code>、<code>São</code></td><td><code>acucar</code>、<code>sao</code></td><td>U+0327、U+0301、U+0303</td></tr>
+    <tr><td>越南语</td><td><span>Tiếng Việt</span></td><td><code>tieng viet</code></td><td>多个声调记号（锐、跌、波浪、问、重）</td></tr>
+  </tbody>
+</table>
+
+<h2>大小写折叠的边界</h2>
+<p>投影的最后一步<strong>只</strong>把 ASCII 大写 <code>A–Z</code> 改为小写，不做 Unicode 大小写折叠。
+这带来几个值得记住的反例：</p>
+<ul>
+  <li><code>CAFE</code>、<code>Café</code>、<code>café</code>（预组合）与 <code>cafe&#769;</code>（组合式）投影都是 <code>cafe</code>，互相命中。</li>
+  <li><code>Łódź</code> 的 <code>Ł</code>（U+0141）没有 NFD 分解，投影仍是 <code>Łodz</code>（<code>ó</code>、<code>ź</code> 的记号被剥离）；搜 ASCII <code>lodz</code> 不命中。</li>
+  <li>德语 <code>Straße</code> 中的 <code>ß</code>（U+00DF）是独立字母、不是组合标记，投影保留 <code>ß</code>；搜 <code>strasse</code> 不命中，需要直接搜 <code>straße</code>。</li>
+  <li>希腊语 <code>Ελλάδα</code> 去掉锐音后投影为 <code>Ελλαδα</code>，大写 <code>Ε</code> 不会被改成小写 <code>ε</code>；查询需按同样规则投影。</li>
+</ul>
+
+<blockquote>
+  <p><strong>为什么这样设计：</strong>任务约定的投影是确定性的字节级规则，而不是完整的 Unicode 折叠（如 NFKC、case folding）。
+  它保证「忽略重音」的同时不改变字母身份，也让原文到投影、投影到原字素簇的映射可解释、可测试。</p>
+</blockquote>
+
+<h2>匹配与映回</h2>
+<p>在投影串上，匹配按<strong>从左到右</strong>取不重叠结果：找到最早的命中后，下一次从该命中结尾继续。
+把投影区间映回 token 时，会纳入所有投影跨度与之相交的 token；若一个原字素簇的投影包含多个字符
+（例如 <code>Ǆ</code> NFD 后是 <code>DZ</code> 加组合车形符，去标记并小写后为 <code>dz</code>），
+匹配到其中任意位置都会高亮<strong>整个 <code>Ǆ</code> 字素簇</strong>。</p>
+
+<h2>动手验证</h2>
+<ol>
+  <li>搜索 <code>pinguino</code>，应命中表格中的 <code>Pingüino</code>，高亮覆盖 <code>ü</code> 整簇。</li>
+  <li>搜索 <code>strasse</code>，应无结果；改搜 <code>straße</code> 则命中。</li>
+  <li>点击「编辑正文」，把某行的 <code>café</code> 改成你自己的词，旧结果会立即失效；再次搜索按新正文工作。</li>
+</ol>

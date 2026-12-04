@@ -1,0 +1,5 @@
+node_modules/
+manual-reader
+manual-reader.exe
+*.log
+.DS_Store

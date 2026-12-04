@@ -1,0 +1,16 @@
+{
+  "name": "manual-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Go-served local HTML manuals with a vanilla-JS cross-tag accent-insensitive search sidebar",
+  "scripts": {
+    "inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "go:test": "go test ./...",
+    "serve": "go run ."
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

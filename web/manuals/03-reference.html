@@ -1,0 +1,83 @@
+<h1>查找引擎参考</h1>
+<p>这份手册描述应用查找侧栏的实现约定，对应仓库中的 <code>web/search-core.mjs</code>（纯逻辑）、
+<code>web/dom-search.mjs</code>（DOM 适配与高亮）与 <code>web/reader.mjs</code>（编排与竞态守卫）。
+全部使用浏览器原生 API，没有搜索库，也没有在手册源文件中预置任何 <code>&lt;mark&gt;</code>。</p>
+
+<h2>投影管线</h2>
+<pre><code>// 对每个字素簇（Intl.Segmenter, granularity: 'grapheme'）：
+projected = cluster
+  .normalize('NFD')          // 分解为基字 + 组合记号
+  .replace(/\p{M}/gu, '')    // 去掉所有 Unicode 组合标记
+  .replace(/[A-Z]/g, c =&gt; c.toLowerCase()); // 仅 ASCII 大写转小写
+
+// 查询串走完全相同的投影；投影为空时直接返回空结果，
+// 不做零宽匹配，也不会进入 indexOf 循环。</code></pre>
+<p>原文 Text 节点的数据保持不动；扫描器为每个字素簇记录它所属的 Text 节点与 UTF-16 偏移，
+因此投影中的任意命中都能映回真实 DOM 位置。</p>
+
+<h2>不重叠匹配与完整簇映回</h2>
+<ol>
+  <li>token 流 = 每个原字素簇一个 <code>{ text, proj, node, start, end }</code>，块边界插入 <code>{ kind:'nl', proj:'\n' }</code>。</li>
+  <li>拼接所有 <code>proj</code> 得到投影串，并记录每个 token 的投影跨度。</li>
+  <li>用 <code>String.prototype.indexOf(queryProjection, from)</code> 从左到右查找；每次命中后 <code>from = 命中结尾</code>，保证不重叠。</li>
+  <li>把命中的投影区间扩展到所有相交 token：映回时覆盖所有参与的<strong>完整字素簇</strong>，包括多字符投影簇。</li>
+  <li>包装高亮时，同一 Text 节点内相邻簇合并为一个片段；跨 inline 标签的命中产生多个共享 <code>data-rid</code> 的 mark，点击时用首尾 Text 节点构造一个真实 <code>Range</code>。</li>
+</ol>
+
+<div class="demo-box">
+  <p id="demo-dynamic-p" data-demo="dynamic-hidden-reference">
+    <span class="demo-tag">跨标签映回</span>请搜索 <code>边界换行符</code>：
+    这个词在本句中被写成 <span>边界</span><strong>换行</strong><em>符</em> 三个行内片段，
+    匹配结果会跨越它们；它也是本页动态隐藏演示的暗号词——用工具栏按钮隐藏本段后，搜索结果消失。
+  </p>
+  <p id="demo-css-hidden-reference" class="css-hidden-note" data-demo="css-hidden">
+    静默附录：本段被样式表 <code>display:none</code> 隐藏，关键词「静默附录」不参与搜索。
+  </p>
+</div>
+
+<h2>DOM 扫描规则</h2>
+<table>
+  <thead><tr><th>情况</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td>行内标签（strong/em/span/code 等）</td><td>不产生分隔，子文本按文档顺序拼成同一流</td></tr>
+    <tr><td>块级元素边界（p/h1–h6/li/table/div 等）与 <code>&lt;br&gt;</code></td><td>插入一个 <code>\n</code> token</td></tr>
+    <tr><td><code>[hidden]</code>、内联 <code>display:none</code>、计算样式 <code>display:none</code></td><td>整个子树跳过并计数</td></tr>
+    <tr><td>关闭的 <code>&lt;details&gt;</code></td><td>只扫描 <code>&lt;summary&gt;</code>，其余跳过</td></tr>
+    <tr><td><code>script</code> / <code>style</code> / <code>template</code> / <code>noscript</code></td><td>不扫描</td></tr>
+    <tr><td><code>input</code> / <code>textarea</code> / <code>select</code> 等表单控件</td><td>不扫描其值</td></tr>
+  </tbody>
+</table>
+<p>因此 <code>&lt;p&gt;ab&lt;/p&gt;&lt;p&gt;cd&lt;/p&gt;</code> 的投影包含 <code>ab\ncd</code>，
+查询 <code>abcd</code> 不可能命中——块边界换行不会被删除。</p>
+
+<h2>高亮、复制与选区保持</h2>
+<ul>
+  <li>高亮是运行时行为：先清除上一轮 <code>mark.search-hit</code>（把文本子节点移回），再按片段 <code>splitText</code> 并包裹 mark；手册源文件始终干净。</li>
+  <li>结果点击调用真实 <code>Range.scrollIntoView({ block:'center' })</code>，并把该 Range 设为当前选区；复制得到 <code>range.toString()</code>，即未标准化的原字。</li>
+  <li>每次重绘前，把用户在正文内的选区换算成「正文全文文本偏移」；重绘后按偏移重建 Range 并 <code>addRange</code>，所以更新高亮不会清掉用户已有选区。焦点在搜索框时，正文选区同样被保留。</li>
+</ul>
+
+<h2>异步失效与迟到结果</h2>
+<ul>
+  <li><code>ReaderApp.loadManual(id)</code> 每次切换都 <code>docEpoch.bump()</code>，并中止上一个 <code>AbortController</code>；fetch 返回后只有 <code>docEpoch.isCurrent(epoch)</code> 为真才写入 <code>article.innerHTML</code> 与重绘。</li>
+  <li>搜索输入经 120ms 防抖；切换文档时 <code>clearTimeout</code> 取消待发搜索。<code>search(query, epoch)</code> 在触碰 DOM 前校验世代，携带旧 epoch 的迟到调用直接返回 <code>{ stale:true }</code>。</li>
+  <li>开启「编辑正文」后，正文 <code>input</code> 事件（输入法组词期间除外）立即调用 <code>invalidateResults()</code>：清除高亮与结果列表，旧结果不再有效。</li>
+  <li>「重新加载」按钮对当前 id 重新走一遍异步加载与世代切换。</li>
+</ul>
+
+<h2>文件与命令</h2>
+<pre><code>repo/
+  main.go                 # Go HTTP 服务，//go:embed web
+  web/
+    index.html            # 侧栏 + 阅读区外壳
+    styles.css            # 全部样式（含 .css-hidden-note{display:none}）
+    app.js                # 浏览器入口：拉 /api/manuals 并装配
+    reader.mjs            # ReaderApp：流水线、导航、世代守卫
+    search-core.mjs       # 字素/投影/不重叠匹配/世代（Node 可测）
+    dom-search.mjs        # DOM 扫描、高亮包装、Range、选区偏移
+    manuals/01-quickstart.html
+    manuals/02-accents.html
+    manuals/03-reference.html
+  test/checks.mjs         # normal / counterexample / recovery 三组检查</code></pre>
+<p>启动：<code>go run .</code> 后打开 <code>http://127.0.0.1:8080</code>（可用 <code>PORT</code>、<code>HOST</code> 环境变量覆盖）。
+自动化检查：<code>node task_support/run-checks.mjs</code>。</p>
