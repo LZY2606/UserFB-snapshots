@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "validation_dns": [
+          "203.0.113.10"
+        ],
+        "later_dns": [
+          "127.0.0.1"
+        ],
+        "allowed": [
+          "203.0.113.0/24"
+        ]
+      },
+      "expected": "只拨固定的203.0.113.10，不查询later_dns"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "allow_hosts": [
+          "example.test"
+        ],
+        "url_host": "example.test.evil"
+      },
+      "expected": "拒绝，不能按包含或后缀误匹配"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "from": "https://example.test/a",
+        "redirect": "http://example.test/b"
+      },
+      "expected": "拒绝降级跳转"
+    }
+  ]
+}
