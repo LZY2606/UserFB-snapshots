@@ -48,6 +48,7 @@
 #include "ops.h"
 #include "prim_ops.h"
 #include "mem.h"
+#include "irq.h"
 
 #define INTR_RAISE_DIV0(a)	x86emu_intr_raise(a, 0, INTR_TYPE_SOFT | INTR_MODE_RESTART, 0)
 #define INTR_RAISE_SOFT(a, n)	x86emu_intr_raise(a, n, INTR_TYPE_SOFT, 0)

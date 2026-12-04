@@ -89,6 +89,8 @@ API_SYM x86emu_t *x86emu_done(x86emu_t *emu)
     free(emu->x86.msr);
     free(emu->x86.msr_perm);
 
+    x86emu_irq_free(emu->irq);
+
     free(emu);
   }
 
@@ -120,6 +122,9 @@ API_SYM x86emu_t *x86emu_clone(x86emu_t *emu)
   new_emu->io.stats_o = mem_dup(emu->io.stats_o, X86EMU_IO_PORTS * sizeof *emu->io.stats_o);
   new_emu->x86.msr = mem_dup(emu->x86.msr, X86EMU_MSRS * sizeof *emu->x86.msr);
   new_emu->x86.msr_perm = mem_dup(emu->x86.msr_perm, X86EMU_MSRS * sizeof *emu->x86.msr_perm);
+
+  /* Deep-copy the IRQ event queue so clone and original are independent. */
+  new_emu->irq = x86emu_irq_clone(emu->irq);
 
   return new_emu;
 }
@@ -156,6 +161,9 @@ API_SYM void x86emu_reset(x86emu_t *emu)
   x86->msr_perm[0x10] = X86EMU_ACC_X;	// tsc
   x86->msr_perm[0x11] = X86EMU_ACC_X;	// last real tsc
   x86->msr_perm[0x12] = X86EMU_ACC_X;	// real tsc
+
+  /* Clear schedulable IRQ queue / clock / window state. */
+  x86emu_irq_reset(emu);
 }
 
 

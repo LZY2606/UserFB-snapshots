@@ -508,7 +508,16 @@ Handles opcode 0x17
 static void x86emuOp_pop_SS(x86emu_t *emu, u8 op1)
 {
   OP_DECODE("pop ss");
+
+  /* A still-open interrupt window from STI or a previous SS load makes
+   * this chained SS load an unsupported, uncommitted sequence: reject
+   * before popping or changing SS/SP. */
+  if(x86emu_irq_ss_reject(emu)) return;
+
   x86emu_set_seg_register(emu, emu->x86.R_SS_SEL, MODE_DATA32 ? pop_long(emu) : pop_word(emu));
+
+  /* A successful POP SS opens the one-instruction interrupt window. */
+  x86emu_irq_ss_armed(emu);
 }
 
 
@@ -2067,6 +2076,10 @@ static void x86emuOp_mov_word_SR_RM(x86emu_t *emu, u8 op1)
   seg = decode_rm_seg_register(emu, rh);
   OP_DECODE(",");
 
+  /* Chained MOV SS while an STI/SS window is still open is rejected
+   * before reading the source operand or loading SS. */
+  if(seg == emu->x86.R_SS_SEL && x86emu_irq_ss_reject(emu)) return;
+
   if(mod == 3) {	/* register */
     val = *decode_rm_word_register(emu, rl);
   }
@@ -2075,6 +2088,9 @@ static void x86emuOp_mov_word_SR_RM(x86emu_t *emu, u8 op1)
   }
 
   x86emu_set_seg_register(emu, seg, val);
+
+  /* A successful MOV SS opens the one-instruction interrupt window. */
+  if(seg == emu->x86.R_SS_SEL) x86emu_irq_ss_armed(emu);
 }
 
 
@@ -2582,6 +2598,8 @@ Handles opcode 0xa4
 ****************************************************************************/
 static void x86emuOp_movs_byte(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   u8  val;
   u32 count;
   s32 inc;
@@ -2633,6 +2651,8 @@ Handles opcode 0xa5
 ****************************************************************************/
 static void x86emuOp_movs_word(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   u32 val, count;
   s32 inc;
 
@@ -2700,6 +2720,8 @@ Handles opcode 0xa6
 ****************************************************************************/
 static void x86emuOp_cmps_byte(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   u8 val1, val2;
   s32 inc;
   unsigned cond;
@@ -2763,6 +2785,8 @@ Handles opcode 0xa7
 ****************************************************************************/
 static void x86emuOp_cmps_word(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   u32 val1, val2;
   s32 inc;
   unsigned cond;
@@ -2897,6 +2921,8 @@ Handles opcode 0xaa
 ****************************************************************************/
 static void x86emuOp_stos_byte(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s32 inc;
   u32 count;
   u8 val;
@@ -2943,6 +2969,8 @@ Handles opcode 0xab
 ****************************************************************************/
 static void x86emuOp_stos_word(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s32 inc;
   u32 count, val;
 
@@ -3003,6 +3031,8 @@ Handles opcode 0xac
 ****************************************************************************/
 static void x86emuOp_lods_byte(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s32 inc;
   u32 count;
 
@@ -3047,6 +3077,8 @@ Handles opcode 0xad
 ****************************************************************************/
 static void x86emuOp_lods_word(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s32 inc;
   u32 count;
 
@@ -3106,6 +3138,8 @@ Handles opcode 0xae
 ****************************************************************************/
 static void x86emuOp_scas_byte(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s8 val;
   s32 inc;
   unsigned cond;
@@ -3161,6 +3195,8 @@ Handles opcode 0xaf
 ****************************************************************************/
 static void x86emuOp_scas_word(x86emu_t *emu, u8 op1)
 {
+  if(emu->irq && MODE_REP && x86emu_irq_rep_dispatch(emu, op1)) return;
+
   s32 inc;
   u32 val;
   unsigned cond;
@@ -4647,7 +4683,10 @@ Handles opcode 0xf4
 static void x86emuOp_hlt(x86emu_t *emu, u8 op1)
 {
   OP_DECODE("hlt");
-  x86emu_stop(emu);
+  /* Mark HLT specifically (distinct from a caller's x86emu_stop()) and
+   * set the halted flag; the IRQ loop implements HLT wake semantics. */
+  x86emu_irq_hlt_note(emu);
+  emu->x86.mode |= _MODE_HALTED;
 }
 
 
@@ -5063,7 +5102,12 @@ static void x86emuOp_sti(x86emu_t *emu, u8 op1)
 {
   /* enable interrupts. */
   OP_DECODE("sti");
-  SET_FLAG(F_IF);
+  if(!ACCESS_FLAG(F_IF)) {
+    SET_FLAG(F_IF);
+    /* The STI interrupt window opens only on the IF 0 -> 1 transition;
+     * a second STI with IF already set consumes/no-ops the window. */
+    x86emu_irq_sti_armed(emu);
+  }
 }
 
 

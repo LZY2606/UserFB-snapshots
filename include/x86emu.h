@@ -405,6 +405,7 @@ typedef struct {
 #define X86EMU_MSRS		0x800
 
 struct x86emu_s;
+struct x86emu_irq_state;
 
 typedef unsigned (* x86emu_memio_handler_t)(struct x86emu_s *, u32 addr, u32 *val, unsigned type);
 typedef int (* x86emu_intr_handler_t)(struct x86emu_s *, u8 num, unsigned type);
@@ -540,6 +541,9 @@ typedef struct x86emu_s {
   } log;
   unsigned timeout;
   u64 max_instr;
+  /* Schedulable external maskable IRQ replay state; NULL keeps the
+     legacy execution loop and its original behaviour. */
+  struct x86emu_irq_state *irq;
   union {
     void *_private;
 #ifndef	__cplusplus
@@ -576,6 +580,80 @@ x86emu_intr_handler_t x86emu_set_intr_handler(x86emu_t *emu, x86emu_intr_handler
 x86emu_memio_handler_t x86emu_set_memio_handler(x86emu_t *emu, x86emu_memio_handler_t handler);
 
 void x86emu_intr_raise(x86emu_t *emu, u8 intr_nr, unsigned type, unsigned err);
+
+/*
+ * Schedulable external maskable IRQ replay.
+ *
+ * This is an opt-in extension of the real execution loop: events are
+ * copied into a per-emulator queue and delivered through the normal
+ * real-mode IVT / stack-push / IRET path at precise commit boundaries
+ * (between ordinary instructions, between REP elements, and at the
+ * STI/MOV SS/POP SS interrupt window).  When the queue is not enabled
+ * (emu->irq == NULL) x86emu_run() behaves exactly as before.
+ *
+ * The protocol is supported in real mode only; protected mode is rejected
+ * with X86EMU_IRQ_UNSUPPORTED and no half-configured protocol is run.
+ */
+
+/* x86emu_irq_enable() / x86emu_irq_queue_add() status */
+#define X86EMU_IRQ_OK              0	/* success */
+#define X86EMU_IRQ_EINVAL          1	/* NULL emulator, bad vector or event */
+#define X86EMU_IRQ_ENOMEM          2	/* allocation failure; queue unchanged */
+#define X86EMU_IRQ_DUP_ID          3	/* event id already queued */
+#define X86EMU_IRQ_UNSUPPORTED      4	/* protocol only supports real mode */
+
+/* x86emu_irq_run() return reason (never returns 0 for a normal stop) */
+#define X86EMU_IRQ_R_BUDGET        1u	/* per-run committable-unit budget used up */
+#define X86EMU_IRQ_R_STOP          2u	/* explicit x86emu_stop() (not auto-woken) */
+#define X86EMU_IRQ_R_HLT_WAIT      3u	/* HLT committed, no wakeable event */
+#define X86EMU_IRQ_R_SS_CHAIN      4u	/* MOV SS/POP SS while an SS window is open */
+#define X86EMU_IRQ_R_UNSUPPORTED   5u	/* not enabled or not in real mode */
+#define X86EMU_IRQ_R_ERROR         6u	/* legacy loop stop / internal error */
+
+/* One scheduled external IRQ.  due is the zero-based logical commit
+ * count at/after which the event may be delivered; id must be unique
+ * among queued events.  Events with equal due are delivered in enqueue
+ * order. */
+typedef struct {
+  u64 due;
+  u64 id;
+  unsigned vector;
+} x86emu_irq_event_t;
+
+/* Enable the IRQ replay protocol for emu (allocates the event queue).
+ * Returns X86EMU_IRQ_OK or an error code. */
+int x86emu_irq_enable(x86emu_t *emu);
+
+/* Copy one event into the queue.  On invalid arguments, duplicate id
+ * or allocation failure the queue is left unchanged (no partial enqueue). */
+int x86emu_irq_queue_add(x86emu_t *emu, const x86emu_irq_event_t *event);
+
+/* Scalar convenience wrapper around x86emu_irq_queue_add(). */
+int x86emu_irq_add(x86emu_t *emu, u64 due, unsigned vector, u64 id);
+
+/* Run the real execution loop for at most budget committable units
+ * (ordinary instructions count one; each completed REP element counts
+ * one; a zero-count REP counts one as a no-op; interrupt delivery itself
+ * does not count; instructions inside an IRQ handler count normally).
+ * Returns one of the X86EMU_IRQ_R_* reasons.  State, logical clock and
+ * queue persist between calls. */
+unsigned x86emu_irq_run(x86emu_t *emu, u64 budget);
+
+/* Current logical commit count (persists across run calls). */
+u64 x86emu_irq_clock(const x86emu_t *emu);
+
+/* Number of events still queued. */
+unsigned x86emu_irq_queued(const x86emu_t *emu);
+
+/* Number of events delivered exactly once so far. */
+unsigned x86emu_irq_delivered(const x86emu_t *emu);
+
+/* id / vector of the most recently delivered event (0 when none). */
+u64 x86emu_irq_last_id(const x86emu_t *emu);
+unsigned x86emu_irq_last_vector(const x86emu_t *emu);
+
+/* Last x86emu_irq_run() reason code. */
+unsigned x86emu_irq_last_reason(const x86emu_t *emu);
 
 unsigned x86emu_read_byte(x86emu_t *emu, unsigned addr);
 unsigned x86emu_read_byte_noperm(x86emu_t *emu, unsigned addr);

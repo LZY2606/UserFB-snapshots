@@ -352,6 +352,153 @@ Example:
   x86emu_set_seg_register(emu, emu->x86.R_CS_SEL, 0x7c0);
 
 
+## Schedulable external IRQ replay (real mode)
+
+The library now ships an opt-in, deterministic scheduler for external
+maskable interrupts.  It runs **inside the real execution loop**
+(`x86emu_run_loop()` in `decode.c`, shared by `x86emu_run()` and
+`x86emu_irq_run()`): events are delivered through the existing real-mode
+IVT lookup, stack frame push (`PUSH FLAGS/CS/IP`), `IF`/`TF` clear and
+`IRET` path — the test harness never patches `EIP` to fake a handler.
+
+When the IRQ queue is not enabled (`emu->irq == NULL`, the default for
+`x86emu_new()`), the loop and every opcode behave exactly as before; the
+original `task_support/baseline.c` still passes unchanged.
+
+### Event queue and logical clock
+
+An event is the triple `{ due, vector, id }` (public type
+`x86emu_irq_event_t`):
+
+* `due` is the zero-based **logical commit count** at/after which the
+  event may be delivered.  The clock starts at `0` and persists across
+  `x86emu_irq_run()` calls.
+* `id` must be unique among queued events; ids are only used to identify
+  deliveries.
+* Events are copied into a per-emulator dynamic array.  Selection is by
+  smallest `due`; ties keep enqueue order (stable).  Each event is
+  delivered exactly once and then removed.
+* Counting rules (a "commit unit"):
+  - every ordinary instruction adds `1` after it commits;
+  - `REP MOVS/STOS/LODS/CMPS/SCAS` adds `1` **per completed element**,
+    so an IRQ can be taken between elements with the partial state
+    (done reads/writes and index updates kept, remaining `CX/ECX`
+    visible);
+  - a zero-count `REP` counts as one no-op unit;
+  - interrupt delivery itself is not counted; instructions inside an IRQ
+    handler are counted normally.
+* Before the next commit unit the queue is polled.  If `IF=0` (or the
+  IA-32 interrupt window is still open), the event stays queued: it is
+  neither dropped nor does the library force `IF`.
+* Delivery of a mid-`REP` IRQ pushes a return `CS:IP` pointing at the
+  **REP prefix** (so `IRET` re-executes the remaining repeat with the
+  surviving count); if the repeat already ended by count or
+  `REPE/REPNE` condition, the return address is the following
+  instruction.  `IRET` restores `IF`; backlogged events are delivered at
+  the next boundary.
+
+### Interrupt window (IA-32 restart semantics)
+
+* `STI` opens the one-instruction window only when `IF` transitions
+  `0 -> 1`.  A second `STI` with `IF` already set opens no new window, so
+  `STI; STI` cannot defer a pending IRQ past the third instruction.
+* A successful `MOV SS` or `POP SS` also opens the window.
+* The window is consumed by the commit of the next ordinary instruction;
+  if that instruction is a `REP`, the first successfully committed
+  element is the consumption/delivery boundary (not the end of the whole
+  repeat); the zero-count `REP` no-op boundary consumes it as well.
+* A still-open window meeting another `MOV SS`/`POP SS` is the
+  uncommitted chained-SS case: `x86emu_irq_run()` returns
+  `X86EMU_IRQ_R_SS_CHAIN` **before** the second SS load's side effects
+  (SS/SP unchanged).  The delayed-CLI/SS behavior of individual CPUs is
+  not modeled beyond this committed rule.
+* Ordinary `INT` instructions and raised exceptions keep their existing
+  priority and path; the external queue never masks them.
+
+### C API
+
+```c
+#define X86EMU_IRQ_OK             0
+#define X86EMU_IRQ_EINVAL         1
+#define X86EMU_IRQ_ENOMEM         2
+#define X86EMU_IRQ_DUP_ID         3
+#define X86EMU_IRQ_UNSUPPORTED    4   /* protocol is real-mode only */
+
+#define X86EMU_IRQ_R_BUDGET       1u  /* per-run commit-unit budget used up */
+#define X86EMU_IRQ_R_STOP         2u  /* explicit x86emu_stop() */
+#define X86EMU_IRQ_R_HLT_WAIT     3u  /* HLT committed, no wakeable event */
+#define X86EMU_IRQ_R_SS_CHAIN     4u  /* MOV SS/POP SS with open SS window */
+#define X86EMU_IRQ_R_UNSUPPORTED  5u
+#define X86EMU_IRQ_R_ERROR        6u
+
+typedef struct { u64 due; u64 id; unsigned vector; } x86emu_irq_event_t;
+
+int      x86emu_irq_enable(x86emu_t *emu);
+int      x86emu_irq_queue_add(x86emu_t *emu, const x86emu_irq_event_t *event);
+int      x86emu_irq_add(x86emu_t *emu, u64 due, unsigned vector, u64 id);
+
+unsigned x86emu_irq_run(x86emu_t *emu, u64 budget);
+u64      x86emu_irq_clock(const x86emu_t *emu);
+unsigned x86emu_irq_queued(const x86emu_t *emu);
+unsigned x86emu_irq_delivered(const x86emu_t *emu);
+u64      x86emu_irq_last_id(const x86emu_t *emu);
+unsigned x86emu_irq_last_vector(const x86emu_t *emu);
+unsigned x86emu_irq_last_reason(const x86emu_t *emu);
+```
+
+`x86emu_irq_run(emu, budget)` executes at most `budget` commit units for
+**that run** and returns one of the `X86EMU_IRQ_R_*` reasons.  Budget
+exhaustion has priority over event delivery: when the cap is reached at a
+boundary the call returns `X86EMU_IRQ_R_BUDGET` without delivering; the
+full state (registers, partial `REP` continuation, window flag, clock,
+queue) is preserved, and a later call with a fresh budget first services
+events that were already allowed.  `x86emu_stop()` (e.g. from a callback)
+always terminates the run with `X86EMU_IRQ_R_STOP` and is never
+auto-woken by queued events.  `HLT` with `IF=1` and queued events advances
+the logical clock to the earliest event's `due`, delivers it and resumes
+after the HLT; with no wakeable event it returns `X86EMU_IRQ_R_HLT_WAIT`
+instead of busy-looping (a later run with newly added events wakes the
+parked HLT).
+
+Invalid arguments, duplicate ids or allocation failure leave the queue
+unchanged (no partial enqueue).  In protected mode (`CR0.PE=1`) enable,
+enqueue and run all return `X86EMU_IRQ_UNSUPPORTED` /
+`X86EMU_IRQ_R_UNSUPPORTED`; the protocol is implemented for real mode
+only (16/32-bit operand/address prefixes inside real mode are supported).
+
+Queue state is deep-copied by `x86emu_clone()` (clone and original have
+independent queues) and cleared by `x86emu_reset()` and freed by
+`x86emu_done()`.
+
+### In-memory replay routine and regression suite
+
+The C in-memory replay routine and the regression table live in
+`tests/irq_replay.c` (no Python or network service).  It assembles a
+real-mode environment in emulator memory (code, source/destination
+buffers, IVT, and a hand-written recorder IVT handler at `0x4000` that
+records vector, remaining `CX/SI/DI`, pushed return `CS:IP`, flags and a
+target-buffer snapshot into a record area at `0x5000`).  The required
+minimal trace is `IF=1; CX=4; REP MOVSB` with event `{due=2,
+vector=0x30}`: the recorder sees two bytes copied, `CX=2` and return
+`CS:IP = REP` start; after `IRET` all four bytes are copied exactly once.
+The explicit control `IF=0; STI; REP MOVSB; CX=4; due=1` is replayed both
+with a full budget and with budgets `1 + 1 + rest`; both deliver before
+the second element with identical records (`CX=3`, one byte written).
+
+Build and run the grouped assertions:
+
+```sh
+bash task_support/run.sh target
+```
+
+This compiles `task_support/driver.c tests/irq_replay.c *.c` and runs the
+cases grouped as `queue`, `windows`, `rep`, `lifecycle`; the script
+requires each group to print a non-empty
+`GROUP <group> cases=… checks=… COMPLETE` line and ends with
+`TARGET_COMPLETE cases=…`.  The plain baseline (`bash task_support/run.sh`
+or `bash task_support/run.sh baseline`) still builds and runs the original
+`task_support/baseline.c` REP/IVT/IRET checks.
+
 ## Debug instruction
 
 If the `X86EMU_TRACE_DEBUG` flags is set, the emulator interprets a special debug instruction:

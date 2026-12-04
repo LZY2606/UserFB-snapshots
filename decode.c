@@ -55,8 +55,18 @@ static void idt_lookup(x86emu_t *emu, u8 nr, u32 *new_cs, u32 *new_eip);
 REMARKS:
 Main execution loop for the emulator. We return from here when the system
 halts, timeouts, or one of the conditions in flags are met.
+
+x86emu_run() is the historical entry point with its original behaviour;
+x86emu_irq_run() (irq.c) drives the same loop with the schedulable IRQ
+protocol and a per-run commit-unit budget.
 ****************************************************************************/
 API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
+{
+  return x86emu_run_loop(emu, flags);
+}
+
+
+unsigned x86emu_run_loop(x86emu_t *emu, unsigned flags)
 {
   u8 op1, u_m1;
   s32 ofs32;
@@ -101,6 +111,14 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
     /* save EIP and CS values */
     emu->x86.saved_cs = emu->x86.R_CS;
     emu->x86.saved_eip = emu->x86.R_EIP;
+
+    /* Schedulable external IRQ boundary (no-op when the queue is off). */
+    if(emu->irq) {
+      int irq_action = x86emu_irq_top(emu);
+
+      if(irq_action == IRQ_TOP_BREAK) break;
+      if(irq_action == IRQ_TOP_TAIL) goto irq_common_tail;
+    }
 
     log_regs(emu);
 
@@ -238,6 +256,9 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
 
     *emu->x86.disasm_ptr = 0;
 
+    if(emu->irq) x86emu_irq_after_op(emu, op1);
+
+irq_common_tail:
     handle_interrupt(emu);
 
 #if WITH_TSC
@@ -254,7 +275,14 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
 
     emu->x86.R_TSC++;	// time stamp counter
 
-    if(MODE_HALTED) break;
+    if(MODE_HALTED) {
+      /* HLT with the IRQ protocol active: may wake from a scheduled
+       * event; an explicit stop or no wakeable event ends the run. */
+      if(emu->irq && x86emu_irq_hlt_boundary(emu)) continue;
+      break;
+    }
+
+    if(emu->irq && x86emu_irq_stop_requested(emu)) break;
   }
 
   if(*p) {
@@ -290,6 +318,7 @@ Halts the system by setting the halted system flag.
 API_SYM void x86emu_stop(x86emu_t *emu)
 {
   emu->x86.mode |= _MODE_HALTED;
+  x86emu_irq_user_stop(emu);
 }
 
 /****************************************************************************
@@ -2140,6 +2169,47 @@ void generate_int(x86emu_t *emu, u8 nr, unsigned type, unsigned errcode)
     x86emu_set_seg_register(emu, emu->x86.R_CS_SEL, new_cs);
     emu->x86.R_EIP = new_eip;
   }
+}
+
+
+/****************************************************************************
+REMARKS:
+Real interrupt entry for a scheduled external IRQ.  Same IVT/IDT lookup,
+stack frame, IF/TF clearing and CS:EIP switch as generate_int(), but the
+return frame is supplied explicitly so mid-REP delivery can push the
+REP-prefix address while ordinary boundaries push the next instruction.
+The optional intr handler callback runs first, exactly as for software
+interrupts/exceptions.
+****************************************************************************/
+void x86emu_irq_dispatch(x86emu_t *emu, u8 nr, u16 ret_cs, u32 ret_eip)
+{
+  u32 new_cs, new_eip;
+
+  emu->x86.intr_stats[nr]++;
+
+  if(emu->intr && (*emu->intr)(emu, nr, INTR_TYPE_SOFT)) return;
+
+  new_cs = ret_cs;
+  new_eip = ret_eip;
+
+  idt_lookup(emu, nr, &new_cs, &new_eip);
+
+  if(MODE_PROTECTED(emu) && MODE_CODE32) {
+    push_long(emu, emu->x86.R_EFLG);
+    push_long(emu, ret_cs);
+    push_long(emu, ret_eip);
+  }
+  else {
+    push_word(emu, emu->x86.R_FLG);
+    push_word(emu, ret_cs);
+    push_word(emu, ret_eip);
+  }
+
+  CLEAR_FLAG(F_IF);
+  CLEAR_FLAG(F_TF);
+
+  x86emu_set_seg_register(emu, emu->x86.R_CS_SEL, new_cs);
+  emu->x86.R_EIP = new_eip;
 }
 
 

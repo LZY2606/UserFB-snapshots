@@ -1,0 +1,46 @@
+QUEUE order: cb ids=101,102,103 rec vectors=30,31,32
+CASE queue order_due_then_enqueue checks=20
+CASE queue invalid_dup_and_copyin checks=13
+CASE queue protected_mode_unsupported checks=6
+CASE queue if0_keeps_pending checks=12
+QUEUE int+irq: al=5a cb=[31,30] rec_vec=30
+CASE queue soft_int_coexists checks=14
+GROUP queue cases=5 checks=65 COMPLETE
+WINDOW sti;sti: ret=1002 cb_clock=2
+CASE windows sti_sti_no_new_window checks=8
+CASE windows isolated_mov_ss_window checks=8
+CASE windows isolated_pop_ss_window checks=8
+WINDOW mov-ss chain rejected ss=0000 eip=00001004 reason=4
+CASE windows chained_mov_ss_rejected checks=8
+CASE windows chained_pop_ss_rejected checks=7
+GROUP windows cases=5 checks=39 COMPLETE
+REP canonical: rec cx=2 ret=1000 snap=41 42 00 00 final=4 bytes
+CASE rep canonical_due2_partial_copy checks=24
+REP sti-control full: rec cx=3 ret=1001 snap0=41 cb_clock=2
+CASE rep sti_control_first_element checks=21
+REP split 1+1+rest reasons=1,1,3 records_match=yes
+CASE rep budget_split_matches_full checks=31
+REP reverse overlap final: 01 01 02 03 04 05
+CASE rep reverse_overlap_copy checks=15
+CASE rep addr32_prefix checks=13
+CASE rep data32_dword checks=13
+REP segment-override: es=2000 dest@23000=71 72 73 74 low3000=00
+CASE rep segment_override checks=15
+CASE rep repe_condition_end_return checks=8
+CASE rep repne_condition_end_return checks=8
+CASE rep zero_count_consumes_window checks=8
+GROUP rep cases=10 checks=156 COMPLETE
+CASE lifecycle clone_queue_independent checks=16
+CASE lifecycle reset_clears_state checks=11
+LIFE hlt wake: rec ret=1001 clock=62
+CASE lifecycle hlt_wait_then_wake checks=10
+CASE lifecycle explicit_stop_code_hook checks=8
+CASE lifecycle stop_from_irq_callback checks=5
+LIFE budget continue reasons=1,1,3 rec_cx=2 final=4
+CASE lifecycle budget_continuation checks=21
+LIFE rep budget-resume reasons=1,1,3 cx=0 bytes=6
+CASE lifecycle rep_budget_resume checks=26
+LIFE bare-iret clock=6 (expect 6) handler_cx=2
+CASE lifecycle bare_iret_logical_clock checks=15
+GROUP lifecycle cases=8 checks=112 COMPLETE
+TARGET_COMPLETE cases=28
