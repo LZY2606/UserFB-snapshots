@@ -305,6 +305,30 @@ export interface OverlayScrollbars {
    * The update event is only triggered if something changed because of this update.
    */
   update(force?: boolean): boolean;
+  /**
+   * Begins an explicit content update transaction for scroll anchoring.
+   *
+   * At the outermost call the first visible stable content anchor element and
+   * its position relative to the viewport is recorded, together with the current
+   * scroll behavior: if the user is pinned to the scroll end (e.g. bottom) the
+   * transaction keeps following the end, otherwise the recorded anchor is
+   * restored to its visual position when {@link endContentUpdate} is called.
+   *
+   * Calls can be nested; only the outermost `beginContentUpdate` /
+   * `endContentUpdate` pair captures and commits the transaction. If the user
+   * actively scrolls while a transaction is open, the automatic restoration is
+   * aborted.
+   */
+  beginContentUpdate(): void;
+  /**
+   * Ends an explicit content update transaction and commits the scroll
+   * anchoring: pending observer records and the shared update flow are flushed,
+   * the anchor (or the next surviving old node if the anchor was removed) is
+   * restored to its recorded visual position and the custom scrollbars are
+   * refreshed. If every recorded old node was removed the original scroll ratio
+   * is used as fallback.
+   */
+  endContentUpdate(): void;
   /** Puts the instance to sleep or wakes it up. */
   sleep(sleeping: boolean): void;
   /** Returns the state of the instance. */
@@ -359,6 +383,7 @@ export const OverlayScrollbars: OverlayScrollbarsStatic = (
       setupsState,
       setupsElements,
       setupsCanceled,
+      setupsContentUpdate,
     ] = createSetups(
       target,
       currentOptions,
@@ -528,6 +553,8 @@ export const OverlayScrollbars: OverlayScrollbarsStatic = (
         );
       },
       update,
+      beginContentUpdate: () => setupsContentUpdate.beginContentUpdate(),
+      endContentUpdate: () => setupsContentUpdate.endContentUpdate(),
       destroy: bind(destroy, false),
       sleep: setupsUpdateSleep,
       plugin: <P extends InstancePlugin>(plugin: P) =>

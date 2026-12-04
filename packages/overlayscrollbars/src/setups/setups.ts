@@ -5,6 +5,7 @@ import type { ObserversSetupState, ObserversSetupUpdateHints } from './observers
 import type { StructureSetupState, StructureSetupUpdateHints } from './structureSetup';
 import type { StructureSetupElementsObj } from './structureSetup/structureSetup.elements';
 import type { ScrollbarsSetupElementsObj } from './scrollbarsSetup/scrollbarsSetup.elements';
+import type { ContentUpdateController } from '../contentUpdate';
 import { createOptionCheck } from '../options';
 import {
   assignDeep,
@@ -18,6 +19,7 @@ import {
 import { createObserversSetup } from './observersSetup';
 import { createScrollbarsSetup } from './scrollbarsSetup';
 import { createStructureSetup } from './structureSetup';
+import { createContentUpdateController } from '../contentUpdate';
 
 export type SetupUpdateHints = Partial<Record<string, boolean>>;
 
@@ -81,6 +83,7 @@ export type Setups = [
   getState: () => DeepReadonly<SetupsState>,
   elements: DeepReadonly<SetupsElements>,
   canceled: () => void,
+  contentUpdate: ContentUpdateController,
 ];
 
 export const createSetups = (
@@ -182,6 +185,21 @@ export const createSetups = (
     return changed;
   };
 
+  const contentUpdate = createContentUpdateController({
+    _structureElements: structureSetupElements,
+    _getStructureState: () => structureSetupState,
+    _update: update,
+    _refreshScrollbars: () => {
+      scrollbarsSetupElements._refreshScrollbarsHandleOffset();
+      scrollbarsSetupElements._refreshScrollbarsScrollbarOffset();
+    },
+    _getScrollbarElements: () => [
+      scrollbarsSetupElements._horizontal._scrollbarStructures[0]?._scrollbar,
+      scrollbarsSetupElements._vertical._scrollbarStructures[0]?._scrollbar,
+    ],
+    _isDestroyed: () => instanceState._destroyed,
+  });
+
   return [
     () => {
       const { _originalScrollOffsetElement, _scrollOffsetElement, _removeScrollObscuringStyles } =
@@ -191,6 +209,7 @@ export const createSetups = (
         observersSetupCreate(),
         structureSetupCreate(),
         scrollbarsSetupCreate(),
+        () => contentUpdate.destroy(),
         () => {
           instanceState._destroyed = true;
         },
@@ -228,5 +247,6 @@ export const createSetups = (
       _scrollbarsSetupElements: scrollbarsSetupElements,
     },
     structureSetupCanceled,
+    contentUpdate,
   ];
 };

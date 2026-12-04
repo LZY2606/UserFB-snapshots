@@ -1,0 +1,83 @@
+<div id="controls">
+  <strong>Content Update Anchoring</strong>
+  <button id="btn-anchor" type="button">Prepend &amp; anchor</button>
+  <button id="btn-bottom" type="button">Pinned to bottom</button>
+  <button id="btn-delete" type="button">Delete anchor (fallback)</button>
+  <button id="btn-ratio" type="button">Delete all old nodes (ratio)</button>
+  <button id="btn-interrupt" type="button">Manual scroll aborts</button>
+  <button id="btn-nested" type="button">Nested transactions</button>
+  <button id="btn-rtl" type="button">RTL horizontal</button>
+  <button id="btn-combo" type="button">Combo: prepend + delayed image + scroll</button>
+  <br />
+  <span id="status" class="status">ready</span>
+</div>
+
+<div id="stage">
+  <section class="panel-column">
+    <h2 class="panel-title">Vertical long panel</h2>
+    <div id="panel" class="panel" data-testid="vertical-panel">
+      <div class="block" id="block-0" data-block="0">
+        <h3>Block 0</h3>
+        <p>Initial content block used as part of the long reading panel.</p>
+      </div>
+      <div class="block" id="block-1" data-block="1">
+        <h3>Block 1</h3>
+        <p>OverlayScrollbars keeps the first visible anchor stable while blocks are prepended.</p>
+      </div>
+      <div class="block" id="block-2" data-block="2">
+        <h3>Block 2</h3>
+        <p>The explicit content update transaction records the anchor relative to the viewport.</p>
+      </div>
+      <div class="block" id="block-3" data-block="3">
+        <h3>Block 3</h3>
+        <p>Custom scrollbars are refreshed after the anchor is restored.</p>
+      </div>
+      <div class="block" id="block-4" data-block="4">
+        <h3>Block 4</h3>
+        <p>Images which grow after load are handled by the existing observer and update flow.</p>
+      </div>
+      <div class="block" id="block-5" data-block="5">
+        <h3>Block 5</h3>
+        <p>A reader in the middle of the panel is never pulled to the bottom.</p>
+      </div>
+      <div class="block" id="block-6" data-block="6">
+        <h3>Block 6</h3>
+        <p>Only a user which was already pinned to the bottom keeps following the end.</p>
+      </div>
+      <div class="block" id="block-7" data-block="7">
+        <h3>Block 7</h3>
+        <p>Scrolling during the transaction cancels the automatic restoration.</p>
+      </div>
+      <div class="block" id="block-8" data-block="8">
+        <h3>Block 8</h3>
+        <p>Deleted anchor nodes fall back to the next surviving old node.</p>
+      </div>
+      <div class="block" id="block-9" data-block="9">
+        <h3>Block 9</h3>
+        <p>If every old node is removed the original scroll ratio is used.</p>
+      </div>
+      <div class="block" id="block-10" data-block="10">
+        <h3>Block 10</h3>
+        <p>End of the vertical panel.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel-column" dir="rtl">
+    <h2 class="panel-title">RTL horizontal panel</h2>
+    <div id="rtlPanel" class="panel rtl-panel" data-testid="rtl-panel">
+      <div class="hblock" id="hblock-0" data-hblock="0"><span>H0</span></div>
+      <div class="hblock" id="hblock-1" data-hblock="1"><span>H1</span></div>
+      <div class="hblock" id="hblock-2" data-hblock="2"><span>H2</span></div>
+      <div class="hblock" id="hblock-3" data-hblock="3"><span>H3</span></div>
+      <div class="hblock" id="hblock-4" data-hblock="4"><span>H4</span></div>
+      <div class="hblock" id="hblock-5" data-hblock="5"><span>H5</span></div>
+      <div class="hblock" id="hblock-6" data-hblock="6"><span>H6</span></div>
+      <div class="hblock" id="hblock-7" data-hblock="7"><span>H7</span></div>
+      <div class="hblock" id="hblock-8" data-hblock="8"><span>H8</span></div>
+      <div class="hblock" id="hblock-9" data-hblock="9"><span>H9</span></div>
+    </div>
+  </section>
+</div>
+
+<div id="output" class="output" aria-live="polite"></div>
