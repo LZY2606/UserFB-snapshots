@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('./load-test-config');
 
 const getConfig = require('jest-puppeteer-docker/lib/config');
 const baseConfig = getConfig();
