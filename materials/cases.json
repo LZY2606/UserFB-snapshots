@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "leases": [
+          "a",
+          "b"
+        ],
+        "suspend": "a"
+      },
+      "expected": "任务继续，b仍收到结果"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "leases": [
+          "a"
+        ],
+        "suspend": "a"
+      },
+      "expected": "取消计算并标记可重启"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "current_generation": 2,
+        "reply_generation": 1
+      },
+      "expected": "旧回复不修改页面状态"
+    }
+  ]
+}
