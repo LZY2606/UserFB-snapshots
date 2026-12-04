@@ -38,6 +38,9 @@ add_library(samplerate
   src_linear.c
   src_sinc.c
   src_zoh.c
+  src_halfband.c
+  src_halfband.h
+  src_decimate.c
   $<$<AND:$<BOOL:${WIN32}>,$<BOOL:${BUILD_SHARED_LIBS}>>:../Win32/libsamplerate-0.def>)
 
 # ALIAS to use if libsamplerate is included from other project with add_subdirectory()

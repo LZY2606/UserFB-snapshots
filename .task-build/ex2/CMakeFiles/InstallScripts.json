@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

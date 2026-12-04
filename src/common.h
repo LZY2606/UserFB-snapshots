@@ -192,6 +192,18 @@ const char* zoh_get_description (int src_enum) ;
 
 SRC_STATE *zoh_state_new (int channels, SRC_ERROR *error) ;
 
+/* In src_decimate.c */
+const char* decimate_get_name (int src_enum) ;
+const char* decimate_get_description (int src_enum) ;
+
+SRC_STATE *decimate_state_new (int channels, SRC_ERROR *error) ;
+
+/*
+** Reject src_set_ratio() calls that would change the factor of an already
+** locked SRC_HALFBAND_DECIMATE state. States of other converters pass.
+*/
+int decimate_check_new_ratio (SRC_STATE *state, double new_ratio) ;
+
 /*----------------------------------------------------------
 ** SIMD optimized math functions.
 */

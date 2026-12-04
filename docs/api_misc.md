@@ -23,7 +23,7 @@ has been defined for that error value.
 
 Secret Rabbit Code has a number of different converters which can be selected
 using the **converter_type** parameter when calling **src_simple** or
-**src_new**. Currently, the five converters available are:
+**src_new**. Currently, the six converters available are:
 
 ```c
 enum
@@ -32,9 +32,14 @@ enum
     SRC_SINC_MEDIUM_QUALITY     = 1,
     SRC_SINC_FASTEST            = 2,
     SRC_ZERO_ORDER_HOLD         = 3,
-    SRC_LINEAR                  = 4
+    SRC_LINEAR                  = 4,
+    SRC_HALFBAND_DECIMATE       = 5
 } ;
 ```
+
+**SRC_HALFBAND_DECIMATE** - A streaming cascaded half-band FIR decimator for
+the fixed power-of-two factors 2 through 256. It is documented separately on
+the [Half-band Decimation](api_halfband.html) page.
 
 As new converters are added, they will be given a number corresponding to the next
 integer.

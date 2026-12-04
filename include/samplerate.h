@@ -14,6 +14,8 @@
 #ifndef SAMPLERATE_H
 #define SAMPLERATE_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif	/* __cplusplus */
@@ -167,7 +169,25 @@ enum
 	SRC_SINC_FASTEST			= 2,
 	SRC_ZERO_ORDER_HOLD			= 3,
 	SRC_LINEAR					= 4,
+	SRC_HALFBAND_DECIMATE		= 5,
 } ;
+
+/*
+**	Position query for the SRC_HALFBAND_DECIMATE converter.
+**
+**	Reports the decimation factor P (one of 2, 4, 8, 16, 32, 64, 128, 256),
+**	the cumulative number of source frames accepted and the cumulative number
+**	of target frames delivered. Before the factor has been fixed by the first
+**	successful processing call with non empty input and non zero output
+**	capacity, all three values are zero.
+**
+**	Returns non zero (and leaves the output parameters untouched) if the
+**	state is NULL, any output parameter is NULL, or the state does not
+**	belong to an SRC_HALFBAND_DECIMATE converter.
+*/
+
+int src_decimate_get_position (SRC_STATE *state, unsigned *factor,
+				uint64_t *accepted, uint64_t *generated) ;
 
 /*
 ** Extra helper functions for converting from short to float and

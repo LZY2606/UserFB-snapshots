@@ -1,0 +1,18 @@
+CASE kernel coefficients checks=49
+CASE kernel direct_convolution checks=52290
+CASE kernel window_wait checks=70
+GROUP kernel cases=3 checks=52409 COMPLETE
+CASE cascade block_reference checks=4464
+CASE cascade streaming_chunks checks=9720
+CASE cascade simple_and_callback checks=432
+CASE cascade frequency_response checks=72392
+GROUP cascade cases=4 checks=87008 COMPLETE
+CASE lifecycle window_and_zero_capacity checks=9
+CASE lifecycle clone_independence checks=732
+CASE lifecycle reset_reselect_factor checks=12
+CASE lifecycle illegal_ratio checks=11
+CASE lifecycle repeated_eof checks=39
+CASE lifecycle interleaved_instances checks=281
+CASE lifecycle position_query checks=11
+GROUP lifecycle cases=7 checks=1095 COMPLETE
+TARGET_COMPLETE cases=14

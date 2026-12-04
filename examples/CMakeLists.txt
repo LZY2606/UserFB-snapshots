@@ -29,3 +29,6 @@ elseif(APPLE)
 elseif(ALSA_FOUND)
   target_link_libraries(varispeed-play PRIVATE ALSA::ALSA)
 endif()
+
+add_executable(decimate_example decimate_example.c)
+target_link_libraries(decimate_example PRIVATE samplerate)

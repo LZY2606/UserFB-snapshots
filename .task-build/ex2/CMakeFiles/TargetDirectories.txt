@@ -1,0 +1,16 @@
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/CMakeFiles/samplerate.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/src/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/timewarp-file.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/varispeed-play.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/decimate_example.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20004/attempts/20261204T160057289782Z/repo/.task-build/ex2/examples/CMakeFiles/rebuild_cache.dir

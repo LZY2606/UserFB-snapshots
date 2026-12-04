@@ -1,0 +1,8 @@
+[ 14%] Building C object src/CMakeFiles/samplerate.dir/src_sinc.c.o
+[ 28%] Building C object src/CMakeFiles/samplerate.dir/src_linear.c.o
+[ 42%] Building C object src/CMakeFiles/samplerate.dir/samplerate.c.o
+[ 57%] Building C object src/CMakeFiles/samplerate.dir/src_zoh.c.o
+[ 71%] Building C object src/CMakeFiles/samplerate.dir/src_halfband.c.o
+[ 85%] Building C object src/CMakeFiles/samplerate.dir/src_decimate.c.o
+[100%] Linking C static library libsamplerate.a
+[100%] Built target samplerate

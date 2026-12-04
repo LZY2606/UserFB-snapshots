@@ -1,8 +1,9 @@
 install(
-  FILES 
+  FILES
     api.md
     api_callback.md
     api_full.md
+    api_halfband.md
     api_misc.md
     api_simple.md
     bugs.md

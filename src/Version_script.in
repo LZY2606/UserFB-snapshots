@@ -42,4 +42,5 @@
 {
 	global:
 		src_clone ;
+		src_decimate_get_position ;
 } @PACKAGE@.so.0.1;
