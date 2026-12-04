@@ -18,14 +18,14 @@ try {
   if (require.main === module) {
     const frozen = env.makeTerminal();
     frozen.write('abc'); frozen.enterSelect(); frozen.write('X'); frozen.leaveSelect();
-    assert.equal(frozen.lines[0][3][1], ' ');
-    assert.equal(frozen.x, 3);
+    assert.equal(frozen.lines[0][3][1], 'X');
+    assert.equal(frozen.x, 4);
     const resize = env.makeTerminal({cols:6});
     resize.write('abＡcd'); resize.resize(3,4);
     assert.equal(resize.lines[0].length, 3);
     assert.equal(resize.lines[0][2][1], 'Ａ');
     assert.equal(resize.lines[1][0][1], ' ');
-    console.log('GAP selection-mode write is discarded; live resize crops rows');
+    console.log('SELECTION selection-mode write reaches live state; live resize crops rows');
   }
   console.log('BASELINE terminal: actual DOM render, fullwidth cell widths and selection copy PASS');
   console.log('SCOPE parser, buffer, DOM text; physical browser selection unverified');

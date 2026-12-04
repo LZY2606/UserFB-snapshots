@@ -46,6 +46,16 @@
 'use strict';
 
 /**
+ * Frozen selection snapshots (shared by CommonJS and browser builds).
+ */
+
+var SelectionView = (typeof module !== 'undefined' && module.exports)
+  ? require('./selection-view.js').SelectionView
+  : (typeof TerminalSelection !== 'undefined'
+      ? TerminalSelection.SelectionView
+      : null);
+
+/**
  * Shared
  */
 
@@ -175,6 +185,16 @@ var normal = 0
   , ignore = 6
   , UDK = { type: 'udk' };
 
+function shallowCopy(obj) {
+  var out = {}
+    , key;
+  if (!obj) return out;
+  for (key in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) out[key] = obj[key];
+  }
+  return out;
+}
+
 /**
  * Terminal
  */
@@ -265,8 +285,6 @@ function Terminal(options) {
 
   // select modes
   this.prefixMode = false;
-  this.selectMode = false;
-  this.visualMode = false;
   this.searchMode = false;
   this.searchDown;
   this.entry = '';
@@ -319,6 +337,13 @@ function Terminal(options) {
   while (i--) {
     this.lines.push(this.blankLine());
   }
+
+  // Selection mode: while active, the frozen snapshot lives in
+  // `_selection`; `lines`/`x`/`y`/`ydisp` describe the projected view.
+  this.selectMode = false;
+  this.visualMode = false;
+  this._selection = null;
+  this._selectLive = null;
 
   this.tabs;
   this.setupStops();
@@ -1256,6 +1281,19 @@ Terminal.prototype.destroy = function() {
 //   1=bold, 2=underline, 4=blink, 8=inverse, 16=invisible
 
 Terminal.prototype.refresh = function(start, end) {
+  if (this.selectMode && this._selection && !this._liveWriting) {
+    return this._refreshSelection(start, end);
+  }
+  return this._refresh(start, end);
+};
+
+Terminal.prototype._refreshSelection = function(start, end) {
+  // Render exactly the frozen projection already installed in `lines`.
+  // Highlighting lives in a rendered copy, never in the snapshot cells.
+  return this._refresh(start, end);
+};
+
+Terminal.prototype._refresh = function(start, end) {
   var x
     , y
     , i
@@ -1488,6 +1526,13 @@ Terminal.prototype.scroll = function() {
 };
 
 Terminal.prototype.scrollDisp = function(disp) {
+  if (this.selectMode && this._selection) {
+    this._selection.setTop(this._selection.top + disp);
+    this.ydisp = this._selection.top;
+    this.refresh(0, this.rows - 1);
+    return;
+  }
+
   this.ydisp += disp;
 
   if (this.ydisp > this.ybase) {
@@ -1500,6 +1545,113 @@ Terminal.prototype.scrollDisp = function(disp) {
 };
 
 Terminal.prototype.write = function(data) {
+  if (this.selectMode) return this._writeLive(data);
+  return this._write(data);
+};
+
+/**
+ * Parse `data` into the live terminal state while a selection session is
+ * active.
+ *
+ * The selection session owns the terminal's `lines`/`x`/`y`/`ydisp`/`cols`/
+ * `rows` fields (they describe the frozen projection).  To keep the live
+ * state advancing exactly as an untouched terminal, these fields are
+ * temporarily replaced by the saved live state, the ordinary parser runs,
+ * the resulting live state is checkpointed back into `_selectLive`, and the
+ * frozen projection is restored.
+ */
+Terminal.prototype._writeLive = function(data) {
+  var saved = this._saveViewFields();
+
+  this._installLive(this._selectLive);
+  this._liveWriting = true;
+
+  var ret;
+  try {
+    ret = this._write(data);
+  } finally {
+    this._liveWriting = false;
+    this._captureInto(this._selectLive);
+    this._restoreViewFields(saved);
+  }
+
+  this._applySelectionView();
+  return ret;
+};
+
+// Snapshot the fields that describe the frozen projection.
+Terminal.prototype._saveViewFields = function() {
+  return {
+    cols: this.cols,
+    rows: this.rows,
+    columns: this.columns,
+    x: this.x,
+    y: this.y,
+    ybase: this.ybase,
+    ydisp: this.ydisp,
+    lines: this.lines,
+    tabs: this.tabs,
+    scrollTop: this.scrollTop,
+    scrollBottom: this.scrollBottom,
+    cursorHidden: this.cursorHidden,
+    selection: this._selection,
+    selectLive: this._selectLive,
+    selectMode: this.selectMode,
+    visualMode: this.visualMode,
+    selected: this._selected
+  };
+};
+
+Terminal.prototype._restoreViewFields = function(saved) {
+  for (var key in saved) {
+    if (!Object.prototype.hasOwnProperty.call(saved, key)) continue;
+    if (key === 'selection') this._selection = saved.selection;
+    else if (key === 'selectLive') this._selectLive = saved.selectLive;
+    else if (key === 'selectMode') this.selectMode = saved.selectMode;
+    else if (key === 'visualMode') this.visualMode = saved.visualMode;
+    else if (key === 'selected') this._selected = saved.selected;
+    else this[key] = saved[key];
+  }
+};
+
+// Install a checkpointed live state into the terminal fields used by the
+// parser.  `lines` and `normal` are kept by reference: the parser mutates
+// them in place, and `_captureInto` clones them back afterwards.
+Terminal.prototype._installLive = function(state) {
+  var src = state
+    , key;
+
+  for (key in src) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    if (key === 'linesWrapped') continue;
+    this[key] = src[key];
+  }
+};
+
+// Copy the parser-relevant terminal fields back into a live checkpoint.
+Terminal.prototype._captureInto = function(state) {
+  var fields = this._liveState()
+    , key;
+
+  for (key in fields) {
+    if (!Object.prototype.hasOwnProperty.call(fields, key)) continue;
+    if (key === 'lines') {
+      state.lines = this.copyBuffer(fields.lines);
+      continue;
+    }
+    if (key === 'normal') {
+      state.normal = this._copyNormal(fields.normal);
+      continue;
+    }
+    if (key === 'tabs') {
+      state.tabs = shallowCopy(fields.tabs);
+      continue;
+    }
+    state[key] = fields[key];
+  }
+};
+
+Terminal.prototype._write = function(data) {
   var l = data.length
     , i = 0
     , j
@@ -1545,6 +1697,10 @@ Terminal.prototype.write = function(data) {
             if (this.y > this.scrollBottom) {
               this.y--;
               this.scroll();
+            }
+            // Explicit LF is a hard line break.
+            if (this.lines[this.y + this.ybase]) {
+              this.lines[this.y + this.ybase].wrapped = false;
             }
             break;
 
@@ -1594,6 +1750,10 @@ Terminal.prototype.write = function(data) {
                   this.y--;
                   this.scroll();
                 }
+                // Automatic right-margin wrap: the new row continues the
+                // same logical line in selection snapshots.
+                j = this.y + this.ybase;
+                if (this.lines[j]) this.lines[j].wrapped = true;
               }
 
               this.lines[this.y + this.ybase][this.x] = [this.curAttr, ch];
@@ -2925,6 +3085,15 @@ Terminal.prototype.error = function() {
 };
 
 Terminal.prototype.resize = function(x, y) {
+  if (this.selectMode) {
+    // Both the frozen snapshot and the live terminal receive the same size
+    // change; they serve different purposes.
+    return this._resizeSelection(x, y);
+  }
+  return this._resize(x, y);
+};
+
+Terminal.prototype._resize = function(x, y) {
   var line
     , el
     , i
@@ -3154,7 +3323,20 @@ Terminal.prototype.reverseIndex = function() {
 Terminal.prototype.reset = function() {
   this.options.rows = this.rows;
   this.options.cols = this.cols;
+  var selection = this._selection;
+  var selectLive = this._selectLive;
+  var selectMode = this.selectMode;
+  var visualMode = this.visualMode;
   Terminal.call(this, this.options);
+  if (selectMode) {
+    // A full reset (e.g. entering the alternate screen) must not drop the
+    // frozen snapshot or the live checkpoint of the selection session.
+    this._selection = selection;
+    this._selectLive = selectLive;
+    this.selectMode = true;
+    this.visualMode = visualMode;
+    this._selected = selectLive && selectLive.selected;
+  }
   this.refresh(0, this.rows - 1);
 };
 
@@ -4825,44 +5007,24 @@ Terminal.prototype.leavePrefix = function() {
   this.prefixMode = false;
 };
 
-Terminal.prototype.enterSelect = function() {
-  this._real = {
-    x: this.x,
-    y: this.y,
-    ydisp: this.ydisp,
-    ybase: this.ybase,
-    cursorHidden: this.cursorHidden,
-    lines: this.copyBuffer(this.lines),
-    write: this.write
-  };
-  this.write = function() {};
-  this.selectMode = true;
-  this.visualMode = false;
-  this.cursorHidden = false;
-  this.refresh(this.y, this.y);
-};
-
-Terminal.prototype.leaveSelect = function() {
-  this.x = this._real.x;
-  this.y = this._real.y;
-  this.ydisp = this._real.ydisp;
-  this.ybase = this._real.ybase;
-  this.cursorHidden = this._real.cursorHidden;
-  this.lines = this._real.lines;
-  this.write = this._real.write;
-  delete this._real;
-  this.selectMode = false;
-  this.visualMode = false;
-  this.refresh(0, this.rows - 1);
-};
-
 Terminal.prototype.enterVisual = function() {
-  this._real.preVisual = this.copyBuffer(this.lines);
+  if (this.selectMode && this._selection) {
+    this._selection.clearSelection();
+  } else {
+    this._real.preVisual = this.copyBuffer(this.lines);
+  }
   this.selectText(this.x, this.x, this.ydisp + this.y, this.ydisp + this.y);
   this.visualMode = true;
 };
 
 Terminal.prototype.leaveVisual = function() {
+  if (this.selectMode && this._selection) {
+    this._selection.clearSelection();
+    this._selected = null;
+    this.visualMode = false;
+    this.refresh(0, this.rows - 1);
+    return;
+  }
   this.lines = this._real.preVisual;
   delete this._real.preVisual;
   delete this._selected;
@@ -4874,9 +5036,10 @@ Terminal.prototype.enterSearch = function(down) {
   this.entry = '';
   this.searchMode = true;
   this.searchDown = down;
-  this._real.preSearch = this.copyBuffer(this.lines);
-  this._real.preSearchX = this.x;
-  this._real.preSearchY = this.y;
+  this._searchReal = this._searchReal || {};
+  this._searchReal.preSearch = this.copyBuffer(this.lines);
+  this._searchReal.preSearchX = this.x;
+  this._searchReal.preSearchY = this.y;
 
   var bottom = this.ydisp + this.rows - 1;
   for (var i = 0; i < this.entryPrefix.length; i++) {
@@ -4897,13 +5060,14 @@ Terminal.prototype.enterSearch = function(down) {
 Terminal.prototype.leaveSearch = function() {
   this.searchMode = false;
 
-  if (this._real.preSearch) {
-    this.lines = this._real.preSearch;
-    this.x = this._real.preSearchX;
-    this.y = this._real.preSearchY;
-    delete this._real.preSearch;
-    delete this._real.preSearchX;
-    delete this._real.preSearchY;
+  var real = this._searchReal;
+  if (real && real.preSearch) {
+    this.lines = real.preSearch;
+    this.x = real.preSearchX;
+    this.y = real.preSearchY;
+    delete real.preSearch;
+    delete real.preSearchX;
+    delete real.preSearchY;
   }
 
   this.refresh(this.rows - 1, this.rows - 1);
@@ -4918,9 +5082,340 @@ Terminal.prototype.copyBuffer = function(lines) {
     for (var x = 0; x < lines[y].length; x++) {
       out[y][x] = [lines[y][x][0], lines[y][x][1]];
     }
+    // Preserve the soft-wrap marker for selection snapshots.
+    if (lines[y] && lines[y].wrapped) out[y].wrapped = true;
   }
 
   return out;
+};
+
+// Fields that make up the live terminal state.  A selection session keeps
+// parsing writes into this state so that leaving selection yields exactly
+// the terminal one would get without ever entering selection mode.
+Terminal.prototype._liveState = function() {
+  return {
+    cols: this.cols,
+    rows: this.rows,
+    columns: this.columns,
+    x: this.x,
+    y: this.y,
+    ybase: this.ybase,
+    ydisp: this.ydisp,
+    lines: this.lines,
+    normal: this.normal,
+    tabs: this.tabs,
+    scrollTop: this.scrollTop,
+    scrollBottom: this.scrollBottom,
+    cursorHidden: this.cursorHidden,
+    cursorState: this.cursorState,
+    convertEol: this.convertEol,
+    state: this.state,
+    queue: this.queue,
+    params: this.params,
+    currentParam: this.currentParam,
+    prefix: this.prefix,
+    postfix: this.postfix,
+    curAttr: this.curAttr,
+    charset: this.charset,
+    gcharset: this.gcharset,
+    glevel: this.glevel,
+    charsets: this.charsets,
+    savedX: this.savedX,
+    savedY: this.savedY,
+    savedCols: this.savedCols,
+    lch: this.lch,
+    applicationKeypad: this.applicationKeypad,
+    applicationCursor: this.applicationCursor,
+    originMode: this.originMode,
+    insertMode: this.insertMode,
+    wraparoundMode: this.wraparoundMode,
+    decLocator: this.decLocator,
+    x10Mouse: this.x10Mouse,
+    vt200Mouse: this.vt200Mouse,
+    vt300Mouse: this.vt300Mouse,
+    normalMouse: this.normalMouse,
+    mouseEvents: this.mouseEvents,
+    sendFocus: this.sendFocus,
+    utfMouse: this.utfMouse,
+    sgrMouse: this.sgrMouse,
+    urxvtMouse: this.urxvtMouse
+  };
+};
+
+Terminal.prototype._captureLive = function() {
+  var src = this._liveState()
+    , state = {}
+    , key;
+
+  for (key in src) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    if (key === 'lines' || key === 'normal' || key === 'tabs') continue;
+    state[key] = src[key];
+  }
+
+  state.lines = this.copyBuffer(this.lines);
+  state.normal = this._copyNormal(this.normal);
+  state.tabs = shallowCopy(this.tabs);
+  return state;
+};
+
+Terminal.prototype._copyNormal = function(normal) {
+  if (!normal) return null;
+  var out = {}
+    , key;
+
+  for (key in normal) {
+    if (!Object.prototype.hasOwnProperty.call(normal, key)) continue;
+    if (key === 'lines') {
+      out.lines = this.copyBuffer(normal.lines);
+      continue;
+    }
+    if (key === 'tabs') {
+      out.tabs = shallowCopy(normal.tabs);
+      continue;
+    }
+    out[key] = normal[key];
+  }
+  return out;
+};
+
+Terminal.prototype._restoreLive = function(state) {
+  var key;
+
+  for (key in state) {
+    if (!Object.prototype.hasOwnProperty.call(state, key)) continue;
+    if (key === 'linesWrapped') continue;
+    this[key] = state[key];
+  }
+
+  // Rebuild the DOM rows for the restored buffer.
+  this.refresh(0, this.rows - 1);
+};
+
+/**
+ * Selection session lifetime.
+ *
+ * Entering selection:
+ *   - freezes a full copy of the physical buffer (including rows above the
+ *     viewport) into a SelectionView,
+ *   - remembers the live state so selection navigation can mutate the
+ *     terminal's view fields freely; those are restored on exit,
+ *   - keeps `_selectLive` as the authoritative live state while `write`
+ *     and `resize` continue to operate on the real terminal fields.
+ */
+Terminal.prototype.enterSelect = function() {
+  if (this.selectMode) return; // idempotent
+
+  var view;
+
+  this._selectLive = this._captureLive();
+
+  // Snapshot: clone every physical row, preserving columns and wrapped flags.
+  var snapshotLines = this.copyBuffer(this.lines);
+  // The live viewport starts at `ydisp`; project that to an initial freeze
+  // row so entering selection keeps looking at the same content.
+  view = new SelectionView(snapshotLines, this.cols, this.rows,
+    this.defAttr, null, this.ydisp);
+
+  // The cursor/viewport row relative to the frozen view.
+  view.viewTop = this.ydisp;
+  view.initialCursor = {
+    row: this.ybase + this.y,
+    col: this.x
+  };
+  this._selection = view;
+  this.visualMode = false;
+  this._selected = null;
+
+  this.selectMode = true;
+  this.y = Math.min(this.y, this.rows - 1);
+  this.x = Math.min(this.x, this.cols - 1);
+  this._applySelectionView();
+  this._placeSelectionCursor();
+};
+
+Terminal.prototype.leaveSelect = function() {
+  if (!this.selectMode) return; // no-op when not selected
+  this.selectMode = false;
+  this.visualMode = false;
+  this._selection = null;
+  this._selected = null;
+
+  var state = this._selectLive;
+  this._selectLive = null;
+
+  this._restoreLive(state);
+};
+
+/**
+ * Push the frozen view into the terminal's view fields:
+ * `lines` / `x` / `y` / `ydisp` describe the projected snapshot, and
+ * `cols`/`rows`/`ybase` behave as the view's own dimensions.
+ */
+Terminal.prototype._applySelectionView = function() {
+  var view = this._selection
+    , r
+    , row
+    , lines = [];
+
+  if (!view) return;
+
+  view.setHighlightAttr((this.defAttr & ~0x1ff) | ((0x1ff << 9) | 4));
+  var rendered = view.render();
+
+  for (r = 0; r < rendered.length; r++) {
+    row = rendered[r];
+    lines.push(row);
+    if (r < view.proj.length && view.proj[r].hard) lines[r].wrapped = false;
+    else if (r < view.proj.length) lines[r].wrapped = true;
+  }
+
+  this.lines = lines;
+  this.cols = view.cols;
+  this.columns = view.cols;
+  this.rows = view.viewRows;
+  this.ybase = Math.max(0, lines.length - view.viewRows);
+  this.ydisp = view.top;
+  this.y = Math.min(this.y, view.viewRows - 1);
+  if (this.y < 0) this.y = 0;
+  if (this.x >= view.cols) this.x = view.cols - 1;
+};
+
+/**
+ * Place the view cursor at the position the live cursor had when selection
+ * was entered.  The live cursor is a physical coordinate; translate it to
+ * the logical character index, then to the projection.
+ */
+Terminal.prototype._placeSelectionCursor = function() {
+  var view = this._selection
+    , init = view && view.initialCursor
+    , charIndex
+    , point
+    , coords;
+
+  if (!view || !init) return;
+
+  charIndex = view.charAtPhysical(init.row, init.col);
+  point = view.pointAtChar(charIndex);
+  coords = point;
+
+  this.y = Math.max(0, Math.min(view.viewRows - 1, coords.row - view.top));
+  this.x = coords.x;
+};
+
+/**
+ * While selected, re-project the frozen snapshot on every resize.  The
+ * live terminal's own buffer receives the same size change through the
+ * ordinary resize path.
+ */
+Terminal.prototype._resizeSelection = function(cols, rows) {
+  var view = this._selection
+    , cursorPoint
+    , saved;
+
+  if (!view) return;
+
+  cursorPoint = view.cursorPoint(this.x, view.top + this.y);
+
+  saved = this._saveViewFields();
+  this._installLive(this._selectLive);
+  this._liveWriting = true;
+  try {
+    this._resize(cols, rows);
+  } finally {
+    this._liveWriting = false;
+    this._captureInto(this._selectLive);
+    this._restoreViewFields(saved);
+  }
+
+  view.setSize(cols, rows);
+  this._applySelectionView();
+
+  var coords = view.cursorCoords(cursorPoint);
+  this.y = Math.max(0, coords.row - view.top);
+  this.x = coords.x;
+  this.ydisp = view.top;
+
+  this.refresh(0, this.rows - 1);
+};
+
+Terminal.prototype._resize = function(x, y) {
+  var line
+    , el
+    , i
+    , j
+    , ch;
+
+  if (x < 1) x = 1;
+  if (y < 1) y = 1;
+
+  // resize cols
+  j = this.cols;
+  if (j < x) {
+    ch = [this.defAttr, ' ']; // does xterm use the default attr?
+    i = this.lines.length;
+    while (i--) {
+      while (this.lines[i].length < x) {
+        this.lines[i].push(ch);
+      }
+    }
+  } else if (j > x) {
+    i = this.lines.length;
+    while (i--) {
+      while (this.lines[i].length > x) {
+        this.lines[i].pop();
+      }
+    }
+  }
+  this.setupStops(j);
+  this.cols = x;
+  this.columns = x;
+
+  // resize rows
+  j = this.rows;
+  if (j < y) {
+    el = this.element;
+    while (j++ < y) {
+      if (this.lines.length < y + this.ybase) {
+        this.lines.push(this.blankLine());
+      }
+      if (this.children.length < y) {
+        line = this.document.createElement('div');
+        el.appendChild(line);
+        this.children.push(line);
+      }
+    }
+  } else if (j > y) {
+    while (j-- > y) {
+      if (this.lines.length > y + this.ybase) {
+        this.lines.pop();
+      }
+      if (this.children.length > y) {
+        el = this.children.pop();
+        if (!el) continue;
+        el.parentNode.removeChild(el);
+      }
+    }
+  }
+  this.rows = y;
+
+  // make sure the cursor stays on screen
+  if (this.y >= y) this.y = y - 1;
+  if (this.x >= x) this.x = x - 1;
+
+  this.scrollTop = 0;
+  this.scrollBottom = y - 1;
+
+  this.refresh(0, this.rows - 1);
+
+  // it's a real nightmare trying
+  // to resize the original
+  // screen buffer. just set it
+  // to null for now.
+  this.normal = null;
+
+  // Act as though we are a node TTY stream:
+  this.emit('resize');
 };
 
 Terminal.prototype.getCopyTextarea = function(text) {
@@ -4967,6 +5462,16 @@ Terminal.prototype.copyText = function(text) {
 };
 
 Terminal.prototype.selectText = function(x1, x2, y1, y2) {
+  if (this.selectMode && this._selection) {
+    var view = this._selection;
+    var row1 = y1 - view.top;
+    var row2 = y2 - view.top;
+    view.setSelectionFromCoords(x1, x2, row1, row2);
+    this._selected = view.sel;
+    this.refresh(0, this.rows - 1);
+    return;
+  }
+
   var ox1
     , ox2
     , oy1
@@ -5081,6 +5586,33 @@ Terminal.prototype.selectText = function(x1, x2, y1, y2) {
 };
 
 Terminal.prototype.grabText = function(x1, x2, y1, y2) {
+  if (this.selectMode && this._selection) {
+    var view = this._selection;
+    var pt1;
+    var pt2;
+    var start;
+    var end;
+
+    // A recorded selection is an identity in the snapshot's logical text;
+    // prefer it over the (possibly stale) physical coordinates so that a
+    // width change never reinterprets which characters are selected.
+    if (view.sel) {
+      return view.copySelection();
+    }
+
+    pt1 = view.point(x1, y1 - view.top);
+    pt2 = view.point(x2, y2 - view.top);
+    if (pt1.ci <= pt2.ci) {
+      start = pt1.ci;
+      end = pt2.ci + pt2.plus;
+    } else {
+      start = pt2.ci;
+      end = pt1.ci + pt1.plus;
+    }
+    if (end < start) { var t = start; start = end; end = t; }
+    return view.copyRange(start, end);
+  }
+
   var out = ''
     , buf = ''
     , ch

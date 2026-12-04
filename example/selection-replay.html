@@ -1,0 +1,100 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>term.js selection replay</title>
+<style>
+  body { background: #111; color: #eee; font-family: monospace; margin: 20px; }
+  .terminal { font: 14px/1.2 monospace; white-space: pre; }
+  .terminal > div { height: 1.2em; overflow: hidden; }
+  .hud { margin-bottom: 10px; }
+  .hud button, .hud input { font: inherit; margin-right: 6px; }
+  .hud input { width: 4em; }
+  #copy { width: 60%; height: 4em; background: #222; color: #ddd; font: inherit; }
+</style>
+</head>
+<body>
+
+<div class="hud">
+  <button id="select">Enter selection</button>
+  <button id="leave">Leave selection</button>
+  <button id="width">Resize cols</button>
+  <input id="cols" type="number" min="2" value="20">
+  <button id="append">Append output</button>
+  <button id="scrollup">Scroll up</button>
+  <button id="scrolldown">Scroll down</button>
+</div>
+
+<div id="host"></div>
+
+<p>
+  Click <b>Enter selection</b> to freeze the current screen. The buttons and
+  keyboard drive only the frozen snapshot: h/j/k/l move the cursor, v or space
+  starts a visual selection, y copies, q leaves selection.
+</p>
+<div id="copy"></div>
+
+<script src="../src/selection-view.js"></script>
+<script src="../src/term.js"></script>
+<script>
+(function() {
+  var term = new Terminal({
+    cols: 20,
+    rows: 8,
+    scrollback: 200,
+    cursorBlink: false,
+    useEvents: false,
+    useFocus: false,
+    screenKeys: true
+  });
+
+  var host = document.getElementById('host');
+  term.open(host);
+
+  term.on('copy', function(text) {
+    document.getElementById('copy').value = text;
+  });
+
+  function sample() {
+    for (var i = 0; i < 24; i++) {
+      term.write('line ' + i + ' ' + new Array(12).join('x') + '\r\n');
+    }
+    term.write('\x1b[32mready\x1b[0m');
+  }
+  sample();
+
+  var counter = 0;
+  document.getElementById('select').onclick = function() { term.enterSelect(); };
+  document.getElementById('leave').onclick = function() { term.leaveSelect(); };
+  document.getElementById('width').onclick = function() {
+    var cols = +document.getElementById('cols').value || 2;
+    term.resize(cols, term.rows);
+    host.style.width = (cols * 0.6) + 'em';
+  };
+  document.getElementById('append').onclick = function() {
+    term.write('tick ' + (counter++) + '\r\n');
+  };
+  document.getElementById('scrollup').onclick = function() { term.scrollDisp(-3); };
+  document.getElementById('scrolldown').onclick = function() { term.scrollDisp(3); };
+
+  // Keyboard selection controls; when not in selection mode these are
+  // forwarded to the terminal as ordinary input.
+  document.addEventListener('keydown', function(ev) {
+    if (term.selectMode) {
+      var key = ev.key === 'Escape' ? '\x1b' : ev.key;
+      term.keySelect(ev, key);
+      ev.preventDefault();
+      return;
+    }
+    if (ev.key === '[' && ev.ctrlKey) {
+      term.enterSelect();
+      ev.preventDefault();
+    }
+  });
+
+  // Example harness: expose the terminal for inspection.
+  window.term = term;
+})();
+</script>
+</body>
+</html>
