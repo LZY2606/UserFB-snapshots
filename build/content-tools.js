@@ -10768,4 +10768,797 @@
 
   })(ContentTools.Tool);
 
+  // ======================================================================
+  // Cross-paragraph find & replace
+  // ======================================================================
+  //
+  // `EditorApp.replaceAcrossParagraphs({pattern, flags, replacement})` scans
+  // every editing region for maximal runs of consecutive ordinary <p>
+  // paragraphs.  Each run is turned into one decoded search string where
+  // neighbouring paragraphs are joined by a single '\n'.  Regex offsets are
+  // JavaScript UTF-16 offsets into that decoded string; a side map links
+  // every offset back to the owning HTMLString character so inline tags
+  // (b/i/a/...) are copied character by character rather than guessed from
+  // the resulting text.
+  //
+  // The whole call is validated and planned before the edit tree is touched
+  // and records exactly one History snapshot (the post-replacement state);
+  // the snapshot that was current before the call is refreshed in place so
+  // undo restores the pre-call structure, formatting and selection.
+
+  var FindReplace = {};
+
+  FindReplace.FLAGS = ['i', 'm', 's', 'u'];
+
+  // Count capturing groups in a regex source string without compiling it
+  // (the compiled match array is not available when there are no matches).
+  FindReplace.countCaptureGroups = function(source) {
+    var count = 0, i = 0, inClass = false, ch, next;
+    while (i < source.length) {
+      ch = source[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '[') {
+        inClass = true;
+        i++;
+        continue;
+      }
+      if (ch === ']') {
+        inClass = false;
+        i++;
+        continue;
+      }
+      if (!inClass && ch === '(') {
+        next = source[i + 1];
+        if (next !== '?') {
+          count++;
+        } else if (source[i + 2] === '<' && source[i + 3] !== '=' && source[i + 3] !== '!') {
+          // (?<name>...) is a named capturing group; (?:...) and the
+          // (?=)/(?!)/(?<=)/(?<!...) assertions are not.
+          count++;
+        }
+      }
+      i++;
+    }
+    return count;
+  };
+
+  // Parse the replacement template into literal text parts and references.
+  // Only $$, $& and $1..$9 (also accepting a longer digit run whose group
+  // number exists and is <= 9) are legal; anything else throws.
+  FindReplace.parseTemplate = function(replacement, groupCount) {
+    var parts = [], literal = '', i, ch, next, digits, n;
+    function flush() {
+      if (literal) {
+        parts.push({ t: 'text', v: literal });
+        literal = '';
+      }
+    }
+    for (i = 0; i < replacement.length; i++) {
+      ch = replacement[i];
+      if (ch !== '$') {
+        literal += ch;
+        continue;
+      }
+      next = replacement[i + 1];
+      if (next === undefined) {
+        throw new Error('Invalid replacement string: trailing "$"');
+      }
+      if (next === '$') {
+        literal += '$';
+        i++;
+        continue;
+      }
+      if (next === '&') {
+        flush();
+        parts.push({ t: 'match' });
+        i++;
+        continue;
+      }
+      if (next >= '0' && next <= '9') {
+        digits = '';
+        while (replacement[i + 1] >= '0' && replacement[i + 1] <= '9') {
+          digits += replacement[i + 1];
+          i++;
+        }
+        n = parseInt(digits, 10);
+        if (n === 0 || n > 9) {
+          throw new Error('Replacement group reference $' + digits + ' is not supported (only $1-$9)');
+        }
+        if (n > groupCount) {
+          throw new Error('Replacement references capture group $' + n + ' which does not exist in the pattern');
+        }
+        flush();
+        parts.push({ t: 'group', n: n });
+        continue;
+      }
+      throw new Error('Invalid replacement token "$' + next + '"');
+    }
+    flush();
+    return parts;
+  };
+
+  FindReplace.validateFlags = function(flags) {
+    var seen = {}, i, f;
+    for (i = 0; i < flags.length; i++) {
+      f = flags[i];
+      if (FindReplace.FLAGS.indexOf(f) === -1) {
+        throw new Error('Unsupported regex flag "' + f + '"; allowed flags are i, m, s, u');
+      }
+      if (seen[f]) {
+        throw new Error('Duplicate regex flag "' + f + '"');
+      }
+      seen[f] = true;
+    }
+    return flags;
+  };
+
+  // A searchable paragraph is a direct <p> Text node whose content has no
+  // self-closing tag character (br/img/...).  Headings, lists, tables,
+  // images and paragraphs containing <br> are hard boundaries.
+  FindReplace.isOrdinaryParagraph = function(node) {
+    var nodeType = typeof node.type === 'function' ? node.type() : node.type;
+    var chars, i, c;
+    if (!node || nodeType !== 'Text' || typeof node.tagName !== 'function') {
+      return false;
+    }
+    if (node.tagName() !== 'p') {
+      return false;
+    }
+    if (!node.content || !Array.isArray(node.content.characters)) {
+      return false;
+    }
+    chars = node.content.characters;
+    for (i = 0; i < chars.length; i++) {
+      c = chars[i];
+      if (c && typeof c.isTag === 'function' && c.isTag()) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Build the decoded run text plus a UTF-16-offset -> model-character map.
+  FindReplace.buildRun = function(paragraphs) {
+    var text = '', map = [], pi, ci, c, raw, contrib, u;
+    for (pi = 0; pi < paragraphs.length; pi++) {
+      if (pi > 0) {
+        text += '\n';
+        map.push({ sep: pi - 1 });
+      }
+      var chars = paragraphs[pi].content.characters;
+      for (ci = 0; ci < chars.length; ci++) {
+        c = chars[ci];
+        if (typeof c.isTag === 'function' && c.isTag()) {
+          continue;
+        }
+        raw = c.c();
+        if (c.isEntity && c.isEntity()) {
+          contrib = HTMLString.String.decode(raw);
+        } else {
+          contrib = raw;
+        }
+        for (u = 0; u < contrib.length; u++) {
+          text += contrib.charAt(u);
+          map.push({ pi: pi, ci: ci });
+        }
+      }
+    }
+    return { paragraphs: paragraphs, text: text, map: map };
+  };
+
+  // Left-to-right, non-overlapping matches.  The global/unicode-index
+  // flags are added internally; the caller-supplied flags are exactly the
+  // validated i/m/s/u set.  Any zero-length match aborts before mutation.
+  FindReplace.scanRun = function(run, regex) {
+    var matches = [], m, start, end, groups, indices, g, idx, off, loc, z0, z1;
+    regex.lastIndex = 0;
+    while ((m = regex.exec(run.text)) !== null) {
+      start = m.index;
+      if (m[0].length === 0) {
+        throw new Error('Zero-length regex matches are not supported');
+      }
+      end = start + m[0].length;
+      groups = [];
+      indices = m.indices || null;
+      for (g = 1; g < m.length; g++) {
+        if (m[g] === undefined) {
+          groups.push(null);
+        } else if (indices && indices[g]) {
+          groups.push({ start: indices[g][0], end: indices[g][1] });
+        } else {
+          groups.push({ start: start, end: end });
+        }
+      }
+      z0 = Infinity;
+      z1 = -1;
+      for (off = start; off < end; off++) {
+        loc = run.map[off];
+        if (!loc) {
+          continue;
+        }
+        if (loc.sep !== undefined) {
+          if (loc.sep < z0) { z0 = loc.sep; }
+          if (loc.sep + 1 > z1) { z1 = loc.sep + 1; }
+        } else {
+          if (loc.pi < z0) { z0 = loc.pi; }
+          if (loc.pi > z1) { z1 = loc.pi; }
+        }
+      }
+      if (z1 < 0) {
+        z0 = 0;
+        z1 = run.paragraphs.length - 1;
+      }
+      matches.push({ start: start, end: end, groups: groups, z0: z0, z1: z1 });
+      regex.lastIndex = end;
+    }
+    return matches;
+  };
+
+  // Copy the source model characters covering [a, b) into rich items.
+  // Each character (and each Tag it carries) is deep-copied so the same
+  // capture group referenced twice yields two independently editable
+  // fragments.  Virtual run separators become newline items.
+  FindReplace.sliceSource = function(run, a, b, mi) {
+    var items = [], prevKey = null, off, loc, key, ch;
+    for (off = a; off < b; off++) {
+      loc = run.map[off];
+      if (!loc) {
+        continue;
+      }
+      if (loc.sep !== undefined) {
+        items.push({ k: 'nl', mi: mi });
+        prevKey = null;
+        continue;
+      }
+      key = loc.pi + ':' + loc.ci;
+      if (key === prevKey) {
+        continue; // several UTF-16 units of one entity-backed character
+      }
+      prevKey = key;
+      ch = run.paragraphs[loc.pi].content.characters[loc.ci].copy();
+      ch._frOriginPi = loc.pi;
+      items.push({ k: 'ch', ch: ch, mi: mi });
+    }
+    return items;
+  };
+
+  // Inline tags of the first non-newline source character of a match;
+  // ordinary generated text inherits exactly this formatting.
+  FindReplace.matchInheritTags = function(run, mt) {
+    var off, loc;
+    for (off = mt.start; off < mt.end; off++) {
+      loc = run.map[off];
+      if (loc && loc.pi !== undefined) {
+        return run.paragraphs[loc.pi].content.characters[loc.ci].tags();
+      }
+    }
+    return [];
+  };
+
+  FindReplace.generatedItems = function(segment, tags, mi) {
+    if (!segment) {
+      return [];
+    }
+    var encoded = HTMLString.String.encode(segment);
+    var string = new HTMLString.String(encoded, false);
+    var items = [], i, c;
+    for (i = 0; i < string.characters.length; i++) {
+      c = string.characters[i];
+      if (tags && tags.length) {
+        c.addTags.apply(c, tags);
+      }
+      items.push({ k: 'ch', ch: c, mi: mi });
+    }
+    return items;
+  };
+
+  FindReplace.instantiate = function(run, parts, mt, mi) {
+    var items = [], tags = FindReplace.matchInheritTags(run, mt), p, part, segs, si, gen, gs, k;
+    for (p = 0; p < parts.length; p++) {
+      part = parts[p];
+      if (part.t === 'text') {
+        segs = part.v.split('\n');
+        for (si = 0; si < segs.length; si++) {
+          if (si > 0) {
+            items.push({ k: 'nl', mi: mi });
+          }
+          gen = FindReplace.generatedItems(segs[si], tags, mi);
+          for (k = 0; k < gen.length; k++) {
+            items.push(gen[k]);
+          }
+        }
+      } else if (part.t === 'match') {
+        gs = FindReplace.sliceSource(run, mt.start, mt.end, mi);
+        for (k = 0; k < gs.length; k++) {
+          items.push(gs[k]);
+        }
+      } else {
+        var g = mt.groups[part.n - 1];
+        if (!g) {
+          continue; // legal but unmatched capture group -> empty fragment
+        }
+        gs = FindReplace.sliceSource(run, g.start, g.end, mi);
+        for (k = 0; k < gs.length; k++) {
+          items.push(gs[k]);
+        }
+      }
+    }
+    return items;
+  };
+
+  FindReplace.cloneAttributes = function(attrs) {
+    var out = {}, k;
+    for (k in attrs) {
+      if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+        out[k] = attrs[k];
+      }
+    }
+    return out;
+  };
+
+  // Turn one matched run into the ordered list of new paragraph specs
+  // ({attrs, string}).  Newline items (original separators carried by
+  // captures and real newlines in the replacement) are the ONLY paragraph
+  // boundaries; no <br> or literal '\n' text is ever inserted.
+  FindReplace.buildOutputParagraphs = function(run, parts, matches) {
+    var stream = [], cursor = 0, mi, mt, gap, repl, i, it;
+    for (mi = 0; mi < matches.length; mi++) {
+      mt = matches[mi];
+      gap = FindReplace.sliceSource(run, cursor, mt.start, -1);
+      for (i = 0; i < gap.length; i++) { stream.push(gap[i]); }
+      repl = FindReplace.instantiate(run, parts, mt, mi);
+      for (i = 0; i < repl.length; i++) { stream.push(repl[i]); }
+      cursor = mt.end;
+    }
+    gap = FindReplace.sliceSource(run, cursor, run.text.length, -1);
+    for (i = 0; i < gap.length; i++) { stream.push(gap[i]); }
+
+    var paras = [[]];
+    for (i = 0; i < stream.length; i++) {
+      it = stream[i];
+      if (it.k === 'nl') {
+        paras.push([]);
+      } else {
+        paras[paras.length - 1].push(it);
+      }
+    }
+
+    var paraMatchIds = paras.map(function() { return {}; });
+    var firstParaOfMatch = {};
+    paras.forEach(function(items, j) {
+      items.forEach(function(item) {
+        if (item.k === 'ch' && item.mi >= 0) {
+          paraMatchIds[j][item.mi] = true;
+          if (firstParaOfMatch[item.mi] === undefined || j < firstParaOfMatch[item.mi]) {
+            firstParaOfMatch[item.mi] = j;
+          }
+        }
+      });
+    });
+
+    var oldParagraphs = run.paragraphs;
+    var runStartAttrs = oldParagraphs[0].attributes();
+    return paras.map(function(items, j) {
+      var matchIds = Object.keys(paraMatchIds[j]).map(Number).sort(function(a, b) { return a - b; });
+      var originPis = {}, attrs, string;
+      items.forEach(function(item) {
+        if (item.k === 'ch' && item.ch && item.ch._frOriginPi !== undefined) {
+          originPis[item.ch._frOriginPi] = true;
+        }
+      });
+      if (matchIds.length === 0) {
+        // Verbatim gap paragraph: an untouched source paragraph keeps its
+        // own attributes (including id).
+        var pis = Object.keys(originPis).map(Number);
+        if (pis.length === 1) {
+          attrs = oldParagraphs[pis[0]].attributes();
+        } else {
+          attrs = FindReplace.cloneAttributes(runStartAttrs);
+          if (j > 0) { delete attrs.id; }
+        }
+      } else {
+        var mi0 = matchIds[0];
+        var donorPi = matches[mi0].z0;
+        var donorAttrs = oldParagraphs[donorPi].attributes();
+        if (j === firstParaOfMatch[mi0]) {
+          // First paragraph of a merge/split keeps the starting paragraph's
+          // attributes (id included).
+          attrs = donorAttrs;
+        } else {
+          // Split-out following paragraphs inherit those attributes but not
+          // the id (avoid duplicate ids in the document).
+          attrs = FindReplace.cloneAttributes(donorAttrs);
+          delete attrs.id;
+        }
+      }
+      string = new HTMLString.String('', false);
+      string.characters = items.map(function(item) { return item.ch; });
+      return { attrs: attrs, string: string };
+    });
+  };
+
+  // Refresh the current history head snapshot with the live pre-call state
+  // so that a single subsequent _store() gives one undo step whose previous
+  // snapshot restores the exact structure and selection before the call.
+  FindReplace.refreshHistoryHead = function(app) {
+    var h = app.history;
+    if (!h || !h._snapshots || h._snapshotIndex < 0) {
+      return;
+    }
+    var snap = h._snapshots[h._snapshotIndex];
+    if (!snap) {
+      return;
+    }
+    snap.regions = {};
+    snap.regionModifieds = {};
+    for (var name in h._regions) {
+      if (!Object.prototype.hasOwnProperty.call(h._regions, name)) { continue; }
+      var region = h._regions[name];
+      snap.regions[name] = region.html();
+      snap.regionModifieds[name] = region.lastModified();
+    }
+    snap.rootModified = ContentEdit.Root.get().lastModified();
+    snap.selected = null;
+    var element = ContentEdit.Root.get().focused();
+    if (element) {
+      var selectedRegion = element.closest(function(node) {
+        return node.type() === 'Region' || node.type() === 'Fixture';
+      });
+      if (selectedRegion) {
+        var regionName = null;
+        for (var rn in h._regions) {
+          if (Object.prototype.hasOwnProperty.call(h._regions, rn) && h._regions[rn] === selectedRegion) {
+            regionName = rn;
+            break;
+          }
+        }
+        if (regionName !== null) {
+          snap.selected = {
+            region: regionName,
+            element: selectedRegion.descendants().indexOf(element)
+          };
+          if (element.selection) {
+            try {
+              snap.selected.selection = element.selection();
+            } catch (e) {
+              snap.selected.selection = null;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  FindReplace.silenceWatcher = function(app) {
+    var h = app.history;
+    if (!h) {
+      return;
+    }
+    h._lastSnapshotTaken = ContentEdit.Root.get().lastModified();
+    h._delayedStoreRequested = null;
+    if (h._delayedStoreTimeout) {
+      clearTimeout(h._delayedStoreTimeout);
+      h._delayedStoreTimeout = null;
+    }
+  };
+
+  _EditorApp.prototype.replaceAcrossParagraphs = function(options) {
+    if (!options || typeof options !== 'object') {
+      throw new TypeError('replaceAcrossParagraphs expects an options object');
+    }
+    var pattern = options.pattern;
+    var flags = options.flags == null ? '' : String(options.flags);
+    var replacement = options.replacement == null ? '' : String(options.replacement);
+    if (typeof pattern !== 'string') {
+      throw new TypeError('replaceAcrossParagraphs: pattern must be a regex source string');
+    }
+    // Real newlines in the replacement string are paragraph boundaries.
+    replacement = replacement.replace(/\r\n?/g, '\n');
+
+    flags = FindReplace.validateFlags(flags);
+    var groupCount = FindReplace.countCaptureGroups(pattern);
+    var parts = FindReplace.parseTemplate(replacement, groupCount);
+
+    var regex;
+    try {
+      // 'g' drives the explicit left-to-right scan; 'd' exposes group offsets
+      // for rich-text capture slices.  Neither changes match semantics.
+      regex = new RegExp(pattern, flags + 'gd');
+    } catch (e) {
+      throw new Error('Invalid regular expression /' + pattern + '/' + flags + ': ' + e.message);
+    }
+
+    // ---- Plan every region/run before touching the edit tree -----------
+    var regionList = this.orderedRegions();
+    if (!regionList || regionList.length === 0) {
+      regionList = [];
+      for (var rn0 in this.regions()) {
+        if (Object.prototype.hasOwnProperty.call(this.regions(), rn0)) {
+          regionList.push(this.regions()[rn0]);
+        }
+      }
+    }
+    var jobs = [], total = 0, ri, region, i, runStart, ok, runParagraphs, run, matches, job;
+    for (ri = 0; ri < regionList.length; ri++) {
+      region = regionList[ri];
+      if (!region || !Array.isArray(region.children)) {
+        continue;
+      }
+      runStart = -1;
+      for (i = 0; i <= region.children.length; i++) {
+        ok = i < region.children.length && FindReplace.isOrdinaryParagraph(region.children[i]);
+        if (ok && runStart < 0) {
+          runStart = i;
+        }
+        if ((!ok || i === region.children.length) && runStart >= 0) {
+          runParagraphs = region.children.slice(runStart, i);
+          run = FindReplace.buildRun(runParagraphs);
+          matches = FindReplace.scanRun(run, regex); // throws on zero-length
+          if (matches.length) {
+            jobs.push({
+              region: region,
+              startIndex: runStart,
+              paragraphs: runParagraphs,
+              run: run,
+              matches: matches
+            });
+            total += matches.length;
+          }
+          runStart = -1;
+        }
+      }
+    }
+
+    if (total === 0) {
+      // No match: no mutation, no selection change and no history entry.
+      return 0;
+    }
+
+    // ---- All validation passed; record the pre-call checkpoint --------
+    FindReplace.refreshHistoryHead(this);
+
+    // ---- Apply the planned swaps using the existing attach/detach path -
+    var lastNewParagraph = null, ji, newParagraphs, pi2, spec;
+    for (ji = 0; ji < jobs.length; ji++) {
+      job = jobs[ji];
+      var specs = FindReplace.buildOutputParagraphs(job.run, parts, job.matches);
+      newParagraphs = [];
+      for (pi2 = 0; pi2 < specs.length; pi2++) {
+        spec = specs[pi2];
+        newParagraphs.push(new ContentEdit.Text('p', spec.attrs, spec.string));
+      }
+      // Anchor to the live position of the run's first original paragraph:
+      // an earlier run in the same region may already have changed the child
+      // count, so the planned index can be stale.
+      var anchorIndex = job.region.children.indexOf(job.paragraphs[0]);
+      if (anchorIndex < 0) {
+        anchorIndex = job.startIndex;
+      }
+      // Attach the replacement paragraphs first (indices shift as inserted)
+      // so the region never becomes empty and the empty-region placeholder
+      // logic never fires.
+      for (pi2 = 0; pi2 < newParagraphs.length; pi2++) {
+        job.region.attach(newParagraphs[pi2], anchorIndex + pi2);
+      }
+      // Detach the original run paragraphs through the normal path.
+      for (pi2 = 0; pi2 < job.paragraphs.length; pi2++) {
+        if (job.paragraphs[pi2].parent() === job.region) {
+          job.region.detach(job.paragraphs[pi2]);
+        }
+      }
+      lastNewParagraph = newParagraphs[newParagraphs.length - 1];
+    }
+
+    // ---- Focus the end of the final replaced fragment ------------------
+    if (lastNewParagraph) {
+      try {
+        lastNewParagraph.focus();
+        var endOffset = lastNewParagraph.content.length();
+        new ContentSelect.Range(endOffset, endOffset).select(lastNewParagraph.domElement());
+      } catch (e) {
+        // Selection is best-effort in non-DOM environments; the tree edit
+        // itself is complete.
+      }
+    }
+
+    // ---- One independent undo step for the whole multi-region call -----
+    if (this.history) {
+      this.history._store();
+      FindReplace.silenceWatcher(this);
+    }
+
+    return total;
+  };
+
+  // ----------------------------------------------------------------------
+  // Find & replace panel (used by examples/document.html and the checks)
+  // ----------------------------------------------------------------------
+  ContentTools.FindReplacePanel = (function() {
+    function FindReplacePanel(editor, options) {
+      options = options || {};
+      this.editor = editor;
+      this.container = options.container || (typeof document !== 'undefined' ? document.body : null);
+      this.lastCount = 0;
+      this.lastError = null;
+      this._onReplaceClick = this.run.bind(this);
+      this._onResetClick = this.resetExample.bind(this);
+      this._onKeyDown = function(ev) {
+        if ((ev.ctrlKey || ev.metaKey) && ev.keyCode === 13) {
+          ev.preventDefault();
+          this.run();
+        }
+      }.bind(this);
+      this.mount();
+    }
+
+    FindReplacePanel.prototype.mount = function() {
+      var root = document.createElement('div');
+      root.className = 'ct-fr-panel';
+      root.setAttribute('data-ct-fr-panel', '');
+
+      var title = document.createElement('div');
+      title.className = 'ct-fr-panel__title';
+      title.textContent = '跨段落查找替换';
+      root.appendChild(title);
+
+      var patternLabel = document.createElement('label');
+      patternLabel.className = 'ct-fr-panel__row';
+      var patternCaption = document.createElement('span');
+      patternCaption.className = 'ct-fr-panel__caption';
+      patternCaption.textContent = '正则';
+      this.patternInput = document.createElement('input');
+      this.patternInput.type = 'text';
+      this.patternInput.className = 'ct-fr-panel__pattern';
+      this.patternInput.setAttribute('data-fr', 'pattern');
+      this.patternInput.placeholder = '(red) (blue)\\n(green)';
+      this.patternInput.value = '(red) (blue)\\n(green)';
+      patternLabel.appendChild(patternCaption);
+      patternLabel.appendChild(this.patternInput);
+      root.appendChild(patternLabel);
+
+      var flagsLabel = document.createElement('label');
+      flagsLabel.className = 'ct-fr-panel__row ct-fr-panel__row--flags';
+      var flagsCaption = document.createElement('span');
+      flagsCaption.className = 'ct-fr-panel__caption';
+      flagsCaption.textContent = '标志';
+      this.flagsInput = document.createElement('input');
+      this.flagsInput.type = 'text';
+      this.flagsInput.className = 'ct-fr-panel__flags';
+      this.flagsInput.setAttribute('data-fr', 'flags');
+      this.flagsInput.placeholder = 'i m s u';
+      this.flagsInput.value = '';
+      flagsLabel.appendChild(flagsCaption);
+      flagsLabel.appendChild(this.flagsInput);
+      root.appendChild(flagsLabel);
+
+      var replacementLabel = document.createElement('label');
+      replacementLabel.className = 'ct-fr-panel__row ct-fr-panel__row--replacement';
+      var replacementCaption = document.createElement('span');
+      replacementCaption.className = 'ct-fr-panel__caption';
+      replacementCaption.textContent = '替换串';
+      this.replacementInput = document.createElement('textarea');
+      this.replacementInput.className = 'ct-fr-panel__replacement';
+      this.replacementInput.setAttribute('data-fr', 'replacement');
+      this.replacementInput.rows = 2;
+      this.replacementInput.placeholder = '$3\\n$2 $1';
+      // A real newline between $3 and $2 $1 splits the result into paragraphs.
+      this.replacementInput.value = '$3\n$2 $1';
+      replacementLabel.appendChild(replacementCaption);
+      replacementLabel.appendChild(this.replacementInput);
+      root.appendChild(replacementLabel);
+
+      var actions = document.createElement('div');
+      actions.className = 'ct-fr-panel__actions';
+      this.replaceButton = document.createElement('button');
+      this.replaceButton.type = 'button';
+      this.replaceButton.className = 'ct-fr-panel__replace';
+      this.replaceButton.setAttribute('data-fr', 'replace');
+      this.replaceButton.textContent = '全部替换';
+      // Keep the editor selection when clicking the button in a browser.
+      this.replaceButton.addEventListener('mousedown', function(ev) { ev.preventDefault(); });
+      this.replaceButton.addEventListener('click', this._onReplaceClick);
+      actions.appendChild(this.replaceButton);
+
+      this.resetButton = document.createElement('button');
+      this.resetButton.type = 'button';
+      this.resetButton.className = 'ct-fr-panel__reset';
+      this.resetButton.setAttribute('data-fr', 'reset');
+      this.resetButton.textContent = '重置示例文稿';
+      this.resetButton.addEventListener('mousedown', function(ev) { ev.preventDefault(); });
+      this.resetButton.addEventListener('click', this._onResetClick);
+      actions.appendChild(this.resetButton);
+
+      this.countEl = document.createElement('span');
+      this.countEl.className = 'ct-fr-panel__count';
+      this.countEl.setAttribute('data-fr', 'count');
+      this.countEl.setAttribute('role', 'status');
+      this.countEl.textContent = '已替换 0 处';
+      this.countEl.dataset.count = '0';
+      actions.appendChild(this.countEl);
+      root.appendChild(actions);
+
+      this.errorEl = document.createElement('div');
+      this.errorEl.className = 'ct-fr-panel__error';
+      this.errorEl.setAttribute('data-fr', 'error');
+      this.errorEl.setAttribute('role', 'alert');
+      root.appendChild(this.errorEl);
+
+      var hint = document.createElement('p');
+      hint.className = 'ct-fr-panel__hint';
+      hint.textContent = '支持 $$、$&、$1-$9；替换串里按 Enter 输入真实换行即可拆分段落。示例：正则 (red) (blue)\\n(green)，替换 $3⏎$2 $1。';
+      root.appendChild(hint);
+
+      root.addEventListener('keydown', this._onKeyDown);
+      this._domElement = root;
+      if (this.container) {
+        this.container.appendChild(root);
+      }
+      return this;
+    };
+
+    FindReplacePanel.prototype.unmount = function() {
+      if (this._domElement && this._domElement.parentNode) {
+        this._domElement.parentNode.removeChild(this._domElement);
+      }
+      this._domElement = null;
+      return this;
+    };
+
+    FindReplacePanel.prototype.showError = function(message) {
+      this.lastError = message || null;
+      this.errorEl.textContent = message ? ('替换失败：' + message) : '';
+      this.countEl.textContent = '已替换 0 处';
+      this.countEl.dataset.count = '0';
+      this.lastCount = 0;
+    };
+
+    FindReplacePanel.prototype.run = function() {
+      var flags = (this.flagsInput.value || '').toLowerCase().replace(/[^imsu]/g, '');
+      flags = flags.split('').filter(function(f, i, arr) { return arr.indexOf(f) === i; }).join('');
+      try {
+        var count = this.editor.replaceAcrossParagraphs({
+          pattern: this.patternInput.value,
+          flags: flags,
+          replacement: this.replacementInput.value
+        });
+        this.lastError = null;
+        this.errorEl.textContent = '';
+        this.lastCount = count;
+        this.countEl.dataset.count = String(count);
+        this.countEl.textContent = count === 1 ? '已替换 1 处' : ('已替换 ' + count + ' 处');
+        return count;
+      } catch (e) {
+        this.showError(e && e.message ? e.message : String(e));
+        return null;
+      }
+    };
+
+    // Restore the document captured by the editor's first history snapshot
+    // (the example markup shipped in examples/document.html) so the demo can
+    // be repeated indefinitely.
+    FindReplacePanel.prototype.resetExample = function() {
+      var h = this.editor.history;
+      if (h) {
+        h.stopWatching();
+        var snapshot = h.goTo(0);
+        this.editor.revertToSnapshot(snapshot);
+        if (h._watchInterval) {
+          h.watch();
+        }
+      }
+      this.showError('');
+      this.countEl.textContent = '已替换 0 处';
+      this.countEl.dataset.count = '0';
+      this.lastCount = 0;
+      return this;
+    };
+
+    return FindReplacePanel;
+  })();
+
+  ContentTools.FindReplace = FindReplace;
+
 }).call(this);

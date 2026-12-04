@@ -21,6 +21,6 @@ export async function production({assert,editor,ContentEdit,ContentSelect,HTMLSt
   assert.equal(region.children.length,2,'history restored paragraph tree');
   assert.equal(region.html(),original,'history restored HTML');
   assert.deepEqual(ContentEdit.Root.get().focused().selection().get(),[4,4],'history restored actual selection');
-  assert.equal(typeof editor.replaceAcrossParagraphs,'undefined','requested method absent upstream');
+  assert.equal(typeof editor.replaceAcrossParagraphs,'function','cross-paragraph replacement API present');
   console.log('PRODUCTION_SPLIT_HISTORY_OK');
 }
