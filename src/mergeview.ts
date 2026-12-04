@@ -5,6 +5,7 @@ import {DiffConfig} from "./diff"
 import {setChunks, ChunkField, mergeConfig} from "./merge"
 import {decorateChunks, updateSpacers, Spacers, adjustSpacers, collapseUnchanged, changeGutter} from "./deco"
 import {baseTheme, externalTheme} from "./theme"
+import {BaseConflict, BaseConflictController, BaseConflictField, decorateBaseConflicts, setBaseConflicts} from "./conflicts"
 
 /// Configuration options to `MergeView` that can be provided both
 /// initially and to [`reconfigure`](#merge.MergeView.reconfigure).
@@ -41,6 +42,15 @@ export interface DirectMergeConfig extends MergeConfig {
   a: EditorStateConfig
   /// Configuration for the second editor.
   b: EditorStateConfig
+  /// When given, `a` and `b` are treated as two documents derived from
+  /// this fixed common version. The view then projects base-aware
+  /// conflicts (overlapping edits relative to `base`), exposes
+  /// `conflicts`/`conflictsPrecise` and `acceptConflict`/`goToConflict`,
+  /// and shows per-conflict keep-left/keep-right buttons. The base is
+  /// fixed for the lifetime of the view and cannot be changed via
+  /// `reconfigure`. When omitted, the classic two-side diff behavior
+  /// is used and none of the base-conflict API is present.
+  base?: string
   /// Parent element to append the view to.
   parent?: Element | DocumentFragment
   /// An optional root. Only necessary if the view is mounted in a
@@ -71,12 +81,34 @@ export class MergeView {
   private revertToA = false
   private revertToLeft = false
   private renderRevert: (() => HTMLElement) | undefined
-  private diffConf: DiffConfig | undefined
+  diffConf: DiffConfig | undefined
+
+  /// Current side ordering. `"a-b"` puts editor A on the left.
+  orientation: "a-b" | "b-a" = "a-b"
+
+  /// Present only when the view was constructed with a `base`.
+  private conflictController: BaseConflictController | null = null
 
   /// The current set of changed chunks.
   chunks: readonly Chunk[]
 
   private measuring = -1
+
+  // The base-conflict API is installed as own properties only on
+  // instances constructed with a `base`, so that base-less views do
+  // not expose these names at all (preserving the classic API shape).
+  /// Base-aware conflicts for the fixed common version. Read-only;
+  /// only present on views created with `base`.
+  declare conflicts?: readonly BaseConflict[]
+  /// Whether the base diffs were precise (false when the scan budget
+  /// forced a crude fallback). Only present with `base`.
+  declare conflictsPrecise?: boolean
+  /// Accept conflict `index` using side `"a"` or `"b"` as the chosen
+  /// resolution. Only present with `base`.
+  declare acceptConflict?: (index: number, side: "a" | "b") => boolean
+  /// Move the main selection of `side` to the next/previous conflict.
+  /// Only present with `base`.
+  declare goToConflict?: (direction: -1 | 1, side: "a" | "b") => boolean
 
   /// Create a new merge view.
   constructor(config: DirectMergeConfig) {
@@ -84,6 +116,8 @@ export class MergeView {
 
     let sharedExtensions = [
       Prec.low(decorateChunks),
+      BaseConflictField,
+      decorateBaseConflicts,
       baseTheme,
       externalTheme,
       Spacers,
@@ -141,13 +175,13 @@ export class MergeView {
     this.dom.className = "cm-mergeView"
     this.editorDOM = this.dom.appendChild(document.createElement("div"))
     this.editorDOM.className = "cm-mergeViewEditors"
-    let orientation = config.orientation || "a-b"
+    this.orientation = config.orientation || "a-b"
     let wrapA = document.createElement("div")
     wrapA.className = "cm-mergeViewEditor"
     let wrapB = document.createElement("div")
     wrapB.className = "cm-mergeViewEditor"
-    this.editorDOM.appendChild(orientation == "a-b" ? wrapA : wrapB)
-    this.editorDOM.appendChild(orientation == "a-b" ? wrapB : wrapA)
+    this.editorDOM.appendChild(this.orientation == "a-b" ? wrapA : wrapB)
+    this.editorDOM.appendChild(this.orientation == "a-b" ? wrapB : wrapA)
     this.a = new EditorView({
       state: stateA,
       parent: wrapA,
@@ -162,7 +196,27 @@ export class MergeView {
     })
     this.setupRevertControls(!!config.revertControls, config.revertControls == "b-to-a", config.renderRevertControl)
     if (config.parent) config.parent.appendChild(this.dom)
+    if (typeof config.base === "string") this.setupBaseConflicts(config.base)
     this.scheduleMeasure()
+  }
+
+  /// Install the fixed-base conflict projection, panel and public API.
+  /// The API members are own properties of this instance, so base-less
+  /// views keep the exact classic shape checked by the baseline.
+  private setupBaseConflicts(base: string) {
+    let controller = new BaseConflictController(this, base)
+    this.conflictController = controller
+    Object.defineProperty(this, "conflicts", {
+      configurable: true, enumerable: true,
+      get: () => controller.conflicts
+    })
+    Object.defineProperty(this, "conflictsPrecise", {
+      configurable: true, enumerable: true,
+      get: () => controller.precise
+    })
+    this.acceptConflict = (index: number, side: "a" | "b") => controller.accept(index, side)
+    this.goToConflict = (direction: -1 | 1, side: "a" | "b") => controller.goTo(direction, side)
+    controller.init()
   }
 
   private dispatch(trs: readonly Transaction[], target: EditorView) {
@@ -171,9 +225,23 @@ export class MergeView {
       let changes = trs.reduce((chs, tr) => chs.compose(tr.changes), ChangeSet.empty(trs[0].startState.doc.length))
       this.chunks = target == this.a ? Chunk.updateA(this.chunks, last.newDoc, this.b.state.doc, changes, this.diffConf)
         : Chunk.updateB(this.chunks, this.a.state.doc, last.newDoc, changes, this.diffConf)
-      target.update([...trs, last.state.update({effects: setChunks.of(this.chunks)})])
+      let extraEffects: StateEffect<any>[] = [setChunks.of(this.chunks)]
+      let otherEffects: StateEffect<any>[] = [setChunks.of(this.chunks)]
+      if (this.conflictController) {
+        // The target view has not applied these transactions yet, so
+        // project against `last.newDoc` for the changed side.
+        this.conflictController.recompute({
+          side: target == this.a ? "a" : "b",
+          doc: last.newDoc
+        })
+        let conflictEffect = setBaseConflicts.of(this.conflictController.conflicts)
+        extraEffects.push(conflictEffect)
+        otherEffects.push(conflictEffect)
+        this.conflictController.renderPanel()
+      }
+      target.update([...trs, last.state.update({effects: extraEffects})])
       let other = target == this.a ? this.b : this.a
-      other.update([other.state.update({effects: setChunks.of(this.chunks)})])
+      other.update([other.state.update({effects: otherEffects})])
       this.scheduleMeasure()
     } else {
       target.update(trs)
@@ -187,6 +255,7 @@ export class MergeView {
     }
     if ("orientation" in config) {
       let aB = config.orientation != "b-a"
+      this.orientation = aB ? "a-b" : "b-a"
       if (aB != (this.editorDOM.firstChild == this.a.dom.parentNode)) {
         let domA = this.a.dom.parentNode as HTMLElement, domB = this.b.dom.parentNode as HTMLElement
         domA.remove()
@@ -230,6 +299,13 @@ export class MergeView {
       }
       this.a.dispatch({effects: effectsA})
       this.b.dispatch({effects: effectsB})
+    }
+    if (this.conflictController) {
+      if ("diffConfig" in config) {
+        this.conflictController.recompute()
+        this.conflictController.pushConflicts()
+      }
+      if ("orientation" in config) this.conflictController.orientationChanged()
     }
     this.scheduleMeasure()
   }
@@ -319,6 +395,7 @@ export class MergeView {
 
   /// Destroy this merge view.
   destroy() {
+    this.conflictController?.destroy()
     this.a.destroy()
     this.b.destroy()
     if (this.measuring > -1)

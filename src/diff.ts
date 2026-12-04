@@ -77,6 +77,10 @@ function findSnake(a: string, fromA: number, toA: number, b: string, fromB: numb
   let lenA = toA - fromA, lenB = toB - fromB
   if (scanLimit < 1e9 && Math.min(lenA, lenB) > scanLimit * 16 ||
       timeout > 0 && Date.now() > timeout) {
+    // The expensive search is abandoned here in favor of a fast,
+    // imprecise block; flag the fallback so callers (e.g. base-conflict
+    // projection) can refuse to treat the result as safely exact.
+    crude = true
     if (Math.min(lenA, lenB) > scanLimit * 64) return [new Change(fromA, toA, fromB, toB)]
     return crudeMatch(a, fromA, toA, b, fromB, toB)
   }
@@ -461,11 +465,13 @@ export interface DiffConfig {
 
 /// Compute the difference between two strings.
 export function diff(a: string, b: string, config?: DiffConfig): readonly Change[] {
+  // Reset the imprecise-fallback marker for every call, including
+  // override-based ones, so `diffIsPrecise()` reflects this diff.
+  crude = false
   let override = config?.override
   if (override) return override(a, b)
   scanLimit = (config?.scanLimit ?? 1e9) >> 1
   timeout = config?.timeout ? Date.now() + config.timeout : 0
-  crude = false
   return normalize(a, b, findDiff(a, 0, a.length, b, 0, b.length))
 }
 

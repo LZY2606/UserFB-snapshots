@@ -30,6 +30,102 @@ export const externalTheme = EditorView.styleModule.of(new StyleModule({
     border: "none",
     font: "inherit",
     cursor: "pointer"
+  },
+  ".cm-baseConflict": {
+    background: "rgba(245, 176, 32, .30)",
+    outline: "1px solid rgba(196, 128, 0, .95)",
+    outlineOffset: "-1px",
+    borderRadius: "2px"
+  },
+  ".cm-baseConflictLine": {
+    backgroundColor: "rgba(245, 176, 32, .10)"
+  },
+  ".cm-baseConflictBar": {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "6px 10px",
+    borderBottom: "1px solid #d9d9d9",
+    background: "#fff8ec",
+    color: "#4a3a12",
+    fontSize: "12px",
+    lineHeight: "1.4",
+    fontFamily: "inherit"
+  },
+  ".cm-baseConflictHeader": {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap"
+  },
+  ".cm-baseConflictTitle": {
+    fontWeight: "600",
+    color: "#8a5a00"
+  },
+  ".cm-baseConflictNav": {
+    display: "flex",
+    gap: "4px"
+  },
+  ".cm-baseConflictNavButton": {
+    font: "inherit",
+    fontSize: "12px",
+    padding: "2px 8px",
+    borderRadius: "4px",
+    border: "1px solid #c9a24b",
+    background: "#fff",
+    color: "#7a5300",
+    cursor: "pointer"
+  },
+  ".cm-baseConflictNavButton:disabled": {
+    opacity: ".45",
+    cursor: "not-allowed"
+  },
+  ".cm-baseConflictList": {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px"
+  },
+  ".cm-baseConflictItem": {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap"
+  },
+  ".cm-baseConflictLabel": {
+    minWidth: "4.5em",
+    color: "#6b5a2e"
+  },
+  ".cm-baseConflictAccept": {
+    font: "inherit",
+    fontSize: "12px",
+    padding: "2px 12px",
+    borderRadius: "4px",
+    border: "1px solid",
+    background: "#fff",
+    cursor: "pointer"
+  },
+  ".cm-baseConflictAccept.cm-keepLeft": {
+    borderColor: "#c0392b",
+    color: "#c0392b"
+  },
+  ".cm-baseConflictAccept.cm-keepRight": {
+    borderColor: "#1e7e34",
+    color: "#1e7e34"
+  },
+  ".cm-baseConflictAccept:hover": {
+    background: "rgba(0, 0, 0, .04)"
+  },
+  ".cm-baseConflictAccept:disabled": {
+    opacity: ".45",
+    cursor: "not-allowed"
+  },
+  ".cm-baseConflictEmpty": {
+    color: "#6b5a2e"
+  },
+  ".cm-baseConflictWarning": {
+    color: "#b00020",
+    fontWeight: "600"
   }
 }))
 
