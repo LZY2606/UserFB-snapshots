@@ -1,0 +1,143 @@
+import { PluginBrowser } from '../../interfaces';
+import { Browser } from '../../modules/contract';
+
+/**
+ * @typedef {Object} FileBrowserPluginOptions
+ * @property {Object<string, *>|Array<*>} [data] - Direct data without server calls (bypasses URL fetch).
+ * @property {string} [url] - Server request URL
+ * - The server must return a nested folder structure.
+ * - `_data`: array (inline) or string URL (lazy-loaded on folder click).
+ * - `"default": true` sets the initially selected folder.
+ * ```js
+ * {
+ *   "result": {
+ *     "root": {
+ *       "name": "Root",
+ *       "default": true,
+ *       "_data": [
+ *         { "src": "https://example.com/file1.pdf", "name": "file1.pdf" }
+ *       ],
+ *       "documents": {
+ *         "name": "Documents",
+ *         "_data": "https://api.example.com/files/documents"
+ *       }
+ *     }
+ *   }
+ * }
+ * ```
+ * @property {Object<string, string>} [headers] - Server request headers
+ * @property {string} [searchUrl] - Server-side search URL. When set, the keyword is sent to this URL
+ * as `?keyword=<value>` and the server response replaces the list. When not set, search filters the
+ * already-loaded items locally.
+ * @property {Object<string, string>} [searchHeaders] - Server-side search request headers
+ * @property {string|((item: SunEditor.Module.Browser.File) => string)} [thumbnail] - Default thumbnail HTML (e.g. an SVG icon or `<img>` markup),
+ * or a function that returns it per item. Used for non-image items without their own `thumbnail` URL.
+ * - The markup is inserted as HTML: do not interpolate unescaped server data into it.
+ * Default: a built-in icon per item `type`.
+ * @property {number} [expand=1] - Initial folder expand depth. `1` expands the first level, `Infinity` expands all. Default: `1`.
+ * @property {Array<string>} [props] - Additional tag names
+ * ```js
+ * { url: '/api/files', headers: { Authorization: 'Bearer token' }, thumbnail: (item) => (item.type === 'pdf' ? pdfIconSvg : fileIconSvg) }
+ * ```
+ */
+
+/**
+ * @class
+ * @description File browser plugin. Can contain any media type.
+ */
+class FileBrowser extends PluginBrowser {
+	static key = 'fileBrowser';
+	static className = '';
+
+	/**
+	 * @constructor
+	 * @param {SunEditor.Kernel} kernel - The Kernel instance
+	 * @param {FileBrowserPluginOptions} pluginOptions
+	 */
+	constructor(kernel, pluginOptions) {
+		// plugin bisic properties
+		super(kernel);
+		this.title = this.$.lang.fileBrowser;
+		this.icon = 'file_browser';
+
+		// members
+		this.onSelectfunction = null;
+
+		// modules
+		const thumbnail = {
+			video: this.$.icons.video_thumbnail,
+			audio: this.$.icons.audio_thumbnail,
+			file: this.$.icons.file_thumbnail,
+		};
+		const defaultThumbnail = this.$.icons.file_thumbnail;
+		this.browser = new Browser(this, this.$, {
+			title: this.$.lang.fileBrowser,
+			data: pluginOptions.data,
+			url: pluginOptions.url,
+			headers: pluginOptions.headers,
+			searchUrl: pluginOptions.searchUrl,
+			searchHeaders: pluginOptions.searchHeaders,
+			selectorHandler: this.#SetItem.bind(this),
+			columnSize: 4,
+			className: 'se-file-browser',
+			thumbnail:
+				typeof pluginOptions.thumbnail === 'function'
+					? pluginOptions.thumbnail
+					: typeof pluginOptions.thumbnail === 'string'
+						? () => /** @type {string} */ (pluginOptions.thumbnail)
+						: (item) => thumbnail[item.type] || defaultThumbnail,
+			props: [...new Set((pluginOptions.props ?? []).concat(['frame']))],
+			expand: pluginOptions.expand,
+		});
+	}
+
+	/**
+	 * @override
+	 * @type {PluginBrowser['open']}
+	 */
+	open(onSelectfunction) {
+		this.onSelectfunction = onSelectfunction;
+		this.browser.open();
+	}
+
+	/**
+	 * @override
+	 * @type {PluginBrowser['close']}
+	 */
+	close() {
+		this.onSelectfunction = null;
+		this.browser.close();
+	}
+
+	/**
+	 * @description Set browser item
+	 * @param {HTMLElement} target - Target element
+	 */
+	#SetItem(target) {
+		if (this.onSelectfunction) {
+			this.onSelectfunction(target);
+		} else {
+			const type = target.getAttribute('data-type');
+			switch (type) {
+				case 'image': {
+					this.$.plugins.imageGallery.browser.selectorHandler(target);
+					break;
+				}
+				case 'video': {
+					this.$.plugins.videoGallery.browser.selectorHandler(target);
+					break;
+				}
+				case 'audio': {
+					this.$.plugins.audioGallery.browser.selectorHandler(target);
+					break;
+				}
+				case 'file': {
+					this.$.plugins.fileGallery.browser.selectorHandler(target);
+					break;
+				}
+			}
+		}
+	}
+}
+
+export default FileBrowser;
