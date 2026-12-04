@@ -38,6 +38,9 @@ typedef struct
   int incnt;
   int bitcnt;
   uint32_t length;
+  uint32_t total_bits;    /* Real payload bits in the current packet */
+  uint32_t bits_consumed; /* Every bit handed out, including getbits1() */
+  int underrun;           /* Set once a bit is synthesized past the payload */
 } stream_t;
 
 int initbits_dec(FILE *infile, stream_t *str);
@@ -46,5 +49,8 @@ unsigned int showbits(stream_t *str, int n);
 unsigned int getbits1(stream_t *str);
 int flushbits(stream_t *str, int n);
 unsigned int getbits(stream_t *str, int n);
+
+/* Number of real (non padding) bits left in the current packet. */
+int stream_bits_left(const stream_t *str);
 
 #endif

@@ -33,6 +33,20 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "common_block.h"
 #include "common_frame.h"
 #include "common_kernels.h"
+#include "protect.h"
+
+/* Output gating for protected samples.  A NULL map keeps the legacy behavior
+ * bit-for-bit identical; protection never changes filter decisions, threshold
+ * classification or the values computed from the current reconstruction. */
+static inline int protect_allow_y(const protect_map_t *protect, int frame, int x, int y)
+{
+  return protect == NULL || !protect_is_luma_sample(protect, frame, x, y);
+}
+
+static inline int protect_allow_c(const protect_map_t *protect, int frame, int x, int y)
+{
+  return protect == NULL || !protect_is_chroma_sample(protect, frame, x, y);
+}
 
 static const SAMPLE beta_table[52] = {
      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15,
@@ -44,7 +58,7 @@ static const SAMPLE tc_table[56] =
   0,0,1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,20,22,24,26,28,30,32,36,40,44,48,52,56,60,64,68,72,80,88,96,104,112,128,144,152,160,168,176,184,192,200,208,216,224,232
 };
 
-void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, int width, int height, uint8_t qp, int bitdepth)
+void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, int width, int height, uint8_t qp, int bitdepth, const protect_map_t *protect)
 {
   int i,j,k,l,d;
   int stride = rec->stride_y;
@@ -181,10 +195,14 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
 #endif
               delta = clip(delta, -tc, tc);
 
-              recY[(i + k)*stride + j - 2] = (SAMPLE)saturate(p1 + delta / 2, bitdepth);
-              recY[(i + k)*stride + j - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
-              recY[(i + k)*stride + j + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
-              recY[(i + k)*stride + j + 1] = (SAMPLE)saturate(q1 - delta / 2, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j - 2, i + k))
+                recY[(i + k)*stride + j - 2] = (SAMPLE)saturate(p1 + delta / 2, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j - 1, i + k))
+                recY[(i + k)*stride + j - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + 0, i + k))
+                recY[(i + k)*stride + j + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + 1, i + k))
+                recY[(i + k)*stride + j + 1] = (SAMPLE)saturate(q1 - delta / 2, bitdepth);
             }
 #else
             p2 = (int)recY[(i+k)*stride + j - 3];
@@ -200,10 +218,14 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
 #endif
             delta = clip(delta,-tc,tc);
 
-            recY[(i+k)*stride + j - 2] = (SAMPLE)saturate(p1 + delta/2, bitdepth);
-            recY[(i+k)*stride + j - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
-            recY[(i+k)*stride + j + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
-            recY[(i+k)*stride + j + 1] = (SAMPLE)saturate(q1 - delta/2, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j - 2, i + k))
+              recY[(i+k)*stride + j - 2] = (SAMPLE)saturate(p1 + delta/2, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j - 1, i + k))
+              recY[(i+k)*stride + j - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + 0, i + k))
+              recY[(i+k)*stride + j + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + 1, i + k))
+              recY[(i+k)*stride + j + 1] = (SAMPLE)saturate(q1 - delta/2, bitdepth);
 #endif
           }
         }
@@ -318,10 +340,14 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
 #endif
               delta = clip(delta, -tc, tc);
 
-              recY[(i - 2)*stride + j + l] = (SAMPLE)saturate(p1 + delta / 2, bitdepth);
-              recY[(i - 1)*stride + j + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
-              recY[(i + 0)*stride + j + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
-              recY[(i + 1)*stride + j + l] = (SAMPLE)saturate(q1 - delta / 2, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + l, i - 2))
+                recY[(i - 2)*stride + j + l] = (SAMPLE)saturate(p1 + delta / 2, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + l, i - 1))
+                recY[(i - 1)*stride + j + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + l, i + 0))
+                recY[(i + 0)*stride + j + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
+              if (protect_allow_y(protect, rec->frame_num, j + l, i + 1))
+                recY[(i + 1)*stride + j + l] = (SAMPLE)saturate(q1 - delta / 2, bitdepth);
             }
 #else
             p2 = (int)recY[(i-3)*stride + j + l];
@@ -338,10 +364,14 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
 #endif
             delta = clip(delta,-tc,tc);
 
-            recY[(i-2)*stride + j + l] = (SAMPLE)saturate(p1 + delta/2, bitdepth);
-            recY[(i-1)*stride + j + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
-            recY[(i+0)*stride + j + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
-            recY[(i+1)*stride + j + l] = (SAMPLE)saturate(q1 - delta/2, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + l, i - 2))
+              recY[(i-2)*stride + j + l] = (SAMPLE)saturate(p1 + delta/2, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + l, i - 1))
+              recY[(i-1)*stride + j + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + l, i + 0))
+              recY[(i+0)*stride + j + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
+            if (protect_allow_y(protect, rec->frame_num, j + l, i + 1))
+              recY[(i+1)*stride + j + l] = (SAMPLE)saturate(q1 - delta/2, bitdepth);
 #endif
           }
         }
@@ -351,7 +381,7 @@ void TEMPLATE(deblock_frame_y)(yuv_frame_t  *rec, deblock_data_t *deblock_data, 
   }
 }
 
-void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data, int width, int height, uint8_t qp, int bitdepth)
+void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data, int width, int height, uint8_t qp, int bitdepth, const protect_map_t *protect)
 {
   int i,j,k,l;
   int stride = rec->stride_c;
@@ -393,8 +423,10 @@ void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data,
             q1 = (int)recC[(i2+k)*stride + j2 + 1];
             delta = (4*(q0-p0) + (p1-q1) + 4)>>3;
             delta = clip(delta,-tc,tc);
-            recC[(i2+k)*stride + j2 - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
-            recC[(i2+k)*stride + j2 + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
+            if (protect_allow_c(protect, rec->frame_num, j2 - 1, i2 + k))
+              recC[(i2+k)*stride + j2 - 1] = (SAMPLE)saturate(p0 + delta, bitdepth);
+            if (protect_allow_c(protect, rec->frame_num, j2 + 0, i2 + k))
+              recC[(i2+k)*stride + j2 + 0] = (SAMPLE)saturate(q0 - delta, bitdepth);
           }
         }
       }
@@ -422,8 +454,10 @@ void TEMPLATE(deblock_frame_uv)(yuv_frame_t  *rec, deblock_data_t *deblock_data,
             q1 = (int)recC[(i2+1)*stride + j2 + l];
             delta = (4*(q0-p0) + (p1-q1) + 4)>>3;
             delta = clip(delta,-tc,tc);
-            recC[(i2-1)*stride + j2 + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
-            recC[(i2+0)*stride + j2 + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
+            if (protect_allow_c(protect, rec->frame_num, j2 + l, i2 - 1))
+              recC[(i2-1)*stride + j2 + l] = (SAMPLE)saturate(p0 + delta, bitdepth);
+            if (protect_allow_c(protect, rec->frame_num, j2 + l, i2 + 0))
+              recC[(i2+0)*stride + j2 + l] = (SAMPLE)saturate(q0 - delta, bitdepth);
           }
         }
       }
@@ -1002,8 +1036,32 @@ void TEMPLATE(cdef_frame)(cdef_strengths *cdef_strengths, const yuv_frame_t *fra
 }
 #endif
 
+/* Copies a filtered CLPF block back into the frame while leaving protected
+ * samples untouched (they keep their current, true reconstructed value). */
+static void clpf_protected_copy(SAMPLE *dst, int dstride, const SAMPLE *filtered, int fstride,
+                                 int xpos, int ypos, int sizex, int sizey,
+                                 const protect_map_t *protect, int frame_num, int is_chroma)
+{
+  int y, x;
+  if (protect == NULL) {
+    for (y = 0; y < sizey; y++)
+      memcpy(dst + y * dstride, filtered + y * fstride, sizex * sizeof(SAMPLE));
+    return;
+  }
+  for (y = 0; y < sizey; y++) {
+    for (x = 0; x < sizex; x++) {
+      int gx = xpos + x;
+      int gy = ypos + y;
+      int guarded = is_chroma ? protect_is_chroma_sample(protect, frame_num, gx, gy)
+                              : protect_is_luma_sample(protect, frame_num, gx, gy);
+      if (!guarded)
+        dst[y * dstride + x] = filtered[y * fstride + x];
+    }
+  }
+}
+
 void TEMPLATE(clpf_frame)(const yuv_frame_t *frame, const yuv_frame_t *org, const deblock_data_t *deblock_data, void *stream, int enable_fb_flag, unsigned int strength, unsigned int fb_size_log2, int bitdepth, unsigned int plane, int qp,
-                          int(*decision)(int, int, const yuv_frame_t *, const yuv_frame_t *, const deblock_data_t *, int, int, int, void *, unsigned int, unsigned int, unsigned int, unsigned int, int)) {
+                          int(*decision)(int, int, const yuv_frame_t *, const yuv_frame_t *, const deblock_data_t *, int, int, int, void *, unsigned int, unsigned int, unsigned int, unsigned int, int), const protect_map_t *protect) {
 
   /* Constrained low-pass filter (CLPF) */
   int c, k, l, m, n;
@@ -1075,38 +1133,16 @@ void TEMPLATE(clpf_frame)(const yuv_frame_t *frame, const yuv_frame_t *org, cons
             if (deblock_data[index].mode != MODE_SKIP) {
               // Temporary buffering needed for in-place filtering
               if (cache_ptr[cache_idx]) {
-                // Copy filtered block back into the frame
-                if (sizeof(SAMPLE) == 2) {
-                  if (sizex == 8) {
-                    for (c = 0; c < sizey; c++) {
-                      *(uint64_t *)(cache_dst[cache_idx] + c * sstride) =
-                          *(uint64_t *)(cache_ptr[cache_idx] + c * bs);
-                      *(uint64_t *)(cache_dst[cache_idx] + c * sstride + 4) =
-                          *(uint64_t *)(cache_ptr[cache_idx] + c * bs + 4);
-                    }
-                  } else if (sizex == 4) {
-                    for (c = 0; c < sizey; c++)
-                      *(uint64_t *)(cache_dst[cache_idx] + c * sstride) =
-                          *(uint64_t *)(cache_ptr[cache_idx] + c * bs);
-                  } else {
-                    for (c = 0; c < sizey; c++)
-                      memcpy(cache_dst[cache_idx] + c * sstride, cache_ptr[cache_idx] + c * bs * 2,
-                             sizex);
-                  }
-                } else {
-                  if (sizex == 8)
-                    for (c = 0; c < sizey; c++)
-                      *(uint64_t *)(cache_dst[cache_idx] + c * sstride) =
-                          *(uint64_t *)(cache_ptr[cache_idx] + c * bs);
-                  else if (sizex == 4)
-                    for (c = 0; c < sizey; c++)
-                      *(uint32_t *)(cache_dst[cache_idx] + c * sstride) =
-                          *(uint32_t *)(cache_ptr[cache_idx] + c * bs);
-                  else
-                    for (c = 0; c < sizey; c++)
-                      memcpy(cache_dst[cache_idx] + c * sstride,
-                             cache_ptr[cache_idx] + c * bs, sizex);
-                }
+                // Copy the previously filtered block back into the frame,
+                // suppressing writes to protected samples while their filtered
+                // value may still be read as a neighbor.
+                int prev_off = (int)(cache_dst[cache_idx] - src_buffer);
+                int prev_dy = prev_off / sstride;
+                int prev_dx = prev_off - prev_dy * sstride;
+                clpf_protected_copy(cache_dst[cache_idx], sstride, cache_ptr[cache_idx], bs,
+                                    prev_dx, prev_dy,
+                                    min(bs, width - prev_dx), min(bs, height - prev_dy),
+                                    protect, frame->frame_num, plane != PLANE_Y);
               }
               cache_ptr[cache_idx] = cache + cache_idx * bs * bs;
               dst_buffer = cache_ptr[cache_idx] - ypos * bs - xpos;
@@ -1133,23 +1169,12 @@ void TEMPLATE(clpf_frame)(const yuv_frame_t *frame, const yuv_frame_t *org, cons
   // Copy remaining blocks into the frame
   for (cache_idx = 0; cache_idx < cache_blocks && cache_ptr[cache_idx];
        cache_idx++) {
-    if (sizeof(SAMPLE) == 2) {
-      for (c = 0; c < bs; c++) {
-        *(uint64_t *)(cache_dst[cache_idx] + c * sstride) =
-            *(uint64_t *)(cache_ptr[cache_idx] + c * bs);
-        if (bs == 8)
-          *(uint64_t *)(cache_dst[cache_idx] + c * sstride + 4) =
-              *(uint64_t *)(cache_ptr[cache_idx] + c * bs + 4);
-      }
-    } else {
-      for (c = 0; c < bs; c++)
-        if (bs == 4)
-          *(uint32_t *)(cache_dst[cache_idx] + c * sstride) =
-              *(uint32_t *)(cache_ptr[cache_idx] + c * bs);
-        else
-          *(uint64_t *)(cache_dst[cache_idx] + c * sstride) =
-              *(uint64_t *)(cache_ptr[cache_idx] + c * bs);
-    }
+    int off = (int)(cache_dst[cache_idx] - src_buffer);
+    int dy = off / sstride;
+    int dx = off - dy * sstride;
+    clpf_protected_copy(cache_dst[cache_idx], sstride, cache_ptr[cache_idx], bs,
+                        dx, dy, min(bs, width - dx), min(bs, height - dy),
+                        protect, frame->frame_num, plane != PLANE_Y);
   }
   thor_free(cache);
   thor_free(cache_ptr);

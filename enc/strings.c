@@ -354,6 +354,7 @@ enc_params *parse_config_params(int argc, char **argv)
   add_param_to_list(&list, "-bitdepth",              "8", ARG_INTEGER,  &params->bitdepth);  // Internal bitdepth (8, 10 or 12)
   add_param_to_list(&list, "-frame_bitdepth",        "8", ARG_INTEGER,  &params->frame_bitdepth);  // Bitdepth of frame buffers (8 or 16)
   add_param_to_list(&list, "-input_bitdepth",        "8", ARG_INTEGER,  &params->input_bitdepth);  // Bitdepth of input source (8, 10 or 12)
+  add_param_to_list(&list, "-protect",              NULL, ARG_FILENAME, &params->protectfilestr);
 
   /* Generate "argv" and "argc" for default parameters */
   default_argc = 1;
@@ -464,6 +465,9 @@ void delete_config_params(enc_params *params)
   if (params->statfilestr != NULL)
     free(params->statfilestr);
 
+  if (params->protectfilestr != NULL)
+    free(params->protectfilestr);
+
   free(params);
 }
 
@@ -551,5 +555,32 @@ void check_parameters(enc_params *params)
 
   if (params->bitdepth > 8) {
     params->frame_bitdepth = 16;
+  }
+
+  if (params->protectfilestr) {
+    /* Protected bitstreams only support the restricted feature set. */
+    if (params->bitdepth != 8 || params->input_bitdepth != 8 || params->frame_bitdepth != 8)
+      fatalerror("-protect only supports 8-bit input and internal bitdepth\n");
+    if (params->subsample != 420)
+      fatalerror("-protect only supports I420 (subsample 420)\n");
+    if (params->num_reorder_pics != 0)
+      fatalerror("-protect requires I/P coding (num_reorder_pics=0)\n");
+    if (params->interp_ref != 0)
+      fatalerror("-protect requires interp_ref=0\n");
+    if (params->enable_pb_split || params->enable_tb_split)
+      fatalerror("-protect requires PB/TB splitting to be disabled\n");
+    if (params->cfl_intra || params->cfl_inter)
+      fatalerror("-protect requires CFL to be disabled\n");
+    if (params->cdef)
+      fatalerror("-protect requires cdef=0\n");
+    if (params->bitrate > 0 || params->max_delta_qp)
+      fatalerror("-protect requires fixed QP (no rate control or delta QP)\n");
+    if (params->qp < 17 || params->qp > 51 || params->dqpI || params->dqpP)
+      fatalerror("-protect requires a fixed QP in the range 17..51\n");
+    /* Protected leaves alter neighbour coding state, so the speed-based split
+     * and SAD pruning heuristics (whose bookkeeping assumes the legacy block
+     * tree) can select a tree the decoder cannot reproduce.  Protected
+     * streams therefore always run the deterministic full RDO path. */
+    params->encoder_speed = 0;
   }
 }

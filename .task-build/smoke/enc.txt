@@ -1,0 +1,67 @@
+ENC MAP f=0 ones=0 start~end pos=241
+ENC MAP f=1 ones=8 start~end pos=151
+ENC PROT f=1 size=64 y=0 x=0
+ENC WSM f=1 size=64 y=0 x=0 this=1 pos=151
+ENC PROT f=1 size=32 y=0 x=0
+ENC WSM f=1 size=32 y=0 x=0 this=1 pos=153
+ENC PROT f=1 size=16 y=0 x=0
+ENC WSM f=1 size=16 y=0 x=0 this=1 pos=155
+ENC PROT f=1 size=8 y=8 x=0
+ENC LEAF f=1 y=8 x=0 endpos=458 len=285
+ENC PROT f=1 size=16 y=0 x=16
+ENC WSM f=1 size=16 y=0 x=16 this=1 pos=520
+ENC PROT f=1 size=8 y=8 x=24
+ENC LEAF f=1 y=8 x=24 endpos=1003 len=465
+ENC PROT f=1 size=32 y=32 x=0
+ENC WSM f=1 size=32 y=32 x=0 this=1 pos=1232
+ENC PROT f=1 size=16 y=48 x=0
+ENC WSM f=1 size=16 y=48 x=0 this=1 pos=1248
+ENC PROT f=1 size=8 y=48 x=0
+ENC LEAF f=1 y=48 x=0 endpos=1485 len=235
+ENC PROT f=1 size=16 y=48 x=16
+ENC WSM f=1 size=16 y=48 x=16 this=1 pos=1602
+ENC PROT f=1 size=8 y=48 x=24
+ENC LEAF f=1 y=48 x=24 endpos=2247 len=639
+ENC PROT f=1 size=32 y=0 x=32
+ENC WSM f=1 size=32 y=0 x=32 this=1 pos=2380
+ENC PROT f=1 size=16 y=0 x=48
+ENC WSM f=1 size=16 y=0 x=48 this=1 pos=3104
+ENC PROT f=1 size=8 y=8 x=48
+ENC LEAF f=1 y=8 x=48 endpos=3840 len=717
+ENC PROT f=1 size=32 y=32 x=32
+ENC WSM f=1 size=32 y=32 x=32 this=1 pos=4454
+ENC PROT f=1 size=16 y=48 x=48
+ENC WSM f=1 size=16 y=48 x=48 this=1 pos=6039
+ENC PROT f=1 size=8 y=48 x=48
+ENC LEAF f=1 y=48 x=48 endpos=6702 len=661
+ENC PROT f=1 size=64 y=0 x=64
+ENC WSM f=1 size=64 y=0 x=64 this=0 pos=7245
+ENC PROT f=1 size=32 y=0 x=64
+ENC WSM f=1 size=32 y=0 x=64 this=1 pos=7246
+ENC PROT f=1 size=16 y=0 x=64
+ENC WSM f=1 size=16 y=0 x=64 this=1 pos=7248
+ENC PROT f=1 size=8 y=8 x=72
+ENC LEAF f=1 y=8 x=72 endpos=7637 len=289
+ENC PB size=16 y=16 x=64 this=1 pos=7637
+ENC PB size=16 y=16 x=80 this=1 pos=7735
+ENC PB size=32 y=32 x=64 this=1 pos=7797
+ENC PROT f=1 size=32 y=32 x=64
+ENC WSM f=1 size=32 y=32 x=64 this=1 pos=7797
+ENC PB size=16 y=32 x=64 this=1 pos=7799
+ENC PB size=8 y=32 x=64 this=1 pos=7801
+ENC PB size=8 y=40 x=64 this=1 pos=7837
+ENC PB size=8 y=32 x=72 this=1 pos=7882
+ENC PB size=8 y=40 x=72 this=1 pos=7930
+ENC PROT f=1 size=16 y=48 x=64
+ENC WSM f=1 size=16 y=48 x=64 this=1 pos=7907
+ENC PROT f=1 size=8 y=48 x=72
+ENC LEAF f=1 y=48 x=72 endpos=8666 len=693
+ENC PB size=16 y=32 x=80 this=1 pos=8891
+ENC PB size=8 y=32 x=80 this=1 pos=8893
+ENC PB size=8 y=40 x=80 this=1 pos=8929
+ENC PB size=8 y=32 x=88 this=1 pos=8931
+ENC PB size=8 y=40 x=88 this=1 pos=8938
+ENC MAP f=2 ones=0 start~end pos=151
+ENC MAP f=3 ones=0 start~end pos=151
+ENC MAP f=4 ones=0 start~end pos=151
+ENC MAP f=5 ones=0 start~end pos=151

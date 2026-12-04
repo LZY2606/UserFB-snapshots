@@ -42,3 +42,11 @@ void read_mv(stream_t *stream,mv_t *mv,mv_t *mvp);
 void read_coeff(stream_t *stream,int16_t *coeff,int size);
 int read_block(decoder_info_t *decoder_info,stream_t *stream,block_info_dec_t *block_info,frame_type_t frame_type);
 
+/* Reads the per-frame protection bitmap (units_w*units_h bits) and grows the
+ * decoder-side map as frames arrive.  Returns non zero on truncation. */
+int read_protect_frame_map(decoder_info_t *decoder_info, stream_t *stream);
+
+/* Reads one protected 8x8 leaf, reconstructs it exactly in rec and fills the
+ * deblock record.  Returns non zero on any syntax/range/truncation error. */
+int decode_protect_leaf(decoder_info_t *decoder_info, stream_t *stream, int ypos, int xpos, int sub);
+

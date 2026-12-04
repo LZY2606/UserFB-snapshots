@@ -64,6 +64,8 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   decoder_info->frame_info.interp_ref = 0;
   read_frame_header(decoder_info, stream);
+  if (decoder_info->protect_enabled && read_protect_frame_map(decoder_info, stream))
+    return;
   decoder_info->bit_count.stat_frame_type = decoder_info->frame_info.frame_type;
   int qp = decoder_info->frame_info.qp;
   if (decoder_info->frame_info.frame_type != I_FRAME) {
@@ -126,7 +128,6 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       TEMPLATE(process_block_dec)(decoder_info, sb_size, yposY, xposY, sub);
     }
   }
-
   qp = decoder_info->frame_info.qp = decoder_info->frame_info.qpb;
 
   //Scale and store MVs in decode_frame()
@@ -140,10 +141,12 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
   }
 
   if (decoder_info->deblocking){
-    TEMPLATE(deblock_frame_y)(decoder_info->rec, decoder_info->deblock_data, width, height, qp, decoder_info->bitdepth);
+    TEMPLATE(deblock_frame_y)(decoder_info->rec, decoder_info->deblock_data, width, height, qp, decoder_info->bitdepth,
+                              decoder_info->protect_enabled ? &decoder_info->protect : NULL);
     if (decoder_info->subsample != 400) {
       int qpc = decoder_info->subsample != 444 ? chroma_qp[qp] : qp;
-      TEMPLATE(deblock_frame_uv)(decoder_info->rec, decoder_info->deblock_data, width, height, qpc, decoder_info->bitdepth);
+      TEMPLATE(deblock_frame_uv)(decoder_info->rec, decoder_info->deblock_data, width, height, qpc, decoder_info->bitdepth,
+                                 decoder_info->protect_enabled ? &decoder_info->protect : NULL);
     }
   }
 
@@ -188,12 +191,15 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       int enable_fb_flag = fb_size_log2 != 4;
       if (fb_size_log2 == 4)
         fb_size_log2 = 7;
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, enable_fb_flag, strength_y + (strength_y == 3), fb_size_log2, decoder_info->bitdepth, PLANE_Y, qp, enable_fb_flag ? clpf_bit : clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, enable_fb_flag, strength_y + (strength_y == 3), fb_size_log2, decoder_info->bitdepth, PLANE_Y, qp, enable_fb_flag ? clpf_bit : clpf_true,
+                           decoder_info->protect_enabled ? &decoder_info->protect : NULL);
     }
     if (strength_u)
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_u + (strength_u == 3), 4, decoder_info->bitdepth, PLANE_U, qp, clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_u + (strength_u == 3), 4, decoder_info->bitdepth, PLANE_U, qp, clpf_true,
+                           decoder_info->protect_enabled ? &decoder_info->protect : NULL);
     if (strength_v)
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_v + (strength_v == 3), 4, decoder_info->bitdepth, PLANE_V, qp, clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_v + (strength_v == 3), 4, decoder_info->bitdepth, PLANE_V, qp, clpf_true,
+                           decoder_info->protect_enabled ? &decoder_info->protect : NULL);
   }
 
   /* Sliding window operation for reference frame buffer by circular buffer */

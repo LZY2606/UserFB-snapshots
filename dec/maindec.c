@@ -123,6 +123,10 @@ int main(int argc, char** argv)
     initbits_dec(infile, &stream);
 
     decoder_info.stream = &stream;
+    decoder_info.protect_enabled = 0;
+    decoder_info.error = 0;
+    decoder_info.protect_cap_frames = 0;
+    protect_init(&decoder_info.protect);
 
     memset(&decoder_info.bit_count,0,sizeof(bit_count_t));
 
@@ -130,6 +134,14 @@ int main(int argc, char** argv)
     /* Read sequence header */
 
     read_sequence_header(&decoder_info, &stream);
+    if (decoder_info.error) {
+      fprintf(stderr, "Unsupported or corrupt stream header.\n");
+      protect_release(&decoder_info.protect);
+      fclose(infile);
+      if (outfile)
+        fclose(outfile);
+      return 1;
+    }
     width = decoder_info.width;
     height = decoder_info.height;
     if (decoder_info.qmtx) {
@@ -177,6 +189,14 @@ int main(int argc, char** argv)
     {
       decoder_info.frame_info.decode_order_frame_num = decode_frame_num;
       decode_frame(&decoder_info,rec);
+      if (decoder_info.error) {
+        fprintf(stderr, "Protected stream syntax error or truncated packet at frame %d.\n", decode_frame_num);
+        protect_release(&decoder_info.protect);
+        fclose(infile);
+        if (outfile)
+          fclose(outfile);
+        return 1;
+      }
       rec_buffer_idx = decoder_info.frame_info.display_frame_num%MAX_REORDER_BUFFER;
       rec_available[rec_buffer_idx]=1;
 
@@ -361,6 +381,7 @@ int main(int argc, char** argv)
 #if CDEF
     free(decoder_info.cdef);
 #endif
+    protect_release(&decoder_info.protect);
     if (infile)
       fclose(infile);
     if (outfile)

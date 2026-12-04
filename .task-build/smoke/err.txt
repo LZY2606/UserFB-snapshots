@@ -1,0 +1,8 @@
+LEAF y=8 x=0 left=8827
+LEAF y=8 x=24 left=8462
+LEAF y=48 x=0 left=7750
+LEAF y=48 x=24 left=7392
+LEAF y=8 x=48 left=5877
+LEAF y=48 x=48 left=2959
+LEAF y=8 x=72 left=1652
+Protected stream syntax error or truncated packet at frame 1.

@@ -48,7 +48,8 @@ COMMON_SOURCES = \
         common/common_block_hbd.c \
         common/inter_prediction_hbd.c \
         common/intra_prediction_hbd.c \
-        common/temporal_interp_hbd.c
+        common/temporal_interp_hbd.c \
+        common/protect.c
 
 
 ENCODER_SOURCES = \

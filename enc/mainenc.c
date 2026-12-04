@@ -121,6 +121,19 @@ int main(int argc, char **argv)
   }
   check_parameters(params);
 
+  /* Load and validate the protection map before any output file is created. */
+  protect_map_t protect_map;
+  protect_init(&protect_map);
+  if (params->protectfilestr) {
+    int perr = protect_load_file(params->protectfilestr, &protect_map);
+    if (perr != PROTECT_OK)
+      fatalerror("Could not read a valid THOR_PROTECT_V1 protection map.");
+    if (protect_map.width != params->width || protect_map.height != params->height)
+      fatalerror("Protection map dimensions do not match the coded frame size.");
+    if (protect_map.frames != params->num_frames)
+      fatalerror("Protection map frame count does not match -n.");
+  }
+
   /* Open files */
   if (!(infile = fopen(params->infilestr,"rb")))
   {
@@ -204,6 +217,7 @@ int main(int argc, char **argv)
   encoder_info.width = width;
   encoder_info.height = height;
   encoder_info.frame_info.max_clpf_strength = encoder_info.params->max_clpf_strength;
+  encoder_info.protect = params->protectfilestr ? &protect_map : NULL;
 
   encoder_info.deblock_data = (deblock_data_t *)malloc((height/MIN_PB_SIZE) * (width/MIN_PB_SIZE) * sizeof(deblock_data_t));
 
@@ -218,6 +232,11 @@ int main(int argc, char **argv)
 
   /* Write sequence header */ //TODO: Separate function for sequence header
   start_bits = get_bit_pos(&stream);
+  if (params->protectfilestr) {
+    /* Extension marker identifies a protected stream to the decoder. */
+    for (int mi = 0; mi < PROTECT_MAGIC_BYTES; mi++)
+      put_flc(8, protect_stream_magic[mi], &stream);
+  }
   write_sequence_header(&stream, params);
 
   end_bits = get_bit_pos(&stream);
@@ -699,6 +718,7 @@ int main(int argc, char **argv)
     delete_rate_control_per_sequence(&rc);
   }
 
+  protect_release(&protect_map);
   delete_config_params(params);
   return 0;
 }    

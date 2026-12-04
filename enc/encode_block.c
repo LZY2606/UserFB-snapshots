@@ -2397,6 +2397,299 @@ static const uint16_t iq_8x8[52] =
 192, 216, 242, 272, 305, 342, 384, 431, 484, 543, 610, 684,
 768, 862, 968, 1086, 1219, 1368, 1536, 1724, 1935, 2172 };
 
+/* ------------------------------------------------------------------ */
+/* Protected 8x8 leaf coding                                          */
+/* ------------------------------------------------------------------ */
+
+#define PROTECT_Y_SIZE 8
+#define PROTECT_C_SIZE 4
+#define PROTECT_Y_SAMPLES 64
+#define PROTECT_C_SAMPLES 16
+
+typedef struct
+{
+  protect_leaf_param_t param;
+  unsigned bits;
+  int valid;
+  int res_nonzero_y;
+  int res_nonzero_u;
+  int res_nonzero_v;
+} protect_candidate_t;
+
+static void protect_predict_intra(encoder_info_t *encoder_info, block_info_t *block_info,
+                                  intra_mode_t mode, SAMPLE *py, SAMPLE *pu, SAMPLE *pv)
+{
+  yuv_frame_t *rec = encoder_info->rec;
+  int yposY = block_info->block_pos.ypos;
+  int xposY = block_info->block_pos.xpos;
+  int yposC = yposY >> block_info->sub;
+  int xposC = xposY >> block_info->sub;
+  int bitdepth = encoder_info->params->bitdepth;
+  int sb_size = 1 << encoder_info->params->log2_sb_size;
+  int upright = get_upright_available(yposY, xposY, PROTECT_Y_SIZE, PROTECT_Y_SIZE,
+                                      encoder_info->width, encoder_info->height, sb_size);
+  int downleft = get_downleft_available(yposY, xposY, PROTECT_Y_SIZE, PROTECT_Y_SIZE,
+                                        encoder_info->width, encoder_info->height, sb_size);
+  SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE top_left;
+
+  TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->y[yposY * rec->stride_y + xposY],
+                              rec->stride_y, NULL, 0, 0, 0, yposY, xposY,
+                              PROTECT_Y_SIZE, upright, downleft, 0, bitdepth);
+  TEMPLATE(get_intra_prediction)(left, top, top_left, yposY, xposY,
+                                 PROTECT_Y_SIZE, py, PROTECT_Y_SIZE, mode, bitdepth);
+
+  TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->u[yposC * rec->stride_c + xposC],
+                              rec->stride_c, NULL, 0, 0, 0, yposC, xposC,
+                              PROTECT_C_SIZE, upright, downleft, 0, bitdepth);
+  TEMPLATE(get_intra_prediction)(left, top, top_left, yposC, xposC,
+                                 PROTECT_C_SIZE, pu, PROTECT_C_SIZE, mode, bitdepth);
+
+  TEMPLATE(make_top_and_left)(left, top, &top_left, &rec->v[yposC * rec->stride_c + xposC],
+                              rec->stride_c, NULL, 0, 0, 0, yposC, xposC,
+                              PROTECT_C_SIZE, upright, downleft, 0, bitdepth);
+  TEMPLATE(get_intra_prediction)(left, top, top_left, yposC, xposC,
+                                 PROTECT_C_SIZE, pv, PROTECT_C_SIZE, mode, bitdepth);
+
+  thor_free(left - 1);
+  thor_free(top - 1);
+}
+
+static void protect_predict_inter(encoder_info_t *encoder_info, block_info_t *block_info,
+                                  int ref_idx, mv_t mv, SAMPLE *py, SAMPLE *pu, SAMPLE *pv)
+{
+  int slot = encoder_info->frame_info.ref_array[ref_idx];
+  yuv_frame_t *ref = slot >= 0 ? encoder_info->ref[slot] : encoder_info->interp_frames[0];
+  int sign = ref->frame_num > encoder_info->rec->frame_num;
+  mv_t mvs[4];
+  for (int i = 0; i < 4; i++)
+    mvs[i] = mv;
+  TEMPLATE(get_inter_prediction_yuv)(ref, py, pu, pv, &block_info->block_pos, mvs, sign,
+                                     encoder_info->width, encoder_info->height, 0, 0,
+                                     encoder_info->params->bitdepth);
+}
+
+static int protect_compute_residuals(const SAMPLE *orig, const SAMPLE *pred, int n,
+                                     int16_t *res, int *nonzero)
+{
+  int i;
+  *nonzero = 0;
+  for (i = 0; i < n; i++) {
+    int r = (int)orig[i] - (int)pred[i];
+    if (!protect_residual_valid(r) || !protect_recon_valid(pred[i], r))
+      return 0;
+    res[i] = (int16_t)r;
+    *nonzero |= (r != 0);
+  }
+  return 1;
+}
+
+static unsigned protect_residual_bits(const int16_t *ry, const int16_t *ru, const int16_t *rv)
+{
+  unsigned bits = 0;
+  int i;
+  for (i = 0; i < PROTECT_Y_SAMPLES; i++)
+    bits += protect_se_bits(ry[i]);
+  for (i = 0; i < PROTECT_C_SAMPLES; i++)
+    bits += protect_se_bits(ru[i]);
+  for (i = 0; i < PROTECT_C_SAMPLES; i++)
+    bits += protect_se_bits(rv[i]);
+  return bits;
+}
+
+/* Candidate ordering for equal bit counts: intra first, then mode, then ref,
+ * then MV vertical then horizontal, all increasing. */
+static int protect_candidate_key_less(const protect_candidate_t *a, const protect_candidate_t *b)
+{
+  if (a->param.is_inter != b->param.is_inter)
+    return a->param.is_inter < b->param.is_inter;
+  if (!a->param.is_inter)
+    return a->param.intra_mode < b->param.intra_mode;
+  if (a->param.ref_idx != b->param.ref_idx)
+    return a->param.ref_idx < b->param.ref_idx;
+  if (a->param.mv.y != b->param.mv.y)
+    return a->param.mv.y < b->param.mv.y;
+  return a->param.mv.x < b->param.mv.x;
+}
+
+/* Encodes one protected 8x8 leaf.  Writes the protected syntax into the real
+ * stream, fills the compact reconstructed block (exact original samples) and
+ * records the real prediction type and residual flags for deblocking. */
+static int encode_protect_leaf(encoder_info_t *encoder_info, block_info_t *block_info)
+{
+  frame_info_t *frame_info = &encoder_info->frame_info;
+  yuv_block_t *org_block = block_info->org_block;
+  yuv_block_t *rec_block = block_info->rec_block;
+  stream_t *stream = encoder_info->stream;
+  double lambda = block_info->lambda;
+  const int is_p = frame_info->frame_type == P_FRAME;
+
+  SAMPLE *py = (SAMPLE *)thor_alloc(MAX_SB_SIZE * MAX_SB_SIZE * sizeof(SAMPLE), 32);
+  SAMPLE *pu = (SAMPLE *)thor_alloc((MAX_SB_SIZE * MAX_SB_SIZE >> 2 * block_info->sub) * sizeof(SAMPLE), 32);
+  SAMPLE *pv = (SAMPLE *)thor_alloc((MAX_SB_SIZE * MAX_SB_SIZE >> 2 * block_info->sub) * sizeof(SAMPLE), 32);
+  int16_t *ry = (int16_t *)thor_alloc(PROTECT_Y_SAMPLES * sizeof(int16_t), 32);
+  int16_t *ru = (int16_t *)thor_alloc(PROTECT_C_SAMPLES * sizeof(int16_t), 32);
+  int16_t *rv = (int16_t *)thor_alloc(PROTECT_C_SAMPLES * sizeof(int16_t), 32);
+  int16_t *best_ry = (int16_t *)thor_alloc(PROTECT_Y_SAMPLES * sizeof(int16_t), 32);
+  int16_t *best_ru = (int16_t *)thor_alloc(PROTECT_C_SAMPLES * sizeof(int16_t), 32);
+  int16_t *best_rv = (int16_t *)thor_alloc(PROTECT_C_SAMPLES * sizeof(int16_t), 32);
+
+  protect_candidate_t best;
+  int have_best = 0;
+  memset(&best, 0, sizeof(best));
+
+  /* Intra candidates: every mode signaled as available in the frame header. */
+  int mode;
+  for (mode = MODE_DC; mode < (intra_mode_t)frame_info->num_intra_modes && mode < MAX_NUM_INTRA_MODES; mode++) {
+    protect_candidate_t cand;
+    memset(&cand, 0, sizeof(cand));
+    cand.param.is_inter = 0;
+    cand.param.intra_mode = mode;
+    protect_predict_intra(encoder_info, block_info, (intra_mode_t)mode, py, pu, pv);
+    int nz_y, nz_u, nz_v;
+    if (!protect_compute_residuals(org_block->y, py, PROTECT_Y_SAMPLES, ry, &nz_y) ||
+        !protect_compute_residuals(org_block->u, pu, PROTECT_C_SAMPLES, ru, &nz_u) ||
+        !protect_compute_residuals(org_block->v, pv, PROTECT_C_SAMPLES, rv, &nz_v))
+      continue;
+    cand.valid = 1;
+    cand.bits = 1 + 4 + protect_residual_bits(ry, ru, rv);
+    cand.res_nonzero_y = nz_y;
+    cand.res_nonzero_u = nz_u;
+    cand.res_nonzero_v = nz_v;
+    if (!have_best || cand.bits < best.bits ||
+        (cand.bits == best.bits && protect_candidate_key_less(&cand, &best))) {
+      best = cand;
+      memcpy(best_ry, ry, PROTECT_Y_SAMPLES * sizeof(int16_t));
+      memcpy(best_ru, ru, PROTECT_C_SAMPLES * sizeof(int16_t));
+      memcpy(best_rv, rv, PROTECT_C_SAMPLES * sizeof(int16_t));
+      have_best = 1;
+    }
+  }
+
+  /* Inter candidates: the real motion search for each available L0 reference. */
+  if (is_p) {
+    int ref_idx;
+    for (ref_idx = 0; ref_idx < frame_info->num_ref; ref_idx++) {
+      int slot = frame_info->ref_array[ref_idx];
+      if (slot < 0)
+        continue;
+      yuv_frame_t *ref = encoder_info->ref[slot];
+      int sign = ref->frame_num > encoder_info->rec->frame_num;
+      mv_t mvp = TEMPLATE(get_mv_pred)(block_info->block_pos.ypos, block_info->block_pos.xpos,
+                                       encoder_info->width, encoder_info->height,
+                                       block_info->block_pos.size, block_info->block_pos.size,
+                                       1 << encoder_info->params->log2_sb_size,
+                                       ref_idx, encoder_info->deblock_data);
+      add_mvcandidate(&mvp, frame_info->mvcand[ref_idx], frame_info->mvcand_num + ref_idx,
+                      frame_info->mvcand_mask + ref_idx);
+      block_info->mvp = mvp;
+      mv_t mv_center = mvp;
+      mv_t mv_all[4][4];
+      search_inter_prediction_params(org_block->y, ref, &block_info->block_pos, &mv_center, &mvp,
+                                     mv_all[0], PART_NONE, sqrt(lambda), encoder_info->params, sign,
+                                     encoder_info->width, encoder_info->height,
+                                     frame_info->mvcand[ref_idx],
+                                     frame_info->mvcand_num + ref_idx, 0);
+      for (int ci = 0; ci < 4; ci++)
+        add_mvcandidate(mv_all[0] + ci, frame_info->mvcand[ref_idx],
+                        frame_info->mvcand_num + ref_idx, frame_info->mvcand_mask + ref_idx);
+      mv_t mv = mv_all[0][0];
+      if (!protect_mv_valid(mv.x, mv.y))
+        continue;
+
+      protect_candidate_t cand;
+      memset(&cand, 0, sizeof(cand));
+      cand.param.is_inter = 1;
+      cand.param.ref_idx = ref_idx;
+      cand.param.mv = mv;
+      protect_predict_inter(encoder_info, block_info, ref_idx, mv, py, pu, pv);
+      int nz_y, nz_u, nz_v;
+      if (!protect_compute_residuals(org_block->y, py, PROTECT_Y_SAMPLES, ry, &nz_y) ||
+          !protect_compute_residuals(org_block->u, pu, PROTECT_C_SAMPLES, ru, &nz_u) ||
+          !protect_compute_residuals(org_block->v, pv, PROTECT_C_SAMPLES, rv, &nz_v))
+        continue;
+      cand.valid = 1;
+      cand.bits = 1 + 2 + protect_se_bits(mv.x) + protect_se_bits(mv.y) +
+                  protect_residual_bits(ry, ru, rv);
+      cand.res_nonzero_y = nz_y;
+      cand.res_nonzero_u = nz_u;
+      cand.res_nonzero_v = nz_v;
+      if (!have_best || cand.bits < best.bits ||
+          (cand.bits == best.bits && protect_candidate_key_less(&cand, &best))) {
+        best = cand;
+        memcpy(best_ry, ry, PROTECT_Y_SAMPLES * sizeof(int16_t));
+        memcpy(best_ru, ru, PROTECT_C_SAMPLES * sizeof(int16_t));
+        memcpy(best_rv, rv, PROTECT_C_SAMPLES * sizeof(int16_t));
+        have_best = 1;
+      }
+    }
+  }
+
+  if (!have_best || !best.valid)
+    fatalerror("No legal prediction candidate for protected block.");
+
+  int nbits = write_protect_leaf(stream, encoder_info, block_info, &best.param,
+                                 best_ry, best_ru, best_rv);
+  if (nbits < 0)
+    fatalerror("Failed to write protected block syntax.");
+
+  /* Reconstruct with the same prediction and exact residuals: the result is
+   * the original sample for every position. */
+  if (!best.param.is_inter)
+    protect_predict_intra(encoder_info, block_info, (intra_mode_t)best.param.intra_mode, py, pu, pv);
+  else
+    protect_predict_inter(encoder_info, block_info, best.param.ref_idx, best.param.mv, py, pu, pv);
+
+  for (int i = 0; i < PROTECT_Y_SAMPLES; i++)
+    rec_block->y[i] = (SAMPLE)(py[i] + best_ry[i]);
+  for (int i = 0; i < PROTECT_C_SAMPLES; i++) {
+    rec_block->u[i] = (SAMPLE)(pu[i] + best_ru[i]);
+    rec_block->v[i] = (SAMPLE)(pv[i] + best_rv[i]);
+  }
+
+  /* Deblock records keep the real prediction type and residual flags. */
+  block_param_t *bp = &block_info->block_param;
+  memset(bp, 0, sizeof(*bp));
+  bp->tb_param = 0;
+  bp->tb_split = 0;
+  bp->pb_part = PART_NONE;
+  bp->cbp.y = best.res_nonzero_y;
+  bp->cbp.u = best.res_nonzero_u;
+  bp->cbp.v = best.res_nonzero_v;
+  if (!best.param.is_inter) {
+    bp->mode = MODE_INTRA;
+    bp->intra_mode = (intra_mode_t)best.param.intra_mode;
+    bp->ref_idx0 = bp->ref_idx1 = 0;
+    bp->dir = -1;
+    for (int i = 0; i < 4; i++) {
+      bp->mv_arr0[i].x = bp->mv_arr0[i].y = 0;
+      bp->mv_arr1[i].x = bp->mv_arr1[i].y = 0;
+    }
+  }
+  else {
+    bp->mode = MODE_INTER;
+    bp->ref_idx0 = bp->ref_idx1 = best.param.ref_idx;
+    bp->dir = 0;
+    for (int i = 0; i < 4; i++) {
+      bp->mv_arr0[i] = best.param.mv;
+      bp->mv_arr1[i] = best.param.mv;
+    }
+  }
+
+  thor_free(py);
+  thor_free(pu);
+  thor_free(pv);
+  thor_free(ry);
+  thor_free(ru);
+  thor_free(rv);
+  thor_free(best_ry);
+  thor_free(best_ru);
+  thor_free(best_rv);
+
+  /* Protected blocks are lossless so distortion is zero; cost follows bits. */
+  return (int)(lambda * nbits + 0.5);
+}
 
 int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int xpos,int qp,int sub){
 
@@ -2432,6 +2725,16 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
   block_context_t block_context;
   block_info_t *block_info = thor_alloc(sizeof(block_info_t), 32);
   block_param_t *block_param = thor_alloc(sizeof(block_param_t), 32);
+  if (encoder_info->protect) {
+    /* Protected runs reuse these scratch blocks across the forced 8x8 tree and
+     * the shared filter gating reads their fully-defined state, so start from
+     * a clean slate instead of whatever the heap previously held. */
+    memset(org_block, 0, sizeof(*org_block));
+    memset(rec_block, 0, sizeof(*rec_block));
+    memset(rec_block_best, 0, sizeof(*rec_block_best));
+    memset(block_info, 0, sizeof(*block_info));
+    memset(block_param, 0, sizeof(*block_param));
+  }
 
   block_info->org_block = org_block;
   block_info->rec_block = rec_block;
@@ -2500,6 +2803,48 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
       thor_free(rec_block_best);
       return cost;
     }
+  }
+
+  if (encoder_info->protect &&
+      protect_luma_block_any(encoder_info->protect, encoder_info->frame_info.frame_num, xpos, ypos, size)) {
+    /* Protected nodes are forced down to the 8x8 leaf level.  This applies to
+     * partial nodes at the frame boundary too: protection only ever covers
+     * full 8x8 units, so the protected subtrees are always square and the
+     * remaining subtrees take their normal (possibly rectangular) path.
+     * Nodes above 8x8 keep the original split syntax; only the protected leaf
+     * uses the lossless syntax, and tried branches are never written because
+     * this path commits immediately and frees its scratch state on return. */
+    if (size == MIN_BLOCK_SIZE) {
+      block_info->final_encode = 1;
+      cost = encode_protect_leaf(encoder_info, block_info);
+
+      /* Make the exact reconstruction available before the next leaf predicts. */
+      copy_block_to_frame(encoder_info->rec, rec_block, &block_info->block_pos);
+      copy_deblock_data(encoder_info, block_info);
+
+      thor_free(block_info);
+      thor_free(block_param);
+      thor_free(org_block);
+      thor_free(rec_block);
+      thor_free(rec_block_best);
+      return cost;
+    }
+
+    new_size = size / 2;
+    split_flag = 1;
+    write_super_mode(stream, encoder_info, block_info, block_param, split_flag, encode_this_size);
+    cost_small = 0;
+    cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+0*new_size,xpos+0*new_size,qp,sub);
+    cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+0*new_size,qp,sub);
+    cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+0*new_size,xpos+1*new_size,qp,sub);
+    cost_small += TEMPLATE(process_block)(encoder_info,new_size,ypos+1*new_size,xpos+1*new_size,qp,sub);
+
+    thor_free(block_info);
+    thor_free(block_param);
+    thor_free(org_block);
+    thor_free(rec_block);
+    thor_free(rec_block_best);
+    return cost_small;
   }
 
   if (encode_smaller_size && !top_down){

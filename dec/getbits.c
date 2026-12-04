@@ -64,6 +64,9 @@ int initbits_dec(FILE *infile, stream_t *str)
      | frame_bytes_buf[2] << 8 | frame_bytes_buf[3];
   }
   str->length = length;
+  str->total_bits = length * 8u;
+  str->bits_consumed = 0;
+  str->underrun = 0;
 
   return ret;
 }
@@ -98,6 +101,8 @@ int fillbfr(stream_t *str)
     }
     else
     {
+      /* No real payload remains.  The legacy implementation zero fills the
+       * buffer so trailing alignment bits read as zero. */
       str->inbfr <<= (32 - str->incnt);
       str->incnt = 32;
     }
@@ -120,12 +125,14 @@ unsigned int getbits(stream_t *str, int n)
       str->inbfr = (str->inbfr << 8) | k;
       str->incnt = str->incnt - n + 8;
       str->bitcnt += n;
+      str->bits_consumed += n;
       return (((l << shift) | (k >> (8-shift))) & msk[n]);
     }
   }
 
   str->incnt -= n;
   str->bitcnt += n;
+  str->bits_consumed += n;
   return ((str->inbfr >> str->incnt) & msk[n]);
 }
 
@@ -137,6 +144,7 @@ unsigned int getbits1(stream_t *str)
   }
   str->incnt--;
   str->bitcnt++;
+  str->bits_consumed++;
   return ((str->inbfr >> str->incnt) & 1);
 }
 
@@ -159,5 +167,16 @@ int flushbits(stream_t *str, int n)
 {
   str->incnt -= n;
   str->bitcnt += n;
+  str->bits_consumed += n;
   return 0;
+}
+
+int stream_bits_left(const stream_t *str)
+{
+  /* Best-effort remaining payload estimate.  The VLC reader pre-fetches a
+   * windowed buffer, so callers must not treat this as an authoritative hard
+   * bound; protected syntax relies on its own range/state validation instead. */
+  if (str->underrun)
+    return 0;
+  return (int)(str->total_bits - str->bits_consumed);
 }

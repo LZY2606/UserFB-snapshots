@@ -36,6 +36,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "getvlc.h"
 #include "common_block.h"
 #include "inter_prediction.h"
+#include "intra_prediction.h"
+#include "protect.h"
 
 extern int zigzag16[16];
 extern int zigzag64[64];
@@ -47,7 +49,22 @@ int YPOS, XPOS;
 #define TEMPLATE(func) (decoder_info->bitdepth == 8 ? func ## _lbd : func ## _hbd)
 
 void read_sequence_header(decoder_info_t *decoder_info, stream_t *stream) {
-  decoder_info->width = get_flc(16, stream);
+  unsigned int width_field = get_flc(16, stream);
+  if (width_field == 0) {
+    /* A legal legacy stream can never have zero width, so a leading zero
+     * word introduces the extension marker 00 00 54 4c 01. */
+    unsigned int b3 = get_flc(8, stream);
+    unsigned int b4 = get_flc(8, stream);
+    unsigned int b5 = get_flc(8, stream);
+    if (b3 != 0x54 || b4 != 0x4c || b5 != 0x01) {
+      fprintf(stderr, "Unknown stream extension version.\n");
+      decoder_info->error = 1;
+      return;
+    }
+    decoder_info->protect_enabled = 1;
+    width_field = get_flc(16, stream);
+  }
+  decoder_info->width = width_field;
   decoder_info->height = get_flc(16, stream);
   decoder_info->log2_sb_size = get_flc(3, stream);
   decoder_info->log2_sb_size = clip(decoder_info->log2_sb_size, log2i(MIN_BLOCK_SIZE), log2i(MAX_SB_SIZE));
@@ -770,4 +787,290 @@ int read_block(decoder_info_t *decoder_info,stream_t *stream,block_info_dec_t *b
   decoder_info->bit_count.size[stat_frame_type][log2i(size)-3] += (bwidth/MIN_BLOCK_SIZE * bheight/MIN_BLOCK_SIZE);
   decoder_info->bit_count.size_and_mode[stat_frame_type][log2i(size)-3][mode] += (bwidth/MIN_BLOCK_SIZE * bheight/MIN_BLOCK_SIZE);
   return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Protected extension syntax                                         */
+/* ------------------------------------------------------------------ */
+
+static unsigned int pget(decoder_info_t *di, stream_t *s, int n)
+{
+  (void)di;
+  return get_flc(n, s);
+}
+
+typedef struct
+{
+  stream_t *s;
+  int error;
+} prot_reader_t;
+
+static unsigned int prot_read(void *ctx, int n)
+{
+  prot_reader_t *r = (prot_reader_t *)ctx;
+  (void)r;
+  return get_flc(n, r->s);
+}
+
+static int read_se(decoder_info_t *di, stream_t *s, prot_reader_t *rd)
+{
+  int value = protect_se_decode(prot_read, rd, &rd->error);
+  (void)s;
+  if (rd->error)
+    di->error = 1;
+  return value;
+}
+
+int read_protect_frame_map(decoder_info_t *decoder_info, stream_t *stream)
+{
+  protect_map_t *map = &decoder_info->protect;
+  int units = (decoder_info->width / 8) * (decoder_info->height / 8);
+  int frame = decoder_info->frame_info.display_frame_num;
+  int i;
+
+  if (!decoder_info->protect_enabled || units <= 0)
+    return 1;
+
+  if (map->units == NULL) {
+    protect_init(map);
+    map->width = decoder_info->width;
+    map->height = decoder_info->height;
+    map->units_w = decoder_info->width / 8;
+    map->units_h = decoder_info->height / 8;
+    map->frames = 0;
+    decoder_info->protect_cap_frames = 8;
+    map->units = (uint8_t *)malloc((size_t)decoder_info->protect_cap_frames * units);
+    if (!map->units) {
+      decoder_info->error = 1;
+      return 1;
+    }
+  }
+
+  if (frame >= decoder_info->protect_cap_frames) {
+    int new_cap = decoder_info->protect_cap_frames * 2;
+    uint8_t *grown = (uint8_t *)realloc(map->units, (size_t)new_cap * units);
+    if (!grown) {
+      decoder_info->error = 1;
+      return 1;
+    }
+    map->units = grown;
+    decoder_info->protect_cap_frames = new_cap;
+  }
+
+  for (i = 0; i < units; i++) {
+    map->units[(size_t)frame * units + i] = (uint8_t)get_flc(1, stream);
+  }
+  if (frame >= map->frames)
+    map->frames = frame + 1;
+  return 0;
+}
+
+/* Intra prediction for a protected leaf, reading the current reconstruction
+ * of already coded neighbors exactly like the legacy decoder. */
+static void protect_dec_intra(decoder_info_t *di, int ypos, int xpos, int sub,
+                              intra_mode_t mode, SAMPLE *py, SAMPLE *pu, SAMPLE *pv)
+{
+  yuv_frame_t *rec = di->rec;
+  int yc = ypos >> sub, xc = xpos >> sub;
+  int sb_size = 1 << di->log2_sb_size;
+  int upright = get_upright_available(ypos, xpos, 8, 8, di->width, di->height, sb_size);
+  int downleft = get_downleft_available(ypos, xpos, 8, 8, di->width, di->height, sb_size);
+  SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+  SAMPLE top_left;
+
+/* Protected streams are 8-bit only, so the extension uses the explicit
+ * low-bitdepth prediction entry points. */
+  make_top_and_left_lbd(left, top, &top_left, &rec->y[ypos * rec->stride_y + xpos],
+                              rec->stride_y, NULL, 0, 0, 0, ypos, xpos, 8,
+                              upright, downleft, 0, di->bitdepth);
+  get_intra_prediction_lbd(left, top, top_left, ypos, xpos, 8, py, 8, mode, di->bitdepth);
+
+  make_top_and_left_lbd(left, top, &top_left, &rec->u[yc * rec->stride_c + xc],
+                              rec->stride_c, NULL, 0, 0, 0, yc, xc, 4,
+                              upright, downleft, 0, di->bitdepth);
+  get_intra_prediction_lbd(left, top, top_left, yc, xc, 4, pu, 4, mode, di->bitdepth);
+
+  make_top_and_left_lbd(left, top, &top_left, &rec->v[yc * rec->stride_c + xc],
+                              rec->stride_c, NULL, 0, 0, 0, yc, xc, 4,
+                              upright, downleft, 0, di->bitdepth);
+  get_intra_prediction_lbd(left, top, top_left, yc, xc, 4, pv, 4, mode, di->bitdepth);
+
+  thor_free(left - 1);
+  thor_free(top - 1);
+}
+
+static void protect_dec_inter(decoder_info_t *di, int ypos, int xpos, int ref_idx, mv_t mv,
+                              SAMPLE *py, SAMPLE *pu, SAMPLE *pv)
+{
+  int slot = di->frame_info.ref_array[ref_idx];
+  yuv_frame_t *ref = slot >= 0 ? di->ref[slot] : di->interp_frames[0];
+  int sign = ref->frame_num > di->rec->frame_num;
+  block_pos_t bp;
+  mv_t mvs[4];
+  int i;
+  memset(&bp, 0, sizeof(bp));
+  bp.size = 8;
+  bp.bwidth = bp.bheight = 8;
+  bp.sb_size = 1 << di->log2_sb_size;
+  bp.xpos = xpos;
+  bp.ypos = ypos;
+  for (i = 0; i < 4; i++)
+    mvs[i] = mv;
+  get_inter_prediction_yuv_lbd(ref, py, pu, pv, &bp, mvs, sign,
+                                     di->width, di->height, 0, 0, di->bitdepth);
+}
+
+static void protect_deblock_fill(decoder_info_t *di, int ypos, int xpos,
+                                 block_mode_t mode, const cbp_t *cbp, int ref_idx, mv_t mv)
+{
+  int block_posy = ypos / MIN_PB_SIZE;
+  int block_posx = xpos / MIN_PB_SIZE;
+  int block_stride = di->width / MIN_PB_SIZE;
+  int m, n;
+  for (m = 0; m < 8 / MIN_PB_SIZE; m++) {
+    for (n = 0; n < 8 / MIN_PB_SIZE; n++) {
+      int block_index = (block_posy + m) * block_stride + (block_posx + n);
+      di->deblock_data[block_index].cbp = *cbp;
+      di->deblock_data[block_index].tb_split = 0;
+      di->deblock_data[block_index].pb_part = PART_NONE;
+      di->deblock_data[block_index].size = 8;
+      di->deblock_data[block_index].mode = mode;
+      di->deblock_data[block_index].inter_pred.mv0 = mv;
+      di->deblock_data[block_index].inter_pred.mv1 = mv;
+      di->deblock_data[block_index].inter_pred.ref_idx0 = ref_idx;
+      di->deblock_data[block_index].inter_pred.ref_idx1 = ref_idx;
+      di->deblock_data[block_index].inter_pred.bipred_flag = 0;
+    }
+  }
+}
+
+int decode_protect_leaf(decoder_info_t *decoder_info, stream_t *stream, int ypos, int xpos, int sub)
+{
+  prot_reader_t rd;
+  rd.s = stream;
+  rd.error = 0;
+
+  SAMPLE *py = (SAMPLE *)thor_alloc(64 * sizeof(SAMPLE), 32);
+  SAMPLE *pu = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  SAMPLE *pv = (SAMPLE *)thor_alloc(16 * sizeof(SAMPLE), 32);
+  int16_t ry[64], ru[16], rv[16];
+  int i;
+  block_mode_t mode;
+  intra_mode_t intra_mode = MODE_DC;
+  int ref_idx = 0;
+  mv_t mv;
+  mv.x = mv.y = 0;
+  cbp_t cbp;
+  cbp.y = cbp.u = cbp.v = 0;
+
+  int is_inter = pget(decoder_info, stream, 1);
+  if (decoder_info->error)
+    goto fail;
+
+  if (!is_inter) {
+    mode = MODE_INTRA;
+    intra_mode = (intra_mode_t)pget(decoder_info, stream, 4);
+    if (decoder_info->error)
+      goto fail;
+    if ((int)intra_mode >= decoder_info->frame_info.num_intra_modes ||
+        (int)intra_mode >= MAX_NUM_INTRA_MODES) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    protect_dec_intra(decoder_info, ypos, xpos, sub, intra_mode, py, pu, pv);
+  }
+  else {
+    if (decoder_info->frame_info.frame_type == I_FRAME) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    mode = MODE_INTER;
+    ref_idx = pget(decoder_info, stream, 2);
+    if (decoder_info->error)
+      goto fail;
+    if (ref_idx >= decoder_info->frame_info.num_ref) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    if (decoder_info->frame_info.ref_array[ref_idx] < 0) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    mv.x = read_se(decoder_info, stream, &rd); /* Horizontal first */
+    mv.y = read_se(decoder_info, stream, &rd);
+    if (decoder_info->error)
+      goto fail;
+    if (!protect_mv_valid(mv.x, mv.y)) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    protect_dec_inter(decoder_info, ypos, xpos, ref_idx, mv, py, pu, pv);
+  }
+
+  /* Exact residuals in Y, U, V raster order. */
+  for (i = 0; i < 64; i++) {
+    ry[i] = (int16_t)read_se(decoder_info, stream, &rd);
+    if (decoder_info->error)
+      goto fail;
+    if (!protect_residual_valid(ry[i])) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    cbp.y |= (ry[i] != 0);
+  }
+  for (i = 0; i < 16; i++) {
+    ru[i] = (int16_t)read_se(decoder_info, stream, &rd);
+    if (decoder_info->error)
+      goto fail;
+    if (!protect_residual_valid(ru[i])) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    cbp.u |= (ru[i] != 0);
+  }
+  for (i = 0; i < 16; i++) {
+    rv[i] = (int16_t)read_se(decoder_info, stream, &rd);
+    if (decoder_info->error)
+      goto fail;
+    if (!protect_residual_valid(rv[i])) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    cbp.v |= (rv[i] != 0);
+  }
+
+  /* Reconstruct and validate every sample before committing it. */
+  yuv_frame_t *rec = decoder_info->rec;
+  for (i = 0; i < 64; i++) {
+    int yy = i / 8, xx = i % 8;
+    if (!protect_recon_valid(py[i], ry[i])) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    rec->y[(ypos + yy) * rec->stride_y + (xpos + xx)] = (SAMPLE)(py[i] + ry[i]);
+  }
+  for (i = 0; i < 16; i++) {
+    int yy = i / 4, xx = i % 4;
+    int yc = ypos >> sub, xc = xpos >> sub;
+    if (!protect_recon_valid(pu[i], ru[i]) || !protect_recon_valid(pv[i], rv[i])) {
+      decoder_info->error = 1;
+      goto fail;
+    }
+    rec->u[(yc + yy) * rec->stride_c + (xc + xx)] = (SAMPLE)(pu[i] + ru[i]);
+    rec->v[(yc + yy) * rec->stride_c + (xc + xx)] = (SAMPLE)(pv[i] + rv[i]);
+  }
+
+  protect_deblock_fill(decoder_info, ypos, xpos, mode, &cbp, ref_idx, mv);
+
+  thor_free(py);
+  thor_free(pu);
+  thor_free(pv);
+  return 0;
+
+fail:
+  thor_free(py);
+  thor_free(pu);
+  thor_free(pv);
+  return 1;
 }

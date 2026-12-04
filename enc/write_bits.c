@@ -40,6 +40,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "putvlc.h"
 #include "transform.h"
 #include "common_block.h"
+#include "write_bits.h"
 
 extern int zigzag16[16];
 extern int zigzag64[64];
@@ -597,4 +598,71 @@ int write_block(stream_t *stream,encoder_info_t *encoder_info, block_info_t *blo
   end_bits = get_bit_pos(stream);
 
   return (end_bits - start_bits);
+}
+
+/* Write one signed Exp-Golomb code word as defined for protected syntax. */
+static void put_se(int r, stream_t *stream)
+{
+  unsigned code = protect_se_codeword(r);
+  unsigned total = protect_se_bits(r);
+  unsigned leading = (total - 1) / 2; /* floor(log2(u + 1)) */
+  if (leading)
+    put_flc(leading, 0, stream); /* Leading zeros */
+  put_flc(leading + 1, code, stream);
+}
+
+void write_protect_frame_map(stream_t *stream, encoder_info_t *enc_info)
+{
+  const protect_map_t *map = enc_info->protect;
+  int frame = enc_info->frame_info.frame_num;
+  int uy, ux;
+  for (uy = 0; uy < map->units_h; uy++)
+    for (ux = 0; ux < map->units_w; ux++)
+      put_flc(1, protect_unit_get(map, frame, uy, ux), stream);
+}
+
+int write_protect_leaf(stream_t *stream, encoder_info_t *enc_info,
+                       block_info_t *block_info, const protect_leaf_param_t *pl,
+                       const int16_t *res_y, const int16_t *res_u, const int16_t *res_v)
+{
+  int start_bits, i;
+  const int sub = block_info->sub;
+  (void)enc_info;
+
+  if (pl->is_inter) {
+    if (!protect_mv_valid(pl->mv.x, pl->mv.y))
+      return -1;
+  }
+  else if (pl->intra_mode < 0 || pl->intra_mode >= MAX_NUM_INTRA_MODES) {
+    return -1;
+  }
+  for (i = 0; i < 64; i++)
+    if (!protect_residual_valid(res_y[i]))
+      return -1;
+  for (i = 0; i < 16; i++)
+    if (!protect_residual_valid(res_u[i]) || !protect_residual_valid(res_v[i]))
+      return -1;
+
+  start_bits = get_bit_pos(stream);
+
+  put_flc(1, pl->is_inter, stream);
+  if (!pl->is_inter) {
+    put_flc(4, pl->intra_mode, stream);
+  }
+  else {
+    put_flc(2, pl->ref_idx, stream);
+    /* Horizontal first, then vertical, quarter luma pixel units. */
+    put_se(pl->mv.x, stream);
+    put_se(pl->mv.y, stream);
+  }
+
+  for (i = 0; i < 64; i++)
+    put_se(res_y[i], stream);
+  for (i = 0; i < 16; i++)
+    put_se(res_u[i], stream);
+  for (i = 0; i < 16; i++)
+    put_se(res_v[i], stream);
+
+  (void)sub;
+  return get_bit_pos(stream) - start_bits;
 }

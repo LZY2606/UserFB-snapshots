@@ -633,6 +633,33 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
   TEMPLATE(find_block_contexts)(yposY, xposY, height, width, size, decoder_info->deblock_data, &block_context, decoder_info->use_block_contexts);
   decoder_info->block_context = &block_context;
 
+  if (decoder_info->protect_enabled &&
+      protect_luma_block_any(&decoder_info->protect,
+                             decoder_info->frame_info.display_frame_num, xposY, yposY, size)) {
+    /* Protected coding tree: force the 8x8 leaf level, including partial
+     * boundary nodes whose protected subtrees are always full 8x8 units.
+     * Nodes above 8x8 keep their original split syntax, a protected 8x8 leaf
+     * uses the extension syntax and an exact reconstruction. */
+    if (size == MIN_BLOCK_SIZE) {
+      if (decode_protect_leaf(decoder_info, stream, yposY, xposY, sub))
+        return;
+      return;
+    }
+    split_flag = decode_super_mode(decoder_info, size, decode_this_size);
+    if (!split_flag) {
+      decoder_info->error = 1; /* A protected node must split down to 8x8. */
+      return;
+    }
+    {
+      int new_size = size / 2;
+      TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+0*new_size,sub);
+      TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+0*new_size,sub);
+      TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+1*new_size,sub);
+      TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+1*new_size,sub);
+    }
+    return;
+  }
+
   split_flag = decode_super_mode(decoder_info,size,decode_this_size);
   mode = decoder_info->mode;
   
