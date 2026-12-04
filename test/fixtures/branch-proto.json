@@ -1,0 +1,56 @@
+{
+  "id": "branch",
+  "name": "branch",
+  "start_page": "a",
+  "variables": [
+    { "name": "k", "type": "int", "default": { "type": "int", "int": 0 } }
+  ],
+  "pages": [
+    {
+      "id": "a",
+      "title": "a",
+      "body": "",
+      "buttons": [
+        { "id": "ab", "label": "b", "actions": [
+          { "kind": "set", "var": "k", "expr": "k+1" },
+          { "kind": "jump", "target": "b" }
+        ] },
+        { "id": "ad", "label": "d", "actions": [
+          { "kind": "set", "var": "k", "expr": "k+1" },
+          { "kind": "jump", "target": "d" }
+        ] }
+      ]
+    },
+    {
+      "id": "b",
+      "title": "b",
+      "body": "",
+      "buttons": [
+        { "id": "bc", "label": "c", "actions": [
+          { "kind": "set", "var": "k", "expr": "k+1" },
+          { "kind": "jump", "target": "c" }
+        ] }
+      ]
+    },
+    {
+      "id": "c",
+      "title": "c",
+      "body": "",
+      "buttons": [
+        { "id": "cg", "label": "c2", "actions": [
+          { "kind": "set", "var": "k", "expr": "k+1" }
+        ] }
+      ]
+    },
+    {
+      "id": "d",
+      "title": "d",
+      "body": "",
+      "buttons": [
+        { "id": "ad", "label": "d2", "actions": [
+          { "kind": "set", "var": "k", "expr": "k+1" }
+        ] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProtoCast · 设备设置原型编排与播放</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">ProtoCast <span class="tag">离线模拟 · 非真实设备控制</span></div>
+  <nav class="tabs">
+    <button class="tab active" data-tab="designer">编排</button>
+    <button class="tab" data-tab="player">播放 / 回退 / 分支</button>
+    <button class="tab" data-tab="collector">本地请求收集器</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ============ 编排 ============ -->
+  <section id="tab-designer" class="tabpanel active">
+    <div class="toolbar">
+      <label>原型
+        <select id="designer-select"></select>
+      </label>
+      <button id="btn-new-proto" class="btn">新建空白原型</button>
+      <button id="btn-seed" class="btn">载入示例向导</button>
+      <button id="btn-save-proto" class="btn primary">保存原型</button>
+      <button id="btn-delete-proto" class="btn danger">删除</button>
+      <span id="designer-status" class="status"></span>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h3>基本信息</h3>
+        <label>ID <input id="proto-id" type="text" placeholder="my-proto"></label>
+        <label>名称 <input id="proto-name" type="text"></label>
+        <label>起始页面
+          <select id="proto-start"></select>
+        </label>
+
+        <h3>变量（仅 int / bool）</h3>
+        <table class="mini" id="var-table">
+          <thead><tr><th>变量名</th><th>类型</th><th>默认值</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button class="btn small" id="btn-add-var">+ 添加变量</button>
+      </div>
+
+      <div class="card">
+        <h3>页面与按钮 / 动作</h3>
+        <div id="pages-editor"></div>
+        <button class="btn small" id="btn-add-page">+ 添加页面</button>
+        <p class="hint">动作只允许三类：<b>set</b>（整数/布尔赋值）、<b>jump</b>（页面跳转，可带条件）、<b>request</b>（发带唯一 ID 的模拟请求）。同一按钮的动作按声明顺序执行；跳转条件按该动作发生前的变量求值；条件为假则跳过该跳转继续后续动作，条件命中则跳转立即生效并终止本按钮后续动作（goto 语义）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 播放 ============ -->
+  <section id="tab-player" class="tabpanel">
+    <div class="toolbar">
+      <label>原型 <select id="player-proto"></select></label>
+      <button id="btn-start-session" class="btn primary">开始新播放</button>
+      <label>已有播放
+        <select id="player-session"></select>
+      </label>
+      <button id="btn-open-session" class="btn">打开</button>
+      <span id="player-status" class="status"></span>
+    </div>
+
+    <div id="player-banner" class="banner hidden"></div>
+
+    <div class="grid3">
+      <div class="card span2">
+        <h3 id="page-title">—</h3>
+        <p id="page-body" class="page-body"></p>
+        <div id="page-buttons" class="button-stack"></div>
+      </div>
+
+      <div class="card">
+        <h3>当前变量快照</h3>
+        <table class="mini" id="vars-view">
+          <thead><tr><th>变量</th><th>类型</th><th>当前值</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="card span2">
+        <h3>历史树（点击任一步回退查看；从历史步骤继续会生成新分支）</h3>
+        <div id="history-tree" class="tree"></div>
+      </div>
+
+      <div class="card">
+        <h3>本次播放的模拟请求</h3>
+        <div id="session-requests"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 收集器 ============ -->
+  <section id="tab-collector" class="tabpanel">
+    <div class="toolbar">
+      <button id="btn-refresh-collector" class="btn">刷新</button>
+      <span class="status">请求只在动作实际触发时产生一次；回退、重放、重新打开都不会重复发出。</span>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h3 class="pending-head">未确认请求（独立显示，不会被当作已完成）</h3>
+        <div id="pending-list"></div>
+      </div>
+      <div class="card">
+        <h3 class="confirmed-head">已确认请求</h3>
+        <div id="confirmed-list"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
