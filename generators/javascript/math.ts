@@ -214,7 +214,11 @@ export function math_change(block: Block, generator: JavascriptGenerator) {
   // Add to a variable in place.
   const argument0 =
     generator.valueToCode(block, 'DELTA', Order.ADDITION) || '0';
-  const varName = generator.getVariableName(block.getFieldValue('VAR'));
+  // Resolve the VAR field's variable ID through the scope-aware map so local
+  // bindings use their own generated identifier.
+  const varName = generator.getVariableIdName(
+    block.getFieldValue('VAR') as string,
+  );
   return (
     varName +
     ' = (typeof ' +

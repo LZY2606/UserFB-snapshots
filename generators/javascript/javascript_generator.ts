@@ -66,6 +66,14 @@ export enum Order {
  * JavaScript code generator class.
  */
 export class JavascriptGenerator extends CodeGenerator {
+  /**
+   * Map from variable model ID to the generated JavaScript identifier used for
+   * the current workspace generation run.  Globals use the name database's
+   * unique name; every block-scoped local gets its own distinct identifier so
+   * same-named nested/parallel declarations never capture each other.
+   */
+  scopeVariableNames_: Map<string, string> | null = null;
+
   /** List of outer-inner pairings that do NOT require parentheses. */
   ORDER_OVERRIDES: [Order, Order][] = [
     // (foo()).bar -> foo().bar
@@ -150,6 +158,27 @@ export class JavascriptGenerator extends CodeGenerator {
   init(workspace: Workspace) {
     super.init(workspace);
 
+    // Use the same binding rules as the editor: a reference bound to a local
+    // that is currently outside its declaration's DO scope is a hard error
+    // rather than silently generating a global lookup.
+    const scopeErrors = Variables.getScopeErrors(workspace);
+    if (scopeErrors.length) {
+      const error = scopeErrors[0];
+      const thrown = new Error(
+        `Blockly local variable "${error.variableId}" is referenced outside ` +
+          `the DO scope of its declaration (reference block ` +
+          `${error.blockId}, declaration ${error.scopeId}).`,
+      ) as Error & {
+        code?: string;
+        blockId?: string;
+        variableId?: string;
+      };
+      thrown.code = Variables.LOCAL_OUT_OF_SCOPE_CODE;
+      thrown.blockId = error.blockId;
+      thrown.variableId = error.variableId;
+      throw thrown;
+    }
+
     if (!this.nameDB_) {
       this.nameDB_ = new Names(this.RESERVED_WORDS_);
     } else {
@@ -157,8 +186,9 @@ export class JavascriptGenerator extends CodeGenerator {
     }
 
     this.nameDB_.setVariableMap(workspace.getVariableMap());
-    this.nameDB_.populateVariables(workspace);
     this.nameDB_.populateProcedures(workspace);
+
+    this.scopeVariableNames_ = new Map<string, string>();
 
     const defvars = [];
     // Add developer variables (not created or named by the user).
@@ -169,19 +199,59 @@ export class JavascriptGenerator extends CodeGenerator {
       );
     }
 
-    // Add user variables, but only ones that are being used.
+    // Add used workspace-global user variables only.  Block-scoped locals are
+    // declared inline by the variables_let generator and must never appear in
+    // the generator's global `var` declaration.
     const variables = Variables.allUsedVarModels(workspace);
     for (let i = 0; i < variables.length; i++) {
-      defvars.push(
-        this.nameDB_.getName(variables[i].getId(), NameType.VARIABLE),
-      );
+      const variable = variables[i];
+      if (Variables.getModelScopeId(variable) === null) {
+        defvars.push(
+          this.nameDB_.getName(variable.getId(), NameType.VARIABLE),
+        );
+        this.scopeVariableNames_.set(
+          variable.getId(),
+          this.nameDB_.getName(variable.getId(), NameType.VARIABLE),
+        );
+      }
     }
 
-    // Declare all of the variables.
+    // Assign every block-scoped local a distinct, legal identifier keyed by
+    // its stable variable ID.  getDistinctName avoids reserved words and
+    // collisions with globals, procedures and other locals, so nested same-name
+    // declarations cannot capture one another.
+    const allModels = workspace.getVariableMap().getAllVariables();
+    for (let i = 0; i < allModels.length; i++) {
+      const variable = allModels[i];
+      if (Variables.getModelScopeId(variable) !== null) {
+        const jsName = this.nameDB_.getDistinctName(
+          variable.getName(),
+          NameType.VARIABLE,
+        );
+        this.scopeVariableNames_.set(variable.getId(), jsName);
+      }
+    }
+
+    // Declare all of the global variables.
     if (defvars.length) {
       this.definitions_['variables'] = 'var ' + defvars.join(', ') + ';';
     }
     this.isInitialized = true;
+  }
+
+  /**
+   * Gets the generated JavaScript identifier for a variable field value.
+   * Standard variable fields store the variable ID; the scope map assigns
+   * locals their own unique identifier while globals keep the name-DB name.
+   *
+   * @param nameOrId The variable ID stored in the VAR field.
+   * @returns The legal JavaScript identifier to use.
+   */
+  getVariableIdName(nameOrId: string): string {
+    if (this.scopeVariableNames_ && this.scopeVariableNames_.has(nameOrId)) {
+      return this.scopeVariableNames_.get(nameOrId)!;
+    }
+    return this.getVariableName(nameOrId);
   }
 
   /**
@@ -198,6 +268,7 @@ export class JavascriptGenerator extends CodeGenerator {
     this.isInitialized = false;
 
     this.nameDB_!.reset();
+    this.scopeVariableNames_ = null;
     return definitions.join('\n\n') + '\n\n\n' + code;
   }
 

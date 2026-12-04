@@ -79,6 +79,25 @@ export class VariableMap implements IVariableMap<
   ): IVariableModel<IVariableState> {
     if (variable.getName() === newName) return variable;
     const type = variable.getType();
+    // Block-scoped local variables never coalesce with same-named globals or
+    // sibling locals: renaming only changes the display name, the ID and the
+    // scope identity stay untouched.
+    if (variable.getScopeId && variable.getScopeId() !== null) {
+      const blocks = this.workspace.getAllBlocks(false);
+      let existingGroup = '';
+      if (!this.potentialMap) {
+        existingGroup = eventUtils.getGroup();
+        if (!existingGroup) {
+          eventUtils.setGroup(true);
+        }
+      }
+      try {
+        this.renameVariableAndUses(variable, newName, blocks);
+      } finally {
+        if (!this.potentialMap) eventUtils.setGroup(existingGroup);
+      }
+      return variable;
+    }
     const conflictVar = this.getVariable(newName, type);
     const blocks = this.workspace.getAllBlocks(false);
     let existingGroup = '';
@@ -327,11 +346,69 @@ export class VariableMap implements IVariableMap<
     const variables = this.variableMap.get(type);
     if (!variables) return null;
 
+    // Unscoped name lookup operates on workspace-global variables only.
+    // Block-scoped locals may share a name with a global (or with sibling
+    // locals) and are always reached by ID instead; they must never be merged
+    // into or reported as a conflict for an unscoped create/get by name.
     return (
-      [...variables.values()].find((variable) =>
-        Names.equals(variable.getName(), name),
-      ) ?? null
+      [...variables.values()].find((variable) => {
+        const scopeId = variable.getScopeId?.();
+        return (
+          (scopeId === null || scopeId === undefined) &&
+          Names.equals(variable.getName(), name)
+        );
+      }) ?? null
     );
+  }
+
+  /**
+   * Create a block-scoped local variable owned by the `variables_let` block
+   * with the given ID.  Unlike {@link createVariable}, this never looks up or
+   * merges with a same-named global/local: every call gets a fresh identity
+   * (unless an explicit ID is supplied for deserialization/undo restoration).
+   *
+   * @param name The user-visible declaration name.
+   * @param scopeId The ID of the declaring block.
+   * @param opt_id Optional explicit variable ID (used when restoring state).
+   * @returns The newly created local variable model.
+   */
+  createScopedVariable(
+    name: string,
+    scopeId: string,
+    opt_id?: string,
+  ): IVariableModel<IVariableState> {
+    if (opt_id && this.getVariableById(opt_id)) {
+      throw Error('Variable id, "' + opt_id + '", is already in use.');
+    }
+    const id = opt_id || idGenerator.genUid();
+    const type = '';
+    const VariableModel = registry.getClassFromOptions(
+      registry.Type.VARIABLE_MODEL,
+      this.workspace.options,
+      true,
+    );
+    if (!VariableModel) {
+      throw new Error('No variable model is registered.');
+    }
+    const variable = new VariableModel(
+      this.workspace,
+      name,
+      type,
+      id,
+      scopeId,
+    );
+
+    const variables =
+      this.variableMap.get(type) ??
+      new Map<string, IVariableModel<IVariableState>>();
+    variables.set(variable.getId(), variable);
+    if (!this.variableMap.has(type)) {
+      this.variableMap.set(type, variables);
+    }
+    if (!this.potentialMap) {
+      eventUtils.fire(new (eventUtils.get(EventType.VAR_CREATE))(variable));
+    }
+    return variable;
   }
 
   /**

@@ -26,6 +26,20 @@ import * as utilsXml from './utils/xml.js';
 import type {Workspace} from './workspace.js';
 import type {WorkspaceSvg} from './workspace_svg.js';
 
+// Scope-aware local-variable support for the `variables_let` block.
+export {
+  LOCAL_OUT_OF_SCOPE_CODE,
+  SCOPE_WARNING_ID,
+  SCOPE_REFERENCE_TYPES,
+  getScopeErrors,
+  refreshScopeWarnings,
+  getVisibleVariablesForBlock,
+  isWithinDoScope,
+  getModelScopeId,
+  getScopeMenuLabel,
+} from './variable_scope.js';
+export type {ScopeError} from './variable_scope.js';
+
 const nameComparisonCollator = new Intl.Collator(undefined, {
   sensitivity: 'base',
 });
@@ -125,7 +139,13 @@ export function flyoutCategory(workspace: WorkspaceSvg): FlyoutItemInfo[] {
     },
     ...jsonFlyoutCategoryBlocks(
       workspace,
-      workspace.getVariableMap().getVariablesOfType(''),
+      // The standard variable category lists workspace globals only; block
+      // locals are declared by variables_let blocks and chosen from the
+      // scope-aware dropdowns.
+      workspace
+        .getVariableMap()
+        .getVariablesOfType('')
+        .filter((variable) => variable.getScopeId() === null),
       true,
     ),
   ];
@@ -223,7 +243,10 @@ export function jsonFlyoutCategoryBlocks(
  * @returns Array of XML block elements.
  */
 export function flyoutCategoryBlocks(workspace: Workspace): Element[] {
-  const variableModelList = workspace.getVariableMap().getVariablesOfType('');
+  const variableModelList = workspace
+    .getVariableMap()
+    .getVariablesOfType('')
+    .filter((variable) => variable.getScopeId() === null);
 
   const xmlList = [];
   if (variableModelList.length > 0) {
@@ -526,6 +549,9 @@ function nameUsedWithOtherType(
 
   name = name.toLowerCase();
   for (let i = 0, variable; (variable = allVariables[i]); i++) {
+    // Block-scoped locals coexist with same-named globals and never block the
+    // unscoped global rename/create flow.
+    if (variable.getScopeId() !== null) continue;
     if (
       variable.getName().toLowerCase() === name &&
       variable.getType() !== type
@@ -551,6 +577,8 @@ export function nameUsedWithAnyType(
 
   name = name.toLowerCase();
   for (let i = 0, variable; (variable = allVariables[i]); i++) {
+    // Only workspace globals participate in unscoped name uniqueness.
+    if (variable.getScopeId() !== null) continue;
     if (variable.getName().toLowerCase() === name) {
       return variable;
     }

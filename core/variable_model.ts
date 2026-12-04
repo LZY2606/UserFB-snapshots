@@ -30,6 +30,7 @@ import type {Workspace} from './workspace.js';
 export class VariableModel implements IVariableModel<IVariableState> {
   private type: string;
   private readonly id: string;
+  private readonly scopeId_: string | null;
 
   /**
    * @param workspace The variable's workspace.
@@ -39,12 +40,16 @@ export class VariableModel implements IVariableModel<IVariableState> {
    *     Does not need to be unique. Field_variable can filter variables based
    * on their type. This will default to '' which is a specific type.
    * @param opt_id The unique ID of the variable. This will default to a UUID.
+   * @param opt_scopeId The ID of the block that declares this variable when it
+   *     is a block-scoped local (e.g. a `variables_let` block). Null/undefined
+   *     for workspace-global variables.
    */
   constructor(
     private readonly workspace: Workspace,
     private name: string,
     opt_type?: string,
     opt_id?: string,
+    opt_scopeId?: string | null,
   ) {
     /**
      * The type of the variable, such as 'int' or 'sound_effect'. This may be
@@ -61,11 +66,26 @@ export class VariableModel implements IVariableModel<IVariableState> {
      * UUID.
      */
     this.id = opt_id || idGenerator.genUid();
+
+    /**
+     * The scope identity: the declaring block's ID for block-scoped local
+     * variables, or null for globals. This never changes for the lifetime of
+     * the model; renaming only updates {@link name}.
+     */
+    this.scopeId_ = opt_scopeId ?? null;
   }
 
   /** @returns The ID for the variable. */
   getId(): string {
     return this.id;
+  }
+
+  /**
+   * @returns The ID of the block that declares this local variable, or null
+   *     for a workspace-global variable.
+   */
+  getScopeId(): string | null {
+    return this.scopeId_;
   }
 
   /** @returns The name of this variable. */
@@ -121,6 +141,9 @@ export class VariableModel implements IVariableModel<IVariableState> {
     if (type) {
       state['type'] = type;
     }
+    if (this.scopeId_) {
+      state['scopeId'] = this.scopeId_;
+    }
 
     return state;
   }
@@ -137,6 +160,7 @@ export class VariableModel implements IVariableModel<IVariableState> {
       state['name'],
       state['type'],
       state['id'],
+      state['scopeId'] ?? null,
     );
     workspace.getVariableMap().addVariable(variable);
     eventUtils.fire(new (eventUtils.get(EventType.VAR_CREATE))(variable));

@@ -28,6 +28,13 @@ export interface IVariableModel<T extends IVariableState> {
 
   getWorkspace(): Workspace;
 
+  /**
+   * Returns the ID of the block that declares this variable when it is a
+   * block-scoped local (e.g. a `variables_let` declaration). Returns null for
+   * workspace-global variables created through the unscoped variable APIs.
+   */
+  getScopeId(): string | null;
+
   /* Serializes this variable */
   save(): T;
 }
@@ -38,6 +45,7 @@ export interface IVariableModelStatic<T extends IVariableState> {
     name: string,
     type?: string,
     id?: string,
+    scopeId?: string | null,
   ): IVariableModel<T>;
 
   /**
@@ -54,4 +62,9 @@ export interface IVariableState {
   name: string;
   id: string;
   type?: string;
+  /**
+   * The ID of the block that declares a block-scoped local variable. Absent
+   * (or null) for workspace-global variables.
+   */
+  scopeId?: string | null;
 }

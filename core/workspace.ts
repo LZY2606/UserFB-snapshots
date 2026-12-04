@@ -34,6 +34,7 @@ import * as idGenerator from './utils/idgenerator.js';
 import * as math from './utils/math.js';
 import {Rect} from './utils/rect.js';
 import type * as toolbox from './utils/toolbox.js';
+import {refreshScopeWarnings} from './variable_scope.js';
 
 /**
  * Class for a workspace.  This is a data structure that contains blocks.
@@ -152,6 +153,15 @@ export class Workspace {
     this.variableMap = new VariableMap(this);
 
     this.setIsReadOnly(this.options.readOnly);
+
+    // Keep local-scope warnings (and therefore the rendered warning state) in
+    // sync with the connection graph after every processed event batch.  The
+    // scope check itself is computed live from the real connections, so
+    // dropdowns and Blockly.Variables.getScopeErrors always observe the same
+    // structure.  On headless workspaces setWarningText is a no-op.
+    this.addChangeListener(() => {
+      refreshScopeWarnings(this);
+    });
   }
 
   /**

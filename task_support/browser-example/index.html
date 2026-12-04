@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blockly variables_let 局部临时量示例</title>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100%; }
+    #toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      padding: 8px 12px; background: #1f2937; color: #f9fafb;
+    }
+    #toolbar button {
+      border: 0; border-radius: 6px; padding: 7px 12px; font-size: 13px;
+      cursor: pointer; background: #2563eb; color: #fff;
+    }
+    #toolbar button.secondary { background: #4b5563; }
+    #toolbar button:hover { filter: brightness(1.1); }
+    #toolbar .hint { font-size: 12px; color: #d1d5db; flex-basis: 100%; }
+    #main { flex: 1; display: flex; min-height: 0; }
+    #blockly-div { flex: 1; min-width: 0; position: relative; }
+    #side {
+      width: 420px; max-width: 45vw; border-left: 1px solid #d1d5db;
+      display: flex; flex-direction: column; background: #f9fafb;
+    }
+    #side h2 { font-size: 14px; margin: 0; padding: 8px 12px; background: #e5e7eb; }
+    #code {
+      flex: 1; margin: 0; padding: 10px 12px; overflow: auto;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre; background: #111827; color: #e5e7eb;
+    }
+    #result { padding: 8px 12px; font-size: 13px; min-height: 20px; border-top: 1px solid #d1d5db; }
+    #result.ok { color: #047857; }
+    #result.err { color: #b91c1c; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <button id="btn-demo">载入嵌套同名示例</button>
+    <button id="btn-dangling" class="secondary">载入悬空引用（看警告）</button>
+    <button id="btn-code">生成并运行 JavaScript</button>
+    <button id="btn-clear" class="secondary">清空工作区</button>
+    <span class="hint">
+      用法：从左侧工具箱拖入 <b>let 声明</b>（variables_let）与原有
+      <b>get / set / change</b> 变量块；把引用块接进 let 的 <b>do</b> 槽，打开 VAR
+      下拉可看到按 ID 保留的全局量与同名局部量（带出处后缀）。把引用拖出 do、或删除声明后，
+      引用块保留原 ID 与名字并显示警告；重新接回或 Ctrl/Cmd+Z 撤销即可恢复。
+      构建：先在仓库根目录运行 <code>node task_support/build-browser.cjs</code>，
+      再用任意静态服务器serve仓库根目录，打开本页面。
+    </span>
+  </div>
+  <div id="main">
+    <div id="blockly-div"></div>
+    <div id="side">
+      <h2>生成的 JavaScript</h2>
+      <pre id="code">// 点击“生成并运行 JavaScript”查看代码</pre>
+      <div id="result"></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

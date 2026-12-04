@@ -563,6 +563,14 @@ export class FieldVariable extends FieldDropdown {
    * Return a sorted list of variable names for variable dropdown menus.
    * Include a special option at the end for creating a new variable name.
    *
+   * For blocks on a real (non-flyout) workspace the list is scope-aware: it
+   * contains every global plus only the block-scoped locals whose declaring
+   * `variables_let` DO subtree contains this field's block.  Models are keyed
+   * by variable ID, so same-named globals/parallel/nested locals all remain
+   * selectable and are labelled with their origin when names collide.  The
+   * field's currently selected model is always retained, even if it is now
+   * out of scope (a dangling reference keeps its original binding).
+   *
    * @returns Array of variable names/id tuples.
    */
   static dropdownCreate(this: FieldVariable): MenuOption[] {
@@ -577,32 +585,66 @@ export class FieldVariable extends FieldDropdown {
     const sourceBlock = this.getSourceBlock();
     if (sourceBlock && !sourceBlock.isDeadOrDying()) {
       const workspace = sourceBlock.workspace;
-      const variableTypes = this.getVariableTypes();
-      // Get a copy of the list, so that adding rename and new variable options
-      // doesn't modify the workspace's list.
-      for (let i = 0; i < variableTypes.length; i++) {
-        const variableType = variableTypes[i];
-        const variables = workspace
-          .getVariableMap()
-          .getVariablesOfType(variableType);
-        variableModelList = variableModelList.concat(variables);
-        if (workspace.isFlyout) {
-          variableModelList = variableModelList.concat(
-            workspace
-              .getPotentialVariableMap()
-              ?.getVariablesOfType(variableType) ?? [],
+      if (sourceBlock.isInFlyout) {
+        const variableTypes = this.getVariableTypes();
+        // Get a copy of the list, so that adding rename and new variable options
+        // doesn't modify the workspace's list.
+        for (let i = 0; i < variableTypes.length; i++) {
+          const variableType = variableTypes[i];
+          const variables = workspace
+            .getVariableMap()
+            .getVariablesOfType(variableType);
+          variableModelList = variableModelList.concat(variables);
+          if (workspace.isFlyout) {
+            variableModelList = variableModelList.concat(
+              workspace
+                .getPotentialVariableMap()
+                ?.getVariablesOfType(variableType) ?? [],
+            );
+          }
+        }
+      } else {
+        // Scope-aware visible set (globals + in-scope locals).
+        variableModelList = Variables.getVisibleVariablesForBlock(sourceBlock);
+        // Honor the field's allowed variable types.
+        const allowedTypes = this.getVariableTypes();
+        if (allowedTypes) {
+          variableModelList = variableModelList.filter((variable) =>
+            allowedTypes.includes(variable.getType()),
           );
         }
       }
     }
+
+    // Always keep the currently selected binding in the menu, even when it is
+    // not currently visible (e.g. a reference dragged out of its DO or whose
+    // declaration was deleted).  Its ID remains the field's value.
+    const currentVariable = this.variable;
+    if (!variableModelList.some((variable) => variable.getId() === currentVariable.getId())) {
+      variableModelList.push(currentVariable);
+    }
+
     variableModelList.sort(Variables.compareByName);
+
+    // Find names shared by more than one model so menu labels can distinguish
+    // same-named globals, parallel locals and nested locals by origin.
+    const nameCounts = new Map<string, number>();
+    for (const variable of variableModelList) {
+      const key = variable.getName().toLowerCase();
+      nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+    }
+    const collidingNames = new Set<string>();
+    for (const [key, count] of nameCounts) {
+      if (count > 1) collidingNames.add(key);
+    }
 
     const options: [string, string][] = [];
     for (let i = 0; i < variableModelList.length; i++) {
+      const variableModel = variableModelList[i];
       // Set the UUID as the internal representation of the variable.
       options[i] = [
-        variableModelList[i].getName(),
-        variableModelList[i].getId(),
+        Variables.getScopeMenuLabel(variableModel, collidingNames),
+        variableModel.getId(),
       ];
     }
     options.push([
