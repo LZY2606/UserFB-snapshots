@@ -1,5 +1,5 @@
-import morphAttrs from './morphAttrs';
-import morphdomFactory from './morphdom';
+import morphAttrs from './morphAttrs.js';
+import morphdomFactory from './morphdom.js';
 
 var morphdom = morphdomFactory(morphAttrs);
 

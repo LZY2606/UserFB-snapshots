@@ -1,0 +1,163 @@
+<!doctype html>
+<!--
+  Browser demo for morphdom's preserveSelection mode.
+
+  Run it headless through the task helper:
+    node task_support/browser.mjs demo/selection.html TARGET_CASES_OK
+  or open the file directly in a browser.
+
+  The page runs the same behavioural cases as the Node contracts against the
+  real DOM/Selection APIs, then exercises a tiny live editor. On success it
+  writes "TARGET_CASES_OK:<n>" (n = observed assertions) into #result.
+-->
+<meta charset="utf-8">
+<title>morphdom preserveSelection demo</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; color: #222; }
+  #result { font-weight: 600; color: #0a7a36; }
+  #console { white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; background: #f5f6f8; padding: 12px; border-radius: 6px; }
+  .editor { border: 1px solid #ccc; border-radius: 8px; padding: 12px; min-height: 70px; max-width: 640px; }
+  .editor:focus { outline: 2px solid #4a90e2; }
+  button { margin: 4px 8px 4px 0; }
+</style>
+
+<div id="result">PENDING</div>
+
+<h3>Live editor</h3>
+<p>Put the caret in the text and click a format button. The selection should
+stay on the same logical characters even though the markup is re-wrapped.</p>
+<div class="editor" id="editor" contenteditable="true" spellcheck="false">
+  <div data-key="line1">The quick brown fox</div>
+  <div data-key="line2">jumps over the lazy dog 😀</div>
+</div>
+<div>
+  <button data-action="bold">Bold "quick"</button>
+  <button data-action="wrap">Wrap "quick" in &lt;em&gt;</button>
+  <button data-action="plain">Undo wrappers</button>
+  <button data-action="report">Report selection</button>
+</div>
+
+<h3>Log</h3>
+<div id="console"></div>
+
+<script type="module">
+import { morphdom, runCases } from '../task_support/selection-cases.mjs';
+import { createBrowserHarness } from '../task_support/harness.mjs';
+
+const logLines = [];
+const log = message => {
+  logLines.push(message);
+  document.getElementById('console').textContent = logLines.join('\n');
+};
+
+let assertions = 0;
+function record(condition, message) {
+  assertions++;
+  if (!condition) throw new Error(message);
+}
+
+const describeNode = node =>
+  node && node.nodeType === 3 ? 'text(' + JSON.stringify(node.nodeValue) + ')'
+    : (node && node.nodeName) || '<none>';
+
+function selectionSummary() {
+  const selection = window.getSelection();
+  return {
+    anchorNode: describeNode(selection.anchorNode),
+    anchorOffset: selection.anchorOffset,
+    anchorText: selection.anchorNode && selection.anchorNode.nodeValue,
+    focusNode: describeNode(selection.focusNode),
+    focusOffset: selection.focusOffset,
+    focusText: selection.focusNode && selection.focusNode.nodeValue,
+    collapsed: selection.isCollapsed
+  };
+}
+
+function describe(summary) {
+  return summary.anchorNode + '#' + summary.anchorOffset + ' -> ' +
+    summary.focusNode + '#' + summary.focusOffset +
+    (summary.collapsed ? ' (collapsed)' : '');
+}
+
+try {
+  // 1. Run the shared behavioural cases against real DOM + Selection.
+  const { results, failed } = runCases(createBrowserHarness);
+  for (const result of results) {
+    record(result.condition, result.caseName + ': ' + result.message);
+  }
+  record(results.length > 0, 'cases produced assertions');
+  record(failed.length === 0, 'all cases passed');
+  log('shared cases: ' + results.length + ' assertions across ' +
+    new Set(results.map(r => r.caseName)).size + ' scenarios');
+
+  const selection = window.getSelection();
+  record(typeof selection.setBaseAndExtent === 'function',
+    'browser supports setBaseAndExtent for anchor/focus roles');
+
+  // 2. Live demo: toggle bold around the caret in a contenteditable block.
+  const editor = document.getElementById('editor');
+  const line1 = editor.querySelector('[data-key="line1"]');
+  const textNode = line1.firstChild;
+  selection.setBaseAndExtent(textNode, 4, textNode, 9); // "quick"
+  const before = selectionSummary();
+
+  morphdom(line1, '<div data-key="line1">The <strong>quick</strong> brown fox</div>', {
+    preserveSelection: true,
+    getNodeKey: node => node.nodeType === 1 ? node.getAttribute('data-key') : null
+  });
+  const after = selectionSummary();
+  record(after.anchorText === before.anchorText && after.anchorOffset === before.anchorOffset,
+    'live bold kept anchor (' + describe(before) + ' -> ' + describe(after) + ')');
+  record(after.focusText === before.focusText && after.focusOffset === before.focusOffset,
+    'live bold kept focus (' + describe(before) + ' -> ' + describe(after) + ')');
+  log('live bold: ' + describe(before) + ' -> ' + describe(after) + ' | ' + line1.innerHTML);
+
+  for (const button of document.querySelectorAll('button[data-action]')) {
+    button.addEventListener('click', () => {
+      try {
+        const action = button.getAttribute('data-action');
+        const current = window.getSelection();
+        if (!current.anchorNode) return log(action + ': no selection');
+        const block = current.anchorNode.nodeType === 3
+          ? current.anchorNode.parentNode.closest('[data-key]')
+          : current.anchorNode.closest('[data-key]');
+        if (!block) return log(action + ': caret not inside a keyed block');
+        const oldHtml = block.innerHTML;
+
+        if (action === 'bold' || action === 'wrap') {
+          const tag = action === 'bold' ? 'strong' : 'em';
+          const wrapped = oldHtml.replace('quick', '<' + tag + '>quick</' + tag + '>');
+          if (wrapped !== oldHtml) {
+            const stateBefore = describe(selectionSummary());
+            morphdom(block, wrapped, {
+              preserveSelection: true,
+              getNodeKey: node => node.nodeType === 1 ? node.getAttribute('data-key') : null
+            });
+            log(action + ': ' + stateBefore + ' -> ' + describe(selectionSummary()) + ' | ' + block.innerHTML);
+          } else {
+            log(action + ': "quick" is already wrapped, nothing to do');
+          }
+        } else if (action === 'plain') {
+          morphdom(block, '<div data-key="' + block.getAttribute('data-key') + '">' + block.textContent + '</div>', {
+            preserveSelection: true,
+            getNodeKey: node => node.nodeType === 1 ? node.getAttribute('data-key') : null
+          });
+          log('plain: ' + describe(selectionSummary()) + ' | ' + block.innerHTML);
+        } else {
+          log('report: ' + describe(selectionSummary()));
+        }
+      } catch (error) {
+        document.getElementById('result').textContent = 'FAILED: ' + error.message;
+        log('button error: ' + (error.stack || error));
+      }
+    });
+  }
+
+  document.getElementById('result').textContent = 'TARGET_CASES_OK:' + assertions;
+} catch (error) {
+  document.getElementById('result').textContent =
+    'FAILED: ' + (error && error.message ? error.message : String(error));
+  log('ERROR ' + (error && error.stack ? error.stack : String(error)));
+}
+</script>
+</html>

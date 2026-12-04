@@ -1,7 +1,8 @@
 'use strict';
 
-import { compareNodeNames, toElement, moveChildren, createElementNS, doc } from './util';
-import specialElHandlers from './specialElHandlers';
+import { compareNodeNames, toElement, moveChildren, createElementNS, doc } from './util.js';
+import specialElHandlers from './specialElHandlers.js';
+import { captureSelection, restoreSelection, normalizePreserveSelection } from './selection.js';
 
 var ELEMENT_NODE = 1;
 var DOCUMENT_FRAGMENT_NODE = 11;
@@ -55,6 +56,7 @@ export default function morphdomFactory(morphAttrs) {
     var skipFromChildren = options.skipFromChildren || noop;
     var addChild = options.addChild || function(parent, child){ return parent.appendChild(child); };
     var childrenOnly = options.childrenOnly === true;
+    var preserveSelection = normalizePreserveSelection(options.preserveSelection);
 
     // This object is used as a lookup to quickly find all keyed elements in the original DOM tree.
     var fromNodesLookup = Object.create(null);
@@ -157,6 +159,12 @@ export default function morphdomFactory(morphAttrs) {
     }
 
     indexTree(fromNode);
+
+    // When selection preservation is enabled, record anchor/focus against the
+    // pre-update tree. Plain offset bookkeeping is captured before the first
+    // node is touched; the points themselves are resolved against whatever
+    // DOM morphdom actually returns at the end.
+    var selectionSnapshot = preserveSelection ? captureSelection(fromNode, getNodeKey, preserveSelection) : null;
 
     function handleNodeAdded(el) {
       onNodeAdded(el);
@@ -439,6 +447,7 @@ export default function morphdomFactory(morphAttrs) {
             morphedNode.nodeValue = toNode.nodeValue;
           }
 
+          restoreSelectionAfterUpdate();
           return morphedNode;
         } else {
           // Text node to something else
@@ -453,6 +462,7 @@ export default function morphdomFactory(morphAttrs) {
       onNodeDiscarded(fromNode);
     } else {
       if (toNode.isSameNode && toNode.isSameNode(morphedNode)) {
+        restoreSelectionAfterUpdate();
         return;
       }
 
@@ -485,7 +495,15 @@ export default function morphdomFactory(morphAttrs) {
       fromNode.parentNode.replaceChild(morphedNode, fromNode);
     }
 
+    restoreSelectionAfterUpdate();
+
     return morphedNode;
+
+    function restoreSelectionAfterUpdate() {
+      if (selectionSnapshot) {
+        restoreSelection(selectionSnapshot, morphedNode, getNodeKey);
+      }
+    }
   };
 }
 
