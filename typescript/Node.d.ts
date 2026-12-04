@@ -68,6 +68,19 @@ export class Node extends Base {
 
     update(forceUpdateWorld: boolean): void;
 
+    /**
+     * Present only on nodes referencing a glTF mesh with morph targets.
+     * Copies a full weight array (finite numbers, negative or >1 allowed)
+     * and returns the node. Throws RangeError on bad length or non-finite
+     * values without changing the previous weights.
+     */
+    setMorphWeights?(values: ArrayLike<number>): this;
+
+    /**
+     * Present only on morph nodes. Returns a copy of the current weights.
+     */
+    getMorphWeights?(): number[];
+
     getWorldPosition(out?: Vector3): Vector3;
 
     clone(): Node;

@@ -7,7 +7,9 @@ if [[ $mode == baseline ]]; then
 elif [[ $mode == target ]]; then
   test -s test/morph-target.mjs
   test -s example/morph-target.mjs
-  out=$(mktemp)
+  # Plain mktemp honors the OS temp dir, which can be outside a sandbox;
+  # fall back to TMPDIR when that location is not writable.
+  out=$(mktemp 2>/dev/null || mktemp --tmpdir="${TMPDIR:-/tmp}")
   trap 'rm -f "$out"' EXIT
   node --no-warnings --loader ./task_support/loader.mjs task_support/cases.mjs >"$out" 2>&1
   cat "$out"

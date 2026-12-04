@@ -2,7 +2,8 @@
  * glTF Loader
  * Specification https://github.com/KhronosGroup/glTF/blob/master/specification/README.md
  *
- * TODO Morph targets
+ * Supports morph targets (POSITON/NORMAL/TANGENT deltas, sparse accessors),
+ * per-node morph weights and weights animation channels.
  */
 import Base from '../core/Base';
 import util from '../core/util';
@@ -12,7 +13,7 @@ import Scene from '../Scene';
 import Material from '../Material';
 import StandardMaterial from '../StandardMaterial';
 import Mesh from '../Mesh';
-import Node from '../Node';
+import Node, { enableNodeMorph } from '../Node';
 import Texture from '../Texture';
 import Texture2D from '../Texture2D';
 import shaderLibrary from '../shader/library';
@@ -28,6 +29,7 @@ import TrackClip from '../animation/TrackClip';
 import SamplerTrack from '../animation/SamplerTrack';
 
 import Geometry from '../Geometry';
+import { MorphTarget, createMorphGeometry, createInstanceMorphGeometry } from '../Morph';
 
 // Import builtin shader
 import '../shader/builtin';
@@ -36,6 +38,7 @@ import Shader from '../Shader';
 var semanticAttributeMap = {
     'NORMAL': 'normal',
     'POSITION': 'position',
+    'TANGENT': 'tangent',
     'TEXCOORD_0': 'texcoord0',
     'TEXCOORD_1': 'texcoord1',
     'WEIGHTS_0': 'weight',
@@ -64,15 +67,33 @@ var SIZE_MAP = {
 function getAccessorData(json, lib, accessorIdx, isIndices) {
     var accessorInfo = json.accessors[accessorIdx];
 
-    var buffer = lib.bufferViews[accessorInfo.bufferView];
-    var byteOffset = accessorInfo.byteOffset || 0;
-    var ArrayCtor = ARRAY_CTOR_MAP[accessorInfo.componentType] || vendor.Float32Array;
-
     var size = SIZE_MAP[accessorInfo.type];
     if (size == null && isIndices) {
         size = 1;
     }
-    var arr = new ArrayCtor(buffer, byteOffset, size * accessorInfo.count);
+    var ArrayCtor = ARRAY_CTOR_MAP[accessorInfo.componentType] || vendor.Float32Array;
+    var elementCount = size * accessorInfo.count;
+
+    // Base values. An accessor without a bufferView is a zero-filled base,
+    // which is legal for sparse-only morph target accessors.
+    var arr;
+    if (accessorInfo.bufferView == null) {
+        arr = new ArrayCtor(elementCount);
+    }
+    else {
+        var buffer = lib.bufferViews[accessorInfo.bufferView];
+        var byteOffset = accessorInfo.byteOffset || 0;
+        arr = new ArrayCtor(buffer, byteOffset, elementCount);
+    }
+
+    if (accessorInfo.sparse) {
+        // Always materialize a private dense array so sparse writes never
+        // touch a shared bufferView slice or the glTF input buffers.
+        var dense = new ArrayCtor(elementCount);
+        dense.set(arr);
+        arr = dense;
+        applySparse(json, lib, accessorInfo, arr, size);
+    }
 
     var quantizeExtension = accessorInfo.extensions && accessorInfo.extensions['WEB3D_quantized_attributes'];
     if (quantizeExtension) {
@@ -95,6 +116,29 @@ function getAccessorData(json, lib, accessorIdx, isIndices) {
         arr = decodedArr;
     }
     return arr;
+}
+
+// Apply a glTF sparse accessor on top of its (possibly zero) base array.
+// Sparse indices may be unsigned byte, unsigned short or unsigned int.
+function applySparse(json, lib, accessorInfo, target, size) {
+    var sparse = accessorInfo.sparse;
+
+    var indexBufferView = lib.bufferViews[sparse.indices.bufferView];
+    var IndexCtor = ARRAY_CTOR_MAP[sparse.indices.componentType] || vendor.Uint16Array;
+    var indexOffset = sparse.indices.byteOffset || 0;
+    var sparseIndices = new IndexCtor(indexBufferView, indexOffset, sparse.count);
+
+    var valueView = lib.bufferViews[sparse.values.bufferView];
+    var ValueCtor = ARRAY_CTOR_MAP[accessorInfo.componentType] || vendor.Float32Array;
+    var valueOffset = sparse.values.byteOffset || 0;
+    var sparseValues = new ValueCtor(valueView, valueOffset, sparse.count * size);
+
+    for (var i = 0; i < sparse.count; i++) {
+        var vertexIndex = sparseIndices[i];
+        for (var k = 0; k < size; k++) {
+            target[vertexIndex * size + k] = sparseValues[i * size + k];
+        }
+    }
 }
 
 function base64ToBinary(input, charStart) {
@@ -1074,6 +1118,30 @@ function () {
                     mesh.material.define('VERTEX_COLOR');
                 }
 
+                // Parse morph targets. Values are deltas relative to the base
+                // shape and a missing attribute is treated as a zero target.
+                if (primitiveInfo.targets && primitiveInfo.targets.length) {
+                    var morphTargets = [];
+                    for (var tt = 0; tt < primitiveInfo.targets.length; tt++) {
+                        var targetInfo = primitiveInfo.targets[tt];
+                        morphTargets.push(new MorphTarget({
+                            position: targetInfo.POSITION != null
+                                ? getAccessorData(json, lib, targetInfo.POSITION) : null,
+                            normal: targetInfo.NORMAL != null
+                                ? getAccessorData(json, lib, targetInfo.NORMAL) : null,
+                            tangent: targetInfo.TANGENT != null
+                                ? getAccessorData(json, lib, targetInfo.TANGENT) : null
+                        }));
+                    }
+                    // The template keeps shared immutable base/target data;
+                    // each node gets its own writable work geometry later.
+                    var morphGeometry = createMorphGeometry(geometry, morphTargets);
+                    mesh.geometry = morphGeometry;
+                    // mesh.weights are the defaults, node.weights override them.
+                    mesh.morphDefaultWeights = meshInfo.weights
+                        ? meshInfo.weights.slice() : null;
+                }
+
                 mesh.name = GLTFLoader.generateMeshName(json.meshes, idx, pp);
 
                 lib.meshes[idx].push(mesh);
@@ -1111,9 +1179,15 @@ function () {
     _parseNodes: function (json, lib) {
 
         function instanceMesh(mesh) {
+            var geometry = mesh.geometry;
+            // Every node gets a private writable work geometry while the
+            // template base shape, targets and indices remain shared.
+            if (geometry.morph) {
+                geometry = createInstanceMorphGeometry(geometry);
+            }
             return new Mesh({
                 name: mesh.name,
-                geometry: mesh.geometry,
+                geometry: geometry,
                 material: mesh.material,
                 culling: mesh.culling,
                 mode: mesh.mode
@@ -1145,6 +1219,16 @@ function () {
                             node.add(newMesh);
                             lib.instancedMeshes.push(newMesh);
                         }
+                    }
+                    // Attach per-node morph weights. All primitives under the
+                    // node share them; node.weights override mesh.weights.
+                    if (primitives[0].geometry.morph) {
+                        var weightCount = primitives[0].geometry.morph.weightCount;
+                        var defaultWeights = nodeInfo.weights
+                            || primitives[0].morphDefaultWeights
+                            || null;
+                        var nodeMeshes = node instanceof Mesh ? [node] : node.children();
+                        enableNodeMorph(node, nodeMeshes, weightCount, defaultWeights);
                     }
                 }
             }
@@ -1186,13 +1270,6 @@ function () {
         },
 
     _parseAnimations: function (json, lib) {
-        function checkChannelPath(channelInfo) {
-            if (channelInfo.path === 'weights') {
-                console.warn('GLTFLoader not support morph targets yet.');
-                return false;
-            }
-            return true;
-        }
 
         function getChannelHash(channelInfo, animationInfo) {
             return channelInfo.target.node + '_' + animationInfo.samplers[channelInfo.sampler].input;
@@ -1200,7 +1277,7 @@ function () {
 
         var timeAccessorMultiplied = {};
         util.each(json.animations, function (animationInfo, idx) {
-            var channels = animationInfo.channels.filter(checkChannelPath);
+            var channels = animationInfo.channels;
 
             if (!channels.length) {
                 return;
@@ -1231,16 +1308,17 @@ function () {
                 }
 
                 var interpolation = samplerInfo.interpolation || 'LINEAR';
-                if (interpolation !== 'LINEAR') {
-                    console.warn('GLTFLoader only support LINEAR interpolation.');
-                }
 
                 var path = channelInfo.target.path;
                 if (path === 'translation') {
                     path = 'position';
                 }
-
+                // 'weights' is a flat SCALAR output, not vec3 samples; the
+                // track interprets it by the node's morph target count.
                 track.channels[path] = getAccessorData(json, lib, samplerInfo.output);
+                if (track.interpolations) {
+                    track.interpolations[path] = interpolation;
+                }
             }
             var tracksList = [];
             for (var hash in tracks) {

@@ -4,8 +4,54 @@ import Quaternion from './math/Quaternion';
 import Matrix4 from './math/Matrix4';
 import mat4 from './glmatrix/mat4';
 import BoundingBox from './math/BoundingBox';
+import { applyMorphWeights } from './Morph';
 
 var nameId = 0;
+
+// Push the current node weights into every primitive work geometry.
+// Assigned only to nodes that reference a mesh with morph targets.
+function updateNodeMorph(node) {
+    var weights = node._morphWeights;
+    var meshes = node._morphMeshes;
+    for (var i = 0; i < meshes.length; i++) {
+        applyMorphWeights(meshes[i].geometry, weights);
+    }
+}
+
+// glTF morph weight entry points. Installed per morph node instead of being
+// put on Node.prototype, so nodes without morph targets keep no such API.
+function setMorphWeights(values) {
+    var count = this._morphWeightCount;
+    if (!values || values.length !== count) {
+        throw new RangeError('Morph weights length must be ' + count);
+    }
+    var next = new Float32Array(count);
+    for (var i = 0; i < count; i++) {
+        var v = values[i];
+        if (typeof v !== 'number' || !isFinite(v)) {
+            throw new RangeError('Morph weights must be finite numbers');
+        }
+        next[i] = v;
+    }
+    // Replace only after validation so a failed call keeps the previous values.
+    var changed = false;
+    var current = this._morphWeights;
+    for (var j = 0; j < count; j++) {
+        if (current[j] !== next[j]) {
+            changed = true;
+            break;
+        }
+    }
+    this._morphWeights = next;
+    if (changed) {
+        this._morphDirty = true;
+    }
+    return this;
+}
+
+function getMorphWeights() {
+    return this._morphWeights.slice();
+}
 
 /**
  * @constructor clay.Node
@@ -512,6 +558,13 @@ var Node = Base.extend(/** @lends clay.Node# */{
      * @param {boolean} forceUpdateWorld
      */
     update: function (forceUpdateWorld) {
+        // Morph targets are evaluated in bind space before the transform
+        // hierarchy and, for skinned meshes, the skin palette are refreshed.
+        if (this._morphMeshes && this._morphDirty) {
+            updateNodeMorph(this);
+            this._morphDirty = false;
+        }
+
         if (this.autoUpdateLocalTransform) {
             this.updateLocalTransform();
         }
@@ -663,4 +716,32 @@ var Node = Base.extend(/** @lends clay.Node# */{
     })()
 });
 
+/**
+ * Turn a scene node into the owner of per-instance morph weights. All
+ * primitives of the node are driven by this single weight array, while
+ * another node referencing the same mesh keeps its own state.
+ *
+ * @param {clay.Node} node
+ * @param {clay.Mesh[]} meshes Primitive meshes under the node
+ * @param {number} weightCount
+ * @param {number[]} [initialWeights]
+ */
+function enableNodeMorph(node, meshes, weightCount, initialWeights) {
+    node._morphMeshes = meshes;
+    node._morphWeightCount = weightCount;
+    var weights = new Float32Array(weightCount);
+    if (initialWeights) {
+        for (var i = 0; i < weightCount && i < initialWeights.length; i++) {
+            weights[i] = initialWeights[i];
+        }
+    }
+    node._morphWeights = weights;
+    node.setMorphWeights = setMorphWeights;
+    node.getMorphWeights = getMorphWeights;
+    // Evaluate once so the work geometries match the initial weights.
+    updateNodeMorph(node);
+    node._morphDirty = false;
+}
+
+export { enableNodeMorph };
 export default Node;

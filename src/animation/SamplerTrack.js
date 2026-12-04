@@ -88,90 +88,191 @@ var SamplerTrack = function (opts) {
      */
     this.scale = vec3.fromValues(1, 1, 1);
 
+    /**
+     * Current morph weights, one entry per morph target.
+     * @type {Float32Array}
+     */
+    this.weights = null;
+
     this.channels = {
         time: null,
         position: null,
         rotation: null,
-        scale: null
+        scale: null,
+        // Flat SCALAR output of a glTF weights sampler, interpreted by the
+        // number of morph targets rather than as vec3 samples.
+        weights: null
+    };
+
+    // Interpolation per channel. glTF defaults to LINEAR.
+    this.interpolations = {
+        position: 'LINEAR',
+        rotation: 'LINEAR',
+        scale: 'LINEAR',
+        weights: 'LINEAR'
     };
 
     this._cacheKey = 0;
     this._cacheTime = 0;
 };
 
+// Locate the last key index whose time is <= t (monotonic input, duplicates
+// allowed). A binary search makes forward, backward and repeated sampling
+// order independent.
+function findKeyIndex(times, t) {
+    var lo = 0;
+    var hi = times.length - 1;
+    while (lo < hi) {
+        var mid = (lo + hi + 1) >> 1;
+        if (times[mid] <= t) {
+            lo = mid;
+        }
+        else {
+            hi = mid - 1;
+        }
+    }
+    return lo;
+}
+
+// Component-wise interpolation between two keys in a flat output array.
+function sampleComponents(out, data, startOffset, endOffset, dim, percent, interpolation, dtSeconds) {
+    if (interpolation === 'STEP') {
+        for (var i = 0; i < dim; i++) {
+            out[i] = data[startOffset + i];
+        }
+        return;
+    }
+    if (interpolation === 'CUBICSPLINE') {
+        // Per key layout: in-tangent, value, out-tangent (each `dim` long).
+        var v0 = startOffset + dim;
+        var out0 = startOffset + dim * 2;
+        var in1 = endOffset;
+        var v1 = endOffset + dim;
+        var t = percent;
+        var t2 = t * t;
+        var t3 = t2 * t;
+        var c0 = 2 * t3 - 3 * t2 + 1;
+        var c1 = t3 - 2 * t2 + t;
+        var c2 = -2 * t3 + 3 * t2;
+        var c3 = t3 - t2;
+        // Tangents are stored per glTF second while track time is in ms.
+        var u0Scale = c1 * dtSeconds;
+        var u1Scale = c3 * dtSeconds;
+        for (var k = 0; k < dim; k++) {
+            out[k] = c0 * data[v0 + k]
+                + u0Scale * data[out0 + k]
+                + c2 * data[v1 + k]
+                + u1Scale * data[in1 + k];
+        }
+        return;
+    }
+    // LINEAR
+    for (var j = 0; j < dim; j++) {
+        var a = data[startOffset + j];
+        out[j] = a + percent * (data[endOffset + j] - a);
+    }
+}
+
 SamplerTrack.prototype.setTime = function (time) {
     if (!this.channels.time) {
         return;
     }
     var channels = this.channels;
+    var interpolations = this.interpolations || {};
     var len = channels.time.length;
-    var key = -1;
+    var key;
+    var percent = 0;
+    var dtSeconds = 0;
     // Only one frame
     if (len === 1) {
-        if (channels.rotation) {
-            quat.copy(this.rotation, channels.rotation);
-        }
-        if (channels.position) {
-            vec3.copy(this.position, channels.position);
-        }
-        if (channels.scale) {
-            vec3.copy(this.scale, channels.scale);
-        }
-        return;
-    }
-    // Clamp
-    else if (time <= channels.time[0]) {
-        time = channels.time[0];
         key = 0;
     }
+    // Clamp to the end values outside the key range.
+    else if (time <= channels.time[0]) {
+        key = 0;
+        percent = 0;
+    }
     else if (time >= channels.time[len - 1]) {
-        time = channels.time[len - 1];
-        key = len - 2;
+        key = len - 1;
+        percent = 0;
     }
     else {
-        if (time < this._cacheTime) {
-            var s = Math.min(len - 1, this._cacheKey + 1);
-            for (var i = s; i >= 0; i--) {
-                if (channels.time[i - 1] <= time && channels.time[i] > time) {
-                    key = i - 1;
-                    break;
-                }
+        key = findKeyIndex(channels.time, time);
+        if (key >= len - 1) {
+            key = len - 2;
+        }
+        var startTime = channels.time[key];
+        var endTime = channels.time[key + 1];
+        var range = endTime - startTime;
+        percent = range === 0 ? 0 : (time - startTime) / range;
+        // Track time is milliseconds, spline tangents are per second.
+        dtSeconds = range / 1000;
+    }
+    // A clamped or single-key sample has no following key; reuse the current
+    // one so every component read stays inside the output array.
+    var endKey = key + 1 < len ? key + 1 : key;
+
+    if (channels.rotation) {
+        var rotInterp = interpolations.rotation || 'LINEAR';
+        if (rotInterp === 'LINEAR') {
+            if (len === 1) {
+                quat.copy(this.rotation, channels.rotation);
+            }
+            else {
+                quatSlerp(this.rotation, channels.rotation, channels.rotation, percent, key * 4, endKey * 4);
             }
         }
         else {
-            for (var i = this._cacheKey; i < len - 1; i++) {
-                if (channels.time[i] <= time && channels.time[i + 1] > time) {
-                    key = i;
-                    break;
-                }
+            // STEP and CUBICSPLINE are evaluated component-wise.
+            sampleComponents(this.rotation, channels.rotation, key * 12, endKey * 12, 4, percent, rotInterp, dtSeconds);
+            if (rotInterp === 'CUBICSPLINE') {
+                // glTF normalizes component-wise spline quaternion output.
+                quat.normalize(this.rotation, this.rotation);
             }
         }
     }
-    if (key > -1) {
-        this._cacheKey = key;
-        this._cacheTime = time;
-        var start = key;
-        var end = key + 1;
-        var startTime = channels.time[start];
-        var endTime = channels.time[end];
-        var range = endTime - startTime;
-        var percent = range === 0 ? 0 : (time - startTime) / range;
+    if (channels.position) {
+        var posInterp = interpolations.position || 'LINEAR';
+        if (posInterp === 'LINEAR' && len > 1) {
+            vec3lerp(this.position, channels.position, channels.position, percent, key * 3, endKey * 3);
+        }
+        else {
+            sampleComponents(this.position, channels.position, key * 9, endKey * 9, 3, percent, posInterp, dtSeconds);
+        }
+    }
+    if (channels.scale) {
+        var scaleInterp = interpolations.scale || 'LINEAR';
+        if (scaleInterp === 'LINEAR' && len > 1) {
+            vec3lerp(this.scale, channels.scale, channels.scale, percent, key * 3, endKey * 3);
+        }
+        else {
+            sampleComponents(this.scale, channels.scale, key * 9, endKey * 9, 3, percent, scaleInterp, dtSeconds);
+        }
+    }
+    if (channels.weights) {
+        var weightInterp = interpolations.weights || 'LINEAR';
+        var weightCount;
+        var keyStride;
+        if (weightInterp === 'CUBICSPLINE') {
+            weightCount = channels.weights.length / len / 3;
+            keyStride = weightCount * 3;
+        }
+        else {
+            weightCount = channels.weights.length / len;
+            keyStride = weightCount;
+        }
+        if (!this.weights || this.weights.length !== weightCount) {
+            this.weights = new Float32Array(weightCount);
+        }
+        sampleComponents(
+            this.weights, channels.weights,
+            key * keyStride, endKey * keyStride,
+            weightCount, percent, weightInterp, dtSeconds
+        );
+    }
 
-        if (channels.rotation) {
-            quatSlerp(this.rotation, channels.rotation, channels.rotation, percent, start * 4, end * 4);
-        }
-        if (channels.position) {
-            vec3lerp(this.position, channels.position, channels.position, percent, start * 3, end * 3);
-        }
-        if (channels.scale) {
-            vec3lerp(this.scale, channels.scale, channels.scale, percent, start * 3, end * 3);
-        }
-    }
-    // Loop handling
-    if (key === len - 2) {
-        this._cacheKey = 0;
-        this._cacheTime = 0;
-    }
+    this._cacheKey = key;
+    this._cacheTime = time;
 
     this.updateTarget();
 };
@@ -191,6 +292,11 @@ SamplerTrack.prototype.updateTarget = function () {
         }
         if (channels.scale) {
             this.target.scale.setArray(this.scale);
+        }
+        // Weights go through the node API so every primitive under the node
+        // shares one validated weight array and per-node state stays isolated.
+        if (channels.weights && this.target.setMorphWeights) {
+            this.target.setMorphWeights(this.weights);
         }
     }
 };
@@ -372,8 +478,18 @@ SamplerTrack.prototype.clone = function () {
         time: this.channels.time || null,
         position: this.channels.position || null,
         rotation: this.channels.rotation || null,
-        scale: this.channels.scale || null
+        scale: this.channels.scale || null,
+        weights: this.channels.weights || null
     };
+    track.interpolations = {
+        position: this.interpolations.position,
+        rotation: this.interpolations.rotation,
+        scale: this.interpolations.scale,
+        weights: this.interpolations.weights
+    };
+    if (this.weights) {
+        track.weights = this.weights.slice();
+    }
     vec3.copy(track.position, this.position);
     quat.copy(track.rotation, this.rotation);
     vec3.copy(track.scale, this.scale);

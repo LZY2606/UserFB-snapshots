@@ -9,6 +9,7 @@ export * from './typescript/Joint';
 export * from './typescript/Light';
 export * from './typescript/Material';
 export * from './typescript/Mesh';
+export * from './typescript/Morph';
 export * from './typescript/Node';
 export * from './typescript/Renderable';
 export * from './typescript/Renderer';
