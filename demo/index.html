@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tingle Stack · 三层分栏演示</title>
+  <link rel="stylesheet" href="../src/tingle.css">
+  <style>
+    :root {
+      --ink: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --brand: #3498db;
+      --brand-dark: #2471a3;
+      --bg: #eef2f7;
+      --panel: #ffffff;
+      --ok: #15803d;
+      --fail: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.5;
+    }
+    button { font-family: inherit; }
+
+    /* ---------- host app shell (the settings-editor workspace) ---------- */
+    .app-header {
+      position: sticky; top: 0; z-index: 5;
+      display: flex; align-items: center; gap: 1rem;
+      padding: .8rem 1.4rem;
+      background: #0f172a; color: #f8fafc;
+      box-shadow: 0 2px 12px rgba(15, 23, 42, .25);
+    }
+    .app-header .logo { font-weight: 700; letter-spacing: .5px; white-space: nowrap; }
+    .app-header .logo small { color: #93c5fd; font-weight: 500; margin-left: .4rem; }
+    .app-header input[type="search"] {
+      flex: 1; max-width: 320px; margin-left: auto;
+      padding: .45rem .8rem; border-radius: 999px; border: 1px solid #334155;
+      background: #1e293b; color: #e2e8f0; outline: none;
+    }
+    .app-header input[type="search"]:focus { border-color: var(--brand); }
+    .app-header .page-btn {
+      padding: .55rem 1.1rem; border: none; border-radius: 8px;
+      background: var(--brand); color: #fff; font-weight: 600; cursor: pointer;
+    }
+    .app-header .page-btn:hover { background: var(--brand-dark); }
+
+    .page { max-width: 1180px; margin: 0 auto; padding: 1.6rem 1.4rem 6rem; }
+    .hero {
+      background: linear-gradient(120deg, #1d4ed8, #0ea5e9);
+      color: #fff; border-radius: 16px; padding: 1.8rem 2rem; margin-bottom: 1.4rem;
+      box-shadow: 0 10px 30px rgba(29, 78, 216, .25);
+    }
+    .hero h1 { margin: 0 0 .4rem; font-size: 1.5rem; }
+    .hero p { margin: 0; color: #dbeafe; max-width: 760px; }
+    .hero .launch-row { margin-top: 1.1rem; display: flex; gap: .8rem; flex-wrap: wrap; }
+    .hero .big-btn {
+      padding: .75rem 1.5rem; border: none; border-radius: 10px;
+      background: #fff; color: #1d4ed8; font-weight: 700; font-size: 1rem; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,.18);
+    }
+    .hero .ghost-btn {
+      padding: .75rem 1.5rem; border-radius: 10px; border: 1px solid rgba(255,255,255,.6);
+      background: transparent; color: #fff; font-weight: 600; cursor: pointer;
+    }
+
+    .page-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+    @media (max-width: 900px) { .page-grid { grid-template-columns: 1fr; } }
+    .page-card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      padding: 1.1rem 1.2rem; box-shadow: 0 2px 8px rgba(15,23,42,.05);
+    }
+    .page-card h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
+    .page-card .hint { color: var(--muted); font-size: .85rem; margin: 0 0 .8rem; }
+    .page-scroll {
+      height: 340px; overflow: auto; border: 1px solid var(--line);
+      border-radius: 10px; padding: .4rem .9rem; background: #fbfdff;
+    }
+    .page-scroll .d-row { font-size: .88rem; }
+
+    .checklist {
+      margin-top: 1.4rem; background: #fffbeb; border: 1px solid #fde68a;
+      border-radius: 14px; padding: 1rem 1.3rem;
+    }
+    .checklist h2 { margin: 0 0 .5rem; font-size: 1.02rem; color: #92400e; }
+    .checklist ol { margin: 0; padding-left: 1.3rem; color: #78350f; font-size: .9rem; }
+    .checklist li { margin: .35rem 0; }
+    .checklist code { background: #fef3c7; padding: .1rem .35rem; border-radius: 4px; }
+
+    /* ---------- shared split-column layout inside stack layers ---------- */
+    .d-modal .tingle-modal-box { width: min(1080px, 94vw); }
+    .d-modal--new .tingle-modal-box { width: min(760px, 94vw); }
+    .d-modal .tingle-modal-box__content { padding: 1.4rem 1.6rem; }
+    .d-title { margin: 0 0 .25rem; font-size: 1.25rem; }
+    .d-sub { margin: 0 0 1rem; color: var(--muted); font-size: .88rem; }
+
+    .d-columns { display: flex; gap: 1rem; align-items: stretch; }
+    .d-col {
+      flex: 1 1 0; min-width: 0; max-height: 56vh; overflow: auto;
+      border: 1px solid var(--line); border-radius: 10px;
+      padding: .2rem .9rem .7rem; background: #f8fafc;
+    }
+    .d-col h3 {
+      position: sticky; top: 0; margin: 0 -.9rem .4rem; padding: .65rem .9rem;
+      background: #f8fafc; border-bottom: 1px solid var(--line);
+      font-size: .92rem; z-index: 1;
+    }
+    .d-row {
+      display: flex; align-items: center; gap: .55rem;
+      padding: .42rem 0; border-bottom: 1px dashed #e5e7eb; font-size: .9rem;
+    }
+    .d-row:last-child { border-bottom: none; }
+    .d-row input[type="checkbox"], .d-row input[type="radio"] { width: 16px; height: 16px; flex: none; }
+    .d-row select, .d-row input[type="text"], .d-row input[type="number"] {
+      margin-left: auto; max-width: 150px; padding: .3rem .5rem;
+      border: 1px solid #cbd5e1; border-radius: 6px; font-size: .85rem; background: #fff;
+    }
+    .d-row input[type="range"] { margin-left: auto; width: 140px; }
+    .d-col .d-action {
+      width: 100%; margin: .8rem 0 .3rem; padding: .65rem 1rem;
+      border: none; border-radius: 8px; background: #0ea5e9; color: #fff;
+      font-weight: 700; cursor: pointer;
+    }
+    .d-col .d-action:hover { background: #0284c7; }
+
+    /* asset window */
+    .d-asset-bar { display: flex; gap: .6rem; align-items: center; margin-bottom: .8rem; }
+    .d-asset-bar input {
+      flex: 1; padding: .5rem .8rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .9rem;
+    }
+    .d-asset-bar button {
+      padding: .5rem 1rem; border: none; border-radius: 8px; background: #334155; color: #fff;
+      font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .d-asset-split { display: flex; gap: 1rem; }
+    .d-cats {
+      flex: 0 0 170px; max-height: 58vh; overflow: auto;
+      border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; padding: .4rem;
+    }
+    .d-cat {
+      display: block; width: 100%; text-align: left; padding: .55rem .7rem; margin: 2px 0;
+      border: none; border-radius: 8px; background: transparent; color: var(--ink);
+      font-size: .88rem; cursor: pointer;
+    }
+    .d-cat.active, .d-cat:hover { background: #dbeafe; color: #1d4ed8; }
+    .d-assets {
+      flex: 1 1 0; min-width: 0; max-height: 58vh; overflow: auto;
+      border: 1px solid var(--line); border-radius: 10px; padding: .8rem; background: #f8fafc;
+    }
+    .d-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: .7rem; }
+    .d-card {
+      border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow: hidden;
+      cursor: pointer; transition: transform .12s ease, box-shadow .12s ease;
+    }
+    .d-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(15,23,42,.12); }
+    .d-card .thumb {
+      height: 74px; display: flex; align-items: center; justify-content: center;
+      font-size: 1.6rem; color: #fff;
+    }
+    .d-card .meta { padding: .45rem .6rem; font-size: .78rem; color: var(--muted); }
+    .d-card .meta b { display: block; color: var(--ink); font-size: .82rem; }
+
+    /* new-asset form */
+    .d-form-scroll { max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; background: #f8fafc; }
+    .d-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem 1.2rem; }
+    .d-field { display: flex; flex-direction: column; gap: .3rem; font-size: .86rem; }
+    .d-field.full { grid-column: 1 / -1; }
+    .d-field label { font-weight: 600; color: #374151; }
+    .d-field input, .d-field select, .d-field textarea {
+      padding: .5rem .65rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .9rem;
+      font-family: inherit; background: #fff;
+    }
+    .d-field textarea { min-height: 96px; resize: vertical; }
+
+    /* ---------- HUD + self-check report ---------- */
+    .hud {
+      position: fixed; right: 14px; bottom: 14px; z-index: 20000;
+      width: 286px; max-width: calc(100vw - 28px);
+      background: rgba(15, 23, 42, .94); color: #e2e8f0;
+      border-radius: 14px; padding: .8rem .9rem;
+      box-shadow: 0 16px 40px rgba(0,0,0,.35); font-size: .8rem;
+      backdrop-filter: blur(8px);
+    }
+    .hud h4 { margin: 0 0 .5rem; font-size: .82rem; letter-spacing: .08em; color: #93c5fd; text-transform: uppercase; display:flex; justify-content: space-between; align-items:center; }
+    .hud h4 button { background: none; border: none; color: #93c5fd; cursor: pointer; font-size: .8rem; }
+    .hud .hud-row { display: flex; justify-content: space-between; gap: .6rem; padding: .18rem 0; }
+    .hud .hud-row b { color: #fff; font-weight: 600; text-align: right; word-break: break-all; }
+    .hud #hud-scroll {
+      margin: .4rem 0; padding: .45rem .55rem; max-height: 110px; overflow: auto;
+      background: rgba(255,255,255,.06); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: .72rem; line-height: 1.5; white-space: pre;
+    }
+    .hud .hud-btns { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-top: .4rem; }
+    .hud .hud-btns button {
+      padding: .45rem .4rem; border: 1px solid #334155; border-radius: 8px;
+      background: #1e293b; color: #e2e8f0; font-size: .76rem; cursor: pointer;
+    }
+    .hud .hud-btns button:hover { border-color: var(--brand); color: #fff; }
+    .hud.collapsed .hud-body { display: none; }
+
+    #selfcheck-panel {
+      position: fixed; left: 14px; top: 64px; z-index: 20001;
+      width: min(560px, calc(100vw - 28px)); max-height: 72vh; overflow: auto;
+      background: #0b1220; color: #d1fae5; border: 1px solid #1e3a5f;
+      border-radius: 14px; padding: .9rem 1.1rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: .78rem; line-height: 1.6; box-shadow: 0 18px 50px rgba(0,0,0,.4);
+      display: none; white-space: pre-wrap;
+    }
+    #selfcheck-panel.show { display: block; }
+    #selfcheck-panel .sc-head { color: #93c5fd; font-weight: 700; margin-bottom: .4rem; }
+    #selfcheck-panel .sc-fail { color: #fca5a5; }
+    #selfcheck-panel .sc-skip { color: #fcd34d; }
+
+    #toast {
+      position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px);
+      z-index: 20002; background: #111827; color: #fff; padding: .6rem 1.2rem;
+      border-radius: 999px; font-size: .88rem; opacity: 0; pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <span class="logo">Tingle Stack Lab<small>stack: true 交接演示</small></span>
+    <input type="search" id="page-search" placeholder="宿主页面搜索（背景控件，可用于焦点夺回验证）" aria-label="宿主页面搜索">
+    <button class="page-btn" type="button" data-demo-action="open-settings">打开设置编辑器 · L1</button>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <h1>设置编辑器里的两列滚动选项与素材窗口堆栈</h1>
+      <p>
+        第 1 层是设置编辑器，左右两列各自滚动；从右列的「选择素材…」打开第 2 层素材窗口
+        （分类列 + 素材网格双滚动区）；在素材窗口里「新建素材…」打开第 3 层表单。
+        所有窗口仍是 <code style="background:rgba(255,255,255,.18);padding:.1rem .35rem;border-radius:4px">body</code> 下的普通 Tingle 模态，
+        按成功 open 的顺序组成一栈。
+      </p>
+      <div class="launch-row">
+        <button class="big-btn" type="button" data-demo-action="open-settings">① 打开三层演示（从 L1 开始）</button>
+        <button class="ghost-btn" type="button" data-demo-action="open-all">一键打开 L1 → L2 → L3</button>
+        <button class="ghost-btn" type="button" data-demo-action="hud-selfcheck">运行浏览器自检</button>
+      </div>
+    </section>
+
+    <section class="page-grid">
+      <div class="page-card">
+        <h2>宿主页面 · 左列滚动区</h2>
+        <p class="hint">背景页自身的两列 <code>data-tingle-scroll</code>，用于观察堆栈锁定期间页面滚动不被提前恢复。</p>
+        <div class="page-scroll" data-tingle-scroll id="page-col-left"></div>
+      </div>
+      <div class="page-card">
+        <h2>宿主页面 · 右列滚动区</h2>
+        <p class="hint">堆栈最后一层退出时，页面滚动位置与 body 内联样式（含优先级）原样恢复。</p>
+        <div class="page-scroll" data-tingle-scroll id="page-col-right"></div>
+      </div>
+    </section>
+
+    <section class="checklist">
+      <h2>需要在真实浏览器里人工核对的两项（jsdom 基线没有布局引擎）</h2>
+      <ol>
+        <li><b>矩形最小揭示：</b>打开三层后，在 L1 左列把焦点放到很靠下的控件（可直接点它），用右下角 HUD 的「一键打开」或重新走流程盖住 L1，再逐层 Escape 返回；观察恢复焦点时只在本层滚动区内做最小位移，页面与其他暂停层不跳动（也可点「运行浏览器自检」查看真实几何断言，或访问 <code>demo/index.html?selftest=1</code> 自动执行）。</li>
+        <li><b>真实滚轮隔离：</b>分别在 L1 两列、L2 分类/网格、L3 表单里滚动滚轮，确认只有鼠标下的滚动区移动；盖住的层其 <code>scrollTop/scrollLeft</code> 与内联 overflow 被快照冻结，返回后位置恢复；滚动到边界不会把滚动链传给页面。</li>
+        <li>交互核对：栈顶独占 Escape（一次只关一层）、关闭按钮、遮罩点击与 Tab/Shift+Tab 循环；HUD 的「脚本聚焦背景/暂停层」按钮会被焦点守卫拉回栈顶；「销毁中间层 L2」时 L3 焦点与页面锁保持不变。</li>
+      </ol>
+    </section>
+  </main>
+
+  <!-- live stack HUD (sits above modals for verification controls) -->
+  <aside class="hud" id="hud">
+    <h4>Stack HUD <button type="button" id="hud-collapse" aria-label="折叠 HUD">收起</button></h4>
+    <div class="hud-body">
+      <div class="hud-row"><span>栈深度</span><b id="hud-depth">0</b></div>
+      <div class="hud-row"><span>栈顶</span><b id="hud-top">—</b></div>
+      <div class="hud-row"><span>活动焦点</span><b id="hud-focus">body</b></div>
+      <div id="hud-scroll">滚动区快照：</div>
+      <div class="hud-btns">
+        <button type="button" data-demo-action="hud-focus-page">脚本聚焦背景</button>
+        <button type="button" data-demo-action="hud-focus-paused">脚本聚焦 L1 下层</button>
+        <button type="button" data-demo-action="hud-destroy-middle">销毁中间层 L2</button>
+        <button type="button" data-demo-action="hud-selfcheck">浏览器自检</button>
+      </div>
+    </div>
+  </aside>
+
+  <pre id="selfcheck-panel" aria-live="polite"></pre>
+  <div id="toast" role="status"></div>
+
+  <script src="../src/tingle.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    var tingle = window.tingle;
+    function $(id) { return document.getElementById(id); }
+
+    /* ---------------- small UI helpers ---------------- */
+    var toastTimer = null;
+    function toast (msg) {
+      var el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2400);
+    }
+
+    function checkRow (id, label, checked) {
+      return '<label class="d-row"><input type="checkbox" id="' + id + '"' +
+        (checked ? ' checked' : '') + '><span>' + label + '</span></label>';
+    }
+    function radioRow (name, id, label, checked) {
+      return '<label class="d-row"><input type="radio" name="' + name + '" id="' + id + '"' +
+        (checked ? ' checked' : '') + '><span>' + label + '</span></label>';
+    }
+
+    /* fill the background page columns with tall option lists */
+    (function fillPageColumns () {
+      var left = $('page-col-left'), right = $('page-col-right');
+      var htmlL = '', htmlR = '';
+      for (var i = 1; i <= 26; i++) {
+        htmlL += checkRow('page-l-' + i, '宿主选项 L-' + String(i).padStart(2, '0'), i % 3 === 0);
+        htmlR += '<label class="d-row"><span>页面参数 R-' + String(i).padStart(2, '0') + '</span>' +
+          '<input type="text" value="value-' + i + '" aria-label="页面参数 ' + i + '"></label>';
+      }
+      left.innerHTML = htmlL;
+      right.innerHTML = htmlR;
+    })();
+
+    /* ---------------- layer factories ---------------- */
+    var settingsModal = null;
+    var assetsModal = null;
+    var newAssetModal = null;
+
+    function buildSettingsLayer () {
+      var m = new tingle.modal({
+        stack: true,
+        footer: true,
+        closeLabel: '关闭设置',
+        cssClass: ['d-modal', 'd-modal--settings']
+      });
+      m._demoName = 'L1 设置编辑器';
+
+      var generalRows = '';
+      var generalLabels = [
+        '启用实时同步', '启动时恢复会话', '自动保存草稿', '显示行号', '自动换行',
+        '拼写检查', '括号自动补全', '粘贴时格式化', '显示空白字符', '点击跳转定义',
+        '悬浮显示文档', '保留历史版本', '允许匿名统计', '崩溃后恢复', '实验室功能：分屏'
+      ];
+      generalLabels.forEach(function (label, i) {
+        generalRows += checkRow('set-g-' + (i + 1), label, i % 4 === 1);
+      });
+      generalRows += radioRow('theme', 'set-g-theme-light', '浅色主题', false);
+      generalRows += radioRow('theme', 'set-g-theme-dark', '深色主题', true);
+      generalRows += radioRow('theme', 'set-g-theme-auto', '跟随系统', false);
+
+      var styleRows = '';
+      var styleLabels = ['字体大小', '行高', '边距', '圆角', '动画时长', '对比度'];
+      styleLabels.forEach(function (label, i) {
+        styleRows += '<label class="d-row"><span>' + label + '</span>' +
+          '<input type="range" min="0" max="100" value="' + (20 + i * 12) + '" aria-label="' + label + '"></label>';
+      });
+      styleRows += '<label class="d-row"><span>编辑器字体</span>' +
+        '<select id="set-font"><option>系统默认</option><option>Menlo</option><option>JetBrains Mono</option><option>宋体</option></select></label>';
+      styleRows += '<label class="d-row"><span>强调色</span>' +
+        '<input type="color" id="set-color" value="#3498db" aria-label="强调色"></label>';
+      for (var k = 0; k < 10; k++) {
+        styleRows += checkRow('set-s-' + (k + 1), '外观选项 ' + (k + 1), k % 2 === 0);
+      }
+      styleRows += '<button type="button" class="d-action" data-demo-action="open-assets">选择素材…（打开 L2 素材窗口）</button>';
+
+      m.setContent(
+        '<h2 class="d-title">设置编辑器</h2>' +
+        '<p class="d-sub">两列各自独立滚动；被上层盖住时滚动位置与内联 overflow 会被快照冻结。</p>' +
+        '<div class="d-columns">' +
+          '<section class="d-col" data-tingle-scroll id="set-col-general"><h3>常规选项</h3>' + generalRows + '</section>' +
+          '<section class="d-col" data-tingle-scroll id="set-col-style"><h3>外观与快捷键</h3>' + styleRows + '</section>' +
+        '</div>'
+      );
+
+      m.addFooterBtn('取消', 'tingle-btn tingle-btn--default', function () { m.close(); });
+      m.addFooterBtn('保存设置', 'tingle-btn tingle-btn--primary', function () {
+        toast('L1 设置已保存（footer 回调保留）');
+      });
+      return m;
+    }
+
+    function assetCards () {
+      var colors = ['#3498db', '#9b59b6', '#e67e22', '#16a085', '#e74c3c', '#2c3e50', '#1abc9c', '#d35400'];
+      var icons = ['🖼️', '🎬', '🎵', '📄', '🧩', '🎨', '📦', '🗂️'];
+      var html = '<div class="d-grid">';
+      for (var i = 1; i <= 28; i++) {
+        var c = colors[i % colors.length];
+        html += '<div class="d-card" data-asset="' + i + '">' +
+          '<div class="thumb" style="background:linear-gradient(135deg,' + c + ',' + c + '99)">' + icons[i % icons.length] + '</div>' +
+          '<div class="meta"><b>素材-' + String(i).padStart(2, '0') + '</b>library/item-' + i + '.png</div>' +
+        '</div>';
+      }
+      return html + '</div>';
+    }
+
+    function buildAssetsLayer () {
+      var m = new tingle.modal({
+        stack: true,
+        footer: true,
+        closeLabel: '关闭素材',
+        cssClass: ['d-modal', 'd-modal--assets']
+      });
+      m._demoName = 'L2 素材窗口';
+
+      var cats = '';
+      var catNames = ['全部素材', '图片', '视频', '音频', '文档', '图标', '字体', '组件', '模板', '收藏夹', '最近使用', '共享团队'];
+      catNames.forEach(function (name, i) {
+        cats += '<button type="button" class="d-cat' + (i === 0 ? ' active' : '') + '" data-cat="' + i + '">' + name + '</button>';
+      });
+
+      m.setContent(
+        '<h2 class="d-title">素材窗口</h2>' +
+        '<p class="d-sub">左侧分类与右侧网格都是独立 <code>data-tingle-scroll</code> 区域。</p>' +
+        '<div class="d-asset-bar">' +
+          '<input type="search" id="asset-search" placeholder="搜索素材…" aria-label="搜索素材">' +
+          '<button type="button" data-demo-action="open-new">新建素材…（打开 L3）</button>' +
+        '</div>' +
+        '<div class="d-asset-split">' +
+          '<nav class="d-cats" data-tingle-scroll id="asset-cats">' + cats + '</nav>' +
+          '<section class="d-assets" data-tingle-scroll id="asset-grid">' + assetCards() + '</section>' +
+        '</div>'
+      );
+
+      // category active state (demo-only interaction)
+      m.getContent().addEventListener('click', function (e) {
+        var cat = e.target.closest ? e.target.closest('.d-cat') : null;
+        if (cat) {
+          m.getContent().querySelectorAll('.d-cat').forEach(function (n) { n.classList.remove('active'); });
+          cat.classList.add('active');
+        }
+        var card = e.target.closest ? e.target.closest('.d-card') : null;
+        if (card) toast('选中 ' + card.querySelector('b').textContent);
+      });
+
+      m.addFooterBtn('取消', 'tingle-btn tingle-btn--default', function () { m.close(); });
+      m.addFooterBtn('插入选中素材', 'tingle-btn tingle-btn--primary', function () {
+        toast('已把选中素材交回 L1（演示）');
+      });
+      return m;
+    }
+
+    function buildNewAssetLayer () {
+      var m = new tingle.modal({
+        stack: true,
+        footer: true,
+        closeLabel: '关闭表单',
+        cssClass: ['d-modal', 'd-modal--new']
+      });
+      m._demoName = 'L3 新建素材';
+
+      var fields = '';
+      fields += '<div class="d-field"><label for="na-name">素材名称</label><input id="na-name" type="text" value="未命名素材"></div>';
+      fields += '<div class="d-field"><label for="na-type">类型</label><select id="na-type"><option>图片</option><option>视频</option><option>音频</option><option>文档</option></select></div>';
+      fields += '<div class="d-field"><label for="na-tag">标签</label><input id="na-tag" type="text" placeholder="逗号分隔"></div>';
+      fields += '<div class="d-field"><label for="na-owner">所有者</label><input id="na-owner" type="text" value="dev"></div>';
+      fields += '<div class="d-field"><label for="na-w">宽度 (px)</label><input id="na-w" type="number" value="1920"></div>';
+      fields += '<div class="d-field"><label for="na-h">高度 (px)</label><input id="na-h" type="number" value="1080"></div>';
+      for (var i = 1; i <= 14; i++) {
+        fields += '<div class="d-field"><label for="na-f' + i + '">扩展字段 ' + i + '</label>' +
+          '<input id="na-f' + i + '" type="text" placeholder="字段 ' + i + ' 的值"></div>';
+      }
+      fields += '<div class="d-field full"><label for="na-desc">描述</label>' +
+        '<textarea id="na-desc" placeholder="很長的描述會讓表單滾動…"></textarea></div>';
+      fields += '<div class="d-field full"><label><input type="checkbox" id="na-public" checked> 对团队可见</label></div>';
+
+      m.setContent(
+        '<h2 class="d-title">新建素材</h2>' +
+        '<p class="d-sub">第三层：表单本身是一个标记滚动区，Tab 会在本层控件间按 DOM 顺序循环。</p>' +
+        '<div class="d-form-scroll" data-tingle-scroll id="new-asset-scroll"><div class="d-form-grid">' + fields + '</div></div>'
+      );
+
+      m.addFooterBtn('取消', 'tingle-btn tingle-btn--default', function () { m.close(); });
+      m.addFooterBtn('创建素材', 'tingle-btn tingle-btn--primary', function () {
+        toast('素材「' + ($('na-name') ? $('na-name').value : '未命名') + '」已创建（演示回调）');
+      });
+      return m;
+    }
+
+    /* ---------------- open / destroy actions (lazy rebuild) ---------------- */
+    function openSettings () {
+      if (!settingsModal || settingsModal.modal === null) settingsModal = buildSettingsLayer();
+      settingsModal.open();
+    }
+    function openAssets () {
+      if (!assetsModal || assetsModal.modal === null) assetsModal = buildAssetsLayer();
+      assetsModal.open();
+    }
+    function openNewAsset () {
+      if (!newAssetModal || newAssetModal.modal === null) newAssetModal = buildNewAssetLayer();
+      newAssetModal.open();
+    }
+    function openAll () { openSettings(); openAssets(); openNewAsset(); }
+
+    function focusPausedSettingsControl () {
+      var deep = $('set-g-12') || $('set-col-general').querySelector('input');
+      if (deep) deep.focus();
+    }
+
+    function destroyMiddleLayer () {
+      if (assetsModal && assetsModal.isOpen()) {
+        assetsModal.destroy();
+        assetsModal = null;
+        toast('已强制销毁中间层 L2：L3 焦点与页面锁保持不变');
+      } else {
+        toast('L2 素材窗口当前未打开（先用「一键打开」）');
+      }
+    }
+
+    document.addEventListener('click', function (event) {
+      var btn = event.target && event.target.closest ? event.target.closest('[data-demo-action]') : null;
+      if (!btn) return;
+      var action = btn.getAttribute('data-demo-action');
+      if (action === 'open-settings') openSettings();
+      else if (action === 'open-assets') openAssets();
+      else if (action === 'open-new') openNewAsset();
+      else if (action === 'open-all') openAll();
+      else if (action === 'hud-focus-page') $('page-search').focus();
+      else if (action === 'hud-focus-paused') focusPausedSettingsControl();
+      else if (action === 'hud-destroy-middle') destroyMiddleLayer();
+      else if (action === 'hud-selfcheck') window.__runSelfCheck();
+    });
+
+    $('hud-collapse').addEventListener('click', function () {
+      $('hud').classList.toggle('collapsed');
+      this.textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
+    });
+
+    /* ---------------- live HUD readout ---------------- */
+    function describeActive () {
+      var el = document.activeElement;
+      if (!el || el === document.body) return 'body';
+      var tag = el.tagName.toLowerCase();
+      var id = el.id ? '#' + el.id : '';
+      var cls = el.className && typeof el.className === 'string' ? '.' + el.className.split(/\s+/)[0] : '';
+      return tag + id + cls;
+    }
+    setInterval(function () {
+      var layers = tingle.stack.getLayers();
+      $('hud-depth').textContent = String(layers.length);
+      var top = layers[layers.length - 1];
+      $('hud-top').textContent = top && top._demoName ? top._demoName : '—';
+      $('hud-focus').textContent = describeActive();
+      var lines = ['滚动区快照 (id: top/left)：'];
+      var areas = document.querySelectorAll('.tingle-modal--stack [data-tingle-scroll], .tingle-modal--stack');
+      var seen = {};
+      areas.forEach(function (node) {
+        var key = node.id || (node.classList.contains('tingle-modal') ? '__modal-root__' : '');
+        if (!key || seen[node]) return;
+        seen[node] = true;
+        var label = node.id || 'modal-root';
+        var frozen = node.classList.contains('tingle-scroll-frozen') ? '❄' : ' ';
+        lines.push(frozen + ' ' + label + ': ' + Math.round(node.scrollTop) + '/' + Math.round(node.scrollLeft));
+      });
+      $('hud-scroll').textContent = lines.join('\n');
+    }, 250);
+
+    /* ---------------- browser self-check (real layout when available) ---------------- */
+    function dispatchKey (w, type, init) {
+      w.document.dispatchEvent(new w.KeyboardEvent('keydown', Object.assign({
+        bubbles: true, cancelable: true
+      }, init)));
+    }
+    function selfPressEscape () {
+      dispatchKey(window, 'keydown', { key: 'Escape', which: 27, keyCode: 27 });
+    }
+    function selfPressTab (shift) {
+      dispatchKey(window, 'keydown', { key: 'Tab', which: 9, keyCode: 9, shiftKey: !!shift });
+    }
+    var flush = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms || 20); }); };
+
+    window.__runSelfCheck = function () {
+      var panel = $('selfcheck-panel');
+      panel.classList.add('show');
+      var lines = [];
+      var pass = 0, fail = 0, skip = 0;
+      function render () {
+        panel.textContent = 'Tingle Stack 浏览器自检\n' +
+          '==================================================\n' + lines.join('\n') +
+          '\n--------------------------------------------------\n' +
+          'PASS ' + pass + ' / FAIL ' + fail + ' / SKIP ' + skip +
+          (fail === 0 ? '\n结果：全部通过 ✅（布局相关项使用真实几何）' : '\n结果：存在失败 ❌');
+      }
+      function check (name, cond, extra) {
+        if (cond) { pass++; lines.push('PASS  ' + name); }
+        else { fail++; lines.push('FAIL  ' + name + (extra ? '  [' + extra + ']' : '')); }
+        render();
+      }
+      function skipCheck (name) { skip++; lines.push('SKIP  ' + name + '（当前环境无布局引擎）'); render(); }
+
+      /* reset demo layers so the self-check owns the stack */
+      try {
+        [settingsModal, assetsModal, newAssetModal].forEach(function (m) {
+          if (m && m.modal) { try { m.destroy(); } catch (e) {} }
+        });
+      } catch (e) {}
+      settingsModal = assetsModal = newAssetModal = null;
+      var beforeCount = document.querySelectorAll('.tingle-modal').length;
+      var created = [];
+      function track (m) { created.push(m); return m; }
+
+      return (async function run () {
+        try {
+          /* 1. stack order + top-only Escape */
+          var A = track(new tingle.modal({ stack: true }));
+          A._demoName = 'self-A';
+          A.setContent('<div id="sc-a-col" data-tingle-scroll style="height:160px;overflow-y:auto">' +
+            '<button id="sc-a-btn">A button</button><div style="height:1600px"></div></div>');
+          A.open();
+          var aCol = document.getElementById('sc-a-col');
+          aCol.scrollTop = 240;
+          var B = track(new tingle.modal({ stack: true }));
+          B._demoName = 'self-B';
+          B.setContent('<input id="sc-b-inp"><button id="sc-b-btn">B button</button>');
+          B.open();
+          check('stack: A/B 打开且 B 为栈顶', A.isOpen() && B.isOpen() && tingle.stack.top() === B);
+          check('scroll: 暂停的 A 列被冻结', aCol.classList.contains('tingle-scroll-frozen') &&
+            aCol.style.getPropertyPriority('overflow-y') === 'important');
+
+          /* 2. reverse Tab cycle */
+          document.getElementById('sc-b-inp').focus();
+          selfPressTab(true);
+          check('focus: Shift+Tab 从输入框回到关闭按钮', document.activeElement === B.modalCloseBtn);
+          selfPressTab(true);
+          check('focus: 再按 Shift+Tab 回绕到最后一个控件',
+            document.activeElement === document.getElementById('sc-b-btn'));
+
+          /* 3. focus guard against background */
+          $('page-search').focus();
+          check('focus: 脚本聚焦背景被拉回栈顶 B', document.activeElement === document.getElementById('sc-b-btn'));
+
+          /* 4. scroll rollback with real scrolling */
+          aCol.scrollTop = 99999;
+          aCol.dispatchEvent(new window.Event('scroll', { bubbles: false }));
+          check('scroll: 暂停列的非法滚动被恢复到快照 240', aCol.scrollTop === 240, 'got ' + aCol.scrollTop);
+
+          /* 5. beforeClose veto then permit */
+          var veto = false;
+          var C = track(new tingle.modal({ stack: true, beforeClose: function () { return veto; } }));
+          C.setContent('<button id="sc-c-btn">C</button>');
+          C.open();
+          selfPressEscape();
+          check('lifecycle: beforeClose 否决时 C 保持栈顶', C.isOpen() && tingle.stack.top() === C);
+          veto = true;
+          selfPressEscape();
+          check('lifecycle: 许可后一次 Escape 只关 C', !C.isOpen() && tingle.stack.top() === B);
+
+          /* 6. Escape closes B -> A handoff */
+          selfPressEscape();
+          check('stack: Escape 关 B 后 A 恢复栈顶', !B.isOpen() && A.isOpen() && tingle.stack.top() === A);
+          check('focus: 返回 A 恢复原焦点（关闭按钮）', document.activeElement === A.modalCloseBtn);
+
+          /* 7. real geometry minimal reveal on resume */
+          var D = track(new tingle.modal({ stack: true }));
+          D.setContent('<div id="sc-rev" data-tingle-scroll style="height:200px;overflow:auto">' +
+            '<button id="sc-deep" style="margin-top:1400px">deep</button></div>');
+          var E = track(new tingle.modal({ stack: true }));
+          E.setContent('<button>E cover</button>');
+          D.open();
+          var rev = document.getElementById('sc-rev');
+          var deep = document.getElementById('sc-deep');
+          rev.scrollTop = 0;
+          try { deep.focus({ preventScroll: true }); } catch (e) { deep.focus(); }
+          E.open();
+          E.close();
+          await flush(30);
+          if (rev.clientHeight > 0) {
+            var rr = rev.getBoundingClientRect();
+            var tr = deep.getBoundingClientRect();
+            var visible = tr.top >= rr.top - 1 && tr.bottom <= rr.bottom + 1;
+            check('scroll(real-layout): 恢复焦点后目标在滚动区可视矩形内', visible,
+              'target[' + Math.round(tr.top) + ',' + Math.round(tr.bottom) + '] area[' +
+              Math.round(rr.top) + ',' + Math.round(rr.bottom) + '] scrollTop=' + Math.round(rev.scrollTop));
+            check('scroll(real-layout): 位移为最小揭示量级且已裁剪',
+              rev.scrollTop > 0 && rev.scrollTop <= 1400 + 40 - 200 + 4, 'scrollTop=' + rev.scrollTop);
+          } else {
+            skipCheck('rectangle 最小揭示（jsdom 无布局，契约测试用桩几何覆盖算法）');
+          }
+
+          /* 8. non-top destroy keeps top focus + page lock */
+          var F = track(new tingle.modal({ stack: true }));
+          F.setContent('<button>F bottom</button>');
+          var G = track(new tingle.modal({ stack: true }));
+          G.setContent('<input id="sc-g-inp"><button>G top</button>');
+          F.open(); G.open();
+          var gInp = document.getElementById('sc-g-inp');
+          gInp.focus();
+          var focusBefore = document.activeElement;
+          F.destroy();
+          check('lifecycle: 销毁非顶层 F 后 G 仍打开且焦点不动',
+            G.isOpen() && document.activeElement === focusBefore && document.activeElement === gInp);
+          check('lifecycle: 非顶层删除不解除 body 锁', document.body.classList.contains('tingle-enabled'));
+
+          /* cleanup self layers */
+          created.forEach(function (m) { try { m.destroy(); } catch (e) {} });
+          await flush(10);
+          check('cleanup: 自测临时层全部移除（恢复到自检前节点数）',
+            document.querySelectorAll('.tingle-modal').length === beforeCount,
+            'now=' + document.querySelectorAll('.tingle-modal').length + ' before=' + beforeCount);
+
+          window.__SELFCHECK__ = { ok: fail === 0, pass: pass, fail: fail, skip: skip, lines: lines };
+          document.title = (fail === 0 ? 'SELFCHECK_PASS ' : 'SELFCHECK_FAIL ') + pass + ' passed, ' + fail + ' failed';
+          render();
+        } catch (err) {
+          fail++;
+          lines.push('ERROR  自检脚本异常: ' + (err && err.stack ? err.stack : err));
+          window.__SELFCHECK__ = { ok: false, pass: pass, fail: fail, skip: skip, lines: lines, error: String(err) };
+          document.title = 'SELFCHECK_ERROR';
+          render();
+        }
+      })();
+      return panel;
+    };
+
+    /* auto-run under ?selftest=1 (also handy for headless dump) */
+    if (location.search.indexOf('selftest') !== -1) {
+      setTimeout(function () { window.__runSelfCheck(); }, 60);
+    }
+  })();
+  </script>
+</body>
+</html>

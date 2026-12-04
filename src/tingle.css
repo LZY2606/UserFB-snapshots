@@ -242,6 +242,38 @@
   }
 }
 
+/* stack mode
+-------------------------------------------------------------- */
+
+/* Stack layers stay ordinary body children; the JS coordinator keeps
+   z-index order aligned with successful-open order and toggles
+   .tingle-modal--stack-top / .tingle-modal--stack-paused. */
+.tingle-modal--stack {
+  /* The window root is itself a scroll region when the box overflows. */
+  overscroll-behavior: contain;
+}
+
+/* Paused layers are covered by the layer above; this keeps any stray
+   pointer input off them as well (synthetic events are still handled by
+   the JS top-only guards). */
+.tingle-modal--stack-paused {
+  pointer-events: none;
+}
+
+/* Author-marked independent scroll regions inside modal content.
+   The freeze writes inline overflow-x/y: hidden !important and restores
+   the original inline declarations (including priorities) on resume;
+   .tingle-scroll-frozen marks frozen nodes for tooling / HUD. */
+.tingle-modal [data-tingle-scroll] {
+  overscroll-behavior: contain;
+}
+
+/* Visible focus ring for keyboard / programmatic focus landing. */
+.tingle-modal :focus-visible {
+  outline: 2px solid #3498db;
+  outline-offset: 2px;
+}
+
 /* animations
 -------------------------------------------------------------- */
 

@@ -29,7 +29,7 @@ test('production open, content, footer, veto and close callbacks', () => {
   } finally {w.close();}
 });
 
-test('source starting point: independent instances both receive Escape', () => {
+test('stack: one Escape closes only the top layer and hands focus back', () => {
   const w = createWindow();
   try {
     const api = load(w);
@@ -38,11 +38,20 @@ test('source starting point: independent instances both receive Escape', () => {
     a.setContent('<button>A</button>'); b.setContent('<button>B</button>');
     a.open(); b.open();
     assert.equal(a.isOpen(), true); assert.equal(b.isOpen(), true);
-    assert.equal(w.document.activeElement, launcher);
+    // the top layer owns keyboard focus (first usable control in DOM order)
+    assert.equal(w.document.activeElement, b.modalCloseBtn);
     w.document.dispatchEvent(new w.KeyboardEvent('keydown', {which:27, keyCode:27, key:'Escape', bubbles:true}));
-    assert.equal(a.isOpen(), false); assert.equal(b.isOpen(), false);
+    // a single Escape closes at most one layer
+    assert.equal(b.isOpen(), false); assert.equal(a.isOpen(), true);
+    // focus returns to the previous layer's first usable control
+    assert.equal(w.document.activeElement, a.modalCloseBtn);
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', {which:27, keyCode:27, key:'Escape', bubbles:true}));
+    assert.equal(a.isOpen(), false);
+    // last layer exits: focus returns to the pre-stack entry
+    assert.equal(w.document.activeElement, launcher);
+    assert.equal(w.document.body.classList.contains('tingle-enabled'), false);
     a.destroy(); b.destroy();
-    console.log('BASELINE gap-independent-escape-no-focus-handoff OBSERVED');
+    console.log('BASELINE stack-escape-focus-handoff PASS');
   } finally {w.close();}
 });
 
