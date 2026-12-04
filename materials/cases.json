@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "prefix": "acute",
+        "fallback": "´",
+        "next": "x",
+        "root_x": "x"
+      },
+      "expected": "输出´x并回根状态"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "state_path": [
+          "root",
+          "acute",
+          "double"
+        ],
+        "key": "Backspace"
+      },
+      "expected": "回acute，正文不变"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "state": "acute",
+        "action": "switch-layer"
+      },
+      "expected": "取消前缀，无´输出"
+    }
+  ]
+}
