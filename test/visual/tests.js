@@ -367,3 +367,38 @@ tests.border = () => {
     instances.forEach((instance) => instance.destroy());
   };
 };
+
+tests.safeCorridor = () => {
+  const content = document.createElement('div');
+  content.className = 'nested-content';
+
+  const nestedButton = document.createElement('button');
+  nestedButton.textContent = 'Nested reference';
+  content.appendChild(nestedButton);
+
+  const [instance] = tippy('#safeCorridor .reference', {
+    content,
+    interactive: true,
+    safeCorridor: true,
+    placement: 'right',
+    offset: [0, 60],
+  });
+
+  const nested = tippy(nestedButton, {
+    content: 'Nested tippy',
+    interactive: true,
+    safeCorridor: true,
+    placement: 'right',
+    offset: [0, 60],
+  });
+
+  const [neighbor] = tippy('#safeCorridor .neighbor', {
+    content: 'Neighbor tippy',
+  });
+
+  return () => {
+    nested.destroy();
+    instance.destroy();
+    neighbor.destroy();
+  };
+};

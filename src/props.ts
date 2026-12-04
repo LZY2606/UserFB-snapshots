@@ -58,6 +58,7 @@ export const defaultProps: DefaultProps = {
   plugins: [],
   popperOptions: {},
   render: null,
+  safeCorridor: false,
   showOnCreate: false,
   touch: true,
   trigger: 'mouseenter focus',

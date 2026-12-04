@@ -6,8 +6,11 @@ import {
   actualContains,
   div,
   getOwnerDocument,
+  getSafeCorridorTriangle,
   isCursorOutsideInteractiveBorder,
   isMouseEvent,
+  isPointInRect,
+  isPointInTriangle,
   setTransitionDuration,
   setVisibilityState,
   updateTransitionEndListener,
@@ -22,7 +25,12 @@ import {
   Props,
   ReferenceElement,
 } from './types';
-import {ListenerObject, PopperTreeData, PopperChildren} from './types-internal';
+import {
+  ListenerObject,
+  PopperTreeData,
+  PopperChildren,
+  SafeCorridorPoint,
+} from './types-internal';
 import {
   arrayFrom,
   debounce,
@@ -67,6 +75,11 @@ export default function createTippy(
   let listeners: ListenerObject[] = [];
   let debouncedOnMouseMove = debounce(onMouseMove, props.interactiveDebounce);
   let currentTarget: Element;
+  // `safeCorridor` state: the viewport point where the cursor left the
+  // reference element, and the last seen pointer position (used to determine
+  // the direction of movement). Both are `null` when no corridor is active.
+  let safeCorridorAnchor: SafeCorridorPoint | null = null;
+  let safeCorridorPrevPoint: SafeCorridorPoint | null = null;
 
   // ===========================================================================
   // 🔑 Public members
@@ -290,6 +303,108 @@ export default function createTippy(
     mouseMoveListeners = mouseMoveListeners.filter(
       (listener) => listener !== debouncedOnMouseMove
     );
+    deactivateSafeCorridor();
+  }
+
+  function activateSafeCorridor(event: MouseEvent): void {
+    if (!instance.props.safeCorridor || !instance.props.interactive) {
+      return;
+    }
+
+    const point = {x: event.clientX, y: event.clientY};
+    safeCorridorAnchor = point;
+    safeCorridorPrevPoint = point;
+  }
+
+  function deactivateSafeCorridor(): void {
+    safeCorridorAnchor = null;
+    safeCorridorPrevPoint = null;
+  }
+
+  function getTippyInstanceFromTarget(target: Node): Instance | null {
+    let node: any = target;
+
+    while (node) {
+      if (node._tippy) {
+        return node._tippy;
+      }
+
+      node = node.parentNode;
+    }
+
+    return null;
+  }
+
+  // While the cursor travels through the triangular corridor between the
+  // reference element and the popper, hiding is suspended. The corridor
+  // geometry is recomputed from live bounding rects on every pointer move, so
+  // flips, scrolling ancestors, window resizes and async content size changes
+  // (all of which go through Popper's update cycle) are picked up immediately
+  // rather than on the next show.
+  function shouldHoldSafeCorridor(event: MouseEvent, target: Node): boolean {
+    if (
+      !instance.props.safeCorridor ||
+      !safeCorridorAnchor ||
+      !safeCorridorPrevPoint
+    ) {
+      return false;
+    }
+
+    // The cursor reached another instance's reference or popper (e.g. quickly
+    // crossing a neighboring button): end the corridor so the normal hide
+    // rules apply immediately. Nested poppers of this instance are contained
+    // within its own popper and are handled by the early bail-out above.
+    const targetInstance = getTippyInstanceFromTarget(target);
+
+    if (targetInstance && targetInstance !== instance) {
+      deactivateSafeCorridor();
+      return false;
+    }
+
+    if (targetInstance === instance && event.type === 'mousemove') {
+      deactivateSafeCorridor();
+      return false;
+    }
+
+    const point = {x: event.clientX, y: event.clientY};
+    const popperRect = popper.getBoundingClientRect();
+
+    if (isPointInRect(point, popperRect)) {
+      deactivateSafeCorridor();
+      return false;
+    }
+
+    const triangle = getSafeCorridorTriangle(safeCorridorAnchor, popperRect);
+
+    if (!triangle) {
+      deactivateSafeCorridor();
+      return false;
+    }
+
+    const [anchor, cornerA, cornerB] = triangle;
+
+    // Direction of movement is compared against the corridor axis (anchor ->
+    // popper edge midpoint); moving back away from the popper ends the hold.
+    const axis = {
+      x: (cornerA.x + cornerB.x) / 2 - anchor.x,
+      y: (cornerA.y + cornerB.y) / 2 - anchor.y,
+    };
+    const movement = {
+      x: point.x - safeCorridorPrevPoint.x,
+      y: point.y - safeCorridorPrevPoint.y,
+    };
+    const isMovingTowardPopper = movement.x * axis.x + movement.y * axis.y >= 0;
+
+    if (
+      isMovingTowardPopper &&
+      isPointInTriangle(point, anchor, cornerA, cornerB)
+    ) {
+      safeCorridorPrevPoint = point;
+      return true;
+    }
+
+    deactivateSafeCorridor();
+    return false;
   }
 
   function onDocumentPress(event: MouseEvent | TouchEvent): void {
@@ -514,6 +629,11 @@ export default function createTippy(
       getCurrentTarget().contains(target) || popper.contains(target);
 
     if (event.type === 'mousemove' && isCursorOverReferenceOrPopper) {
+      deactivateSafeCorridor();
+      return;
+    }
+
+    if (shouldHoldSafeCorridor(event, target)) {
       return;
     }
 
@@ -1085,6 +1205,7 @@ export default function createTippy(
 
     getDocument().addEventListener('mousemove', debouncedOnMouseMove);
     pushIfUnique(mouseMoveListeners, debouncedOnMouseMove);
+    activateSafeCorridor(event);
     debouncedOnMouseMove(event);
   }
 

@@ -46,6 +46,7 @@ Object {
   "popperOptions": Object {},
   "render": [Function],
   "role": "tooltip",
+  "safeCorridor": false,
   "showOnCreate": false,
   "sticky": false,
   "theme": "",

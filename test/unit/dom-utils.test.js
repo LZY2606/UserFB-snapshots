@@ -114,3 +114,76 @@ describe('getOwnerDocument', () => {
     expect(DomUtils.getOwnerDocument(div)).toBe(document);
   });
 });
+
+describe('getSafeCorridorTriangle', () => {
+  const rect = {left: 120, top: 0, right: 220, bottom: 40};
+
+  it('returns `null` if the anchor is inside the rect', () => {
+    expect(DomUtils.getSafeCorridorTriangle({x: 150, y: 20}, rect)).toBe(null);
+    expect(DomUtils.getSafeCorridorTriangle({x: 120, y: 0}, rect)).toBe(null);
+  });
+
+  it('uses the left edge when the anchor is left of the rect', () => {
+    expect(DomUtils.getSafeCorridorTriangle({x: 100, y: 20}, rect)).toEqual([
+      {x: 100, y: 20},
+      {x: 120, y: 0},
+      {x: 120, y: 40},
+    ]);
+  });
+
+  it('uses the right edge when the anchor is right of the rect', () => {
+    expect(DomUtils.getSafeCorridorTriangle({x: 300, y: 20}, rect)).toEqual([
+      {x: 300, y: 20},
+      {x: 220, y: 0},
+      {x: 220, y: 40},
+    ]);
+  });
+
+  it('uses the top edge when the anchor is above the rect', () => {
+    expect(DomUtils.getSafeCorridorTriangle({x: 170, y: -50}, rect)).toEqual([
+      {x: 170, y: -50},
+      {x: 120, y: 0},
+      {x: 220, y: 0},
+    ]);
+  });
+
+  it('uses the bottom edge when the anchor is below the rect', () => {
+    expect(DomUtils.getSafeCorridorTriangle({x: 170, y: 100}, rect)).toEqual([
+      {x: 170, y: 100},
+      {x: 120, y: 40},
+      {x: 220, y: 40},
+    ]);
+  });
+
+  it('picks the edge with the greatest separation', () => {
+    // Diagonal anchor: closer to the left edge (20) than the top edge (10)
+    expect(DomUtils.getSafeCorridorTriangle({x: 100, y: -10}, rect)).toEqual([
+      {x: 100, y: -10},
+      {x: 120, y: 0},
+      {x: 120, y: 40},
+    ]);
+  });
+});
+
+describe('isPointInTriangle', () => {
+  const a = {x: 100, y: 20};
+  const b = {x: 120, y: 0};
+  const c = {x: 120, y: 40};
+
+  it('returns `true` for points inside the triangle', () => {
+    expect(DomUtils.isPointInTriangle({x: 110, y: 20}, a, b, c)).toBe(true);
+    expect(DomUtils.isPointInTriangle({x: 115, y: 10}, a, b, c)).toBe(true);
+  });
+
+  it('returns `true` for points on the triangle boundary', () => {
+    expect(DomUtils.isPointInTriangle({x: 100, y: 20}, a, b, c)).toBe(true);
+    expect(DomUtils.isPointInTriangle({x: 120, y: 20}, a, b, c)).toBe(true);
+    expect(DomUtils.isPointInTriangle({x: 110, y: 10}, a, b, c)).toBe(true);
+  });
+
+  it('returns `false` for points outside the triangle', () => {
+    expect(DomUtils.isPointInTriangle({x: 99, y: 20}, a, b, c)).toBe(false);
+    expect(DomUtils.isPointInTriangle({x: 110, y: 35}, a, b, c)).toBe(false);
+    expect(DomUtils.isPointInTriangle({x: 110, y: 5}, a, b, c)).toBe(false);
+  });
+});

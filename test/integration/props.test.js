@@ -696,6 +696,241 @@ describe('interactiveDebounce', () => {
   });
 });
 
+describe('safeCorridor', () => {
+  const REF_RECT = {left: 0, top: 0, right: 100, bottom: 40};
+  const POPPER_RECT = {left: 120, top: 0, right: 220, bottom: 40};
+  const ZERO_OFFSETS = {
+    top: {x: 0, y: 0},
+    right: {x: 0, y: 0},
+    bottom: {x: 0, y: 0},
+    left: {x: 0, y: 0},
+  };
+
+  function mockRect(element, {left, top, right, bottom}) {
+    element.getBoundingClientRect = () => ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      x: left,
+      y: top,
+      toJSON() {},
+    });
+  }
+
+  // Sets up a visible instance with deterministic geometry: the reference
+  // occupies [0,0 - 100,40] and the popper [120,0 - 220,40], leaving a 20px
+  // gap between them (larger than the default `interactiveBorder` of 2).
+  function createInstance(props = {}) {
+    const instance = tippy(h(), {
+      interactive: true,
+      placement: 'right',
+      ...props,
+    });
+
+    mockRect(instance.reference, REF_RECT);
+
+    fireEvent.mouseEnter(instance.reference);
+    jest.runAllTimers();
+
+    mockRect(instance.popper, POPPER_RECT);
+    instance.popperInstance.state.placement = 'right';
+    instance.popperInstance.state.modifiersData.offset = ZERO_OFFSETS;
+
+    return instance;
+  }
+
+  it('suspends hiding while the cursor moves toward the popper inside the corridor', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    fireEvent.mouseMove(document.body, {clientX: 118, clientY: 25});
+    expect(instance.state.isVisible).toBe(true);
+
+    instance.destroy();
+  });
+
+  it('hides in the gap without the `safeCorridor` prop', () => {
+    const instance = createInstance();
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('hides when the cursor moves away from the popper', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    // Reverses direction back toward the reference
+    fireEvent.mouseMove(document.body, {clientX: 105, clientY: 20});
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('hides when the cursor leaves the corridor laterally', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 60});
+
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('hides when the cursor crosses a neighboring reference element', () => {
+    const instance = createInstance({safeCorridor: true});
+    const neighbor = tippy(h(), {content: 'neighbor'});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    // Fast crossing over the neighboring button while inside the corridor
+    fireEvent.mouseMove(neighbor.reference, {clientX: 110, clientY: 20});
+
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+    neighbor.destroy();
+  });
+
+  it('recomputes the corridor when the popper flips to the opposite side', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    // The popper flips to the left side of the reference
+    mockRect(instance.popper, {left: -120, top: 0, right: -20, bottom: 40});
+    instance.popperInstance.state.placement = 'left';
+
+    // Moving toward the flipped popper is held...
+    fireEvent.mouseMove(document.body, {clientX: 90, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    // ...while the stale (pre-flip) corridor no longer applies
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('recomputes the corridor when a scrolling ancestor moves the popper', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    // Scrolling shifts both the reference and the popper down by 100px
+    mockRect(instance.reference, {left: 0, top: 100, right: 100, bottom: 140});
+    mockRect(instance.popper, {left: 120, top: 100, right: 220, bottom: 140});
+
+    // Moving toward the popper's new position is held
+    fireEvent.mouseMove(document.body, {clientX: 130, clientY: 90});
+    expect(instance.state.isVisible).toBe(true);
+
+    // A point inside the stale (pre-scroll) corridor hides
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('recomputes the corridor when async content changes the popper size', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    // Async content makes the popper taller
+    mockRect(instance.popper, {left: 120, top: 0, right: 220, bottom: 80});
+
+    // Inside the resized corridor (outside the original one)
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 45});
+    expect(instance.state.isVisible).toBe(true);
+
+    // Outside the resized corridor
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 70});
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('does not hide the parent when the cursor enters a nested popper, and hides when leaving the whole tree', () => {
+    const content = document.createElement('div');
+    const childButton = document.createElement('button');
+    content.appendChild(childButton);
+
+    const instance = createInstance({safeCorridor: true, content});
+    const child = tippy(childButton, {interactive: true, content: 'child'});
+
+    fireEvent.mouseEnter(childButton);
+    jest.runAllTimers();
+
+    expect(instance.popper.contains(child.popper)).toBe(true);
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    // Entering the nested popper does not close the parent
+    fireEvent.mouseMove(child.popper, {clientX: 150, clientY: 20});
+    expect(instance.state.isVisible).toBe(true);
+
+    // Leaving the whole popper tree closes the parent
+    fireEvent.mouseMove(document.body, {clientX: 1000, clientY: 1000});
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+    child.destroy();
+  });
+
+  it('works together with `interactiveDebounce`', () => {
+    const instance = createInstance({
+      safeCorridor: true,
+      interactiveDebounce: 75,
+    });
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+    fireEvent.mouseMove(document.body, {clientX: 110, clientY: 20});
+    jest.advanceTimersByTime(75);
+
+    expect(instance.state.isVisible).toBe(true);
+
+    fireEvent.mouseMove(document.body, {clientX: 105, clientY: 20});
+    jest.advanceTimersByTime(75);
+
+    expect(instance.state.isVisible).toBe(false);
+
+    instance.destroy();
+  });
+
+  it('removes the document mousemove listener on destroy', () => {
+    const instance = createInstance({safeCorridor: true});
+
+    fireEvent.mouseLeave(instance.reference, {clientX: 100, clientY: 20});
+
+    const spy = jest.spyOn(document, 'removeEventListener');
+    instance.destroy();
+
+    expect(spy).toHaveBeenCalledWith('mousemove', expect.any(Function));
+
+    spy.mockRestore();
+  });
+});
+
 describe('moveTransition', () => {
   it('sets the transition on the popper element', () => {
     const instance = tippy(h(), {moveTransition: 'transform 0.5s ease'});

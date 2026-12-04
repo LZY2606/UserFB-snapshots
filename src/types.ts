@@ -102,6 +102,7 @@ export interface Props extends LifecycleHooks, RenderProps {
         onUpdate?: (prevProps: Props, nextProps: Props) => void;
       })
     | null;
+  safeCorridor: boolean;
   showOnCreate: boolean;
   sticky: boolean | 'reference' | 'popper';
   touch: boolean | 'hold' | ['hold', number];

@@ -14,6 +14,17 @@ export interface PopperTreeData {
   props: Props;
 }
 
+export interface SafeCorridorPoint {
+  x: number;
+  y: number;
+}
+
+export type SafeCorridorTriangle = [
+  SafeCorridorPoint,
+  SafeCorridorPoint,
+  SafeCorridorPoint
+];
+
 export interface PopperChildren {
   box: HTMLDivElement;
   content: HTMLDivElement;

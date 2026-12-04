@@ -1,5 +1,9 @@
 import {ReferenceElement, Targets} from './types';
-import {PopperTreeData} from './types-internal';
+import {
+  PopperTreeData,
+  SafeCorridorPoint,
+  SafeCorridorTriangle,
+} from './types-internal';
 import {arrayFrom, isType, normalizeToArray, getBasePlacement} from './utils';
 
 export function div(): HTMLDivElement {
@@ -100,6 +104,97 @@ export function isCursorOutsideInteractiveBorder(
 
     return exceedsTop || exceedsBottom || exceedsLeft || exceedsRight;
   });
+}
+
+export function isPointInRect(
+  point: SafeCorridorPoint,
+  rect: ClientRect | DOMRect
+): boolean {
+  return (
+    point.x >= rect.left &&
+    point.x <= rect.right &&
+    point.y >= rect.top &&
+    point.y <= rect.bottom
+  );
+}
+
+/**
+ * Builds the "safe corridor" triangle between the point where the cursor left
+ * the reference element (the anchor) and the two corners of the popper edge
+ * nearest to it. Returns `null` if the anchor is inside the popper rect, in
+ * which case no corridor is needed.
+ */
+export function getSafeCorridorTriangle(
+  anchor: SafeCorridorPoint,
+  popperRect: ClientRect | DOMRect
+): SafeCorridorTriangle | null {
+  if (isPointInRect(anchor, popperRect)) {
+    return null;
+  }
+
+  const {top, right, bottom, left} = popperRect;
+
+  const edges: Array<{
+    separation: number;
+    corners: [SafeCorridorPoint, SafeCorridorPoint];
+  }> = [
+    {
+      separation: top - anchor.y,
+      corners: [
+        {x: left, y: top},
+        {x: right, y: top},
+      ],
+    },
+    {
+      separation: anchor.x - right,
+      corners: [
+        {x: right, y: top},
+        {x: right, y: bottom},
+      ],
+    },
+    {
+      separation: anchor.y - bottom,
+      corners: [
+        {x: left, y: bottom},
+        {x: right, y: bottom},
+      ],
+    },
+    {
+      separation: left - anchor.x,
+      corners: [
+        {x: left, y: top},
+        {x: left, y: bottom},
+      ],
+    },
+  ];
+
+  const {corners} = edges.reduce((nearest, edge) =>
+    edge.separation > nearest.separation ? edge : nearest
+  );
+
+  return [anchor, corners[0], corners[1]];
+}
+
+export function isPointInTriangle(
+  point: SafeCorridorPoint,
+  a: SafeCorridorPoint,
+  b: SafeCorridorPoint,
+  c: SafeCorridorPoint
+): boolean {
+  const sign = (
+    p1: SafeCorridorPoint,
+    p2: SafeCorridorPoint,
+    p3: SafeCorridorPoint
+  ): number => (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+
+  const d1 = sign(point, a, b);
+  const d2 = sign(point, b, c);
+  const d3 = sign(point, c, a);
+
+  const hasNegative = d1 < 0 || d2 < 0 || d3 < 0;
+  const hasPositive = d1 > 0 || d2 > 0 || d3 > 0;
+
+  return !(hasNegative && hasPositive);
 }
 
 export function updateTransitionEndListener(
