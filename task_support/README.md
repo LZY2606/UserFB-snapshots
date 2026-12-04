@@ -1,0 +1,5 @@
+Run `bash task_support/run.sh baseline` to execute the original HTTP routing paths without network access. The baseline also reports whether the new request resource API is present, without imposing a condition on its presence. Keep the original routing assertions.
+
+Add contract/request_scope_test.go in package contract_test. Define TestScopeLifetime, TestScopeReentry and TestScopeResponse. Import testing and github.com/go-ozzo/ozzo-routing/v2/task_support/taskcheck, and use taskcheck.Run(t, func(c *taskcheck.C) { c.Check(condition, "description") }) in each group. Write assertions against real Router requests and resource event traces. The runner requires completed groups with executed checks; it rejects missing files, empty tests and skipped groups.
+
+Run `bash task_support/run.sh target` for the new tests and the production baseline. All paths are relative to the source root. The source export retains routing, fault, content and internal/header; unrelated authentication and file-server packages were omitted. No external Go modules are needed.
