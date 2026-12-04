@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "requested_locales": [
+          "en",
+          "ar"
+        ],
+        "responses": [
+          "ar",
+          "en"
+        ]
+      },
+      "expected": "最终为ar，en迟到不覆盖"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "dirty_input": "12.",
+        "switch": "ar"
+      },
+      "expected": "草稿原始字符串12.保留，不被重新解析抹去"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "error": {
+          "code": "min",
+          "value": 5
+        },
+        "switch": [
+          "zh",
+          "en"
+        ]
+      },
+      "expected": "按同一错误码重新显示英文，约束值仍为5"
+    }
+  ]
+}
