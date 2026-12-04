@@ -32,6 +32,7 @@ type Handler struct {
 	rootObjectFn     RootObjectFn
 	resultCallbackFn ResultCallbackFn
 	formatErrorFn    func(err error) gqlerrors.FormattedError
+	uploadConfig     *UploadConfig
 }
 
 type RequestOptions struct {
@@ -127,9 +128,16 @@ func NewRequestOptions(r *http.Request) *RequestOptions {
 // ContextHandler provides an entrypoint into executing graphQL queries with a
 // user-provided context.
 func (h *Handler) ContextHandler(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	// get query
-	opts := NewRequestOptions(r)
+	if h.uploadConfig != nil && isMultipartFormRequest(r) {
+		h.handleMultipartUpload(ctx, w, r)
+		return
+	}
+	h.executeRequest(ctx, w, r, NewRequestOptions(r))
+}
 
+// executeRequest executes the GraphQL request described by opts and writes the
+// standard JSON response (or the GraphiQL/Playground HTML when enabled).
+func (h *Handler) executeRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, opts *RequestOptions) {
 	// execute graphql query
 	params := graphql.Params{
 		Schema:         *h.Schema,
@@ -220,6 +228,10 @@ type Config struct {
 	RootObjectFn     RootObjectFn
 	ResultCallbackFn ResultCallbackFn
 	FormatErrorFn    func(err error) gqlerrors.FormattedError
+	// Uploads explicitly enables the multipart/form-data upload entry point.
+	// When nil, multipart requests keep the historical NewRequestOptions
+	// behavior and JSON, url-encoded and GET requests are unaffected.
+	Uploads *UploadConfig
 }
 
 func NewConfig() *Config {
@@ -250,5 +262,6 @@ func New(p *Config) *Handler {
 		rootObjectFn:     p.RootObjectFn,
 		resultCallbackFn: p.ResultCallbackFn,
 		formatErrorFn:    p.FormatErrorFn,
+		uploadConfig:     p.Uploads,
 	}
 }
