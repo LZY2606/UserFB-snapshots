@@ -105,6 +105,83 @@ The documentation follows the path through Q:
 2. **Learn by example.** The [Q Tutorials](https://cycfi.github.io/q/q/v1.5/tutorials/index.html) go from a sine oscillator to polyphonic synths, easiest first; the [QPlug Tutorials](https://cycfi.github.io/q/q/v1.5/q_plug/tutorials/index.html) build a plugin.
 3. **Look things up.** The [Q Reference](https://cycfi.github.io/q/q/v1.5/reference/q_lib.html), which opens with [Fundamentals](https://cycfi.github.io/q/q/v1.5/fundamentals.html), the [QIO Reference](https://cycfi.github.io/q/q/v1.5/reference/q_io.html) and the [QPlug Reference](https://cycfi.github.io/q/q/v1.5/q_plug/index.html).
 
+## PSOLA Pitch Shifting (`q/fx/psola.hpp`)
+
+`cycfi::q::psola` is a sample-by-sample pitch shifter that chains the real
+`bacf_period_detector` cycle detection into time-domain PSOLA grain synthesis
+(`q/synth/grain.hpp`). The public header is
+[`q_lib/include/q/fx/psola.hpp`](q_lib/include/q/fx/psola.hpp) and the
+implementation is [`q_lib/src/psola.cpp`](q_lib/src/psola.cpp).
+
+- **Cycle confirmation.** The detector is extended with
+  `bacf_period_detector::accepted_cycle()`, which returns the final winning
+  sub-collector candidate of the latest analysis: `valid`, the hysteresis-
+  interpolated fractional edge positions `first`/`second` on the monotonic
+  original sample axis (they survive half-window migration, ring eviction and
+  internal silence resets), `period == (second - first) / harmonic`, the
+  adopted `harmonic` divisor and `analysis_end` (cumulative samples received).
+  `bacf_period_detector::reset()` keeps the configuration and clears all
+  state and the absolute count.
+- **Pitch shift without resampling.** Confirmed source periods manage a
+  fixed-size PCM history ring. Existing `q::grain` particles read that
+  history at rate 1 (a grain keeps a constant delay; the ring's write motion
+  plays the source verbatim, so the resonance/envelope content is preserved).
+  Grain spacing follows the independent target period
+  `target_period = source_period / factor`, with `factor` in `[0.5, 2]`
+  (`set_factor`, finite values only; invalid arguments throw
+  `std::invalid_argument` before state changes). Overlapping grains are
+  normalized by the sum of the *actual* Hann window weights at each sample,
+  so variable overlap counts and changing periods are handled instead of
+  assuming exactly two equal grains. Cycles with periodicity below 0.9,
+  silence and aperiodic material use the same fixed-delay dry path; in-flight
+  grains always finish safely. After construction, processing, `set_factor`
+  and `reset` perform no heap allocation or release.
+- **Fixed latency.** `latency()` returns
+  `8 * ceil(sample_rate / min_hz)` (4800 for 48 kHz / 80 Hz). Every call
+  consumes and returns one sample; the first `latency` outputs are exactly
+  zero and the stream length is unchanged.
+
+### Offline usage: pad, trim, keep the original length
+
+Because the processor delays the signal by `latency` frames and fills the
+front with zeros, an N-frame source track is used like this (the pattern
+demonstrated by [`examples/psola.cpp`](examples/psola.cpp)):
+
+1. Append `latency` zero frames to the N source frames (the tail padding
+   lets the last grains finish).
+2. Feed all `N + latency` frames through `psola` one sample at a time.
+3. Discard the first `latency` output frames (the latency fill) and keep the
+   next **N** frames — the result has the original track length.
+
+```cpp
+cycfi::q::psola psola(48000.0f, 80.0f, 1000.0f);
+psola.set_factor(1.25f);                 // output fundamental = 1.25 * input
+std::size_t const L = psola.latency(); // 4800
+
+std::vector<float> in = source;        // N frames
+in.insert(in.end(), L, 0.0f);          // 1) append latency zeros
+
+std::vector<float> out(in.size());
+for (std::size_t i = 0; i < in.size(); ++i)
+   out[i] = psola(in[i]);              // 2) process N + L frames
+
+std::vector<float> result(source.size());
+for (std::size_t i = 0; i < source.size(); ++i)
+   result[i] = out[L + i];             // 3) drop front L, take N frames
+```
+
+`psola_state state() const` reports the real production counters
+(`input_frames`, `output_frames`, `accepted_cycles`, `spawned_grains`,
+`active_grains`) and the finite source/target periods and current
+`window_sum`; fields without a valid state are zero.
+
+The task suite (`task_tests/psola.cpp`, groups `epochs` / `render` /
+`lifetime`) and the example are built and run by:
+
+```bash
+bash task_support/run.sh target
+```
+
 ## <a name="jdeguzman"></a>The Author
 
 <img align="right" src="https://github.com/cycfi/elements/blob/assets/images/joel.jpg?raw=true" width="200">

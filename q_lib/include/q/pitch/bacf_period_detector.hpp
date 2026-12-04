@@ -11,6 +11,8 @@
 #include <q/utility/bitstream_acf.hpp>
 #include <q/fx/envelope.hpp>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 namespace cycfi::q
@@ -28,6 +30,22 @@ namespace cycfi::q
       {
          float                _period = -1;
          float                _periodicity = 0.0f;
+      };
+
+      // The final winning edge pair of the most recent analysis, expressed
+      // on the monotonic original-sample axis. first/second are the
+      // hysteresis-offset interpolated fractional positions of the same
+      // sub_collector winning candidate; period == (second-first)/harmonic.
+      // When no cycle could be confirmed, valid is false and all numeric
+      // fields are zero.
+      struct accepted_cycle_info
+      {
+         bool                 valid = false;
+         double               first = 0.0;
+         double               second = 0.0;
+         double               period = 0.0;
+         std::size_t          harmonic = 0;
+         std::uint64_t        analysis_end = 0;
       };
 
                               bacf_period_detector(
@@ -54,6 +72,13 @@ namespace cycfi::q
       info const&             fundamental() const     { return _fundamental; }
       float                   harmonic(std::size_t index) const;
 
+      // Snapshot of the winning candidate from the latest analysis.
+      accepted_cycle_info    accepted_cycle() const { return _accepted; }
+
+      // Clear all detection state and the absolute sample count while
+      // keeping the configured frequency range, sample rate and hysteresis.
+      void                    reset();
+
    private:
 
       void                    set_bitstream();
@@ -62,6 +87,8 @@ namespace cycfi::q
 
       zero_crossing_collector           _zc;
       info                    _fundamental;
+      accepted_cycle_info     _accepted;
+      std::uint64_t           _analysis_end = 0;
       std::size_t             _min_period;
       int                     _range;
       bitset<>                _bits;
@@ -71,6 +98,7 @@ namespace cycfi::q
       mutable float           _predicted_period = -1.0f;
       std::size_t             _edge_mark = 0;
       mutable std::size_t     _predict_edge = 0;
+      std::uint64_t           _zc_reset_seen = 0;
    };
 
    ////////////////////////////////////////////////////////////////////////////
@@ -316,13 +344,62 @@ namespace cycfi::q
 
       // Get the final resuts
       collect.get(collect._fundamental, _fundamental);
+
+      // Snapshot the same winning candidate's edge pair on the absolute
+      // sample axis. The indices into _zc and the harmonic divisor are the
+      // ones sub_collector finally adopted, so first/second/period always
+      // describe one coherent candidate.
+      auto const& win = collect._fundamental;
+      if (win._period != -1.0f && win._i1 >= 0 && win._i2 > win._i1)
+      {
+         auto const& first_edge = _zc[static_cast<std::size_t>(win._i1)];
+         auto const& second_edge = _zc[static_cast<std::size_t>(win._i2)];
+         double const first_pos = first_edge.absolute_fractional_leading();
+         double const second_pos = second_edge.absolute_fractional_leading();
+         std::size_t const harmonic = win._harmonic > 0 ? win._harmonic : 1;
+
+         _accepted.valid = true;
+         _accepted.first = first_pos;
+         _accepted.second = second_pos;
+         _accepted.harmonic = harmonic;
+         _accepted.period = (second_pos - first_pos) / static_cast<double>(harmonic);
+         _accepted.analysis_end = _analysis_end;
+      }
+      else
+      {
+         _accepted = accepted_cycle_info{};
+      }
+   }
+
+   inline void bacf_period_detector::reset()
+   {
+      _zc.reset_all();
+      _zc_reset_seen = _zc.reset_count();
+      _fundamental = info{};
+      _accepted = accepted_cycle_info{};
+      _analysis_end = 0;
+      _edge_mark = 0;
+      _predict_edge = 0;
+      _predicted_period = -1.0f;
    }
 
    inline bool bacf_period_detector::operator()(float s)
    {
+      ++_analysis_end;
+
       // Zero crossing
       bool prev = _zc();
       bool zc = _zc(s);
+
+      if (_zc.reset_count() != _zc_reset_seen)
+      {
+         // The collector discarded its edge records (silence / capacity /
+         // empty window reset): the previous winning candidate no longer
+         // represents a live cycle.
+         _zc_reset_seen = _zc.reset_count();
+         _fundamental = info{};
+         _accepted = accepted_cycle_info{};
+      }
 
       if (!zc && prev != zc)
       {

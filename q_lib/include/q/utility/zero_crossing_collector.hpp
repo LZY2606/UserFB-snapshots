@@ -13,6 +13,7 @@
 #include <q/support/frequency.hpp>
 #include <infra/assert.hpp>
 #include <cmath>
+#include <cstdint>
 
 namespace cycfi::q
 {
@@ -70,6 +71,7 @@ namespace cycfi::q
          void              update_peak(float s, std::size_t frame);
          std::size_t       period(info const& next) const;
          float             fractional_period(info const& next) const;
+         double            absolute_fractional_leading() const;
          int               width() const;
          bool              similar(info const& next) const;
 
@@ -78,6 +80,11 @@ namespace cycfi::q
          int               _leading_edge = undefined_edge;
          int               _trailing_edge = undefined_edge;
          float             _width = 0.0f;
+
+         // The leading crossing sample on the monotonic input axis (the
+         // sample index at which this edge was born, never shifted by the
+         // half-window migration). -1 for default-constructed records.
+         std::int64_t      _abs_leading = -1;
       };
 
                            zero_crossing_collector(decibel hysteresis, duration window, float sps);
@@ -94,6 +101,18 @@ namespace cycfi::q
       bool                 is_ready() const;
       float                peak_pulse() const;
       bool                 is_reset() const;
+
+      // Monotonic count of internal resets (silence / capacity / empty
+      // half-window). Unlike the absolute sample axis this event counter is
+      // reset only by reset_all(), letting an owner notice that edge
+      // identity was discarded.
+      std::uint64_t        reset_count() const { return _reset_count; }
+
+      // Full reset: clears all edge/window state AND the monotonic absolute
+      // sample axis. The internal silence/capacity resets deliberately do
+      // not call this, so surviving edge identities keep pointing at their
+      // original samples across those events.
+      void                 reset_all();
 
       bool                 operator()(float s);
       bool                 operator()() const;
@@ -118,6 +137,8 @@ namespace cycfi::q
       bool                 _ready = false;
       float                _peak_update = 0.0f;
       float                _peak = 0.0f;
+      std::uint64_t        _absolute_count = 0;
+      std::uint64_t        _reset_count = 0;
    };
 
    ////////////////////////////////////////////////////////////////////////////
@@ -183,6 +204,22 @@ namespace cycfi::q
       return result + (dx2 - dx1);
    }
 
+   // The same hysteresis-offset cross interpolation as fractional_period,
+   // but anchored on the monotonic original-sample axis. The edge record's
+   // _crossing pair straddles samples (_abs_leading-1, _abs_leading), so
+   // the zero crossing sits at (_abs_leading-1) + dx. This coordinate is
+   // fixed at birth and survives half-window shifts and ring eviction.
+   inline double zero_crossing_collector::info::absolute_fractional_leading() const
+   {
+      auto prev1 = _crossing.first;
+      auto curr1 = _crossing.second;
+      auto dy1 = curr1 - prev1;
+      auto dx1 = dy1 != 0.0f ? static_cast<double>(-prev1 / dy1) : 0.0;
+      if (_abs_leading < 0)
+         return static_cast<double>(_leading_edge) + dx1;
+      return static_cast<double>(_abs_leading) - 1.0 + dx1;
+   }
+
    inline std::size_t zero_crossing_collector::num_edges() const
    {
       return _num_edges;
@@ -208,6 +245,18 @@ namespace cycfi::q
       _num_edges = 0;
       _state = false;
       _frame = 0;
+      ++_reset_count;
+   }
+
+   inline void zero_crossing_collector::reset_all()
+   {
+      reset();
+      _ready = false;
+      _prev = 0.0f;
+      _peak_update = 0.0f;
+      _peak = 0.0f;
+      _absolute_count = 0;
+      _info.clear();
    }
 
    inline bool zero_crossing_collector::is_reset() const
@@ -243,7 +292,12 @@ namespace cycfi::q
          if (!_state)
          {
             CYCFI_ASSERT(_num_edges < _info.size(), "Bad _size");
-            _info.push({ { _prev, s }, s, int(_frame) });
+            info edge;
+            edge._crossing = { _prev, s };
+            edge._peak = s;
+            edge._leading_edge = int(_frame);
+            edge._abs_leading = static_cast<std::int64_t>(_absolute_count) - 1;
+            _info.push(edge);
             ++_num_edges;
             _state = 1;
          }
@@ -270,6 +324,10 @@ namespace cycfi::q
 
    inline bool zero_crossing_collector::operator()(float s)
    {
+      // Monotonic axis for absolute edge identities; never reset by the
+      // internal window/silence resets.
+      ++_absolute_count;
+
       // Offset s by half of hysteresis, so that zero cross detection is
       // centered on the actual zero.
       s += _hysteresis / 2;
