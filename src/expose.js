@@ -24,6 +24,7 @@ assign(Hammer, {
     Manager: Manager,
     Input: Input,
     TouchAction: TouchAction,
+    PointerArena: PointerArena,
 
     TouchInput: TouchInput,
     MouseInput: MouseInput,

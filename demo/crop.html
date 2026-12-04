@@ -1,0 +1,171 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Hammer PointerArena — crop box + canvas demo</title>
+<style>
+  html, body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #222; color: #eee; }
+  #wrap { display: flex; gap: 16px; padding: 16px; flex-wrap: wrap; }
+  #stage {
+    position: relative; width: 340px; height: 340px; overflow: hidden;
+    background: #111; border: 2px solid #555; touch-action: none; user-select: none;
+  }
+  #canvasContent {
+    position: absolute; left: 0; top: 0; width: 340px; height: 340px;
+    transform-origin: 0 0;
+    background:
+      linear-gradient(#333 1px, transparent 1px) 0 0 / 34px 34px,
+      linear-gradient(90deg, #333 1px, transparent 1px) 0 0 / 34px 34px,
+      #1a1a2e;
+  }
+  #canvasContent span { position: absolute; left: 120px; top: 140px; color: #668; pointer-events: none; }
+  #crop {
+    position: absolute; left: 90px; top: 90px; width: 120px; height: 120px;
+    border: 2px dashed #ffcc00; background: rgba(255, 204, 0, .12);
+    touch-action: none; cursor: move; box-sizing: border-box;
+  }
+  #crop b { position: absolute; right: 4px; bottom: 2px; color: #ffcc00; font-size: 11px; pointer-events: none; }
+  #panel { min-width: 280px; }
+  #owner { font-size: 18px; font-weight: 600; color: #8f8; }
+  #capture { white-space: pre; font-family: monospace; color: #8cf; min-height: 40px; }
+  #log { background: #000; border: 1px solid #444; height: 260px; overflow: auto;
+         font-family: monospace; font-size: 12px; padding: 4px; }
+  #log div { white-space: nowrap; }
+  .inner { color: #fc6; } .outer { color: #6cf; }
+  p.hint { color: #999; max-width: 340px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <div id="canvasContent"><span>canvas</span></div>
+    <div id="crop"><b>crop box</b></div>
+  </div>
+  <div id="panel">
+    <div>owner: <span id="owner">-</span></div>
+    <div id="capture"></div>
+    <div id="log"></div>
+  </div>
+</div>
+<p class="hint">
+  单指拖动黄色裁剪框（drag）；在画布任意位置放下第二根手指，整组迁移到外层画布做
+  双指平移 / 捏合缩放 / 旋转（transform）。抬起一根手指后变换结束，剩余手指不会变成新拖拽，
+  整组抬完后才能重新选择控件。
+</p>
+
+<script src="../src/hammer.prefix.js"></script>
+<script src="../src/utils.js"></script>
+<script src="../src/input.js"></script>
+<script src="../src/input/mouse.js"></script>
+<script src="../src/input/pointerarena.js"></script>
+<script src="../src/input/pointerevent.js"></script>
+<script src="../src/input/singletouch.js"></script>
+<script src="../src/input/touch.js"></script>
+<script src="../src/input/touchmouse.js"></script>
+<script src="../src/touchaction.js"></script>
+<script src="../src/recognizer.js"></script>
+<script src="../src/recognizers/attribute.js"></script>
+<script src="../src/recognizers/pan.js"></script>
+<script src="../src/recognizers/pinch.js"></script>
+<script src="../src/recognizers/press.js"></script>
+<script src="../src/recognizers/rotate.js"></script>
+<script src="../src/recognizers/swipe.js"></script>
+<script src="../src/recognizers/tap.js"></script>
+<script src="../src/hammer.js"></script>
+<script src="../src/manager.js"></script>
+<script src="../src/expose.js"></script>
+<script src="../src/hammer.suffix.js"></script>
+<script>
+(function() {
+  var stage = document.getElementById('stage');
+  var content = document.getElementById('canvasContent');
+  var crop = document.getElementById('crop');
+  var ownerEl = document.getElementById('owner');
+  var captureEl = document.getElementById('capture');
+  var logEl = document.getElementById('log');
+
+  function log(cls, text) {
+    var div = document.createElement('div');
+    div.className = cls;
+    div.textContent = text;
+    logEl.appendChild(div);
+    while (logEl.childNodes.length > 60) { logEl.removeChild(logEl.firstChild); }
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  var arena = new Hammer.PointerArena();
+
+  // inner crop box: single-finger drag
+  var cropMc = new Hammer.Manager(crop, {
+    pointerArena: arena, pointerRole: 'drag', recognizers: []
+  });
+  cropMc.add(new Hammer.Pan({threshold: 0, direction: Hammer.DIRECTION_ALL}));
+
+  // outer canvas: two-finger transform (pan + pinch + rotate)
+  var stageMc = new Hammer.Manager(stage, {
+    pointerArena: arena, pointerRole: 'transform', recognizers: []
+  });
+  var pan = stageMc.add(new Hammer.Pan({pointers: 2, threshold: 0, direction: Hammer.DIRECTION_ALL}));
+  var pinch = stageMc.add(new Hammer.Pinch({threshold: 0}));
+  var rotate = stageMc.add(new Hammer.Rotate({threshold: 0}));
+  pan.recognizeWith([pinch, rotate]);
+  pinch.recognizeWith(rotate);
+
+  // crop box position
+  var cropX = 90, cropY = 90, cropBaseX = 90, cropBaseY = 90;
+  cropMc.on('panstart', function() { cropBaseX = cropX; cropBaseY = cropY; });
+  cropMc.on('pan', function(e) {
+    cropX = cropBaseX + e.deltaX;
+    cropY = cropBaseY + e.deltaY;
+    crop.style.left = cropX + 'px';
+    crop.style.top = cropY + 'px';
+    log('inner', 'crop ' + e.type + ' delta=' + e.deltaX + ',' + e.deltaY);
+  });
+  cropMc.on('panend pancancel', function(e) { log('inner', 'crop ' + e.type); });
+
+  // canvas transform
+  var tx = 0, ty = 0, scale = 1, angle = 0;
+  var baseX = 0, baseY = 0, baseScale = 1, baseAngle = 0;
+  function apply() {
+    content.style.transform = 'translate(' + tx + 'px,' + ty + 'px) ' +
+      'scale(' + scale + ') rotate(' + angle + 'deg)';
+  }
+  stageMc.on('panstart pinchstart rotatestart', function() {
+    baseX = tx; baseY = ty; baseScale = scale; baseAngle = angle;
+  });
+  stageMc.on('pan pinch rotate', function(e) {
+    tx = baseX + e.deltaX;
+    ty = baseY + e.deltaY;
+    scale = Math.max(.2, baseScale * e.scale);
+    angle = baseAngle + e.rotation;
+    apply();
+    log('outer', 'canvas ' + e.type + ' scale=' + e.scale.toFixed(2) +
+      ' rot=' + e.rotation.toFixed(1) + ' delta=' + e.deltaX + ',' + e.deltaY);
+  });
+  stageMc.on('panend pancancel pinchend pinchcancel rotateend rotatecancel', function(e) {
+    log('outer', 'canvas ' + e.type);
+  });
+
+  // status: current owner, group state and live capture information
+  setInterval(function() {
+    var group = arena.group;
+    if (!group) {
+      ownerEl.textContent = '-';
+      captureEl.textContent = '';
+      return;
+    }
+    var owner = group.owner === cropMc ? 'crop (drag)' :
+      group.owner === stageMc ? 'canvas (transform)' : 'none (' + group.state + ')';
+    ownerEl.textContent = owner;
+    captureEl.textContent = group.pointers.map(function(p) {
+      var heldBy = '';
+      if (crop.hasPointerCapture && crop.hasPointerCapture(p.id)) { heldBy = ' captured=crop'; }
+      if (stage.hasPointerCapture && stage.hasPointerCapture(p.id)) { heldBy = ' captured=canvas'; }
+      return 'pointer ' + p.id + (p.participating ? ' *' : ' (tracked)') + heldBy;
+    }).join('\n');
+  }, 100);
+})();
+</script>
+</body>
+</html>

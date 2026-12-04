@@ -28,13 +28,24 @@ if (window.MSPointerEvent && !window.PointerEvent) {
  * @constructor
  * @extends Input
  */
-function PointerEventInput() {
+function PointerEventInput(manager, callback) {
     this.evEl = POINTER_ELEMENT_EVENTS;
     this.evWin = POINTER_WINDOW_EVENTS;
+
+    // managers that join a PointerArena are routed through the arena and also
+    // listen for lostpointercapture on their element
+    if (manager.options.pointerArena && manager.options.pointerRole) {
+        this.arena = manager.options.pointerArena;
+        this.evEl += ' ' + ARENA_LOST_EVENT;
+    }
 
     Input.apply(this, arguments);
 
     this.store = (this.manager.session.pointerEvents = []);
+
+    if (this.arena) {
+        this.arena.addManager(manager);
+    }
 }
 
 inherit(PointerEventInput, Input, {
@@ -43,6 +54,10 @@ inherit(PointerEventInput, Input, {
      * @param {Object} ev
      */
     handler: function PEhandler(ev) {
+        if (this.arena) {
+            this.arena.handlePointerEvent(this.manager, ev);
+            return;
+        }
         var store = this.store;
         var removePointer = false;
 
@@ -90,7 +105,17 @@ inherit(PointerEventInput, Input, {
         });
     },
 
+    init: function() {
+        if (this.arena) {
+            this.arena.addManager(this.manager);
+        }
+        Input.prototype.init.call(this);
+    },
+
     destroy: function() {
+        if (this.arena) {
+            this.arena.removeManager(this.manager);
+        }
         this.store.length = 0;
         Input.prototype.destroy.call(this);
     }

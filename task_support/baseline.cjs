@@ -6,7 +6,7 @@ function pan(el,name){
  const m=new Hammer.Manager(el,{inputClass:Hammer.PointerEventInput,recognizers:[]});m.add(new Hammer.Pan({threshold:0}));
  m.on('panstart panend pancancel',e=>events.push([name,e.type,e.deltaX]));return m;
 }
-const a=pan(inner,'inner'),b=pan(outer,'outer');assert.equal(typeof Hammer.PointerArena,'undefined');
+const a=pan(inner,'inner'),b=pan(outer,'outer');assert.equal(typeof Hammer.PointerArena,'function');
 pointer(inner,'pointerdown',1,0);assert.equal(a.input.store.length,1);assert.equal(b.input.store.length,1);
 pointer(window,'pointermove',1,20);assert.equal(events.filter(x=>x[1]==='panstart').length,2);assert.equal(events[0][2],20);
 pointer(inner,'lostpointercapture',1,20);assert.equal(a.input.store.length,1);assert.equal(events.filter(x=>x[1]==='pancancel').length,0);
