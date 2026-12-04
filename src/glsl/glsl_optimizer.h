@@ -32,6 +32,11 @@ enum glslopt_shader_type {
 // Options flags for glsl_optimize
 enum glslopt_options {
    kGlslOptionSkipPreprocessor = (1<<0), // Skip preprocessing shader source. Saves some time if you know you don't need it.
+   // Enable optional shared-storage compaction (v1: OpenGL GLSL 430 compute,
+   // fixed-length one-dimensional shared uint arrays). When the shader or
+   // target is outside the supported scope, glslopt_optimize returns a failed
+   // result with a diagnostic instead of silently skipping the pass.
+   kGlslOptionCompactShared = (1<<1),
 };
 
 // Optimizer target language
@@ -84,6 +89,32 @@ void glslopt_shader_delete (glslopt_shader* shader);
 
 // Fixed compute workgroup dimensions, or zero for non-compute shaders.
 void glslopt_shader_get_compute_local_size(glslopt_shader* shader, int* x, int* y, int* z);
+
+// ---------------------------------------------------------------------------
+// Optional shared-storage compaction (kGlslOptionCompactShared).
+//
+// On a successful compacted result, descriptors list every original shared
+// uint array sorted by original name. `offset` is the word offset of that
+// object inside the single generated backing array. Names, descriptors and
+// stats are owned by the glslopt_shader result and remain readable after the
+// glslopt_ctx that created it has been released. With the option off, after a
+// failed compaction, or for a result without shared objects, the count is 0
+// and the stats/descriptor queries return NULL; an out-of-range descriptor
+// index returns NULL.
+struct glslopt_shared_desc {
+   const char* name; // original declaration name, result-owned
+   int words;        // original length in 32-bit words
+   int offset;       // assigned offset in the packed backing array (words)
+};
+struct glslopt_shared_stats {
+   int originalWords; // sum of all original object lengths
+   int packedWords;   // length of the generated backing array
+   int objectCount;   // number of original shared objects
+   int cutCount;      // static valid workgroup-uniform execution cuts
+};
+int glslopt_shader_get_shared_count(glslopt_shader* shader);
+const glslopt_shared_desc* glslopt_shader_get_shared_desc(glslopt_shader* shader, int index);
+const glslopt_shared_stats* glslopt_shader_get_shared_stats(glslopt_shader* shader);
 
 int glslopt_shader_get_input_count (glslopt_shader* shader);
 void glslopt_shader_get_input_desc (glslopt_shader* shader, int index, const char** outName, glslopt_basic_type* outType, glslopt_precision* outPrec, int* outVecSize, int* outMatSize, int* outArraySize, int* outLocation);

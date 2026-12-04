@@ -1,6 +1,7 @@
 #include "glsl_optimizer.h"
 #include "nir_optimize.h"
 #include "nir_printer.h"
+#include "shared_compaction.h"
 #include "buffer_layout.h"
 #include "image_formats.h"
 #include "main/mtypes.h"
@@ -177,6 +178,11 @@ struct glslopt_shader {
    int uniformsSize = 0;
    int statsMath = 0, statsTex = 0, statsFlow = 0;
    int computeLocalSize[3] = {};
+
+   // Shared-storage compaction results; descriptor names point into mem_ctx.
+   std::vector<glslopt_shared_desc> sharedDescs;
+   glslopt_shared_stats sharedStats = {};
+   bool sharedStatsAvailable = false;
 
    char* optimizedOutput = nullptr;
    const char* infoLog = "Shader not compiled yet";
@@ -814,6 +820,27 @@ glslopt_shader* glslopt_optimize(glslopt_ctx* ctx, glslopt_shader_type type, con
       return result;
    }
    glslopt_lower_nir(nir);
+
+   if (options & kGlslOptionCompactShared) {
+      glslopt_shared::report sharedReport;
+      if (!glslopt_shared::compact_shared_storage(nir, ctx->target, type,
+                                                  (int)info.version, info.es, info.had_version,
+                                                  sharedReport)) {
+         result->fail(sharedReport.error.c_str());
+         return result;
+      }
+      result->sharedStats = sharedReport.stats;
+      result->sharedStatsAvailable = true;
+      result->sharedDescs.reserve(sharedReport.objects.size());
+      for (const auto& obj : sharedReport.objects) {
+         glslopt_shared_desc desc;
+         desc.name = result->strdup(obj.name.c_str());
+         desc.words = obj.words;
+         desc.offset = obj.offset;
+         result->sharedDescs.push_back(desc);
+      }
+   }
+
    if (metal) {
       if (const char* error = validate_metal(nir)) {
          result->fail(error);
@@ -954,4 +981,23 @@ void glslopt_shader_get_stats(glslopt_shader* shader, int* approxMath, int* appr
    *approxMath = shader->statsMath;
    *approxTex = shader->statsTex;
    *approxFlow = shader->statsFlow;
+}
+
+int glslopt_shader_get_shared_count(glslopt_shader* shader)
+{
+   return shader ? (int)shader->sharedDescs.size() : 0;
+}
+
+const glslopt_shared_desc* glslopt_shader_get_shared_desc(glslopt_shader* shader, int index)
+{
+   if (!shader || index < 0 || index >= (int)shader->sharedDescs.size())
+      return nullptr;
+   return &shader->sharedDescs[index];
+}
+
+const glslopt_shared_stats* glslopt_shader_get_shared_stats(glslopt_shader* shader)
+{
+   if (!shader || !shader->sharedStatsAvailable)
+      return nullptr;
+   return &shader->sharedStats;
 }

@@ -23,6 +23,7 @@ add_library(glsl_optimizer STATIC
     src/glsl/nir_printer.cpp
     src/glsl/nir_print_glsl.cpp
     src/glsl/nir_print_metal.cpp
+    src/glsl/shared_compaction.cpp
     src/c11/threads.cpp
     src/compiler/builtin_types.c
     src/compiler/glsl/ast_array_index.cpp

@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/baseline.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/target.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/consume.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/shared_example.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/check_example.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/upstream/CMakeFiles/glsl_optimizer.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/upstream/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/cmake/upstream/CMakeFiles/rebuild_cache.dir

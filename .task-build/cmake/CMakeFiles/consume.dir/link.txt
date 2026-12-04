@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/consume.dir/consume.cpp.o -o /Users/lzy/pro/UserFB/workspace/Z20084/attempts/20261204T160028018945Z/repo/.task-build/consume  upstream/libglsl_optimizer.a
