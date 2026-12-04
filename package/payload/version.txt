@@ -1,0 +1,4 @@
+Intranet Desk
+Version: 1.4.0-demo
+Package schema: wizard-package/v1
+Source: local package/ directory (no download)

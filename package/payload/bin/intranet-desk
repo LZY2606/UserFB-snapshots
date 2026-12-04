@@ -1,0 +1,27 @@
+#!/bin/sh
+# ============================================================
+# 内网桌面工作台 · 演示启动器 (intranet-desk 1.4.0)
+# 本文件是安装包自带的真实可执行脚本，安装后可直接运行。
+# 纯本地材料，不访问网络、不写系统目录。
+# ============================================================
+set -eu
+
+APP_NAME="内网桌面工作台"
+APP_VERSION="1.4.0"
+APP_HOME="$(cd "$(dirname "$0")/.." && pwd)"
+CONF="$APP_HOME/conf/intranet.conf"
+
+echo "=========================================="
+echo " $APP_NAME $APP_VERSION (离线演示)"
+echo " APP_HOME=$APP_HOME"
+if [ -f "$CONF" ]; then
+  echo " 配置文件: $CONF"
+  # 只打印非敏感的配置行
+  grep -E '^(APP_NAME|SERVER|PORT|ENV)=' "$CONF" | sed 's/^/   /' || true
+else
+  echo " 警告: 未找到 $CONF（配置应由安装向导生成）"
+fi
+echo " 数据目录: $APP_HOME/data"
+echo " 文档目录: $APP_HOME/docs/guide.txt"
+echo "=========================================="
+echo " 演示应用已启动（本脚本仅打印环境信息，不发起任何网络连接）。"

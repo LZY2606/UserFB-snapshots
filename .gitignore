@@ -1,0 +1,15 @@
+# Local build artifacts
+/wizard
+/wizard.exe
+/.build/
+*.test
+*.out
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Node
+node_modules/

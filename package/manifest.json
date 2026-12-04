@@ -1,0 +1,88 @@
+{
+  "schema": "wizard-package/v1",
+  "name": "intranet-desk",
+  "displayName": "内网桌面工作台（离线演示）",
+  "version": "1.4.0",
+  "description": "离线演示安装包：全部文件位于 package/ 目录，清单含 SHA-256，安装过程不下载任何内容。",
+  "dirs": [
+    "bin",
+    "conf",
+    "assets",
+    "data",
+    "docs",
+    "logs"
+  ],
+  "files": [
+    {
+      "id": "app-launcher",
+      "path": "payload/bin/intranet-desk",
+      "target": "bin/intranet-desk",
+      "mode": "0755",
+      "kind": "file",
+      "sha256": "9f9e5e05a797075c43edfa5f9d515dd8ff3d17e7e502739f5e272966e463d467"
+    },
+    {
+      "id": "app-cmd",
+      "path": "payload/bin/intranet-desk.cmd",
+      "target": "bin/intranet-desk.cmd",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "de992fee2e8785bdda557deaa65adc67cfd0ca2fad344721f1c33ce465e6c680"
+    },
+    {
+      "id": "app-config",
+      "path": "payload/conf/intranet.conf.tmpl",
+      "target": "conf/intranet.conf",
+      "mode": "0644",
+      "kind": "config",
+      "template": true,
+      "values": {
+        "APP_NAME": "内网桌面工作台",
+        "SERVER": "intranet.example.internal",
+        "PORT": "8080",
+        "ENV": "demo"
+      },
+      "sha256": "1a987e0b812e2a93c2493dc48d88f9b0e5ce34bead7edb47525b0bfca4d64a99"
+    },
+    {
+      "id": "welcome",
+      "path": "payload/assets/welcome.txt",
+      "target": "assets/welcome.txt",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "df1ced3f369c58b5819ec64be6f9309d547e693446829f8bc862c1aebff31ff8"
+    },
+    {
+      "id": "brand",
+      "path": "payload/assets/brand.txt",
+      "target": "assets/brand.txt",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "39557f8fcc84cc9297d63eec1a23897bfe498e6d6aca4e53f230875726c78677"
+    },
+    {
+      "id": "servers",
+      "path": "payload/data/servers.json",
+      "target": "data/servers.json",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "2e2a2211735c799faef3bc834dafb631b0e5f5126145e8c43bb005af88933816"
+    },
+    {
+      "id": "guide",
+      "path": "payload/docs/guide.txt",
+      "target": "docs/guide.txt",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "db67e1d63562fa6adfa4e9450f8438dad2387f4ad16ea8cb7a3badabac680dac"
+    },
+    {
+      "id": "version",
+      "path": "payload/version.txt",
+      "target": "version.txt",
+      "mode": "0644",
+      "kind": "file",
+      "sha256": "b1af6dc47cbb29e945128ffde8340f1a7dcd6e0404acd6806adcc053537aca23"
+    }
+  ]
+}

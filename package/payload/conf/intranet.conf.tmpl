@@ -1,0 +1,14 @@
+# 内网桌面工作台配置模板（由安装向导渲染生成 conf/intranet.conf）
+# 双花括号占位符（例如 SERVER 行的写法）由 package/manifest.json 中
+# 该配置条目的 values 填充，渲染后不残留任何占位符。
+APP_NAME={{APP_NAME}}
+APP_VERSION=1.4.0
+SERVER={{SERVER}}
+PORT={{PORT}}
+ENV={{ENV}}
+# 本地缓存与日志均位于安装目录内，不写系统目录
+CACHE_DIR=./data/cache
+LOG_DIR=./logs
+# 内网功能开关（演示）
+FEATURE_FILE_SYNC=true
+FEATURE_OFFLINE_MODE=true

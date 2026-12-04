@@ -1,0 +1,11 @@
+{
+  "service": "intranet-desk",
+  "version": "1.4.0",
+  "offline": true,
+  "servers": [
+    { "id": "hq-intranet", "host": "intranet.example.internal", "port": 8080, "region": "总部" },
+    { "id": "branch-east", "host": "east.intranet.example.internal", "port": 8080, "region": "华东" },
+    { "id": "branch-west", "host": "west.intranet.example.internal", "port": 8443, "region": "华西" }
+  ],
+  "notes": "演示数据：主机名均为保留示例域名，安装与运行不发起任何网络连接。"
+}

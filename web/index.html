@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>内网桌面应用安装向导 · 离线演示</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="13" rx="2"/>
+          <path d="M8 21h8M12 17v4"/>
+          <path d="M7 9l2.5 2.5L7 14M12 14h5"/>
+        </svg>
+      </div>
+      <div>
+        <h1>内网桌面应用安装向导</h1>
+        <p class="subtitle">Go 引擎真实文件操作 · 浏览器计划 / 进度 / 取消 / 恢复 · 安装包为本地材料，不下载任何内容</p>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span class="pill pill-local" id="pkgPill">本地材料包</span>
+      <span class="pill" id="statusPill" data-status="idle">待开始</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel panel-boundary">
+      <div class="boundary-row">
+        <div class="boundary-item">
+          <span class="label">安装包</span>
+          <code id="pkgName">加载中…</code>
+        </div>
+        <div class="boundary-item">
+          <span class="label">唯一可写目录（沙箱边界）</span>
+          <code id="rootPath" class="root-path">加载中…</code>
+        </div>
+        <div class="boundary-item">
+          <span class="label">可恢复日志</span>
+          <code class="root-path">&lt;根目录&gt;/.wizard-state/journal.json</code>
+        </div>
+      </div>
+      <div class="boundary-actions">
+        <button class="btn btn-ghost btn-sm" id="seedBtn" type="button">① 预置旧版本现场（演示覆盖与备份）</button>
+        <button class="btn btn-ghost btn-sm" id="resetBtn" type="button">重置会话与日志</button>
+        <span class="hint">所有写入均被 Go 代码限制在上方目录内；不触碰系统目录与注册表。</span>
+      </div>
+    </section>
+
+    <nav class="stepper" aria-label="安装阶段">
+      <div class="step-tab active" data-stage="plan"><span class="step-no">1</span>计划预览</div>
+      <div class="step-tab" data-stage="progress"><span class="step-no">2</span>安装进度</div>
+      <div class="step-tab" data-stage="result"><span class="step-no">3</span>结果与恢复</div>
+    </nav>
+
+    <!-- ================= Stage 1: plan ================= -->
+    <section class="stage active" id="stage-plan">
+      <div class="cards">
+        <div class="stat-card stat-new">
+          <div class="stat-num" id="countNew">–</div>
+          <div class="stat-label">新建文件</div>
+        </div>
+        <div class="stat-card stat-overwrite">
+          <div class="stat-num" id="countOverwrite">–</div>
+          <div class="stat-label">覆盖旧文件（含备份）</div>
+        </div>
+        <div class="stat-card stat-config">
+          <div class="stat-num" id="countConfig">–</div>
+          <div class="stat-label">生成配置</div>
+        </div>
+        <div class="stat-card stat-dir">
+          <div class="stat-num" id="countDirs">–</div>
+          <div class="stat-label">目录步骤</div>
+        </div>
+      </div>
+
+      <div class="disk-card" id="diskCard">
+        <div class="disk-head">
+          <h2>磁盘需求预览 <span class="hint">（覆盖备份占用已计入峰值）</span></h2>
+          <span class="disk-verdict" id="diskVerdict"></span>
+        </div>
+        <div class="disk-bars">
+          <div class="disk-bar-row"><span>新内容写入</span><div class="bar"><i class="bar-new" id="barNew"></i></div><b id="diskNew">–</b></div>
+          <div class="disk-bar-row"><span>覆盖前备份</span><div class="bar"><i class="bar-bak" id="barBak"></i></div><b id="diskBak">–</b></div>
+          <div class="disk-bar-row"><span>日志/元数据余量</span><div class="bar"><i class="bar-log" id="barLog"></i></div><b id="diskLog">–</b></div>
+          <div class="disk-bar-row disk-free"><span>目标盘可用空间</span><div class="bar"><i class="bar-free" id="barFree"></i></div><b id="diskFree">–</b></div>
+        </div>
+        <p class="disk-formula" id="diskFormula"></p>
+      </div>
+
+      <div class="plan-toolbar">
+        <div class="filters" role="tablist">
+          <button class="filter active" data-filter="all">全部 <b id="filterAll">0</b></button>
+          <button class="filter" data-filter="new">新建 <b id="filterNew">0</b></button>
+          <button class="filter" data-filter="overwrite">覆盖 <b id="filterOverwrite">0</b></button>
+          <button class="filter" data-filter="config">配置 <b id="filterConfig">0</b></button>
+        </div>
+        <div class="fault-controls">
+          <label>可控失败点
+            <select id="faultStep"><option value="">不注入故障（正常安装）</option></select>
+          </label>
+          <label>故障类型
+            <select id="faultKind">
+              <option value="error">在该步骤注入写入失败 → 触发反序回滚</option>
+              <option value="crash">该步骤完成并落盘后模拟进程中断（需重启服务恢复）</option>
+            </select>
+          </label>
+          <label>演示节奏
+            <select id="delayMs">
+              <option value="0">快速</option>
+              <option value="120" selected>标准（120ms/步）</option>
+              <option value="400">慢速（便于观察取消）</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="plan-table-wrap">
+        <table class="plan-table">
+          <thead>
+            <tr><th style="width:92px">类型</th><th>目标路径</th><th style="width:110px">大小</th><th style="width:90px">权限</th><th style="width:150px">当前状态</th><th style="width:96px">对照</th></tr>
+          </thead>
+          <tbody id="planBody">
+            <tr><td colspan="6" class="empty">正在读取安装清单…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="action-bar">
+        <div class="action-note" id="planNote">计划由 <code>package/manifest.json</code> 与目标目录现状实时生成。</div>
+        <button class="btn btn-primary btn-lg" id="startBtn">开始安装</button>
+      </div>
+    </section>
+
+    <!-- ================= Stage 2: progress ================= -->
+    <section class="stage" id="stage-progress">
+      <div class="progress-head">
+        <div>
+          <h2>安装进度</h2>
+          <p class="hint" id="progressHint">每完成一步都会原子写入 journal.json，进程中断后可识别已执行 / 未执行动作。</p>
+        </div>
+        <div class="progress-pct" id="progressPct">0%</div>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <ol class="step-list" id="stepList"></ol>
+
+      <div class="console-wrap">
+        <div class="console-head">
+          <span>实时日志</span>
+          <button class="btn btn-ghost btn-xs" id="clearLogBtn">清空</button>
+        </div>
+        <pre class="console" id="console"></pre>
+      </div>
+
+      <div class="action-bar">
+        <div class="progress-actions-left">
+          <button class="btn btn-ghost" id="externalEditBtn" disabled type="button" title="绕过安装引擎直接改写最近完成的目标文件，模拟其他程序修改">模拟其他程序改写文件（制造回滚冲突）</button>
+        </div>
+        <div class="progress-actions-right">
+          <button class="btn btn-danger btn-lg" id="cancelBtn" disabled>取消安装并反序恢复</button>
+          <button class="btn btn-primary btn-lg hidden" id="gotoResultBtn">查看结果与恢复</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Stage 3: result / recovery ================= -->
+    <section class="stage" id="stage-result">
+      <div id="recoveryBanner" class="banner banner-recovery hidden">
+        <div class="banner-icon">⚠</div>
+        <div class="banner-body">
+          <h3>检测到上次安装中断（进程曾被杀死 / 服务重启）</h3>
+          <p id="recoveryText"></p>
+          <div class="banner-actions">
+            <button class="btn btn-primary" id="resumeBtn">继续安装（跳过已完成步骤，不重复覆盖）</button>
+            <button class="btn btn-ghost" id="manualRollbackBtn">按日志全部反序回滚</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="resultCard" class="result-card">
+        <div class="result-icon" id="resultIcon">–</div>
+        <div class="result-body">
+          <h2 id="resultTitle">尚未执行安装</h2>
+          <p id="resultDesc" class="hint">在“计划预览”中确认计划后点击“开始安装”。</p>
+        </div>
+      </div>
+
+      <div id="rollbackReport" class="report hidden">
+        <h3>反序恢复报告</h3>
+        <div class="report-grid">
+          <div><span class="report-num" id="rbActions">0</span><label>补偿动作</label></div>
+          <div><span class="report-num ok" id="rbRestored">0</span><label>恢复原字节/权限</label></div>
+          <div><span class="report-num" id="rbDeleted">0</span><label>删除本次新建</label></div>
+          <div><span class="report-num warn" id="rbConflicts">0</span><label>保留的冲突修改</label></div>
+        </div>
+        <ul class="action-list" id="rbActionList"></ul>
+      </div>
+
+      <div id="conflictPanel" class="conflict-panel hidden">
+        <h3>回滚冲突：其他程序在安装期间修改了目标文件</h3>
+        <p class="hint">以下文件的当前修改已被保留，备份没有被压回。可打开对照视图查看“安装写入内容 vs 当前保留内容”。</p>
+        <div id="conflictList"></div>
+      </div>
+
+      <div class="tree-card">
+        <h3>安装结果文件树（仅根目录内，不含状态日志）</h3>
+        <pre class="tree" id="treeView">尚未生成。</pre>
+        <button class="btn btn-ghost btn-sm" id="refreshTreeBtn">刷新文件树</button>
+      </div>
+
+      <div class="action-bar">
+        <button class="btn btn-ghost" id="backToPlanBtn">返回计划</button>
+        <button class="btn btn-primary" id="againBtn">重置并重新演示</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Compare modal -->
+  <div class="modal-overlay hidden" id="compareModal" role="dialog" aria-modal="true" aria-labelledby="compareTitle">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h3 id="compareTitle">文件对照</h3>
+        <div class="modal-meta" id="compareMeta"></div>
+        <button class="modal-close" id="compareClose" aria-label="关闭">×</button>
+      </div>
+      <div class="compare-legend">
+        <span class="lg lg-equal">相同</span><span class="lg lg-del">左侧独有 / 被替换</span><span class="lg lg-add">右侧新增 / 当前内容</span>
+        <label class="compare-mode">视角：
+          <select id="compareMode">
+            <option value="plan">计划内容 vs 当前目标</option>
+            <option value="installed">安装写入 vs 当前目标</option>
+            <option value="backup">覆盖前备份 vs 当前目标</option>
+          </select>
+        </label>
+      </div>
+      <div class="compare-cols">
+        <div class="compare-col">
+          <div class="compare-col-head" id="cmpAHead">A</div>
+          <pre class="compare-pane" id="cmpA"></pre>
+        </div>
+        <div class="compare-col">
+          <div class="compare-col-head" id="cmpBHead">B</div>
+          <pre class="compare-pane" id="cmpB"></pre>
+        </div>
+      </div>
+      <div class="compare-rows" id="compareRows"></div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <span>intranet-wizard · Go + 原生 JavaScript · 标准库 net/http 与浏览器 EventSource</span>
+    <span>自动化验证：<code>node task_support/run-checks.mjs</code>（normal / counterexample / recovery 三组真实实现检查）</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
