@@ -1,0 +1,43 @@
+{
+  "fields": [
+    {
+      "id": "width",
+      "kind": "integer",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "id": "quality",
+      "kind": "enum",
+      "values": [
+        "draft",
+        "final"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "r1",
+      "conditions": {
+        "width": [
+          0,
+          600
+        ]
+      },
+      "action": "compact"
+    },
+    {
+      "id": "r2",
+      "conditions": {
+        "width": [
+          500,
+          1000
+        ],
+        "quality": [
+          "final"
+        ]
+      },
+      "action": "full"
+    }
+  ]
+}

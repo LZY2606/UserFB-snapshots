@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "domain": {
+          "x": [
+            0,
+            9
+          ]
+        },
+        "rows": [
+          {
+            "x": [
+              0,
+              4
+            ],
+            "action": "LOW"
+          },
+          {
+            "x": [
+              5,
+              9
+            ],
+            "action": "HIGH"
+          }
+        ]
+      },
+      "expected": "完整覆盖且无冲突，不因相邻边界出现假缺口"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "domain": {
+          "x": [
+            0,
+            9
+          ]
+        },
+        "rows": [
+          {
+            "x": [
+              0,
+              6
+            ],
+            "action": "LOW"
+          },
+          {
+            "x": [
+              5,
+              9
+            ],
+            "action": "HIGH"
+          }
+        ]
+      },
+      "expected": "最小冲突见证x=5，命中两种动作"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "domain": {
+          "x": [
+            0,
+            9
+          ]
+        },
+        "rows": [
+          {
+            "x": [
+              0,
+              3
+            ],
+            "action": "LOW"
+          },
+          {
+            "x": [
+              5,
+              9
+            ],
+            "action": "HIGH"
+          }
+        ],
+        "partial": {}
+      },
+      "expected": "最小缺口x=4；可能动作LOW、HIGH且可能落空"
+    }
+  ]
+}
