@@ -42,7 +42,15 @@ class Branch {
     }
     let transform = state.tr
     let selection: SelectionBookmark | undefined, remaining: Branch | undefined
+    let eventId: string | undefined
     let addAfter: Item[] = [], addBefore: Item[] = []
+
+    let finishEvent = (item: Item, i: number) => {
+      selection = remap ? item.selection!.map(remap.slice(mapFrom)) : item.selection
+      eventId = item.eventId
+      remaining = new Branch(this.items.slice(0, end).append(addBefore.reverse().concat(addAfter)), this.eventCount - 1)
+      return false
+    }
 
     this.items.forEach((item, i) => {
       if (!item.step) {
@@ -51,7 +59,11 @@ class Branch {
           mapFrom = remap.maps.length
         }
         mapFrom!--
-        addBefore.push(item)
+        // A selection-only anchor is an empty event (all of its steps
+        // had been mapped away). The anchor itself moves to the other
+        // branch with the event, so it is not kept as residue here.
+        if (i != end || !item.selection) addBefore.push(item)
+        if (item.selection) return finishEvent(item, i)
         return
       }
 
@@ -69,25 +81,94 @@ class Branch {
         transform.maybeStep(item.step)
       }
 
-      if (item.selection) {
-        selection = remap ? item.selection.map(remap.slice(mapFrom)) : item.selection
-        remaining = new Branch(this.items.slice(0, end).append(addBefore.reverse().concat(addAfter)), this.eventCount - 1)
-        return false
-      }
+      if (item.selection) return finishEvent(item, i)
     }, this.items.length, 0)
 
-    return {remaining: remaining!, transform, selection: selection!}
+    return {remaining: remaining!, transform, selection: selection!, id: eventId}
+  }
+
+  // Pop a specific named event (identified by the id stored on its
+  // anchor item) out of the branch, even when newer events sit after
+  // it. The event's inverse steps are mapped into the current document
+  // coordinates through every later item map, so later local events
+  // and non-history (remote) changes keep their effects. The returned
+  // remaining branch keeps the earlier and later events in place and
+  // records residue maps (plus mirrors) for the removed event and the
+  // applied inverse steps, using the same bookkeeping as popEvent so
+  // that subsequent ordinary undo/redo stays coherent.
+  popNamedEvent(state: EditorState, eventId: string): NamedPop | null {
+    let target = -1
+    this.items.forEach((item, i) => {
+      if (item.selection && item.eventId == eventId) { target = i; return false }
+    }, 0, this.items.length)
+    if (target < 0) return null
+
+    // Index of the next event anchor after the target, i.e. the end of
+    // the target event's own run of items.
+    let nextAnchor = this.items.length
+    this.items.forEach((item, i) => {
+      if (i > target && item.selection) { nextAnchor = i; return false }
+    }, target + 1, this.items.length)
+
+    // The full suffix mapping carries the target's own maps, all
+    // later events' maps and any mirror links.
+    let remap = this.remapping(target, this.items.length)
+    let transform = state.tr
+    let addAfter: Item[] = []
+    let residue: Item[] = []
+
+    // Rewrite the target region in place as map-only residue, mirroring
+    // what popEvent leaves behind for a popped event. Iterate the
+    // target's items backwards so its inverse steps compose in order.
+    for (let i = nextAnchor - 1; i >= target; i--) {
+      let item = this.items.get(i)!
+      if (!item.step) {
+        // A selection-only item is an empty event anchor: replace it
+        // with a plain map residue so the anchor (and its id) leaves
+        // the done branch together with the event.
+        residue[i - target] = item.selection ? new Item(item.map) : item
+        continue
+      }
+
+      residue[i - target] = new Item(item.map)
+      let step = item.step.map(remap.slice(i - target + 1)), map: StepMap | undefined
+
+      if (step && transform.maybeStep(step).doc) {
+        map = transform.mapping.maps[transform.mapping.maps.length - 1]
+        // Mirror offset is expressed in the assembled remaining rope:
+        // the bridge item lands at index items.length + k and links
+        // back to the source item's residue at its original index i.
+        addAfter.push(new Item(map, undefined, undefined, addAfter.length + (this.items.length - i)))
+        remap.appendMap(map, i - target)
+      }
+    }
+
+    // The target anchor's saved bookmark is mapped through the whole
+    // suffix chain (the event's own maps, all newer events and the
+    // applied inverse maps) and later resolved on the result document.
+    let targetItem = this.items.get(target)!
+    let selection = targetItem.selection!.map(remap.slice(0))
+
+    let bridge = RopeSequence.from(addAfter)
+    let remainingItems = this.items.slice(0, target)
+      .append(RopeSequence.from(residue))
+      .append(this.items.slice(nextAnchor, this.items.length))
+      .append(bridge)
+    let remaining = new Branch(remainingItems, this.eventCount - 1)
+
+    return {remaining, transform, selection, id: eventId}
   }
 
   // Create a new branch with the given transform added.
   addTransform(transform: Transform, selection: SelectionBookmark | undefined,
-               histOptions: Required<HistoryOptions>, preserveItems: boolean) {
+               histOptions: Required<HistoryOptions>, preserveItems: boolean,
+               eventId?: string) {
     let newItems = [], eventCount = this.eventCount
     let oldItems = this.items, lastItem = !preserveItems && oldItems.length ? oldItems.get(oldItems.length - 1) : null
 
     for (let i = 0; i < transform.steps.length; i++) {
       let step = transform.steps[i].invert(transform.docs[i])
-      let item = new Item(transform.mapping.maps[i], step, selection), merged
+      let item = new Item(transform.mapping.maps[i], step, selection, undefined, selection ? eventId : undefined), merged
       if (merged = lastItem && lastItem.merge(item)) {
         item = merged
         if (i) newItems.pop()
@@ -97,6 +178,7 @@ class Branch {
       if (selection) {
         eventCount++
         selection = undefined
+        eventId = undefined
       }
       if (!preserveItems) lastItem = item
     }
@@ -106,6 +188,34 @@ class Branch {
       eventCount -= overflow
     }
     return new Branch(oldItems.append(newItems), eventCount)
+  }
+
+  // Append an event that has no steps (all of its inverse steps were
+  // mapped away by newer changes). It still counts as a redoable event
+  // and carries the given id so that selective undo/redo can track it.
+  appendEmptyEvent(selection: SelectionBookmark, eventId: string) {
+    return new Branch(this.items.append([new Item(StepMap.empty, undefined, selection, undefined, eventId)]),
+                      this.eventCount + 1)
+  }
+
+  // Whether the done branch currently contains a named event with the
+  // given id (as its anchor item).
+  hasEvent(eventId: string) {
+    let found = false
+    this.items.forEach((item) => {
+      if (item.selection && item.eventId == eventId) { found = true; return false }
+    })
+    return found
+  }
+
+  // Return the ids of the named events still present in this branch,
+  // from oldest to newest.
+  eventIds(): string[] {
+    let ids: string[] = []
+    this.items.forEach((item) => {
+      if (item.selection && item.eventId != null) ids.push(item.eventId)
+    })
+    return ids
   }
 
   remapping(from: number, to: number): Mapping {
@@ -147,7 +257,11 @@ class Branch {
         let step = rebasedTransform.steps[pos].invert(rebasedTransform.docs[pos])
         let selection = item.selection && item.selection.map(mapping.slice(iRebased + 1, pos))
         if (selection) eventCount++
-        rebasedItems.push(new Item(map, step, selection))
+        rebasedItems.push(new Item(map, step, selection, undefined, item.eventId))
+      } else if (item.selection) {
+        // Selection-only (empty) event anchor: keep the event alive.
+        eventCount++
+        rebasedItems.push(new Item(map, undefined, item.selection, undefined, item.eventId))
       } else {
         rebasedItems.push(new Item(map))
       }
@@ -190,7 +304,7 @@ class Branch {
         if (step) {
           let selection = item.selection && item.selection.map(remap.slice(mapFrom))
           if (selection) events++
-          let newItem = new Item(map!.invert(), step, selection), merged, last = items.length - 1
+          let newItem = new Item(map!.invert(), step, selection, undefined, item.eventId), merged, last = items.length - 1
           if (merged = items.length && items[last].merge(newItem))
             items[last] = merged
           else
@@ -229,13 +343,18 @@ class Item {
     readonly selection?: SelectionBookmark,
     // If this item is the inverse of a previous mapping on the stack,
     // this points at the inverse's offset
-    readonly mirrorOffset?: number
+    readonly mirrorOffset?: number,
+    // The stable id of the named event this item belongs to. Only
+    // present on the event's anchor item (the one carrying the
+    // selection bookmark), and carried along when the event moves
+    // between branches or is rewritten by rebase/compression.
+    readonly eventId?: string
   ) {}
 
   merge(other: Item) {
     if (this.step && other.step && !other.selection) {
       let step = other.step.merge(this.step)
-      if (step) return new Item(step.getMap().invert(), step, this.selection)
+      if (step) return new Item(step.getMap().invert(), step, this.selection, this.mirrorOffset, this.eventId)
     }
   }
 }
@@ -249,8 +368,32 @@ class HistoryState {
     readonly undone: Branch,
     readonly prevRanges: readonly number[] | null,
     readonly prevTime: number,
-    readonly prevComposition: number
+    readonly prevComposition: number,
+    // Every event id ever introduced in this plugin's lifetime,
+    // including ids whose events have since been undone, redone or
+    // cut off by the depth limit. An id can only ever name one event.
+    readonly usedEventIds: ReadonlySet<string> = new Set(),
+    // The id of the named event that a consecutive same-id transaction
+    // is allowed to continue, or null when grouping is open for an
+    // anonymous event / no named event is being grouped.
+    readonly activeEventId: string | null = null
   ) {}
+}
+
+// Metadata key (as a plain string meta) through which transactions
+// name the history event they belong to.
+const historyEventIdKey = "historyEventId"
+
+function eventIdFrom(tr: Transaction): string | null {
+  let id = tr.getMeta(historyEventIdKey)
+  return typeof id == "string" ? id : null
+}
+
+interface NamedPop {
+  remaining: Branch
+  transform: Transaction
+  selection: SelectionBookmark
+  id: string
 }
 
 const DEPTH_OVERFLOW = 20
@@ -260,7 +403,8 @@ function applyTransaction(history: HistoryState, state: EditorState, tr: Transac
   let historyTr = tr.getMeta(historyKey), rebased
   if (historyTr) return historyTr.historyState
 
-  if (tr.getMeta(closeHistoryKey)) history = new HistoryState(history.done, history.undone, null, 0, -1)
+  if (tr.getMeta(closeHistoryKey)) history = new HistoryState(history.done, history.undone, null, 0, -1,
+                                                               history.usedEventIds, null)
 
   let appended = tr.getMeta("appendedTransaction")
 
@@ -270,30 +414,71 @@ function applyTransaction(history: HistoryState, state: EditorState, tr: Transac
     if (appended.getMeta(historyKey).redo)
       return new HistoryState(history.done.addTransform(tr, undefined, options, mustPreserveItems(state)),
                               history.undone, rangesFor(tr.mapping.maps),
-                              history.prevTime, history.prevComposition)
+                              history.prevTime, history.prevComposition,
+                              history.usedEventIds, history.activeEventId)
     else
       return new HistoryState(history.done, history.undone.addTransform(tr, undefined, options, mustPreserveItems(state)),
-                              null, history.prevTime, history.prevComposition)
+                              null, history.prevTime, history.prevComposition,
+                              history.usedEventIds, history.activeEventId)
   } else if (tr.getMeta("addToHistory") !== false && !(appended && appended.getMeta("addToHistory") === false)) {
     // Group transforms that occur in quick succession into one event.
     let composition = tr.getMeta("composition")
-    let newGroup = history.prevTime == 0 ||
-      (!appended && history.prevComposition != composition &&
-       (history.prevTime < (tr.time || 0) - options.newGroupDelay || !isAdjacentTo(tr, history.prevRanges!)))
+    let eventId = eventIdFrom(tr)
+    let newGroup: boolean
+    let nextActiveId = history.activeEventId
+    let nextUsedIds: ReadonlySet<string> = history.usedEventIds
+
+    if (eventId != null) {
+      if (history.usedEventIds.has(eventId) && history.activeEventId !== eventId)
+        // The id names an event that has already ended (a different
+        // event or a boundary followed it, or it was moved through
+        // undo/redo or cut by depth). It must never name a new event.
+        // Throwing here happens while computing the new plugin state,
+        // so the old state is left completely untouched.
+        throw new Error(`History event id ${JSON.stringify(eventId)} has already been used`)
+      if (history.activeEventId === eventId) {
+        // Consecutive transactions carrying the same id join the event
+        // that is currently open for grouping.
+        newGroup = false
+      } else {
+        newGroup = true
+        nextActiveId = eventId
+        if (!history.usedEventIds.has(eventId)) {
+          let used = new Set(history.usedEventIds)
+          used.add(eventId)
+          nextUsedIds = used
+        }
+      }
+    } else {
+      // Id-less transactions never merge into a named event, and an
+      // id-bearing event never merges into an id-less group: the two
+      // kinds of grouping are isolated from each other.
+      if (history.activeEventId != null) newGroup = true
+      else
+        newGroup = history.prevTime == 0 ||
+          (!appended && history.prevComposition != composition &&
+           (history.prevTime < (tr.time || 0) - options.newGroupDelay || !isAdjacentTo(tr, history.prevRanges!)))
+      nextActiveId = null
+    }
+
     let prevRanges = appended ? mapRanges(history.prevRanges!, tr.mapping) : rangesFor(tr.mapping.maps)
     return new HistoryState(history.done.addTransform(tr, newGroup ? state.selection.getBookmark() : undefined,
-                                                      options, mustPreserveItems(state)),
-                            Branch.empty, prevRanges, tr.time, composition == null ? history.prevComposition : composition)
+                                                      options, mustPreserveItems(state),
+                                                      newGroup ? eventId ?? undefined : undefined),
+                            Branch.empty, prevRanges, tr.time, composition == null ? history.prevComposition : composition,
+                            nextUsedIds, nextActiveId)
   } else if (rebased = tr.getMeta("rebased")) {
     // Used by the collab module to tell the history that some of its
     // content has been rebased.
     return new HistoryState(history.done.rebased(tr, rebased),
                             history.undone.rebased(tr, rebased),
-                            mapRanges(history.prevRanges!, tr.mapping), history.prevTime, history.prevComposition)
+                            mapRanges(history.prevRanges!, tr.mapping), history.prevTime, history.prevComposition,
+                            history.usedEventIds, history.activeEventId)
   } else {
     return new HistoryState(history.done.addMaps(tr.mapping.maps),
                             history.undone.addMaps(tr.mapping.maps),
-                            mapRanges(history.prevRanges!, tr.mapping), history.prevTime, history.prevComposition)
+                            mapRanges(history.prevRanges!, tr.mapping), history.prevTime, history.prevComposition,
+                            history.usedEventIds, history.activeEventId)
   }
 }
 
@@ -336,10 +521,35 @@ function histTransaction(history: HistoryState, state: EditorState, redo: boolea
 
   let selection = pop.selection!.resolve(pop.transform.doc)
   let added = (redo ? history.done : history.undone).addTransform(pop.transform, state.selection.getBookmark(),
-                                                                  histOptions, preserveItems)
+                                                                  histOptions, preserveItems, pop.id)
+  // An event whose inverse steps all mapped away still travels as a
+  // redoable (empty) named event.
+  if (pop.transform.steps.length == 0 && pop.id != null)
+    added = added.appendEmptyEvent(state.selection.getBookmark(), pop.id)
 
-  let newHist = new HistoryState(redo ? added : pop.remaining, redo ? pop.remaining : added, null, 0, -1)
+  let newHist = new HistoryState(redo ? added : pop.remaining, redo ? pop.remaining : added, null, 0, -1,
+                                 history.usedEventIds, null)
   return pop.transform.setSelection(selection).setMeta(historyKey, {redo, historyState: newHist})
+}
+
+// Build the transaction for selectively undoing one named event in the
+// done branch. Unlike histTransaction this removes the event from the
+// middle of the branch, mapping its inverse steps through all newer
+// items while leaving newer events in place.
+function undoEventTransaction(history: HistoryState, state: EditorState, eventId: string): Transaction | null {
+  let preserveItems = mustPreserveItems(state)
+  let histOptions = (historyKey.get(state)!.spec as any).config as Required<HistoryOptions>
+  let pop = history.done.popNamedEvent(state, eventId)
+  if (!pop) return null
+
+  let selection = pop.selection.resolve(pop.transform.doc)
+  let added = history.undone.addTransform(pop.transform, state.selection.getBookmark(),
+                                         histOptions, preserveItems, pop.id)
+  if (pop.transform.steps.length == 0)
+    added = added.appendEmptyEvent(state.selection.getBookmark(), pop.id)
+
+  let newHist = new HistoryState(pop.remaining, added, null, 0, -1, history.usedEventIds, null)
+  return pop.transform.setSelection(selection).setMeta(historyKey, {redo: false, historyState: newHist})
 }
 
 let cachedPreserveItems = false, cachedPreserveItemsPlugins: readonly Plugin[] | null = null
@@ -456,6 +666,37 @@ export function undoDepth(state: EditorState) {
 export function redoDepth(state: EditorState) {
   let hist = historyKey.getState(state)
   return hist ? hist.undone.eventCount : 0
+}
+
+/// Return the ids of the named events that are still undoable in the
+/// given state, ordered from oldest to newest. Only events in the done
+/// branch are reported; events that have been undone (including via
+/// [`undoEvent`](#history.undoEvent)) or discarded by the depth limit
+/// are absent.
+export function historyEvents(state: EditorState): readonly string[] {
+  let hist = historyKey.getState(state)
+  return hist ? hist.done.eventIds() : []
+}
+
+/// Create a command that undoes exactly the named event with the given
+/// id from the done branch, leaving newer events and non-history
+/// changes in place. The event becomes a normal redo item (carrying
+/// its id across the done/undone move), so [`redo`](#history.redo)
+/// restores it and ordinary undo/redo keep working.
+///
+/// Returns false (and dispatches nothing) when no such event is
+/// currently undoable — unknown ids, ids already undone, or ids
+/// evicted by the depth limit.
+export function undoEvent(eventId: string): Command {
+  return (state, dispatch) => {
+    let hist = historyKey.getState(state)
+    if (!hist || !hist.done.hasEvent(eventId)) return false
+    if (!dispatch) return true
+    let tr = undoEventTransaction(hist, state, eventId)
+    if (!tr) return false
+    dispatch(tr)
+    return true
+  }
 }
 
 /// Returns true if the given transaction was generated by the history
