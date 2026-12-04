@@ -428,6 +428,7 @@ OLIVECDEF bool olivec_barycentric(int x1, int y1, int x2, int y2, int x3, int y3
 OLIVECDEF void olivec_triangle(Olivec_Canvas oc, int x1, int y1, int x2, int y2, int x3, int y3, uint32_t color);
 OLIVECDEF void olivec_triangle3c(Olivec_Canvas oc, int x1, int y1, int x2, int y2, int x3, int y3, uint32_t c1, uint32_t c2, uint32_t c3);
 OLIVECDEF void olivec_triangle3z(Olivec_Canvas oc, int x1, int y1, int x2, int y2, int x3, int y3, float z1, float z2, float z3);
+OLIVECDEF void olivec_triangle3cz(Olivec_Canvas color, Olivec_Canvas depth, int x1, int y1, int x2, int y2, int x3, int y3, float z1, float z2, float z3, uint32_t c1, uint32_t c2, uint32_t c3);
 OLIVECDEF void olivec_triangle3uv(Olivec_Canvas oc, int x1, int y1, int x2, int y2, int x3, int y3, float tx1, float ty1, float tx2, float ty2, float tx3, float ty3, float z1, float z2, float z3, Olivec_Canvas texture);
 OLIVECDEF void olivec_triangle3uv_bilinear(Olivec_Canvas oc, int x1, int y1, int x2, int y2, int x3, int y3, float tx1, float ty1, float tx2, float ty2, float tx3, float ty3, float z1, float z2, float z3, Olivec_Canvas texture);
 OLIVECDEF void olivec_text(Olivec_Canvas oc, const char *text, int x, int y, Olivec_Font font, size_t size, uint32_t color);
@@ -465,6 +466,10 @@ OLIVECDEF bool olivec_normalize_rect(int x, int y, int w, int h,
 #endif // OLIVE_C_
 
 #ifdef OLIVEC_IMPLEMENTATION
+
+#include <limits.h>
+#include <math.h>
+#include <string.h>
 
 OLIVECDEF Olivec_Canvas olivec_canvas(uint32_t *pixels, size_t width, size_t height, size_t stride)
 {
@@ -807,6 +812,39 @@ OLIVECDEF void olivec_triangle3z(Olivec_Canvas oc, int x1, int y1, int x2, int y
                 if (olivec_barycentric(x1, y1, x2, y2, x3, y3, x, y, &u1, &u2, &det)) {
                     float z = z1*u1/det + z2*u2/det + z3*(det - u1 - u2)/det;
                     OLIVEC_PIXEL(oc, x, y) = *(uint32_t*)&z;
+                }
+            }
+        }
+    }
+}
+
+OLIVECDEF void olivec_triangle3cz(Olivec_Canvas color, Olivec_Canvas depth, int x1, int y1, int x2, int y2, int x3, int y3, float z1, float z2, float z3, uint32_t c1, uint32_t c2, uint32_t c3)
+{
+    // A canvas is invalid when it has NULL storage, a zero dimension, a
+    // stride shorter than its width, or dimensions that do not fit into int.
+    if (!color.pixels || !depth.pixels) return;
+    if (color.width == 0 || color.height == 0 || color.stride < color.width) return;
+    if (depth.width == 0 || depth.height == 0 || depth.stride < depth.width) return;
+    if (color.width > INT_MAX || color.height > INT_MAX) return;
+    if (depth.width > INT_MAX || depth.height > INT_MAX) return;
+    if (color.width != depth.width || color.height != depth.height) return;
+
+    int lx, hx, ly, hy;
+    if (olivec_normalize_triangle(color.width, color.height, x1, y1, x2, y2, x3, y3, &lx, &hx, &ly, &hy)) {
+        for (int y = ly; y <= hy; ++y) {
+            for (int x = lx; x <= hx; ++x) {
+                int u1, u2, det;
+                if (olivec_barycentric(x1, y1, x2, y2, x3, y3, x, y, &u1, &u2, &det)) {
+                    if (det == 0) continue;
+                    float z = z1*u1/det + z2*u2/det + z3*(det - u1 - u2)/det;
+                    if (!isfinite(z)) continue;
+                    float dz;
+                    memcpy(&dz, &OLIVEC_PIXEL(depth, x, y), sizeof(dz));
+                    // A finite incoming depth wins only if it is smaller.
+                    if (!isfinite(dz) || z < dz) {
+                        memcpy(&OLIVEC_PIXEL(depth, x, y), &z, sizeof(z));
+                        OLIVEC_PIXEL(color, x, y) = mix_colors3(c1, c2, c3, u1, u2, det);
+                    }
                 }
             }
         }

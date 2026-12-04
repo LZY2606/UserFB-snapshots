@@ -19,6 +19,22 @@ The library itself does not require any special building. You can simply copy-pa
 
 Olive.c is a classical [stb-style](https://github.com/nothings/stb) single header library. That is by default it acts like a header, but if you `#define OLIVEC_IMPLEMENTATION` prior including the library it acts like a source file. The `.c` extension might be confusing, but it's a part of the name of the library (why JavaScript people can use `.js` as part of the name of a library and I cannot?)
 
+## ROAM Terrain
+
+[terrain/roam.h](./terrain/roam.h) (implementation in [terrain/roam.c](./terrain/roam.c)) adds a persistent [ROAM](https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=8ba05465f1f576f037e057d1a602f3b6b3b0c0c0)-style adaptive heightfield renderer on top of Olive.c. The mesh is a pair of binary triangle trees over a `(2^k+1) x (2^k+1)` grid (`1 <= k <= 10`) that refines locally when the camera gets close and coarsens back when it moves away, without ever rebuilding the whole tree. See [examples/roam.c](./examples/roam.c) for a complete program.
+
+### Error metric
+
+For every splittable tree node, the true height of the hypotenuse midpoint and the arithmetic midpoint of the two hypotenuse endpoints (both in world space) are projected to pixels with the current camera; the Euclidean distance between the two projections (pixel scale `width/2`, `height/2`) is the node's local error. A node's recursive error is the maximum of its local error and the recursive errors of all its splittable descendants; finest-level nodes have error 0. If either comparison point has clip `w <= 1e-6`, the local error is treated as infinite and the node is forced to expand toward the finest level. A leaf splits when its recursive error exceeds the threshold; a diamond (or boundary half-diamond) merges back only when all of its direct children are leaves, the merge produces no dangling edges, and both parents' recursive errors are below half the threshold, so repeating the same view never changes the topology.
+
+### Ownership
+
+The heightfield is copied at create time; the caller keeps ownership of the input array. `olivec_roam_mesh` never allocates: it returns the required leaf count and writes at most `capacity` entries (nothing when the buffer is NULL or short). `olivec_roam_draw` renders into caller-initialized color/depth canvases (depth elements hold float bits) and never clears them. Tree node IDs are stable and non-zero: a node that is merged away and later re-expanded reappears with the same ID.
+
+### Budget failure
+
+`olivec_roam_update` is transactional. When the error threshold, the conforming (no T-junction) constraint and the leaf budget cannot be satisfied at the same time — or the arguments are invalid (non-finite matrix, zero dimensions, non-positive/non-finite error, leaf limit below 2) or an allocation fails — it returns `false` and the mesh, the statistics, the committed camera and the node ID sequence are left exactly as they were, so the call can simply be retried with a larger budget.
+
 ## Quick Example (Flag of Japan)
 
 > [!WARNING]
