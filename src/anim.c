@@ -21,6 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <assert.h>
 #include "anim.h"
 #include "dynarr.h"
+#include "timeline_internal.h"
 
 #include "cgmath/cgmath.h"
 
@@ -572,6 +573,11 @@ void anm_set_position3f(struct anm_node *node, float x, float y, float z, anm_ti
 
 void anm_get_node_position(struct anm_node *node, float *pos, anm_time_t tm)
 {
+	if(anm_timeline_node_attached(node)) {
+		anm_timeline_node_position(node, tm, pos);
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -696,6 +702,11 @@ static void get_node_rotation(cgm_quat *qres, struct anm_node *node, anm_time_t 
 //get_node_rotation(cgm_quat *qres, struct anm_node *node, anm_time_t tm, struct anm_animation *anim)
 void anm_get_node_rotation(struct anm_node *node, float *qrot, anm_time_t tm)
 {
+	if(anm_timeline_node_attached(node)) {
+		anm_timeline_node_rotation(node, tm, qrot);
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -738,6 +749,11 @@ void anm_set_scaling3f(struct anm_node *node, float x, float y, float z, anm_tim
 
 void anm_get_node_scaling(struct anm_node *node, float *scale, anm_time_t tm)
 {
+	if(anm_timeline_node_attached(node)) {
+		anm_timeline_node_scaling(node, tm, scale);
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -1013,5 +1029,12 @@ static void invalidate_cache(struct anm_node *node)
 	while(c) {
 		invalidate_cache(c);
 		c = c->next;
+	}
+}
+
+void anm_invalidate_node_cache(struct anm_node *root)
+{
+	if(root) {
+		invalidate_cache(root);
 	}
 }
