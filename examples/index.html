@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Style workbench</title>
+<style>body{font:16px sans-serif;max-width:1000px;margin:2em auto}textarea{width:100%;height:130px}#editor{border:1px solid #ccc;padding:1em}</style>
+<p>Style workbench — edit the existing rule tree</p><div id="editor"></div><textarea id="output" readonly></textarea>
+<script src="../vendor/react/react.js"></script><script src="../vendor/react-dom/react-dom.js"></script><script src="editor.js"></script>
+<script>
+const css='/* theme */\r\n.card { color: red; color: blue; }\r\n@media screen { .card { color: green; } @media (min-width:1px) { .card { padding:2px; } } }\r\n@media screen { .card { color:purple; } }\r\n.card { color:black!important; }\n';
+ReactDOM.render(React.createElement(StyleWorkbench.default,{defaultValue:css,outputFormats:'preserved',onChange:text=>{document.querySelector('#output').value=text}}),document.querySelector('#editor'));
+document.querySelector('#output').value=css;
+</script>

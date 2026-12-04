@@ -1,0 +1,1 @@
+{"name":"style-workbench","version":"1.0.0","private":true,"main":"lib/index.js","scripts":{"test":"node task_support/run-target.cjs","baseline":"node task_support/baseline.cjs","demo":"node task_support/build-demo.cjs"},"license":"MIT"}
