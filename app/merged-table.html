@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quill 合并单元格编辑演示</title>
+  <link rel="stylesheet" href="../vendor/quill.core.css">
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; background: #f5f6f8; color: #1f2937; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    .sub { color: #6b7280; font-size: 13px; line-height: 1.7; margin: 0 0 16px; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button { appearance: none; border: 1px solid #d1d5db; background: #fff; color: #1f2937; border-radius: 7px; padding: 7px 12px; font-size: 13px; cursor: pointer; transition: background .12s, border-color .12s; }
+    button:hover { background: #f3f4f6; border-color: #9ca3af; }
+    button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    button.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+    button.danger { color: #b91c1c; border-color: #fca5a5; }
+    button.danger:hover { background: #fef2f2; }
+    .field { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #4b5563; }
+    input[type="number"] { width: 52px; padding: 5px 6px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+    .sep { width: 1px; height: 22px; background: #e5e7eb; margin: 0 4px; }
+    #editor, #reopen-editor { min-height: 260px; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden; }
+    #editor .ql-editor, #reopen-editor .ql-editor { min-height: 240px; font-size: 14px; }
+    .ql-editor td { cursor: cell; }
+    .ql-editor td.mt-pick { outline: 2px solid #2563eb; outline-offset: -2px; background: #dbeafe; }
+    #status { font-size: 13px; color: #1d4ed8; min-height: 20px; margin: 10px 0 0; }
+    textarea#saved-json { width: 100%; height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px; box-sizing: border-box; margin-top: 8px; }
+    pre#grid-report { background: #0f172a; color: #d1fae5; border-radius: 8px; padding: 12px; font-size: 12px; overflow:auto; max-height: 260px; }
+    h2 { font-size: 16px; margin: 18px 0 8px; }
+    .hint { font-size: 12px; color: #6b7280; line-height: 1.7; }
+    .ok { color: #047857; }
+    .fail { color: #b91c1c; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Quill 普通表格 · 可选合并单元格编辑</h1>
+  <p class="sub">
+    本页面通过 <code>app/merged-table.mjs</code> 的 <code>register(Quill)</code> 扩展官方随包分发的 Quill 表格模块。
+    支持横/纵/矩形合并、拆分、多段落格、行内格式与图片保留、Delta JSON 保存重开与撤销重做。
+    未注册扩展时原始行为保持不变。
+  </p>
+
+  <div class="card">
+    <div class="toolbar">
+      <button id="btn-insert" type="button">插入 3×3 表格</button>
+      <span class="sep"></span>
+      <button id="btn-merge" class="primary" type="button">合并所选矩形</button>
+      <button id="btn-split" type="button">拆分光标所在格</button>
+      <button id="btn-clear-pick" type="button">清除格选</button>
+      <span class="sep"></span>
+      <span class="field">top <input id="rect-top" type="number" value="0" min="0"></span>
+      <span class="field">left <input id="rect-left" type="number" value="0" min="0"></span>
+      <span class="field">bottom <input id="rect-bottom" type="number" value="2" min="1"></span>
+      <span class="field">right <input id="rect-right" type="number" value="2" min="1"></span>
+      <button id="btn-merge-rect" type="button">按坐标合并</button>
+      <span class="field">拆分行 <input id="split-row" type="number" value="0" min="0" style="width:46px"></span>
+      <span class="field">列 <input id="split-col" type="number" value="0" min="0" style="width:46px"></span>
+      <button id="btn-split-at" type="button">按坐标拆分</button>
+    </div>
+    <div class="toolbar" style="margin-top:8px">
+      <button id="btn-row-above" type="button">上方加行</button>
+      <button id="btn-row-below" type="button">下方加行</button>
+      <button id="btn-col-left" type="button">左侧加列</button>
+      <button id="btn-col-right" type="button">右侧加列</button>
+      <button id="btn-del-row" class="danger" type="button">删除当前行</button>
+      <button id="btn-del-col" class="danger" type="button">删除当前列</button>
+      <span class="sep"></span>
+      <button id="btn-save" type="button">保存 JSON</button>
+      <button id="btn-reopen" type="button">从保存重开</button>
+      <button id="btn-demo" class="primary" type="button">一键演示：合并 → 编辑 → 保存 → 重开</button>
+    </div>
+    <p id="status" role="status">提示：先点击一个格子作为起点，再点击另一个格子作为终点，然后点击“合并所选矩形”；也可以直接用坐标。所有按钮在点击时都会保持编辑器选区。</p>
+  </div>
+
+  <div class="card">
+    <div id="editor"></div>
+  </div>
+
+  <div class="card">
+    <strong>保存的 Delta JSON（localStorage: quill-merged-table-demo）</strong>
+    <textarea id="saved-json" spellcheck="false" placeholder="点击“保存 JSON”或“一键演示”后这里会出现 Delta JSON"></textarea>
+  </div>
+
+  <h2>重开的编辑器（由保存的 JSON 经 setContents 重建）</h2>
+  <div class="card">
+    <div id="reopen-editor"></div>
+    <h2 style="margin-top:14px">重建后的逻辑网格 getGrid()</h2>
+    <pre id="grid-report">（尚未重开）</pre>
+  </div>
+
+  <p class="hint">
+    操作说明：合并区域必须包含至少两个完整格，边界切穿已有 rowspan/colspan、越界、非整数或网格错误时会被拒绝且不改变内容；
+    合并保留左上格 cellId 并按行优先搬入各格的完整段落（含空段、粗体、链接、图片）；拆分后左上格保留全部内容与标识，其余位置生成新的空 1×1 格与新 cellId。
+    每次合并/拆分都是一个普通撤销步骤，可在编辑器中用 Ctrl/⌘+Z 撤销、Ctrl/⌘+Shift+Z 重做。
+  </p>
+</div>
+
+<script src="../vendor/quill.js"></script>
+<script type="module" src="./merged-table-page.mjs"></script>
+</body>
+</html>
