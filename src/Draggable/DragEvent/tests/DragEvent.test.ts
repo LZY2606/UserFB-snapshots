@@ -369,3 +369,34 @@ describe('DragStoppedEvent', () => {
     });
   });
 });
+
+describe('DragEvent session id', () => {
+  it('exposes the session id passed in the event data', () => {
+    const event = new DragEvent({
+      ...defaultDragEventOptions,
+      sessionId: 'touch-3',
+    });
+
+    expect(event.sessionId).toBe('touch-3');
+  });
+
+  it('falls back to the sensor event session id', () => {
+    const touchSensorEvent = new SensorEvent({
+      ...sensorEvent.data,
+      sessionId: 'touch-5',
+    });
+
+    const event = new DragEvent({
+      ...defaultDragEventOptions,
+      sensorEvent: touchSensorEvent,
+    });
+
+    expect(event.sessionId).toBe('touch-5');
+  });
+
+  it('returns null for mouse driven events without a session id', () => {
+    const event = new DragEvent(defaultDragEventOptions);
+
+    expect(event.sessionId).toBeNull();
+  });
+});

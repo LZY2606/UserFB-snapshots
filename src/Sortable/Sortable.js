@@ -134,11 +134,23 @@ export default class Sortable extends Draggable {
     const allSortableElements = container.querySelectorAll(
       this.options.draggable,
     );
+    const occupiedSources = new Set();
+    const mirrors = new Set();
+
+    this.dragSessions.forEach((session) => {
+      if (session.originalSource) {
+        occupiedSources.add(session.originalSource);
+      }
+
+      if (session.mirror) {
+        mirrors.add(session.mirror);
+      }
+    });
 
     return [...allSortableElements].filter((childElement) => {
       return (
-        childElement !== this.originalSource &&
-        childElement !== this.mirror &&
+        !occupiedSources.has(childElement) &&
+        !mirrors.has(childElement) &&
         childElement.parentNode === container
       );
     });

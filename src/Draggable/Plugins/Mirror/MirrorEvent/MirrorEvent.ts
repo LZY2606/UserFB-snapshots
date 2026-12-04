@@ -92,6 +92,17 @@ export class MirrorEvent<
 
     return null;
   }
+
+  /**
+   * Stable identifier of the drag session this mirror belongs to. Mirrors the
+   * id of the underlying drag event; mouse driven events return `null`.
+   * @property sessionId
+   * @type {String|null}
+   * @readonly
+   */
+  get sessionId() {
+    return this.dragEvent ? this.dragEvent.sessionId : null;
+  }
 }
 
 /**

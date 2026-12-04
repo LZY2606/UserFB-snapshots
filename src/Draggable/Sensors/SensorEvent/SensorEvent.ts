@@ -8,6 +8,7 @@ interface SensorEventData {
   originalSource: HTMLElement;
   originalEvent?: Event;
   pressure?: number;
+  sessionId?: string;
 }
 
 /**
@@ -86,6 +87,18 @@ export class SensorEvent extends AbstractEvent<SensorEventData> {
    */
   get pressure() {
     return this.data.pressure;
+  }
+
+  /**
+   * Stable identifier of the drag session this event belongs to. It is only
+   * present for touch sessions (single touch mode included), so mouse driven
+   * events keep returning `null`.
+   * @property sessionId
+   * @type {String|null}
+   * @readonly
+   */
+  get sessionId() {
+    return this.data.sessionId === undefined ? null : this.data.sessionId;
   }
 }
 

@@ -120,6 +120,14 @@ You can set the same delay for all sensors by setting a number, or set an object
 The distance you want the pointer to have moved before drag starts. This can be useful
 for clickable draggable elements, such as links. Default: `0`
 
+**`concurrentTouch {Boolean}`**  
+Enables one independent drag session per touch pointer, so two people can drag different
+content blocks at the same time on a touch device. Each session owns its original source,
+mirror, candidate container and canceled state, and every public event carries a stable
+`sessionId`. Grabbing a node that is already occupied by another session (including its
+ancestors or descendants) is rejected. Mouse and the default single touch mode are
+unaffected. Default: `false`
+
 **`plugins {Plugin[]}`**  
 Plugins add behaviour to Draggable by hooking into its life cycle, e.g. one of the default
 plugins controls the mirror movement. Default: `[]`

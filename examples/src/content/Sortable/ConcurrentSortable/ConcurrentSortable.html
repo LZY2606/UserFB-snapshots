@@ -1,0 +1,47 @@
+{% macro render(id) %}
+  <section id="{{ id }}" class="{{ id }}">
+    <p class="ConcurrentSortableIntro">
+      Two players can sort their own list at the same time. Both drags compute
+      their drop position independently and the DOM is updated in the order
+      each pointer is released. Grabbing a block that another finger already
+      owns is rejected instead of spawning a fake mirror.
+    </p>
+
+    <div class="ConcurrentSortableBoard">
+      <article class="ConcurrentSortableColumn">
+        <header class="ConcurrentSortableColumnHeader">
+          <h3 class="Heading Heading--size3 Heading--colorWhite">
+            Player one
+          </h3>
+        </header>
+        <ul class="ConcurrentSortableList" data-player="one">
+          <li class="ConcurrentSortableBlock draggable-source">1</li>
+          <li class="ConcurrentSortableBlock draggable-source">2</li>
+          <li class="ConcurrentSortableBlock draggable-source">3</li>
+          <li class="ConcurrentSortableBlock draggable-source">4</li>
+        </ul>
+      </article>
+
+      <article class="ConcurrentSortableColumn">
+        <header class="ConcurrentSortableColumnHeader">
+          <h3 class="Heading Heading--size3 Heading--colorWhite">
+            Player two
+          </h3>
+        </header>
+        <ul class="ConcurrentSortableList" data-player="two">
+          <li class="ConcurrentSortableBlock draggable-source">A</li>
+          <li class="ConcurrentSortableBlock draggable-source">B</li>
+          <li class="ConcurrentSortableBlock draggable-source">C</li>
+          <li class="ConcurrentSortableBlock draggable-source">D</li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="ConcurrentSortableLogWrapper">
+      <h4 class="Heading Heading--size4 Heading--colorWhite">
+        Commit order
+      </h4>
+      <ol class="ConcurrentSortableLog" data-role="log"></ol>
+    </div>
+  </section>
+{% endmacro %}

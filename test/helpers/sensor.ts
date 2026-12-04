@@ -62,6 +62,78 @@ export function touchRelease(element: HTMLElement, options = {}) {
   });
 }
 
+interface MultiTouchOptions {
+  identifier: number;
+  pageX?: number;
+  pageY?: number;
+  activeTouches?: {identifier: number; pageX: number; pageY: number}[];
+}
+
+/**
+ * Builds a touch object for a single pointer
+ */
+export function buildTouch({
+  identifier,
+  pageX = 0,
+  pageY = 0,
+}: MultiTouchOptions) {
+  return {identifier, pageX, pageY};
+}
+
+/**
+ * Dispatches a touchstart tied to a specific pointer identifier. Other
+ * pointers that are already down can be passed through `activeTouches`.
+ */
+export function multiTouchStart(
+  element: HTMLElement,
+  {identifier, pageX = 0, pageY = 0, activeTouches = []}: MultiTouchOptions,
+) {
+  const touch = buildTouch({identifier, pageX, pageY});
+
+  return triggerEvent(element, 'touchstart', {
+    touches: [touch, ...activeTouches],
+    changedTouches: [touch],
+  });
+}
+
+/**
+ * Dispatches a touchmove tied to a specific pointer identifier
+ */
+export function multiTouchMove(
+  element: HTMLElement,
+  {identifier, pageX = 0, pageY = 0, activeTouches = []}: MultiTouchOptions,
+) {
+  const touch = buildTouch({identifier, pageX, pageY});
+
+  return triggerEvent(element, 'touchmove', {
+    touches: [touch, ...activeTouches],
+    changedTouches: [touch],
+  });
+}
+
+/**
+ * Dispatches a touchend (or touchcancel) tied to a specific pointer
+ * identifier. The released pointer is removed from `activeTouches`, matching
+ * the native touch event contract.
+ */
+export function multiTouchRelease(
+  element: HTMLElement,
+  {
+    identifier,
+    pageX = 0,
+    pageY = 0,
+    activeTouches = [],
+    type = 'touchend',
+  }: MultiTouchOptions & {type?: 'touchend' | 'touchcancel'},
+) {
+  const touch = buildTouch({identifier, pageX, pageY});
+
+  return triggerEvent(element, type, {
+    touches: activeTouches,
+    changedTouches: [touch],
+  });
+}
+
 export function dragStart(element: HTMLElement, options = {}) {
   return triggerEvent(element, 'dragstart', {
     dataTransfer: getDataTransferStub(),

@@ -1,0 +1,60 @@
+{% macro render(id) %}
+  <section id="{{ id }}" class="{{ id }}">
+    <p class="ConcurrentTouchIntro">
+      On a touch device, put one finger on a block in each column and drag both
+      at the same time. Every pointer runs in its own session with an
+      independent source, mirror and event stream.
+    </p>
+
+    <div class="ConcurrentTouchBoard">
+      <article class="ConcurrentTouchColumn">
+        <header class="ConcurrentTouchColumnHeader">
+          <h3 class="Heading Heading--size3 Heading--colorWhite">
+            Column one
+          </h3>
+        </header>
+        <ul class="ConcurrentTouchList" data-container="one">
+          <li class="ConcurrentTouchBlock draggable-source" data-label="alpha">
+            alpha
+          </li>
+          <li class="ConcurrentTouchBlock draggable-source" data-label="bravo">
+            bravo
+          </li>
+          <li class="ConcurrentTouchBlock draggable-source" data-label="charlie">
+            charlie
+          </li>
+        </ul>
+      </article>
+
+      <article class="ConcurrentTouchColumn">
+        <header class="ConcurrentTouchColumnHeader">
+          <h3 class="Heading Heading--size3 Heading--colorWhite">
+            Column two
+          </h3>
+        </header>
+        <ul class="ConcurrentTouchList" data-container="two">
+          <li class="ConcurrentTouchBlock draggable-source" data-label="delta">
+            delta
+          </li>
+          <li class="ConcurrentTouchBlock draggable-source" data-label="echo">
+            echo
+          </li>
+          <li class="ConcurrentTouchBlock draggable-source" data-label="foxtrot">
+            foxtrot
+          </li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="ConcurrentTouchLogWrapper">
+      <h4 class="Heading Heading--size4 Heading--colorWhite">
+        Session event log
+      </h4>
+      <p class="ConcurrentTouchHint">
+        Each event carries a stable <code>sessionId</code>. Releasing one
+        finger never stops the other session.
+      </p>
+      <ol class="ConcurrentTouchLog" data-role="log"></ol>
+    </div>
+  </section>
+{% endmacro %}

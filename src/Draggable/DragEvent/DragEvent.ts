@@ -12,6 +12,7 @@ export interface DragEventData {
   mirror: HTMLElement;
   sourceContainer: HTMLElement;
   sensorEvent: SensorEvent;
+  sessionId?: string;
 }
 
 /**
@@ -96,6 +97,22 @@ export class DragEvent<
     }
 
     return null;
+  }
+
+  /**
+   * Stable identifier of the drag session this event belongs to. Mirrors the
+   * sensor event session id, so touch driven drags can be correlated across
+   * the whole event lifecycle. Mouse driven events return `null`.
+   * @property sessionId
+   * @type {String|null}
+   * @readonly
+   */
+  get sessionId() {
+    if (this.data.sessionId !== undefined) {
+      return this.data.sessionId;
+    }
+
+    return this.sensorEvent ? this.sensorEvent.sessionId : null;
   }
 }
 

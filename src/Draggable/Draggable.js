@@ -3,6 +3,7 @@ import {closest} from 'shared/utils';
 import {Announcement, Focusable, Mirror, Scrollable} from './Plugins';
 import Emitter from './Emitter';
 import {MouseSensor, TouchSensor} from './Sensors';
+import DragSession from './DragSession';
 import {
   DraggableInitializedEvent,
   DraggableDestroyEvent,
@@ -24,6 +25,9 @@ const onDragMove = Symbol('onDragMove');
 const onDragStop = Symbol('onDragStop');
 const onDragPressure = Symbol('onDragPressure');
 const dragStop = Symbol('dragStop');
+const getSessionForEvent = Symbol('getSessionForEvent');
+const cancelSession = Symbol('cancelSession');
+const syncLegacyState = Symbol('syncLegacyState');
 
 /**
  * @const {Object} defaultAnnouncements
@@ -61,6 +65,14 @@ export const defaultOptions = {
   placedTimeout: 800,
   plugins: [],
   sensors: [],
+  /**
+   * When true the TouchSensor runs one independent session per pointer, so
+   * two fingers can drag different content blocks at the same time. Mouse
+   * and the default single touch behavior are left untouched.
+   * @property concurrentTouch
+   * @type {Boolean}
+   */
+  concurrentTouch: false,
   exclude: {
     plugins: [],
     sensors: [],
@@ -142,7 +154,14 @@ export default class Draggable {
     this.emitter = new Emitter();
 
     /**
-     * Current drag state
+     * Active drag sessions keyed by their stable session id
+     * @property dragSessions
+     * @type {Map<string, DragSession>}
+     */
+    this.dragSessions = new Map();
+
+    /**
+     * Current drag state, true while at least one session is dragging
      * @property dragging
      * @type {Boolean}
      */
@@ -187,21 +206,51 @@ export default class Draggable {
       draggable: this,
     });
 
-    this.on('mirror:created', ({mirror}) => (this.mirror = mirror));
-    this.on('mirror:destroy', () => (this.mirror = null));
+    this.on('mirror:created', ({mirror, dragEvent, sensorEvent}) => {
+      const session =
+        this.dragSessions.get(dragEvent && dragEvent.sessionId) ||
+        this[getSessionForEvent]({sensorEvent});
+
+      if (session) {
+        session.mirror = mirror;
+      }
+
+      this.mirror = mirror;
+    });
+    this.on('mirror:destroy', ({dragEvent, sensorEvent}) => {
+      const session =
+        this.dragSessions.get(dragEvent && dragEvent.sessionId) ||
+        this[getSessionForEvent]({sensorEvent});
+
+      if (session) {
+        session.mirror = null;
+      }
+
+      // Point the legacy instance property at another surviving mirror
+      const remainingSession = [...this.dragSessions.values()].find(
+        (dragSession) => dragSession !== session && dragSession.mirror,
+      );
+
+      this.mirror = remainingSession ? remainingSession.mirror : null;
+    });
 
     this.trigger(draggableInitializedEvent);
   }
 
   /**
    * Destroys Draggable instance. This removes all internal event listeners and
-   * deactivates sensors and plugins
+   * deactivates sensors and plugins. Any running drag session is torn down.
    */
   destroy() {
     document.removeEventListener('drag:start', this[onDragStart], true);
     document.removeEventListener('drag:move', this[onDragMove], true);
     document.removeEventListener('drag:stop', this[onDragStop], true);
     document.removeEventListener('drag:pressure', this[onDragPressure], true);
+
+    // Final instance destruction cleans up every remaining session at once.
+    [...this.dragSessions.values()].forEach((session) =>
+      this[cancelSession](session),
+    );
 
     const draggableDestroyEvent = new DraggableDestroyEvent({
       draggable: this,
@@ -298,7 +347,9 @@ export default class Draggable {
   }
 
   /**
-   * Removes container from this draggable instance
+   * Removes container from this draggable instance. Sessions dragging inside
+   * a removed container are canceled while sessions in other containers keep
+   * running.
    * @param {...HTMLElement} containers - Containers you want to remove from draggable
    * @return {Draggable}
    * @example draggable.removeContainer(document.body)
@@ -308,6 +359,13 @@ export default class Draggable {
       (container) => !containers.includes(container),
     );
     this.sensors.forEach((sensor) => sensor.removeContainer(...containers));
+
+    [...this.dragSessions.values()].forEach((session) => {
+      if (containers.includes(session.sourceContainer)) {
+        this[cancelSession](session);
+      }
+    });
+
     return this;
   }
 
@@ -380,6 +438,28 @@ export default class Draggable {
   }
 
   /**
+   * Returns the active drag session matching a session id, or the most
+   * recently started session when no id is given
+   * @param {String} [sessionId] - Stable session id from a drag event
+   * @return {DragSession|undefined}
+   */
+  getSession(sessionId) {
+    if (sessionId !== undefined && sessionId !== null) {
+      return this.dragSessions.get(sessionId);
+    }
+
+    return this.getActiveSession();
+  }
+
+  /**
+   * Returns the most recently started active session
+   * @return {DragSession|undefined}
+   */
+  getActiveSession() {
+    return [...this.dragSessions.values()].pop();
+  }
+
+  /**
    * Returns all draggable elements
    * @return {HTMLElement[]}
    */
@@ -390,8 +470,8 @@ export default class Draggable {
   }
 
   /**
-   * Returns draggable elements for a given container, excluding the mirror and
-   * original source element if present
+   * Returns draggable elements for a given container, excluding the mirrors
+   * and original source elements of every active session
    * @param {HTMLElement} container
    * @return {HTMLElement[]}
    */
@@ -399,19 +479,34 @@ export default class Draggable {
     const allDraggableElements = container.querySelectorAll(
       this.options.draggable,
     );
+    const occupiedSources = new Set();
+    const mirrors = new Set();
+
+    this.dragSessions.forEach((session) => {
+      if (session.originalSource) {
+        occupiedSources.add(session.originalSource);
+      }
+
+      if (session.mirror) {
+        mirrors.add(session.mirror);
+      }
+    });
 
     return [...allDraggableElements].filter((childElement) => {
-      return (
-        childElement !== this.originalSource && childElement !== this.mirror
-      );
+      return !occupiedSources.has(childElement) && !mirrors.has(childElement);
     });
   }
 
   /**
-   * Cancel dragging immediately
+   * Cancel dragging immediately. Cancels the most recently started session;
+   * other concurrent sessions keep running.
    */
   cancel() {
-    this[dragStop]();
+    const session = this.getActiveSession();
+
+    if (session) {
+      this[cancelSession](session);
+    }
   }
 
   /**
@@ -421,7 +516,7 @@ export default class Draggable {
    */
   [onDragStart](event) {
     const sensorEvent = getSensorEvent(event);
-    const {target, container, originalSource} = sensorEvent;
+    const {target, container, originalSource, sessionId} = sensorEvent;
 
     if (!this.containers.includes(container)) {
       return;
@@ -436,8 +531,20 @@ export default class Draggable {
       return;
     }
 
-    this.originalSource = originalSource;
-    this.sourceContainer = container;
+    // Defense in depth: the touch sensor already rejects occupied sources, but
+    // custom sensors can reach this path too.
+    if (this.isSourceOccupied(originalSource)) {
+      sensorEvent.cancel();
+      return;
+    }
+
+    const session = new DragSession({
+      sessionId,
+      originalSource,
+      sourceContainer: container,
+    });
+
+    this.dragSessions.set(session.sessionId, session);
 
     if (this.lastPlacedSource && this.lastPlacedContainer) {
       clearTimeout(this.placedTimeoutID);
@@ -449,43 +556,51 @@ export default class Draggable {
       );
     }
 
-    this.source = this.originalSource.cloneNode(true);
-    this.originalSource.parentNode.insertBefore(
-      this.source,
-      this.originalSource,
-    );
-    this.originalSource.style.display = 'none';
+    session.source = originalSource.cloneNode(true);
+    originalSource.parentNode.insertBefore(session.source, originalSource);
+    originalSource.style.display = 'none';
 
     const dragStartEvent = new DragStartEvent({
-      source: this.source,
-      originalSource: this.originalSource,
+      source: session.source,
+      originalSource,
       sourceContainer: container,
       sensorEvent,
+      sessionId: session.sensorSessionId,
     });
 
     this.trigger(dragStartEvent);
 
-    this.dragging = !dragStartEvent.canceled();
+    session.dragging = !dragStartEvent.canceled();
 
     if (dragStartEvent.canceled()) {
-      this.source.remove();
-      this.originalSource.style.display = null;
+      session.source.remove();
+      originalSource.style.display = null;
+      this.dragSessions.delete(session.sessionId);
+
+      // Keep the historical instance properties (including the removed source
+      // clone) available after a canceled start.
+      this.dragging = false;
+      this.source = session.source;
+      this.originalSource = session.originalSource;
+      this.mirror = session.mirror;
+      this.currentOverContainer = null;
+      this.currentOver = null;
+      this.sourceContainer = session.sourceContainer;
       return;
     }
 
-    this.originalSource.classList.add(
-      ...this.getClassNamesFor('source:original'),
-    );
-    this.source.classList.add(...this.getClassNamesFor('source:dragging'));
-    this.sourceContainer.classList.add(
-      ...this.getClassNamesFor('container:dragging'),
-    );
+    this.dragging = true;
+    this[syncLegacyState](session);
+
+    originalSource.classList.add(...this.getClassNamesFor('source:original'));
+    session.source.classList.add(...this.getClassNamesFor('source:dragging'));
+    container.classList.add(...this.getClassNamesFor('container:dragging'));
     document.body.classList.add(...this.getClassNamesFor('body:dragging'));
     applyUserSelect(document.body, 'none');
 
     requestAnimationFrame(() => {
       const oldSensorEvent = getSensorEvent(event);
-      const newSensorEvent = oldSensorEvent.clone({target: this.source});
+      const newSensorEvent = oldSensorEvent.clone({target: session.source});
 
       this[onDragMove]({
         ...event,
@@ -500,7 +615,9 @@ export default class Draggable {
    * @param {Event} event - DOM Drag event
    */
   [onDragMove](event) {
-    if (!this.dragging) {
+    const session = this[getSessionForEvent](event);
+
+    if (!session || !session.dragging) {
       return;
     }
 
@@ -508,14 +625,40 @@ export default class Draggable {
     const {container} = sensorEvent;
     let target = sensorEvent.target;
 
+    // A container removed mid-drag (via removeContainer or detached from the
+    // DOM) only cancels the session it belonged to; the remaining sessions
+    // keep receiving their own move events.
+    if (
+      !this.containers.includes(session.sourceContainer) ||
+      !session.sourceContainer.isConnected
+    ) {
+      this[cancelSession](session);
+      return;
+    }
+
     const dragMoveEvent = new DragMoveEvent({
-      source: this.source,
-      originalSource: this.originalSource,
+      source: session.source,
+      originalSource: session.originalSource,
       sourceContainer: container,
       sensorEvent,
+      sessionId: session.sensorSessionId,
     });
 
     this.trigger(dragMoveEvent);
+
+    // A callback may have destroyed a container (or canceled this session)
+    // while the event was dispatching.
+    if (!this.dragSessions.has(session.sessionId)) {
+      return;
+    }
+
+    if (
+      !this.containers.includes(session.sourceContainer) ||
+      !session.sourceContainer.isConnected
+    ) {
+      this[cancelSession](session);
+      return;
+    }
 
     if (dragMoveEvent.canceled()) {
       sensorEvent.cancel();
@@ -525,44 +668,48 @@ export default class Draggable {
     const withinCorrectContainer = closest(sensorEvent.target, this.containers);
     const overContainer = sensorEvent.overContainer || withinCorrectContainer;
     const isLeavingContainer =
-      this.currentOverContainer && overContainer !== this.currentOverContainer;
-    const isLeavingDraggable = this.currentOver && target !== this.currentOver;
+      session.currentOverContainer &&
+      overContainer !== session.currentOverContainer;
+    const isLeavingDraggable =
+      session.currentOver && target !== session.currentOver;
     const isOverContainer =
-      overContainer && this.currentOverContainer !== overContainer;
+      overContainer && session.currentOverContainer !== overContainer;
     const isOverDraggable =
-      withinCorrectContainer && target && this.currentOver !== target;
+      withinCorrectContainer && target && session.currentOver !== target;
 
     if (isLeavingDraggable) {
       const dragOutEvent = new DragOutEvent({
-        source: this.source,
-        originalSource: this.originalSource,
+        source: session.source,
+        originalSource: session.originalSource,
         sourceContainer: container,
         sensorEvent,
-        over: this.currentOver,
-        overContainer: this.currentOverContainer,
+        sessionId: session.sensorSessionId,
+        over: session.currentOver,
+        overContainer: session.currentOverContainer,
       });
 
-      this.currentOver.classList.remove(
+      session.currentOver.classList.remove(
         ...this.getClassNamesFor('draggable:over'),
       );
-      this.currentOver = null;
+      session.currentOver = null;
 
       this.trigger(dragOutEvent);
     }
 
     if (isLeavingContainer) {
       const dragOutContainerEvent = new DragOutContainerEvent({
-        source: this.source,
-        originalSource: this.originalSource,
+        source: session.source,
+        originalSource: session.originalSource,
         sourceContainer: container,
         sensorEvent,
-        overContainer: this.currentOverContainer,
+        sessionId: session.sensorSessionId,
+        overContainer: session.currentOverContainer,
       });
 
-      this.currentOverContainer.classList.remove(
+      session.currentOverContainer.classList.remove(
         ...this.getClassNamesFor('container:over'),
       );
-      this.currentOverContainer = null;
+      session.currentOverContainer = null;
 
       this.trigger(dragOutContainerEvent);
     }
@@ -571,14 +718,15 @@ export default class Draggable {
       overContainer.classList.add(...this.getClassNamesFor('container:over'));
 
       const dragOverContainerEvent = new DragOverContainerEvent({
-        source: this.source,
-        originalSource: this.originalSource,
+        source: session.source,
+        originalSource: session.originalSource,
         sourceContainer: container,
         sensorEvent,
+        sessionId: session.sensorSessionId,
         overContainer,
       });
 
-      this.currentOverContainer = overContainer;
+      session.currentOverContainer = overContainer;
 
       this.trigger(dragOverContainerEvent);
     }
@@ -587,15 +735,16 @@ export default class Draggable {
       target.classList.add(...this.getClassNamesFor('draggable:over'));
 
       const dragOverEvent = new DragOverEvent({
-        source: this.source,
-        originalSource: this.originalSource,
+        source: session.source,
+        originalSource: session.originalSource,
         sourceContainer: container,
         sensorEvent,
+        sessionId: session.sensorSessionId,
         overContainer,
         over: target,
       });
 
-      this.currentOver = target;
+      session.currentOver = target;
 
       this.trigger(dragOverEvent);
     }
@@ -607,56 +756,85 @@ export default class Draggable {
    * @param {Event} event - DOM Drag event
    */
   [dragStop](event) {
-    if (!this.dragging) {
+    const session = this[getSessionForEvent](event);
+
+    if (!session || !session.dragging) {
       return;
     }
 
-    this.dragging = false;
+    this.stopSession(session, event ? event.sensorEvent : null);
+  }
+
+  /**
+   * Stops a single drag session and restores its original source. Other
+   * concurrent sessions are left untouched.
+   * @private
+   * @param {DragSession} session - Session to stop
+   * @param {SensorEvent|null} sensorEvent - Sensor event that caused the stop
+   */
+  stopSession(session, sensorEvent) {
+    session.dragging = false;
 
     const dragStopEvent = new DragStopEvent({
-      source: this.source,
-      originalSource: this.originalSource,
-      sensorEvent: event ? event.sensorEvent : null,
-      sourceContainer: this.sourceContainer,
+      source: session.source,
+      originalSource: session.originalSource,
+      sensorEvent,
+      sourceContainer: session.sourceContainer,
+      sessionId: session.sensorSessionId,
     });
 
     this.trigger(dragStopEvent);
 
-    if (!dragStopEvent.canceled())
-      this.source.parentNode.insertBefore(this.originalSource, this.source);
-    this.source.remove();
-    this.originalSource.style.display = '';
+    if (!dragStopEvent.canceled() && session.source.parentNode) {
+      session.source.parentNode.insertBefore(
+        session.originalSource,
+        session.source,
+      );
+    }
 
-    this.source.classList.remove(...this.getClassNamesFor('source:dragging'));
-    this.originalSource.classList.remove(
+    session.source.remove();
+    session.originalSource.style.display = '';
+
+    session.source.classList.remove(
+      ...this.getClassNamesFor('source:dragging'),
+    );
+    session.originalSource.classList.remove(
       ...this.getClassNamesFor('source:original'),
     );
-    this.originalSource.classList.add(
+    session.originalSource.classList.add(
       ...this.getClassNamesFor('source:placed'),
     );
-    this.sourceContainer.classList.add(
+    session.sourceContainer.classList.add(
       ...this.getClassNamesFor('container:placed'),
     );
-    this.sourceContainer.classList.remove(
-      ...this.getClassNamesFor('container:dragging'),
-    );
-    document.body.classList.remove(...this.getClassNamesFor('body:dragging'));
-    applyUserSelect(document.body, '');
 
-    if (this.currentOver) {
-      this.currentOver.classList.remove(
+    // Another concurrent session may still be dragging in the same container
+    const containerStillInUse = [...this.dragSessions.values()].some(
+      (remainingSession) =>
+        remainingSession !== session &&
+        remainingSession.sourceContainer === session.sourceContainer,
+    );
+
+    if (!containerStillInUse) {
+      session.sourceContainer.classList.remove(
+        ...this.getClassNamesFor('container:dragging'),
+      );
+    }
+
+    if (session.currentOver) {
+      session.currentOver.classList.remove(
         ...this.getClassNamesFor('draggable:over'),
       );
     }
 
-    if (this.currentOverContainer) {
-      this.currentOverContainer.classList.remove(
+    if (session.currentOverContainer) {
+      session.currentOverContainer.classList.remove(
         ...this.getClassNamesFor('container:over'),
       );
     }
 
-    this.lastPlacedSource = this.originalSource;
-    this.lastPlacedContainer = this.sourceContainer;
+    this.lastPlacedSource = session.originalSource;
+    this.lastPlacedContainer = session.sourceContainer;
 
     this.placedTimeoutID = setTimeout(() => {
       if (this.lastPlacedSource) {
@@ -676,19 +854,31 @@ export default class Draggable {
     }, this.options.placedTimeout);
 
     const dragStoppedEvent = new DragStoppedEvent({
-      source: this.source,
-      originalSource: this.originalSource,
-      sensorEvent: event ? event.sensorEvent : null,
-      sourceContainer: this.sourceContainer,
+      source: session.source,
+      originalSource: session.originalSource,
+      sensorEvent,
+      sourceContainer: session.sourceContainer,
+      sessionId: session.sensorSessionId,
     });
 
-    this.trigger(dragStoppedEvent);
+    this.dragSessions.delete(session.sessionId);
 
-    this.source = null;
-    this.originalSource = null;
-    this.currentOverContainer = null;
-    this.currentOver = null;
-    this.sourceContainer = null;
+    // Body level state is shared by every session, so it is only released once
+    // the final concurrent session has ended.
+    if (this.dragSessions.size === 0) {
+      document.body.classList.remove(...this.getClassNamesFor('body:dragging'));
+      applyUserSelect(document.body, '');
+    }
+
+    // Keep the historical instance properties alive through drag:stopped
+    // callbacks, then point them at the remaining session (if any).
+    this.source = session.source;
+    this.originalSource = session.originalSource;
+    this.mirror = session.mirror;
+    this.sourceContainer = session.sourceContainer;
+
+    this.trigger(dragStoppedEvent);
+    this[syncLegacyState]();
   }
 
   /**
@@ -704,27 +894,110 @@ export default class Draggable {
    * @param {Event} event - DOM Drag event
    */
   [onDragPressure](event) {
-    if (!this.dragging) {
+    const session = this[getSessionForEvent](event);
+
+    if (!session || !session.dragging) {
       return;
     }
 
     const sensorEvent = getSensorEvent(event);
     const source =
-      this.source ||
+      session.source ||
       closest(sensorEvent.originalEvent.target, this.options.draggable);
 
     const dragPressureEvent = new DragPressureEvent({
       sensorEvent,
       source,
       pressure: sensorEvent.pressure,
+      sessionId: session.sensorSessionId,
     });
 
     this.trigger(dragPressureEvent);
   }
+
+  /**
+   * Returns true when the element or one of its ancestors/descendants is
+   * currently owned by another drag session
+   * @param {HTMLElement} source - Candidate source element
+   * @return {Boolean}
+   */
+  isSourceOccupied(source) {
+    return [...this.dragSessions.values()].some((session) => {
+      const occupiedSource = session.originalSource;
+
+      return (
+        occupiedSource === source ||
+        occupiedSource.contains(source) ||
+        source.contains(occupiedSource)
+      );
+    });
+  }
+
+  /**
+   * Resolves the drag session for a DOM drag event. Events carrying an
+   * explicit (touch) session id must match a live session; a missing id
+   * (mouse driven events) falls back to the most recently started session.
+   * @private
+   * @param {Event} event - DOM Drag event
+   * @return {DragSession|undefined}
+   */
+  [getSessionForEvent](event) {
+    const sensorEvent = getSensorEvent(event);
+    const sessionId = sensorEvent && sensorEvent.sessionId;
+
+    if (sessionId) {
+      return this.dragSessions.get(sessionId);
+    }
+
+    return this.getActiveSession();
+  }
+
+  /**
+   * Tears down a single session without affecting the others. Used when a
+   * container is destroyed and when the draggable instance is destroyed.
+   * @private
+   * @param {DragSession} session
+   */
+  [cancelSession](session) {
+    if (!session || !session.dragging) {
+      return;
+    }
+
+    this.stopSession(session, null);
+  }
+
+  /**
+   * Keeps the historical instance properties (source, originalSource, ...)
+   * pointing at the most recent session for existing consumers.
+   * @private
+   * @param {DragSession} [session]
+   */
+  [syncLegacyState](session = this.getActiveSession()) {
+    this.dragging = [...this.dragSessions.values()].some(
+      (dragSession) => dragSession.dragging,
+    );
+
+    if (!session) {
+      this.source = null;
+      this.originalSource = null;
+      this.mirror = null;
+      this.currentOverContainer = null;
+      this.currentOver = null;
+      this.sourceContainer = null;
+      return;
+    }
+
+    this.source = session.source;
+    this.originalSource = session.originalSource;
+    this.mirror = session.mirror;
+    this.currentOverContainer = session.currentOverContainer;
+    this.currentOver = session.currentOver;
+    this.sourceContainer = session.sourceContainer;
+  }
 }
 
 function getSensorEvent(event) {
-  return event.detail;
+  return event && event.detail;
 }
 
 function applyUserSelect(element, value) {

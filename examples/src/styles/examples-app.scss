@@ -48,10 +48,12 @@
 /// Example content
 @import 'content/Home/Home';
 @import 'content/Draggable/DragEvents/DragEvents';
+@import 'content/Draggable/ConcurrentTouch/ConcurrentTouch';
 @import 'content/Droppable/UniqueDropzone/UniqueDropzone';
 @import 'content/Sortable/SimpleList/SimpleList';
 @import 'content/Sortable/Transformed/Transformed';
 @import 'content/Sortable/MultipleContainers/MultipleContainers';
+@import 'content/Sortable/ConcurrentSortable/ConcurrentSortable';
 @import 'content/Swappable/Flexbox/Flexbox';
 @import 'content/Swappable/Floated/Floated';
 @import 'content/Swappable/GridLayout/GridLayout';

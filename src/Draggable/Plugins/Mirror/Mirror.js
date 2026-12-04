@@ -16,6 +16,7 @@ export const onMirrorCreated = Symbol('onMirrorCreated');
 export const onMirrorMove = Symbol('onMirrorMove');
 export const onScroll = Symbol('onScroll');
 export const getAppendableContainer = Symbol('getAppendableContainer');
+export const getSessionState = Symbol('getSessionState');
 
 /**
  * Mirror default options
@@ -38,7 +39,9 @@ export const defaultOptions = {
 };
 
 /**
- * Mirror plugin which controls the mirror positioning while dragging
+ * Mirror plugin which controls the mirror positioning while dragging. In
+ * concurrent touch mode every drag session owns its own mirror and movement
+ * state, so multiple mirrors can be dragged independently.
  * @class Mirror
  * @module Mirror
  * @extends AbstractPlugin
@@ -67,6 +70,21 @@ export default class Mirror extends AbstractPlugin {
       ...defaultOptions,
       ...this.getOptions(),
     };
+
+    /**
+     * Per-session mirror state keyed by the drag session id
+     * @property mirrorSessions
+     * @type {Map<string, Object>}
+     */
+    this.mirrorSessions = new Map();
+
+    /**
+     * Mirror of the most recent session, kept for historical consumers that
+     * read the mirror straight off the plugin instance.
+     * @property mirror
+     * @type {HTMLElement|null}
+     */
+    this.mirror = null;
 
     /**
      * Scroll offset for touch devices because the mirror is positioned fixed
@@ -127,6 +145,53 @@ export default class Mirror extends AbstractPlugin {
     return this.draggable.options.mirror || {};
   }
 
+  /**
+   * Returns the session id carried by a drag event, falling back to the
+   * currently active draggable session for events without one
+   * @private
+   * @param {Object} dragEvent
+   * @return {String}
+   */
+  [getSessionState](dragEvent) {
+    const sessionId =
+      dragEvent.sessionId ||
+      (this.draggable.getActiveSession() &&
+        this.draggable.getActiveSession().sessionId);
+
+    if (!this.mirrorSessions.has(sessionId)) {
+      this.mirrorSessions.set(sessionId, {
+        mirror: null,
+        mirrorOffset: null,
+        initialX: null,
+        initialY: null,
+        lastMovedX: null,
+        lastMovedY: null,
+        lastMirrorMovedClient: {x: 0, y: 0},
+        scrollOffset: {x: 0, y: 0},
+        initialScrollOffset: {
+          x: window.scrollX,
+          y: window.scrollY,
+        },
+      });
+    }
+
+    return this.mirrorSessions.get(sessionId);
+  }
+
+  /**
+   * Resolves the map key used for a drag event, matching getSessionState
+   * @private
+   * @param {Object} dragEvent
+   * @return {String}
+   */
+  getSessionId(dragEvent) {
+    return (
+      dragEvent.sessionId ||
+      (this.draggable.getActiveSession() &&
+        this.draggable.getActiveSession().sessionId)
+    );
+  }
+
   [onDragStart](dragEvent) {
     if (dragEvent.canceled()) {
       return;
@@ -136,15 +201,18 @@ export default class Mirror extends AbstractPlugin {
       document.addEventListener('scroll', this[onScroll], true);
     }
 
-    this.initialScrollOffset = {
+    const sessionState = this[getSessionState](dragEvent);
+
+    sessionState.initialScrollOffset = {
       x: window.scrollX,
       y: window.scrollY,
     };
+    sessionState.scrollOffset = {x: 0, y: 0};
 
     const {source, originalSource, sourceContainer, sensorEvent} = dragEvent;
 
     // Last sensor position of mirror move
-    this.lastMirrorMovedClient = {
+    sessionState.lastMirrorMovedClient = {
       x: sensorEvent.clientX,
       y: sensorEvent.clientY,
     };
@@ -165,7 +233,10 @@ export default class Mirror extends AbstractPlugin {
 
     const appendableContainer =
       this[getAppendableContainer](source) || sourceContainer;
-    this.mirror = source.cloneNode(true);
+    const mirror = source.cloneNode(true);
+
+    sessionState.mirror = mirror;
+    this.mirror = mirror;
 
     const mirrorCreatedEvent = new MirrorCreatedEvent({
       source,
@@ -173,7 +244,7 @@ export default class Mirror extends AbstractPlugin {
       sourceContainer,
       sensorEvent,
       dragEvent,
-      mirror: this.mirror,
+      mirror,
     });
 
     const mirrorAttachedEvent = new MirrorAttachedEvent({
@@ -182,16 +253,18 @@ export default class Mirror extends AbstractPlugin {
       sourceContainer,
       sensorEvent,
       dragEvent,
-      mirror: this.mirror,
+      mirror,
     });
 
     this.draggable.trigger(mirrorCreatedEvent);
-    appendableContainer.appendChild(this.mirror);
+    appendableContainer.appendChild(mirror);
     this.draggable.trigger(mirrorAttachedEvent);
   }
 
   [onDragMove](dragEvent) {
-    if (!this.mirror || dragEvent.canceled()) {
+    const sessionState = this[getSessionState](dragEvent);
+
+    if (!sessionState.mirror || dragEvent.canceled()) {
       return;
     }
 
@@ -201,18 +274,18 @@ export default class Mirror extends AbstractPlugin {
     let passedThreshY = true;
 
     if (this.options.thresholdX || this.options.thresholdY) {
-      const {x: lastX, y: lastY} = this.lastMirrorMovedClient;
+      const {x: lastX, y: lastY} = sessionState.lastMirrorMovedClient;
 
       if (Math.abs(lastX - sensorEvent.clientX) < this.options.thresholdX) {
         passedThreshX = false;
       } else {
-        this.lastMirrorMovedClient.x = sensorEvent.clientX;
+        sessionState.lastMirrorMovedClient.x = sensorEvent.clientX;
       }
 
       if (Math.abs(lastY - sensorEvent.clientY) < this.options.thresholdY) {
         passedThreshY = false;
       } else {
-        this.lastMirrorMovedClient.y = sensorEvent.clientY;
+        sessionState.lastMirrorMovedClient.y = sensorEvent.clientY;
       }
 
       if (!passedThreshX && !passedThreshY) {
@@ -226,7 +299,7 @@ export default class Mirror extends AbstractPlugin {
       sourceContainer,
       sensorEvent,
       dragEvent,
-      mirror: this.mirror,
+      mirror: sessionState.mirror,
       passedThreshX,
       passedThreshY,
     });
@@ -239,18 +312,22 @@ export default class Mirror extends AbstractPlugin {
       document.removeEventListener('scroll', this[onScroll], true);
     }
 
-    this.initialScrollOffset = {x: 0, y: 0};
-    this.scrollOffset = {x: 0, y: 0};
+    const sessionState = this[getSessionState](dragEvent);
 
-    if (!this.mirror) {
+    sessionState.initialScrollOffset = {x: 0, y: 0};
+    sessionState.scrollOffset = {x: 0, y: 0};
+
+    if (!sessionState.mirror) {
+      this.mirrorSessions.delete(this.getSessionId(dragEvent));
       return;
     }
 
     const {source, sourceContainer, sensorEvent} = dragEvent;
+    const {mirror} = sessionState;
 
     const mirrorDestroyEvent = new MirrorDestroyEvent({
       source,
-      mirror: this.mirror,
+      mirror,
       sourceContainer,
       sensorEvent,
       dragEvent,
@@ -259,15 +336,30 @@ export default class Mirror extends AbstractPlugin {
     this.draggable.trigger(mirrorDestroyEvent);
 
     if (!mirrorDestroyEvent.canceled()) {
-      this.mirror.remove();
+      mirror.remove();
+    }
+
+    this.mirrorSessions.delete(this.getSessionId(dragEvent));
+
+    if (this.mirror === mirror) {
+      const remainingState = [...this.mirrorSessions.values()].pop();
+      this.mirror = remainingState ? remainingState.mirror : null;
     }
   }
 
   [onScroll]() {
-    this.scrollOffset = {
-      x: window.scrollX - this.initialScrollOffset.x,
-      y: window.scrollY - this.initialScrollOffset.y,
-    };
+    this.mirrorSessions.forEach((sessionState) => {
+      sessionState.scrollOffset = {
+        x: window.scrollX - sessionState.initialScrollOffset.x,
+        y: window.scrollY - sessionState.initialScrollOffset.y,
+      };
+    });
+
+    const latestState = [...this.mirrorSessions.values()].pop();
+
+    if (latestState) {
+      this.scrollOffset = latestState.scrollOffset;
+    }
   }
 
   /**
@@ -276,15 +368,16 @@ export default class Mirror extends AbstractPlugin {
    * @return {Promise}
    * @private
    */
-  [onMirrorCreated]({mirror, source, sensorEvent}) {
+  [onMirrorCreated]({mirror, source, sensorEvent, dragEvent}) {
     const mirrorClasses = this.draggable.getClassNamesFor('mirror');
+    const sessionState = this[getSessionState](dragEvent);
 
     const setState = ({mirrorOffset, initialX, initialY, ...args}) => {
-      this.mirrorOffset = mirrorOffset;
-      this.initialX = initialX;
-      this.initialY = initialY;
-      this.lastMovedX = initialX;
-      this.lastMovedY = initialY;
+      sessionState.mirrorOffset = mirrorOffset;
+      sessionState.initialX = initialX;
+      sessionState.initialY = initialY;
+      sessionState.lastMovedX = initialX;
+      sessionState.lastMovedY = initialY;
       return {mirrorOffset, initialX, initialY, ...args};
     };
 
@@ -295,7 +388,7 @@ export default class Mirror extends AbstractPlugin {
       source,
       sensorEvent,
       mirrorClasses,
-      scrollOffset: this.scrollOffset,
+      scrollOffset: sessionState.scrollOffset,
       options: this.options,
       passedThreshX: true,
       passedThreshY: true,
@@ -325,9 +418,11 @@ export default class Mirror extends AbstractPlugin {
       return null;
     }
 
+    const sessionState = this[getSessionState](mirrorEvent.dragEvent);
+
     const setState = ({lastMovedX, lastMovedY, ...args}) => {
-      this.lastMovedX = lastMovedX;
-      this.lastMovedY = lastMovedY;
+      sessionState.lastMovedX = lastMovedX;
+      sessionState.lastMovedY = lastMovedY;
 
       return {lastMovedX, lastMovedY, ...args};
     };
@@ -338,7 +433,7 @@ export default class Mirror extends AbstractPlugin {
         sourceContainer: mirrorEvent.sourceContainer,
         sensorEvent: mirrorEvent.sensorEvent,
         dragEvent: mirrorEvent.dragEvent,
-        mirror: this.mirror,
+        mirror: sessionState.mirror,
         passedThreshX: mirrorEvent.passedThreshX,
         passedThreshY: mirrorEvent.passedThreshY,
       });
@@ -351,15 +446,15 @@ export default class Mirror extends AbstractPlugin {
     const initialState = {
       mirror: mirrorEvent.mirror,
       sensorEvent: mirrorEvent.sensorEvent,
-      mirrorOffset: this.mirrorOffset,
+      mirrorOffset: sessionState.mirrorOffset,
       options: this.options,
-      initialX: this.initialX,
-      initialY: this.initialY,
-      scrollOffset: this.scrollOffset,
+      initialX: sessionState.initialX,
+      initialY: sessionState.initialY,
+      scrollOffset: sessionState.scrollOffset,
       passedThreshX: mirrorEvent.passedThreshX,
       passedThreshY: mirrorEvent.passedThreshY,
-      lastMovedX: this.lastMovedX,
-      lastMovedY: this.lastMovedY,
+      lastMovedX: sessionState.lastMovedX,
+      lastMovedY: sessionState.lastMovedY,
     };
 
     return Promise.resolve(initialState)

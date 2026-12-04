@@ -3,6 +3,7 @@
     {
       "Draggable": [
         "Drag events",
+        "Concurrent touch",
         "~Restrict axis"
       ]
     },

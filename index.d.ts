@@ -111,6 +111,7 @@ declare module '@shopify/draggable' {
     readonly sourceContainer: HTMLElement;
     readonly sensorEvent: SensorEvent;
     readonly originalEvent: Event;
+    readonly sessionId: string | null;
   }
 
   export class DragStartEvent extends DragEvent {}
@@ -178,6 +179,22 @@ declare module '@shopify/draggable' {
 
   export type DraggableContainer = HTMLElement | HTMLElement[] | NodeList;
 
+  /**
+   * State of a single drag session. Concurrent touch mode keeps one session
+   * per pointer; mouse and single touch mode keep at most one session.
+   */
+  export interface DragSession {
+    readonly sessionId: string;
+    readonly sensorSessionId: string | null;
+    readonly originalSource: HTMLElement;
+    readonly sourceContainer: HTMLElement;
+    readonly source: HTMLElement | null;
+    readonly mirror: HTMLElement | null;
+    readonly dragging: boolean;
+    readonly currentOverContainer: HTMLElement | null;
+    readonly currentOver: HTMLElement | null;
+  }
+
   export interface DraggableOptions {
     draggable?: string;
     distance?: number;
@@ -188,6 +205,12 @@ declare module '@shopify/draggable' {
       | HTMLElement
       | ((currentElement: HTMLElement) => HTMLElement);
     delay?: number | DelayOptions;
+    /**
+     * When true the TouchSensor runs one independent session per pointer, so
+     * multiple fingers can drag different content blocks at the same time.
+     * Defaults to false, keeping the single touch behavior.
+     */
+    concurrentTouch?: boolean;
     plugins?: (typeof AbstractPlugin)[];
     sensors?: Sensor[];
     classes?: {[key in DraggableClassNames]: string | string[]};
@@ -230,6 +253,12 @@ declare module '@shopify/draggable' {
     getClassNamesFor(name: DraggableClassNames): string[];
     isDragging(): boolean;
     getDraggableElementsForContainer(container: HTMLElement): HTMLElement[];
+    /** Active drag sessions keyed by their stable session id */
+    readonly dragSessions: Map<string, DragSession>;
+    /** Resolves an active session by id, or the most recent session */
+    getSession(sessionId?: string): DragSession | undefined;
+    getActiveSession(): DragSession | undefined;
+    isSourceOccupied(source: HTMLElement): boolean;
   }
 
   export abstract class AbstractPlugin {
@@ -280,6 +309,7 @@ declare module '@shopify/draggable' {
     readonly sourceContainer: HTMLElement;
     readonly sensorEvent: SensorEvent;
     readonly originalEvent: Event;
+    readonly sessionId: string | null;
   }
   export class MirrorCreateEvent extends MirrorEvent {}
   export class MirrorCreatedEvent extends MirrorEvent {
@@ -341,6 +371,8 @@ declare module '@shopify/draggable' {
     readonly target: HTMLElement;
     readonly container: HTMLElement;
     readonly pressure: number;
+    /** Touch drag session this event belongs to; null for mouse events */
+    readonly sessionId: string | null;
   }
 
   export class DragStartSensorEvent extends SensorEvent {}
@@ -353,6 +385,8 @@ declare module '@shopify/draggable' {
 
   export interface SensorOptions {
     delay?: number | DelayOptions;
+    distance?: number;
+    concurrentTouch?: boolean;
   }
 
   export class Sensor {

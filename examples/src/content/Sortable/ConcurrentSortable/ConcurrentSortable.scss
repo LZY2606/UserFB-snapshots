@@ -1,0 +1,77 @@
+////
+/// Content
+/// ConcurrentSortable
+////
+
+.ConcurrentSortable {
+  max-width: 72rem;
+}
+
+.ConcurrentSortableIntro {
+  color: get-color(coal, light);
+  line-height: 1.5;
+}
+
+.ConcurrentSortableBoard {
+  display: flex;
+  flex-direction: column;
+  gap: get-layout-length(gutter);
+  margin: get-layout-length(gutter) 0;
+
+  @media screen and (min-width: get-breakpoint(tablet)) {
+    flex-direction: row;
+  }
+}
+
+.ConcurrentSortableColumn {
+  flex: 1 1 50%;
+  border: get-border(thin) solid get-color(coal, dark);
+  background-color: get-color(coal, dark);
+  padding: get-layout-length(gutter);
+}
+
+.ConcurrentSortableColumnHeader {
+  margin-bottom: get-layout-length(gutter);
+}
+
+.ConcurrentSortableList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-height: 12rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ConcurrentSortableBlock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4rem;
+  height: 4rem;
+  background-color: get-color(brand, blue);
+  color: white;
+  cursor: grab;
+  user-select: none;
+}
+
+.ConcurrentSortableLogWrapper {
+  margin-top: get-layout-length(gutter);
+}
+
+.ConcurrentSortableLog {
+  max-height: 18rem;
+  margin: 0;
+  padding: get-layout-length(gutter);
+  overflow-y: auto;
+  border: get-border(thin) solid get-color(coal, dark);
+  background-color: get-color(coal, dark);
+  color: get-color(coal, light);
+  font-family: monospace;
+  font-size: 1.2rem;
+}
+
+.ConcurrentSortableLogItem {
+  padding: 0.2rem 0;
+}
