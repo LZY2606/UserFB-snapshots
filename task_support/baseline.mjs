@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {createDOM} from './dom.mjs';
+const window=createDOM('<div id="editor"></div>');
+for(const key of ['requestAnimationFrame','cancelAnimationFrame','DOMParser','MutationObserver'])globalThis[key]=typeof window[key]==='function' && key.endsWith('AnimationFrame')?window[key].bind(window):window[key];
+const {JSONEditor}=await import('../src/core.js');
+const schema={type:'array',options:{enable_array_copy:true,preserve_row_drafts:true},items:{type:'object',properties:{enabled:{type:'boolean',default:true},choice:{oneOf:[{title:'Label',type:'string'},{title:'Detail',type:'object',properties:{memo:{type:'string',options:{dependencies:{'root.0.enabled':true}}}}}]}}}};
+const editor=new JSONEditor(document.querySelector('#editor'),{schema,keep_oneof_values:false,show_errors:'always',startval:[{enabled:true,choice:'same'},{enabled:true,choice:'same'}]});
+await editor.promise;
+const array=editor.root;
+assert.equal(array.rows.length,2);
+const branch=i=>array.rows[i].editors.choice;
+for(const [i,memo]of [[0,'draft-A'],[1,'draft-B']]){
+ const choice=branch(i);choice.switchEditor(1);choice.editors[1].setValue({memo});choice.refreshValue();choice.switchEditor(0);choice.refreshValue();
+ assert.equal(choice.getValue(),'same');
+ assert.equal(choice.editors[1].getValue().memo,memo);
+}
+assert.equal(editor.validate().length,0);
+console.log('BASELINE_ONEOF_RETAINED_DRAFTS_OK');
+const before=JSON.stringify(editor.getValue());
+array.rows[1].moveup_button.dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true}));
+assert.equal(JSON.stringify(editor.getValue()),before);
+assert.equal(branch(0).editors[1].getValue().memo,'draft-A');
+assert.equal(branch(1).editors[1].getValue().memo,'draft-B');
+console.log('GAP_ARRAY_MOVE_LEAVES_DRAFT_AT_INDEX');
+assert.equal(array.options.preserve_row_drafts,true);
+const hidden=branch(0).editors[1].editors.memo;
+assert.equal(hidden.dependenciesFulfilled,true);
+array.rows[0].editors.enabled.setValue(false);
+assert.equal(hidden.dependenciesFulfilled,false);
+assert.equal(hidden.container.style.display,'none');
+console.log('GAP_INACTIVE_BRANCH_DEPENDENCY_STILL_RUNS');
+editor.destroy();
+await window.happyDOM.close();
+console.log('BASELINE_OK');
