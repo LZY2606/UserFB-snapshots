@@ -85,4 +85,25 @@ if (NOT MSVC)
    target_link_libraries(fpng_test m pthread)
 endif()
 
+# Strip (band) mode with random row-range access. fpng_strip.cpp #include's
+# fpng.cpp itself, so fpng.cpp must not be compiled/linked a second time here.
+# The strip test uses lodepng purely as an independent generic PNG decoder.
+add_executable(fpng_strip_test
+	src/fpng_strip.cpp
+	task_support/strip/fpng_strip_test.cpp
+	src/lodepng.cpp
+	)
+add_executable(fpng_strip_example
+	src/fpng_strip.cpp
+	task_support/strip/fpng_strip_example.cpp
+	)
+
+target_include_directories(fpng_strip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(fpng_strip_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+if (NOT MSVC)
+   target_link_libraries(fpng_strip_test m pthread)
+   target_link_libraries(fpng_strip_example m pthread)
+endif()
+
 install(TARGETS fpng_test DESTINATION bin)

@@ -137,6 +137,58 @@ namespace fpng {
 }
 ```
 
+## Strip (band) mode with random row access
+
+`src/fpng_strip.h` / `src/fpng_strip.cpp` add an optional strip (band) encoding for
+large offline renders where only a few middle rows are needed. It is an add-on:
+`fpng_strip.cpp` `#include`s `fpng.cpp`, the original `fpng_encode_image_*` /
+`fpng_decode_*` entry points and their version-0 byte output are completely
+unchanged, and no external dependencies are added.
+
+A strip PNG is still an ordinary, standards-conformant PNG that any decoder reads:
+
+- the private `fdEC` ancillary chunk carries version byte `1` (version `0` is the
+  original file and stays the default of the normal entry points);
+- a second private ancillary chunk `fdSI` holds the strip index;
+- the IDAT chunks carry **one** logical zlib stream (one `0x78 0x01` wrapper, one
+  Adler-32 at the end) made of independently restartable Deflate blocks, one block
+  per strip. The first PNG row of every strip uses filter 0 (None), later rows use
+  the existing Up path, and RLE matches only reach 3/4 bytes back inside a row, so a
+  match can never reference a previous strip.
+
+Per RFC 1951 two compressed blocks are bit-adjacent (there is no padding between
+Huffman blocks; only stored blocks and the stream end align to a byte), so the
+index stores each strip's range as **bit** offsets into the concatenated IDAT
+payload, together with its first row, row count and a CRC-32 of the reconstructed
+raster. It never contains uncompressed pixels, and PNG chunk headers/CRC's are not
+part of the coordinates.
+
+```
+bool fpng_encode_image_strip_to_memory(pImage, w, h, num_chans, rows_per_strip, out, flags = 0);
+int  fpng_strip_validate_index(pImage, size, fpng_strip_index&);               // decode nothing
+int  fpng_decode_row_range(pImage, size, first_row, last_row, desired_channels,
+                           out, fpng_strip_decode_stats* stats = nullptr);      // half-open range
+```
+
+`fpng_decode_row_range` supports the 3->3, 3->4, 4->3 and 4->4 conversions, inflates
+only the strips intersected by `[first_row, last_row)` (it never decodes the whole
+image then crops), and returns bytes identical to a full decode - including the RGB
+channels of fully transparent pixels. The stats object exposes how many strips/rows
+were actually expanded. The whole index is validated (coverage, order, overlap, row
+counts, block boundaries, bit-range lengths, outer chunk CRC's, per-strip CRC's)
+before any output is allocated; out-of-range ranges, missing/duplicate indexes and
+tampered strips produce explicit error codes rather than being used as jump
+addresses. A valid PNG without an index returns `FPNG_STRIP_ERR_NO_INDEX` instead of
+silently scanning. The legacy fast decoder sees a version-1 file as
+`FPNG_DECODE_NOT_FPNG` so callers fall back to a generic decoder, while the new
+reader still decodes old version-0 files.
+
+A runnable example is in `task_support/strip/fpng_strip_example.cpp`; the validation
+suite `task_support/strip/fpng_strip_test.cpp` cross-checks pixels against the
+bundled generic decoders (lodepng and stb_image), exercises single-row,
+cross-strip, whole-image, multi-IDAT and forced-raw cases, and verifies that reading
+the last strip never expands an earlier one.
+
 ## Python Bindings
 
 They are [here](https://github.com/qrmt/fpng-python). Thanks [Oskar!](https://github.com/qrmt).
