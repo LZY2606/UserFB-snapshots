@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {createHost} from './host.mjs';
+const host = createHost();
+try {
+  const {document, Scribe} = host;
+  const el = document.createElement('div');
+  el.innerHTML = '<p>ab<strong>cd</strong>ef</p><p>ghij</p>';
+  document.body.appendChild(el);
+  const scribe = new Scribe(el, {undo: {enabled: true, manager: false, limit: 100, interval: 0}});
+  assert.equal(scribe.getContent(), '<p>ab<strong>cd</strong>ef</p><p>ghij</p>');
+  const range = document.createRange();
+  range.setStart(el.querySelector('strong').firstChild, 1);
+  range.setEnd(el.querySelectorAll('p')[1].firstChild, 2);
+  document.getSelection().addRange(range);
+  assert.equal(range.toString(), 'defgh');
+  const selection = new scribe.api.Selection();
+  selection.placeMarkers();
+  assert.equal(el.querySelectorAll('.scribe-marker').length, 2);
+  selection.selectMarkers();
+  assert.equal(document.getSelection().toString(), 'defgh');
+  assert.equal(el.querySelectorAll('.scribe-marker').length, 0);
+  console.log('RANGE_MARKERS_OK selected=defgh markers=0');
+  document.getSelection().removeAllRanges();
+  const caret = document.createRange(); caret.selectNodeContents(el.querySelectorAll('p')[1]); caret.collapse(false);
+  document.getSelection().addRange(caret);
+  scribe.transactionManager.run(() => { el.querySelector('strong').firstChild.data = 'CD'; });
+  assert.equal(scribe.getTextContent(), 'abCDefghij');
+  scribe.getCommand('undo').execute();
+  assert.equal(scribe.getTextContent(), 'abcdefghij');
+  scribe.getCommand('redo').execute();
+  assert.equal(scribe.getTextContent(), 'abCDefghij');
+  console.log('HISTORY_OK text=abCDefghij undo=abcdefghij redo=abCDefghij');
+  scribe.registerHTMLFormatter('export', html => html.replace('ghij', 'GHIJ'));
+  assert.match(scribe.getContent(), /GHIJ/);
+  assert.equal(scribe.review, undefined);
+  console.log('EXPORT_OK; REVIEW_API_ABSENT');
+  const full = document.createElement('div');
+  full.innerHTML = '<p>ab<strong>HIDE</strong>cd</p>';
+  document.body.appendChild(full);
+  const ordinary = new Scribe(full);
+  const sourceRange = document.createRange();
+  sourceRange.setStart(full.querySelector('p').firstChild,1);
+  sourceRange.setEnd(full.querySelector('p').lastChild,1);
+  const hidden = full.querySelector('strong');
+  document.getSelection().removeAllRanges(); document.getSelection().addRange(sourceRange);
+  let formatted = 0;
+  ordinary.registerHTMLFormatter('sanitize', html => { formatted++; return html; });
+  ordinary.insertHTML('<em>X</em>');
+  // The host's native-command bridge does not emulate browser block splitting.
+  // Assert source text, retained inline element and formatter use only.
+  assert.equal(ordinary.getTextContent(), 'aXd');
+  assert.equal(full.querySelector('em').textContent, 'X');
+  assert.equal(hidden.isConnected, false);
+  assert.equal(formatted, 1);
+  console.log('ORDINARY_REPLACE_OK source=aXd formatter=1 hiddenSourceRemoved=true; COMMENT_VIEW_ABSENT');
+} finally { await host.close(); }

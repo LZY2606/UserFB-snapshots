@@ -1,0 +1,32 @@
+{
+  "name": "scribe-editor",
+  "version": "3.3.0",
+  "license": "Apache-2.0",
+  "main": "src/scribe.js",
+  "dependencies": {
+    "immutable": "~3.8.1"
+  },
+  "devDependencies": {
+    "chai": "~1.9.1",
+    "grunt": "^1.0",
+    "grunt-contrib-requirejs": "^1.0.0",
+    "grunt-mocha-test": "^0.12.7",
+    "grunt-cli": "^0.1",
+    "http-server": "~0.6.1",
+    "mocha": "~2.4",
+    "mock-browser": "0.92.11",
+    "mversion": "~1.10",
+    "node-amd-require": "^0.2.2",
+    "q": "~1.2",
+    "request": "~2.33.0",
+    "sinon": "^1.12.2"
+  },
+  "scripts": {
+    "test": "node_modules/.bin/grunt test",
+    "build": "node_modules/.bin/grunt build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git://github.com/guardian/scribe.git"
+  }
+}
