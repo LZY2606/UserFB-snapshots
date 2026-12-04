@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "listeners": [
+          "a",
+          "b"
+        ],
+        "a": "stopPropagation"
+      },
+      "expected": "当前节点的b仍执行，后续节点不执行"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "listeners": [
+          "a",
+          "b"
+        ],
+        "a": "stopImmediatePropagation"
+      },
+      "expected": "b不执行"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "root": "closed",
+        "event": "composed=true",
+        "observer": "outside"
+      },
+      "expected": "显示宿主target，不显示封闭根内部路径"
+    }
+  ]
+}
