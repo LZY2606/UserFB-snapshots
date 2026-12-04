@@ -1,0 +1,10 @@
+[
+  {
+    "path": "materials/cases.json",
+    "sha256": "68800ec01722ba38ebb846c61042d72d373d0f6d2dd5d88c80ff9b9d43d03959"
+  },
+  {
+    "path": "materials/requirements.md",
+    "sha256": "5d86413dbf8b2533a6e8988643ee2083b6489f6f2e3eaac657253b3cf7bf58c1"
+  }
+]

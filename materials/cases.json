@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "fixture_dependencies": [
+          "test->b",
+          "b->a"
+        ],
+        "init_results": {
+          "a": "success",
+          "b": "fail"
+        }
+      },
+      "expected": "test为blocked，a仍销毁一次，b不假装已初始化"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "attempts": [
+          "t@1",
+          "t@2"
+        ],
+        "late_success": "t@1"
+      },
+      "expected": "不改变t@2状态"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "suite_fixture_users": [
+          "a",
+          "b"
+        ],
+        "finished": [
+          "a"
+        ]
+      },
+      "expected": "suite夹具继续存活，b终结后再销毁"
+    }
+  ]
+}
