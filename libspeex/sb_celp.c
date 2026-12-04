@@ -66,6 +66,20 @@
 
 #define SUBMODE(x) st->submodes[st->submodeID]->x
 
+#ifdef TASK_QMF_OBSERVE
+/* Read-only observation hooks (defined in tests/qmf_contract.c).  They copy
+ * the samples they are given and never modify encoder or decoder state.
+ * `layer' is the recursive SB layer: 1 for wideband, 2 for ultra-wideband
+ * (the modeID of the layer doing the QMF call). */
+extern void qmf_ref_observe_decode_pre(void *state, int layer, int N, const void *x1, const void *x2);
+extern void qmf_ref_observe_decode_post(void *state, int layer, int N, const void *y);
+#define QMF_OBS_DEC_PRE(st, out, N) qmf_ref_observe_decode_pre((st), (st)->mode->modeID, (N), (out), (out)+(st)->frame_size)
+#define QMF_OBS_DEC_POST(st, out, N) qmf_ref_observe_decode_post((st), (st)->mode->modeID, (N), (out))
+#else
+#define QMF_OBS_DEC_PRE(st, out, N) ((void)0)
+#define QMF_OBS_DEC_POST(st, out, N) ((void)0)
+#endif
+
 #ifdef FIXED_POINT
 static const spx_word16_t gc_quant_bound[16] = {125, 164, 215, 282, 370, 484, 635, 832, 1090, 1428, 1871, 2452, 3213, 4210, 5516, 7228};
 static const spx_word16_t fold_quant_bound[32] = {
@@ -1203,7 +1217,9 @@ static void sb_decode_lost(SBDecState *st, spx_word16_t *out, int dtx, char *sta
 
 
    /* Reconstruct the original */
+   QMF_OBS_DEC_PRE(st, out, st->full_frame_size);
    qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+   QMF_OBS_DEC_POST(st, out, st->full_frame_size);
    if (dtx)
    {
       st->submodeID=saved_modeid;
@@ -1298,7 +1314,9 @@ int sb_decode(void *state, SpeexBits *bits, void *vout)
       /* Final signal synthesis from excitation */
       iir_mem16(out+st->frame_size, st->interp_qlpc, out+st->frame_size, st->frame_size, st->lpcSize, st->mem_sp, stack);
 
+      QMF_OBS_DEC_PRE(st, out, st->full_frame_size);
       qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+      QMF_OBS_DEC_POST(st, out, st->full_frame_size);
 
       return 0;
 
@@ -1432,7 +1450,9 @@ int sb_decode(void *state, SpeexBits *bits, void *vout)
    }
    st->last_ener = spx_sqrt(exc_ener_sum);
 
+   QMF_OBS_DEC_PRE(st, out, st->full_frame_size);
    qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+   QMF_OBS_DEC_POST(st, out, st->full_frame_size);
    for (i=0;i<st->lpcSize;i++)
       st->old_qlsp[i] = qlsp[i];
 

@@ -30,7 +30,7 @@ set -euo pipefail
 .task-build/tests-fixed
 RUN
 chmod +x .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp .task-build/target-log.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
