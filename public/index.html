@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设备配置</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 data-i18n="app.title">设备配置</h1>
+  <div class="langbar" role="group" aria-label="language">
+    <button type="button" data-locale="zh">中文</button>
+    <button type="button" data-locale="en">English</button>
+    <button type="button" data-locale="ar">العربية</button>
+  </div>
+  <div class="demo-toggles">
+    <label><input type="checkbox" id="demo-slow"> <span data-i18n="demo.slow"></span></label>
+    <label><input type="checkbox" id="demo-fail"> <span data-i18n="demo.fail"></span></label>
+  </div>
+  <div id="status" role="status"></div>
+</header>
+<div class="layout">
+  <nav id="nav" aria-label="sections">
+    <span class="nav-group" data-i18n="nav.device"></span>
+    <a href="#/device/basic" data-i18n="nav.basic" id="nav-basic"></a>
+    <a href="#/device/network" data-i18n="nav.network" id="nav-network"></a>
+  </nav>
+  <main>
+    <section id="view-basic" class="view" aria-label="basic"></section>
+    <section id="view-network" class="view" aria-label="network"></section>
+    <aside id="help-panel">
+      <button type="button" id="help-toggle" aria-expanded="false"></button>
+      <div id="help-body" hidden>
+        <h2 data-i18n="help.title"></h2>
+        <p data-i18n="help.body"></p>
+      </div>
+    </aside>
+  </main>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

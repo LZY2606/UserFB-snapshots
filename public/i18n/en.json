@@ -1,0 +1,34 @@
+{
+  "app": { "title": "Device Configuration" },
+  "nav": { "device": "Device", "basic": "Basic Parameters", "network": "Network" },
+  "form": {
+    "name": "Device name",
+    "namePh": "e.g. workshop-01",
+    "sampleRate": "Sample rate (Hz)",
+    "threshold": "Alarm threshold (%)",
+    "ip": "IP address",
+    "ipPh": "e.g. 192.168.1.10",
+    "port": "Port",
+    "save": "Save",
+    "saved": "Saved (demo, not persisted)",
+    "invalid": "Please fix the errors in the form first"
+  },
+  "help": {
+    "toggle": "Help",
+    "title": "How to fill",
+    "body": "Switching language never clears your draft: raw input values, caret selection, panel expansion and the current route are all preserved. Numeric fields store canonical values; only the display format follows the language."
+  },
+  "status": {
+    "loading": "Loading language pack…",
+    "failed": "Language pack download failed; current language kept.",
+    "retry": "Retry"
+  },
+  "demo": { "slow": "Simulate slow network", "fail": "Simulate download failure" },
+  "preview": "Canonical value preview",
+  "errors": {
+    "number": "\"{raw}\" is not a valid number",
+    "min": "Value must be at least {min}",
+    "max": "Value must be at most {max}",
+    "unknown": "Unknown error"
+  }
+}
