@@ -6,7 +6,7 @@ import Highlight from './element/highlight'
 import Markdown from './lib/markdown'
 import TouchEvent, { EventType } from './lib/touch_event'
 
-import { getTouchPosition, anyToPx, getTouch, getDeviceType } from './lib/helpers'
+import { getTouchPosition, anyToPx, getTouch, getDeviceType, getClickPosition } from './lib/helpers'
 import { SelectStatus, DeviceType, MenuType } from './lib/types'
 
 const defaultOptions = {
@@ -20,6 +20,11 @@ const defaultOptions = {
   scrollOffsetBottom: 100,
   scrollSpeedLevel: 4,
   adjustTextStyleDisabled: false,
+  // When true, two fingers may grab the two selection handles of an existing
+  // text selection and adjust the same selection together. Single-finger
+  // drags, long-press word selection and instances without the option keep
+  // their historical behaviour.
+  dualHandleSelection: false,
 }
 
 const preventDefaultCb = e => e.preventDefault()
@@ -347,7 +352,9 @@ class EasyMarker {
     this.container.style.webkitUserSelect = 'none'
     this.container.style.position = 'relative'
 
-    this.touchEvent = new TouchEvent(this.container)
+    this.touchEvent = new TouchEvent(this.container, {
+      allowMultiTouch: this.options.dualHandleSelection === true,
+    })
     if (!this.options.disableSelect) {
       this.touchEvent.registerEvent(EventType.TOUCH_START, this.handleTouchStart.bind(this))
       this.touchEvent.registerEvent(EventType.TOUCH_MOVE, this.handleTouchMove.bind(this))
@@ -764,6 +771,35 @@ class EasyMarker {
     position.x -= this.screenRelativeOffset.x
     position.y -= this.screenRelativeOffset.y
     return position
+  }
+
+  /**
+   * Resolve a client-coordinate point to a text gap with the production DOM
+   * character positioning rules. Client coordinates are passed straight to
+   * elementFromPoint/getClickPosition; container content coordinates are
+   * never mixed into the lookup.
+   *
+   * @param {number} x client x
+   * @param {number} y client y
+   * @param {boolean} isStart whether the point behaves as a selection start
+   * @returns {Object|null}
+   */
+  hitTestText(x, y, isStart) {
+    const element = document.elementFromPoint(x, y)
+    if (!element || !this.isContains(element)) return null
+    return getClickPosition(element, x, y, isStart)
+  }
+
+  /**
+   * Visible viewport rectangle of the scroll container in client
+   * coordinates. Centralised so scroll-driven re-hit tests can stub layout
+   * on environments without a rendering engine.
+   *
+   * @returns {ClientRect|null}
+   */
+  getScrollViewportRect() {
+    if (!this.scrollContainer) return null
+    return this.scrollContainer.getBoundingClientRect()
   }
 
   // copy(e) {

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>NodeEasyMarker · dualHandleSelection 双指选区示例</title>
+  <!--
+    源码内部使用无扩展名的相对导入，浏览器通过这份 import map
+    把它们解析回 .js 文件。请用任意静态服务器从仓库根目录打开本页，例如：
+      npx serve .   然后访问 /examples/dual-handle.html
+    桌面浏览器请在 DevTools 中切换到移动设备模拟（提供 TouchEvent），
+    或直接在触屏设备上打开。
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "/src/index": "/src/index.js",
+      "/src/node_easy_marker": "/src/node_easy_marker.js",
+      "/src/base_easy_marker": "/src/base_easy_marker.js",
+      "/src/region_easy_marker": "/src/region_easy_marker.js",
+      "/src/element/base": "/src/element/base.js",
+      "/src/element/cursor": "/src/element/cursor.js",
+      "/src/element/menu": "/src/element/menu.js",
+      "/src/element/mask": "/src/element/mask.js",
+      "/src/element/highlight": "/src/element/highlight.js",
+      "/src/lib/types": "/src/lib/types.js",
+      "/src/lib/helpers": "/src/lib/helpers.js",
+      "/src/lib/position": "/src/lib/position.js",
+      "/src/lib/text_node": "/src/lib/text_node.js",
+      "/src/lib/touch_event": "/src/lib/touch_event.js",
+      "/src/lib/markdown": "/src/lib/markdown.js",
+      "/src/lib/region": "/src/lib/region.js",
+      "/src/lib/dual_handle_controller": "/src/lib/dual_handle_controller.js"
+    }
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f4f5f7;
+      color: #1f2329;
+    }
+    header {
+      padding: 12px 16px;
+      background: #fff;
+      border-bottom: 1px solid #e5e6eb;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { margin: 0 0 4px; font-size: 17px; }
+    header p { margin: 0; font-size: 13px; color: #646a73; }
+    .layout {
+      display: flex;
+      gap: 12px;
+      padding: 12px;
+      align-items: flex-start;
+    }
+    /* 正文所在的独立滚动容器 */
+    #reader {
+      flex: 1;
+      height: 70vh;
+      overflow: auto;
+      background: #fff;
+      border: 1px solid #e5e6eb;
+      border-radius: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    #article {
+      padding: 16px;
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #article p { margin: 0 0 14px; }
+    /* 与正文互不相干的第二个独立滚动区 */
+    #sidebar {
+      width: 140px;
+      height: 70vh;
+      overflow: auto;
+      background: #fff;
+      border: 1px solid #e5e6eb;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 13px;
+      color: #646a73;
+    }
+    #sidebar div { padding: 8px 0; border-bottom: 1px dashed #e5e6eb; }
+    .toolbar { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .toolbar button {
+      border: 1px solid #2f6bff;
+      background: #2f6bff;
+      color: #fff;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+    .toolbar button.secondary { background: #fff; color: #2f6bff; }
+    #log {
+      margin: 0 12px 16px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #646a73;
+      background: #fff;
+      border-radius: 6px;
+      min-height: 20px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>双指双柄调整同一选区（dualHandleSelection）</h1>
+    <p>先长按正文选中一个词，再用两根手指分别按住两个手柄同时拖动；手指交叉后手柄交换逻辑角色，触点仍控制各自握住的一端。</p>
+    <div class="toolbar">
+      <button id="seed">程序化选中第一句</button>
+      <button id="clear" class="secondary">清除选区</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div id="reader">
+      <article id="article"></article>
+    </div>
+    <aside id="sidebar">
+      <strong>独立滚动区</strong>
+      <div>目录项 1</div><div>目录项 2</div><div>目录项 3</div><div>目录项 4</div>
+      <div>目录项 5</div><div>目录项 6</div><div>目录项 7</div><div>目录项 8</div>
+      <div>目录项 9</div><div>目录项 10</div><div>目录项 11</div><div>目录项 12</div>
+      <div>目录项 13</div><div>目录项 14</div><div>目录项 15</div>
+    </aside>
+  </div>
+  <p id="log">等待选区……</p>
+
+  <script type="module">
+    import { NodeEasyMarker } from '/src/index.js'
+
+    const article = document.getElementById('article')
+    const reader = document.getElementById('reader')
+    const log = document.getElementById('log')
+
+    // 足够长的正文，让独立滚动容器可以滚动。
+    const paragraphs = [
+      'EasyMarker 是一个用于在网页正文中标记文字的库，支持长按选词、手柄拖动与划线笔记。',
+      '本示例开启了 dualHandleSelection 选项：只有对一个已经存在的文字选区，两根手指才能分别握住两个手柄。',
+      '每根手指在 touchstart 命中哪个手柄，就一直拥有这个物理端点，直到该触点 touchend 或 touchcancel。',
+      '第二根手指可以稍后加入，但不能抢占已经被另一根手指占用的端点；正文和第三根手指不会加入这次拖动。',
+      '两根手指交叉之后，文字选区的起止位置按 DOM 文档顺序重新排序，手柄跟随新的逻辑起止角色。',
+      '触点本身仍然控制自己握住的那一端，touches 与 changedTouches 的数组顺序不会影响归属关系。',
+      '当两根手指命中同一个字符间隙时允许零长度选区，分开之后各自的手指仍然继续控制原来的端点。',
+      '正文滚动容器可能在手指保持不动时自行滚动，例如惯性滚动或边缘自动滚动。',
+      '每次实际滚动之后，库都会用仍然按住的手指最近的 client 坐标重新命中文字。',
+      '重新命中会同步更新 textNode、两个手柄的位置、遮罩层以及可复制的文字，而不只是移动手柄图形。',
+      '边缘自动滚动在距离容器可视上下缘四十像素内产生线性速度，最外缘每帧最多移动十二像素。',
+      '当两根手指要求相反方向时，取速度绝对值较大的方向；绝对值相同则停止，每一帧只滚动正文容器。',
+      '容器之外的命中会保持该端最近一次的有效位置，手指滚回正文之后可以继续调整。',
+      '松开一根手指只会冻结它最后的位置，另一根手指仍然可以移动、交叉和滚动。',
+      '直到最后一根手指释放，完成菜单才会显示；touchcancel 一根手指也只释放这一根手指。',
+      '销毁实例或者调用 reset 会一起释放触点、事件监听和待执行的动画帧，旧事件不能再改动选区。',
+    ]
+    article.innerHTML = paragraphs.map(text => `<p>${text}</p>`).join('')
+      + Array.from({ length: 12 }, (_, i) => `<p>第 ${i + 1} 段补充内容：滚动正文时，两根按住手柄的手指不需要移动，选区会随滚动重新命中文字并保持有序。</p>`).join('')
+
+    const marker = new NodeEasyMarker({
+      // 双指双柄交互的总开关；关闭或不传时，本实例保持原有的单指行为。
+      dualHandleSelection: true,
+      menuItems: [
+        { text: '复制', id: 'copy' },
+        { text: '划线', id: 'highlight' },
+      ],
+    })
+    marker.create(article, reader)
+
+    marker.onSelectStatusChange((status) => {
+      if (status === 'finish') log.textContent = `当前选中：${marker.getSelectText()}`
+    })
+    marker.onMenuClick((id, selection) => {
+      log.textContent = `菜单 ${id}：${selection.toString()}`
+    })
+
+    // 桌面演示辅助：用真实 Range 几何信息程序化生成一个已有选区。
+    document.getElementById('seed').addEventListener('click', () => {
+      const text = article.querySelector('p').firstChild
+      marker.setSelection({
+        anchorNode: text,
+        anchorOffset: 0,
+        focusNode: text,
+        focusOffset: Math.min(8, text.textContent.length),
+      })
+      marker.selectStatus = 'finish'
+      const range = document.createRange()
+      range.setStart(marker.textNode.start.node, marker.textNode.start.offset)
+      range.setEnd(marker.textNode.end.node, marker.textNode.end.offset)
+      const rects = range.getClientRects()
+      const first = rects[0]
+      const last = rects[rects.length - 1]
+      const offset = marker.screenRelativeOffset
+      marker.cursor.start.height = first.height
+      marker.cursor.start.position = { x: first.left - offset.x, y: first.top - offset.y }
+      marker.cursor.end.height = last.height
+      marker.cursor.end.position = { x: last.right - offset.x, y: last.top - offset.y }
+      marker.cursor.start.show()
+      marker.cursor.end.show()
+      marker.renderMask()
+      log.textContent = `当前选中：${marker.getSelectText()}`
+    })
+
+    document.getElementById('clear').addEventListener('click', () => marker.reset())
+  </script>
+</body>
+</html>

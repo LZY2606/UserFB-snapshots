@@ -24,6 +24,11 @@ export default class TouchEvent {
       tapTime: 500,
       slideDistance: 20,
       throttleTime: 50,
+      // When false (default), events carrying more than one touch are ignored,
+      // which keeps the historical single-pointer behaviour. When true, every
+      // touch event is dispatched while identifier bookkeeping prevents
+      // long-tap/tap synthesis for multi-touch gestures.
+      allowMultiTouch: false,
     }
     // this.element = getDeviceType() === DeviceType.MOBILE ? element : window
     this.element = element || window
@@ -41,6 +46,10 @@ export default class TouchEvent {
     this.touchMoveTimerHandler = null
     this.touchStartTime = Date.now()
     this.lastMoveTime = Date.now()
+    // identifier -> latest client coordinates, only maintained in multi-touch mode
+    this.activeTouchIds = new Map()
+    // true once a second finger has joined the current gesture
+    this.hadMultipleTouches = false
     this.onTouchStart = this.onTouchStart.bind(this)
     this.onTouchMove = this.onTouchMove.bind(this)
     this.onTouchEnd = this.onTouchEnd.bind(this)
@@ -102,13 +111,24 @@ export default class TouchEvent {
 
   onTouchStart(e) {
     if (this.disabled) return
-    if (e.touches && e.touches.length > 1) return
+    const multi = this.isMultiTouchEvent(e)
+    if (multi && !this.options.allowMultiTouch) return
     if (!this.hook('touchstart', e)) return
+    if (this.options.allowMultiTouch) {
+      this.recordTouchChange(e)
+      if (this.activeTouchIds.size > 1) {
+        this.hadMultipleTouches = true
+        clearTimeout(this.longTapTimerHandler)
+        this.longTapTimerHandler = null
+      }
+    }
     this.touchStartCallbacks.forEach(callback => callback(e))
 
-    this.longTapTimerHandler = setTimeout(() => {
-      this.onLongTap(e)
-    }, this.options.longTapTime)
+    if (!(this.options.allowMultiTouch && this.hadMultipleTouches)) {
+      this.longTapTimerHandler = setTimeout(() => {
+        this.onLongTap(e)
+      }, this.options.longTapTime)
+    }
 
     this.touchStartPosition = getTouchPosition(e)
     this.touchStartTime = Date.now()
@@ -116,8 +136,12 @@ export default class TouchEvent {
 
   onTouchMove(e) {
     if (this.disabled) return
-    if (e.touches && e.touches.length > 1) return
+    const multi = this.isMultiTouchEvent(e)
+    if (multi && !this.options.allowMultiTouch) return
     if (!this.hook('touchmove', e)) return
+    if (this.options.allowMultiTouch) {
+      this.recordTouchChange(e)
+    }
 
     this.touchMoveCallbacks.forEach(callback => callback(e))
 
@@ -140,13 +164,22 @@ export default class TouchEvent {
 
   onTouchEnd(e) {
     if (this.disabled) return
-    if (e.touches && e.touches.length > 1) return
+    const multi = this.isMultiTouchEvent(e)
+    if (multi && !this.options.allowMultiTouch) return
     if (!this.hook('touchmove', e)) return
+    const wasMulti = this.options.allowMultiTouch && this.hadMultipleTouches
+    if (this.options.allowMultiTouch) {
+      this.recordTouchChange(e)
+    }
 
     this.touchEndCallbacks.forEach(callback => callback(e))
 
     clearTimeout(this.longTapTimerHandler)
     this.longTapTimerHandler = null
+    if (this.options.allowMultiTouch && this.activeTouchIds.size === 0) {
+      this.hadMultipleTouches = false
+    }
+    if (wasMulti) return
     if (Date.now() - this.touchStartTime < this.options.tapTime) {
       const currentPosition = getTouchPosition(e)
       const moveDistance = getDistance(currentPosition, this.touchStartPosition)
@@ -155,6 +188,47 @@ export default class TouchEvent {
         const clickEvent = this.constructor.createMouseEvent('click', e)
         this.onTap(e)
         e.target.dispatchEvent(clickEvent)
+      }
+    }
+  }
+
+  /**
+   * Whether the event carries multi-touch information. Mouse-emulated events
+   * have no TouchList and stay single-pointer.
+   *
+   * @private
+   * @param {Event} e
+   * @returns {boolean}
+   */
+  isMultiTouchEvent(e) {
+    return Boolean(e.touches && e.touches.length > 1)
+  }
+
+  /**
+   * Maintain identifier -> client coordinates bookkeeping. Touches found in
+   * changedTouches but absent from the current TouchList have been released.
+   *
+   * @private
+   * @param {TouchEvent} e
+   */
+  recordTouchChange(e) {
+    if (!e.changedTouches) return
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const touch = e.changedTouches[i]
+      let stillActive = false
+      for (let j = 0; j < e.touches.length; j++) {
+        if (e.touches[j].identifier === touch.identifier) {
+          stillActive = true
+          break
+        }
+      }
+      if (stillActive) {
+        this.activeTouchIds.set(touch.identifier, {
+          x: touch.clientX,
+          y: touch.clientY,
+        })
+      } else {
+        this.activeTouchIds.delete(touch.identifier)
       }
     }
   }
@@ -180,6 +254,12 @@ export default class TouchEvent {
     this.element.removeEventListener(this.moveEventName, this.onTouchMove)
     this.element.removeEventListener(this.endEventName, this.onTouchEnd)
     this.element.removeEventListener(this.cancelEventName, this.onTouchEnd)
+    clearTimeout(this.longTapTimerHandler)
+    clearTimeout(this.touchMoveTimerHandler)
+    this.longTapTimerHandler = null
+    this.touchMoveTimerHandler = null
+    this.activeTouchIds.clear()
+    this.hadMultipleTouches = false
   }
 
   static createMouseEvent(type, e) {

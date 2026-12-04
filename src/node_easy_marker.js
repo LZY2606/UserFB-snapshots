@@ -1,5 +1,6 @@
 import BaseEasyMarker from './base_easy_marker'
 import TextNode from './lib/text_node'
+import DualHandleController from './lib/dual_handle_controller'
 import {
   getClickWordsPosition,
   getTouchPosition,
@@ -18,6 +19,10 @@ class NodeEasyMarker extends BaseEasyMarker {
     this.markdown = null
     this.mode = EasyMarkerMode.NODE
     this.touchStartTime = 0
+    // Dual-handle gestures only exist for instances that opt in.
+    this.dualHandle = this.options.dualHandleSelection === true
+      ? new DualHandleController(this)
+      : null
   }
   get start() {
     return this.textNode.start
@@ -204,6 +209,7 @@ class NodeEasyMarker extends BaseEasyMarker {
    * @memberof EasyMarker
    */
   handleTouchStart(e) {
+    if (this.dualHandle && this.dualHandle.handleTouchStart(e)) return
     super.handleTouchStart(e)
     if (this.deviceType === DeviceType.PC) {
       if (this.selectStatus === SelectStatus.FINISH) {
@@ -242,7 +248,26 @@ class NodeEasyMarker extends BaseEasyMarker {
     }
   }
 
+  /**
+   * touchmove event handler
+   *
+   * @private
+   * @param {TouchEvent} e
+   * @memberof EasyMarker
+   */
+  handleTouchMove(e) {
+    if (this.dualHandle && this.dualHandle.isEngaged) {
+      e.preventDefault()
+      this.dualHandle.handleTouchMove(e)
+      return
+    }
+    super.handleTouchMove(e)
+  }
+
   handleTouchMoveThrottle(e) {
+    // A dual-handle gesture publishes its own selection once per batch; the
+    // legacy single-cursor throttle must not fight it.
+    if (this.dualHandle && this.dualHandle.isEngaged) return
     if (this.deviceType === DeviceType.PC) {
       if (this.selectStatus === SelectStatus.NONE && this.textNode.start && !this.textNode.end) {
         if (Date.now() - this.touchStartTime < 100) return
@@ -300,6 +325,7 @@ class NodeEasyMarker extends BaseEasyMarker {
    * @memberof EasyMarker
    */
   handleTap(e) {
+    if (this.dualHandle && this.dualHandle.isEngaged) return
     if (this.selectStatus === SelectStatus.FINISH) {
       this.menu.handleTap(e, {
         start: this.textNode.start,
@@ -335,6 +361,9 @@ class NodeEasyMarker extends BaseEasyMarker {
    * @memberof EasyMarker
    */
   handleLongTap(e) {
+    // Joining or holding a dual-handle gesture must never (re)start the
+    // long-press word-selection timer flow.
+    if (this.dualHandle && this.dualHandle.isEngaged) return
     if (this.deviceType === DeviceType.MOBILE) {
       if (this.isContains(e.target)) {
         const { x, y } = getTouchPosition(e)
@@ -351,6 +380,7 @@ class NodeEasyMarker extends BaseEasyMarker {
    * @memberof EasyMarker
    */
   handleTouchEnd(e) {
+    if (this.dualHandle && this.dualHandle.handleTouchEnd(e)) return
     super.handleTouchEnd(e)
     if (this.selectStatus === SelectStatus.SELECTING) {
       this.selectStatus = SelectStatus.FINISH
@@ -374,6 +404,10 @@ class NodeEasyMarker extends BaseEasyMarker {
   }
 
   destroy() {
+    if (this.dualHandle) {
+      this.dualHandle.destroy()
+      this.dualHandle = null
+    }
     super.destroy()
     this.textNode = {
       start: null,
@@ -384,6 +418,7 @@ class NodeEasyMarker extends BaseEasyMarker {
   }
 
   reset() {
+    if (this.dualHandle) this.dualHandle.reset()
     super.reset()
     this.textNode = {
       start: null,

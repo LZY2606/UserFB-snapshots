@@ -79,6 +79,25 @@ Creates an instance of EasyMarker.
 | options.regions[].width       | <code>number</code>                        | region width                                                                                       |
 | options.regions[].height      | <code>number</code>                        | region height                                                                                      |
 | options.disableSelect         | <code>boolean</code>                       | disabled select                                                                                    |
+| options.dualHandleSelection   | <code>boolean</code>                       | allow two fingers to grab the two handles of an existing text selection and adjust the same selection together, default `false` |
+
+**Dual-handle selection**
+
+When `dualHandleSelection: true` is passed to a `NodeEasyMarker`, an existing
+text selection becomes adjustable with two fingers at once. Each finger owns
+the handle it hits on `touchstart` until its own `touchend`/`touchcancel`; the
+second finger may join later but can never steal an occupied endpoint, and a
+third finger or a touch on plain text never joins the drag. After the fingers
+cross, the published start/end are re-sorted in DOM document order and the
+handles follow the new logical roles, while each touch keeps controlling its
+own physical end. Two fingers on the same character gap produce a zero-length
+selection. While held, real scrolling (including edge auto-scroll: a 40px
+zone, up to 12px per frame) re-hits both fingers against the text on every
+actual scroll, refreshing the text nodes, handle positions, mask and copyable
+text. Releasing one finger freezes only that end; the completion menu appears
+only after the last finger lifts. Long-press word selection, single-finger
+drags and instances without the option are unchanged. A runnable demo lives
+in [`examples/dual-handle.html`](./examples/dual-handle.html).
 
 **Example**
 
