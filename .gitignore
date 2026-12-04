@@ -3,3 +3,6 @@
 !vendor/**
 !testdata/
 !testdata/**
+
+# generated browser bundle for the manual example
+examples/bundle/

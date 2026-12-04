@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PopupSession iframe document</title>
+  <style>
+    body { font: 13px/1.5 system-ui, sans-serif; margin: 12px; }
+    #portal {
+      min-height: 180px;
+      border: 2px dashed #888;
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafafa;
+    }
+    #portal:empty::before {
+      content: "relocated popup layers appear here";
+      color: #999;
+    }
+    .modal { margin: 0; }
+  </style>
+</head>
+<body>
+  <h3>Second document (same-origin iframe)</h3>
+  <p>Relocate a layer into the container below; its keyboard events are then
+    owned by this document only.</p>
+  <div id="portal"></div>
+</body>
+</html>

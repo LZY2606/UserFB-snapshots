@@ -6,6 +6,7 @@ import Dropdown from "./components/dropdown";
 import Modal from "./components/modal";
 import Offcanvas from "./components/offcanvas";
 import Popover from "./components/popover";
+import PopupSession from "./components/popup-session";
 import ScrollSpy from "./components/scrollspy";
 import Tab from "./components/tab";
 import Toast from "./components/toast";
@@ -23,6 +24,7 @@ export {
   Modal,
   Offcanvas,
   Popover,
+  PopupSession,
   removeDataAPI,
   ScrollSpy,
   Tab,

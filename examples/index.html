@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PopupSession manual demo — two documents</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 18px; color: #222; }
+    h1 { font-size: 18px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    button { padding: 5px 10px; }
+    .modal {
+      display: none;
+      position: relative;
+      background: #fff;
+      border: 1px solid #bbb;
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin: 10px 0;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+    }
+    .modal.show { display: block; }
+    .modal-dialog { max-width: 460px; }
+    .dropdown { position: relative; display: inline-block; margin: 8px 0; }
+    .dropdown-menu {
+      display: none;
+      position: absolute;
+      top: 100%;
+      left: 0;
+      background: #fff;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 6px;
+      min-width: 150px;
+      z-index: 5;
+    }
+    .dropdown-menu.show { display: block; }
+    .dropdown-item { display: block; width: 100%; text-align: left; }
+    #status {
+      position: fixed;
+      right: 18px;
+      top: 18px;
+      width: 300px;
+      border: 1px solid #888;
+      border-radius: 10px;
+      padding: 10px 14px;
+      background: #f7f7ff;
+      font-size: 13px;
+    }
+    #status dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 6px 0 0; }
+    #status dt { font-weight: 600; }
+    #status dd { margin: 0; }
+    iframe { width: 100%; height: 260px; border: 1px solid #999; border-radius: 10px; }
+    .popup-session-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .35);
+      z-index: 2;
+    }
+  </style>
+</head>
+<body>
+  <h1>PopupSession demo — edit dialog, confirm box and dropdown as one tree</h1>
+
+  <div class="toolbar">
+    <button id="btn-edit" type="button">show edit dialog</button>
+    <button id="btn-confirm" type="button">show confirm box</button>
+    <button id="btn-menu" type="button">show dropdown</button>
+    <button id="btn-to-frame" type="button">relocate edit dialog → iframe</button>
+    <button id="btn-to-main" type="button">relocate edit dialog → main doc</button>
+    <label><input id="veto" type="checkbox"> veto confirm-box hide</label>
+    <button id="btn-dispose" type="button">session.dispose()</button>
+  </div>
+
+  <p>
+    Open the edit dialog, then the confirm box or dropdown. Press Escape
+    repeatedly: only the deepest, latest layer reacts, and the parent dialog
+    stays open. Use the relocate buttons to move the dialog into the iframe
+    document; afterwards keyboard events are owned by that document only.
+  </p>
+
+  <iframe id="frame" src="./frame.html" title="second document"></iframe>
+
+  <aside id="status">
+    <strong>live state</strong>
+    <dl>
+      <dt>open layers</dt><dd id="open-layers">(none)</dd>
+      <dt>activeElement (main)</dt><dd id="active-main">(none)</dd>
+      <dt>activeElement (frame)</dt><dd id="active-frame">(none)</dd>
+      <dt>edit dialog lives in</dt><dd id="edit-location">main document</dd>
+    </dl>
+  </aside>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -44,6 +44,7 @@ import dropdownComponent from "~/strings/dropdownComponent";
 import dropdownMenuClass from "~/strings/dropdownMenuClass";
 import isEmptyAnchor from "~/util/isEmptyAnchor";
 import isDisabled from "~/util/isDisabled";
+import getPopupSession from "~/util/getPopupSession";
 import BaseComponent from "./base-component";
 import type { DropdownEvent, DropdownOptions } from "~/interface/dropdown";
 
@@ -289,6 +290,18 @@ const getMenuItems = (menu: HTMLElement) => {
  */
 const toggleDropdownDismiss = (self: Dropdown) => {
   const { element, options, menu } = self;
+
+  // session layers route dismissal and keyboard navigation
+  // through PopupSession (possibly in another document)
+  if (getPopupSession(self)) {
+    // istanbul ignore else @preserve
+    if (options.display === "dynamic") {
+      if (self.open) self._observer.observe(menu);
+      else self._observer.disconnect();
+    }
+    return;
+  }
+
   const action = self.open ? addListener : removeListener;
   const doc = getDocument(element);
 
@@ -513,10 +526,14 @@ export default class Dropdown extends BaseComponent {
 
     // istanbul ignore if @preserve
     if (open) return;
-    const currentElement = getCurrentOpenDropdown(element);
-    const currentInstance = currentElement &&
-      getDropdownInstance(currentElement);
-    if (currentInstance) currentInstance.hide();
+
+    // inside a session the logical tree decides which layers remain open
+    if (!getPopupSession(this)) {
+      const currentElement = getCurrentOpenDropdown(element);
+      const currentInstance = currentElement &&
+        getDropdownInstance(currentElement);
+      if (currentInstance) currentInstance.hide();
+    }
 
     // dispatch event
     [showDropdownEvent, shownDropdownEvent, updatedDropdownEvent].forEach(
@@ -554,9 +571,13 @@ export default class Dropdown extends BaseComponent {
       e.relatedTarget = element as HTMLElement;
     });
 
-    dispatchEvent(parentElement, hideDropdownEvent);
+    // PopupSession already dispatched the cancelable hide event itself
     // istanbul ignore if @preserve
-    if (hideDropdownEvent.defaultPrevented) return;
+    if (!(this as typeof this & { _sessionSilent?: boolean })._sessionSilent) {
+      dispatchEvent(parentElement, hideDropdownEvent);
+      // istanbul ignore if @preserve
+      if (hideDropdownEvent.defaultPrevented) return;
+    }
 
     removeClass(menu, showClass);
     removeClass(parentElement, showClass);
@@ -585,4 +606,19 @@ export default class Dropdown extends BaseComponent {
     this._toggleEventListeners();
     super.dispose();
   }
+
+  /**
+   * Detaches the native document dismissal and keyboard handlers.
+   * Called by `PopupSession.attach` when the dropdown was already open, so
+   * the session becomes the single keyboard/click owner without duplication.
+   */
+  _sessionDetachNative = () => {
+    const { element } = this;
+    const doc = getDocument(element);
+    removeListener(doc, mouseclickEvent, dropdownDismissHandler);
+    removeListener(doc, focusEvent, dropdownDismissHandler);
+    removeListener(doc, keydownEvent, dropdownPreventScroll);
+    removeListener(doc, keyupEvent, dropdownKeyHandler);
+    this._observer.disconnect();
+  };
 }

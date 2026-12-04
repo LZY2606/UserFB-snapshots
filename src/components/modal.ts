@@ -56,6 +56,7 @@ import {
 import isVisible from "~/util/isVisible";
 import { hasPopup } from "~/util/popupContainer";
 import isDisabled from "~/util/isDisabled";
+import getPopupSession from "~/util/getPopupSession";
 import BaseComponent from "./base-component";
 import { ModalEvent, ModalOptions } from "~/interface/modal";
 
@@ -139,8 +140,17 @@ const setModalScrollbar = (self: Modal) => {
  * @param add when `true`, event listeners are added
  */
 const toggleModalDismiss = (self: Modal, add?: boolean) => {
-  const action = add ? addListener : removeListener;
   const { element } = self;
+
+  // session layers route keyboard dismissal through PopupSession,
+  // which may live in a different document
+  if (getPopupSession(self)) {
+    if (add) self._observer.observe(element);
+    else self._observer.disconnect();
+    return;
+  }
+
+  const action = add ? addListener : removeListener;
   action(element, mouseclickEvent, modalDismissHandler);
   action(getDocument(element), keydownEvent, modalKeyHandler);
 
@@ -155,17 +165,21 @@ const toggleModalDismiss = (self: Modal, add?: boolean) => {
  */
 const afterModalHide = (self: Modal) => {
   const { triggers, element, relatedTarget } = self;
-  removeOverlay(element);
+  const session = getPopupSession(self);
+
+  // the session owns overlays, scroll locks and focus restoration
+  if (!session) removeOverlay(element);
   setElementStyle(element, { paddingRight: "", display: "" });
   toggleModalDismiss(self);
 
   const focusElement = showModalEvent.relatedTarget || triggers.find(isVisible);
   // istanbul ignore else @preserve
-  if (focusElement) focus(focusElement);
+  if (focusElement && !session) focus(focusElement);
 
   hiddenModalEvent.relatedTarget = relatedTarget || undefined;
   dispatchEvent(element, hiddenModalEvent);
-  toggleFocusTrap(element);
+  // istanbul ignore else @preserve
+  if (!session) toggleFocusTrap(element);
 };
 
 /**
@@ -180,7 +194,9 @@ const afterModalShow = (self: Modal) => {
 
   shownModalEvent.relatedTarget = relatedTarget || undefined;
   dispatchEvent(element, shownModalEvent);
-  toggleFocusTrap(element);
+  // PopupSession owns the Tab cycle across the logical layer tree
+  // istanbul ignore else @preserve
+  if (!getPopupSession(self)) toggleFocusTrap(element);
 };
 
 /**
@@ -190,10 +206,12 @@ const afterModalShow = (self: Modal) => {
  */
 const beforeModalShow = (self: Modal) => {
   const { element, hasFade } = self;
+  const session = getPopupSession(self);
   setElementStyle(element, { display: "block" });
-  setModalScrollbar(self);
   // istanbul ignore else @preserve
-  if (!getCurrentOpen(element)) {
+  if (!session) setModalScrollbar(self);
+  // istanbul ignore else @preserve
+  if (!session && !getCurrentOpen(element)) {
     setElementStyle(getDocumentBody(element), { overflow: "hidden" });
   }
 
@@ -212,6 +230,13 @@ const beforeModalShow = (self: Modal) => {
  */
 const beforeModalHide = (self: Modal) => {
   const { element, options, hasFade } = self;
+  const session = getPopupSession(self);
+
+  // the session keeps its own per-document overlay and scroll lock
+  if (session) {
+    afterModalHide(self);
+    return;
+  }
 
   // callback can also be the transitionEvent object, we wanna make sure it's not
   // call is not forced and overlay is visible
@@ -423,6 +448,15 @@ export default class Modal extends BaseComponent {
     // istanbul ignore else @preserve
     if (showModalEvent.defaultPrevented) return;
 
+    const session = getPopupSession(this);
+
+    // inside a session the logical parent must stay open and the session
+    // owns the per-document overlay / scroll lock
+    if (session) {
+      beforeModalShow(this);
+      return;
+    }
+
     // we elegantly hide any opened modal/offcanvas
     const currentOpen = getCurrentOpen(element);
 
@@ -464,11 +498,15 @@ export default class Modal extends BaseComponent {
     // istanbul ignore if @preserve
     if (!hasClass(element, showClass)) return;
 
-    hideModalEvent.relatedTarget = relatedTarget || undefined;
-    dispatchEvent(element, hideModalEvent);
-
+    // PopupSession already dispatched the cancelable hide event itself
     // istanbul ignore if @preserve
-    if (hideModalEvent.defaultPrevented) return;
+    if (!(this as typeof this & { _sessionSilent?: boolean })._sessionSilent) {
+      hideModalEvent.relatedTarget = relatedTarget || undefined;
+      dispatchEvent(element, hideModalEvent);
+
+      // istanbul ignore if @preserve
+      if (hideModalEvent.defaultPrevented) return;
+    }
 
     removeClass(element, showClass);
     setAttribute(element, ariaHidden, "true");
@@ -520,4 +558,17 @@ export default class Modal extends BaseComponent {
       callback();
     }
   }
+
+  /**
+   * Detaches the native document/click dismissal and focus trap.
+   * Called by `PopupSession.attach` when the modal was already open, so the
+   * session becomes the single keyboard/click owner without duplication.
+   */
+  _sessionDetachNative = () => {
+    const { element } = this;
+    removeListener(element, mouseclickEvent, modalDismissHandler);
+    removeListener(getDocument(element), keydownEvent, modalKeyHandler);
+    this._observer.disconnect();
+    toggleFocusTrap(element);
+  };
 }
