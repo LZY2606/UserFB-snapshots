@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "caret_bottom": 480,
+        "visible_bottom": 450,
+        "inner_remaining": 20
+      },
+      "expected": "先内层滚20，再外层滚10，最终光标可见"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "queued_events": [
+          "keyboard-resize",
+          "toolbar-resize"
+        ],
+        "latest_caret": "b"
+      },
+      "expected": "只基于最新视口和b的几何计算一次，不沿用a补偿"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "caret_visible": true,
+        "resize_only": "toolbar-hide"
+      },
+      "expected": "不无故滚动已可见控件"
+    }
+  ]
+}
