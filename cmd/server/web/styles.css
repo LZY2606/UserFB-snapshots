@@ -1,0 +1,90 @@
+:root {
+  --bg: #0f1420;
+  --panel: #182033;
+  --panel2: #1f2a42;
+  --line: #2c3a57;
+  --text: #e6ebf5;
+  --muted: #93a1bd;
+  --accent: #5aa2ff;
+  --ok: #3ecf8e;
+  --warn: #f5b14c;
+  --err: #ff6b6b;
+  --code: #0b1020;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+header { padding: 20px 24px 8px; }
+h1 { margin: 0 0 6px; font-size: 20px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
+.sub { color: var(--muted); margin: 0 0 8px; }
+.banner {
+  display: inline-block; padding: 4px 10px; border-radius: 6px;
+  background: var(--panel2); border: 1px solid var(--line); font-size: 13px;
+}
+.banner.controlled { border-color: var(--warn); color: var(--warn); }
+.banner.real { border-color: var(--ok); color: var(--ok); }
+main { padding: 8px 24px 40px; display: grid; gap: 16px; }
+.card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 16px;
+}
+.windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+.window { border-color: var(--accent); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.row.wrap { flex-wrap: wrap; }
+label { color: var(--muted); }
+input {
+  background: var(--code); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; font: inherit;
+}
+input:read-only { color: var(--muted); }
+button {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+/* 关键演示原则：操作按钮永不因"进行中"被禁用，重入防护完全在服务端 */
+.chk { display: inline-flex; align-items: center; gap: 4px; }
+code {
+  background: var(--code); padding: 2px 6px; border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.token { color: var(--warn); word-break: break-all; }
+.hint { color: var(--muted); font-size: 12px; }
+.hidden { display: none; }
+.issue-box {
+  background: var(--panel2); border: 1px dashed var(--warn);
+  border-radius: 8px; padding: 10px 12px; margin: 10px 0;
+}
+.output {
+  background: var(--code); border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px; min-height: 80px; max-height: 260px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  white-space: pre-wrap; word-break: break-all; margin: 10px 0 0;
+}
+.log { max-height: 220px; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td {
+  border: 1px solid var(--line); padding: 6px 8px; text-align: left;
+  vertical-align: top;
+}
+th { color: var(--muted); background: var(--panel2); }
+.status-active { color: var(--ok); }
+.status-reserved { color: var(--warn); }
+.status-consumed { color: var(--accent); }
+.status-revoked { color: var(--err); }
+.scenario-log {
+  margin: 10px 0 0; padding-left: 18px; font-size: 12px;
+  color: var(--muted); max-height: 220px; overflow: auto;
+}
+.scenario-log li { margin: 3px 0; }
+.scenario-log .pass { color: var(--ok); }
+.scenario-log .fail { color: var(--err); }
+.scenario-log .info { color: var(--accent); }

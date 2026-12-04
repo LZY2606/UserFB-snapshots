@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次性凭证 · 本地安全演示</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>一次性能力凭证 · 完全本地安全演示</h1>
+  <p class="sub">
+    服务端只存 SHA-256 摘要 · 单一串行状态转换 · 暂停点与可控时钟 ·
+    防重入由服务端保证，按钮<b>不会</b>被禁用
+  </p>
+  <p id="mode-banner" class="banner">正在读取服务模式…</p>
+</header>
+
+<main>
+<section class="card" id="manager-card">
+  <h2>① 管理者面板</h2>
+  <div class="row">
+    <label>动作 <input id="issue-action" value="read" size="10"></label>
+    <label>资源 <input id="issue-resource" value="doc-42" size="14"></label>
+    <button id="btn-issue">发行一次性凭证</button>
+  </div>
+  <div id="issue-box" class="issue-box hidden">
+    <p>凭证 ID（可公开/用于撤销）：<code id="cred-id"></code></p>
+    <p>原始凭证（仅本次显示，服务端不存）：
+      <code id="raw-token" class="token"></code>
+      <button id="btn-copy-token">复制到两个兑换窗口</button>
+    </p>
+    <p class="hint">授权范围：<code id="token-scope"></code>，超出该动作/资源的保留请求会被服务端拒绝。</p>
+  </div>
+
+  <h3>暂停点（并发编排）</h3>
+  <div class="row">
+    <button data-gate="reserve" data-action="hold" class="gate-btn">挂起 reserve 暂停点</button>
+    <button data-gate="reserve" data-action="release" class="gate-btn">放行 reserve</button>
+    <button data-gate="commit" data-action="hold" class="gate-btn">挂起 commit 暂停点</button>
+    <button data-gate="commit" data-action="release" class="gate-btn">放行 commit</button>
+  </div>
+  <div class="row">
+    <label>假时钟推进(毫秒) <input id="advance-ms" type="number" value="31000" size="8"></label>
+    <button id="btn-advance">推进时钟</button>
+    <span class="hint">仅 -controlled 模式可用；保留 TTL 默认 30000ms</span>
+  </div>
+
+  <h3>场景脚本（点击即自动编排）</h3>
+  <div class="row wrap">
+    <button class="scenario" data-scenario="concurrent">并发保留：两个窗口只有一个成功</button>
+    <button class="scenario" data-scenario="revokeFirst">撤销先于提交：无效果</button>
+    <button class="scenario" data-scenario="commitFirst">提交先于撤销：保留结果</button>
+    <button class="scenario" data-scenario="lostResponse">响应丢失：同请求重试幂等</button>
+    <button class="scenario" data-scenario="ttl">保留超时：旧请求不能占用新保留</button>
+    <button class="scenario" data-scenario="errorLeak">错误回复不泄露资源细节</button>
+  </div>
+  <ul id="scenario-log" class="scenario-log"></ul>
+</section>
+
+<section class="windows">
+  <div class="card window" id="window-a">
+    <h2>② 兑换窗口 A（持有者）</h2>
+    <label>原始凭证 <input id="a-token" class="token-input" size="28"></label>
+    <div class="row">
+      <label>动作 <input id="a-action" value="read" size="8"></label>
+      <label>资源 <input id="a-resource" value="doc-42" size="10"></label>
+    </div>
+    <label>请求 ID <input id="a-request" value="req-A-1" size="14"></label>
+    <div class="row wrap">
+      <button class="a-reserve">保留 reserve</button>
+      <button class="a-commit">提交 commit</button>
+      <label class="chk"><input type="checkbox" id="a-lost-reserve"> 保留响应丢失</label>
+      <label class="chk"><input type="checkbox" id="a-lost-commit"> 提交响应丢失</label>
+    </div>
+    <pre id="a-output" class="output">（等待操作）</pre>
+  </div>
+
+  <div class="card window" id="window-b">
+    <h2>③ 兑换窗口 B（持有者，并发）</h2>
+    <label>原始凭证 <input id="b-token" class="token-input" size="28"></label>
+    <div class="row">
+      <label>动作 <input id="b-action" value="read" size="8"></label>
+      <label>资源 <input id="b-resource" value="doc-42" size="10"></label>
+    </div>
+    <label>请求 ID <input id="b-request" value="req-B-1" size="14"></label>
+    <div class="row wrap">
+      <button class="b-reserve">保留 reserve</button>
+      <button class="b-commit">提交 commit</button>
+      <label class="chk"><input type="checkbox" id="b-lost-reserve"> 保留响应丢失</label>
+      <label class="chk"><input type="checkbox" id="b-lost-commit"> 提交响应丢失</label>
+    </div>
+    <pre id="b-output" class="output">（等待操作）</pre>
+  </div>
+</section>
+
+<section class="card">
+  <h2>④ 服务端状态（管理员快照，无原始凭证）</h2>
+  <div class="row">
+    <button id="btn-refresh">刷新快照</button>
+    <label class="chk"><input type="checkbox" id="auto-refresh" checked> 每 1 秒自动刷新</label>
+    <span>当前时钟：<code id="snap-now"></code></span>
+    <span>效果总数：<strong id="effect-count">0</strong></span>
+  </div>
+  <h3>凭证</h3>
+  <table id="cred-table">
+    <thead><tr><th>ID</th><th>动作</th><th>资源</th><th>状态</th><th>持有请求</th><th>保留至</th><th>管理</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3>效果账本（仅在原子提交点追加）</h3>
+  <table id="ledger-table">
+    <thead><tr><th>#</th><th>凭证 ID</th><th>请求 ID</th><th>动作</th><th>资源</th><th>时间</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3>服务端日志（不含原凭证）</h3>
+  <pre id="server-log" class="output log"></pre>
+</section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
