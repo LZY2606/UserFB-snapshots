@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "webpack-dev-server --mode development --open --host 0.0.0.0",
     "build": "webpack --mode=production && gulp",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build:collab": "node scripts/build-collab.cjs",
+    "test": "node test/collab.verify.cjs",
+    "test:example": "node test/example.smoke.cjs",
+    "test:all": "node test/collab.verify.cjs && node test/example.smoke.cjs",
+    "test:baseline": "node task_support/runtime_smoke.cjs"
   },
   "repository": {
     "type": "git",

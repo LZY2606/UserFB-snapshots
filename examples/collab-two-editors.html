@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drawflow 协同编辑适配层 · 两实例示例（无服务端 / 手动队列）</title>
+  <link rel="stylesheet" href="../dist/drawflow.min.css" />
+  <link rel="stylesheet" href="collab-example.css" />
+</head>
+<body>
+  <header class="page-header">
+    <h1>Drawflow 协同编辑适配层 <span class="badge">collab</span></h1>
+    <p class="subtitle">
+      同一页面内两个 Drawflow 实例（<b>编辑器 A = actor-a</b>、<b>编辑器 B = actor-b</b>）交换操作。
+      传输层是页面内的<b>手动释放队列</b>——不启动任何网络服务：本地操作进入队列后，由你点击“释放”投递到对端
+      <code>applyRemote</code>。重复 opId 只应用一次，缺依赖先暂存。
+    </p>
+    <div class="header-actions">
+      <button class="btn primary" id="btn-release-ab-all">释放 A→B 全部</button>
+      <button class="btn primary" id="btn-release-ba-all">释放 B→A 全部</button>
+      <button class="btn" id="btn-release-ab-one">释放 A→B 下一条</button>
+      <button class="btn" id="btn-release-ba-one">释放 B→A 下一条</button>
+      <span class="divider"></span>
+      <button class="btn" id="btn-inject-ooo">注入演示①乱序依赖序列(→B)</button>
+      <button class="btn" id="btn-inject-cf-edgefirst">注入演示②删端口+加边·边先(→B)</button>
+      <button class="btn" id="btn-inject-cf-delfirst">注入演示③删端口+加边·删先(→A)</button>
+      <span class="divider"></span>
+      <button class="btn" id="btn-export">导出 A 协同快照</button>
+      <button class="btn" id="btn-import">导入快照到 A+B</button>
+      <button class="btn danger" id="btn-clear-log">清空日志</button>
+    </div>
+    <textarea id="snapshot-area" class="snapshot-area" spellcheck="false"
+      placeholder="点击“导出 A 协同快照”后，这里会显示含共享身份 / 已处理操作 / 墓碑的 JSON；点击“导入快照到 A+B”可在两个编辑器中重建。"></textarea>
+  </header>
+
+  <main class="editors-grid">
+    <section class="editor-panel" id="panel-a" data-side="a">
+      <div class="panel-head">
+        <h2><span class="actor-dot actor-a"></span>编辑器 A <code>actorId: actor-a</code></h2>
+        <div class="stats" id="stats-a"></div>
+      </div>
+      <div class="toolbar">
+        <button class="btn small" data-action="add-node">＋ 添加节点</button>
+        <button class="btn small" data-action="add-in">＋ 输入端口</button>
+        <button class="btn small" data-action="add-out">＋ 输出端口</button>
+        <button class="btn small danger" data-action="del-node">删除选中节点</button>
+        <button class="btn small danger" data-action="del-conn">删除选中连线</button>
+        <button class="btn small warn" data-action="undo">↶ 撤销我的最后操作</button>
+      </div>
+      <div class="banner" id="banner-a" hidden></div>
+      <div class="df-box" id="drawflow-a"></div>
+      <p class="hint">可直接拖动节点；从右侧<b>输出圆点</b>拖到左侧<b>输入圆点</b>建立连线；
+        选中节点/连线后按 <kbd>Delete</kbd> 也会产生协同操作。所有本地动作都经
+        <code>onLocalOperation</code> 进入 A→B 队列。</p>
+    </section>
+
+    <section class="editor-panel" id="panel-b" data-side="b">
+      <div class="panel-head">
+        <h2><span class="actor-dot actor-b"></span>编辑器 B <code>actorId: actor-b</code></h2>
+        <div class="stats" id="stats-b"></div>
+      </div>
+      <div class="toolbar">
+        <button class="btn small" data-action="add-node">＋ 添加节点</button>
+        <button class="btn small" data-action="add-in">＋ 输入端口</button>
+        <button class="btn small" data-action="add-out">＋ 输出端口</button>
+        <button class="btn small danger" data-action="del-node">删除选中节点</button>
+        <button class="btn small danger" data-action="del-conn">删除选中连线</button>
+        <button class="btn small warn" data-action="undo">↶ 撤销我的最后操作</button>
+      </div>
+      <div class="banner" id="banner-b" hidden></div>
+      <div class="df-box" id="drawflow-b"></div>
+      <p class="hint">释放队列后，B 的画布与图数据会与 A 收敛。可对 B 做同样操作，
+        操作进入 B→A 队列；并发移动同一节点按 <code>(actorSeq, actorId)</code> 固定决胜。</p>
+    </section>
+  </main>
+
+  <section class="bottom-grid">
+    <div class="queue-panel" id="queue-ab">
+      <h3>传输队列 A → B <span class="queue-count" id="qcount-ab"></span></h3>
+      <div class="queue-cols">
+        <div>
+          <h4>待释放（手动）</h4>
+          <ul class="op-list" id="queue-pending-ab"></ul>
+        </div>
+        <div>
+          <h4>最近投递结果（可重发验证去重）</h4>
+          <ul class="op-list released" id="queue-released-ab"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="queue-panel" id="queue-ba">
+      <h3>传输队列 B → A <span class="queue-count" id="qcount-ba"></span></h3>
+      <div class="queue-cols">
+        <div>
+          <h4>待释放（手动）</h4>
+          <ul class="op-list" id="queue-pending-ba"></ul>
+        </div>
+        <div>
+          <h4>最近投递结果（可重发验证去重）</h4>
+          <ul class="op-list released" id="queue-released-ba"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="log-panel">
+      <h3>协同事件日志</h3>
+      <pre class="log" id="log"></pre>
+    </div>
+  </section>
+
+  <footer class="page-footer">
+    接口与规则见 <code>docs/collab-api.md</code> 与 <code>src/collab.d.ts</code>；
+    固定序列自动化验证：<code>npm test</code>（test/collab.verify.cjs，9 个场景全部通过）。
+  </footer>
+
+  <script src="../dist/drawflow.min.js"></script>
+  <script src="../dist/drawflow-collab.js"></script>
+  <script src="collab-example.js"></script>
+</body>
+</html>

@@ -397,6 +397,37 @@ Example of exported data:
 
 ```
 
+## Collaboration adapter (no server)
+
+An optional, transport-agnostic collaboration layer is added in [`src/collab.js`](src/collab.js)
+(with TypeScript types in [`src/collab.d.ts`](src/collab.d.ts) and full docs in
+[`docs/collab-api.md`](docs/collab-api.md)). It lets two browser instances exchange
+node add/move/remove, port add/remove and connection add/remove operations using stable
+node/port identities (never the positional `input_N` index). Every op carries
+`opId / actorId / actorSeq / deps`; duplicates are applied once, missing dependencies are
+staged and released in order, concurrent moves converge by `(actorSeq, actorId)` and a
+concurrent port-delete vs edge-add resolves with delete winning (no ghost edges). Local
+undo only reverts the current actor's last logical op and is rejected with a public reason
+when remote operations already depend on it; snapshots save shared identities, the
+processed op log and tombstones so re-imported duplicate messages stay safe.
+
+```js
+import { DrawflowCollab } from './src/collab.js'; // or window.DrawflowCollab from dist/drawflow-collab.js
+const collab = new DrawflowCollab(editor, { actorId: 'actor-a' });
+collab.onLocalOperation((op) => myTransport.send(op)); // transport is app-owned (queue / WS / BroadcastChannel)
+myTransport.onMessage((op) => collab.applyRemote(op));
+```
+
+- Two-instance in-page demo with a manually releasable queue:
+  [`examples/collab-two-editors.html`](examples/collab-two-editors.html)
+  (build the browser bundle with `npm run build:collab`, then open the page).
+- Fixed-sequence verification (duplicates, out-of-order, delete-port+add-edge,
+  remote update during drag, undo sequence, snapshot replay): `npm test`
+  ([`test/collab.verify.cjs`](test/collab.verify.cjs), 10 scenarios with jsdom + real Drawflow).
+- Example page smoke: `npm run test:example`.
+
+The original single-player usage of Drawflow is unchanged and emits no collaboration ops.
+
 ## Example
 View the complete example in folder [docs](https://github.com/jerosoler/Drawflow/tree/master/docs).  
 There is also an [example](docs/drawflow-element.html) how to use Drawflow in a custom element. (based on [LitElement](https://lit-element.polymer-project.org)).  

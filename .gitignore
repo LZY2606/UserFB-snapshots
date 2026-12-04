@@ -46,6 +46,9 @@ build/Release
 node_modules/
 jspm_packages/
 
+# Local verification toolchain (jsdom/esbuild provisioned for task_support & tests)
+.runtime-tools/
+
 # TypeScript v1 declaration files
 typings/
 
