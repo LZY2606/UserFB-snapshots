@@ -27,6 +27,8 @@
 #include <math.h>
 #include <float.h> //FLT_EPSILON, DBL_EPSILON
 
+#include "SimplifySkin.h"
+
 #define loopi(start_l,end_l) for ( int i=start_l;i<end_l;++i )
 #define loopi(start_l,end_l) for ( int i=start_l;i<end_l;++i )
 #define loopj(start_l,end_l) for ( int j=start_l;j<end_l;++j )
@@ -333,6 +335,392 @@ namespace Simplify
 	void update_triangles(int i0,Vertex &v,std::vector<int> &deleted,int &deleted_triangles);
 	void update_mesh(int iteration);
 	void compact_mesh();
+
+	// ----------------------------------------------------------------
+	// Skin-aware simplification (optional SkinContext mode).
+	//
+	// When a SkinContext is passed to simplify_mesh, the shared rest
+	// mesh is simplified while bone weights are carried along: each
+	// collapse merges the source clusters' weights (mass averaged,
+	// same bone merged, zero terms dropped, ascending bone order) and
+	// the candidate cost is the sum over poses of the original posed
+	// plane quadrics pulled back into rest space through the merged
+	// skinning affine map. Admissibility enforces a cumulative
+	// per-vertex displacement limit against the original skinned
+	// positions and per-pose non-degenerate, non-flipping faces.
+	// All state is rebuilt per call; nothing leaks between calls.
+
+	struct SkinState
+	{
+		SkinContext *ctx;
+		size_t nposes, nbones, norig;
+		double maxd;
+		std::vector<std::vector<Influence> > cw;        // merged weights per current vertex
+		std::vector<std::vector<int> > members;         // sorted original indices per current vertex
+		std::vector<std::vector<SymetricMatrix> > qpose; // accumulated posed quadrics per vertex
+		std::vector<std::vector<vec3f> > posed;         // posed[s][m]: original skinned positions
+	};
+	SkinState *skin_state = 0;
+	struct SkinStateGuard
+	{
+		SkinState **slot;
+		SkinStateGuard(SkinState **s) : slot(s) {}
+		~SkinStateGuard() { *slot = 0; }
+	};
+
+	// Apply a 3x4 affine matrix (row-major) to a rest position.
+	vec3f skin_apply(const std::array<double,12> &M, const vec3f &p)
+	{
+		return vec3f(
+			M[0]*p.x + M[1]*p.y + M[2]*p.z + M[3],
+			M[4]*p.x + M[5]*p.y + M[6]*p.z + M[7],
+			M[8]*p.x + M[9]*p.y + M[10]*p.z + M[11]);
+	}
+
+	// Skinned position of a rest point under a weight list in one pose.
+	vec3f skin_point(const SkinState &S, const std::vector<Influence> &w, size_t s, const vec3f &p)
+	{
+		vec3f r(0,0,0);
+		for (size_t k = 0; k < w.size(); ++k)
+		{
+			const std::array<double,12> &M = S.ctx->poses[s][w[k].bone];
+			double c = w[k].weight;
+			r.x += c * (M[0]*p.x + M[1]*p.y + M[2]*p.z + M[3]);
+			r.y += c * (M[4]*p.x + M[5]*p.y + M[6]*p.z + M[7]);
+			r.z += c * (M[8]*p.x + M[9]*p.y + M[10]*p.z + M[11]);
+		}
+		return r;
+	}
+
+	// Canonical weight list: sorted by bone, same bone merged, zeros dropped.
+	std::vector<Influence> skin_canonical(const std::vector<Influence> &w)
+	{
+		std::vector<Influence> s(w);
+		std::sort(s.begin(), s.end(),
+			[](const Influence &a, const Influence &b) { return a.bone < b.bone; });
+		std::vector<Influence> out;
+		for (size_t k = 0; k < s.size(); ++k)
+		{
+			if (!out.empty() && out.back().bone == s[k].bone)
+				out.back().weight += s[k].weight;
+			else
+				out.push_back(s[k]);
+		}
+		size_t wn = 0;
+		for (size_t k = 0; k < out.size(); ++k)
+			if (out[k].weight != 0.0) out[wn++] = out[k];
+		out.resize(wn);
+		return out;
+	}
+
+	// Mass averaged merge of two clusters' weights (each original
+	// vertex has mass 1, so cluster mass is its member count).
+	std::vector<Influence> skin_merge_weights(const std::vector<Influence> &a, double ma,
+	                                          const std::vector<Influence> &b, double mb)
+	{
+		double tot = ma + mb;
+		std::vector<Influence> out;
+		size_t i = 0, j = 0;
+		while (i < a.size() && j < b.size())
+		{
+			if (a[i].bone < b[j].bone)      { out.push_back(a[i]); out.back().weight *= ma/tot; ++i; }
+			else if (b[j].bone < a[i].bone) { out.push_back(b[j]); out.back().weight *= mb/tot; ++j; }
+			else
+			{
+				Influence f; f.bone = a[i].bone;
+				f.weight = (a[i].weight*ma + b[j].weight*mb)/tot;
+				out.push_back(f); ++i; ++j;
+			}
+		}
+		while (i < a.size()) { out.push_back(a[i]); out.back().weight *= ma/tot; ++i; }
+		while (j < b.size()) { out.push_back(b[j]); out.back().weight *= mb/tot; ++j; }
+		size_t wn = 0;
+		for (size_t k = 0; k < out.size(); ++k)
+			if (out[k].weight != 0.0) out[wn++] = out[k];
+		out.resize(wn);
+		return out;
+	}
+
+	// Validate the skin context and the public mesh before anything is
+	// modified. Throws std::invalid_argument on any structural problem,
+	// non-finite value, invalid pose/weight or negative displacement cap.
+	void skin_validate(SkinContext *ctx)
+	{
+		size_t nv = vertices.size();
+		if (ctx->weights.size() != nv)
+			throw std::invalid_argument("skin: weights must match vertex count");
+		size_t np = ctx->poses.size();
+		if (np < 1 || np > 8)
+			throw std::invalid_argument("skin: need 1..8 poses");
+		size_t nb = ctx->poses[0].size();
+		if (nb < 1 || nb > 64)
+			throw std::invalid_argument("skin: need 1..64 bones");
+		for (size_t s = 0; s < np; ++s)
+		{
+			if (ctx->poses[s].size() != nb)
+				throw std::invalid_argument("skin: poses disagree on bone count");
+			for (size_t b = 0; b < nb; ++b)
+			{
+				const std::array<double,12> &M = ctx->poses[s][b];
+				for (int k = 0; k < 12; ++k)
+					if (!std::isfinite(M[k]))
+						throw std::invalid_argument("skin: non-finite bone matrix");
+				double det = M[0]*(M[5]*M[10]-M[6]*M[9])
+				           - M[1]*(M[4]*M[10]-M[6]*M[8])
+				           + M[2]*(M[4]*M[ 9]-M[5]*M[8]);
+				if (det == 0.0)
+					throw std::invalid_argument("skin: singular bone matrix");
+			}
+		}
+		if (!std::isfinite(ctx->max_displacement) || ctx->max_displacement < 0.0)
+			throw std::invalid_argument("skin: bad max_displacement");
+		for (size_t i = 0; i < nv; ++i)
+		{
+			const vec3f &p = vertices[i].p;
+			if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+				throw std::invalid_argument("skin: non-finite vertex position");
+			const std::vector<Influence> &w = ctx->weights[i];
+			double sum = 0.0;
+			for (size_t k = 0; k < w.size(); ++k)
+			{
+				if (w[k].bone < 0 || (size_t)w[k].bone >= nb)
+					throw std::invalid_argument("skin: bone index out of range");
+				if (!std::isfinite(w[k].weight) || w[k].weight < 0.0)
+					throw std::invalid_argument("skin: invalid weight");
+				sum += w[k].weight;
+			}
+			if (std::fabs(sum - 1.0) > 1e-10)
+				throw std::invalid_argument("skin: weights must sum to 1");
+		}
+		for (size_t i = 0; i < triangles.size(); ++i)
+			for (int j = 0; j < 3; ++j)
+				if (triangles[i].v[j] < 0 || (size_t)triangles[i].v[j] >= nv)
+					throw std::invalid_argument("skin: triangle index out of range");
+		// every input face must keep positive area in every pose
+		for (size_t s = 0; s < np; ++s)
+		{
+			std::vector<vec3f> posed(nv);
+			for (size_t i = 0; i < nv; ++i)
+			{
+				vec3f r(0,0,0);
+				const std::vector<Influence> &w = ctx->weights[i];
+				for (size_t k = 0; k < w.size(); ++k)
+				{
+					vec3f q = skin_apply(ctx->poses[s][w[k].bone], vertices[i].p);
+					r.x += w[k].weight*q.x; r.y += w[k].weight*q.y; r.z += w[k].weight*q.z;
+				}
+				posed[i] = r;
+			}
+			for (size_t i = 0; i < triangles.size(); ++i)
+			{
+				const Triangle &t = triangles[i];
+				vec3f n; n.cross(posed[t.v[1]]-posed[t.v[0]], posed[t.v[2]]-posed[t.v[0]]);
+				if (!(n.length() > 0.0))
+					throw std::invalid_argument("skin: degenerate posed face");
+			}
+		}
+	}
+
+	// Build per-call skin state: canonical weights, singleton source
+	// clusters, original skinned positions and the original per-pose
+	// plane quadrics collected per vertex from its incident faces.
+	void skin_init(SkinState &S, SkinContext *ctx)
+	{
+		S.ctx = ctx;
+		S.nposes = ctx->poses.size();
+		S.nbones = ctx->poses[0].size();
+		S.norig = vertices.size();
+		S.maxd = ctx->max_displacement;
+		S.cw.assign(S.norig, std::vector<Influence>());
+		for (size_t i = 0; i < S.norig; ++i)
+			S.cw[i] = skin_canonical(ctx->weights[i]);
+		S.members.assign(S.norig, std::vector<int>(1, 0));
+		for (size_t i = 0; i < S.norig; ++i)
+			S.members[i][0] = (int)i;
+		S.qpose.assign(S.norig, std::vector<SymetricMatrix>(S.nposes, SymetricMatrix(0.0)));
+		S.posed.assign(S.nposes, std::vector<vec3f>(S.norig));
+		for (size_t s = 0; s < S.nposes; ++s)
+			for (size_t i = 0; i < S.norig; ++i)
+				S.posed[s][i] = skin_point(S, S.cw[i], s, vertices[i].p);
+		for (size_t i = 0; i < triangles.size(); ++i)
+		{
+			Triangle &t = triangles[i];
+			if (t.deleted) continue;
+			for (size_t s = 0; s < S.nposes; ++s)
+			{
+				vec3f q0 = S.posed[s][t.v[0]];
+				vec3f q1 = S.posed[s][t.v[1]];
+				vec3f q2 = S.posed[s][t.v[2]];
+				vec3f n; n.cross(q1-q0, q2-q0);
+				n.normalize();
+				SymetricMatrix Q(n.x, n.y, n.z, -n.dot(q0));
+				for (int j = 0; j < 3; ++j)
+					S.qpose[t.v[j]][s] = S.qpose[t.v[j]][s] + Q;
+			}
+		}
+	}
+
+	// Admissibility of one candidate rest position for the merged
+	// cluster of (i0,i1) under merged weights W with per-pose affines A.
+	bool skin_candidate_ok(int i0, int i1, const std::vector<Influence> &W,
+	                       const std::vector<std::array<double,12> > &A, const vec3f &p)
+	{
+		SkinState &S = *skin_state;
+		// cumulative displacement: the new representative must stay close
+		// to every original member's skinned position in every pose
+		double limit = S.maxd + 1e-9 * (1.0 + S.maxd);
+		for (int e = 0; e < 2; ++e)
+		{
+			const std::vector<int> &mem = S.members[e ? i1 : i0];
+			for (size_t k = 0; k < mem.size(); ++k)
+				for (size_t s = 0; s < S.nposes; ++s)
+				{
+					vec3f d = skin_apply(A[s], p) - S.posed[s][mem[k]];
+					if (d.length() > limit) return false;
+				}
+		}
+		// per-pose orientation of surviving affected faces
+		for (int e = 0; e < 2; ++e)
+		{
+			int im = e ? i1 : i0; // moving vertex
+			int io = e ? i0 : i1; // other endpoint (face removed if shared)
+			Vertex &v = vertices[im];
+			for (int k = 0; k < v.tcount; ++k)
+			{
+				Ref &r = refs[v.tstart+k];
+				Triangle &t = triangles[r.tid];
+				if (t.deleted) continue;
+				if (t.v[0]==io || t.v[1]==io || t.v[2]==io) continue; // removed by collapse
+				for (size_t s = 0; s < S.nposes; ++s)
+				{
+					vec3f q[3];
+					for (int c = 0; c < 3; ++c)
+						q[c] = skin_point(S, S.cw[t.v[c]], s, vertices[t.v[c]].p);
+					vec3f n0; n0.cross(q[1]-q[0], q[2]-q[0]);
+					q[r.tvertex] = skin_apply(A[s], p);
+					vec3f n1; n1.cross(q[1]-q[0], q[2]-q[0]);
+					if (!(n1.length() > 0.0)) return false; // must stay non-degenerate
+					if (!(n0.dot(n1) > 0.0)) return false;  // must not flip
+				}
+			}
+		}
+		(void)W;
+		return true;
+	}
+
+	// Skinned edge cost: merged weights, per-pose pull-back of the
+	// accumulated original quadrics, best admissible candidate.
+	// Returns DBL_MAX when no candidate is admissible.
+	double skin_calculate_error(int id_v1, int id_v2, vec3f &p_result)
+	{
+		SkinState &S = *skin_state;
+		size_t np = S.nposes;
+		std::vector<Influence> W = skin_merge_weights(
+			S.cw[id_v1], (double)S.members[id_v1].size(),
+			S.cw[id_v2], (double)S.members[id_v2].size());
+		// per-pose skinning affine map of the merged cluster
+		std::vector<std::array<double,12> > A(np);
+		for (size_t s = 0; s < np; ++s)
+		{
+			for (int k = 0; k < 12; ++k) A[s][k] = 0.0;
+			for (size_t k = 0; k < W.size(); ++k)
+			{
+				const std::array<double,12> &M = S.ctx->poses[s][W[k].bone];
+				for (int c = 0; c < 12; ++c) A[s][c] += W[k].weight * M[c];
+			}
+		}
+		// pull the accumulated posed quadrics back into rest space
+		SymetricMatrix Tq(0.0);
+		for (size_t s = 0; s < np; ++s)
+		{
+			SymetricMatrix Qs = S.qpose[id_v1][s] + S.qpose[id_v2][s];
+			double q[4][4];
+			q[0][0]=Qs[0]; q[0][1]=q[1][0]=Qs[1]; q[0][2]=q[2][0]=Qs[2]; q[0][3]=q[3][0]=Qs[3];
+	                     q[1][1]=Qs[4]; q[1][2]=q[2][1]=Qs[5]; q[1][3]=q[3][1]=Qs[6];
+	                                    q[2][2]=Qs[7]; q[2][3]=q[3][2]=Qs[8];
+	                                                       q[3][3]=Qs[9];
+			// columns of the 4x4 homogeneous map G = [[L,t],[0,1]]
+			const std::array<double,12> &As = A[s];
+			double g[4][4];
+			for (int c = 0; c < 3; ++c)
+			{
+				g[c][0] = As[c]; g[c][1] = As[4+c]; g[c][2] = As[8+c]; g[c][3] = 0.0;
+			}
+			g[3][0] = As[3]; g[3][1] = As[7]; g[3][2] = As[11]; g[3][3] = 1.0;
+			double qg[4][4]; // qg[c] = Q * g[c]
+			for (int c = 0; c < 4; ++c)
+				for (int r = 0; r < 4; ++r)
+					qg[c][r] = q[r][0]*g[c][0] + q[r][1]*g[c][1] + q[r][2]*g[c][2] + q[r][3]*g[c][3];
+			static const int idx[4][4] = {{0,1,2,3},{1,4,5,6},{2,5,7,8},{3,6,8,9}};
+			double tt[10];
+			for (int k = 0; k < 10; ++k) tt[k] = 0.0;
+			for (int r = 0; r < 4; ++r)
+				for (int c = r; c < 4; ++c)
+					tt[idx[r][c]] += g[r][0]*qg[c][0] + g[r][1]*qg[c][1]
+					               + g[r][2]*qg[c][2] + g[r][3]*qg[c][3];
+			Tq += SymetricMatrix(tt[0],tt[1],tt[2],tt[3],tt[4],tt[5],tt[6],tt[7],tt[8],tt[9]);
+		}
+		// candidate positions: both current endpoints, midpoint, and the
+		// unique minimizer when the pulled-back 3x3 system is nonsingular
+		vec3f cands[4];
+		int nc = 0;
+		vec3f p1 = vertices[id_v1].p, p2 = vertices[id_v2].p;
+		cands[nc++] = p1;
+		cands[nc++] = p2;
+		cands[nc++] = (p1+p2)/2;
+		double det = Tq.det(0, 1, 2, 1, 4, 5, 2, 5, 7);
+		if ( det != 0 )
+		{
+			vec3f po;
+			po.x = -1/det*(Tq.det(1, 2, 3, 4, 5, 6, 5, 7 , 8));
+			po.y =  1/det*(Tq.det(0, 2, 3, 1, 5, 6, 2, 7 , 8));
+			po.z = -1/det*(Tq.det(0, 1, 3, 1, 4, 6, 2, 5 , 8));
+			cands[nc++] = po;
+		}
+		double best = DBL_MAX;
+		vec3f bestp(0,0,0);
+		for (int k = 0; k < nc; ++k)
+		{
+			if (!skin_candidate_ok(id_v1, id_v2, W, A, cands[k])) continue;
+			double e = vertex_error(Tq, cands[k].x, cands[k].y, cands[k].z);
+			if (e < best || (e == best &&
+				(cands[k].x < bestp.x ||
+				(cands[k].x == bestp.x && (cands[k].y < bestp.y ||
+				(cands[k].y == bestp.y && cands[k].z < bestp.z))))))
+			{
+				best = e; bestp = cands[k];
+			}
+		}
+		if (best == DBL_MAX) return DBL_MAX; // no admissible candidate
+		p_result = bestp;
+		return best;
+	}
+
+	// Book-keeping for one accepted collapse: merge sources, weights
+	// and posed quadrics into i0 and record the collapse.
+	void skin_accept(int i0, int i1, const vec3f &p, double cost)
+	{
+		SkinState &S = *skin_state;
+		S.cw[i0] = skin_merge_weights(
+			S.cw[i0], (double)S.members[i0].size(),
+			S.cw[i1], (double)S.members[i1].size());
+		std::vector<int> merged;
+		std::merge(S.members[i0].begin(), S.members[i0].end(),
+		           S.members[i1].begin(), S.members[i1].end(),
+		           std::back_inserter(merged));
+		S.members[i0].swap(merged);
+		S.members[i1].clear(); // i1 is absorbed; its cluster no longer exists
+		for (size_t s = 0; s < S.nposes; ++s)
+			S.qpose[i0][s] = S.qpose[i0][s] + S.qpose[i1][s];
+		SkinCollapse c;
+		c.sources.assign(S.members[i0].begin(), S.members[i0].end());
+		c.rest_position[0] = p.x;
+		c.rest_position[1] = p.y;
+		c.rest_position[2] = p.z;
+		c.cost = cost;
+		S.ctx->accepted.push_back(c);
+	}
+
 	//
 	// Main simplification function
 	//
@@ -342,12 +730,26 @@ namespace Simplify
 	//                 more iterations yield higher quality
 	//
 
-	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false)
+	void simplify_mesh(int target_count, double agressiveness=7, bool verbose=false, SkinContext* skin=nullptr)
 	{
+		SkinState skin_state_local;
+		if (skin)
+		{
+			// reject invalid input before touching the public mesh or context
+			skin_validate(skin);
+			skin->accepted.clear();
+			skin->original_to_vertex.clear();
+		}
 		// init
 		loopi(0,triangles.size())
 		{
 			triangles[i].deleted=0;
+		}
+		SkinStateGuard skin_guard(&skin_state);
+		if (skin)
+		{
+			skin_init(skin_state_local, skin);
+			skin_state = &skin_state_local;
 		}
 
 		// main iteration loop
@@ -400,7 +802,8 @@ namespace Simplify
 
 					// Compute vertex to collapse to
 					vec3f p;
-					calculate_error(i0,i1,p);
+					double cerr = calculate_error(i0,i1,p);
+					if( skin_state && cerr == DBL_MAX ) continue; // no admissible candidate
 					deleted0.resize(v0.tcount); // normals temporarily
 					deleted1.resize(v1.tcount); // normals temporarily
 					// don't remove if flipped
@@ -417,6 +820,7 @@ namespace Simplify
 					// not flipped, so remove edge
 					v0.p=p;
 					v0.q=v1.q+v0.q;
+					if( skin_state ) skin_accept(i0,i1,p,cerr);
 					int tstart=refs.size();
 
 					update_triangles(i0,v0,deleted0,deleted_triangles);
@@ -760,6 +1164,23 @@ namespace Simplify
 			Triangle &t=triangles[i];
 			loopj(0,3)t.v[j]=vertices[t.v[j]].tstart;
 		}
+		if ( skin_state )
+		{
+			// map results back: weights per final vertex and, for every
+			// original vertex, its final representative (-1 when the
+			// whole cluster is unused by surviving faces)
+			SkinState &S = *skin_state;
+			std::vector<std::vector<Influence> > nw(dst);
+			S.ctx->original_to_vertex.assign(S.norig, -1);
+			for (size_t i = 0; i < S.norig; ++i)
+			{
+				int ni = vertices[i].tcount ? vertices[i].tstart : -1;
+				if (ni >= 0) nw[ni] = S.cw[i];
+				for (size_t k = 0; k < S.members[i].size(); ++k)
+					S.ctx->original_to_vertex[(size_t)S.members[i][k]] = ni;
+			}
+			S.ctx->weights = nw;
+		}
 		vertices.resize(dst);
 	}
 
@@ -775,6 +1196,8 @@ namespace Simplify
 
 	double calculate_error(int id_v1, int id_v2, vec3f &p_result)
 	{
+		if ( skin_state )
+			return skin_calculate_error(id_v1, id_v2, p_result);
 		// compute interpolated vertex
 
 		SymetricMatrix q = vertices[id_v1].q + vertices[id_v2].q;
