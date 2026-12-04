@@ -1,0 +1,8 @@
+{
+  "name": "tingle-workbench",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "jsdom": "22.1.0"
+  }
+}
