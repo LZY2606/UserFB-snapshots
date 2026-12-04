@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>人工翻纸打印会话</title>
+  <link rel="stylesheet" href="/console.css">
+</head>
+<body>
+  <header class="masthead">
+    <div>
+      <h1>人工翻纸打印会话</h1>
+      <p class="sub">旧打印机 · 正反面人工翻纸 · 逐面确认 · 断连不重发</p>
+    </div>
+    <div class="serverline">
+      <span id="connection" class="pill pill-idle">连接中…</span>
+      <span id="serverclock" class="muted"></span>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <main class="layout">
+    <aside class="panel sidebar">
+      <h2>开新会话</h2>
+      <form id="createForm">
+        <label for="sheetInput">纸张清单（每行一张纸：s1、s2… 或 s1:s1-front:s1-back）</label>
+        <textarea id="sheetInput" rows="4" spellcheck="false" placeholder="s1&#10;s2&#10;s3"></textarea>
+        <div class="stack">
+          <label class="check"><input type="checkbox" id="autoAck" checked> 打印机自动回执</label>
+          <label class="check">回执延迟(ms) <input type="number" id="latency" min="0" step="10" value="700" class="narrow"></label>
+        </div>
+        <button type="submit" class="primary wide">开始会话</button>
+      </form>
+      <p class="hint">只接收排好版的正/反面 ID 清单，不拼版、不处理 PDF。</p>
+      <h2 class="sessions-title">本机会话（含已结束）</h2>
+      <div id="sessionList" class="session-list"></div>
+    </aside>
+
+    <section class="panel mainpanel" id="sessionPanel">
+      <div class="empty" id="emptyState">
+        <div class="empty-mark">▤</div>
+        <p>还没有打开的会话。</p>
+        <p class="muted">在左侧输入纸张清单，或点击一个未结束的会话继续。</p>
+      </div>
+
+      <div id="sessionView" hidden>
+        <div class="session-head">
+          <div>
+            <h2 id="sessionTitle"></h2>
+            <p class="sub" id="sessionMeta"></p>
+          </div>
+          <div class="session-actions">
+            <button id="startBtn" class="primary">开始送正面</button>
+            <button id="sendNextBtn">手动送下一面</button>
+            <button id="flipBtn" class="accent">已人工翻纸，送背面</button>
+            <button id="cancelBtn" class="danger">取消</button>
+          </div>
+        </div>
+
+        <div class="link-bar card">
+          <div>
+            <strong>打印机连接</strong>
+            <span class="muted small">断连时已发出未回执的纸面转为不确定；重连不会自动重发。</span>
+          </div>
+          <div class="acts">
+            <button id="disconnectBtn" class="danger">模拟断连</button>
+            <button id="reconnectBtn">重新连接</button>
+          </div>
+        </div>
+
+        <ol class="phase-strip" id="phaseStrip">
+          <li data-phase="printing-fronts">送正面</li>
+          <li data-phase="await-flip">等待人工翻纸</li>
+          <li data-phase="printing-backs">送背面（反序）</li>
+          <li data-phase="completed">完成</li>
+        </ol>
+
+        <div class="phase-banner" id="phaseBanner"></div>
+
+        <div class="counters" id="counters"></div>
+
+        <h3>纸面账本 <span class="muted">（每张纸的两面，与送纸顺序一致）</span></h3>
+        <div class="sheets" id="sheets"></div>
+
+        <section class="uncertain-box" id="uncertainBox" hidden>
+          <h3>需要人工判断：已发出但未收到确认</h3>
+          <p class="hint">断连后的纸面不会自动重发，也不会自动算成功。请对照打印机实际出纸选择。</p>
+          <div id="uncertainList" class="uncertain-list"></div>
+        </section>
+
+        <div class="two-col">
+          <section class="ledger card">
+            <h3>打印机纸面计数 <span class="tag">物理出纸</span></h3>
+            <p class="hint">模拟器实际打印的纸面，与应用记账相互独立。</p>
+            <dl id="printerCounts" class="count-list"></dl>
+            <p class="muted small">人工翻纸次数、断连与重印、重复回执都在下方留存。</p>
+          </section>
+          <section class="ledger card">
+            <h3>应用确认记账 <span class="tag">会话账本</span></h3>
+            <p class="hint">发送与收到确认分开计；不确定不计入已确认。</p>
+            <dl id="appCounts" class="count-list"></dl>
+            <p class="muted small">已确认 ≠ 已发送：两者仅通过回执产生联系。</p>
+          </section>
+        </div>
+
+        <section class="card comparison">
+          <h3>对照 <span class="muted">（物理出纸 / 应用记账）</span></h3>
+          <dl id="comparison" class="count-list"></dl>
+        </section>
+
+        <section class="card printer-controls">
+          <h3>本地打印机模拟器 <span id="printerStatus" class="pill"></span></h3>
+          <div class="controls">
+            <button data-printer="pause">暂停打印机</button>
+            <button data-printer="resume">恢复打印机</button>
+            <button data-printer="flush">立即投递所有待回执</button>
+            <button data-printer="replay-page" class="accent">重复打印最后一面</button>
+            <button data-printer="reissue-receipt">重复发同一回执</button>
+            <button data-printer="late-receipt">补发一次旧尝试回执</button>
+          </div>
+          <p class="hint">暂停：纸面排队直到恢复。断开：未送达回执丢失，不会补发。</p>
+        </section>
+
+        <section class="card attempt-log">
+          <h3>发送尝试与回执 <span class="muted">（旧尝试的迟到回执被拒绝，并留痕）</span></h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>尝试#</th><th>纸面</th><th>页码</th><th>发送</th><th>状态</th><th>回执</th></tr>
+              </thead>
+              <tbody id="attemptRows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card event-log">
+          <h3>事件流水 <span class="muted">（确认、不确定、取消、被拒回执都留痕）</span></h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>时间</th><th>事件</th><th>细节</th></tr></thead>
+              <tbody id="eventRows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script src="/console.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "manual-duplex-print-session",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local print-session service for manual duplex printing on an old printer",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node task_support/run-checks.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
