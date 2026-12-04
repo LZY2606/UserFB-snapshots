@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Constraint-aware Dock Spawn Workspace</title>
+<link rel="stylesheet" href="../assets/css/dock-manager.css" />
+<style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100%; }
+    #toolbar { padding: 8px 10px; background: #1f2933; color: #e4e7eb; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    #toolbar button { padding: 5px 10px; cursor: pointer; }
+    #dock { position: relative; flex: 1; min-height: 0; background: #cbd2d9; }
+    #bottom { height: 190px; display: flex; gap: 8px; padding: 8px; background: #f5f7fa; }
+    #stateBox { flex: 1; font-family: ui-monospace, monospace; font-size: 11px; resize: none; }
+    #log { width: 320px; font-family: ui-monospace, monospace; font-size: 11px; overflow: auto; background: #102a43; color: #bcccdc; padding: 6px; }
+    .panel-content-body { padding: 10px; color: #243b53; }
+    .hint { opacity: .8; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+    <div id="toolbar">
+        <strong>Constrained docking</strong>
+        <button id="btnSave">Save state</button>
+        <button id="btnRestore">Restore state</button>
+        <button id="btnShrink">Shrink workspace</button>
+        <button id="btnGrow">Grow workspace</button>
+        <button id="btnFloat">Float "Console"</button>
+        <span class="hint">Drag a floating panel's title bar onto the dock wheel to see a solved preview; an infeasible target shows no highlight.</span>
+    </div>
+    <div id="dock"></div>
+    <div id="bottom">
+        <textarea id="stateBox" placeholder="Saved state appears here; edit it and press Restore (invalid/ infeasible JSON is rejected)."></textarea>
+        <div id="log"></div>
+    </div>
+</div>
+
+<!-- Panel content elements -->
+<div id="editorPanel" caption="Editor"><div class="panel-content-body">Editor document. This is the document manager tab area.</div></div>
+<div id="propertiesPanel" caption="Properties"><div class="panel-content-body">Properties panel with a minimum width so it can never collapse to a sliver.</div></div>
+<div id="outlinePanel" caption="Outline"><div class="panel-content-body">Outline panel, stacked vertically under Properties.</div></div>
+<div id="consolePanel" caption="Console"><div class="panel-content-body">Console. Float this panel and drag it over the workspace to try the dock wheel.</div></div>
+
+<script src="../dist/dockspawn.js"></script>
+<script>
+(function () {
+    var dockElement = document.getElementById('dock');
+    dockElement.style.width = '100%';
+    dockElement.style.height = '100%';
+
+    var manager = new dockspawn.DockManager(dockElement);
+    manager.initialize();
+
+    var logEl = document.getElementById('log');
+    function log(message) {
+        var line = document.createElement('div');
+        line.textContent = '• ' + message;
+        logEl.appendChild(line);
+        logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    manager.addLayoutListener({
+        onDock: function (mgr, node) {
+            var id = node.container.elementContent ? node.container.elementContent.id : node.container.name;
+            log('onDock: ' + id);
+        },
+        onUndock: function (mgr, node) {
+            var id = node.container.elementContent ? node.container.elementContent.id : node.container.name;
+            log('onUndock: ' + id);
+        }
+    });
+
+    function panel(id) {
+        var element = document.getElementById(id);
+        return new dockspawn.PanelContainer(element, manager, id);
+    }
+
+    var editor = panel('editorPanel');
+    var properties = panel('propertiesPanel');
+    var outline = panel('outlinePanel');
+    var consolePanel = panel('consolePanel');
+
+    // Build a three-level mixed tree.
+    manager.dockFill(manager.context.model.rootNode, editor);
+    manager.dockRight(manager.context.model.rootNode, properties);
+    manager.dockDown(manager._findNodeFromContainer(properties), outline);
+
+    // Outer-frame constraints keyed by the content element id. The console
+    // starts floating, so its constraint does not disturb the current tree.
+    var constraintsApplied = manager.setConstraints({
+        editorPanel:     { minWidth: 320, minHeight: 200, maxWidth: 1400 },
+        propertiesPanel: { minWidth: 240, maxWidth: 520, minHeight: 160 },
+        outlinePanel:    { minWidth: 240, maxWidth: 520, minHeight: 140 },
+        consolePanel:    { minWidth: 220, minHeight: 140, maxWidth: 700 }
+    });
+    log('setConstraints applied: ' + constraintsApplied);
+
+    // Preference weights are ratios, never clamped pixels.
+    var rootNode = manager.context.model.rootNode;
+    if (rootNode.container.containerType === 'horizontal')
+        manager.setSplitWeights(rootNode, [3, 1]);
+
+    // Keep the manager sized to its rendered element.
+    function fit() {
+        var rect = dockElement.getBoundingClientRect();
+        var ok = manager.resize(Math.round(rect.width), Math.round(rect.height));
+        if (!ok) log('resize rejected: current constraints cannot fit the workspace');
+    }
+    window.addEventListener('resize', fit);
+    fit();
+
+    var consoleDialog = null;
+    document.getElementById('btnFloat').addEventListener('click', function () {
+        if (consoleDialog) return;
+        // Undock first if it is currently in the tree.
+        var node = manager.context.model.rootNode;
+        var existing = findPanelNode(node, consolePanel);
+        if (existing && existing.parent)
+            manager.requestUndockToDialog(consolePanel,
+                { clientX: 120, clientY: 120, pageX: 120, pageY: 120 }, { x: 0, y: 0 });
+        consoleDialog = consolePanel.floatingDialog || new dockspawn.Dialog(consolePanel, manager);
+        consoleDialog.setPosition(160, 120);
+        log('Console is now floating');
+    });
+
+    function findPanelNode(node, container) {
+        if (node.container === container) return node;
+        for (var i = 0; i < node.children.length; i++) {
+            var found = findPanelNode(node.children[i], container);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    document.getElementById('btnSave').addEventListener('click', function () {
+        var json = manager.saveState();
+        document.getElementById('stateBox').value = json;
+        log('State saved (version 1, preference weights only)');
+    });
+
+    document.getElementById('btnRestore').addEventListener('click', function () {
+        var json = document.getElementById('stateBox').value;
+        var ok = manager.loadState(json);
+        log(ok ? 'State restored and re-solved at current size'
+               : 'Restore rejected: malformed, duplicate/unknown id, bad weights or infeasible');
+        fit();
+    });
+
+    var grown = true;
+    document.getElementById('btnShrink').addEventListener('click', function () {
+        dockElement.style.flex = '0 0 46%';
+        grown = false;
+        fit();
+        log('Workspace shrunk; constraints clamp the panels');
+    });
+    document.getElementById('btnGrow').addEventListener('click', function () {
+        dockElement.style.flex = '1';
+        grown = true;
+        fit();
+        log('Workspace grown; preference weights are reapplied');
+    });
+
+    log('Workspace ready. Try Save, Shrink/Grow and the floating Console.');
+})();
+</script>
+</body>
+</html>
