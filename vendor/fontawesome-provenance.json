@@ -1,0 +1,40 @@
+{
+  "name": "@fortawesome/fontawesome-free",
+  "version": "7.0.1",
+  "url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.0.1.tgz",
+  "archive_sha256": "d36076935f0132e83f8270ca827dd75afc0ef3c29176fe7cc570a1197b46ca71",
+  "integrity": "sha512-RLmb9U6H2rJDnGxEqXxzy7ANPrQz7WK2/eTjdZqyU9uRU5W+FkAec9uU5gTYzFBH7aoXIw2WTJSCJR4KPlReQw==",
+  "license": "MIT code, OFL-1.1 fonts, CC-BY-4.0 icons; see LICENSE.txt",
+  "files": [
+    {
+      "path": "vendor/fontawesome/css/all.min.css",
+      "upstream_path": "package/css/all.min.css",
+      "sha256": "f6c5904966ef29cecdbc1d8d87240ac0fd595532db6475143e0e220924c688d0"
+    },
+    {
+      "path": "vendor/fontawesome/LICENSE.txt",
+      "upstream_path": "package/LICENSE.txt",
+      "sha256": "329f24fdba0c57714d7d202d30a74767feac6907685ee24f0abbf1bd47581a07"
+    },
+    {
+      "path": "vendor/fontawesome/webfonts/fa-brands-400.woff2",
+      "upstream_path": "package/webfonts/fa-brands-400.woff2",
+      "sha256": "34ce05b1507e4f0f9d3108eb397855d72fbc8cfad6fb93ae8af1716fb312f59e"
+    },
+    {
+      "path": "vendor/fontawesome/webfonts/fa-regular-400.woff2",
+      "upstream_path": "package/webfonts/fa-regular-400.woff2",
+      "sha256": "a4b951c0f582686a6b73f4e0ec29dbd7437daa7e26a512d8015b74d9ec798ea6"
+    },
+    {
+      "path": "vendor/fontawesome/webfonts/fa-solid-900.woff2",
+      "upstream_path": "package/webfonts/fa-solid-900.woff2",
+      "sha256": "ff6d96ef6f1b29124a8daa657809d480d7278401ab16320fdb3edf0b658d6492"
+    },
+    {
+      "path": "vendor/fontawesome/webfonts/fa-v4compatibility.woff2",
+      "upstream_path": "package/webfonts/fa-v4compatibility.woff2",
+      "sha256": "bf8814728ae830c49c1a424519737912526396d5b6ece2aecf2cbb919f10be10"
+    }
+  ]
+}
