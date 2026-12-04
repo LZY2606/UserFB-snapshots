@@ -1,0 +1,5 @@
+# Fixed runtime code and DOM fixtures ship with this workspace.
+!vendor/
+!vendor/**
+!testdata/
+!testdata/**
