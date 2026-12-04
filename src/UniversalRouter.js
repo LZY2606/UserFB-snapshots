@@ -11,6 +11,8 @@ import pathToRegexp from 'path-to-regexp'
 import matchRoute from './matchRoute'
 import resolveRoute from './resolveRoute'
 import isChildRoute from './isChildRoute'
+import loadNavigation from './loadNavigation'
+import { redirect } from './redirect'
 
 class UniversalRouter {
   constructor(routes, options = {}) {
@@ -22,8 +24,23 @@ class UniversalRouter {
     this.errorHandler = options.errorHandler
     this.resolveRoute = options.resolveRoute || resolveRoute
     this.context = { router: this, ...options.context }
-    this.root = Array.isArray(routes) ? { path: '', children: routes, parent: null } : routes
+    this.virtualRoot = Array.isArray(routes)
+    this.root = this.virtualRoot ? { path: '', children: routes, parent: null } : routes
     this.root.parent = null
+  }
+
+  /**
+   * Load the page data for `pathname` without running route actions.
+   *
+   * Resolves the first complete leaf branch in declaration-order DFS and
+   * runs each layer's optional async `load(context, params)` outer-to-inner.
+   * Returns `{ pathname, matches }` where `matches` is outer-to-inner and each
+   * item is `{ route, params, data }` (the constructor-generated virtual
+   * root is excluded). A `redirect(to)` returned by a load restarts matching
+   * at the normalized destination, reusing the identical parameter prefix.
+   */
+  load(pathname) {
+    return loadNavigation(this, pathname)
   }
 
   resolve(pathnameOrContext) {
@@ -87,5 +104,7 @@ class UniversalRouter {
 }
 
 UniversalRouter.pathToRegexp = pathToRegexp
+UniversalRouter.redirect = redirect
 
+export { redirect }
 export default UniversalRouter
