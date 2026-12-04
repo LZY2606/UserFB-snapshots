@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EaselJS SelectionDrag 示例 · 嵌套组吸附拖动</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --panel: #131c2e;
+    --panel-2: #1b2740;
+    --line: #2b3a5c;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --accent: #60a5fa;
+    --ok: #34d399;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: radial-gradient(1200px 700px at 30% -10%, #16233f 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 18px; max-width: 980px; }
+  .layout { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .canvas-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  }
+  #canvas {
+    display: block;
+    width: 960px;
+    height: 600px;
+    max-width: 100%;
+    border-radius: 8px;
+    background:
+      linear-gradient(rgba(96,165,250,.07) 1px, transparent 1px) 0 0 / 40px 40px,
+      linear-gradient(90deg, rgba(96,165,250,.07) 1px, transparent 1px) 0 0 / 40px 40px,
+      #0d1526;
+    touch-action: none;
+    cursor: default;
+  }
+  .panel {
+    width: 320px;
+    min-width: 280px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  }
+  .panel h2 { font-size: 15px; margin: 0 0 10px; }
+  .status-box {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    min-height: 74px;
+  }
+  #drag-state { font-weight: 700; margin-bottom: 4px; }
+  #drag-state.active { color: var(--ok); }
+  #delta-status { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #lock-status { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .lock-row {
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 12.5px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,.03);
+  }
+  .lock-row.free { color: var(--muted); }
+  .lock-row.x { border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.08); }
+  .lock-row.y { border-color: rgba(244,114,182,.55); background: rgba(244,114,182,.08); }
+  .buttons { display: flex; gap: 10px; margin: 14px 0 10px; }
+  button {
+    flex: 1;
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 0;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: transform .05s ease, background .15s ease, border-color .15s ease;
+  }
+  button:hover:not(:disabled) { background: #243357; border-color: var(--accent); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .depth { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+  .hint {
+    color: var(--muted);
+    font-size: 12.5px;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .hint code { color: #c7d7f5; background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 5px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .swatch { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+</style>
+</head>
+<body>
+<h1>EaselJS SelectionDrag · 嵌套组选区拖动与导轨吸附</h1>
+<p class="subtitle">
+  直接在画布上拖动 <b>组 A</b> 或 <b>组 B</b>（包括它们内部的嵌套子对象）。
+  选区外包框的 min / center / max 会在 6px 捕获阈值内吸附到彩色导轨的对应特征；
+  锁定后保持同一对特征，未吸附距离超过 14px 才释放。一次完整拖动只产生一条撤销历史，
+  <b>Esc</b> 或 <b>取消</b> 会恢复按下时的快照。
+</p>
+
+<div class="layout">
+  <div class="canvas-card">
+    <canvas id="canvas" width="960" height="600"></canvas>
+  </div>
+
+  <aside class="panel">
+    <h2>控制器状态 snapshot()</h2>
+    <div class="status-box">
+      <div id="drag-state">空闲（未拖动）</div>
+      <div id="delta-status">Δx = 0.0　Δy = 0.0</div>
+      <div id="lock-status"></div>
+    </div>
+
+    <div class="buttons">
+      <button id="undo" type="button">↶ 撤销</button>
+      <button id="redo" type="button">↷ 重做</button>
+    </div>
+    <div class="depth">
+      撤销栈 <b id="undo-count">0</b> 条 · 重做栈 <b id="redo-count">0</b> 条
+    </div>
+
+    <div class="hint">
+      操作提示：
+      <ul style="margin:6px 0 0; padding-left:18px;">
+        <li>按下任意组内对象即可拖动整个选区（祖先去重后只移动顶层组）。</li>
+        <li>青色为竖直导轨（X 轴），粉色为水平导轨（Y 轴）；锁定的导轨会变白加粗。</li>
+        <li>拖动中按 <code>Esc</code> 恢复本次按下前的位置且不入栈。</li>
+        <li>按钮或 <code>drag.undo()/redo()</code> 每次恢复一整条拖动历史。</li>
+      </ul>
+      <div class="legend">
+        <span><i class="swatch" style="background:#22d3ee"></i>X 导轨</span>
+        <span><i class="swatch" style="background:#f472b6"></i>Y 导轨</span>
+        <span><i class="swatch" style="background:#60a5fa"></i>组 A</span>
+        <span><i class="swatch" style="background:#f59e0b"></i>组 B</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- EaselJS / CreateJS source scripts in the task_support loader order -->
+<script src="../src/createjs/utils/extend.js"></script>
+<script src="../src/createjs/utils/promote.js"></script>
+<script src="../src/createjs/utils/indexOf.js"></script>
+<script src="../src/createjs/utils/deprecate.js"></script>
+<script src="../src/easeljs/utils/UID.js"></script>
+<script src="../src/createjs/events/Event.js"></script>
+<script src="../src/createjs/events/EventDispatcher.js"></script>
+<script src="../src/easeljs/events/MouseEvent.js"></script>
+<script src="../src/easeljs/geom/Matrix2D.js"></script>
+<script src="../src/easeljs/geom/DisplayProps.js"></script>
+<script src="../src/easeljs/geom/Point.js"></script>
+<script src="../src/easeljs/geom/Rectangle.js"></script>
+<script src="../src/easeljs/display/Shadow.js"></script>
+<script src="../src/easeljs/display/Graphics.js"></script>
+<script src="../src/easeljs/display/DisplayObject.js"></script>
+<script src="../src/easeljs/display/Container.js"></script>
+<script src="../src/easeljs/display/Stage.js"></script>
+<script src="../src/easeljs/display/Shape.js"></script>
+<script src="../src/easeljs/display/Text.js"></script>
+<script src="../src/easeljs/ui/SelectionDrag.js"></script>
+
+<script>
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('canvas');
+  var stage = new createjs.Stage(canvas);
+  stage.enableDOMEvents(true);
+
+  // ---- decorative background grid (not part of selection or guides) ----
+  var grid = new createjs.Shape();
+  var gg = grid.graphics;
+  gg.setStrokeStyle(1).beginStroke('rgba(148,163,184,0.10)');
+  for (var gx = 0; gx <= 960; gx += 40) { gg.moveTo(gx + 0.5, 0).lineTo(gx + 0.5, 600); }
+  for (var gy = 0; gy <= 600; gy += 40) { gg.moveTo(0, gy + 0.5).lineTo(960, gy + 0.5); }
+  stage.addChild(grid);
+
+  // ---- guides: thin Shape lines with explicit canvas-space bounds ----
+  var guideSpecs = [
+    {label: 'V1 竖线 x=240', vertical: true, pos: 240, from: 40, to: 560, color: '#22d3ee'},
+    {label: 'V2 竖线 x=480', vertical: true, pos: 480, from: 40, to: 560, color: '#22d3ee'},
+    {label: 'V3 竖线 x=720', vertical: true, pos: 720, from: 40, to: 560, color: '#22d3ee'},
+    {label: 'H1 横线 y=160', vertical: false, pos: 160, from: 40, to: 920, color: '#f472b6'},
+    {label: 'H2 横线 y=320', vertical: false, pos: 320, from: 40, to: 920, color: '#f472b6'},
+    {label: 'H3 横线 y=480', vertical: false, pos: 480, from: 40, to: 920, color: '#f472b6'}
+  ];
+  var guides = [];
+
+  function renderGuide(guide, locked) {
+    var spec = guide._spec;
+    var gr = guide.graphics;
+    gr.clear();
+    var thickness = locked ? 5 : 2;
+    gr.beginFill(locked ? '#ffffff' : spec.color);
+    if (spec.vertical) {
+      var len = spec.to - spec.from;
+      gr.drawRect(1 - thickness / 2, 0, thickness, len);
+    } else {
+      var width = spec.to - spec.from;
+      gr.drawRect(0, 1 - thickness / 2, width, thickness);
+    }
+    gr.endFill();
+  }
+
+  guideSpecs.forEach(function (spec) {
+    var guide = new createjs.Shape();
+    guide._spec = spec;
+    guide._locked = false;
+    if (spec.vertical) {
+      guide.setBounds(0, 0, 2, spec.to - spec.from);
+      guide.setTransform(spec.pos - 1, spec.from);
+    } else {
+      guide.setBounds(0, 0, spec.to - spec.from, 2);
+      guide.setTransform(spec.from, spec.pos - 1);
+    }
+    renderGuide(guide, false);
+    stage.addChild(guide);
+    guides.push(guide);
+  });
+
+  // ---- two nested groups, each containing nested containers/shapes/text ----
+  function makeNestedGroup(name, x, y, w, h, mainColor, chipColor) {
+    var group = new createjs.Container();
+    group.setBounds(0, 0, w, h); // explicit content bounds for the controller
+    group.setTransform(x, y);
+
+    var bg = new createjs.Shape();
+    bg.graphics.beginFill(mainColor).drawRoundRect(0, 0, w, h, 14).endFill();
+    bg.setBounds(0, 0, w, h);
+    group.addChild(bg);
+
+    var caption = new createjs.Text(name, 'bold 24px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif', '#ffffff');
+    caption.setTransform(22, 16);
+    group.addChild(caption);
+
+    var nested = new createjs.Container();
+    nested.setTransform(22, 58);
+    var chip = new createjs.Shape();
+    chip.graphics.beginFill(chipColor).drawRoundRect(0, 0, 86, 46, 9).endFill();
+    chip.setBounds(0, 0, 86, 46);
+    nested.addChild(chip);
+    var dot = new createjs.Shape();
+    dot.graphics.beginFill('#ffffff').drawCircle(108, 23, 15).endFill();
+    dot.setBounds(93, 8, 30, 30);
+    nested.addChild(dot);
+    var nestedLabel = new createjs.Text('nested', '12px system-ui, sans-serif', 'rgba(255,255,255,0.85)');
+    nestedLabel.setTransform(12, 56);
+    nested.addChild(nestedLabel);
+    group.addChild(nested);
+
+    var deep = new createjs.Container();
+    deep.setTransform(w - 76, h - 58);
+    var plate = new createjs.Shape();
+    plate.graphics.beginFill('rgba(0,0,0,0.28)').drawRect(0, 0, 54, 36).endFill();
+    plate.setBounds(0, 0, 54, 36);
+    deep.addChild(plate);
+    var mark = new createjs.Shape();
+    mark.graphics.beginFill('#ffffff').drawCircle(27, 18, 9).endFill();
+    mark.setBounds(18, 9, 18, 18);
+    deep.addChild(mark);
+    group.addChild(deep);
+
+    stage.addChild(group);
+    return group;
+  }
+
+  var groupA = makeNestedGroup('组 A', 120, 120, 180, 130, '#3b82f6', 'rgba(255,255,255,0.30)');
+  var groupB = makeNestedGroup('组 B', 560, 300, 200, 150, '#f59e0b', 'rgba(0,0,0,0.22)');
+
+  // ---- controller ----
+  var drag = new createjs.SelectionDrag(stage, {capture: 6, release: 14});
+  drag.setSelection([groupA, groupB]);
+  drag.setGuides(guides);
+
+  // ---- panel wiring ----
+  var stateEl = document.getElementById('drag-state');
+  var deltaEl = document.getElementById('delta-status');
+  var lockEl = document.getElementById('lock-status');
+  var undoBtn = document.getElementById('undo');
+  var redoBtn = document.getElementById('redo');
+  var undoCountEl = document.getElementById('undo-count');
+  var redoCountEl = document.getElementById('redo-count');
+
+  function featureText(feature) {
+    if (feature === 'min') { return 'min 边'; }
+    if (feature === 'center') { return '中心线'; }
+    return 'max 边';
+  }
+
+  function refreshPanel() {
+    var snap = drag.snapshot();
+    stateEl.textContent = snap.active ? '拖动中 · pointer 已绑定' : '空闲（未拖动）';
+    stateEl.className = snap.active ? 'active' : '';
+    deltaEl.textContent = 'Δx = ' + snap.delta.x.toFixed(1) + '　Δy = ' + snap.delta.y.toFixed(1);
+    undoBtn.disabled = snap.undoDepth === 0;
+    redoBtn.disabled = snap.redoDepth === 0;
+    undoCountEl.textContent = String(snap.undoDepth);
+    redoCountEl.textContent = String(snap.redoDepth);
+
+    var rows = [];
+    ['x', 'y'].forEach(function (axis) {
+      var lock = snap.locks[axis];
+      if (lock) {
+        rows.push(
+          '<div class="lock-row ' + axis + '"><b>' + axis.toUpperCase() +
+          ' 轴锁定</b>：' + lock.guide._spec.label +
+          ' · 导轨 ' + featureText(lock.guideFeature) +
+          ' ↔ 选区 ' + featureText(lock.selectionFeature) + '</div>'
+        );
+      } else {
+        rows.push('<div class="lock-row free">' + axis.toUpperCase() + ' 轴未锁定（自由移动）</div>');
+      }
+    });
+    lockEl.innerHTML = rows.join('');
+
+    var lockedGuides = {};
+    if (snap.locks.x) { lockedGuides[snap.locks.x.guide.id || snap.locks.x.guide] = true; }
+    if (snap.locks.y) { lockedGuides[snap.locks.y.guide.id || snap.locks.y.guide] = true; }
+    guides.forEach(function (guide) {
+      var isLocked = !!lockedGuides[guide];
+      if (guide._locked !== isLocked) {
+        guide._locked = isLocked;
+        renderGuide(guide, isLocked);
+      }
+    });
+  }
+
+  undoBtn.addEventListener('click', function () { drag.undo(); refreshPanel(); });
+  redoBtn.addEventListener('click', function () { drag.redo(); refreshPanel(); });
+
+  // ---- render loop ----
+  function frame() {
+    stage.update();
+    refreshPanel();
+    requestAnimationFrame(frame);
+  }
+  refreshPanel();
+  requestAnimationFrame(frame);
+
+  // Small handle used by automated smoke checks; harmless in production.
+  if (typeof window !== 'undefined') {
+    window.selectionDragDemo = {stage: stage, drag: drag, groups: [groupA, groupB], guides: guides};
+  }
+})();
+</script>
+</body>
+</html>
