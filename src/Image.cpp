@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <iostream>
+#include <stdexcept>
 
 #include "Image.hpp"
 
@@ -92,6 +93,25 @@ int32 Image::getWidth() const
 int32 Image::getHeight() const
 {
    return height_m;
+}
+
+
+Vector3f Image::getLinearPixel
+(
+   const int32 x,
+   const int32 y,
+   const int32 iterations
+) const
+{
+   if( (x < 0) | (x >= width_m) | (y < 0) | (y >= height_m) || (iterations < 1) )
+      throw std::invalid_argument( "Image::getLinearPixel bad coordinate or count" );
+
+   const int32u index = static_cast<int32u>(
+      x + ((height_m - 1 - y) * width_m));
+
+   // accumulated linear radiance, divided by the iteration count supplied
+   // by the caller (same coordinate convention as addToPixel)
+   return pixels_m[ index ] / static_cast<real64>( iterations );
 }
 
 

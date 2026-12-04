@@ -142,3 +142,27 @@ Vector3f SurfacePoint::getPosition() const
 {
    return position_m;
 }
+
+
+Vector3f SurfacePoint::getNormal() const
+{
+   return pTriangle_m->getNormal();
+}
+
+
+Vector3f SurfacePoint::getTangent() const
+{
+   return pTriangle_m->getTangent();
+}
+
+
+Vector3f SurfacePoint::getReflectivity() const
+{
+   return pTriangle_m->getReflectivity();
+}
+
+
+Vector3f SurfacePoint::getEmitivity() const
+{
+   return pTriangle_m->getEmitivity();
+}

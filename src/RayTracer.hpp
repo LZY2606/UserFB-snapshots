@@ -14,9 +14,13 @@
 
 
 
+#include "Vector3f.hpp"
+
 #include "hxa7241_minilight.hpp"
 namespace hxa7241_minilight
 {
+
+class SurfaceDiffusion;
 
 
 /**
@@ -25,6 +29,13 @@ namespace hxa7241_minilight
  * Traces a path with emitter sampling each step: A single chain of ray-steps
  * advances from the eye into the scene with one sampling of emitters at each
  * node.<br/><br/>
+ *
+ * The diffusion overload instead lets a hit on a diffusion-group face make one
+ * non-local material move: an exit face and exit position are sampled from the
+ * area kernel, and direct light plus the cosine continuation are evaluated
+ * from that exit.  maxDepth is the number of remaining material scattering
+ * events (0..12); 0 keeps only current emission/sky.  No Russian roulette is
+ * used, and positions are never blurred by Euclidean distance.<br/><br/>
  *
  * Constant.
  *
@@ -36,6 +47,9 @@ class RayTracer
 /// standard object services ---------------------------------------------------
 public:
    explicit RayTracer( const Scene& );
+           RayTracer( const Scene&,
+                      const SurfaceDiffusion&,
+                      int maxDepth );
 
 // use defaults
 //         ~RayTracer();
@@ -59,10 +73,26 @@ protected:
                                     const SurfacePoint& surfacePoint,
                                     const Random&       random )          const;
 
+           Vector3f getDiffusionRadiance( const Vector3f& rayOrigin,
+                                          const Vector3f& rayDirection,
+                                          const Random&   random,
+                                          const void*     lastHit,
+                                          int             remaining,
+                                          bool            suppressSourceEmission ) const;
+
+           Vector3f diffuseContinuation( const Triangle& exitTriangle,
+                                          const Vector3f& exitPosition,
+                                          bool            frontSide,
+                                          const Random&   random,
+                                          int             remaining,
+                                          bool            suppressSourceEmission ) const;
+
 
 /// fields ---------------------------------------------------------------------
 private:
-   const Scene* pScene_m;
+   const Scene*                  pScene_m;
+   const SurfaceDiffusion*       pDiffusion_m;
+   int                           maxDepth_m;
 };
 
 

@@ -12,6 +12,7 @@
 #define Triangle_h
 
 
+#include <cstddef>
 #include <iosfwd>
 
 #include "Vector3f.hpp"
@@ -63,6 +64,7 @@ public:
                                      const Vector3f& rayDirection,
                                      real64&         hitDistance_o )      const;
            Vector3f getSamplePoint( const Random&    random )             const;
+           Vector3f getVertex( std::size_t index )                        const;
 
            Vector3f getNormal()                                           const;
            Vector3f getTangent()                                          const;

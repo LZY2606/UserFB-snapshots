@@ -62,6 +62,10 @@ public:
 
            const void* getHitId()                                         const;
            Vector3f    getPosition()                                      const;
+           Vector3f    getNormal()                                        const;
+           Vector3f    getTangent()                                       const;
+           Vector3f    getReflectivity()                                  const;
+           Vector3f    getEmitivity()                                     const;
 
 
 /// fields ---------------------------------------------------------------------

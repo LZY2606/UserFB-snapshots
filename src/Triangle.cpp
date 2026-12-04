@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <istream>
+#include <stdexcept>
 
 #include "Random.hpp"
 
@@ -155,6 +156,18 @@ Vector3f Triangle::getSamplePoint
    // barycentrics
    return Vector3f( ((vertexs_m[1] - vertexs_m[0]) * a) +
       ((vertexs_m[2] - vertexs_m[0]) * b) + vertexs_m[0] );
+}
+
+
+Vector3f Triangle::getVertex
+(
+   const std::size_t index
+) const
+{
+   if( index >= 3 )
+      throw std::out_of_range( "Triangle vertex index out of range" );
+
+   return vertexs_m[index];
 }
 
 

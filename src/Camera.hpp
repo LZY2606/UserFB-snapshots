@@ -16,18 +16,20 @@
 
 #include "Vector3f.hpp"
 
-
-
-
 #include "hxa7241_minilight.hpp"
 namespace hxa7241_minilight
 {
+
+class SurfaceDiffusion;
 
 
 /**
  * View definition and rasterizer.<br/><br/>
  *
  * getFrame() accumulates a frame of samples to the image.<br/><br/>
+ *
+ * The diffusion overload renders with finite scattering depth through the
+ * surface-diffusion material; the original overload is unchanged.<br/><br/>
  *
  * Constant.
  *
@@ -59,6 +61,12 @@ public:
            void  getFrame( const Scene&,
                            const Random&,
                            Image& )                                       const;
+
+           void  getFrame( const Scene&,
+                           const Random&,
+                           Image&,
+                           const SurfaceDiffusion&,
+                           int maxDepth )                                 const;
 
 
 /// constants ------------------------------------------------------------------

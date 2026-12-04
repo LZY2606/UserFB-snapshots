@@ -56,6 +56,7 @@ See the translation-specific readmes for installation and build information.
 * Progressive refinement
 * RGB light
 * Diffuse materials
+* Non-local surface-diffusion material (opt-in)
 * Triangle modelling primitives
 * Octree spatial index
 * Pin-hole 'lens'
@@ -94,8 +95,54 @@ For built-in help:
    minilight {-?|--help}
 
 
-### Model format ###
+### Surface diffusion ###
 
+MiniLight also ships an optional non-local diffuse material.  It is not used by
+the command-line application or the model file format; it is reached through the
+production C++ API only.
+
+A diffusion group is a list of Scene input-order triangle numbers.  Light
+diffuses along the triangle mesh's shared edges only: two faces are connected
+exactly when they share one edge with identical vertex coordinates traversed in
+opposite directions.  Spatially close faces that are not connected never share
+light, and no Euclidean-distance blur is applied.
+
+For each group, with face areas A_i and centroids c_i, the shared-edge
+conductance is w_ij = |edge|/|c_i - c_j|, giving the diagonal mass matrix
+M (M_ii = A_i) and the graph Laplacian L (L_ii = sum_j w_ij, L_ij = -w_ij).
+The response is F = (M + length^2 L)^-1 M, and the area kernel is
+K(i,j) = F(i,j)/A_j; it is reciprocal and area-conserving.  F is never formed
+densely: DiffusionOperator solves one row at a time and caches at most
+rowCapacity response rows.
+
+Use `SurfaceDiffusion` with a `Scene`, build `DiffusionConfig` groups (faces,
+length, albedo, rowCapacity), then render through the diffusion overloads:
+
+   RayTracer( scene, diffusion, maxDepth )
+   Camera::getFrame( scene, random, image, diffusion, maxDepth )
+
+maxDepth is 0..12 remaining material scattering events and does not use Russian
+roulette.  One hit on a group face performs exactly one non-local material
+event: a valid exit face and point are chosen by area-kernel probability and
+sampled uniformly over the exit triangle's true area, then direct light and the
+cosine continuation are evaluated from that exit.  The exit's topological side
+is taken from the entry normal and the direction toward the incoming light.
+The position move itself traces no occlusion, but shadow rays and later
+intersections still hit other faces, the entry face and folded geometry.  The
+group albedo multiplies the event once, instead of the per-triangle
+reflectivity.  Ordinary diffuse faces, finite occluders, sky and other groups
+keep the normal production path, and the classic non-diffusion API, default
+random stream, model format and tone mapping are unchanged.
+
+`examples/diffusion_preview.cpp` renders a folded grid to `diffusion.ppm` through
+the real `Camera::getFrame` overload:
+
+   c++ -std=c++17 -O1 -Isrc -include src/SurfaceDiffusion.hpp \
+     -include src/DiffusionOperator.hpp examples/diffusion_preview.cpp \
+     src/*.cpp -o diffusion_preview
+   ./diffusion_preview <output-directory>
+
+### Model format ###
 The model file format is:
 
    #MiniLight

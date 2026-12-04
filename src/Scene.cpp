@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <istream>
+#include <stdexcept>
 
 #include "Random.hpp"
 #include "SpatialIndex.hpp"
@@ -120,6 +121,24 @@ void Scene::getEmitter
 int32 Scene::getEmittersCount() const
 {
    return static_cast<int32>(emitters_m.size());
+}
+
+
+const Triangle& Scene::getTriangle
+(
+   const std::size_t index
+) const
+{
+   if( index >= triangles_m.size() )
+      throw std::out_of_range( "Scene triangle index out of range" );
+
+   return triangles_m[index];
+}
+
+
+std::size_t Scene::getTriangleCount() const
+{
+   return triangles_m.size();
 }
 
 

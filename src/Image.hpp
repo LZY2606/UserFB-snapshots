@@ -70,6 +70,10 @@ public:
            void  getFormatted( std::ostream& out,
                                int32         iteration )                  const;
 
+           Vector3f getLinearPixel( int32 x,
+                                    int32 y,
+                                    int32 iterations )                const;
+
 
 /// constants ------------------------------------------------------------------
    static  int32 DIMENSION_MAX();
