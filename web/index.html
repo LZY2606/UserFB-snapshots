@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>手写板 - 笔压演示</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
+  canvas#pad { border: 1px solid #888; touch-action: none; background: #fff; }
+  .panel, .status { margin: 10px 0; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .status b { display: inline-block; min-width: 64px; font-variant-numeric: tabular-nums; }
+  #notice { color: #a40; min-height: 1.2em; }
+  button { padding: 4px 12px; }
+</style>
+</head>
+<body>
+<h1>手写板</h1>
+<p><a href="/settings.html">前往笔压设置页 →</a></p>
+<div class="panel">
+  <label>当前设备 <select id="device"></select></label>
+  <button id="sim">模拟一笔（无笔设备时）</button>
+  <button id="sim-cancel">模拟取消笔</button>
+  <button id="clear">清空历史</button>
+</div>
+<div class="status">
+  <span>原始压力 <b id="raw">-</b></span>
+  <span>映射压力 <b id="mapped">-</b></span>
+  <span>接触状态 <b id="contact">-</b></span>
+  <span>配置版本 <b id="version">-</b></span>
+</div>
+<div id="notice"></div>
+<canvas id="pad" width="640" height="400"></canvas>
+<h2>完整笔历史（取消的笔不计入）</h2>
+<ul id="history"></ul>
+<script type="module" src="/draw.js"></script>
+</body>
+</html>

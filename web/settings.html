@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>笔压设置</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
+  canvas#editor { border: 1px solid #888; touch-action: none; background: #fff; cursor: crosshair; }
+  .row { margin: 10px 0; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  input[type=number] { width: 80px; }
+  #msg { color: #a40; min-height: 1.2em; }
+  #replay { font-variant-numeric: tabular-nums; margin-top: 8px; }
+  section { margin-top: 28px; }
+</style>
+</head>
+<body>
+<h1>笔压设置</h1>
+<p><a href="/">← 返回手写板</a></p>
+<div class="row">
+  <label>设备 <select id="device"></select></label>
+  <span id="published"></span>
+</div>
+<canvas id="editor" width="340" height="340"></canvas>
+<div id="draft-state"></div>
+<div class="row">
+  <button id="add">添加控制点</button>
+  <button id="remove">删除选中点</button>
+  <button id="revert">恢复已发布</button>
+</div>
+<div class="row">
+  <label>press <input id="press" type="number" min="0" max="1" step="0.01"></label>
+  <label>release <input id="release" type="number" min="0" max="1" step="0.01"></label>
+  <button id="save">保存为新版本</button>
+</div>
+<div id="msg"></div>
+
+<section>
+  <h2>逐样本数值回放</h2>
+  <div class="row">
+    <select id="stroke"></select>
+    <button id="refresh-strokes">刷新笔迹列表</button>
+    <button id="prev">上一个样本</button>
+    <button id="next">下一个样本</button>
+  </div>
+  <input id="pos" type="range" min="0" max="0" value="0" style="width:340px">
+  <div id="replay"></div>
+</section>
+<script type="module" src="/settings.js"></script>
+</body>
+</html>
