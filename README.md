@@ -79,6 +79,7 @@ tree.add({ label: 'README.md' });
 - `placeholder` (string): text shown while the tree has no leaves.
 - `contextmenu` (array): a menu that opens on a right click on a label, on the context menu key, or on Shift+F10. Each item is `{ label, action(id), html? }`. `action` gets the leaf's id, and `this` is the item.
 - `theme` (`'light'`, `'dark'` or `'auto'`): `'dark'` adds the `vtree-dark` class to the tree, and `'auto'` follows the system's `prefers-color-scheme`. The default is light. You can also put `vtree-dark` on any ancestor, such as `<html>`.
+- `loadChildren(id, { cursor, signal })`: loads a page of children for a leaf added with `lazy: true`. Must return a promise of `{ items, nextCursor }`, where `items` are [leaf options](#leaf-options) (the component attaches them to `id`), and `nextCursor` is a non-empty string for the next page or `null` when the branch is exhausted. The first request uses `cursor: null`. `signal` is an `AbortSignal` aborted when the branch is closed, removed or destroyed before the page commits.
 
 The first argument is a selector, an element, or an array-like of elements (the first one is used).
 
@@ -93,6 +94,7 @@ The first argument is a selector, an element, or an array-like of elements (the 
 - `selected` (boolean): select the leaf once it is added.
 - `selectable` (boolean): `false` for a leaf that can't be selected, like a folder in a file picker. A click on its label opens or closes it.
 - `html` (boolean): write `label` as HTML. Labels are text by default.
+- `lazy` (boolean): the leaf's children are loaded page by page with the tree's `loadChildren` option. A lazy leaf stays expandable (with an accurate `aria-expanded`) even before its first page arrives; an empty page with `nextCursor: null` turns it into an ordinary leaf.
 
 ### Methods
 
@@ -101,7 +103,8 @@ Each method that changes the tree returns the tree, so calls chain. A method tha
 - `add(options)`: adds a leaf.
 - `move(id, parentId)`: moves a leaf under another parent, or to the root without `parentId`. Moving a leaf under itself or its own child throws.
 - `remove(id)`: removes a leaf and its children.
-- `open(id)`, `close(id)`, `toggle(id)`: show or hide the children.
+- `open(id)`, `close(id)`, `toggle(id)`: show or hide the children. `open` on a lazy leaf starts the first (or the interrupted) page request and still returns the tree synchronously; background failures are reported through `vtree-loaderror`, never as unhandled rejections.
+- `loadMore(id)`: requests the next page of a lazy leaf and returns `Promise<this>`. It resolves with the tree after a successful commit, when the branch is exhausted, or when `close`/`remove`/`destroy` invalidates the request; it rejects with the original error when the current request fails. `open`, `loadMore` and the keyboard for the same node and cursor share one request.
 - `select(id)`: selects a leaf. Does nothing for a leaf added with `selectable: false`.
 - `getSelected()`: the id of the selected leaf, or `null`.
 - `getParent(id)`: the parent's id, or `null` for a root leaf.
@@ -123,6 +126,7 @@ Events are dispatched on the leaf, or on the root list for `vtree-remove`, and b
 - `vtree-open`
 - `vtree-close`
 - `vtree-select`
+- `vtree-loaderror`: a lazy page request failed or its page was invalid. `evt.detail` is `{ id, error }`; existing children, the cursor and focus are kept, the busy state is cleared, and the next action retries the same page.
 
 ```js
 const container = document.querySelector('#tree');
@@ -130,6 +134,37 @@ container.addEventListener('vtree-select', (evt) => {
   console.log(`${evt.detail.id} is selected`);
 });
 ```
+
+## Lazy pagination
+
+Large directories don't have to be rendered in one go. Mark a leaf `lazy: true` and provide `loadChildren`:
+
+```js
+const tree = new VanillaTree('#tree', {
+  loadChildren(id, { cursor, signal }) {
+    return fetch(`/api/dir/${encodeURIComponent(id)}?cursor=${cursor ?? ''}`, { signal })
+      .then((response) => response.json());
+    // resolves to { items: LeafOptions[], nextCursor: string | null }
+  }
+});
+
+tree.add({ id: 'src', label: 'src/', lazy: true });
+```
+
+The component forces the requesting leaf as the parent of every page item. A page is validated as a whole before anything is inserted: every item needs an explicit non-empty id that is unique inside the page and absent from the tree, and `nextCursor` must be a non-empty string (or `null`) that neither equals the current request cursor nor returns to a cursor already consumed. Concurrent `open`, `loadMore` and keyboard triggers for the same node and page share one request and append the page only once.
+
+While a page is loading, the parent `treeitem` has `aria-busy="true"` (and the `vtree-loading` class); the stylesheet turns the existing expand toggle into a CSS spinner, so no loading placeholder or extra navigable node enters the visible sequence. A lazy branch stays expandable with an accurate `aria-expanded` until an empty page with `nextCursor: null` turns it into an ordinary leaf.
+
+Keyboard behavior:
+
+- `→` on a closed lazy leaf opens it and requests page one with `cursor: null`; that press only expands and leaves focus on the parent.
+- `→` again on the expanded but still childless branch remembers the intent to enter the first child when the page commits.
+- `↓` on the last visible descendant of an expanded lazy branch that still has pages requests the next page, holds focus on the page-end node, and moves focus to the first node of the new page on success. If several ancestors reach their page end at once, the deepest branch is served first. When the branch is exhausted, `↓` continues to the outer sibling.
+- The asynchronous focus move happens only while the user is still at the waiting anchor, the branch is still open and no newer navigation intent exists. Pressing another navigation key, moving focus with the mouse, or moving focus out of the tree still commits the page, but focus is never stolen back. `loadMore` and programmatic `open` do not create a delayed focus intent.
+- `close` (or `←` on an open lazy leaf), `remove` and `destroy` abort the in-flight request and cancel the waiting intent; successfully loaded pages are retained. Reopening continues with the cursor of the page that never committed. `remove` invalidates the whole subtree, so an old promise can never write into a node rebuilt with the same id.
+- A failed request or an invalid page keeps the existing children, cursor and focus, clears the busy state and emits `vtree-loaderror` with `{ id, error }`; the next action retries the same page.
+
+`node task_support/build-browser.mjs` generates `browser/vanillatree.js` (an importable ES module) from `src/vanillatree.ts`. The browser example [`examples/lazy-directory.html`](examples/lazy-directory.html) simulates a paginated, nested directory with latency and an optional flaky first request. Serve the repository root, for example `python3 -m http.server`, and open `examples/lazy-directory.html` to load directories continuously with the arrow keys. The five behavior groups are covered by `test/lazy-navigation.test.mjs`, run with `node task_support/run-target.mjs`.
 
 ## Keyboard and screen readers
 
@@ -144,6 +179,8 @@ The tree follows the [WAI-ARIA tree view pattern](https://www.w3.org/WAI/ARIA/ap
 | Home, End | First and last visible leaf |
 | Enter, Space | Select; open or close a leaf that can't be selected |
 | Shift+F10, context menu key | Open the context menu; arrows, Home, End, Enter, Space and Esc work inside it |
+
+On `lazy` branches, `↓` at the end of the loaded page and `→` into an expanded empty branch transparently request the next page and move focus into the new nodes; see [Lazy pagination](#lazy-pagination) for the full flow.
 
 Give the tree an accessible name, for example `tree.tree.setAttribute('aria-label', 'Project files')`.
 

@@ -197,3 +197,32 @@
   background-color: #1f6fbf;
   background-color: var(--vtree-menu-active-background, #1f6fbf);
 }
+
+/* Lazy pagination: while a page is loading the expand toggle becomes a spinner.
+   It is drawn with CSS on the existing toggle element, so no navigable placeholder node is added. */
+.vtree li.vtree-leaf[aria-busy="true"] > span.vtree-toggle,
+.vtree li.vtree-leaf.vtree-loading > span.vtree-toggle {
+  background-image: none;
+  border: 2px solid var(--vtree-loading-track, #d7ecfa);
+  border-top-color: var(--vtree-focus, #0b6bcb);
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: vtree-loading-spin 0.7s linear infinite;
+}
+
+.vtree-dark li.vtree-leaf[aria-busy="true"] > span.vtree-toggle,
+.vtree-dark li.vtree-leaf.vtree-loading > span.vtree-toggle {
+  border-color: var(--vtree-loading-track, #2b5466);
+  border-top-color: var(--vtree-focus, #6cb6ff);
+}
+
+@keyframes vtree-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vtree li.vtree-leaf[aria-busy="true"] > span.vtree-toggle,
+  .vtree li.vtree-leaf.vtree-loading > span.vtree-toggle {
+    animation: none;
+  }
+}

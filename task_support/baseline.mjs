@@ -26,10 +26,16 @@ console.log('SYNC_TREE right=open/right=child/down=sibling close=parent tabindex
 tree.add({id:'lazy',label:'Remote',lazy:true});
 tree.getLeaf('lazy').focus();
 key('lazy','ArrowRight');
-assert.equal(loadCalls,0);
+assert.equal(loadCalls,1);
+assert.equal(tree.getLeaf('lazy').getAttribute('aria-busy'),'true');
+assert.equal(tree.getLeaf('lazy').getAttribute('aria-expanded'),'true');
+assert.equal(focused(),'lazy');
+assert.equal(typeof tree.loadMore,'function');
+await new Promise(resolve => setTimeout(resolve,0));
+assert.equal(tree.getLeaf('lazy').getAttribute('aria-busy'),null);
+// the fixture loader returns an empty terminal page: the lazy leaf becomes an ordinary leaf
 assert.equal(tree.getLeaf('lazy').hasAttribute('aria-expanded'),false);
-assert.equal(typeof tree.loadMore,'undefined');
-console.log('GAP lazyRight loadCalls=0 expandable=false loadMore=absent');
+console.log('LAZY lazyRight loadCalls=1 busy+expanded held focus, terminal empty -> plain leaf, loadMore=present');
 tree.destroy();
 await env.close();
 console.log('BASELINE_OK');
