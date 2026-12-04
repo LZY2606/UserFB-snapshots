@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>组件树编辑器 · 实例覆写迁移演示</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🧩 组件树编辑器</div>
+  <div class="top-controls">
+    <label>组件
+      <select id="componentSelect"></select>
+    </label>
+    <label>实例
+      <select id="instanceSelect"></select>
+    </label>
+    <button id="btnNewMaster" type="button">新建主组件</button>
+    <button id="btnNewInstance" type="button">新建实例</button>
+    <button id="btnSave" type="button" class="primary">保存</button>
+    <button id="btnReload" type="button">重载</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左：主版组件树 -->
+  <section class="panel">
+    <h2>主版组件树 <small>身份 id 与显示名分开</small></h2>
+    <div id="masterTree" class="tree"></div>
+    <h3>回收站 <small>删除的节点保留 id，撤销后覆写自动回归</small></h3>
+    <div id="trashList" class="trash"></div>
+  </section>
+
+  <!-- 中：属性编辑 -->
+  <section class="panel">
+    <h2 id="editorTitle">属性</h2>
+    <div id="editor"></div>
+  </section>
+
+  <!-- 右：实例预览 -->
+  <section class="panel">
+    <h2>实例预览 <small>普通 HTML 控件</small></h2>
+    <div class="instance-actions">
+      <button id="btnDetach" type="button" class="warn">脱离为普通组件（物化）</button>
+      <button id="btnDeleteInstance" type="button">删除实例</button>
+    </div>
+    <div id="preview" class="preview"></div>
+    <h3>孤立覆写 <small>主节点在回收站时保留</small></h3>
+    <div id="orphanList" class="orphans"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
