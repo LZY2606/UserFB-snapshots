@@ -54,6 +54,12 @@ public:
 namespace TagLib {
   /*!
    * Vorbis headers can be found with one type ID byte and the string "vorbis" in
+   * an Ogg stream.  0x01 indicates the identification header.
+   */
+  static const char vorbisIdentificationHeaderID[] = { 0x01, 'v', 'o', 'r', 'b', 'i', 's', 0 };
+
+  /*!
+   * Vorbis headers can be found with one type ID byte and the string "vorbis" in
    * an Ogg stream.  0x03 indicates the comment header.
    */
   static const char vorbisCommentHeaderID[] = { 0x03, 'v', 'o', 'r', 'b', 'i', 's', 0 };
@@ -85,6 +91,24 @@ Vorbis::File::File(FileName file, bool readProperties, Properties::ReadStyle) :
 
 Vorbis::File::File(IOStream *stream, bool readProperties, Properties::ReadStyle) :
   Ogg::File(stream),
+  d(new FilePrivate())
+{
+  if(isOpen())
+    read(readProperties);
+}
+
+Vorbis::File::File(FileName file, bool readProperties, Properties::ReadStyle,
+                   unsigned int serial) :
+  Ogg::File(file, serial),
+  d(new FilePrivate())
+{
+  if(isOpen())
+    read(readProperties);
+}
+
+Vorbis::File::File(IOStream *stream, bool readProperties, Properties::ReadStyle,
+                   unsigned int serial) :
+  Ogg::File(stream, serial),
   d(new FilePrivate())
 {
   if(isOpen())
@@ -135,6 +159,19 @@ bool Vorbis::File::save()
 
 void Vorbis::File::read(bool readProperties)
 {
+  // When a serial was selected explicitly, the Ogg layer indexes only that
+  // logical stream.  Make sure its BOS page actually carries a Vorbis
+  // identification header; a missing serial or an opaque bypass stream with
+  // the same serial must leave the File invalid.
+  if(serialSelected()) {
+    const ByteVector identificationHeaderData = packet(0);
+    if(identificationHeaderData.mid(0, 7) != vorbisIdentificationHeaderID) {
+      debug("Vorbis::File::read() - No Vorbis identification BOS for the selected serial.");
+      setValid(false);
+      return;
+    }
+  }
+
   ByteVector commentHeaderData = packet(1);
 
   if(commentHeaderData.mid(0, 7) != vorbisCommentHeaderID) {

@@ -186,7 +186,10 @@ void Vorbis::Properties::read(File *file)
 
       if(frameCount > 0) {
         const double length = frameCount * 1000.0 / d->sampleRate;
-        long fileLengthWithoutOverhead = file->length();
+        // Count only the pages of the logical stream this File was opened
+        // with; in a multiplexed Ogg file the physical file also contains
+        // other streams' pages which must not contribute to the bitrate.
+        long fileLengthWithoutOverhead = file->streamPageBytes();
         // Ignore the three initial header packets, see "1.3.1. Decode Setup" in
         // https://xiph.org/vorbis/doc/Vorbis_I_spec.html
         for (unsigned int i = 0; i < 3; ++i) {

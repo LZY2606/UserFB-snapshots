@@ -84,6 +84,49 @@ namespace TagLib {
            Properties::ReadStyle propertiesStyle = Properties::Average);
 
       /*!
+       * Constructs a Vorbis file from \a file and selects the logical Ogg
+       * stream with the given \a serial number inside a (possibly
+       * multiplexed) Ogg file.
+       *
+       * With an explicit \a serial, \ref packet(), \ref tag(),
+       * \ref firstPageHeader(), \ref lastPageHeader(),
+       * \ref audioProperties() and \ref save() all operate on that logical
+       * stream only.  Pages belonging to other streams are preserved byte for
+       * byte and keep their order and page numbers when the selected comment
+       * is rewritten.
+       *
+       * If no Vorbis identification BOS page with \a serial exists,
+       * \ref isValid() returns false.
+       *
+       * The supported files are finite, readable, writable and seekable Ogg
+       * files: all BOS pages are clustered at the beginning, serial numbers
+       * are unique and each selected stream numbers its pages continuously
+       * from zero to its EOS page.  The identification packet occupies the BOS
+       * page alone; the comment and setup packets may span pages and share a
+       * page; setup ends exactly at a page boundary and the first audio page
+       * is the next page of the selected stream.  Other streams may be
+       * interleaved arbitrarily.
+       *
+       * The three-argument constructors above retain the original single
+       * stream behavior and do not pick a stream inside a multiplexed file.
+       *
+       * \note In the current implementation, \a propertiesStyle is ignored.
+       */
+      File(FileName file, bool readProperties,
+           Properties::ReadStyle propertiesStyle, unsigned int serial);
+
+      /*!
+       * Constructs a Vorbis file from \a stream and selects the logical Ogg
+       * stream with the given \a serial.  See the FileName overload for the
+       * supported layout and semantics.
+       *
+       * \note TagLib will *not* take ownership of the stream, the caller is
+       * responsible for deleting it after the File object.
+       */
+      File(IOStream *stream, bool readProperties,
+           Properties::ReadStyle propertiesStyle, unsigned int serial);
+
+      /*!
        * Destroys this instance of the File.
        */
       virtual ~File();

@@ -1,0 +1,15 @@
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/docs.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/uninstall.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/CMakeFiles/install/strip.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/tag.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/RE20261125BZ02191/attempts/20261204T160019572140Z/repo/.task-build/taglib/taglib/CMakeFiles/install/strip.dir
