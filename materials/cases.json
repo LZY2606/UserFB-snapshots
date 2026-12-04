@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "a": "1",
+        "b": "a+1",
+        "running": "b@a1",
+        "actions": [
+          "a=5",
+          "complete:b@a1=2"
+        ]
+      },
+      "expected": "2仅入历史，当前b标为过期"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "a": "b+1",
+        "b": "a+1"
+      },
+      "expected": "执行前报告a→b→a，不发计算任务"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "users": [
+          "b",
+          "c"
+        ],
+        "shared": "a",
+        "cancel": "b"
+      },
+      "expected": "a继续供c使用，不因b取消而终止"
+    }
+  ]
+}
