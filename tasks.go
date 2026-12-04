@@ -116,6 +116,32 @@ When you need access to a user-defined context or the task ID during execution, 
 		// Do Stuff
 	}
 
+Group limits let a task be constrained by several capacity dimensions at once, for
+example a tenant quota and a work-type quota. Declare each group with
+Scheduler.SetGroupLimit and list the required groups on Task.Groups. A due execution
+is admitted only when every group has capacity, reserving all slots atomically;
+otherwise it waits as a sequenced ticket and the scheduler grants the oldest
+runnable tickets as capacity changes.
+
+	// Limit tenant acme to 4 concurrent jobs and the mail pool to 2 deliveries.
+	if err := scheduler.SetGroupLimit("tenant-acme", 4); err != nil {
+		// Do Stuff
+	}
+	if err := scheduler.SetGroupLimit("mail", 2); err != nil {
+		// Do Stuff
+	}
+	err = scheduler.AddWithID("acme-notify", &tasks.Task{
+		Interval: time.Duration(10 * time.Second),
+		Groups:   []string{"tenant-acme", "mail"},
+		TaskFunc: func() error {
+			// Put your logic here
+			return nil
+		},
+	})
+	if err != nil {
+		// Do Stuff
+	}
+
 If you need a deterministic identifier, tasks can also be added with a custom ID.
 
 	err = scheduler.AddWithID("nightly-report", &tasks.Task{
@@ -175,6 +201,16 @@ type Task struct {
 	// This is useful for tasks that may take longer than the interval to execute. This will prevent multiple instances
 	// of the same task from running concurrently.
 	RunSingleInstance bool
+
+	// Groups lists the capacity groups this task's executions must hold simultaneously. Every group name must have
+	// been declared with Scheduler.SetGroupLimit before the task is added or its groups are updated. A due execution
+	// is admitted only when a slot is available in every listed group at once; otherwise it waits as a ticket in
+	// FIFO order until capacity is released or a limit is raised.
+	//
+	// An empty (or nil) list means the task is not constrained by any group limit and keeps the default direct
+	// execution behavior. The slice is copied when the task is scheduled and when configuration copies are produced,
+	// so mutating the task definition after Add does not affect the scheduler.
+	Groups []string
 
 	// StartAfter is used to specify when the task's interval schedule starts. When set to a future time, the task waits
 	// until StartAfter before starting its recurring interval timer.
@@ -250,6 +286,16 @@ type Scheduler struct {
 
 	// tasks is the internal task list used to store tasks that are currently scheduled.
 	tasks map[string]*Task
+
+	// Group scheduling state: declared group limits/occupancy, the FIFO waiting
+	// ticket queue, per-task ticket coalescing and per-task inflight grants.
+	// All fields are guarded by mu (the same lock that guards tasks) so admission,
+	// cancellation and group updates are decided in one atomic critical section.
+	groups    map[string]*groupState
+	waitQueue []*waitTicket
+	waiting   map[*Task]*waitTicket
+	inflight  map[*Task]int
+	nextSeq   uint64
 }
 
 var (
@@ -277,8 +323,12 @@ var (
 
 // New will create a new scheduler instance that allows users to create and manage tasks.
 func New() *Scheduler {
-	s := &Scheduler{}
-	s.tasks = make(map[string]*Task)
+	s := &Scheduler{
+		tasks:    make(map[string]*Task),
+		groups:   make(map[string]*groupState),
+		waiting:  make(map[*Task]*waitTicket),
+		inflight: make(map[*Task]int),
+	}
 	return s
 }
 
@@ -352,11 +402,23 @@ func (schd *Scheduler) AddWithID(id string, t *Task) error {
 		return ErrInvalidID
 	}
 
+	// Validate group syntax before taking the scheduler lock; the caller's slice
+	// is never mutated, cloneForScheduling makes an independent copy.
+	if _, err := validateGroupNames(t.Groups); err != nil {
+		return err
+	}
+
 	// Check id is not in use, then add to task list and start background task
 	schd.mu.Lock()
 	defer schd.mu.Unlock()
 	if _, ok := schd.tasks[id]; ok {
 		return ErrIDInUse
+	}
+
+	for _, name := range t.Groups {
+		if _, ok := schd.groups[name]; !ok {
+			return fmt.Errorf("%w: %s", ErrGroupUnknown, name)
+		}
 	}
 
 	task := t.cloneForScheduling(id)
@@ -369,7 +431,9 @@ func (schd *Scheduler) AddWithID(id string, t *Task) error {
 }
 
 // Del will unschedule the specified task and remove it from the task list. Deletion stops delayed or future
-// invocations of a task, but does not interrupt a task function that has already started.
+// invocations of a task, including any execution still waiting for group capacity, but does not interrupt a task
+// function that has already started or its error callback; granted instances keep their group slots until the full
+// lifecycle completes.
 func (schd *Scheduler) Del(name string) {
 	schd.del(name, nil)
 }
@@ -382,9 +446,18 @@ func (schd *Scheduler) del(name string, expected *Task) {
 		return
 	}
 	delete(schd.tasks, name)
+
+	// Remove every ungranted execution of this task from the waiting queue as part
+	// of the same atomic decision that removes the task. Already granted instances
+	// are untouched and release their slots through finishGrant.
+	schd.removeTicketLocked(t)
+	granted := schd.drainWaitingLocked()
 	schd.mu.Unlock()
 
-	// Stop the task
+	schd.startGrants(granted)
+
+	// Stop the task timer and cancel its context. This does not interrupt a
+	// callback already running.
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -427,17 +500,34 @@ func (schd *Scheduler) Tasks() map[string]*Task {
 }
 
 // Stop is used to unschedule and delete all tasks owned by the scheduler instance. Stop prevents delayed or future
-// invocations, but does not interrupt task functions that have already started.
+// invocations, including every execution waiting for group capacity, but does not interrupt task functions that have
+// already started; granted instances continue to completion and return their group slots. Group limit configuration
+// is retained and the scheduler can register new tasks after Stop returns.
+//
+// All registered tasks and waiting tickets are canceled in a single atomic scheduler decision; Stop never deletes
+// tasks one by one while other old tickets can be granted in between.
 func (schd *Scheduler) Stop() {
-	schd.mu.RLock()
-	ids := make([]string, 0, len(schd.tasks))
-	for id := range schd.tasks {
-		ids = append(ids, id)
+	schd.mu.Lock()
+	tasks := make([]*Task, 0, len(schd.tasks))
+	for id, t := range schd.tasks {
+		tasks = append(tasks, t)
+		delete(schd.tasks, id)
 	}
-	schd.mu.RUnlock()
+	// Cancel the whole waiting queue and ticket index together with the task map.
+	schd.waitQueue = nil
+	schd.waiting = make(map[*Task]*waitTicket)
+	schd.mu.Unlock()
 
-	for _, id := range ids {
-		schd.Del(id)
+	for _, t := range tasks {
+		if t.cancel != nil {
+			t.cancel()
+		}
+
+		t.mu.Lock()
+		if t.timer != nil {
+			t.timer.Stop()
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -470,31 +560,17 @@ func (schd *Scheduler) armIntervalTimer(t *Task) {
 }
 
 // execTask is the underlying scheduler, it is used to trigger and execute tasks.
+// A due event goes through group admission first: ungrouped tasks and tasks whose
+// groups all have capacity are granted immediately; otherwise the event becomes a
+// sequenced waiting ticket. The cancel-or-admit decision is atomic under schd.mu.
 func (schd *Scheduler) execTask(t *Task) {
 	// A timer callback can already be running when Del cancels the task; do not start work after cancelation.
 	if t.ctx.Err() != nil {
 		return
 	}
 
-	go func() {
-		if t.RunOnce {
-			defer schd.del(t.id, t)
-		}
-
-		if t.RunSingleInstance {
-			if !t.running.TryLock() {
-				// Skip execution if task is already running
-				return
-			}
-			defer t.running.Unlock()
-		}
-
-		// Execute task and recover panics from user code.
-		err := runTask(t)
-		if err != nil && (t.ErrFunc != nil || t.ErrFuncWithTaskContext != nil) {
-			runTaskErrorHandler(t, err)
-		}
-	}()
+	grants := schd.dispatchDue(t)
+	schd.startGrants(grants)
 
 	// Reschedule task for next execution
 	if !t.RunOnce {
@@ -543,7 +619,8 @@ func (ctx TaskContext) ID() string {
 }
 
 // Clone will create a copy of the existing task definition. Scheduler-owned runtime state is intentionally excluded so
-// the returned task can be treated as a reusable configuration template.
+// the returned task can be treated as a reusable configuration template. The Groups slice is deep-copied so mutating
+// the clone's group list cannot affect the scheduled task or another clone.
 func (t *Task) Clone() *Task {
 	task := &Task{}
 	t.safeOps(func() {
@@ -555,6 +632,7 @@ func (t *Task) Clone() *Task {
 		task.StartAfter = t.StartAfter
 		task.RunOnce = t.RunOnce
 		task.RunSingleInstance = t.RunSingleInstance
+		task.Groups = append([]string(nil), t.Groups...)
 		task.TaskContext = t.TaskContext
 		task.TaskContext.id = ""
 	})

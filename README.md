@@ -49,10 +49,15 @@ Scheduler validation and lookup errors are exposed as sentinel errors so callers
 - `ErrInvalidInterval`
 - `ErrTaskNotFound`
 - `ErrTaskPanic`
+- `ErrInvalidGroup`
+- `ErrGroupUnknown`
 
 ```go
 if errors.Is(err, tasks.ErrIDInUse) {
   // Pick another ID or update the existing task.
+}
+if errors.Is(err, tasks.ErrGroupUnknown) {
+  // Declare the group with SetGroupLimit before referencing it.
 }
 ```
 
@@ -168,6 +173,81 @@ if err != nil {
   // Handle error
 }
 ```
+
+### Group Limits: Tenant Quota Meets Work-Type Quota
+
+Background work often has two independent quota dimensions at once: a per-tenant
+budget (how many jobs one customer may have in flight) and a per-work-type budget
+(how many mail deliveries or document exports the worker pool can run). A task can
+declare `Groups`; a due execution is admitted only when **every** listed group has a
+free slot, and all slots are reserved atomically — the scheduler never holds a
+tenant slot while waiting for a work-type slot.
+
+Declare groups with `SetGroupLimit`. A limit of `0` pauses new grants for that
+group; negative limits and empty names return `ErrInvalidGroup`. Tasks may only
+reference declared groups (otherwise `Add`/`AddWithID`/`SetTaskGroups` return
+`ErrGroupUnknown`), and group lists must contain non-empty, unique names.
+
+```go
+scheduler := tasks.New()
+defer scheduler.Stop()
+
+// Tenant quota: Acme may have at most 4 background jobs in flight.
+if err := scheduler.SetGroupLimit("tenant-acme", 4); err != nil {
+    log.Fatal(err)
+}
+// Work-type quotas: the mail pool runs 2 deliveries, the export pool runs 1.
+if err := scheduler.SetGroupLimit("mail", 2); err != nil {
+    log.Fatal(err)
+}
+if err := scheduler.SetGroupLimit("export", 1); err != nil {
+    log.Fatal(err)
+}
+
+// Notification delivery is bounded by BOTH the tenant quota and the mail pool.
+err := scheduler.AddWithID("acme-notify", &tasks.Task{
+    Interval:  10 * time.Second,
+    Groups:    []string{"tenant-acme", "mail"},
+    TaskFunc: func() error {
+        return deliverNotification("acme") // runs only with both quotas free
+    },
+    ErrFunc: func(err error) {
+        log.Printf("acme notify failed: %v", err)
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+// Document export is bounded by the same tenant quota and the export pool.
+err = scheduler.AddWithID("acme-export", &tasks.Task{
+    Interval:  time.Minute,
+    Groups:    []string{"tenant-acme", "export"},
+    TaskFunc: func() error {
+        return exportDocument("acme")
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+When a required group is full, the due execution becomes a waiting ticket with a
+monotonic sequence number. Whenever capacity changes — a group limit is raised or
+lowered, a task's groups change via `SetTaskGroups`, a task is canceled, or a
+running instance finishes (its slots are released only after the task callback and
+any error callback complete) — the scheduler grants the oldest ticket whose whole
+group set fits, repeatedly until no ticket is runnable. A blocked queue head does
+not stall later tasks: an `acme-notify` ticket waiting on a full `mail` group lets
+an `acme-export` ticket using `tenant-acme`+`export` run, while the older notify
+ticket still keeps its place and is granted first once `mail` capacity returns.
+
+Lowering a limit never cancels running instances; they finish their laps and keep
+their slots, and new grants for that group stop until occupancy drops to the new
+limit. Raising a limit immediately drains the waiting queue. `SetTaskGroups`
+rewrites a task's not-yet-granted ticket (the ticket keeps its original sequence)
+and all future due executions; instances already granted keep the group set they
+reserved. An empty `Groups` list opts a task out of group limits entirely.
 
 ### Task Context
 
