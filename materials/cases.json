@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "curve": [
+          [
+            0,
+            0
+          ],
+          [
+            0.5,
+            0.2
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "input": 0.5
+      },
+      "expected": "映射压力0.2"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "press": 0.2,
+        "release": 0.1,
+        "samples": [
+          0.21,
+          0.15,
+          0.11,
+          0.09
+        ]
+      },
+      "expected": "接触状态依次为真、真、真、假"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "stroke_profile": 1,
+        "publish_profile": 2,
+        "continuing_stroke": true
+      },
+      "expected": "当前笔仍用版本1，下一笔才用2"
+    }
+  ]
+}
