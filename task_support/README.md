@@ -1,0 +1,4 @@
+Run `node task_support/run.cjs baseline` with Node 18 or later. No packages are installed.
+`platform.cjs` loads the original production classes into a fresh VM. It adapts only event delivery, PNG/Canvas RGBA8 transfer, Promise utilities and transparent color parsing. Fixtures use numeric RGBA colors. It is not a browser or a complete Canvas implementation. The editor state, pixel mutation, caching, controller commands, serialization and history implementations are the original source files.
+For an added production JS file, add it to the load list in platform.cjs in dependency order. Keep the original browser script list current as well.
+`node task_support/run.cjs target` runs the baseline and the requested test/example exports, and rejects missing files or groups with no check calls. This driver cannot determine whether a test has useful assertions.
