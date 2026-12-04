@@ -1,0 +1,11 @@
+# 本地构建/验证产物
+.scratch/
+.check-build/
+menubridge
+menubridge-bin
+*.test
+*.out
+*.log
+
+# 编辑器/系统
+.DS_Store

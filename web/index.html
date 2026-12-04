@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>菜单镜像双面模拟器 · Menu Bridge</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">◧</span>
+      <div>
+        <strong>菜单镜像 · 双面模拟器</strong>
+        <small>文档界面 ⇄ Go 桥接（可乱序/断包）⇄ 原生菜单镜像 · 全本地</small>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="addr" id="addrText"></span>
+      <span class="conn" id="connStatus"><span class="dot"></span><span id="connText">连接 Go 桥接…</span></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ============ 面 A：文档界面 ============ -->
+    <section class="panel face doc-face" aria-label="文档界面">
+      <header class="panel-h">
+        <h2>① 文档界面 <span class="tag">Document · 状态权威</span></h2>
+      </header>
+
+      <div class="doc-tabs" id="docTabs" role="tablist"></div>
+
+      <div class="doc-editor">
+        <div class="doc-title-row">
+          <span class="doc-title" id="docTitle"></span>
+          <span class="epoch-chip" id="docEpoch"></span>
+        </div>
+        <textarea id="docText" readonly spellcheck="false"></textarea>
+        <div class="doc-state" id="docState"></div>
+      </div>
+
+      <div class="doc-actions">
+        <h3>文档侧 → 发布菜单事件（down 车道）</h3>
+        <div class="btn-grid">
+          <button type="button" data-doc-action="snapshot">发布完整快照</button>
+          <button type="button" data-doc-action="reorder">重排：交换前两个菜单项</button>
+          <button type="button" data-doc-action="delete">打开期间删除动作「另存为」</button>
+          <button type="button" data-doc-action="radio-batch">原子批量改组单选组</button>
+          <button type="button" data-doc-action="disable-save">保存 → 置为不可用</button>
+          <button type="button" data-doc-action="enable-save">保存 → 恢复可用</button>
+          <button type="button" data-doc-action="mark-dirty">标记文档为已修改</button>
+        </div>
+      </div>
+
+      <div class="log-box">
+        <h3>文档侧 · 点击裁决（按文档当前状态复核）</h3>
+        <ul class="log" id="docLog"></ul>
+      </div>
+    </section>
+
+    <!-- ============ 面 B：原生菜单镜像 ============ -->
+    <section class="panel face menu-face" aria-label="原生菜单镜像">
+      <header class="panel-h">
+        <h2>② 原生菜单镜像 <span class="tag">Native Menu · 稳定 ID 绑定</span></h2>
+      </header>
+
+      <div class="menu-context" id="menuContext"></div>
+
+      <div class="native-menu" id="nativeMenu">
+        <div class="menubar" id="menuBar" role="menubar"></div>
+        <div class="dropdown-stage" id="dropdownStage"></div>
+      </div>
+
+      <div class="binding-probe" id="bindingProbe"></div>
+
+      <div class="log-box">
+        <h3>菜单侧 · 结构决策日志（基准版本 / 冻结 / 快照请求）</h3>
+        <ul class="log" id="menuLog"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 中间：Go 桥接控制台 ============ -->
+  <section class="panel bridge-console" aria-label="Go 桥接控制台">
+    <header class="panel-h">
+      <h2>③ Go 桥接控制台 <span class="tag">relay · 人为乱序释放 / 丢包 / 延迟点击</span></h2>
+      <div class="console-tools">
+        <label class="bug-toggle" title="开启后，菜单点击按当前数组下标解析动作，用于复现反例；正确实现始终按渲染行携带的稳定 ID 绑定">
+          <input type="checkbox" id="buggyBinding">
+          <span>错误对照：按下标绑定</span>
+        </label>
+        <button type="button" class="btn-danger" id="resetChaos">重置桥接队列</button>
+      </div>
+    </header>
+
+    <div class="lanes" id="lanes"></div>
+
+    <div class="event-tape">
+      <h3>桥接转发事件流（按实际释放顺序）</h3>
+      <ul class="log tape" id="eventTape"></ul>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>
