@@ -1,0 +1,1 @@
+{"name":"extension-workbench","version":"1.0.0","private":true,"main":"architect.js","license":"MIT","scripts":{"baseline":"node task_support/baseline.cjs","test":"node task_support/run-target.cjs"}}
