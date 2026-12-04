@@ -1,0 +1,16 @@
+{
+  "repo": "memononen/nanosvg",
+  "commit": "239e102ec2c691f2902e20ace2ed36ee4a35cfe6",
+  "archived_paths": [
+    "LICENSE.txt",
+    "README.md",
+    "src/nanosvg.h",
+    "src/nanosvgrast.h"
+  ],
+  "archive_sha256": "752c38b6f870c17236b11c1b33e6a52c558bcb0f402c4b7b6a28dd58ac0222e3",
+  "support_paths": [
+    "checks/source_probe.c",
+    "task_image/baseline.sh",
+    "task_image/run.sh"
+  ]
+}
