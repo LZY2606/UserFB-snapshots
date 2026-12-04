@@ -29,6 +29,7 @@ POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "y262.h"
+#include "fieldpair.h"
 
 void *y262_alloc( size_t s_size )
 {
@@ -452,6 +453,31 @@ int32_t y262_initialize( void *p_y262, y262_configuration_t *ps_config )
 
 	ps_y262 = ( y262_t * )p_y262;
 
+	/*
+	Field picture pair mode is a restricted scope feature; validate its
+	flag and constraints before touching any encoder state so a rejected
+	context remains a zeroed context that y262_deinitialize() can release.
+	*/
+	if( ps_config->b_field_picture_pairs != 0 && ps_config->b_field_picture_pairs != 1 )
+	{
+		return Y262_INIT_ERROR_FIELD_PAIRS;
+	}
+	if( ps_config->b_field_picture_pairs )
+	{
+		if( ps_config->b_mpeg1 ||
+			ps_config->i_coded_chroma_format != Y262_CHROMA_FORMAT_420 ||
+			!ps_config->b_interlaced ||
+			ps_config->i_rcmode != BITRATE_CONTROL_CQ ||
+			ps_config->i_multithreading != 0 ||
+			ps_config->i_bframes != 0 ||
+			ps_config->i_pulldown_frame_rate_code != 0 ||
+			ps_config->b_variance_aq ||
+			ps_config->b_cbr_padding )
+		{
+			return Y262_INIT_ERROR_FIELD_PAIRS;
+		}
+	}
+
 	ps_y262->p_cb_handle = ps_config->p_cb_handle;
 	ps_y262->s_funcs.pf_error_callback = ps_config->pf_error_callback;
 	ps_y262->s_funcs.pf_result_callback = ps_config->pf_result_callback;
@@ -718,6 +744,10 @@ int32_t y262_initialize( void *p_y262, y262_configuration_t *ps_config )
 	ps_y262->b_variance_aq = ps_config->b_variance_aq;
 	ps_y262->i_psyrd_strength = ps_config->i_psyrd_strength;
 	ps_y262->i_quality_for_speed = ps_config->i_quality_for_speed;
+
+	ps_y262->b_field_picture_pairs = ps_config->b_field_picture_pairs ? 1 : 0;
+	ps_y262->b_field_top_first = ps_config->b_top_field_first ? 1 : 0;
+	ps_y262->p_field_pair = NULL;
 
 
 	memcpy( ps_y262->rgui8_intra_quantiser_matrix, rgui8_y262_default_intra_matrix, sizeof( rgui8_y262_default_intra_matrix ) );
@@ -1062,6 +1092,15 @@ int32_t y262_initialize( void *p_y262, y262_configuration_t *ps_config )
 		}
 	}
 
+	if( ps_y262->b_field_picture_pairs )
+	{
+		ps_y262->p_field_pair = y262_field_pair_create( ps_y262 );
+		if( ps_y262->p_field_pair == NULL )
+		{
+			return Y262_INIT_ERROR_RESOURCE_INTERNAL;
+		}
+	}
+
 	return Y262_INIT_SUCCESS;
 }
 
@@ -1076,6 +1115,9 @@ void y262_deinitialize( void *p_y262 )
 	}
 
 	ps_y262 = ( y262_t * )p_y262;
+
+	y262_field_pair_destroy( ps_y262->p_field_pair );
+	ps_y262->p_field_pair = NULL;
 
 	y262_bitstream_deinit( &ps_y262->s_bitstream );
 
@@ -1145,6 +1187,10 @@ void y262_deinitialize( void *p_y262 )
 
 	for( i_idx = 0; i_idx < ps_y262->i_num_slice_encoders; i_idx++ )
 	{
+		if( ps_y262->rgps_slice_encoders[ i_idx ] == NULL )
+		{
+			continue;
+		}
 		y262_bitstream_deinit( &ps_y262->rgps_slice_encoders[ i_idx ]->s_bitstream );
 		y262_dealloc( ps_y262->rgps_slice_encoders[ i_idx ] );
 	}
@@ -1167,6 +1213,15 @@ int32_t y262_push_input_picture( void *p_y262, y262_input_picture_t *ps_picture,
 	if( ps_y262->i_current_eof_pon >= 0 && ps_picture != NULL )
 	{
 		return Y262_PUSH_INPUT_ERR_STATE;
+	}
+
+	if( ps_y262->b_field_picture_pairs )
+	{
+		if( ps_y262->p_field_pair == NULL )
+		{
+			return Y262_PUSH_INPUT_ERR_STATE;
+		}
+		return y262_field_pair_push( ( y262_field_pair_t * ) ps_y262->p_field_pair, ps_picture, i_pon );
 	}
 
 	if( ps_picture )

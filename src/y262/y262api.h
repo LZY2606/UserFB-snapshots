@@ -28,6 +28,9 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 */
 
+#ifndef Y262API_H
+#define Y262API_H
+
 /* unable to allocate memory */
 #define Y262_ERROR_MEMORY         1
 /* vbv buffer failure */
@@ -173,6 +176,18 @@ typedef struct {
 	int32_t b_mpeg1;
 	int32_t b_cbr_padding; /* guarantee vbvrate rate, insert zero byte stuffing if needed */
 
+	/*
+	if this is != 0 the encoder outputs pairs of true MPEG-2 field pictures
+	(two picture headers per input frame, picture_structure TOP_FIELD /
+	BOTTOM_FIELD) instead of one frame picture. Each push still submits a
+	full size interlaced three plane frame with
+	Y262_INPUT_PICTURE_FRAME_INTERLACED; the two fields are extracted by
+	parity rows internally. Only the restricted configuration described by
+	Y262_INIT_ERROR_FIELD_PAIRS is accepted; 0 (default) keeps the legacy
+	frame picture behaviour and stream/callback compatibility.
+	*/
+	int32_t b_field_picture_pairs;
+
 } y262_configuration_t;
 
 typedef struct {
@@ -276,6 +291,11 @@ void *y262_create( y262_configuration_t *ps_config );
 #define Y262_INIT_ERROR_CONTEXT -29
 /* invalid chroma format for profile */
 #define Y262_INIT_ERROR_PROFILE_CHROMA_FORMAT -30
+/* b_field_picture_pairs requested but the configuration is outside the
+   supported field-pair scope (MPEG-2, 8 bit 4:2:0, interlaced, CQ,
+   single thread, no B frames, no pulldown, no variance AQ, no CBR
+   padding) or the flag value is not 0 or 1 */
+#define Y262_INIT_ERROR_FIELD_PAIRS -31
 
 /*
 initializes the encoder context p_y262 with the encoding configuration ps_config.
@@ -305,3 +325,5 @@ int32_t y262_push_input_picture( void *p_y262, y262_input_picture_t *ps_picture,
 destroys the encoder context p_y262 and frees resources
 */
 void y262_deinitialize( void *p_y262 );
+
+#endif /* Y262API_H */

@@ -59,6 +59,8 @@ set(liby262_sources_basic
     ${CMAKE_CURRENT_SOURCE_DIR}/y262api.h
     ${CMAKE_CURRENT_SOURCE_DIR}/aboveslicelevel.c
     ${CMAKE_CURRENT_SOURCE_DIR}/bitstream.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/fieldpair.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/fieldpair.c
     ${CMAKE_CURRENT_SOURCE_DIR}/lookahead.c
     ${CMAKE_CURRENT_SOURCE_DIR}/mc.c
     ${CMAKE_CURRENT_SOURCE_DIR}/me.c

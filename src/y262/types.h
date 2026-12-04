@@ -768,4 +768,9 @@ typedef struct y262_s {
 	int32_t i_psyrd_strength;
 	int32_t i_quality_for_speed;
 
+	/* field picture pair mode (see fieldpair.c) */
+	int32_t b_field_picture_pairs;
+	int32_t b_field_top_first;
+	void *p_field_pair;
+
 } y262_t;
