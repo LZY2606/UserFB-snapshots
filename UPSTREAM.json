@@ -1,0 +1,29 @@
+[
+  {
+    "repo": "project-arcana/polymesh",
+    "commit": "84b9a5db7e2cf7e8c361fa847673db9ffbface67",
+    "license": "MIT",
+    "selected": [
+      "src",
+      "LICENSE",
+      "Readme.md",
+      "CMakeLists.txt"
+    ],
+    "excluded": "Git metadata, CI, assets, developer tests and optional docs not used by the direct C++ entry",
+    "gitlinks": [],
+    "archive_sha256": "8f7a30c074485a35856389cd6c6522865f56eab7e173efcb6cb5c5b7521a121f"
+  },
+  {
+    "repo": "project-arcana/clean-core",
+    "commit": "08aa8fc4a042ac3900ab3d7a54e5acbb2c8dbbcd",
+    "license": "MIT",
+    "selected": [
+      "src",
+      "LICENSE",
+      "README.md"
+    ],
+    "excluded": "Git metadata, CI, assets, developer tests and optional docs not used by the direct C++ entry",
+    "gitlinks": [],
+    "archive_sha256": "954051041a72c7438620c39f86defe6728d021407fa967dc066be0ab3724d258"
+  }
+]
