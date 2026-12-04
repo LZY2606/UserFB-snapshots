@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>死键布局编辑器 · 有限状态表（本地 Go 校验）</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">⌨</span>
+      <div>
+        <h1>死键布局编辑器</h1>
+        <p class="brand-sub">有限状态表 · 死键与组合序列 · 全部运算在本机，不修改操作系统键盘、不接输入法 SDK</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="servicePill" class="pill pill-unknown" title="Go 校验服务 /api/health 状态">
+        <span class="pill-dot"></span><span id="serviceText">校验服务检测中…</span>
+      </span>
+      <button type="button" id="btnLoadSeed" class="btn btn-ghost">载入材料示例</button>
+      <button type="button" id="btnImport" class="btn btn-ghost">导入 JSON</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden />
+      <button type="button" id="btnExport" class="btn btn-ghost">导出 JSON</button>
+      <button type="button" id="btnSave" class="btn btn-primary">保存布局（Go 校验）</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ===================== 左：布局编辑器 ===================== -->
+    <section class="column editor-col" aria-label="布局编辑器">
+      <article class="card">
+        <div class="card-head">
+          <h2>① 布局信息</h2>
+          <span class="hint">状态 id 是稳定身份：保存 / 重开 / 导入导出都不会重新生成</span>
+        </div>
+        <label class="field">
+          <span>布局名称</span>
+          <input type="text" id="layoutName" maxlength="80" />
+        </label>
+        <div class="id-line">布局格式 <code>deadkey-layout/1</code> · 层 <code>default</code> / <code>shift</code></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>② 状态表</h2>
+          <button type="button" id="btnAddState" class="btn btn-small">＋ 添加前缀状态</button>
+        </div>
+        <div class="table-wrap">
+          <table class="grid-table" id="statesTable">
+            <thead>
+              <tr><th>状态 ID（身份）</th><th>显示名称</th><th>回退文本 fallback</th><th>类型</th><th></th></tr>
+            </thead>
+            <tbody id="statesBody"></tbody>
+          </table>
+        </div>
+        <p class="hint">根状态是序列起点；前缀状态的 fallback 只在“前缀中遇到未匹配普通键”时才输出。</p>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>③ 边表（状态转移）</h2>
+          <div class="layer-tabs" id="edgeLayerTabs" role="tablist" aria-label="编辑边所属层">
+            <button type="button" class="tab is-active" data-layer="default" role="tab" aria-selected="true">默认层</button>
+            <button type="button" class="tab" data-layer="shift" role="tab" aria-selected="false">Shift 层</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="grid-table edges-table" id="edgesTable">
+            <thead>
+              <tr>
+                <th>来源状态</th><th>层</th><th>按键 code</th><th>类型</th><th>目标 / 提交字符串</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="edgesBody"></tbody>
+          </table>
+        </div>
+        <div class="edge-actions">
+          <button type="button" id="btnAddEdge" class="btn btn-small">＋ 添加边</button>
+          <span class="hint" id="pickHint">也可点“拾取按键”后，在右侧模拟键盘上点一个键来填入 code。</span>
+        </div>
+      </article>
+
+      <article class="card validation-card">
+        <div class="card-head">
+          <h2>④ Go 校验结果</h2>
+          <button type="button" id="btnValidate" class="btn btn-small">重新调用 Go 校验</button>
+        </div>
+        <div id="validationSummary" class="validation-summary">尚未校验。</div>
+        <ul id="findingsList" class="findings"></ul>
+      </article>
+    </section>
+
+    <!-- ===================== 右：模拟器 ===================== -->
+    <section class="column sim-col" aria-label="键盘模拟器">
+      <article class="card sim-card">
+        <div class="card-head">
+          <h2>⑤ 模拟输入（覆盖 Shift 层）</h2>
+          <div class="sim-controls">
+            <div class="layer-switch" id="layerSwitch" role="group" aria-label="切换模拟布局层">
+              <button type="button" data-layer="default" class="seg is-active">默认层</button>
+              <button type="button" data-layer="shift" class="seg">Shift 层</button>
+            </div>
+            <button type="button" id="btnClearDoc" class="btn btn-small btn-ghost">清空正文</button>
+          </div>
+        </div>
+
+        <div class="doc-panel">
+          <div class="panel-label">已提交正文（前缀回退不会提前写入这里）</div>
+          <div id="docView" class="doc-view" aria-live="polite"><span id="docText"></span><span class="caret"></span></div>
+          <div id="codepoints" class="codepoints"></div>
+        </div>
+
+        <div class="preview-panel" id="previewPanel" aria-live="polite">
+          <div class="panel-label">候选预览（前缀未完成时只显示这里，不写入正文）</div>
+          <div id="previewView" class="preview-view"></div>
+        </div>
+
+        <div class="kbd-toolbar">
+          <button type="button" class="btn btn-keycontrol" data-action="escape"><span class="key-glyph">Esc</span> 丢掉前缀</button>
+          <button type="button" class="btn btn-keycontrol" data-action="backspace"><span class="key-glyph">⌫</span> 回退一级</button>
+          <span class="hint">物理键盘：先点一下键盘区域使其聚焦，再按键；编辑左侧输入框时不会劫持按键。</span>
+        </div>
+
+        <div id="keyboard" class="keyboard" data-active-layer="default"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>⑥ 事件轨迹</h2>
+          <button type="button" id="btnClearTrace" class="btn btn-small btn-ghost">清空轨迹</button>
+        </div>
+        <ol id="traceList" class="trace"></ol>
+      </article>
+
+      <article class="card help-card">
+        <div class="card-head"><h2>课堂演示脚本（材料三场景）</h2></div>
+        <ol class="demo-steps">
+          <li><b>normal：</b>点 <kbd>'</kbd>（进入 acute，预览显示回退 <code>´</code> 与候选），再点 <kbd>x</kbd> → 正文得到 <code>´x</code> 并回根。</li>
+          <li><b>counterexample：</b>先点 <kbd>a</kbd><kbd>b</kbd> 提交正文；点 <kbd>'</kbd> 到 acute，按住/点亮 <kbd>Shift</kbd> 再点 <kbd>'</kbd> 进入 double；点 <kbd>⌫</kbd> → 回到 acute，正文 <code>ab</code> 不变。</li>
+          <li><b>recovery：</b>点 <kbd>'</kbd> 进入 acute 后，点上方“Shift 层”分段开关（切换布局层）→ 前缀取消，正文没有 <code>´</code>。</li>
+          <li><b>编辑校验：</b>在边表给 root/默认层/Quote 再加一条边 → 校验报 <code>duplicate-edge</code>，保存被拒绝；添加悬空状态/环可看 <code>unreachable-state</code> / <code>dead-cycle</code>。</li>
+          <li><b>保存重开：</b>点“保存布局”，刷新页面（或导出再导入 JSON），状态 ID 与布局完全一致。</li>
+        </ol>
+      </article>
+    </section>
+  </main>
+
+  <div id="toastHost" class="toast-host" aria-live="assertive"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

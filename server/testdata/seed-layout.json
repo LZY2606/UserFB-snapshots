@@ -1,0 +1,318 @@
+{
+  "format": "deadkey-layout/1",
+  "name": "材料示例 · 重音与双前缀（含 Shift 层）",
+  "layers": [
+    {
+      "id": "default",
+      "label": "默认层"
+    },
+    {
+      "id": "shift",
+      "label": "Shift 层"
+    }
+  ],
+  "states": [
+    {
+      "id": "root",
+      "name": "根状态（普通键直接输出）",
+      "root": true,
+      "fallback": ""
+    },
+    {
+      "id": "acute",
+      "name": "急性重音前缀",
+      "root": false,
+      "fallback": "´"
+    },
+    {
+      "id": "diaeresis",
+      "name": "分音符号前缀",
+      "root": false,
+      "fallback": "¨"
+    },
+    {
+      "id": "double",
+      "name": "双前缀（急性 + 分音）",
+      "root": false,
+      "fallback": "´¨"
+    },
+    {
+      "id": "tilde",
+      "name": "波浪号前缀",
+      "root": false,
+      "fallback": "~"
+    }
+  ],
+  "edges": [
+    {
+      "id": "ed-root-quote",
+      "from": "root",
+      "layer": "default",
+      "code": "Quote",
+      "kind": "prefix",
+      "to": "acute",
+      "output": ""
+    },
+    {
+      "id": "ed-root-shift-quote",
+      "from": "root",
+      "layer": "shift",
+      "code": "Quote",
+      "kind": "prefix",
+      "to": "diaeresis",
+      "output": ""
+    },
+    {
+      "id": "ed-root-shift-backquote",
+      "from": "root",
+      "layer": "shift",
+      "code": "Backquote",
+      "kind": "prefix",
+      "to": "tilde",
+      "output": ""
+    },
+    {
+      "id": "ed-acute-a",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "á"
+    },
+    {
+      "id": "ed-acute-e",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyE",
+      "kind": "commit",
+      "to": "root",
+      "output": "é"
+    },
+    {
+      "id": "ed-acute-i",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyI",
+      "kind": "commit",
+      "to": "root",
+      "output": "í"
+    },
+    {
+      "id": "ed-acute-o",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "ó"
+    },
+    {
+      "id": "ed-acute-u",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyU",
+      "kind": "commit",
+      "to": "root",
+      "output": "ú"
+    },
+    {
+      "id": "ed-acute-c",
+      "from": "acute",
+      "layer": "default",
+      "code": "KeyC",
+      "kind": "commit",
+      "to": "root",
+      "output": "ć"
+    },
+    {
+      "id": "ed-acute-shift-a",
+      "from": "acute",
+      "layer": "shift",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "Á"
+    },
+    {
+      "id": "ed-acute-shift-e",
+      "from": "acute",
+      "layer": "shift",
+      "code": "KeyE",
+      "kind": "commit",
+      "to": "root",
+      "output": "É"
+    },
+    {
+      "id": "ed-acute-shift-o",
+      "from": "acute",
+      "layer": "shift",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "Ó"
+    },
+    {
+      "id": "ed-acute-shift-quote-double",
+      "from": "acute",
+      "layer": "shift",
+      "code": "Quote",
+      "kind": "prefix",
+      "to": "double",
+      "output": ""
+    },
+    {
+      "id": "ed-diae-a",
+      "from": "diaeresis",
+      "layer": "default",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "ä"
+    },
+    {
+      "id": "ed-diae-o",
+      "from": "diaeresis",
+      "layer": "default",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "ö"
+    },
+    {
+      "id": "ed-diae-u",
+      "from": "diaeresis",
+      "layer": "default",
+      "code": "KeyU",
+      "kind": "commit",
+      "to": "root",
+      "output": "ü"
+    },
+    {
+      "id": "ed-diae-y",
+      "from": "diaeresis",
+      "layer": "default",
+      "code": "KeyY",
+      "kind": "commit",
+      "to": "root",
+      "output": "ÿ"
+    },
+    {
+      "id": "ed-diae-shift-a",
+      "from": "diaeresis",
+      "layer": "shift",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "Ä"
+    },
+    {
+      "id": "ed-diae-shift-o",
+      "from": "diaeresis",
+      "layer": "shift",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "Ö"
+    },
+    {
+      "id": "ed-diae-shift-u",
+      "from": "diaeresis",
+      "layer": "shift",
+      "code": "KeyU",
+      "kind": "commit",
+      "to": "root",
+      "output": "Ü"
+    },
+    {
+      "id": "ed-diae-shift-quote-double",
+      "from": "diaeresis",
+      "layer": "shift",
+      "code": "Quote",
+      "kind": "prefix",
+      "to": "double",
+      "output": ""
+    },
+    {
+      "id": "ed-double-a",
+      "from": "double",
+      "layer": "default",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "á̈"
+    },
+    {
+      "id": "ed-double-e",
+      "from": "double",
+      "layer": "default",
+      "code": "KeyE",
+      "kind": "commit",
+      "to": "root",
+      "output": "é̈"
+    },
+    {
+      "id": "ed-double-i",
+      "from": "double",
+      "layer": "default",
+      "code": "KeyI",
+      "kind": "commit",
+      "to": "root",
+      "output": "í̈"
+    },
+    {
+      "id": "ed-double-o",
+      "from": "double",
+      "layer": "default",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "ó̈"
+    },
+    {
+      "id": "ed-double-u",
+      "from": "double",
+      "layer": "default",
+      "code": "KeyU",
+      "kind": "commit",
+      "to": "root",
+      "output": "ú̈"
+    },
+    {
+      "id": "ed-tilde-n",
+      "from": "tilde",
+      "layer": "default",
+      "code": "KeyN",
+      "kind": "commit",
+      "to": "root",
+      "output": "ñ"
+    },
+    {
+      "id": "ed-tilde-a",
+      "from": "tilde",
+      "layer": "default",
+      "code": "KeyA",
+      "kind": "commit",
+      "to": "root",
+      "output": "ã"
+    },
+    {
+      "id": "ed-tilde-o",
+      "from": "tilde",
+      "layer": "default",
+      "code": "KeyO",
+      "kind": "commit",
+      "to": "root",
+      "output": "õ"
+    },
+    {
+      "id": "ed-tilde-shift-n",
+      "from": "tilde",
+      "layer": "shift",
+      "code": "KeyN",
+      "kind": "commit",
+      "to": "root",
+      "output": "Ñ"
+    }
+  ]
+}

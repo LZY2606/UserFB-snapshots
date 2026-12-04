@@ -1,0 +1,11 @@
+# 构建产物
+/deadkey-server
+/deadkey-server.exe
+
+# 依赖与临时目录
+node_modules/
+.dom-smoke/
+
+# 系统/编辑器
+.DS_Store
+*.swp
