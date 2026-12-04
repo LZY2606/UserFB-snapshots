@@ -22,6 +22,11 @@ type DelayStats struct {
 	Usage         usage
 	State         state
 	TargetBitrate int
+
+	// Phase is the application-limited phase of the samples that produced
+	// this update. Every control update carries the phase of its source
+	// samples rather than the current switch state.
+	Phase cc.ApplicationPhase
 }
 
 type now func() time.Time
@@ -71,7 +76,11 @@ func newDelayController(delayConfig delayControllerConfig, loggerFactory logging
 		},
 	)
 	delayController.rateController = rateController
-	overuseDetector := newOveruseDetector(newAdaptiveThreshold(), 10*time.Millisecond, rateController.onDelayStats)
+	overuseThreshold := newAdaptiveThreshold()
+	overuseThreshold.now = delayConfig.nowFn
+	overuseDetector := newOveruseDetector(
+		overuseThreshold, 10*time.Millisecond, delayConfig.nowFn, rateController.onDelayStats,
+	)
 	slopeEstimator := newSlopeEstimator(newKalman(), overuseDetector.onDelayStats)
 	arrivalGroupAccumulator := newArrivalGroupAccumulator()
 

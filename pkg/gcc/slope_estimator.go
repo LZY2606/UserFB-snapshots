@@ -38,6 +38,13 @@ func (e *slopeEstimator) onArrivalGroup(ag arrivalGroup) {
 
 		return
 	}
+	if !e.group.phase.Equal(ag.phase) {
+		// Do not measure inter-group delay variation across an application
+		// phase boundary; adopt the new phase group as the baseline.
+		e.group = ag
+
+		return
+	}
 	measurement := interGroupDelayVariation(e.group, ag)
 	delta := ag.arrival.Sub(e.group.arrival)
 	e.group = ag
@@ -49,6 +56,7 @@ func (e *slopeEstimator) onArrivalGroup(ag arrivalGroup) {
 		Usage:            0,
 		State:            0,
 		TargetBitrate:    0,
+		Phase:            ag.phase,
 	})
 }
 

@@ -66,6 +66,18 @@ sequentially as the packet moves through them.
 The [examples](https://github.com/pion/interceptor/blob/master/examples) directory provides some basic examples. If you need more please file an issue!
 You should also look in [pion/webrtc](https://github.com/pion/webrtc) for real world examples.
 
+The GCC sender-side estimator also supports an explicit application-limited
+phase for when the media source reduces its rate (lower frame rate/resolution
+or pause). Call
+[`SendSideBWE.SetApplicationLimited(true)`](pkg/gcc/application_limited.go)
+while the application is limited; samples attributed to that phase can only
+hold or lower the target bitrate, while overload/loss decreases still apply
+and clearing the flag lets new normal samples grow again. The
+[`examples/application_limited`](examples/application_limited/README.md)
+example sends synthetic RTP with real TWCC feedback and demonstrates the
+state machine and the capped behavior; `bash task_support/run.sh target`
+runs the offline acceptance checks including the new tests with `-race`.
+
 ### Roadmap
 The library is used as a part of our WebRTC implementation. Please refer to that [roadmap](https://github.com/pion/webrtc/issues/9) to track our major milestones.
 

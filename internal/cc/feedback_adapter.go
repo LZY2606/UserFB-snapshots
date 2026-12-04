@@ -42,7 +42,7 @@ func NewFeedbackAdapter() *FeedbackAdapter {
 	return &FeedbackAdapter{history: newFeedbackHistory(250)}
 }
 
-func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size int, phase ApplicationPhase) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
@@ -53,12 +53,13 @@ func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size i
 		Departure:      ts,
 		Arrival:        time.Time{},
 		ECN:            0,
+		Phase:          phase,
 	})
 
 	return nil
 }
 
-func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Header, size int, phase ApplicationPhase) error {
 	sequenceNumber := header.GetExtension(extID)
 	var tccExt rtp.TransportCCExtension
 	err := tccExt.Unmarshal(sequenceNumber)
@@ -75,21 +76,33 @@ func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Head
 		Departure:      ts,
 		Arrival:        time.Time{},
 		ECN:            0,
+		Phase:          phase,
 	})
 
 	return nil
 }
 
 // OnSent records that and when an outgoing packet was sent for later mapping to
-// acknowledgments.
+// acknowledgments. The packet is attributed to the default (unrestricted)
+// application phase.
 func (f *FeedbackAdapter) OnSent(ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes) error {
+	return f.OnSentWithPhase(ts, header, size, attributes, ApplicationPhase{})
+}
+
+// OnSentWithPhase records a successfully sent packet together with the
+// application phase that was snapshotted before the underlying writer started.
+// The phase is stored in the bounded send history and travels with every
+// feedback mapping of the packet.
+func (f *FeedbackAdapter) OnSentWithPhase(
+	ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes, phase ApplicationPhase,
+) error {
 	hdrExtensionID := attributes.Get(TwccExtensionAttributesKey)
 	id, ok := hdrExtensionID.(uint8)
 	if ok && hdrExtensionID != 0 {
-		return f.onSentTWCC(ts, id, header, size)
+		return f.onSentTWCC(ts, id, header, size, phase)
 	}
 
-	return f.onSentRFC8888(ts, header, size)
+	return f.onSentRFC8888(ts, header, size, phase)
 }
 
 // unpackRunLengthChunk reads at most maxStatuses packet statuses from the
@@ -251,9 +264,89 @@ func (f *FeedbackAdapter) OnRFC8888Feedback(_ time.Time, feedback *rtcp.CCFeedba
 	return result
 }
 
+// ClaimSamples partitions mapped acknowledgments into the samples the loss and
+// delay controllers may consume. Every successfully sent packet contributes at
+// most one loss sample (claimed on its first feedback observation, whether
+// reported lost or received) and at most one delay sample (claimed only once it
+// is reported received with an arrival time). A packet first reported lost and
+// later reported received therefore enters the loss controller once and the
+// delay controller once, but never the loss controller again.
+//
+// Claim state is stored in the bounded send-history records, so late,
+// duplicate or overlapping feedback can never create an unbounded side table
+// and sequences that were never sent cannot produce samples.
+func (f *FeedbackAdapter) ClaimSamples(
+	acks []Acknowledgment,
+) (lossSamples []Acknowledgment, delaySamples []Acknowledgment) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	lossSamples = []Acknowledgment{}
+	delaySamples = []Acknowledgment{}
+
+	for _, ack := range acks {
+		key := feedbackHistoryKey{ssrc: ack.SSRC, sequenceNumber: ack.SequenceNumber}
+		ent, ok := f.history.items[key]
+		if !ok {
+			// Feedback for a sequence that is not in the send history must
+			// not produce a sample.
+			continue
+		}
+		record, ok := ent.Value.(feedbackHistoryEntry)
+		if !ok {
+			continue
+		}
+
+		if !record.lossSampleUsed {
+			record.lossSampleUsed = true
+			lossSamples = append(lossSamples, ack)
+		}
+		if !ack.Arrival.IsZero() && !record.delaySampleUsed {
+			record.delaySampleUsed = true
+			delaySamples = append(delaySamples, ack)
+		}
+
+		ent.Value = record
+		f.history.evictList.MoveToFront(ent)
+	}
+
+	return lossSamples, delaySamples
+}
+
+// SentPacketState returns the attributed phase and sample-claim flags stored
+// for a sent packet. The boolean result is false when the sequence is not in
+// the send history (for example because it was never sent or was evicted).
+func (f *FeedbackAdapter) SentPacketState(
+	ssrc uint32, sequenceNumber uint16,
+) (phase ApplicationPhase, lossClaimed bool, delayClaimed bool, ok bool) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	ent, exists := f.history.items[feedbackHistoryKey{ssrc: ssrc, sequenceNumber: sequenceNumber}]
+	if !exists {
+		return ApplicationPhase{}, false, false, false
+	}
+	record, ok := ent.Value.(feedbackHistoryEntry)
+	if !ok {
+		return ApplicationPhase{}, false, false, false
+	}
+
+	return record.ack.Phase, record.lossSampleUsed, record.delaySampleUsed, true
+}
+
 type feedbackHistoryKey struct {
 	ssrc           uint32
 	sequenceNumber uint16
+}
+
+// feedbackHistoryEntry is the bounded send-history record for one successfully
+// sent packet. The claim flags enforce at-most-once sample delivery to the
+// loss and delay controllers; they live with the record so eviction removes
+// them together with the packet history.
+type feedbackHistoryEntry struct {
+	ack             Acknowledgment
+	lossSampleUsed  bool
+	delaySampleUsed bool
 }
 
 type feedbackHistory struct {
@@ -273,8 +366,8 @@ func newFeedbackHistory(size int) *feedbackHistory {
 func (f *feedbackHistory) get(key feedbackHistoryKey) (Acknowledgment, bool) {
 	ent, ok := f.items[key]
 	if ok {
-		if ack, ok := ent.Value.(Acknowledgment); ok {
-			return ack, true
+		if record, ok := ent.Value.(feedbackHistoryEntry); ok {
+			return record.ack, true
 		}
 	}
 
@@ -289,12 +382,19 @@ func (f *feedbackHistory) add(ack Acknowledgment) {
 	// Check for existing
 	if ent, ok := f.items[key]; ok {
 		f.evictList.MoveToFront(ent)
-		ent.Value = ack
+		if record, ok := ent.Value.(feedbackHistoryEntry); ok {
+			// Keep any sample-claim state of the existing record; only the
+			// recorded packet data is refreshed.
+			record.ack = ack
+			ent.Value = record
+			return
+		}
+		ent.Value = feedbackHistoryEntry{ack: ack}
 
 		return
 	}
 	// Add new
-	ent := f.evictList.PushFront(ack)
+	ent := f.evictList.PushFront(feedbackHistoryEntry{ack: ack})
 	f.items[key] = ent
 	// Evict if necessary
 	if f.evictList.Len() > f.size {
@@ -305,10 +405,10 @@ func (f *feedbackHistory) add(ack Acknowledgment) {
 func (f *feedbackHistory) removeOldest() {
 	if ent := f.evictList.Back(); ent != nil {
 		f.evictList.Remove(ent)
-		if ack, ok := ent.Value.(Acknowledgment); ok {
+		if record, ok := ent.Value.(feedbackHistoryEntry); ok {
 			key := feedbackHistoryKey{
-				ssrc:           ack.SSRC,
-				sequenceNumber: ack.SequenceNumber,
+				ssrc:           record.ack.SSRC,
+				sequenceNumber: record.ack.SequenceNumber,
 			}
 			delete(f.items, key)
 		}

@@ -34,6 +34,15 @@ func (a *arrivalGroupAccumulator) run(in <-chan []cc.Acknowledgment, agWriter fu
 
 				continue
 			}
+			if !group.phase.Equal(next.Phase) {
+				// A phase boundary ends the current homogeneous group and
+				// starts a new one, so arrival differences are never computed
+				// across application phases.
+				agWriter(group)
+				group = newArrivalGroup(next)
+
+				continue
+			}
 			if next.Arrival.Before(group.arrival) {
 				// ignore out of order arrivals
 				continue

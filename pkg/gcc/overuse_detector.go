@@ -17,26 +17,31 @@ type overuseDetector struct {
 
 	dsWriter func(DelayStats)
 
+	now now
+
 	lastEstimate       time.Duration
 	lastUpdate         time.Time
 	increasingDuration time.Duration
 	increasingCounter  int
 }
 
-func newOveruseDetector(thresh threshold, overuseTime time.Duration, dsw func(DelayStats)) *overuseDetector {
+func newOveruseDetector(
+	thresh threshold, overuseTime time.Duration, nowFn now, dsw func(DelayStats),
+) *overuseDetector {
 	return &overuseDetector{
 		threshold:          thresh,
 		overuseTime:        overuseTime,
 		dsWriter:           dsw,
+		now:                nowFn,
 		lastEstimate:       0,
-		lastUpdate:         time.Now(),
+		lastUpdate:         nowFn(),
 		increasingDuration: 0,
 		increasingCounter:  0,
 	}
 }
 
 func (d *overuseDetector) onDelayStats(ds DelayStats) {
-	now := time.Now()
+	now := d.now()
 	delta := now.Sub(d.lastUpdate)
 	d.lastUpdate = now
 
@@ -82,5 +87,6 @@ func (d *overuseDetector) onDelayStats(ds DelayStats) {
 		Usage:            use,
 		State:            0,
 		TargetBitrate:    0,
+		Phase:            ds.Phase,
 	})
 }

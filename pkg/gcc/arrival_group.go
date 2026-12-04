@@ -13,12 +13,14 @@ import (
 type arrivalGroup struct {
 	departure time.Time
 	arrival   time.Time
+	phase     cc.ApplicationPhase
 }
 
 func newArrivalGroup(a cc.Acknowledgment) arrivalGroup {
 	return arrivalGroup{
 		departure: a.Departure,
 		arrival:   a.Arrival,
+		phase:     a.Phase,
 	}
 }
 

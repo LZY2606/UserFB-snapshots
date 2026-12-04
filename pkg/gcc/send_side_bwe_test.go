@@ -49,7 +49,9 @@ func (m *mockGCCWriteStream) Write(header *rtp.Header, payload []byte, _ interce
 
 	m.twccResponder.rtpChan <- pkt
 
-	return 0, err
+	// Report the real on-wire length (RTP header plus payload); the
+	// SendSideBWE wrapper only commits send history for exact-length writes.
+	return len(pkt), err
 }
 
 func TestSendSideBWE(t *testing.T) {

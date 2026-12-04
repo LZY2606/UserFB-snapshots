@@ -5,6 +5,7 @@ package gcc
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -56,7 +57,16 @@ type SendSideBWE struct {
 	minBitrate    int
 	maxBitrate    int
 
+	// nowFn is the single clock source used by send/feedback entry points and
+	// the loss and rate controllers.
+	nowFn now
+
+	// app tracks the explicit application-limited phase. Its lock is never
+	// held while calling the wrapped writer or the bitrate callback.
+	app applicationLimiter
+
 	close     chan struct{}
+	closeOnce sync.Once
 	closeLock sync.RWMutex
 
 	loggerFactory logging.LoggerFactory
@@ -130,15 +140,18 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 			return nil, err
 		}
 	}
+	if send.nowFn == nil {
+		send.nowFn = time.Now
+	}
 	if send.loggerFactory == nil {
 		send.loggerFactory = logging.NewDefaultLoggerFactory()
 	}
 	if send.pacer == nil {
 		send.pacer = newLeakyBucketPacer(send.latestBitrate, send.loggerFactory)
 	}
-	send.lossController = newLossBasedBWE(send.latestBitrate, send.loggerFactory)
+	send.lossController = newLossBasedBWE(send.latestBitrate, send.nowFn, send.loggerFactory)
 	send.delayController = newDelayController(delayControllerConfig{
-		nowFn:          time.Now,
+		nowFn:          send.nowFn,
 		initialBitrate: send.latestBitrate,
 		minBitrate:     send.minBitrate,
 		maxBitrate:     send.maxBitrate,
@@ -168,11 +181,41 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 				}
 				attributes.Set(cc.TwccExtensionAttributesKey, hdrExtID)
 			}
-			if err := e.feedbackAdapter.OnSent(time.Now(), header, len(payload), attributes); err != nil {
+
+			// The phase attribution is fixed at the moment the wrapped
+			// underlying writer is about to start: snapshot before entering
+			// the writer and take the send timestamp from the same clock. The
+			// phase lock is released here; a state switch performed from a
+			// writer callback cannot move this packet to another phase.
+			phase := e.app.snapshot()
+			sentAt := e.nowFn()
+
+			n, writeErr := writer.Write(header, payload, attributes)
+			if writeErr != nil {
+				// A failed write never becomes a feedbackable sample.
+				return n, writeErr
+			}
+
+			wireLength := header.MarshalSize() + len(payload)
+			if n != wireLength {
+				// A short write is not a fully sent packet and must not be
+				// recorded as send history, regardless of any error the
+				// underlying writer returned.
+				return n, fmt.Errorf(
+					"gcc: short RTP write for SSRC %d sequence %d: wrote %d bytes, wire length %d",
+					header.SSRC, header.SequenceNumber, n, wireLength,
+				)
+			}
+
+			// Commit the send history only after the writer reported success
+			// and the exact wire length of header plus payload.
+			if err := e.feedbackAdapter.OnSentWithPhase(
+				sentAt, header, len(payload), attributes, phase,
+			); err != nil {
 				return 0, err
 			}
 
-			return writer.Write(header, payload, attributes)
+			return n, nil
 		},
 	))
 
@@ -183,7 +226,7 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 //
 //nolint:cyclop
 func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) error {
-	now := time.Now()
+	now := e.nowFn()
 	e.closeLock.RLock()
 	defer e.closeLock.RUnlock()
 
@@ -231,8 +274,13 @@ func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) er
 			e.delayController.updateRTT(feedbackMinRTT)
 		}
 
-		e.lossController.updateLossEstimate(acks)
-		e.delayController.updateDelayEstimate(acks)
+		// Claim each sent packet's samples at most once per controller. The
+		// phase attached to every ack is the phase recorded at send time, so
+		// late or overlapping feedback is attributed correctly regardless of
+		// the current application switch state.
+		lossSamples, delaySamples := e.feedbackAdapter.ClaimSamples(acks)
+		e.lossController.updateLossEstimate(lossSamples)
+		e.delayController.updateDelayEstimate(delaySamples)
 	}
 
 	return nil
@@ -279,17 +327,26 @@ func (e *SendSideBWE) isClosed() bool {
 	}
 }
 
-// Close stops and closes the bandwidth estimator.
+// Close stops and closes the bandwidth estimator. It waits for the control
+// pipelines to finish already submitted work before closing the records and
+// the pacer. Close is safe to call more than once.
 func (e *SendSideBWE) Close() error {
-	e.closeLock.Lock()
-	defer e.closeLock.Unlock()
+	var closeErr error
+	e.closeOnce.Do(func() {
+		e.closeLock.Lock()
+		defer e.closeLock.Unlock()
 
-	if err := e.delayController.Close(); err != nil {
-		return err
-	}
-	close(e.close)
+		if err := e.delayController.Close(); err != nil {
+			closeErr = err
 
-	return e.pacer.Close()
+			return
+		}
+		close(e.close)
+
+		closeErr = e.pacer.Close()
+	})
+
+	return closeErr
 }
 
 func (e *SendSideBWE) onDelayUpdate(delayStats DelayStats) {

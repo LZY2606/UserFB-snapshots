@@ -28,6 +28,10 @@ const (
 type LossStats struct {
 	TargetBitrate int
 	AverageLoss   float64
+
+	// Phase is the application-limited phase of the most recently processed
+	// loss samples.
+	Phase cc.ApplicationPhase
 }
 
 type lossBasedBandwidthEstimator struct {
@@ -39,10 +43,14 @@ type lossBasedBandwidthEstimator struct {
 	lastLossUpdate time.Time
 	lastIncrease   time.Time
 	lastDecrease   time.Time
+	now            now
+	lastPhase      cc.ApplicationPhase
 	log            logging.LeveledLogger
 }
 
-func newLossBasedBWE(initialBitrate int, loggerFactory logging.LoggerFactory) *lossBasedBandwidthEstimator {
+func newLossBasedBWE(
+	initialBitrate int, nowFn now, loggerFactory logging.LoggerFactory,
+) *lossBasedBandwidthEstimator {
 	return &lossBasedBandwidthEstimator{
 		lock:           sync.Mutex{},
 		maxBitrate:     100_000_000, // 100 mbit
@@ -52,6 +60,7 @@ func newLossBasedBWE(initialBitrate int, loggerFactory logging.LoggerFactory) *l
 		lastLossUpdate: time.Time{},
 		lastIncrease:   time.Time{},
 		lastDecrease:   time.Time{},
+		now:            nowFn,
 		log:            loggerFactory.NewLogger("gcc_loss_controller"),
 	}
 }
@@ -68,6 +77,7 @@ func (e *lossBasedBandwidthEstimator) getEstimate(wantedRate int) LossStats {
 	return LossStats{
 		TargetBitrate: e.bitrate,
 		AverageLoss:   e.averageLoss,
+		Phase:         e.lastPhase,
 	}
 }
 
@@ -76,6 +86,28 @@ func (e *lossBasedBandwidthEstimator) updateLossEstimate(results []cc.Acknowledg
 		return
 	}
 
+	// A feedback batch can span an application phase boundary. Evaluate each
+	// phase's samples separately so a limited subset cannot raise the loss
+	// target while unrestricted samples keep the original rules.
+	var unrestricted []cc.Acknowledgment
+	var limited []cc.Acknowledgment
+	for _, p := range results {
+		if p.Phase.Limited {
+			limited = append(limited, p)
+		} else {
+			unrestricted = append(unrestricted, p)
+		}
+	}
+	if len(unrestricted) > 0 {
+		e.updateLossEstimatePhase(unrestricted, false)
+	}
+	if len(limited) > 0 {
+		e.updateLossEstimatePhase(limited, true)
+	}
+}
+
+//nolint:cyclop
+func (e *lossBasedBandwidthEstimator) updateLossEstimatePhase(results []cc.Acknowledgment, limitedPhase bool) {
 	packetsLost := 0
 	for _, p := range results {
 		if p.Arrival.IsZero() {
@@ -86,26 +118,32 @@ func (e *lossBasedBandwidthEstimator) updateLossEstimate(results []cc.Acknowledg
 	e.lock.Lock()
 	defer e.lock.Unlock()
 
+	now := e.now()
 	lossRatio := float64(packetsLost) / float64(len(results))
-	e.averageLoss = e.average(time.Since(e.lastLossUpdate), e.averageLoss, lossRatio)
-	e.lastLossUpdate = time.Now()
+	e.averageLoss = e.average(now.Sub(e.lastLossUpdate), e.averageLoss, lossRatio)
+	e.lastLossUpdate = now
+	e.lastPhase = results[0].Phase
 
 	increaseLoss := math.Max(e.averageLoss, lossRatio)
 	decreaseLoss := math.Min(e.averageLoss, lossRatio)
 
-	if increaseLoss < increaseLossThreshold && time.Since(e.lastIncrease) > increaseTimeThreshold {
+	if increaseLoss < increaseLossThreshold && now.Sub(e.lastIncrease) > increaseTimeThreshold {
 		e.log.Infof(
 			"loss controller increasing; averageLoss: %v, decreaseLoss: %v, increaseLoss: %v",
 			e.averageLoss, decreaseLoss, increaseLoss,
 		)
-		e.lastIncrease = time.Now()
-		e.bitrate = clampInt(int(increaseFactor*float64(e.bitrate)), e.minBitrate, e.maxBitrate)
-	} else if decreaseLoss > decreaseLossThreshold && time.Since(e.lastDecrease) > decreaseTimeThreshold {
+		e.lastIncrease = now
+		if !limitedPhase {
+			e.bitrate = clampInt(int(increaseFactor*float64(e.bitrate)), e.minBitrate, e.maxBitrate)
+		}
+		// Limited-phase samples may only hold the loss target; the increase
+		// is intentionally not applied.
+	} else if decreaseLoss > decreaseLossThreshold && now.Sub(e.lastDecrease) > decreaseTimeThreshold {
 		e.log.Infof(
 			"loss controller decreasing; averageLoss: %v, decreaseLoss: %v, increaseLoss: %v",
 			e.averageLoss, decreaseLoss, increaseLoss,
 		)
-		e.lastDecrease = time.Now()
+		e.lastDecrease = now
 		e.bitrate = clampInt(int(float64(e.bitrate)*(1-0.5*decreaseLoss)), e.minBitrate, e.maxBitrate)
 	}
 }

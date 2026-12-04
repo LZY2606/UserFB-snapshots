@@ -30,6 +30,7 @@ type rateHistory struct {
 	start   int
 	count   int
 	sum     int
+	phase   cc.ApplicationPhase
 }
 
 func (h *rateHistory) add(next cc.Acknowledgment, window time.Duration) bool {
@@ -37,10 +38,18 @@ func (h *rateHistory) add(next cc.Acknowledgment, window time.Duration) bool {
 	if h.count > 0 {
 		previous := h.latestArrival()
 		if previous.Sub(next.Arrival) > maxRateReorderingTime {
-			*h = rateHistory{}
+			*h = rateHistory{phase: next.Phase}
 		} else if previous.After(latest) {
 			latest = previous
 		}
+	}
+	if h.count == 0 {
+		h.phase = next.Phase
+	} else if !h.phase.Equal(next.Phase) {
+		// Reset the throughput window at a phase boundary: bytes from the
+		// previous application phase must never be mixed into the rate that
+		// drives the new phase's increase/decrease decisions.
+		*h = rateHistory{phase: next.Phase}
 	}
 	deadline := latest.Add(-window)
 	if next.Arrival.Before(deadline) {

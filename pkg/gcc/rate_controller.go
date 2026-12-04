@@ -83,7 +83,7 @@ func (c *rateController) updateRTT(rtt time.Duration) {
 }
 
 func (c *rateController) onDelayStats(ds DelayStats) {
-	now := time.Now()
+	now := c.now()
 
 	if !c.init {
 		c.delayStats = ds
@@ -107,7 +107,14 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 	case stateHold:
 		// should never occur due to check above, but makes the linter happy
 	case stateIncrease:
-		c.target = clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		candidate := clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		if c.delayStats.Phase.Limited {
+			// Samples from an application-limited phase may hold the delay
+			// target but must not raise it, even if the delay chain would
+			// otherwise increase.
+			candidate = min(candidate, c.target)
+		}
+		c.target = candidate
 		next = DelayStats{
 			Measurement:      c.delayStats.Measurement,
 			Estimate:         c.delayStats.Estimate,
@@ -116,9 +123,12 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 			Usage:            c.delayStats.Usage,
 			State:            c.delayStats.State,
 			TargetBitrate:    c.target,
+			Phase:            c.delayStats.Phase,
 		}
 
 	case stateDecrease:
+		// Overload-driven decreases are always executed, including for
+		// limited-phase samples.
 		c.target = clampInt(c.decrease(), c.minBitrate, c.maxBitrate)
 		next = DelayStats{
 			Measurement:      c.delayStats.Measurement,
@@ -128,6 +138,7 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 			Usage:            c.delayStats.Usage,
 			State:            c.delayStats.State,
 			TargetBitrate:    c.target,
+			Phase:            c.delayStats.Phase,
 		}
 	}
 
