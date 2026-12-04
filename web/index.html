@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SSRF 防护演示 · 预览远端资源</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 2rem auto; max-width: 900px; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.4rem; }
+  .row { display: flex; gap: .5rem; margin: .8rem 0; }
+  input[type=text] { flex: 1; padding: .5rem; font-family: monospace; }
+  button { padding: .5rem .9rem; cursor: pointer; }
+  .presets { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 1.2rem; }
+  .presets button { font-size: .82rem; }
+  .hop { border: 1px solid #ccc; border-left: 6px solid #999; border-radius: 6px; padding: .7rem 1rem; margin: .6rem 0; }
+  .hop.ok { border-left-color: #2c9e4b; }
+  .hop.bad { border-left-color: #d33; background: #fff6f6; }
+  .hop h3 { margin: 0 0 .4rem; font-size: 1rem; font-family: monospace; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  td, th { border: 1px solid #ddd; padding: .3rem .5rem; text-align: left; vertical-align: top; }
+  .verdict { font-weight: 700; }
+  .ok .verdict { color: #2c9e4b; }
+  .bad .verdict { color: #d33; }
+  .summary { margin: 1rem 0; padding: .8rem 1rem; border-radius: 6px; }
+  .summary.ok { background: #e9f7ee; }
+  .summary.bad { background: #fdecec; }
+  code { background: #f2f2f2; padding: 0 .3rem; border-radius: 3px; }
+  .meta { color: #666; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>“预览远端资源” SSRF 防护演示</h1>
+<p class="meta">全部 DNS 与拨号均为本地模拟，不访问公网；允许网段：<code>203.0.113.0/24</code>、<code>2001:db8:1::/48</code>；仅允许 http:80 / https:443。</p>
+<div class="row">
+  <input id="url" type="text" value="http://cdn.example.test/" placeholder="输入要预览的 URL">
+  <button id="go">受控获取</button>
+</div>
+<div class="presets" id="presets"></div>
+<div id="out"></div>
+<script>
+const $ = s => document.querySelector(s);
+
+async function run(url) {
+  $('#url').value = url;
+  $('#out').innerHTML = '请求中…';
+  const res = await fetch('/api/fetch?url=' + encodeURIComponent(url)).then(r => r.json());
+  render(res);
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function render(res) {
+  let html = '';
+  for (const [i, h] of res.hops.entries()) {
+    const cls = h.allowed ? 'ok' : 'bad';
+    html += `<div class="hop ${cls}"><h3>第 ${i + 1} 跳 · ${esc(h.url)}</h3><table>`;
+    if (h.host) html += `<tr><th>主机（规范化）</th><td><code>${esc(h.host)}</code></td></tr>`;
+    if (h.port) html += `<tr><th>端口</th><td>${h.port}</td></tr>`;
+    if (h.resolved) html += `<tr><th>解析结果</th><td>${h.resolved.map(a => `<code>${esc(a)}</code>`).join(' ')}（全部须属于允许网段）</td></tr>`;
+    if (h.pinned) html += `<tr><th>固定拨号地址</th><td><code>${esc(h.pinned)}</code>（拨号阶段不再查 DNS）</td></tr>`;
+    if (h.tlsServerName) html += `<tr><th>TLS 校验</th><td>期望主机名 <code>${esc(h.tlsServerName)}</code>，证书名称 <code>${esc(h.tlsCertName)}</code></td></tr>`;
+    if (h.status) html += `<tr><th>响应</th><td>${h.status}${h.location ? ' → Location: <code>' + esc(h.location) + '</code>' : ''}</td></tr>`;
+    html += `<tr><th>结论</th><td class="verdict">${h.allowed ? '✔ 允许' : '✘ 拒绝：' + esc(h.reason)}</td></tr>`;
+    html += '</table></div>';
+  }
+  const cls = res.ok ? 'ok' : 'bad';
+  html += `<div class="summary ${cls}"><b>${res.ok ? '✔ 最终允许' : '✘ 已拦截'}</b> ${esc(res.error || '')}`;
+  if (res.body) html += `<br>正文：<code>${esc(res.body)}</code>`;
+  html += `<br><span class="meta">DNS 查询次数：${esc(JSON.stringify(res.dnsLookups))} ｜ 实际拨号：${(res.dialed || []).map(d => '<code>' + esc(d) + '</code>').join(' ') || '无'}</span></div>`;
+  $('#out').innerHTML = html;
+}
+
+fetch('/api/scenarios').then(r => r.json()).then(list => {
+  for (const s of list) {
+    const b = document.createElement('button');
+    b.textContent = s.label;
+    b.onclick = () => run(s.url);
+    $('#presets').appendChild(b);
+  }
+});
+$('#go').onclick = () => run($('#url').value);
+</script>
+</body>
+</html>
