@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "wait_edges": [
+          "a->b",
+          "b->c"
+        ],
+        "add": "c->a"
+      },
+      "expected": "拒绝新等待c->a并显示a→b→c→a，原请求仍在"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "parent": "p",
+        "child": "c",
+        "child_result": "cancel"
+      },
+      "expected": "父框收到取消而非确认，保留原输入"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "request": "r",
+        "events": [
+          [
+            1,
+            "timeout"
+          ],
+          [
+            2,
+            "click-confirm"
+          ]
+        ]
+      },
+      "expected": "r只以超时结束，迟到点击无第二次完成"
+    }
+  ]
+}
