@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "preexisting": {
+          "cfg": "old"
+        },
+        "actions": [
+          "backup:cfg",
+          "write:cfg=new",
+          "fail"
+        ]
+      },
+      "expected": "回滚后cfg字节为old，原目录仍在"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "actions": [
+          "write:newfile=v1",
+          "external:newfile=v2",
+          "cancel"
+        ]
+      },
+      "expected": "保留v2并报告回滚冲突"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "journal": "step2-complete",
+        "restart": true
+      },
+      "expected": "不重做step2；按日志恢复至可继续或可补偿状态"
+    }
+  ]
+}
