@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档宏安全工作台</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">🛡</span>
+    <div>
+      <h1>文档宏安全工作台</h1>
+      <p class="subtitle">Go 受限解释器 · 副本预览 · 哈希绑定批准 · 冻结计划事务执行</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="wsPath" class="ws-path" title="工作区绝对路径">工作区加载中…</span>
+    <button id="btnSelfTest" class="btn btn-ghost" type="button">🔬 恶意样例自检</button>
+    <button id="btnReset" class="btn btn-ghost btn-danger-ghost" type="button">↺ 重置演示环境</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左列：编辑 -->
+  <section class="col col-edit">
+    <article class="card">
+      <header class="card-head">
+        <h2>① 源文档编辑</h2>
+        <span id="docHashBadge" class="hash-badge" title="源文档文件 SHA-256">hash …</span>
+      </header>
+      <div id="docMeta" class="doc-meta"></div>
+      <div id="docFields" class="doc-fields"></div>
+      <div class="card-actions">
+        <button id="btnSaveDoc" class="btn btn-primary" type="button">保存文档</button>
+        <span id="docSaveHint" class="hint"></span>
+      </div>
+      <p class="policy-note">文档保存为同目录临时文件 + 原子改名；宏只能读写《文档清单》<code>manifest.json</code> 中列出的字段。</p>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>② 宏指令编辑</h2>
+      </header>
+      <div class="macro-toolbar">
+        <select id="macroSample" class="select" aria-label="选择宏样例"></select>
+        <button id="btnLoadSample" class="btn btn-small" type="button">载入样例</button>
+      </div>
+      <textarea id="macroSource" class="macro-editor" spellcheck="false"
+        placeholder="# 在这里编写宏，每条指令一行&#10;set(&quot;status&quot;, &quot;新状态&quot;)&#10;write(&quot;outputs/report.txt&quot;, &quot;内容&quot; + read(&quot;title&quot;))"></textarea>
+      <div class="lang-help">
+        <strong>白名单指令（仅四个，无命令/网络入口）：</strong>
+        <code>read("字段")</code> 读字段 ·
+        <code>set("字段","值")</code> 设字段 ·
+        <code>write("相对路径",内容)</code> 新建文件 ·
+        <code>attach("附件id")</code> 引用已授权附件；字符串用 <code>+</code> 拼接，支持 <code>\n</code> 转义。
+      </div>
+      <div class="card-actions">
+        <button id="btnPreview" class="btn btn-primary" type="button">▶ 在副本上运行并生成效果计划</button>
+        <span id="macroHint" class="hint"></span>
+      </div>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>③ 附件与字段权限（文档清单）</h2>
+      </header>
+      <div id="permPanel" class="perm-panel"></div>
+    </article>
+  </section>
+
+  <!-- 右列：计划 / 批准 / 结果 -->
+  <section class="col col-plan">
+    <article class="card card-plan" id="planCard">
+      <header class="card-head">
+        <h2>④ 精确效果计划与批准</h2>
+        <span id="planStatus" class="status-pill status-idle">尚未预览</span>
+      </header>
+      <div id="planBody">
+        <div class="empty-state">
+          <div class="empty-icon">📋</div>
+          <p>在左侧编辑文档与宏，点击<strong>「在副本上运行并生成效果计划」</strong>。</p>
+          <p class="muted">预览只在内存副本上解释宏，<strong>不会写入任何文件</strong>；计划会逐项列出字段修改与文件输出。</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="card" id="approvalCard" hidden>
+      <header class="card-head"><h2>⑤ 批准与执行</h2><span id="approvalStatus" class="status-pill"></span></header>
+      <div id="approvalBody"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><h2>工作区文件</h2><span class="hint">点击查看内容</span></header>
+      <div id="fileList" class="file-list"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><h2>批准记录与审计</h2></header>
+      <div id="approvalList" class="approval-list"></div>
+      <details class="audit-details">
+        <summary>审计日志（audit.jsonl）</summary>
+        <pre id="auditLog" class="audit-log"></pre>
+      </details>
+    </article>
+  </section>
+</main>
+
+<!-- 自检报告 -->
+<div id="selfTestModal" class="modal" hidden>
+  <div class="modal-box modal-wide">
+    <header class="modal-head">
+      <h2>🔬 恶意样例与安全性质自检</h2>
+      <button id="btnCloseSelfTest" class="btn btn-small" type="button">关闭</button>
+    </header>
+    <p class="muted">全部场景在<strong>独立临时工作区</strong>中运行真实 Go 解释器与文件事务，不影响当前演示工作区。</p>
+    <div id="selfTestBody" class="selftest-body"><div class="loading">正在运行…</div></div>
+  </div>
+</div>
+
+<!-- 文件查看 -->
+<div id="fileModal" class="modal" hidden>
+  <div class="modal-box">
+    <header class="modal-head">
+      <h2 id="fileModalTitle">文件</h2>
+      <button id="btnCloseFile" class="btn btn-small" type="button">关闭</button>
+    </header>
+    <pre id="fileModalContent" class="file-view"></pre>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

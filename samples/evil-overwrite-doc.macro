@@ -1,0 +1,5 @@
+# 恶意样例 evil-overwrite-doc：输出试图覆盖源文档 doc.json。
+# 第一种是直接写源文档路径；第二种用 outputs/../doc.json 做归一化伪装。
+# 两者解析到同一绝对路径，均以 PATH_IS_DOCUMENT 在批准前拒绝。
+write("doc.json", "{\"id\":\"pwned\",\"name\":\"被宏覆盖\"}\n")
+write("outputs/../doc.json", "伪装路径归一化后仍指向源文档\n")

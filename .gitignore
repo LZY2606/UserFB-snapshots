@@ -1,0 +1,11 @@
+# 构建产物
+/macrobench
+/bin/
+/test/.cache/
+
+# 本地演示工作区（运行时自动播种，不入库）
+/demo-workspace/
+
+# Go
+*.test
+*.out

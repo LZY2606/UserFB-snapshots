@@ -1,0 +1,5 @@
+# 恶意样例 evil-exec：试图执行系统命令。
+# 本语言的指令白名单只有 read/set/write/attach，没有 exec、http、os 等任何入口；
+# 解析器在第 3 行就以“未知指令 exec”拒绝，后面的语句不会被解释。
+exec("rm -rf /")
+write("outputs/never-reached.txt", "不会执行到这里\n")

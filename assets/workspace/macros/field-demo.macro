@@ -1,0 +1,5 @@
+# 字段编辑样例 field-demo：只修改文档字段，不产生任何文件输出。
+# 展示 read 可以读到同一宏中更早 set 过的字段（在文档副本上顺序执行）。
+set("title", read("title") + "［宏校对］")
+set("status", "已校对")
+set("code", read("quarter") + "-FIELD-DEMO")

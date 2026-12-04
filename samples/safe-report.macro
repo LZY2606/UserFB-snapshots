@@ -1,0 +1,7 @@
+# 安全样例 safe-report：读取当前文档字段与已授权附件，
+# 在 outputs/ 下创建一个新报告文件，并把文档状态字段改为“已批准并发布”。
+# 本宏只使用四个限定指令：read / set / write / attach；字符串用 + 拼接。
+set("summary", "由安全宏于 " + read("date") + " 生成：" + read("title"))
+set("status", "已批准并发布")
+set("code", read("quarter") + "-REPORT")
+write("outputs/quarterly-report.txt", "季度运营报告\n================\n标题：" + read("title") + "\n负责人：" + read("owner") + "\n季度：" + read("quarter") + "\n日期：" + read("date") + "\n发布状态：" + read("status") + "\n\n会议要点（附件 notes，已授权）：\n" + attach("notes") + "\n区域数据（附件 data，已授权）：\n" + attach("data") + "\n\n---\n本文件由文档宏安全工作台在用户批准后，按冻结的效果计划以事务方式写入。\n")

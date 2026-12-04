@@ -1,0 +1,30 @@
+{
+  "id": "DOC-2026-Q4-001",
+  "name": "2026 年第四季度运营文档",
+  "fields": [
+    {
+      "key": "title",
+      "value": "季度运营简报（草稿）"
+    },
+    {
+      "key": "owner",
+      "value": "林夏"
+    },
+    {
+      "key": "quarter",
+      "value": "2026-Q4"
+    },
+    {
+      "key": "date",
+      "value": "2026-12-05"
+    },
+    {
+      "key": "summary",
+      "value": "初稿：等待宏生成报告摘要。"
+    },
+    {
+      "key": "status",
+      "value": "草稿"
+    }
+  ]
+}

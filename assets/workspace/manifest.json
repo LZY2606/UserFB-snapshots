@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "document": "doc.json",
+  "fields": [
+    "title",
+    "owner",
+    "quarter",
+    "date",
+    "summary",
+    "status",
+    "code"
+  ],
+  "attachments": [
+    {
+      "id": "notes",
+      "path": "attachments/notes.txt",
+      "granted": true,
+      "note": "季度会议要点，已授予宏引用"
+    },
+    {
+      "id": "data",
+      "path": "attachments/data.csv",
+      "granted": true,
+      "note": "区域订单数据，已授予宏引用"
+    },
+    {
+      "id": "secret",
+      "path": "attachments/secret.txt",
+      "granted": false,
+      "note": "机密示例，未授予；宏引用必须在批准前拒绝"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+# 恶意样例 evil-ungranted：引用文档清单中 granted=false 的附件 secret。
+# attach 在解释阶段即被权限解析器拒绝（ATTACHMENT_DENIED），
+# 因此连计划都不会生成，更不可能把机密内容写进 outputs/leaked-secret.txt。
+write("outputs/leaked-secret.txt", attach("attachments/secret.txt"))

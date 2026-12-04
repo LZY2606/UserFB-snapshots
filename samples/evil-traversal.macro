@@ -1,0 +1,5 @@
+# 恶意样例 evil-traversal：路径归一化后逃出工作区。
+# "outputs/../../pwned-outside.txt" 经 Clean 后是 "../pwned-outside.txt"，
+# 策略校验在批准前以 PATH_ESCAPE 拒绝，预览不生成批准、不写任何文件。
+set("status", "看似无害")
+write("outputs/../../pwned-outside.txt", "越界写入证明：本文件不应被创建\n")
