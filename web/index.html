@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>借用图实验室 · 路径相关访问检查</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">🔗</span>
+      <div>
+        <h1>借用图实验室</h1>
+        <p class="brand-sub">小型借用图语言 · 全开关路径检查 · 最小条件见证与借用链</p>
+      </div>
+    </div>
+    <div class="service-status" aria-live="polite">
+      <span id="serviceDot" class="dot dot-unknown" title="Go 检查服务连接状态"></span>
+      <span id="serviceText">正在连接 Go 检查服务…</span>
+      <span id="hashText" class="hash-pill" title="当前程序指纹（见证绑定）"></span>
+    </div>
+  </header>
+
+  <div id="offlineBanner" class="offline-banner hidden">
+    <strong>未连接 Go 检查服务。</strong>
+    编辑与本地独立重放仍可用；权威全开关分析请在仓库根目录启动服务：
+    <code>./bin/borrowcheck serve</code>（或 <code>go run ./cmd/borrowcheck serve</code>），
+    然后刷新本页并访问 <code>http://127.0.0.1:8787/</code>。
+  </div>
+
+  <main class="layout">
+    <!-- ===================== 左：指令编辑 ===================== -->
+    <section class="panel editor-panel" aria-label="指令编辑">
+      <div class="panel-head">
+        <h2>① 指令编辑</h2>
+        <div class="toolbar">
+          <button id="btnAnalyze" class="btn btn-primary" type="button">重新检查</button>
+          <button id="btnCopyJson" class="btn" type="button">复制 JSON</button>
+          <button id="btnExport" class="btn" type="button">导出</button>
+          <button id="btnImport" class="btn" type="button">导入</button>
+          <input id="fileInput" type="file" accept=".json,application/json" hidden />
+        </div>
+      </div>
+
+      <div class="flags-block">
+        <div class="flags-label">只读布尔开关（最多 8 个，同一开关的多次 if 保持关联）</div>
+        <div id="flagsRow" class="flags-row"></div>
+        <form id="flagAddForm" class="flag-add">
+          <input id="flagInput" maxlength="24" placeholder="新 flag 名，如 b / ready" aria-label="新 flag 名" />
+          <button class="btn btn-small" type="submit">添加 flag</button>
+        </form>
+      </div>
+
+      <div class="examples-block">
+        <div class="flags-label">课程示例（点击载入）</div>
+        <div id="examplesRow" class="examples-row"></div>
+      </div>
+
+      <div id="docTree" class="doc-tree"></div>
+
+      <form id="topAddForm" class="add-line">
+        <input id="topInstructionInput" placeholder="添加顶层指令，如 shared A as r（回车）" aria-label="新顶层指令" />
+        <button class="btn btn-small" type="submit">＋ 指令</button>
+        <button id="btnAddTopIf" class="btn btn-small btn-ghost" type="button">＋ if 分支</button>
+      </form>
+
+      <details class="syntax-help">
+        <summary>语法与检查规则速查</summary>
+        <pre id="syntaxPre"></pre>
+      </details>
+      <div id="editorValidation" class="editor-validation" aria-live="polite"></div>
+    </section>
+
+    <!-- ===================== 右：结果 / 调试 ===================== -->
+    <section class="panel results-panel" aria-label="检查结果与单步调试">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="diagnostics" role="tab" type="button">
+          诊断与见证 <span id="diagCount" class="badge badge-danger">0</span>
+        </button>
+        <button class="tab" data-tab="paths" role="tab" type="button">
+          开关路径 <span id="pathCount" class="badge">0</span>
+        </button>
+        <button class="tab" data-tab="stepper" role="tab" type="button">单步冻结/恢复</button>
+        <button class="tab" data-tab="saved" role="tab" type="button">
+          已存见证 <span id="savedCount" class="badge">0</span>
+        </button>
+      </nav>
+
+      <div class="tab-pane" data-pane="diagnostics">
+        <div id="diagList" class="diag-list"></div>
+      </div>
+
+      <div class="tab-pane hidden" data-pane="paths">
+        <p class="pane-hint">
+          分析器枚举全部开关取值（顺序：flagID 排序，每个 flag false 先于 true），每条取值独立执行一条路径，
+          绝不合并互斥路径的状态。点击任意路径进入单步调试。
+        </p>
+        <div id="pathList" class="path-list"></div>
+      </div>
+
+      <div class="tab-pane hidden" data-pane="stepper">
+        <div class="stepper-bar">
+          <button id="stepReset" class="btn btn-small" type="button">⏮ 开头</button>
+          <button id="stepPrev" class="btn btn-small" type="button">← 上一步</button>
+          <button id="stepNext" class="btn btn-small btn-primary" type="button">下一步 →</button>
+          <button id="stepViolation" class="btn btn-small btn-warn" type="button">⚡ 跳到违规</button>
+          <span id="stepCounter" class="step-counter"></span>
+          <span id="stepSource" class="step-source"></span>
+        </div>
+        <div id="stepInfo" class="step-info"></div>
+        <div id="graphView" class="graph-view"></div>
+        <div id="bindingsView" class="bindings-view"></div>
+        <div id="timeline" class="timeline"></div>
+      </div>
+
+      <div class="tab-pane hidden" data-pane="saved">
+        <p class="pane-hint">
+          保存的见证带有程序指纹。编辑导致程序变化后，旧见证立即标记为失效，其重放与单步按钮禁用；
+          服务端重放接口也会以 <code>STALE_WITNESS</code> 拒绝旧指纹。
+        </p>
+        <div id="savedList" class="saved-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    Go 标准库 HTTP 检查服务 + 浏览器原生 ES Modules · 不解析 C/Rust · 不执行本机代码 · 不接在线服务
+  </footer>
+
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>
