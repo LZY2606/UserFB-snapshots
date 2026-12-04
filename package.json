@@ -1,0 +1,16 @@
+{
+  "name": "hot-swap-extension-host",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Worker Threads 宿主中的计算扩展热替换（本地包，无插件商店）",
+  "scripts": {
+    "start": "node server/main.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "check-inputs": "node task_support/check-inputs.mjs",
+    "smoke": "node test/http-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

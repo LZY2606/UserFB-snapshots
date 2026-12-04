@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>计算扩展热替换控制台（Worker Threads 宿主）</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #182033; --panel2: #1f2a44; --line: #2b3856;
+    --text: #e6ebf5; --muted: #8fa0bd; --accent: #5aa2ff; --ok: #43c08a;
+    --warn: #f0b455; --bad: #ef6b6b; --gen: #b78cf0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .badge.gen { color: var(--gen); border-color: var(--gen); }
+  .badge.paused { color: var(--warn); border-color: var(--warn); }
+  .badge.idle { color: var(--ok); border-color: var(--ok); }
+  .badge.busy { color: var(--accent); border-color: var(--accent); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .panel h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .full { grid-column: 1 / -1; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  td.wrap, th.wrap { white-space: normal; word-break: break-all; }
+  .gen-tag { color: var(--gen); font-variant-numeric: tabular-nums; }
+  button, select, input { font: inherit; border-radius: 7px; border: 1px solid var(--line);
+                          background: var(--panel2); color: var(--text); padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2356a8; border-color: #2f6bd1; }
+  button.danger { border-color: var(--bad); color: #ffb3b3; }
+  button.warn { border-color: var(--warn); color: #ffd9a0; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  label { color: var(--muted); }
+  .log { background: #0b1020; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+         height: 220px; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .log .t { color: var(--muted); }
+  .empty { color: var(--muted); font-style: italic; }
+  .verdict-ok { color: var(--ok); } .verdict-bad { color: var(--bad); }
+  #toast { position: fixed; right: 20px; bottom: 20px; max-width: 420px; display: flex; flex-direction: column; gap: 8px; }
+  .toast-item { background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+                border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+  .toast-item.bad { border-left-color: var(--bad); }
+  .toast-item.good { border-left-color: var(--ok); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  code { background: var(--panel2); padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>计算扩展热替换控制台</h1>
+  <span class="badge gen">活动代次 <b id="activeGen">-</b></span>
+  <span class="badge" id="activeVer">版本 -</span>
+  <span class="badge idle" id="phaseBadge">phase: idle</span>
+  <span class="badge" style="display:none" id="candidateBadge"></span>
+  <span style="flex:1"></span>
+  <button id="refreshBtn" type="button">刷新快照</button>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>调用（整数变换）</h2>
+    <div class="row">
+      <label>整数 n <input id="invokeValue" type="number" value="10" style="width:90px"></label>
+      <label>阻塞 ms <input id="invokeHold" type="number" value="0" style="width:90px"></label>
+      <button class="primary" id="invokeBtn" type="button">同步调用并等待</button>
+      <button id="invokeAsyncBtn" type="button">发起活动调用（阻塞）</button>
+    </div>
+    <div class="hint">活动调用在升级排空完成前会挂起升级；可用每行的“手动释放”让它完成（不会重启文档窗口，也不会杀 worker）。</div>
+    <table style="margin-top:10px">
+      <thead><tr><th>callId</th><th>代次</th><th>已耗时</th><th>输入</th><th></th></tr></thead>
+      <tbody id="callsBody"><tr><td colspan="5" class="empty">无活动调用</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>热替换</h2>
+    <div class="row">
+      <label>目标版本
+        <select id="upgradeTarget">
+          <option value="v2">v2（2n+1）</option>
+          <option value="v3">v3（3n-1）</option>
+        </select>
+      </label>
+      <label>排空超时 ms <input id="upgradeTimeout" type="number" value="8000" style="width:100px"></label>
+      <label><input type="checkbox" id="failMigration"> 触发迁移失败</label>
+    </div>
+    <div class="row">
+      <button class="primary" id="upgradeBtn" type="button">开始升级</button>
+      <button class="warn" id="cancelBtn" type="button">取消升级</button>
+    </div>
+    <div class="hint">
+      场景一（连续升级两次）：v1 → 升级 v2 → 再升级 v3，活动代次应从 1 到 3。<br>
+      场景二（迁移失败回滚）：勾选“触发迁移失败”，旧版继续接单、旧资源保留、候选无任何已发布资源。<br>
+      场景三（超时取消）：先发起一个阻塞调用，再升级，点“取消升级”，旧调用仍在运行，随后可手动释放。
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>受控资源（均带扩展代次）</h2>
+    <table>
+      <thead><tr><th>资源</th><th>标识 / 名称</th><th>代次</th><th>细节</th></tr></thead>
+      <tbody id="resourcesBody"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+    </table>
+    <div class="row" style="margin-top:10px">
+      <button id="eventBtn" type="button">派发 document:saved 事件</button>
+      <button id="commandBtn" type="button">调用命令 extension.ping</button>
+      <button class="danger" id="lateTimerBtn" type="button">模拟旧定时器迟到</button>
+    </div>
+    <div class="hint">“旧定时器迟到”会让一个已随旧代次清除的定时器再触发一次；守卫应返回 <code>ignored-stale</code>，旧回调无法重新注册命令。</div>
+  </section>
+
+  <section class="panel">
+    <h2>Worker 槽位</h2>
+    <table>
+      <thead><tr><th>代次</th><th>版本</th><th>状态</th><th>定时器投递</th><th>事件投递</th><th>暂存命令</th></tr></thead>
+      <tbody id="slotsBody"></tbody>
+    </table>
+    <div class="hint">候选实例在交接成功前始终是 <code>candidate</code>，其命令只在暂存区，界面上不会出现在已发布资源里。</div>
+  </section>
+
+  <section class="panel full">
+    <h2>宿主日志</h2>
+    <div class="log" id="logBox"></div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
