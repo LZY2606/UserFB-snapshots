@@ -162,6 +162,30 @@ extern "C" {
     ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Du)
 
 /* ---------------------------------------------------------------------------------------------- */
+/* WatchPlan                                                                                      */
+/* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * An execution record can not be evaluated with the information provided (e.g. an
+ * unsupported instruction, string-repeat semantics, a non-zero segment base or a
+ * register value that the record does not provide).
+ */
+#define ZYDIS_STATUS_WATCH_UNSUPPORTED \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Eu)
+
+/**
+ * No feasible watchpoint plan exists within the given slot limit.
+ */
+#define ZYDIS_STATUS_WATCH_INFEASIBLE \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Fu)
+
+/**
+ * An address computation overflowed and its result is not representable.
+ */
+#define ZYDIS_STATUS_WATCH_OVERFLOW \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x10u)
+
+/* ---------------------------------------------------------------------------------------------- */
 
 /* ============================================================================================== */
 

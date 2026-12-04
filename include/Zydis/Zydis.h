@@ -56,6 +56,10 @@
 #   include <Zydis/Disassembler.h>
 #endif
 
+#if !defined(ZYDIS_DISABLE_DECODER) && !defined(ZYDIS_MINIMAL_MODE)
+#   include <Zydis/WatchPlan.h>
+#endif
+
 #include <Zydis/MetaInfo.h>
 #include <Zydis/Mnemonic.h>
 #include <Zydis/Register.h>

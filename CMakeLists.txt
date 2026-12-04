@@ -250,6 +250,12 @@ if (ZYDIS_FEATURE_DECODER)
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/DecoderData.h"
             "src/Decoder.c"
             "src/DecoderData.c")
+    if (NOT ZYDIS_MINIMAL_MODE)
+        target_sources("Zydis"
+            PRIVATE
+                "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/WatchPlan.h"
+                "src/WatchPlan.c")
+    endif ()
     if (ZYDIS_FEATURE_ENCODER)
         target_sources("Zydis"
             PRIVATE
@@ -533,6 +539,16 @@ endif ()
 if (ZYDIS_BUILD_TESTS)
     enable_testing()
     find_package(Python 3 REQUIRED)
+
+    if (ZYDIS_FEATURE_DECODER AND NOT ZYDIS_MINIMAL_MODE AND NOT ZYAN_NO_LIBC)
+        add_executable("ZydisTestWatchPlan" "tests/WatchPlan.c")
+        target_link_libraries("ZydisTestWatchPlan" PUBLIC "Zydis")
+        set_target_properties("ZydisTestWatchPlan" PROPERTIES FOLDER "Tests")
+        target_compile_definitions("ZydisTestWatchPlan" PRIVATE "_CRT_SECURE_NO_WARNINGS")
+        zyan_set_common_flags("ZydisTestWatchPlan")
+        zyan_maybe_enable_wpo("ZydisTestWatchPlan")
+        add_test(NAME "ZydisWatchPlan" COMMAND "ZydisTestWatchPlan")
+    endif ()
 
     if (TARGET ZydisInfo)
         add_test(

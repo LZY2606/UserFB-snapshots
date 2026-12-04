@@ -181,6 +181,14 @@ if decoder.enabled()
     'src/Decoder.c',
     'src/DecoderData.c',
   )
+  if minimal.disabled()
+    hdrs_common += files(
+      'include/Zydis/WatchPlan.h',
+    )
+    src += files(
+      'src/WatchPlan.c',
+    )
+  endif
 endif
 
 if encoder.enabled()
