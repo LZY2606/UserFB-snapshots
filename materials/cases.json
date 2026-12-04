@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "x": 0,
+        "actions": [
+          "x=x+1",
+          "x=x+1"
+        ],
+        "guard": "x==0"
+      },
+      "expected": "进入动作前guard为真；完成后x=2"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "events": [
+          "send:id1",
+          "confirm:id1"
+        ],
+        "actions": [
+          "rewind",
+          "replay"
+        ]
+      },
+      "expected": "只重建页面和变量，收集器仍只有一次id1"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "timeline": [
+          "a",
+          "b",
+          "c"
+        ],
+        "rewind_to": "a",
+        "new_event": "d"
+      },
+      "expected": "活动分支是a,d，b,c不再影响当前变量"
+    }
+  ]
+}
