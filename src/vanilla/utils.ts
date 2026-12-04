@@ -5,3 +5,10 @@ export { deepClone } from './utils/deepClone.ts'
 export { unstable_deepProxy } from './utils/deepProxy.ts'
 export { proxySet, isProxySet } from './utils/proxySet.ts'
 export { proxyMap, isProxyMap } from './utils/proxyMap.ts'
+export { createViewGroup } from './utils/viewGroup.ts'
+export type {
+  ViewGroup,
+  ViewGroupOptions,
+  ViewGroupSnapshots,
+  ViewGroupView,
+} from './utils/viewGroup.ts'
