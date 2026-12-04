@@ -12,6 +12,7 @@ var remote = require("@electron/remote"),
     Dialogs = remote.require("./dialogs.js"),
     imageImport = require("./image-import.js"),
     IpcClient = require("./ipc-client.js"),
+    quitPrepare = require("./quit-prepare.js"),
     exportHtml = require("./export-html.js"),
     files = remote.require("./files.js"),
     loadTheme = require("./load-theme.js"),
@@ -27,6 +28,10 @@ function AbrDocument () {
 
     // IPC init
     var ipcClient = this.ipcClient = new IpcClient();
+
+    // Coordinated whole-application quit preparation (revision-scoped).
+    // The main process owns destruction; this only runs dialogs and reports.
+    quitPrepare.install(this);
 
     // Start with an empty table of contents
     this.toc = [];

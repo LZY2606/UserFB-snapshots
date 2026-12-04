@@ -96,6 +96,12 @@ AbrWindow.prototype = {
         // Register this in abrApp
         abrApp.windows[win.id] = this;
 
+        // Join an in-progress whole-application quit preparation (no-op when
+        // no quit session is active).
+        if (abrApp.quitCoordinator) {
+            abrApp.quitCoordinator.onWindowAdded(this);
+        }
+
         // Prepare startup commands
         var execStartupCommands = function () {
             var startupCommands = abrWin.config.get("startup-commands");
@@ -119,6 +125,11 @@ AbrWindow.prototype = {
             abrWin.execCommand("closeWindow");
         });
         win.on("closed", function () {
+            // Remove from any active quit session set first: a window closed by
+            // its own single-window flow no longer needs quit approval.
+            if (abrApp.quitCoordinator) {
+                abrApp.quitCoordinator.onWindowClosed(abrWin);
+            }
             // Destroy the window
             abrApp.windows[abrWin.id] = null;
             win = null;

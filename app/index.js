@@ -8,7 +8,8 @@ var electron = require("electron"),
     app = electron.app,
     creator = require.main.require("./creator.js"),
     dialog = electron.dialog,
-    session = electron.session;
+    session = electron.session,
+    appInstance = require("./app-instance.js");
 
 // Remote module
 require('@electron/remote/main').initialize();
@@ -20,32 +21,52 @@ var abrApp = null,
 app.requestSingleInstanceLock() || app.quit();
 app.on("second-instance", (event, argv, cwd) => {
     process.chdir(cwd);
-    if (abrApp == null) {
+    var instance = appInstance.get() || abrApp;
+    if (instance == null) {
         console.error("Error when trying to reach primary Abricotine instance");
         app.quit();
         return false;
     }
-    abrApp.run(argv);
+    instance.run(argv);
     return true;
 });
 
 // OSX open-file
 app.on("open-file", function(event, path) {
     event.preventDefault();
-    if (abrApp) {
-        abrApp.open(path);
+    var instance = appInstance.get() || abrApp;
+    if (instance) {
+        instance.open(path);
     } else {
         osxOpenFilePaths.push(path);
     }
 });
 
+// OSX dock / app activation: reopen a window when the last normal window was
+// closed. AbrApplication.open drops the request while an approved quit is
+// committing, so an activation racing the final exit never resurrects windows.
+app.on("activate", function () {
+    var instance = appInstance.get() || abrApp;
+    if (instance) {
+        instance.open();
+    }
+});
+
 // Quit app when all windows are closed
 app.on("window-all-closed", function() {
+    var instance = appInstance.get() || abrApp;
+    // The coordinated quit session destroys windows itself and issues the
+    // final app.quit; do not restart preparation or quit a second time here.
+    if (instance && instance.quitCoordinator && instance.quitCoordinator.isCommitting()) {
+        return;
+    }
     if (process.platform != "darwin") {
         app.releaseSingleInstanceLock();
         app.quit();
     } else {
-        abrApp.showMenu();
+        if (instance) {
+            instance.showMenu();
+        }
     }
 });
 

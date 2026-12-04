@@ -13,6 +13,8 @@ var AbrMenu = require.main.require("./abr-menu.js"),
     Dialogs = require.main.require("./dialogs.js"),
     files = require.main.require("./files.js"),
     ipcServer = require.main.require("./ipc-server.js"),
+    QuitCoordinator = require.main.require("./quit-session.js"),
+    appInstance = require.main.require("./app-instance.js"),
     Localizer = require("./localize.js"),
     menuTemplate = require.main.require("./menu-window.json"),
     parsePath = require("parse-filepath");
@@ -28,6 +30,9 @@ function AbrApplication (osxOpenFilePaths) {
     this.windows = [];
     // IPC get & set
     this.ipcServer = new ipcServer(this);
+    // Coordinated, revocable whole-application quit session
+    this.quitCoordinator = new QuitCoordinator(this);
+    appInstance.set(this);
     // Light menu (used only on OSX when all windows closed)
     this.menu = new AbrMenu(this, null, menuTemplate);
     // Open window(s)
@@ -89,6 +94,12 @@ AbrApplication.prototype = {
     },
 
     open: function (path) {
+        // Once an approved quit enters its irreversible commit, requests from
+        // open-file / activate / IPC must not create new windows. During
+        // preparation (or after a cancellation) opening stays fully available.
+        if (this.quitCoordinator && this.quitCoordinator.isCommitting()) {
+            return;
+        }
         function getAbsPath (path) {
             return typeof path === "string" ? parsePath(path).absolute : null;
         }

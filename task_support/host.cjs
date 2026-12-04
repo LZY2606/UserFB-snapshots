@@ -45,7 +45,7 @@ exports.createHost=function({platform='linux'}={}) {
   const config={get(key){return key==='startup-commands'?{}:key==='lang'?'en':undefined;},set(){},save(cb){cb?.();}};
   class Menu {attach(){trace.push(['menu']);}findItem(){return {};}popup(){}}
   class Localizer {get(key,args){return args?key+args.join(','):key;}}
-  const constants={appName:'Abricotine',path:{userData:'/tmp',userConfig:'/tmp',window:'window.html',icon:''}};
+  const constants={appName:'Abricotine',appVersion:'1.1.4',path:{userData:'/tmp',userConfig:'/tmp',documents:'/tmp',tmp:'/tmp/Abricotine',app:root,window:'window.html',icon:''}};
   const fileBoundary={isTextFile:()=>false,writeFile(data,file,callback){writes.push({data,file,callback});}};
   const uiNames=new Set(['abr-pane.js','cm-init.js','image-import.js','export-html.js','load-theme.js','md2html.js']);
   const dialogs={showMessageBoxSync:()=>choice,showSaveDialogSync:()=>undefined,showOpenDialogSync:()=>undefined};

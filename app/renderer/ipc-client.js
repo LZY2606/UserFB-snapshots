@@ -51,6 +51,21 @@ IpcClient.prototype = {
     listenToCommands: function (callback) {
         ipc.on("command", callback);
     },
+
+    // Dedicated channels for the coordinated whole-application quit.
+    // Window identity is established main-side from the sender webContents;
+    // payloads intentionally carry no trusted window id.
+    sendQuitChannel: function (channel, payload) {
+        ipc.send(channel, payload);
+    },
+
+    listenToQuitPrepare: function (callback) {
+        ipc.on("quit-prepare", callback);
+    },
+
+    listenToQuitCommitCheck: function (callback) {
+        ipc.on("quit-commit-check", callback);
+    }
 };
 
 module.exports = IpcClient;
