@@ -216,6 +216,10 @@ body > .wb-body{
 .winbox.hide {
   display: none;
 }
+.winbox.wb-close-staging {
+  display: none;
+  pointer-events: none;
+}
 .winbox.max {
   box-shadow: none;
 }

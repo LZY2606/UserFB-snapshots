@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WinBox.js — Undo Close Demo</title>
+    <link rel="stylesheet" href="../src/css/winbox.css">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            color: #131820;
+        }
+        button {
+            font: inherit;
+            padding: 6px 14px;
+            cursor: pointer;
+        }
+        #toast {
+            position: fixed;
+            left: 50%;
+            bottom: 24px;
+            transform: translateX(-50%);
+            display: none;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 16px;
+            background: #131820;
+            color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+            z-index: 999999;
+        }
+        #toast.show {
+            display: flex;
+        }
+        #toast .count {
+            font-variant-numeric: tabular-nums;
+            font-weight: bold;
+            color: #ffd166;
+        }
+        #toast button {
+            border: 0;
+            border-radius: 4px;
+            padding: 4px 12px;
+        }
+        #toast .undo {
+            background: #0050ff;
+            color: #fff;
+        }
+        #toast .commit {
+            background: #3a4454;
+            color: #fff;
+        }
+        .editor {
+            box-sizing: border-box;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 10px;
+            border: 0;
+            resize: none;
+            font: inherit;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Undo Close</h1>
+    <p>
+        This window is created with <code>closeGrace: 5000</code>. Click its close button
+        (or the button below) and you get 5 seconds to change your mind —
+        unsaved text in the editor survives an undo.
+    </p>
+    <button id="open">Open editor</button>
+    <button id="close">Close editor (graceful)</button>
+
+    <div id="toast">
+        <span>Window closes in <span class="count">5.0</span>s</span>
+        <button class="undo">Undo</button>
+        <button class="commit">Close now</button>
+    </div>
+
+    <script type="module">
+
+        import WinBox from "../src/js/winbox.js";
+
+        const GRACE = 5000;
+
+        const toast = document.getElementById("toast");
+        const count = toast.querySelector(".count");
+        const btn_undo = toast.querySelector(".undo");
+        const btn_commit = toast.querySelector(".commit");
+        const btn_open = document.getElementById("open");
+        const btn_close = document.getElementById("close");
+
+        let win = null;
+        let ticket = null;
+        let countdown_timer = 0;
+        let deadline = 0;
+
+        const editor = document.createElement("textarea");
+        editor.className = "editor";
+        editor.placeholder = "Type something you do not want to lose …";
+
+        function openEditor(){
+
+            if(win) return;
+
+            win = new WinBox({
+                title: "Unsaved Draft",
+                width: 420,
+                height: 280,
+                x: "center",
+                y: "center",
+                closeGrace: GRACE,
+                mount: editor,
+                onclose: function(){
+
+                    // the classic synchronous veto still works:
+                    // return true here would keep the window open
+                }
+            });
+
+            // route every close request (titlebar button included) through the toast
+            const requestClose = win.requestClose;
+            win.requestClose = function(){
+
+                const result = requestClose.call(win);
+                armToast(result);
+                return result;
+            };
+        }
+
+        function armToast(result){
+
+            if(ticket === result) return;
+            ticket = result;
+
+            deadline = Date.now() + GRACE;
+            tick();
+            toast.classList.add("show");
+
+            ticket.finished.then(function(result){
+
+                toast.classList.remove("show");
+                clearInterval(countdown_timer);
+
+                if(result === "closed"){
+
+                    win = null;
+                }
+            });
+        }
+
+        function tick(){
+
+            clearInterval(countdown_timer);
+            countdown_timer = setInterval(function(){
+
+                const rest = Math.max(0, deadline - Date.now());
+                count.textContent = (rest / 1000).toFixed(1);
+
+                if(rest <= 0){
+
+                    clearInterval(countdown_timer);
+                }
+
+            }, 100);
+        }
+
+        btn_undo.onclick = function(){
+
+            ticket && ticket.undo();
+        };
+
+        btn_commit.onclick = function(){
+
+            ticket && ticket.commit();
+        };
+
+        btn_open.onclick = openEditor;
+        btn_close.onclick = function(){
+
+            win && win.requestClose();
+        };
+
+        openEditor();
+
+    </script>
+</body>
+</html>

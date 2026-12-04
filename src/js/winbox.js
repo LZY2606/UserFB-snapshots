@@ -75,6 +75,7 @@ function WinBox(params, _title){
         max,
         hidden,
         modal,
+        closeGrace,
 
         background,
         border,
@@ -132,6 +133,7 @@ function WinBox(params, _title){
             max = params["max"];
             hidden = params["hidden"];
             modal = params["modal"];
+            closeGrace = params["closeGrace"];
 
             x = params["x"] || (modal ? "center" : 0);
             y = params["y"] || (modal ? "center" : 0);
@@ -269,6 +271,8 @@ function WinBox(params, _title){
     this.full = false;
     this.hidden = false;
     this.focused = false;
+    this.closeGrace = closeGrace > 0 ? closeGrace : 0;
+    this._close_ticket = null;
 
     this.onclose = onclose;
     this.onfocus = onfocus;
@@ -471,7 +475,15 @@ function register(self){
     addListener(getByClass(self.dom, "wb-close"), "click", function(event){
 
         preventEvent(event);
-        self.close() || (self = null);
+
+        if(self.closeGrace > 0){
+
+            self.requestClose();
+        }
+        else{
+
+            self.close() || (self = null);
+        }
     });
 
     addListener(self.dom, "mousedown", function(event){
@@ -573,6 +585,13 @@ function addWindowListener(self, dir){
 
         // prevent the full iteration through the fallback chain of a touch event (touch > mouse > click)
         preventEvent(event, true);
+
+        // a staged window waits for its close ticket to settle and must not be revived
+        if(self._close_ticket){
+
+            return;
+        }
+
         //window_clicked = true;
         self.focus();
 
@@ -905,6 +924,12 @@ WinBox.prototype.setUrl = function(url, onload){
 
 WinBox.prototype.focus = function(state){
 
+    if(this._close_ticket){
+
+        // staged windows are no focus candidates
+        return this;
+    }
+
     if(state === false){
 
         return this.blur();
@@ -969,6 +994,11 @@ WinBox.prototype.blur = function(state){
 
 WinBox.prototype.hide = function(state){
 
+    if(this._close_ticket){
+
+        return this;
+    }
+
     if(state === false){
 
         return this.show();
@@ -989,6 +1019,11 @@ WinBox.prototype.hide = function(state){
 
 WinBox.prototype.show = function(state){
 
+    if(this._close_ticket){
+
+        return this;
+    }
+
     if(state === false){
 
         return this.hide();
@@ -1008,6 +1043,11 @@ WinBox.prototype.show = function(state){
  */
 
 WinBox.prototype.minimize = function(state){
+
+    if(this._close_ticket){
+
+        return this;
+    }
 
     if(state === false){
 
@@ -1070,6 +1110,11 @@ function focus_next(){
 
 WinBox.prototype.restore = function(){
 
+    if(this._close_ticket){
+
+        return this;
+    }
+
     if(is_fullscreen){
 
         cancel_fullscreen();
@@ -1098,6 +1143,11 @@ WinBox.prototype.restore = function(){
  */
 
 WinBox.prototype.maximize = function(state){
+
+    if(this._close_ticket){
+
+        return this;
+    }
 
     if(state === false){
 
@@ -1142,6 +1192,11 @@ WinBox.prototype.maximize = function(state){
  */
 
 WinBox.prototype.fullscreen = function(state){
+
+    if(this._close_ticket){
+
+        return this;
+    }
 
     if(this.min){
 
@@ -1206,26 +1261,219 @@ function cancel_fullscreen(){
 
 WinBox.prototype.close = function(force) {
 
+    const ticket = this._close_ticket;
+
+    if(ticket){
+
+        // a staged close is pending: finish it right away without asking again
+        ticket.commit();
+        return;
+    }
+
+    if(!this.dom){
+
+        return;
+    }
+
     if(this.onclose && this.onclose(force)){
 
         return true;
     }
 
-    if(this.min){
+    dispose(this);
+};
 
-        remove_min_stack(this);
+/**
+ * @return {{ undo:Function, commit:Function, finished:Promise<string> }}
+ * @this WinBox
+ */
+
+WinBox.prototype.requestClose = function(){
+
+    const pending = this._close_ticket;
+
+    if(pending){
+
+        // repeated requests while staged reuse the same ticket
+        return pending;
     }
 
-    stack_win.splice(stack_win.indexOf(this), 1);
+    if(this.closeGrace > 0 && this.dom){
 
-    this.unmount();
-    this.dom.remove();
-    this.dom.textContent = "";
-    this.dom["winbox"] = null;
-    this.body = null;
-    this.dom = null;
-    this.focused && focus_next();
+        // ask once, a veto leaves the window untouched and no timer is created
+        if(this.onclose && this.onclose()){
+
+            return settled_ticket("vetoed");
+        }
+
+        return stage_close(this);
+    }
+
+    // without a grace period the request settles immediately, nothing is staged
+
+    if(this.dom){
+
+        if(this.onclose && this.onclose()){
+
+            return settled_ticket("vetoed");
+        }
+
+        dispose(this);
+    }
+
+    return settled_ticket("closed");
 };
+
+/**
+ * @param {string} result
+ * @return {{ undo:Function, commit:Function, finished:Promise<string> }}
+ */
+
+function settled_ticket(result){
+
+    return {
+        "undo": function(){ return false; },
+        "commit": function(){ return false; },
+        "finished": Promise.resolve(result)
+    };
+}
+
+/**
+ * @param {WinBox} self
+ * @return {{ undo:Function, commit:Function, finished:Promise<string> }}
+ */
+
+function stage_close(self){
+
+    const state = {
+        "min": self.min,
+        "hidden": self.hidden,
+        "focused": self.focused
+    };
+
+    let settled = false;
+    let timer = 0;
+    let resolve;
+
+    const ticket = {
+
+        "finished": new Promise(function(res){ resolve = res; }),
+
+        "undo": function(){
+
+            if(settled){
+
+                return false;
+            }
+
+            settled = true;
+            clearTimeout(timer);
+            self._close_ticket = null;
+            restore_staged(self, state);
+            resolve("restored");
+            return true;
+        },
+
+        "commit": function(){
+
+            if(settled){
+
+                return false;
+            }
+
+            settled = true;
+            clearTimeout(timer);
+            self._close_ticket = null;
+            dispose(self);
+            resolve("closed");
+            return true;
+        }
+    };
+
+    // leave fullscreen through the regular exit path before staging
+    if(is_fullscreen === self){
+
+        cancel_fullscreen();
+    }
+
+    // leave the minimized stack, remaining entries reflow
+    if(self.min){
+
+        remove_min_stack(self);
+    }
+
+    stack_win.splice(stack_win.indexOf(self), 1);
+
+    if(self.focused){
+
+        self.blur();
+        focus_next();
+    }
+
+    // keep the dom connected but concealed and non-interactive
+    self._close_ticket = ticket;
+    self.addClass("wb-close-staging");
+
+    timer = setTimeout(function(){
+
+        ticket.commit();
+
+    }, self.closeGrace);
+
+    return ticket;
+}
+
+/**
+ * @param {WinBox} self
+ * @param {{ min:boolean, hidden:boolean, focused:boolean }} state
+ */
+
+function restore_staged(self, state){
+
+    self.removeClass("wb-close-staging");
+    stack_win.push(self);
+
+    if(state.min){
+
+        stack_min.push(self);
+        update_min_stack();
+        self.dom.title = self.title;
+        self.addClass("min");
+        self.min = true;
+    }
+
+    if(state.focused && !state.min && !state.hidden){
+
+        self.focus();
+    }
+}
+
+/**
+ * @param {WinBox} self
+ */
+
+function dispose(self){
+
+    if(self.min){
+
+        remove_min_stack(self);
+    }
+
+    const index = stack_win.indexOf(self);
+
+    if(index !== -1){
+
+        stack_win.splice(index, 1);
+    }
+
+    self.unmount();
+    self.dom.remove();
+    self.dom.textContent = "";
+    self.dom["winbox"] = null;
+    self.body = null;
+    self.dom = null;
+    self.focused && focus_next();
+}
 
 /**
  * @param {number|string=} x
