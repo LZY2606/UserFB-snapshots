@@ -1,0 +1,34 @@
+import ts from '../node_modules/typescript/lib/typescript.js';
+import {readdirSync, mkdirSync, writeFileSync, rmSync, existsSync} from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {pathToFileURL, fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.chdir(root);
+const mode = process.argv[2];
+if (!['baseline', 'target'].includes(mode)) throw Error('Use baseline or target');
+const out = path.join(root, '.task-build');
+const gather = dir => readdirSync(dir, {withFileTypes:true}).flatMap(e => e.isDirectory() ? gather(path.join(dir,e.name)) : e.name.endsWith('.ts') ? [path.join(dir,e.name)] : []);
+try {
+  rmSync(out,{recursive:true,force:true}); mkdirSync(out,{recursive:true});
+  const options = {target:ts.ScriptTarget.ES2020, module:ts.ModuleKind.CommonJS, moduleResolution:ts.ModuleResolutionKind.Node10, esModuleInterop:true, strict:true, skipLibCheck:true, noEmitOnError:true, outDir:out, rootDir:path.join(root,'src')};
+  const program = ts.createProgram(gather(path.join(root,'src')),options);
+  const result = program.emit();
+  const diagnostics = ts.getPreEmitDiagnostics(program).concat(result.diagnostics);
+  if (diagnostics.length) throw Error(ts.formatDiagnosticsWithColorAndContext(diagnostics,{getCanonicalFileName:x=>x,getCurrentDirectory:()=>root,getNewLine:()=> '\n'}));
+  writeFileSync(path.join(out,'package.json'),'{"type":"commonjs"}');
+  const require = createRequire(import.meta.url);
+  const api = require(path.join(out, existsSync(path.join(out,'history.js')) ? 'history.js' : 'index.js'));
+  const load = name => require(name);
+  let checks = 0;
+  const check = (actual,expected,message) => {assert.deepStrictEqual(actual,expected,message); checks++};
+  const filename = mode === 'baseline' ? 'baseline.mjs' : (existsSync(path.join(root,'src/history.ts')) ? 'history-target.mjs' : 'table-target.mjs');
+  const entry = path.join(root,'task_support',filename);
+  if (!existsSync(entry)) throw Error('Missing executable scenario: '+filename);
+  const scenario = await import(pathToFileURL(entry));
+  if (typeof scenario.run !== 'function') throw Error('Scenario must export async run({api,load,check,buildDir})');
+  await scenario.run({api,load,check,buildDir:out});
+  if (checks < (mode==='target' ? 12 : 6)) throw Error('Scenario executed too few real check(actual,expected,message) calls: '+checks);
+  console.log(mode.toUpperCase()+'_OK checks='+checks);
+} finally {rmSync(out,{recursive:true,force:true})}
