@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "queue": [
+          [
+            10,
+            1,
+            "A"
+          ],
+          [
+            10,
+            2,
+            "B"
+          ]
+        ],
+        "A_creates": [
+          10,
+          3,
+          "C"
+        ]
+      },
+      "expected": "时刻10按A、B、C执行"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "request": "r1",
+        "delivered": "ab",
+        "actions": [
+          "cancel:r1",
+          "retry:r2",
+          "late-complete:r1"
+        ]
+      },
+      "expected": "旧完成不把r2标成功，r1已交付字节记录仍为ab"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "sessions": [
+          "a",
+          "b"
+        ],
+        "advance": {
+          "a": 10
+        }
+      },
+      "expected": "b时钟不变，事件不因a推进而执行"
+    }
+  ]
+}
