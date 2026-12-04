@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "program": [
+          "own A",
+          "shared A as r",
+          "shared A as s",
+          "read r",
+          "read A",
+          "end r",
+          "read s"
+        ]
+      },
+      "expected": "合法，共享引用并存且所有者可只读"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "program": [
+          "own A",
+          "mut A as p",
+          "mut p as c",
+          "write p",
+          "end c",
+          "write p"
+        ]
+      },
+      "expected": "第4条违规：p被冻结；结束c后第6条允许"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "flags": [
+          "b"
+        ],
+        "program": [
+          "own A",
+          "own B",
+          {
+            "if": "b",
+            "then": [
+              "mut A as r"
+            ],
+            "else": [
+              "mut B as r"
+            ]
+          },
+          {
+            "if": "b",
+            "then": [
+              "write B"
+            ],
+            "else": [
+              "write A"
+            ]
+          }
+        ]
+      },
+      "expected": "所有路径合法，不能把r可能指A或B的集合直接拼成假冲突"
+    }
+  ]
+}

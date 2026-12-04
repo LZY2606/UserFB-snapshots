@@ -1,0 +1,23 @@
+{
+  "flags": [
+    "b"
+  ],
+  "program": [
+    "own A",
+    "own B",
+    {
+      "if": "b",
+      "then": [
+        "mut A as r"
+      ],
+      "else": [
+        "mut B as r"
+      ]
+    },
+    "shared r as s",
+    "write r",
+    "end s",
+    "write r",
+    "end r"
+  ]
+}
