@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"go.uber.org/dig/internal/digclock"
+	"go.uber.org/dig/internal/digreflect"
+	"go.uber.org/dig/internal/dot"
 )
 
 // A ScopeOption modifies the default behavior of Scope; currently,
@@ -95,6 +97,145 @@ type Scope struct {
 
 	// clockSrc stores the source of time. Defaults to system clock.
 	clockSrc digclock.Clock
+
+	// inflight tracks constructors and decorators that are currently being
+	// evaluated. It is used to detect cycles reached through lazy dependency
+	// handles, which are invisible to static graph cycle detection. Only the
+	// root Scope's slice is used: a single evaluation chain can traverse
+	// parent and child Scopes, so the stack is shared by every Scope in the
+	// same container. Entries are pushed when evaluation starts and popped
+	// again when it finishes, including after failures and recovered panics.
+	inflight []inflightEntry
+
+	// reqKeys records the dependency key currently being resolved at each
+	// nesting level. Only the root Scope's slice is used. A constructor or
+	// decorator frame peeks the top entry when it is pushed so that lazy
+	// cycle errors can report the type, name or group of every edge.
+	reqKeys []key
+}
+
+// inflightEntry is one frame of the current constructor/decorator evaluation.
+type inflightEntry struct {
+	// node identifies the constructor or decorator being evaluated.
+	node graphNodeIdentity
+
+	// scope is the scope in which the node is being evaluated.
+	scope *Scope
+
+	// key is the dependency that was requested to enter this frame.
+	key key
+
+	// loc is the constructor or decorator function running in this frame.
+	loc *digreflect.Func
+}
+
+// graphNodeIdentity uniquely identifies a constructor or decorator frame on
+// the inflight stack.
+type graphNodeIdentity struct {
+	kind nodeKind
+	id   dot.CtorID
+}
+
+type nodeKind int
+
+const (
+	constructorNodeKind nodeKind = iota
+	decoratorNodeKind
+)
+
+// inflight returns the evaluation stack shared by every Scope in this
+// container.
+func (s *Scope) inflightStack() *[]inflightEntry {
+	return &s.rootScope().inflight
+}
+
+// pushInflight records that the given constructor or decorator started
+// evaluating in this Scope.
+func (s *Scope) pushInflight(entry inflightEntry) {
+	stack := s.inflightStack()
+	*stack = append(*stack, entry)
+}
+
+// popInflight removes the most recently pushed frame.
+func (s *Scope) popInflight() {
+	stack := s.inflightStack()
+	*stack = (*stack)[:len(*stack)-1]
+}
+
+// inflightIndex reports whether a frame with the given identity is on the
+// evaluation stack and, if so, its position.
+func (s *Scope) inflightIndex(identity graphNodeIdentity) (int, bool) {
+	stack := *s.inflightStack()
+	for i := len(stack) - 1; i >= 0; i-- {
+		if stack[i].node == identity {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// pushReqKey records that resolution of the given dependency key started.
+func (s *Scope) pushReqKey(k key) {
+	root := s.rootScope()
+	root.reqKeys = append(root.reqKeys, k)
+}
+
+// popReqKey removes the most recently recorded dependency key.
+func (s *Scope) popReqKey() {
+	root := s.rootScope()
+	root.reqKeys = root.reqKeys[:len(root.reqKeys)-1]
+}
+
+// currentReqKey returns the dependency key currently being resolved.
+func (s *Scope) currentReqKey() key {
+	root := s.rootScope()
+	if len(root.reqKeys) == 0 {
+		return key{}
+	}
+	return root.reqKeys[len(root.reqKeys)-1]
+}
+
+// newLazyCycleError builds a LazyCycleError from the frames on the
+// evaluation stack starting at start. The path is closed by repeating the
+// first frame's constructor identity.
+func (s *Scope) newLazyCycleError(start int) *LazyCycleError {
+	stack := *s.inflightStack()
+	path := make([]LazyCycleEntry, 0, len(stack)-start+1)
+	cyclePath := make([]cycleErrPathEntry, 0, cap(path))
+	for i := start; i < len(stack); i++ {
+		frame := stack[i]
+		path = append(path, LazyCycleEntry{
+			Type:  frame.key.t,
+			Name:  frame.key.name,
+			Group: frame.key.group,
+			Scope: frame.scope.name,
+			Func:  frame.loc,
+		})
+		cyclePath = append(cyclePath, cycleErrPathEntry{
+			Key:  frame.key,
+			Func: frame.loc,
+		})
+	}
+
+	// Close the cycle on the same constructor identity.
+	first := stack[start]
+	path = append(path, LazyCycleEntry{
+		Type:  first.key.t,
+		Name:  first.key.name,
+		Group: first.key.group,
+		Scope: first.scope.name,
+		Func:  first.loc,
+	})
+	cyclePath = append(cyclePath, cycleErrPathEntry{
+		Key:  first.key,
+		Func: first.loc,
+	})
+
+	return &LazyCycleError{
+		Path:  path,
+		scope: s,
+		cycle: errCycleDetected{Path: cyclePath, scope: s},
+	}
 }
 
 func newScope() *Scope {

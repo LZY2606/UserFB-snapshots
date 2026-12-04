@@ -157,6 +157,24 @@ func (n *constructorNode) Call(c containerStore) (err error) {
 		}
 	}
 
+	scope := n.s
+	identity := graphNodeIdentity{kind: constructorNodeKind, id: n.id}
+	if start, ok := scope.inflightIndex(identity); ok {
+		// Re-entering this constructor means a dependency cycle was reached
+		// through a lazy handle. Static cycle detection cannot see lazy
+		// edges, so this check happens at evaluation time.
+		return scope.newLazyCycleError(start)
+	}
+	scope.pushInflight(inflightEntry{
+		node:  identity,
+		scope: c.(*Scope),
+		key:   scope.currentReqKey(),
+		loc:   n.location,
+	})
+	// The defer also resets the frame after a recovered panic, so a failed
+	// evaluation can never leave a stale frame on the stack.
+	defer scope.popInflight()
+
 	args, err := n.paramList.BuildList(c)
 	if err != nil {
 		return errArgumentsFailed{

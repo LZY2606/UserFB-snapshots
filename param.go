@@ -164,6 +164,19 @@ type paramSingle struct {
 	Name     string
 	Optional bool
 	Type     reflect.Type
+
+	// Lazy is set when the corresponding dig.In field carries
+	// `lazy:"true"`. The field type is then func() (T, error), Type holds T
+	// and Build returns a handle that resolves T on demand instead of
+	// building it eagerly. Lazy edges do not participate in static graph
+	// cycle detection.
+	Lazy bool
+}
+
+// handleType returns the func() (T, error) type of the lazy handle injected
+// for this parameter.
+func (ps paramSingle) handleType() reflect.Type {
+	return reflect.FuncOf(nil, []reflect.Type{ps.Type, _errType}, false)
 }
 
 func (ps paramSingle) DotParam() []*dot.Param {
@@ -174,6 +187,7 @@ func (ps paramSingle) DotParam() []*dot.Param {
 				Name: ps.Name,
 			},
 			Optional: ps.Optional,
+			Lazy:     ps.Lazy,
 		},
 	}
 }
@@ -247,6 +261,36 @@ func (ps paramSingle) buildWithDecorators(c containerStore) (v reflect.Value, fo
 }
 
 func (ps paramSingle) Build(c containerStore) (reflect.Value, error) {
+	if ps.Lazy {
+		return ps.buildLazyHandle(c), nil
+	}
+	return ps.buildEager(c)
+}
+
+// buildLazyHandle returns the func() (T, error) handle injected for a lazy
+// field. The handle captures the Scope that was resolving the owning
+// constructor's parameters; that same Scope is reused on every evaluation,
+// so a constructor provided at the root keeps resolving through the root
+// even when its handle is later held by a child Scope. The handle does not
+// cache anything itself: every call re-enters the normal resolution path and
+// therefore reuses Dig's own cached and decorated values, and can be retried
+// after a previous failure.
+func (ps paramSingle) buildLazyHandle(c containerStore) reflect.Value {
+	scope, _ := c.(*Scope)
+	return reflect.MakeFunc(ps.handleType(), func(_ []reflect.Value) []reflect.Value {
+		v, err := ps.buildEager(scope)
+		if err != nil {
+			return []reflect.Value{reflect.Zero(ps.Type), reflect.ValueOf(&err).Elem()}
+		}
+		return []reflect.Value{v, reflect.Zero(_errType)}
+	})
+}
+
+func (ps paramSingle) buildEager(c containerStore) (reflect.Value, error) {
+	if scope, ok := c.(*Scope); ok {
+		scope.pushReqKey(key{t: ps.Type, name: ps.Name})
+		defer scope.popReqKey()
+	}
 	v, found, err := ps.buildWithDecorators(c)
 	if found {
 		return v, err
@@ -339,11 +383,20 @@ func getParamOrder(gh *graphHolder, param param) []int {
 	var orders []int
 	switch p := param.(type) {
 	case paramSingle:
+		if p.Lazy {
+			// Lazy dependencies add weak edges only: they must not constrain
+			// construction order or participate in static cycle detection.
+			// They are still reported through DotParam for diagnostics.
+			return nil
+		}
 		providers := gh.s.getAllValueProviders(p.Name, p.Type)
 		for _, provider := range providers {
 			orders = append(orders, provider.Order(gh.s))
 		}
 	case paramGroupedSlice:
+		if p.Lazy {
+			return nil
+		}
 		// value group parameters have nodes of their own.
 		// We can directly return that here.
 		orders = append(orders, p.orders[gh.s])
@@ -444,6 +497,11 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 		FieldIndex: idx,
 	}
 
+	lazy, err := isFieldLazy(f)
+	if err != nil {
+		return pof, err
+	}
+
 	var p param
 	switch {
 	case f.PkgPath != "":
@@ -452,14 +510,25 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 
 	case f.Tag.Get(_groupTag) != "":
 		var err error
-		p, err = newParamGroupedSlice(f, c)
+		p, err = newParamGroupedSlice(f, c, lazy)
 		if err != nil {
 			return pof, err
 		}
 
 	default:
-		var err error
-		p, err = newParam(f.Type, c)
+		fieldType := f.Type
+		if lazy {
+			targetType, err := parseLazyHandleFunc(f.Name, f.Type)
+			if err != nil {
+				return pof, err
+			}
+			if IsIn(targetType) || IsOut(targetType) {
+				return pof, newErrInvalidInput(
+					fmt.Sprintf("lazy field %q target %v must be a normal resolvable type, not a dig.In or dig.Out object", f.Name, targetType), nil)
+			}
+			fieldType = targetType
+		}
+		p, err = newParam(fieldType, c)
 		if err != nil {
 			return pof, err
 		}
@@ -467,6 +536,7 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 
 	if ps, ok := p.(paramSingle); ok {
 		ps.Name = f.Tag.Get(_nameTag)
+		ps.Lazy = lazy
 
 		var err error
 		ps.Optional, err = isFieldOptional(f)
@@ -479,6 +549,28 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 
 	pof.Param = p
 	return pof, nil
+}
+
+// parseLazyHandleFunc validates that t is a zero-argument function returning
+// (T, error) and reports T. Lazy dig.In fields must use exactly this shape;
+// the returned T is then treated as a normal resolvable dependency.
+func parseLazyHandleFunc(fieldName string, t reflect.Type) (reflect.Type, error) {
+	switch {
+	case t.Kind() != reflect.Func:
+		return nil, newErrInvalidInput(
+			fmt.Sprintf("lazy field %q (%v) must be a func() (T, error) handle", fieldName, t), nil)
+	case t.NumIn() != 0:
+		return nil, newErrInvalidInput(
+			fmt.Sprintf("lazy field %q (%v) handle must take no arguments", fieldName, t), nil)
+	case t.NumOut() != 2:
+		return nil, newErrInvalidInput(
+			fmt.Sprintf("lazy field %q (%v) handle must return exactly two results (T, error)", fieldName, t), nil)
+	case !isError(t.Out(1)):
+		return nil, newErrInvalidInput(
+			fmt.Sprintf("lazy field %q (%v) handle second result must be error, got %v", fieldName, t, t.Out(1)), nil)
+	default:
+		return t.Out(0), nil
+	}
 }
 
 func (pof paramObjectField) Build(c containerStore) (reflect.Value, error) {
@@ -503,6 +595,11 @@ type paramGroupedSlice struct {
 	// provide another value requested in the graph
 	Soft bool
 
+	// Lazy is set when the dig.In field carries `lazy:"true"`. The field
+	// type is then func() ([]T, error) while Type holds []T. Build returns
+	// a handle and group providers are only called when the handle runs.
+	Lazy bool
+
 	orders map[*Scope]int
 }
 
@@ -518,15 +615,23 @@ func (pt paramGroupedSlice) DotParam() []*dot.Param {
 				Type:  pt.Type,
 				Group: pt.Group,
 			},
+			Lazy: pt.Lazy,
 		},
 	}
+}
+
+// handleType returns the func() ([]T, error) type of the lazy handle
+// injected for a lazy group field.
+func (pt paramGroupedSlice) handleType() reflect.Type {
+	return reflect.FuncOf(nil, []reflect.Type{pt.Type, _errType}, false)
 }
 
 // newParamGroupedSlice builds a paramGroupedSlice from the provided type with
 // the given name.
 //
-// The type MUST be a slice type.
-func newParamGroupedSlice(f reflect.StructField, c containerStore) (paramGroupedSlice, error) {
+// The type MUST be a slice type, or, when lazy is true, a func() ([]T, error)
+// function returning a slice.
+func newParamGroupedSlice(f reflect.StructField, c containerStore, lazy bool) (paramGroupedSlice, error) {
 	g, err := parseGroupString(f.Tag.Get(_groupTag))
 	if err != nil {
 		return paramGroupedSlice{}, err
@@ -536,12 +641,13 @@ func newParamGroupedSlice(f reflect.StructField, c containerStore) (paramGrouped
 		Type:   f.Type,
 		orders: make(map[*Scope]int),
 		Soft:   g.Soft,
+		Lazy:   lazy,
 	}
 
 	name := f.Tag.Get(_nameTag)
 	optional, _ := isFieldOptional(f)
 	switch {
-	case f.Type.Kind() != reflect.Slice:
+	case !lazy && f.Type.Kind() != reflect.Slice:
 		return pg, newErrInvalidInput(
 			fmt.Sprintf("value groups may be consumed as slices only: field %q (%v) is not a slice", f.Name, f.Type), nil)
 	case g.Flatten:
@@ -552,8 +658,24 @@ func newParamGroupedSlice(f reflect.StructField, c containerStore) (paramGrouped
 			fmt.Sprintf("cannot use named values with value groups: name:%q requested with group:%q", name, pg.Group), nil)
 	case optional:
 		return pg, newErrInvalidInput("value groups cannot be optional", nil)
+	case lazy:
+		elemType, err := parseLazyHandleFunc(f.Name, f.Type)
+		if err != nil {
+			return pg, err
+		}
+		if elemType.Kind() != reflect.Slice {
+			return pg, newErrInvalidInput(
+				fmt.Sprintf("value groups may be consumed as slices only: lazy field %q (%v) target %v is not a slice", f.Name, f.Type, elemType), nil)
+		}
+		if IsIn(elemType.Elem()) || IsOut(elemType.Elem()) {
+			return pg, newErrInvalidInput(
+				fmt.Sprintf("lazy field %q group element %v must be a normal resolvable type, not a dig.In or dig.Out object", f.Name, elemType.Elem()), nil)
+		}
+		pg.Type = elemType
+		// Lazy groups only add weak edges, so they need no static graph node.
+	default:
+		c.newGraphNode(&pg, pg.orders)
 	}
-	c.newGraphNode(&pg, pg.orders)
 	return pg, nil
 }
 
@@ -620,6 +742,31 @@ func (pt paramGroupedSlice) callGroupProviders(c containerStore) (int, error) {
 }
 
 func (pt paramGroupedSlice) Build(c containerStore) (reflect.Value, error) {
+	if pt.Lazy {
+		return pt.buildLazyHandle(c), nil
+	}
+	return pt.buildEager(c)
+}
+
+// buildLazyHandle returns the func() ([]T, error) handle injected for a lazy
+// group field. Like single-value handles, it captures the resolving Scope
+// and re-enters the normal group resolution on every call.
+func (pt paramGroupedSlice) buildLazyHandle(c containerStore) reflect.Value {
+	scope, _ := c.(*Scope)
+	return reflect.MakeFunc(pt.handleType(), func(_ []reflect.Value) []reflect.Value {
+		v, err := pt.buildEager(scope)
+		if err != nil {
+			return []reflect.Value{reflect.Zero(pt.Type), reflect.ValueOf(&err).Elem()}
+		}
+		return []reflect.Value{v, reflect.Zero(_errType)}
+	})
+}
+
+func (pt paramGroupedSlice) buildEager(c containerStore) (reflect.Value, error) {
+	if scope, ok := c.(*Scope); ok {
+		scope.pushReqKey(key{t: pt.Type.Elem(), group: pt.Group})
+		defer scope.popReqKey()
+	}
 	// do not call this if we are already inside a decorator since
 	// it will result in an infinite recursion. (i.e. decorate -> params.BuildList() -> Decorate -> params.BuildList...)
 	// this is safe since a value can be decorated at most once in a given scope.

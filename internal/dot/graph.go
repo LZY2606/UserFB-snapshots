@@ -48,6 +48,10 @@ type Ctor struct {
 	GroupParams []*Group
 	Results     []*Result
 	ErrorType   ErrorType
+
+	// LazyGroups records the value groups consumed through lazy handles.
+	// The corresponding GroupParams edges are drawn dashed.
+	LazyGroups map[string]struct{}
 }
 
 // removeParam deletes the dependency on the provided result's nodeKey.
@@ -84,6 +88,10 @@ type Param struct {
 	*Node
 
 	Optional bool
+
+	// Lazy marks parameters that are injected as lazy handles. The edge
+	// between the constructor and this parameter is a weak, dashed edge.
+	Lazy bool
 }
 
 // Result is a result node in the graph. Results are the output of constructors.
@@ -195,6 +203,12 @@ func (dg *Graph) AddCtor(c *Ctor, paramList []*Param, resultList []*Result) {
 		k := nodeKey{t: param.Type.Elem(), group: param.Group}
 		group := dg.getGroup(k)
 		groupParams = append(groupParams, group)
+		if param.Lazy {
+			if c.LazyGroups == nil {
+				c.LazyGroups = make(map[string]struct{})
+			}
+			c.LazyGroups[param.Group] = struct{}{}
+		}
 	}
 
 	for _, result := range resultList {

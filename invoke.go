@@ -153,6 +153,7 @@ func (s *Scope) Invoke(function interface{}, opts ...InvokeOption) (err error) {
 				optional: p.Optional,
 				name:     p.Name,
 				group:    p.Group,
+				Lazy:     p.Lazy,
 			}
 		}
 
@@ -193,6 +194,12 @@ func findMissingDependencies(c containerStore, params ...param) []paramSingle {
 	for _, param := range params {
 		switch p := param.(type) {
 		case paramSingle:
+			if p.Lazy {
+				// Lazy dependencies are only required when the handle is
+				// evaluated. The constructor itself can always be built even
+				// if the target has not been provided yet.
+				continue
+			}
 			allProviders := c.getAllValueProviders(p.Name, p.Type)
 			_, hasDecoratedValue := c.getDecoratedValue(p.Name, p.Type)
 			// This means that there is no provider that provides this value,

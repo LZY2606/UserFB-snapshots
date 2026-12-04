@@ -108,7 +108,25 @@ func (n *decoratorNode) Call(s containerStore) (err error) {
 		return nil
 	}
 
+	identity := graphNodeIdentity{kind: decoratorNodeKind, id: n.id}
+	if start, ok := n.s.inflightIndex(identity); ok {
+		// A lazy handle re-entered a decorator that is still running. As
+		// with constructors, lazy edges are invisible to static cycle
+		// detection, so this is reported at evaluation time.
+		return n.s.newLazyCycleError(start)
+	}
+
 	n.state = decoratorOnStack
+
+	n.s.pushInflight(inflightEntry{
+		node:  identity,
+		scope: s.(*Scope),
+		key:   n.s.currentReqKey(),
+		loc:   n.location,
+	})
+	// Reset the frame on every exit, including failures and recovered
+	// panics, so the next evaluation starts with a clean stack.
+	defer n.s.popInflight()
 
 	if err := shallowCheckDependencies(s, n.params); err != nil {
 		return errMissingDependencies{
@@ -280,6 +298,7 @@ func (s *Scope) Decorate(decorator interface{}, opts ...DecorateOption) error {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 		for i, res := range results {

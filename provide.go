@@ -158,13 +158,22 @@ type Input struct {
 	t           reflect.Type
 	optional    bool
 	name, group string
+
+	// Lazy reports whether this input is injected through a lazy handle.
+	// Lazy inputs are declared with `lazy:"true"` on dig.In fields; the
+	// reported type is the target T rather than the injected
+	// func() (T, error) handle.
+	Lazy bool
 }
 
 func (i *Input) String() string {
-	toks := make([]string, 0, 3)
+	toks := make([]string, 0, 4)
 	t := i.t.String()
 	if i.optional {
 		toks = append(toks, "optional")
+	}
+	if i.Lazy {
+		toks = append(toks, "lazy")
 	}
 	if i.name != "" {
 		toks = append(toks, fmt.Sprintf("name = %q", i.name))
@@ -533,6 +542,7 @@ func (s *Scope) provide(ctor interface{}, opts provideOptions) (err error) {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 

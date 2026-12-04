@@ -150,15 +150,22 @@ func visualizeCtor(w io.Writer, index int, c *dot.Ctor) {
 	}
 	fmt.Fprintf(w, "\t}\n")
 	for _, p := range c.Params {
-		var optionalStyle string
-		if p.Optional {
-			optionalStyle = " style=dashed"
+		var style string
+		switch {
+		case p.Optional || p.Lazy:
+			// Optional and lazy dependencies are both weak edges, drawn
+			// dashed; lazy edges are additionally marked as such.
+			style = " style=dashed"
 		}
 
-		fmt.Fprintf(w, "\tconstructor_%d -> %s [ltail=cluster_%d%s];\n", index, strconv.Quote(p.String()), index, optionalStyle)
+		fmt.Fprintf(w, "\tconstructor_%d -> %s [ltail=cluster_%d%s];\n", index, strconv.Quote(p.String()), index, style)
 	}
 	for _, p := range c.GroupParams {
-		fmt.Fprintf(w, "\tconstructor_%d -> %s [ltail=cluster_%d];\n", index, strconv.Quote(p.String()), index)
+		var lazyStyle string
+		if _, ok := c.LazyGroups[p.Name]; ok {
+			lazyStyle = " style=dashed"
+		}
+		fmt.Fprintf(w, "\tconstructor_%d -> %s [ltail=cluster_%d%s];\n", index, strconv.Quote(p.String()), index, lazyStyle)
 	}
 }
 

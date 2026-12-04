@@ -57,6 +57,12 @@ type digSentinel struct{}
 //	group       Name of the Value Group from which this field will be filled.
 //	            The field must be a slice type. See Value Groups in the
 //	            package documentation for more information.
+//	lazy        If set to true, the field must be a func() (T, error) handle
+//	            (or func() ([]T, error) together with a group). Dig injects
+//	            the handle without constructing T; T is resolved through the
+//	            normal container rules only when the handle is called. Lazy
+//	            edges are weak edges and are ignored by static cycle
+//	            detection.
 type In struct{ _ digSentinel }
 
 // Out is an embeddable type that signals to dig that the returned
