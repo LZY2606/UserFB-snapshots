@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "preview_document_hash": "a",
+        "execute_document_hash": "b"
+      },
+      "expected": "拒绝执行并要求重新预览"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "write_path": "safe/../../outside"
+      },
+      "expected": "批准前拒绝越界输出"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "approved_plan": [
+          "set:x=1"
+        ],
+        "macro_changed_to": [
+          "set:x=1",
+          "write:extra"
+        ]
+      },
+      "expected": "不执行改后的宏；哈希变化使批准失效"
+    }
+  ]
+}
