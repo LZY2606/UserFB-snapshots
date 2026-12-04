@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "rules": [
+          {
+            "id": "a",
+            "source": "ab",
+            "cells": "⠁",
+            "wholeWord": false,
+            "priority": 1
+          },
+          {
+            "id": "b",
+            "source": "a",
+            "cells": "⠂",
+            "wholeWord": false,
+            "priority": 1
+          }
+        ],
+        "text": "ab"
+      },
+      "expected": "取最长ab规则，单元映回原文两个字符"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "rules": [
+          {
+            "source": "ab",
+            "cells": "⠁"
+          },
+          {
+            "source": "x",
+            "cells": "⠁"
+          }
+        ],
+        "cells": "⠁",
+        "known_source": "x"
+      },
+      "expected": "保留x解释，不默认改成ab"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "rule": {
+          "source": "ab",
+          "wholeWord": true
+        },
+        "text_changes": [
+          "ab",
+          "abc"
+        ]
+      },
+      "expected": "改成abc后整词ab规则失效，不能按旧区间反译"
+    }
+  ]
+}
