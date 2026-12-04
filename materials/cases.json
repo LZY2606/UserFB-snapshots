@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "sheets": [
+          "s1",
+          "s2"
+        ],
+        "fronts_confirmed": true,
+        "phase": "await-flip"
+      },
+      "expected": "确认翻纸前不送背面；之后背面顺序s2、s1"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "sent": "s1/front",
+        "ack": "lost",
+        "reconnect": true
+      },
+      "expected": "标为不确定，不自动重送"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "current_attempt": 2,
+        "ack_attempt": 1,
+        "side": "s1/front"
+      },
+      "expected": "旧回执不确认第2次尝试，不推进队列"
+    }
+  ]
+}
