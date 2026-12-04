@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>计算笔记本 · 过期结果隔离</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>计算笔记本</h1>
+  <div class="toolbar">
+    <button id="addCell" title="新增一个单元">＋ 新单元</button>
+    <button id="saveBtn" title="保存到服务器">保存</button>
+    <button id="reloadBtn" title="从服务器重新载入（丢弃运行中状态）">重新载入</button>
+    <span id="saveNote" class="note" role="status" aria-live="polite"></span>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>单元</h2>
+    <p class="hint">依赖用稳定 ID 关联。显示名仅用于展示，重排或改名不改变含义。表达式：有符号 32 位整数、+ - *、括号、单元 ID。</p>
+    <div id="cells" class="cells"></div>
+  </section>
+
+  <aside class="panel">
+    <h2>执行控制</h2>
+    <p class="hint">延迟仅由下面的按钮控制，不依赖随机 sleep。计算回复按延迟桶显式释放。</p>
+    <div class="status-legend" aria-hidden="true">
+      <span class="badge latest">最新</span>
+      <span class="badge stale">过期</span>
+      <span class="badge running">运行中</span>
+      <span class="badge failed">失败</span>
+      <span class="badge idle">未运行</span>
+    </div>
+    <div class="releases" id="releasePanel"></div>
+
+    <h2>运行中的请求</h2>
+    <div id="runs" class="runs"></div>
+
+    <h2>环</h2>
+    <div id="cycle" class="cycle" role="alert" aria-live="assertive"></div>
+
+    <h2>演示脚本</h2>
+    <ol class="demo" id="demoSteps">
+      <li>在 a 写 <code>1</code>，b 写 <code>a+1</code>；把 b 的延迟设为 250。</li>
+      <li>运行 b：a 在 0 桶、b 在 250 桶等待。</li>
+      <li>点“释放 0 桶”：a 回复，b 仍等待。</li>
+      <li>把 a 改成 <code>5</code>（上游变更，b 变过期）。</li>
+      <li>点“释放 250 桶”：旧 b 任务成功，但只进历史，不覆盖当前输出。</li>
+      <li>再运行 b 产生新版本结果。</li>
+    </ol>
+  </aside>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

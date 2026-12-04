@@ -1,0 +1,21 @@
+Real-browser demo steps (manual or with a headful Chrome):
+
+1. Start:  go run ./cmd/notebook -addr 127.0.0.1:8787 -data data/notebook.json
+2. Open http://127.0.0.1:8787/ in Chrome.
+3. Seed page shows a=1 (delay 0), b=a+1 (delay 250). Click "运行" on b.
+   - b badge = 运行中; run panel lists r1 with closure a,b.
+   - Release panel shows "释放 0 桶" enabled (1 ready) and "释放 250 桶" disabled (0 ready, 1 waiting).
+4. Click "释放 0 桶". a badge becomes 最新 = 1; b still 运行中.
+   "释放 250 桶" becomes enabled. Do NOT click it yet.
+5. Edit a's expression to 5 and press Enter. Badges for a and b become 过期.
+6. Click "释放 250 桶" (the old b reply). b stays 过期 with no current value;
+   expand "历史结果" → a success row with value 2 (版本 v1).
+   No new downstream run appears in the run panel.
+7. Click "运行" on b again; click "释放 0 桶" then "释放 250 桶"; b shows 最新 = 6.
+8. Cycle demo: set a to "b+1" and press Enter, then 运行 a.
+   The 环 panel draws a → b → a and no task appears in any release bucket.
+9. Save/Reopen: edit something, click 保存, then 重新载入 (or restart the Go server
+   with the same -data path and reload the page). Expressions and history remain;
+   no cell shows 运行中.
+10. Cancel demo: a=1 (0), b=a+1 (250), c=a+2 (800). Run b, run c, then 取消 b.
+    a stays ready (used by r2); b stops; 释放 0 桶 then 释放 800 桶 → c = 3.
