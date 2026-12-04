@@ -106,6 +106,72 @@ mux.Group(func(mux *flow.Mux) {
 })
 ```
 
+### Tentative routing
+
+Sometimes a single path can be handled by more than one handler depending on
+the request (for example, different handlers for different `Content-Type`
+values). `HandleTentative` registers a handler that may **decline** the
+request by returning the `flow.Decline` sentinel, in which case Flow tries the
+next matching route. If every candidate declines, the request falls through to
+the regular `NotFound` handler. `Decline` is not an error; returning any other
+error terminates the request with a `500 Internal Server Error`.
+
+Handlers registered with `Handle` / `HandleFunc` keep their existing
+first-match-wins behavior and always take precedence — only routes registered
+with `HandleTentative` participate in tentative routing.
+
+```go
+mux := flow.New()
+
+mux.HandleTentative("/ingest", func(w http.ResponseWriter, r *http.Request) error {
+    if r.Header.Get("Content-Type") != "application/json" {
+        return flow.Decline // let the next candidate try
+    }
+
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        return err
+    }
+
+    w.Header().Set("Content-Type", "application/json")
+    w.Write([]byte(`{"received":` + string(body) + `}`))
+    return nil // accept the request
+}, "POST")
+
+mux.HandleTentative("/ingest", func(w http.ResponseWriter, r *http.Request) error {
+    if r.Header.Get("Content-Type") != "text/plain" {
+        return flow.Decline
+    }
+    // ... handle plain text
+    return nil
+}, "POST")
+```
+
+Because a tentative handler may read the request body or write a response and
+then decline, Flow treats the body and the response as part of the same
+attempt:
+
+* The request body is buffered once and **replayed from the beginning** for
+  every candidate, so each one reads the identical body even if a previous
+  candidate only partially read it.
+* Everything a candidate writes (status, headers and body) is **staged** and
+  only committed when that candidate accepts; on `Decline` it is discarded and
+  cannot leak into the next candidate's response.
+* Each buffer (the replayed body, and one staged response per candidate) stays
+  in memory up to `Mux.TentativeMemoryLimit` (default 32 KiB) and then spills
+  to its own temporary file up to `Mux.TentativeTempFileLimit` (default 1 MiB),
+  so the hard cap per buffer is the sum of the two. Exceeding it fails the
+  attempt and returns a `500` rather than trying further candidates, and every
+  temporary file is always removed.
+* Irreversible actions are refused during a tentative attempt: the staged
+  writer does not implement `http.Flusher` (so `Flush` returns
+  `http.ErrNotSupported`) and `Hijack` returns an error without taking over
+  the connection. Propagating that error ends the request with a `500`;
+  returning `Decline` instead lets the next candidate still run.
+* Path parameters and middleware/request context are isolated per candidate
+  (each gets its own request clone), while cancellation of the original
+  request still propagates.
+
 ### Notes
 
 * Conflicting routes are permitted (e.g. `/posts/:id` and `posts/new`). Routes are matched in the order that they are declared.

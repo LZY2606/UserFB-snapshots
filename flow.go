@@ -61,6 +61,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -82,8 +83,24 @@ type Mux struct {
 	NotFound         http.Handler
 	MethodNotAllowed http.Handler
 	Options          http.Handler
-	routes           *[]route
-	middlewares      []func(http.Handler) http.Handler
+
+	// TentativeMemoryLimit is the number of bytes a single tentative
+	// buffer (the replayed request body, or one candidate's staged
+	// response) may hold in memory before spilling to a temporary file.
+	// A zero or negative value means use the default (32 KiB).
+	TentativeMemoryLimit int64
+
+	// TentativeTempFileLimit is the maximum number of bytes that a single
+	// tentative buffer may write to its temporary file after the in-memory
+	// limit is reached. The hard cap for any one buffer is therefore
+	// TentativeMemoryLimit + TentativeTempFileLimit; a write that would
+	// exceed it fails and terminates the request with a 500 Internal Server
+	// Error instead of trying further candidates. Each buffer is limited
+	// independently. A zero or negative value means use the default (1 MiB).
+	TentativeTempFileLimit int64
+
+	routes      *[]route
+	middlewares []func(http.Handler) http.Handler
 }
 
 // New returns a new initialized Mux instance.
@@ -161,17 +178,116 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	urlSegments := strings.Split(r.URL.EscapedPath(), "/")
 	allowedMethods := []string{}
 
-	for _, route := range *m.routes {
-		ctx, ok := route.match(r.Context(), r, urlSegments)
-		if ok {
-			if r.Method == route.method {
-				route.handler.ServeHTTP(w, r.WithContext(ctx))
-				return
+	// Matched tentative routes are collected first. They are only invoked
+	// once it is known that no regular route matches the method, so that
+	// regular routes retain their existing first-match-wins behavior.
+	var tentativeRoutes []*route
+
+	// A single isolated request is reused for matching tentative routes, so
+	// the path values set while matching one candidate never leak onto the
+	// real request. It is only cloned when at least one tentative route
+	// exists.
+	var probe *http.Request
+
+	for _, rt := range *m.routes {
+		if rt.tentative == nil {
+			ctx, ok := rt.match(r.Context(), r, urlSegments)
+			if ok {
+				if r.Method == rt.method {
+					rt.handler.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				if !slices.Contains(allowedMethods, rt.method) {
+					allowedMethods = append(allowedMethods, rt.method)
+				}
 			}
-			if !slices.Contains(allowedMethods, route.method) {
-				allowedMethods = append(allowedMethods, route.method)
+			continue
+		}
+
+		if probe == nil {
+			probe = r.Clone(r.Context())
+		}
+
+		if _, ok := rt.match(probe.Context(), probe, urlSegments); ok {
+			if r.Method == rt.method {
+				tentativeRoutes = append(tentativeRoutes, &rt)
+			} else if !slices.Contains(allowedMethods, rt.method) {
+				allowedMethods = append(allowedMethods, rt.method)
 			}
 		}
+	}
+
+	if len(tentativeRoutes) > 0 {
+		memLimit, fileLimit := m.tentativeLimits()
+		trial := newTentativeTrial(memLimit, fileLimit)
+		defer trial.cleanup()
+
+		// Buffering the body once up front means every candidate reads the
+		// same body from the beginning, including a candidate whose
+		// predecessor consumed or only partially read it.
+		if err := trial.bufferBody(r); err != nil {
+			m.handleTentativeError(w)
+			return
+		}
+
+		for _, rt := range tentativeRoutes {
+			candReq, err := trial.candidateRequest(r)
+			if err != nil {
+				m.handleTentativeError(w)
+				return
+			}
+
+			// Attach the per-candidate error holder before matching, so the
+			// holder and any path values set while matching all live on the
+			// same request and its context is never replaced afterwards.
+			holderCtx, holder := withErrHolder(candReq.Context())
+			candReq = candReq.WithContext(holderCtx)
+
+			// Re-match on the candidate's own isolated request so the path
+			// values land in its private storage rather than on the shared
+			// request or a previous candidate.
+			if _, ok := rt.match(candReq.Context(), candReq, urlSegments); !ok {
+				continue
+			}
+
+			rw := newTentativeResponseWriter(memLimit, fileLimit)
+			rt.handler.ServeHTTP(rw, candReq)
+
+			if rw.failErr != nil {
+				// A staged write failed (typically the buffering budget was
+				// exceeded), so the attempt can no longer be committed. Do
+				// not try any further candidates.
+				rw.discard()
+				m.handleTentativeError(w)
+				return
+			}
+
+			switch err := holder.err; {
+			case err == nil:
+				// Accepted: commit the staged response to the real client
+				// and stop. The trial cleanup removes the spool's temp file.
+				rw.commit(w, trial)
+				return
+			case errors.Is(err, Decline):
+				// Not an error: discard the staged output and let the next
+				// candidate try with a fresh request and response.
+				rw.discard()
+				continue
+			default:
+				// A genuine handler error: terminate rather than continue.
+				rw.discard()
+				m.handleTentativeError(w)
+				return
+			}
+		}
+
+		// Every candidate for the request method declined. This is the
+		// "all candidates refused" case, which falls through to NotFound
+		// rather than 405. Give the shared request a fresh reader over the
+		// buffered body so the NotFound handler can still read it.
+		trial.restoreBody(r)
+		m.wrap(m.NotFound).ServeHTTP(w, r)
+		return
 	}
 
 	if len(allowedMethods) > 0 {
@@ -187,6 +303,15 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.wrap(m.NotFound).ServeHTTP(w, r)
 }
 
+// handleTentativeError terminates request processing after a tentative route
+// failed with a genuine error (as opposed to Decline). Nothing from the
+// failed attempt has reached the client, so a 500 response is safe. The
+// middleware chain is not re-applied because it already ran for the failed
+// candidate; running it again would execute request-scoped middleware twice.
+func (m *Mux) handleTentativeError(w http.ResponseWriter) {
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+}
+
 func (m *Mux) wrap(handler http.Handler) http.Handler {
 	for i := len(m.middlewares) - 1; i >= 0; i-- {
 		handler = m.middlewares[i](handler)
@@ -200,6 +325,13 @@ type route struct {
 	segments []string
 	wildcard bool
 	handler  http.Handler
+
+	// tentative is non-nil only for routes registered via
+	// HandleTentative. It is the adapter that runs the handler; the
+	// handler's returned error (Decline or otherwise) is carried in the
+	// per-candidate context rather than stored here, so the same route can
+	// serve concurrent requests safely.
+	tentative *tentativeAdapter
 }
 
 func (r *route) match(ctx context.Context, rq *http.Request, urlSegments []string) (context.Context, bool) {
