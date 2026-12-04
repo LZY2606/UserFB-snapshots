@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "planned_keys": [
+          "a"
+        ],
+        "later_added": "b",
+        "condition": "all"
+      },
+      "expected": "只删计划中的a，保留b"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "planned_hash": "a:v1",
+        "current_hash": "a:v2"
+      },
+      "expected": "停止并要求新预览，a不删"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "delete_keys": [
+          "a",
+          "b"
+        ],
+        "fail_on": "b"
+      },
+      "expected": "同仓事务回滚，a和b均保留"
+    }
+  ]
+}
