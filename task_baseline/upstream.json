@@ -1,0 +1,21 @@
+{
+  "repo": "ufbx/ufbx",
+  "commit": "5955c5c0b042ac2dc6f32955ab206aaec0620cfc",
+  "license": "MIT OR Unlicense（读许可证及项目内固定示例）",
+  "archived_paths": [
+    "LICENSE",
+    "ufbx.c",
+    "ufbx.h",
+    "data/maya_nurbs_surface_plane_7500_ascii.fbx",
+    "data/caches/sine_mxsf_regular/cache.xml",
+    "data/caches/sine_mxsf_regular/cache.mcx"
+  ],
+  "archive_sha256": "722b86ecca6efa893517bf3ff4f1943f5c658196046632193319bf3deaebe0d5",
+  "overlay": [],
+  "excluded_gitmodules": false,
+  "excluded_gitlinks": [],
+  "support_paths": [
+    "task_baseline/run.sh",
+    "task_baseline/baseline.c"
+  ]
+}
