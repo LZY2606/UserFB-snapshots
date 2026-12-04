@@ -305,6 +305,23 @@ Default: `false`. Isolates the portion of the DOM tree containing the focus trap
 
 🔺 Note that when this option is used and the trap is activated, elements that are siblings to either the trap's container or any of its ancestor elements have `inert` or `aria-hidden` applied. If any of these elements is already `inert` or `aria-hidden`, the trap will not remove the attribute from that element when deactivating the trap. Manual changes to these attributes while a trap is active is likely to cause headaches.
 
+##### globalTabOrder
+
+```typescript
+boolean
+```
+
+Default: `false`. When `true`, all the trap's containers are treated as a **single tab order that spans every container**, so a trap can cover two (or more) non-adjacent panels while navigating in one global order. This also lifts the restriction on [positive tabindexes](#positive-tabindexes) in multi-container traps.
+
+The merged candidate set is ordered as follows:
+
+- Nodes with a positive `tabindex` come first, in ascending numeric order. Nodes with equal values are ordered by container (in the order the containers were given to `createFocusTrap()`) and by composed tree order within each container (accounting for open shadow roots and slots, per Tabbable's shadow DOM support).
+- All `tabindex=0` (and effectively zero) nodes follow, in the same container-then-tree order.
+
+Forward tab, backward tab, and re-entry into the trap from a non-candidate element (e.g. a container or a node with a negative `tabindex` that was clicked or programmatically focused) all navigate this same set. The set is recomputed on every navigation, so nodes that were disabled, removed, or re-`tabindex`ed since the previous navigation are accounted for. Nodes reachable from more than one container (e.g. nested containers) are included only once.
+
+Focus cycles within the trap's containers only: it never moves to page content between or around them. If all candidates temporarily disappear, the [fallbackFocus](#fallbackfocus) node is used (if configured), and normal navigation resumes once candidates reappear.
+
 ##### document
 
 ```typescript
@@ -363,9 +380,9 @@ If you have closed shadow roots that you would like considered for tabbable/focu
 
 ⚠️ Using positive tab indexes (i.e. `<button tabindex="1">Label</button>`) [is not recommended](https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/tabindex#accessibility_concerns), primarily for accessibility reasons. Supporting them properly also means a lot of hoops to jump through when Shadow DOM is used as some key DOM APIs like [Node.compareDocumentPosition()](https://developer.mozilla.org/en-US/docs/Web/API/Node/compareDocumentPosition) [do not](https://github.com/whatwg/dom/issues/320) properly support Shadow DOM.
 
-As such, focus-trap considers using positive tabindexes an edge case and only supports them in __single-container__ traps with some caveats for related edge case behavior (see the [demo](https://focus-trap.github.io/focus-trap/#demo-positive-tabindex) for more details).
+As such, focus-trap considers using positive tabindexes an edge case and only supports them in __single-container__ traps with some caveats for related edge case behavior (see the [demo](https://focus-trap.github.io/focus-trap/#demo-positive-tabindex) for more details) — unless the [globalTabOrder](#globaltaborder) option is enabled, which merges all the trap's containers into a single, globally-ordered tab order that does support positive tabindexes across containers (see this [demo](https://focus-trap.github.io/focus-trap/#demo-global-tab-order)).
 
-If you try to create a multi-container trap where at least one container has one node with a positive tabindex, an exception will be thrown:
+If you try to create a multi-container trap where at least one container has one node with a positive tabindex, an exception will be thrown (unless `globalTabOrder` is enabled):
 
 ```
 At least one node with a positive tabindex was found in one of your focus-trap's multiple containers. Positive tabindexes are only supported in single-container focus-traps.

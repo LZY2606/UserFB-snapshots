@@ -222,6 +222,27 @@ declare module 'focus-trap' {
      */
     isolateSubtrees?: boolean | 'inert' | 'aria-hidden';
     /**
+     * Default: `false`. When `true`, all the trap's containers are treated as a
+     * single tab order that spans every container, which also lifts the
+     * restriction on positive tabindexes in multi-container traps.
+     *
+     * The merged candidate set is ordered as follows:
+     * - nodes with a positive `tabindex` come first, in ascending numeric order;
+     *   nodes with equal values are ordered by container (in the order the
+     *   containers were given to `createFocusTrap()`) and by composed tree order
+     *   within each container (accounting for open shadow roots and slots);
+     * - all `tabindex=0` (and effectively zero) nodes follow, in the same
+     *   container-then-tree order.
+     *
+     * Forward tab, backward tab, and re-entry into the trap from a
+     * non-candidate element all navigate this same set, which is recomputed on
+     * every navigation so nodes that were disabled, removed, or re-`tabindex`ed
+     * since the previous navigation are accounted for. Focus cycles within the
+     * trap's containers only: it never moves to page content between or around
+     * them.
+     */
+    globalTabOrder?: boolean;
+    /**
      * Default: `window.document`. Document where the focus trap will be active.
      * This allows to use FocusTrap in an iFrame context.
      */

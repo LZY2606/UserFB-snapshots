@@ -76,6 +76,14 @@ require('./negative-tabindex-last')();
 // http://localhost:9966/#demo-positive-tabindex
 require('./positive-tabindex')();
 
+// TEST MANUALLY (cypress-plugin-tab doesn't support positive tabindexes across containers)
+// - Check tabbing goes "tabindex 1" (panel B), "tabindex 2" (panel A), "tabindex 3"
+//   (panel B), then all zero-tabindex nodes in panel-A-then-panel-B order, skipping
+//   the button between the panels, and wraps back to "tabindex 1".
+// - Check shift+tabbing follows the same order in reverse.
+// http://localhost:9966/#demo-global-tab-order
+require('./global-tab-order')();
+
 // TEST MANUALLY (Cypress doesn't support Shadow DOM well)
 // http://localhost:9966/#demo-with-open-web-component
 require('./with-open-web-component')();

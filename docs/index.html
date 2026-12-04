@@ -1318,6 +1318,62 @@
       </p>
     </div>
 
+    <div id="demo-global-tab-order">
+      <h2 id="global-tab-order-heading">Global tab order across containers</h2>
+      <p>
+        This trap spans <strong>two non-adjacent panels</strong> using the
+        <code>globalTabOrder: true</code> option. Both panels contain buttons with positive
+        tabindex attributes, and there is a focusable button on the page
+        <em>between</em> the two panels, outside the trap.
+      </p>
+      <p>
+        Tabbing forward visits all positive tabindex nodes in ascending order across both
+        panels ("tabindex 1" in panel B, "tabindex 2" in panel A, "tabindex 3" in panel B),
+        then all zero/default tabindex nodes in panel-A-then-panel-B order, and then wraps
+        back to "tabindex 1". Shift+tab follows the same order in reverse. Focus never
+        lands on the button between the panels: the cycle stays inside the trap.
+      </p>
+      <p>
+        ⚠️ Using positive tab indexes
+        <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/tabindex#accessibility_concerns" target="_blank">is not recommended</a>,
+        primarily for accessibility reasons.
+      </p>
+      <p>
+        <button id="activate-global-tab-order" aria-describedby="global-tab-order-heading">
+          activate trap
+        </button>
+      </p>
+      <div id="global-tab-order-panel-a" class="trap">
+        <p>Panel A (first container given to the trap)</p>
+        <p>
+          <button tabindex="2">A: tabindex 2</button>
+          <button tabindex="0">A: tabindex 0</button>
+          <a href="#">A: a link</a>
+        </p>
+      </div>
+      <p>
+        <button id="global-tab-order-between">
+          between the panels, outside the trap (never focused while trapped)
+        </button>
+      </p>
+      <div id="global-tab-order-panel-b" class="trap">
+        <p>Panel B (second container given to the trap)</p>
+        <p>
+          <button tabindex="1">B: tabindex 1</button>
+          <button tabindex="3">B: tabindex 3</button>
+          <button>B: tabindex ?</button>
+        </p>
+        <p>
+          <button id="deactivate-global-tab-order" aria-describedby="global-tab-order-heading">
+            deactivate trap
+          </button>
+        </p>
+      </div>
+      <p>
+        <a href="https://github.com/focus-trap/focus-trap/blob/master/docs/js/global-tab-order.js">View demo source <span class="icon" aria-hidden="true">&gt;&gt;</span></a>
+      </p>
+    </div>
+
     <div id="demo-with-open-web-component">
       <h2 id="with-open-web-component-heading">With open web component</h2>
       <p>

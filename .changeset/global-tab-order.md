@@ -1,0 +1,5 @@
+---
+'focus-trap': minor
+---
+
+Add new `globalTabOrder` option (default `false`) that lets a trap span multiple non-adjacent containers and navigate them in a single global tab order, lifting the restriction on positive tabindexes in multi-container traps. When enabled, nodes with a positive `tabindex` across all containers come first in ascending numeric order (ties broken by container order, as given to `createFocusTrap()`, then composed tree order within each container, accounting for open shadow roots and slots), followed by all zero-tabindex nodes in the same container-then-tree order. Forward tab, backward tab, and re-entry into the trap from a non-candidate element all use this same candidate set, which is recomputed on every navigation (so nodes disabled, removed, or re-`tabindex`ed since the previous navigation are accounted for) and never contains duplicates. Focus cycles within the trap's containers only, never moving to page content between or around them, and falls back to the `fallbackFocus` node (if configured) while all candidates are temporarily gone, resuming normal navigation once they reappear.

@@ -145,6 +145,7 @@ const createFocusTrap = function (elements, userOptions) {
     delayInitialFocus: true,
     delayReturnFocus: true,
     isolateSubtrees: false,
+    globalTabOrder: false,
     isKeyForward,
     isKeyBackward,
     ...userOptions,
@@ -179,6 +180,13 @@ const createFocusTrap = function (elements, userOptions) {
     // NOTE: same order as `containers` and `containerGroups`, but __not necessarily__
     //  the same length
     tabbableGroups: [],
+
+    // merged, de-duplicated, globally-ordered tabbable/focusable nodes across all
+    //  containers; only maintained when the `globalTabOrder` option is enabled
+    /** @type {Array<HTMLElement>} */
+    globalTabbableNodes: [],
+    /** @type {Array<HTMLElement>} */
+    globalFocusableNodes: [],
 
     // references to nodes that are siblings to the ancestors of this trap's containers.
     /** @type {Set<HTMLElement>} */
@@ -368,8 +376,9 @@ const createFocusTrap = function (elements, userOptions) {
         node = activeElement;
       } else {
         const firstTabbableGroup = state.tabbableGroups[0];
-        const firstTabbableNode =
-          firstTabbableGroup && firstTabbableGroup.firstTabbableNode;
+        const firstTabbableNode = config.globalTabOrder
+          ? state.globalTabbableNodes[0]
+          : firstTabbableGroup && firstTabbableGroup.firstTabbableNode;
 
         // NOTE: `fallbackFocus` option function cannot return `false` (not supported)
         node = firstTabbableNode || getNodeForOption('fallbackFocus');
@@ -480,6 +489,53 @@ const createFocusTrap = function (elements, userOptions) {
       (group) => group.tabbableNodes.length > 0
     );
 
+    if (config.globalTabOrder) {
+      // merge all containers into a single, globally-ordered candidate set:
+      //  nodes with a positive tabindex come first, in ascending order, with
+      //  equal values ordered by container (in the order containers were given
+      //  to `createFocusTrap()`) and by composed tree order within each
+      //  container (as determined by tabbable, which accounts for open shadow
+      //  roots and slots); all zero-tabindex nodes follow, in the same order;
+      //  nodes reachable from more than one container (e.g. nested containers)
+      //  are included only once
+      const seenTabbableNodes = new Set();
+      const seenFocusableNodes = new Set();
+      const positiveTabIndexNodes = [];
+      const zeroTabIndexNodes = [];
+      const mergedFocusableNodes = [];
+
+      state.containerGroups.forEach((group) => {
+        group.tabbableNodes.forEach((node) => {
+          if (seenTabbableNodes.has(node)) {
+            return;
+          }
+          seenTabbableNodes.add(node);
+
+          if (getTabIndex(node) > 0) {
+            positiveTabIndexNodes.push(node);
+          } else {
+            zeroTabIndexNodes.push(node);
+          }
+        });
+
+        group.focusableNodes.forEach((node) => {
+          if (seenFocusableNodes.has(node)) {
+            return;
+          }
+          seenFocusableNodes.add(node);
+          mergedFocusableNodes.push(node);
+        });
+      });
+
+      // NOTE: `Array.prototype.sort()` is stable, so nodes with equal tabindex
+      //  values keep their container-then-tree order
+      positiveTabIndexNodes.sort((a, b) => getTabIndex(a) - getTabIndex(b));
+
+      state.globalTabbableNodes =
+        positiveTabIndexNodes.concat(zeroTabIndexNodes);
+      state.globalFocusableNodes = mergedFocusableNodes;
+    }
+
     // throw if no groups have tabbable nodes and we don't have a fallback focus node either
     if (
       state.tabbableGroups.length <= 0 &&
@@ -497,7 +553,10 @@ const createFocusTrap = function (elements, userOptions) {
     //  to look at those containers in document position order rather than user-provided
     //  order (as they are treated in Focus-trap, for legacy reasons). See discussion on
     //  https://github.com/focus-trap/focus-trap/issues/375 for more details.
+    //  The `globalTabOrder` option lifts this restriction by having Focus-trap itself
+    //  merge the containers' tabbable nodes into a single, globally-ordered set.
     if (
+      !config.globalTabOrder &&
       state.containerGroups.find((g) => g.posTabIndexesFound) &&
       state.containerGroups.length > 1
     ) {
@@ -539,6 +598,72 @@ const createFocusTrap = function (elements, userOptions) {
   };
 
   /**
+   * Finds the next node (in either direction) where focus should move when the
+   *  `globalTabOrder` option is enabled. Forward tab, backward tab, and re-entry
+   *  into the trap from a non-candidate element all navigate the same merged,
+   *  globally-ordered candidate set, which is recomputed on every call so that
+   *  nodes disabled, removed, or re-`tabindex`ed since the previous navigation
+   *  are accounted for.
+   * @param {Object} params
+   * @param {Node} [params.target] Known target __from which__ to navigate, if any.
+   * @param {boolean} [params.isBackward] True if focus should move backward.
+   * @returns {Node|undefined} The next node, or `undefined` if there are no
+   *  candidates and no fallback focus node.
+   */
+  const findNextGlobalNavNode = function ({ target, isBackward = false }) {
+    const { globalTabbableNodes, globalFocusableNodes } = state;
+
+    if (globalTabbableNodes.length === 0) {
+      // no candidates anywhere in the trap (e.g. they were all removed or
+      //  disabled): use the fallback focus node, if any
+      // NOTE: the fallbackFocus option does not support returning false to opt-out
+      return getNodeForOption('fallbackFocus');
+    }
+
+    const tabbableIndex = globalTabbableNodes.indexOf(target);
+    if (tabbableIndex >= 0) {
+      // move within the candidate set, wrapping around at either end so focus
+      //  always cycles inside the trap's containers, never to page content
+      //  between or around them
+      const nextIndex =
+        (tabbableIndex + (isBackward ? -1 : 1) + globalTabbableNodes.length) %
+        globalTabbableNodes.length;
+      return globalTabbableNodes[nextIndex];
+    }
+
+    // the target may be focusable but not tabbable (e.g. a container or a node
+    //  with a negative tabindex that was clicked or given programmatic focus):
+    //  mimic browsers and move to the next tabbable node from its position in
+    //  the merged focusable order, wrapping to the nearest edge of the
+    //  candidate set if there is none in that direction
+    const focusableIndex = globalFocusableNodes.indexOf(target);
+    if (focusableIndex >= 0) {
+      if (isBackward) {
+        for (let i = focusableIndex - 1; i >= 0; i--) {
+          if (globalTabbableNodes.includes(globalFocusableNodes[i])) {
+            return globalFocusableNodes[i];
+          }
+        }
+        return globalTabbableNodes[globalTabbableNodes.length - 1];
+      }
+
+      for (let i = focusableIndex + 1; i < globalFocusableNodes.length; i++) {
+        if (globalTabbableNodes.includes(globalFocusableNodes[i])) {
+          return globalFocusableNodes[i];
+        }
+      }
+      return globalTabbableNodes[0];
+    }
+
+    // the target isn't in the trap at all (e.g. focus escaped, or it's a
+    //  non-candidate element from which the trap is re-entered): go to the
+    //  edge of the same candidate set
+    return isBackward
+      ? globalTabbableNodes[globalTabbableNodes.length - 1]
+      : globalTabbableNodes[0];
+  };
+
+  /**
    * Finds the next node (in either direction) where focus should move according to a
    *  keyboard focus-in event.
    * @param {Object} params
@@ -552,6 +677,10 @@ const createFocusTrap = function (elements, userOptions) {
   const findNextNavNode = function ({ target, event, isBackward = false }) {
     target = target || getActualTarget(event);
     updateTabbableNodes();
+
+    if (config.globalTabOrder) {
+      return findNextGlobalNavNode({ target, isBackward });
+    }
 
     let destinationNode = null;
 
@@ -745,81 +874,95 @@ const createFocusTrap = function (elements, userOptions) {
       // escaped! pull it back in to where it just left
       event.stopImmediatePropagation();
 
-      // focus will escape if the MRU node had a positive tab index and user tried to nav forward;
-      //  it will also escape if the MRU node had a 0 tab index and user tried to nav backward
-      //  toward a node with a positive tab index
       let nextNode; // next node to focus, if we find one
-      let navAcrossContainers = true;
-      if (state.mostRecentlyFocusedNode) {
-        if (getTabIndex(state.mostRecentlyFocusedNode) > 0) {
-          // MRU container index must be >=0 otherwise we wouldn't have it as an MRU node...
-          const mruContainerIdx = findContainerIndex(
-            state.mostRecentlyFocusedNode
-          );
-          // there MAY not be any tabbable nodes in the container if there are at least 2 containers
-          //  and the MRU node is focusable but not tabbable (focus-trap requires at least 1 container
-          //  with at least one tabbable node in order to function, so this could be the other container
-          //  with nothing tabbable in it)
-          const { tabbableNodes } = state.containerGroups[mruContainerIdx];
-          if (tabbableNodes.length > 0) {
-            // MRU tab index MAY not be found if the MRU node is focusable but not tabbable
-            const mruTabIdx = tabbableNodes.findIndex(
-              (node) => node === state.mostRecentlyFocusedNode
-            );
-            if (mruTabIdx >= 0) {
-              if (config.isKeyForward(state.recentNavEvent)) {
-                if (mruTabIdx + 1 < tabbableNodes.length) {
-                  nextNode = tabbableNodes[mruTabIdx + 1];
-                  navAcrossContainers = false;
-                }
-                // else, don't wrap within the container as focus should move to next/previous
-                //  container
-              } else {
-                if (mruTabIdx - 1 >= 0) {
-                  nextNode = tabbableNodes[mruTabIdx - 1];
-                  navAcrossContainers = false;
-                }
-                // else, don't wrap within the container as focus should move to next/previous
-                //  container
-              }
-              // else, don't find in container order without considering direction too
-            }
-          }
-          // else, no tabbable nodes in that container (which means we must have at least one other
-          //  container with at least one tabbable node in it, otherwise focus-trap would've thrown
-          //  an error the last time updateTabbableNodes() was run): find next node among all known
-          //  containers
-        } else {
-          // check to see if there's at least one tabbable node with a positive tab index inside
-          //  the trap because focus seems to escape when navigating backward from a tabbable node
-          //  with tabindex=0 when this is the case (instead of wrapping to the tabbable node with
-          //  the greatest positive tab index like it should)
-          if (
-            !state.containerGroups.some((g) =>
-              g.tabbableNodes.some((n) => getTabIndex(n) > 0)
-            )
-          ) {
-            // no containers with tabbable nodes with positive tab indexes which means the focus
-            //  escaped for some other reason and we should just execute the fallback to the
-            //  MRU node or initial focus node, if any
-            navAcrossContainers = false;
-          }
+
+      if (config.globalTabOrder) {
+        // all navigation in this mode uses the same merged candidate set, so
+        //  recovering from an escape caused by a nav key is the same as a
+        //  regular move from the MRU node; any other escape just pulls focus
+        //  back to the MRU node (or the initial focus node) below
+        if (state.recentNavEvent && state.mostRecentlyFocusedNode) {
+          nextNode = findNextGlobalNavNode({
+            target: state.mostRecentlyFocusedNode,
+            isBackward: config.isKeyBackward(state.recentNavEvent),
+          });
         }
       } else {
-        // no MRU node means we're likely in some initial condition when the trap has just
-        //  been activated and initial focus hasn't been given yet, in which case we should
-        //  fall through to trying to focus the initial focus node, which is what should
-        //  happen below at this point in the logic
-        navAcrossContainers = false;
-      }
+        // focus will escape if the MRU node had a positive tab index and user tried to nav forward;
+        //  it will also escape if the MRU node had a 0 tab index and user tried to nav backward
+        //  toward a node with a positive tab index
+        let navAcrossContainers = true;
+        if (state.mostRecentlyFocusedNode) {
+          if (getTabIndex(state.mostRecentlyFocusedNode) > 0) {
+            // MRU container index must be >=0 otherwise we wouldn't have it as an MRU node...
+            const mruContainerIdx = findContainerIndex(
+              state.mostRecentlyFocusedNode
+            );
+            // there MAY not be any tabbable nodes in the container if there are at least 2 containers
+            //  and the MRU node is focusable but not tabbable (focus-trap requires at least 1 container
+            //  with at least one tabbable node in order to function, so this could be the other container
+            //  with nothing tabbable in it)
+            const { tabbableNodes } = state.containerGroups[mruContainerIdx];
+            if (tabbableNodes.length > 0) {
+              // MRU tab index MAY not be found if the MRU node is focusable but not tabbable
+              const mruTabIdx = tabbableNodes.findIndex(
+                (node) => node === state.mostRecentlyFocusedNode
+              );
+              if (mruTabIdx >= 0) {
+                if (config.isKeyForward(state.recentNavEvent)) {
+                  if (mruTabIdx + 1 < tabbableNodes.length) {
+                    nextNode = tabbableNodes[mruTabIdx + 1];
+                    navAcrossContainers = false;
+                  }
+                  // else, don't wrap within the container as focus should move to next/previous
+                  //  container
+                } else {
+                  if (mruTabIdx - 1 >= 0) {
+                    nextNode = tabbableNodes[mruTabIdx - 1];
+                    navAcrossContainers = false;
+                  }
+                  // else, don't wrap within the container as focus should move to next/previous
+                  //  container
+                }
+                // else, don't find in container order without considering direction too
+              }
+            }
+            // else, no tabbable nodes in that container (which means we must have at least one other
+            //  container with at least one tabbable node in it, otherwise focus-trap would've thrown
+            //  an error the last time updateTabbableNodes() was run): find next node among all known
+            //  containers
+          } else {
+            // check to see if there's at least one tabbable node with a positive tab index inside
+            //  the trap because focus seems to escape when navigating backward from a tabbable node
+            //  with tabindex=0 when this is the case (instead of wrapping to the tabbable node with
+            //  the greatest positive tab index like it should)
+            if (
+              !state.containerGroups.some((g) =>
+                g.tabbableNodes.some((n) => getTabIndex(n) > 0)
+              )
+            ) {
+              // no containers with tabbable nodes with positive tab indexes which means the focus
+              //  escaped for some other reason and we should just execute the fallback to the
+              //  MRU node or initial focus node, if any
+              navAcrossContainers = false;
+            }
+          }
+        } else {
+          // no MRU node means we're likely in some initial condition when the trap has just
+          //  been activated and initial focus hasn't been given yet, in which case we should
+          //  fall through to trying to focus the initial focus node, which is what should
+          //  happen below at this point in the logic
+          navAcrossContainers = false;
+        }
 
-      if (navAcrossContainers) {
-        nextNode = findNextNavNode({
-          // move FROM the MRU node, not event-related node (which will be the node that is
-          //  outside the trap causing the focus escape we're trying to fix)
-          target: state.mostRecentlyFocusedNode,
-          isBackward: config.isKeyBackward(state.recentNavEvent),
-        });
+        if (navAcrossContainers) {
+          nextNode = findNextNavNode({
+            // move FROM the MRU node, not event-related node (which will be the node that is
+            //  outside the trap causing the focus escape we're trying to fix)
+            target: state.mostRecentlyFocusedNode,
+            isBackward: config.isKeyBackward(state.recentNavEvent),
+          });
+        }
       }
 
       if (nextNode) {
