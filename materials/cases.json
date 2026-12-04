@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "target": "sidebar-card",
+        "delta": [
+          6,
+          6
+        ]
+      },
+      "expected": "竖向优先，滚动获胜，拖动收到一次取消"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "winner": "drag",
+        "action": "second-pointer-down"
+      },
+      "expected": "不改成缩放，原拖动保持"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "actions": [
+          "down",
+          "move-below-threshold",
+          "pointercancel"
+        ]
+      },
+      "expected": "不提交拖动；取消及释放捕获各发生一次"
+    }
+  ]
+}
