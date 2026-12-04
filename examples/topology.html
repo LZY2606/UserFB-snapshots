@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaflet.draw 共边链拓扑编辑示例（离线，无在线瓦片）</title>
+<link rel="stylesheet" href="../node_modules/leaflet/dist/leaflet.css">
+<link rel="stylesheet" href="../src/leaflet.draw.css">
+<style>
+	* { box-sizing: border-box; }
+	html, body { margin: 0; height: 100%; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2933; }
+	#app { display: flex; height: 100vh; width: 100vw; }
+	#map { flex: 1 1 auto; height: 100%; background: #eef2f6; }
+	#panel {
+		flex: 0 0 380px; width: 380px; height: 100%; overflow-y: auto;
+		background: #ffffff; border-left: 1px solid #d4dbe3; padding: 14px 16px;
+		box-shadow: -2px 0 10px rgba(20, 40, 70, 0.06);
+	}
+	h1 { font-size: 17px; margin: 0 0 4px; }
+	.sub { font-size: 12px; color: #5b6b7b; line-height: 1.5; margin: 0 0 12px; }
+	h2 { font-size: 13px; margin: 16px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #e6ebf1; }
+	button.demo {
+		display: block; width: 100%; text-align: left; margin: 6px 0; padding: 8px 10px;
+		font-size: 13px; border: 1px solid #c3cedb; border-radius: 6px; background: #f7fafc;
+		cursor: pointer; color: #1f2933; line-height: 1.35;
+	}
+	button.demo:hover { background: #e8f1fb; border-color: #7fb0e0; }
+	button.demo:disabled { opacity: .45; cursor: default; }
+	button.row { display: inline-block; width: auto; margin-right: 6px; }
+	button.primary { background: #2563eb; border-color: #1d4ed8; color: #fff; font-weight: 600; }
+	button.primary:hover { background: #1d4ed8; }
+	button.warn { background: #fff4e5; border-color: #f0b35e; }
+	.legend { font-size: 12px; line-height: 1.9; }
+	.swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; border: 1px solid rgba(0,0,0,.25); }
+	#log {
+		margin-top: 8px; background: #10233a; color: #cfe3ff; border-radius: 6px; padding: 8px 10px;
+		font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		max-height: 340px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+	}
+	#status { font-size: 12px; padding: 6px 8px; border-radius: 6px; background: #eef6ff; color: #1d4ed8; margin: 8px 0; min-height: 18px; }
+	#status.bad { background: #fdecec; color: #b00b00; }
+	#status.good { background: #e9f8ef; color: #157f3b; }
+	.hint { font-size: 11.5px; color: #6b7a8a; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="app">
+	<div id="map"></div>
+	<aside id="panel">
+		<h1>相邻地块共边链编辑（Topology）</h1>
+		<p class="sub">
+			Leaflet.draw 原工具栏 + 地图顶点/中点手柄。两块地块 A、B 显式指定一条<b>完全反向</b>的共享边链；
+			有洞面 H 与 A 共享另一条反向链（A 的一个顶点同时属于两组，联动传递）；
+			橙色虚线面 U 与 B 坐标完全相同但<b>未关联</b>，不会被联动。
+			本页不加载任何在线瓦片，所有脚本与样式均来自本地 node_modules / src。
+		</p>
+
+		<div id="status">尚未启用编辑：点击下方“启用原工具栏编辑”，或直接点地图上的编辑按钮。</div>
+
+		<h2>工具栏（原 Save / Cancel 按钮）</h2>
+		<button class="demo primary" id="btn-enable">① 启用原工具栏编辑（出现 Save / Cancel）</button>
+		<button class="demo row" id="btn-save">保存 Save</button>
+		<button class="demo row" id="btn-cancel">取消 Cancel（整体回退）</button>
+		<button class="demo row" id="btn-undo">undo()</button>
+		<button class="demo row" id="btn-redo">redo()</button>
+		<button class="demo row" id="btn-reload">重置页面</button>
+
+		<h2>脚本化完整流程（驱动真实手柄事件）</h2>
+		<button class="demo" id="btn-auto">▶ 一键按顺序跑完下面 ②–⑧ 的脚本流程</button>
+		<button class="demo" id="btn-insert">② 中点插点：A 共享边插入顶点，B 反向位置同步插入</button>
+		<button class="demo" id="btn-drag-new">③ 拖动刚插入的顶点（A→[7,13]），B 同步</button>
+		<button class="demo" id="btn-delete">④ 点击删除 A 的原链顶点 A1（整组联动删除）</button>
+		<button class="demo" id="btn-undo-delete">⑤ 撤销删除（一步恢复外环/链/手柄）</button>
+		<button class="demo" id="btn-drag-after-undo">⑥ 撤销后继续拖动 A1→[2,12]，B 继续联动</button>
+		<button class="demo warn" id="btn-reject">⑦ 非法拖动 A2→[19,10]：H 洞约束失败，整组回滚、无完成事件</button>
+		<button class="demo" id="btn-redo-after-reject">⑧ 非法尝试不清 redo：redo() 恢复 ⑥ 的合法编辑</button>
+
+		<h2>图层移出 / 移回</h2>
+		<button class="demo" id="btn-remove-h">⑨ 把有洞面 H 移出 featureGroup（中止手势/清历史/不再参与校验）</button>
+		<button class="demo" id="btn-readd-h">⑩ 移回 H：链折线仍匹配则恢复关联，否则保持独立</button>
+
+		<h2>图例</h2>
+		<div class="legend">
+			<div><span class="swatch" style="background:#1f77b4"></span>A 地块（属于 G1、G2 两组）</div>
+			<div><span class="swatch" style="background:#2ca02c"></span>B 地块（与 A 反向共边 G1）</div>
+			<div><span class="swatch" style="background:#9467bd"></span>H 有洞面（与 A 反向共边 G2，含一个洞）</div>
+			<div><span class="swatch" style="background:repeating-linear-gradient(45deg,#ff7f0e 0 4px,#fff 4px 8px)"></span>U 与 B 同坐标但未关联</div>
+		</div>
+		<p class="hint">也可以直接用鼠标拖动地图上的顶点、点击中点插点、点击顶点删除；非法候选会被整组拒绝并回滚。</p>
+
+		<h2>事件 / 操作日志</h2>
+		<div id="log"></div>
+	</aside>
+</div>
+
+<script src="../node_modules/leaflet/dist/leaflet.js"></script>
+<script src="../src/Leaflet.draw.js"></script>
+<script src="../src/Leaflet.Draw.Event.js"></script>
+<script src="../src/draw/handler/Draw.Feature.js"></script>
+<script src="../src/draw/handler/Draw.Polyline.js"></script>
+<script src="../src/draw/handler/Draw.Polygon.js"></script>
+<script src="../src/draw/handler/Draw.SimpleShape.js"></script>
+<script src="../src/draw/handler/Draw.Rectangle.js"></script>
+<script src="../src/draw/handler/Draw.Marker.js"></script>
+<script src="../src/draw/handler/Draw.CircleMarker.js"></script>
+<script src="../src/draw/handler/Draw.Circle.js"></script>
+<script src="../src/ext/TouchEvents.js"></script>
+<script src="../src/ext/LatLngUtil.js"></script>
+<script src="../src/ext/GeometryUtil.js"></script>
+<script src="../src/ext/LineUtil.Intersect.js"></script>
+<script src="../src/ext/Polyline.Intersect.js"></script>
+<script src="../src/ext/Polygon.Intersect.js"></script>
+<script src="../src/Control.Draw.js"></script>
+<script src="../src/Toolbar.js"></script>
+<script src="../src/Tooltip.js"></script>
+<script src="../src/draw/DrawToolbar.js"></script>
+<script src="../src/edit/handler/Edit.Marker.js"></script>
+<script src="../src/edit/handler/Edit.Poly.js"></script>
+<script src="../src/edit/handler/Edit.SimpleShape.js"></script>
+<script src="../src/edit/handler/Edit.Rectangle.js"></script>
+<script src="../src/edit/handler/Edit.CircleMarker.js"></script>
+<script src="../src/edit/handler/Edit.Circle.js"></script>
+<script src="../src/edit/handler/Topology.js"></script>
+<script src="../src/edit/EditToolbar.js"></script>
+<script src="../src/edit/handler/EditToolbar.Edit.js"></script>
+<script src="../src/edit/handler/EditToolbar.Delete.js"></script>
+
+<script>
+(function () {
+	'use strict';
+
+	var logEl = document.getElementById('log');
+	var statusEl = document.getElementById('status');
+	function log(msg) {
+		var line = '[' + new Date().toLocaleTimeString() + '] ' + msg;
+		logEl.textContent += line + '\n';
+		logEl.scrollTop = logEl.scrollHeight;
+		if (window.console && console.log) { console.log(line); }
+	}
+	function setStatus(msg, kind) {
+		statusEl.textContent = msg;
+		statusEl.className = kind || '';
+	}
+
+	/* ---------------- Map (CRS.Simple, no tiles) ---------------- */
+	var map = L.map('map', {
+		crs: L.CRS.Simple,
+		zoomAnimation: false,
+		fadeAnimation: false,
+		markerZoomAnimation: false,
+		trackResize: false,
+		zoomControl: false,
+		attributionControl: false
+	}).setView([11, 10], 2);
+
+	/* ---------------- Layers ---------------- */
+	var A = L.polygon([[0, 0], [0, 10], [10, 10], [10, 0]], {
+		color: '#1f77b4', weight: 3, fillColor: '#1f77b4', fillOpacity: 0.12
+	});
+	var B = L.polygon([[0, 10], [0, 20], [10, 20], [10, 10]], {
+		color: '#2ca02c', weight: 3, fillColor: '#2ca02c', fillOpacity: 0.12
+	});
+	var H = L.polygon([
+		[[10, 0], [10, 10], [20, 10], [20, 0]],
+		[[12, 2], [12, 8], [18, 8], [18, 2]]
+	], {
+		color: '#9467bd', weight: 3, fillColor: '#9467bd', fillOpacity: 0.14
+	});
+	var U = L.polygon([[0, 10], [0, 20], [10, 20], [10, 10]], {
+		color: '#ff7f0e', weight: 2, dashArray: '7,5', fill: false
+	});
+	A.bindTooltip('A 地块（G1+G2 共享顶点）', {direction: 'top'});
+	B.bindTooltip('B 地块（与 A 反向共边 G1）', {direction: 'top'});
+	H.bindTooltip('H 有洞面（G2）', {direction: 'top'});
+	U.bindTooltip('U：同坐标但未关联', {direction: 'top'});
+
+	var drawnItems = L.featureGroup([A, B, H, U]).addTo(map);
+
+	/* ---------------- Explicit topology (no distance snapping) ---------------- */
+	var topology = [
+		// G1: A[1,2] = (0,10)->(10,10) ; B[3,0] = (10,10)->(0,10), reversed + wrap
+		[
+			{layer: A, ring: 0, vertices: [1, 2]},
+			{layer: B, ring: 0, vertices: [3, 0]}
+		],
+		// G2: A[2,3] = (10,10)->(10,0) ; H[0,1] = (10,0)->(10,10), reversed
+		[
+			{layer: A, ring: 0, vertices: [2, 3]},
+			{layer: H, ring: 0, vertices: [0, 1]}
+		]
+	];
+
+	var drawControl = new L.Control.Draw({
+		position: 'topleft',
+		draw: false,
+		edit: {
+			featureGroup: drawnItems,
+			topology: topology,
+			remove: false
+		}
+	});
+	map.addControl(drawControl);
+
+	var editToolbar = drawControl._toolbars.edit;
+	var editHandler = editToolbar._modes.edit.handler;
+
+	map.on(L.Draw.Event.EDITVERTEX, function (e) {
+		log('draw:editvertex 触发（整组已一致）' + (e.topology ? ' [topology]' : ''));
+	});
+	map.on(L.Draw.Event.EDITED, function (e) {
+		var names = e.layers.getLayers().map(function (l) {
+			return l === A ? 'A' : l === B ? 'B' : l === H ? 'H' : l === U ? 'U' : '?';
+		});
+		log('draw:edited 保存图层: ' + (names.join(', ') || '(空)'));
+		setStatus('已保存：' + names.join(', ') + '（工具栏已关闭）', 'good');
+	});
+	map.on(L.Draw.Event.EDITSTART, function () { log('draw:editstart'); });
+	map.on(L.Draw.Event.EDITSTOP, function () { log('draw:editstop'); });
+
+	/* ---------------- Real handle event helpers ---------------- */
+	function ringHandler(layer, ring) {
+		ring = ring || 0;
+		return layer.editing._verticesHandlers.filter(function (h) {
+			return (h._ringIndex || 0) === ring;
+		})[0];
+	}
+	function fireDrag(marker, latlng) {
+		marker.fire('dragstart');
+		marker.setLatLng(latlng);
+		marker.fire('drag');
+		marker.fire('dragend');
+	}
+	function fireClick(marker) { marker.fire('click'); }
+	function fmt(p) { return '[' + p.lat + ',' + p.lng + ']'; }
+	function ringText(layer, ring) {
+		return layer.getLatLngs()[ring || 0].map(fmt).join(' ');
+	}
+	function ensureEdit() {
+		if (!editToolbar.enabled()) {
+			editToolbar._modes.edit.button.click(); // 真实工具栏按钮 -> handler.enable
+		}
+		return editToolbar.enabled();
+	}
+	function clickAction(kind) {
+		var links = editToolbar._actionsContainer ? editToolbar._actionsContainer.querySelectorAll('a') : [];
+		for (var i = 0; i < links.length; i++) {
+			var t = (links[i].textContent || '') + ' ' + (links[i].title || '');
+			if (kind === 'save' && /Save/i.test(t)) { links[i].click(); return true; }
+			if (kind === 'cancel' && /Cancel/i.test(t)) { links[i].click(); return true; }
+		}
+		return false;
+	}
+	function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+	/* ---------------- Scripted scenario steps ---------------- */
+	var steps = {
+		enable: function () {
+			var ok = ensureEdit();
+			log(ok ? '① 原工具栏编辑已启用，Save/Cancel 动作按钮已创建' : '① 编辑启用失败');
+			setStatus('编辑中：可直接操作手柄，或使用右侧脚本按钮。', 'good');
+			return ok;
+		},
+		insert: function () {
+			ensureEdit();
+			var hA = ringHandler(A, 0);
+			var middle = hA._markers[1]._middleRight; // A1-A2 共享边中点
+			fireClick(middle);
+			log('② 中点插点：A 外环 ' + A.getLatLngs()[0].length + ' 点；B 外环 ' + B.getLatLngs()[0].length +
+				' 点；B[0]=' + fmt(B.getLatLngs()[0][0]) + '（反向映射位置）');
+			setStatus('插点已整组同步（A 新点 [5,10]，B 反向对应点同坐标）。', 'good');
+		},
+		dragNew: function () {
+			ensureEdit();
+			var hA = ringHandler(A, 0);
+			var newMarker = hA._markers[2]; // 刚插入的顶点
+			fireDrag(newMarker, [7, 13]);
+			log('③ 拖动插入点到 [7,13]：A[2]=' + fmt(A.getLatLngs()[0][2]) +
+				'；B[0]=' + fmt(B.getLatLngs()[0][0]));
+			setStatus('插入点拖动已联动到反向成员 B。', 'good');
+		},
+		deleteVertex: function () {
+			ensureEdit();
+			var hA = ringHandler(A, 0);
+			fireClick(hA._markers[1]); // A1，属于 G1 链
+			log('④ 删除 A1：A 外环 ' + A.getLatLngs()[0].length + ' 点；B 外环 ' + B.getLatLngs()[0].length + ' 点');
+			setStatus('删除已整组联动（若链不足两点或面不合法会被拒绝）。', 'good');
+		},
+		undoDelete: function () {
+			ensureEdit();
+			var ok = editHandler.undo();
+			log('⑤ undo() 删除步骤 -> ' + ok + '；A ' + A.getLatLngs()[0].length +
+				' 点，B ' + B.getLatLngs()[0].length + ' 点；A[1]=' + fmt(A.getLatLngs()[0][1]));
+			setStatus('删除已撤销：外环、关联链与手柄一步恢复。', 'good');
+		},
+		dragAfterUndo: function () {
+			ensureEdit();
+			var hA = ringHandler(A, 0); // undo 后手柄已重建，重新取
+			fireDrag(hA._markers[1], [2, 12]);
+			log('⑥ 撤销后继续拖动 A1→[2,12]：A 环 ' + ringText(A, 0) +
+				'；B 环 ' + ringText(B, 0) + '（反向映射落在 B 环对应顶点）');
+			setStatus('撤销后旧手柄继续可用，联动正常。', 'good');
+		},
+		rejectHole: function () {
+			ensureEdit();
+			var hA = ringHandler(A, 0);
+			// G2 在当前结构下对应 A 环索引 3（A2），其移动经 G2 映射到 H[1]
+			var target = hA._markers[3] || hA._markers[2];
+			var beforeA = ringText(A, 0);
+			var beforeH = ringText(H, 0);
+			fireDrag(target, [19, 10]); // 使 H 外环穿过/接触自身洞
+			var reason = editHandler._topoSession ? editHandler._topoSession.lastError : 'no session';
+			var rolledBack = ringText(A, 0) === beforeA && ringText(H, 0) === beforeH;
+			log('⑦ 非法拖动 [19,10]：拒绝原因=' + reason + '；整组回滚=' + rolledBack);
+			setStatus('整组拒绝并回滚：' + reason + '（不发完成事件、不清 redo）。', 'bad');
+		},
+		redoAfterReject: function () {
+			ensureEdit();
+			var ok = editHandler.redo();
+			log('⑧ redo() -> ' + ok + '；A[1]=' + fmt(A.getLatLngs()[0][1]) +
+				'；B[0]=' + fmt(B.getLatLngs()[0][0]));
+			setStatus(ok ? '非法尝试未清除 redo 分支，合法编辑已重做。' : '没有可重做记录（请先执行 ⑥）。', ok ? 'good' : 'bad');
+		},
+		removeH: function () {
+			if (drawnItems.hasLayer(H)) {
+				drawnItems.removeLayer(H);
+				log('⑨ H 已移出 featureGroup：手势中止/预览还原、undo-redo 清空、H 不再参与联动与校验');
+				setStatus('H 已移出；对 A/B 的编辑不再影响 H。', '');
+			} else {
+				log('⑨ H 不在 group 中');
+			}
+		},
+		readdH: function () {
+			if (!drawnItems.hasLayer(H)) {
+				drawnItems.addLayer(H);
+				var c = editHandler._topoSession &&
+					editHandler._topoSession.model.allChainsOfLayer(H)[0];
+				log('⑩ H 移回：链匹配恢复关联=' + (c ? c.linked : 'no model') +
+					'（若折线已变则本次会话保持独立，不覆盖坐标）');
+				setStatus(c && c.linked ? 'H 的链折线仍与组内一致，关联已恢复。' : 'H 链折线不匹配，保持独立。',
+					c && c.linked ? 'good' : 'bad');
+			} else {
+				log('⑩ H 已在 group 中');
+			}
+		}
+	};
+
+	/* ---------------- Wire panel buttons ---------------- */
+	document.getElementById('btn-enable').addEventListener('click', function () { steps.enable(); });
+	document.getElementById('btn-insert').addEventListener('click', function () { try { steps.insert(); } catch (e) { log('② 异常: ' + e.message); } });
+	document.getElementById('btn-drag-new').addEventListener('click', function () { try { steps.dragNew(); } catch (e) { log('③ 异常: ' + e.message); } });
+	document.getElementById('btn-delete').addEventListener('click', function () { try { steps.deleteVertex(); } catch (e) { log('④ 异常: ' + e.message); } });
+	document.getElementById('btn-undo-delete').addEventListener('click', function () { try { steps.undoDelete(); } catch (e) { log('⑤ 异常: ' + e.message); } });
+	document.getElementById('btn-drag-after-undo').addEventListener('click', function () { try { steps.dragAfterUndo(); } catch (e) { log('⑥ 异常: ' + e.message); } });
+	document.getElementById('btn-reject').addEventListener('click', function () { try { steps.rejectHole(); } catch (e) { log('⑦ 异常: ' + e.message); } });
+	document.getElementById('btn-redo-after-reject').addEventListener('click', function () { try { steps.redoAfterReject(); } catch (e) { log('⑧ 异常: ' + e.message); } });
+	document.getElementById('btn-remove-h').addEventListener('click', function () { try { steps.removeH(); } catch (e) { log('⑨ 异常: ' + e.message); } });
+	document.getElementById('btn-readd-h').addEventListener('click', function () { try { steps.readdH(); } catch (e) { log('⑩ 异常: ' + e.message); } });
+	document.getElementById('btn-undo').addEventListener('click', function () {
+		var ok = editHandler.undo();
+		log('undo() -> ' + ok);
+	});
+	document.getElementById('btn-redo').addEventListener('click', function () {
+		var ok = editHandler.redo();
+		log('redo() -> ' + ok);
+	});
+	document.getElementById('btn-save').addEventListener('click', function () {
+		ensureEdit();
+		if (!clickAction('save')) { log('未找到 Save 按钮（编辑可能未启用）'); }
+	});
+	document.getElementById('btn-cancel').addEventListener('click', function () {
+		if (editToolbar.enabled() && clickAction('cancel')) {
+			log('点击原工具栏 Cancel：revertLayers 回退整个会话并关闭');
+		} else {
+			log('Cancel 仅在编辑会话打开时可用');
+		}
+	});
+	document.getElementById('btn-reload').addEventListener('click', function () { window.location.reload(); });
+
+	document.getElementById('btn-auto').addEventListener('click', async function () {
+		var btn = this;
+		btn.disabled = true;
+		try {
+			steps.enable(); await wait(400);
+			steps.insert(); await wait(500);
+			steps.dragNew(); await wait(500);
+			steps.deleteVertex(); await wait(500);
+			steps.undoDelete(); await wait(500);
+			steps.dragAfterUndo(); await wait(500);
+			// Undo the ⑥ drag so its valid state sits on the redo branch;
+			// the upcoming illegal attempt must not clear that branch.
+			log('⑥b undo() 撤销 ⑥ 的继续拖动，合法状态进入 redo 分支 -> ' + editHandler.undo());
+			await wait(500);
+			steps.rejectHole(); await wait(500);
+			steps.redoAfterReject(); await wait(500);
+			steps.removeH(); await wait(400);
+			steps.readdH(); await wait(400);
+			log('=== 脚本流程跑完。可继续手动操作、Save/Cancel，或“重置页面”。 ===');
+			setStatus('脚本流程完成。', 'good');
+		} catch (e) {
+			log('自动演示中断: ' + (e && e.stack || e));
+			setStatus('自动演示中断：' + e.message, 'bad');
+		} finally {
+			btn.disabled = false;
+		}
+	});
+
+	// Fit the initial view to all data.
+	map.whenReady(function () {
+		map.fitBounds(drawnItems.getBounds().pad(0.25));
+		log('示例就绪：CRS.Simple 二维平面，无在线瓦片；topology 组 ' + topology.length + ' 组。');
+	});
+})();
+</script>
+</body>
+</html>

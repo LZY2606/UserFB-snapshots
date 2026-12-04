@@ -67,6 +67,7 @@ var deps = {
 
 	EditUI: {
 		src: [
+			'edit/handler/Topology.js',
 			'edit/EditToolbar.js',
 			'edit/handler/EditToolbar.Edit.js',
 			'edit/handler/EditToolbar.Delete.js'

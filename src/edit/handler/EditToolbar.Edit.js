@@ -22,6 +22,15 @@ L.EditToolbar.Edit = L.Handler.extend({
 
 		this._uneditedLayerProps = {};
 
+		// Topology shared-chain configuration (array of chain groups).
+		this.options.topology = this.options.topology || null;
+
+		// Live topology/history session for the current enable() lifetime.
+		this._topoSession = null;
+		// Validated chain model reused when the same handler is re-enabled
+		// after a Save (structural edits keep the chain identity evolving).
+		this._topoModelCache = null;
+
 		// Save the type so super can fire, need to do this as cannot do this.TYPE :(
 		this.type = L.EditToolbar.Edit.TYPE;
 
@@ -40,6 +49,22 @@ L.EditToolbar.Edit = L.Handler.extend({
 		if (this._enabled || !this._hasAvailableLayers()) {
 			return;
 		}
+
+		// Validate the topology configuration and build the chain model
+		// before any enable side effect: a bad config must throw without
+		// leaving the toolbar, map events or layer handlers half-enabled.
+		var session;
+		try {
+			session = L.Edit.TopologySession.create(
+				this, this.options.topology, this._topoModelCache);
+		} catch (error) {
+			this._topoModelCache = null;
+			throw error;
+		}
+		this._topoSession = session;
+		this._topoModelCache = session.model;
+		session.attach();
+
 		this.fire('enabled', {handler: this.type});
 		//this disable other handlers
 
@@ -58,12 +83,28 @@ L.EditToolbar.Edit = L.Handler.extend({
 		if (!this._enabled) {
 			return;
 		}
+		if (this._topoSession) {
+			this._topoSession.destroy();
+			this._topoSession = null;
+		}
 		this._featureGroup
 			.off('layeradd', this._enableLayerEdit, this)
 			.off('layerremove', this._disableLayerEdit, this);
 		L.Handler.prototype.disable.call(this);
 		this._map.fire(L.Draw.Event.EDITSTOP, {handler: this.type});
 		this.fire('disabled', {handler: this.type});
+	},
+
+	// @method undo(): Boolean
+	// Undo the last accepted edit step (topology groups and plain layers).
+	undo: function () {
+		return this._topoSession ? this._topoSession.undo() : false;
+	},
+
+	// @method redo(): Boolean
+	// Redo the last undone edit step.
+	redo: function () {
+		return this._topoSession ? this._topoSession.redo() : false;
 	},
 
 	// @method addHooks(): void
@@ -117,11 +158,29 @@ L.EditToolbar.Edit = L.Handler.extend({
 	},
 
 	// @method revertLayers(): void
-	// Revert each layer's geometry changes
+	// Revert each layer's geometry changes to its state when it first entered
+	// this edit session (including layers removed from the featureGroup).
 	revertLayers: function () {
+		// The chain model was built against the original indices; a full
+		// revert restores that geometry, so drop any evolved model cache.
+		this._topoModelCache = null;
+
+		var reverted = {};
 		this._featureGroup.eachLayer(function (layer) {
+			reverted[L.Util.stamp(layer)] = true;
 			this._revertLayer(layer);
 		}, this);
+
+		// Layers moved out of the group during the session still owe their
+		// first-entry coordinates to Cancel.
+		if (this._topoSession) {
+			this._topoSession.knownLayers().forEach(function (layer, id) {
+				if (!reverted[id]) {
+					this._revertLayer(layer);
+				}
+			}, this);
+			this._topoSession.onRevert();
+		}
 	},
 
 	// @method save(): void
@@ -129,12 +188,58 @@ L.EditToolbar.Edit = L.Handler.extend({
 	save: function () {
 		var editedLayers = new L.LayerGroup();
 		this._featureGroup.eachLayer(function (layer) {
-			if (layer.edited) {
-				editedLayers.addLayer(layer);
+			// Include layers whose current geometry differs from their
+			// first-entry backup even if the edited flag was cleared by an
+			// undo/lifecycle step; each layer appears at most once.
+			var changed = this._layerChangedFromBackup(layer);
+			if (layer.edited || changed) {
+				if (!editedLayers.hasLayer(layer)) {
+					editedLayers.addLayer(layer);
+				}
 				layer.edited = false;
 			}
-		});
+		}, this);
 		this._map.fire(L.Draw.Event.EDITED, {layers: editedLayers});
+	},
+
+	// Compare a layer's current coordinates with the first-entry backup.
+	_layerChangedFromBackup: function (layer) {
+		var id = L.Util.stamp(layer),
+			backup = this._uneditedLayerProps[id];
+		if (!backup) {
+			return false;
+		}
+		if (layer instanceof L.Polyline || layer instanceof L.Polygon || layer instanceof L.Rectangle) {
+			return !this._latlngsEqual(layer.getLatLngs(), backup.latlngs);
+		}
+		if (layer instanceof L.Circle) {
+			return !layer.getLatLng().equals(backup.latlng) || layer.getRadius() !== backup.radius;
+		}
+		if (layer instanceof L.Marker || layer instanceof L.CircleMarker) {
+			return !layer.getLatLng().equals(backup.latlng);
+		}
+		return false;
+	},
+
+	_latlngsEqual: function (current, saved) {
+		if (!Array.isArray(current) || !Array.isArray(saved)) {
+			return current === saved;
+		}
+		if (current.length !== saved.length) {
+			return false;
+		}
+		for (var i = 0; i < current.length; i++) {
+			var a = current[i], b = saved[i];
+			if (Array.isArray(a) || Array.isArray(b)) {
+				if (!this._latlngsEqual(a, b)) {
+					return false;
+				}
+			} else if (!a || !b || Math.abs(a.lat - b.lat) > 1e-9 ||
+				Math.abs(a.lng - b.lng) > 1e-9) {
+				return false;
+			}
+		}
+		return true;
 	},
 
 	_backupLayer: function (layer) {
@@ -191,6 +296,12 @@ L.EditToolbar.Edit = L.Handler.extend({
 	_enableLayerEdit: function (e) {
 		var layer = e.layer || e.target || e,
 			pathOptions, poly;
+
+		// Wire the topology/history session into the layer's edit handler
+		// before its vertex handlers are created.
+		if (layer.editing) {
+			layer.editing._topoSession = this._topoSession;
+		}
 
 		// Back up this layer (if haven't before)
 		this._backupLayer(layer);

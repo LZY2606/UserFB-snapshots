@@ -61,9 +61,38 @@ L.Edit.Poly = L.Handler.extend({
 
 	_initHandlers: function () {
 		this._verticesHandlers = [];
-		for (var i = 0; i < this.latlngs.length; i++) {
-			this._verticesHandlers.push(new L.Edit.PolyVerticesEdit(this._poly, this.latlngs[i], this._poly.options.poly));
+		var rings = this._ringShapes();
+		for (var i = 0; i < rings.length; i++) {
+			var handler = new L.Edit.PolyVerticesEdit(this._poly, rings[i], this._poly.options.poly);
+			handler._ringIndex = i;
+			this._verticesHandlers.push(handler);
 		}
+	},
+
+	// Plain Polygons store [outerRing, hole1, ...] as flat rings; every ring
+	// gets its own vertex/middle handles so holes are editable ring by ring.
+	_ringShapes: function () {
+		var poly = this._poly;
+		if (poly instanceof L.Polygon && poly._latlngs && poly._latlngs.length &&
+			L.LineUtil.isFlat(poly._latlngs[0])) {
+			return poly._latlngs;
+		}
+		return [this._defaultShape()];
+	},
+
+	// Re-point ring handlers at the current ring arrays and rebuild handles
+	// after an external setLatLngs (undo/redo, revert).
+	refreshRings: function () {
+		var poly = this._poly;
+		this._eachVertexHandler(function (handler) {
+			var r = handler._ringIndex || 0;
+			if (poly._latlngs && poly._latlngs[r]) {
+				handler._latlngs = poly._latlngs[r];
+			}
+			if (handler._markerGroup) {
+				handler.updateMarkers();
+			}
+		});
 	},
 
 	_updateLatLngs: function (e) {
@@ -71,6 +100,7 @@ L.Edit.Poly = L.Handler.extend({
 		if (e.layer._holes) {
 			this.latlngs = this.latlngs.concat(e.layer._holes);
 		}
+		this.refreshRings();
 	}
 
 });
@@ -110,6 +140,9 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 		}
 
 		this._latlngs = latlngs;
+
+		// Topology/history session owned by L.EditToolbar.Edit (may be null).
+		this._topo = (poly.editing && poly.editing._topoSession) || null;
 
 		L.setOptions(this, options);
 	},
@@ -253,16 +286,40 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 		return marker;
 	},
 
-	_onMarkerDragStart: function () {
+	_onMarkerDragStart: function (markerEvent) {
 		this._poly.fire('editstart');
+		if (this._topo) {
+			this._topo.onDragStart(this, markerEvent && markerEvent.target);
+		}
 	},
 
 	_spliceLatLngs: function () {
+		var topo = this._topo;
+		var args = Array.prototype.slice.call(arguments);
+		if (topo && topo.onRingSpliceBefore) {
+			topo.onRingSpliceBefore(this, args);
+		}
 		var latlngs = this._defaultShape();
 		var removed = [].splice.apply(latlngs, arguments);
 		this._poly._convertLatLngs(latlngs, true);
 		this._poly.redraw();
+		if (topo && topo.onRingSpliceAfter) {
+			topo.onRingSpliceAfter(this, args, removed);
+		}
 		return removed;
+	},
+
+	_fireEdit: function (event) {
+		if (this._topo && this._topo.onCommit) {
+			return this._topo.onCommit(this, event);
+		}
+		this._fireEditNative();
+	},
+
+	_fireEditNative: function () {
+		this._poly.edited = true;
+		this._poly.fire('edit');
+		this._poly._map.fire(L.Draw.Event.EDITVERTEX, {layers: this._markerGroup, poly: this._poly});
 	},
 
 	_removeMarker: function (marker) {
@@ -282,12 +339,6 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 			.off('click', this._onMarkerClick, this)
 			.off('MSPointerMove', this._onTouchMove, this)
 			.off('MSPointerUp', this._fireEdit, this);
-	},
-
-	_fireEdit: function () {
-		this._poly.edited = true;
-		this._poly.fire('edit');
-		this._poly._map.fire(L.Draw.Event.EDITVERTEX, {layers: this._markerGroup, poly: this._poly});
 	},
 
 	_onMarkerDrag: function (e) {
@@ -338,6 +389,10 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 		this._poly._convertLatLngs(latlngs, true);
 		this._poly.redraw();
 		this._poly.fire('editdrag');
+
+		if (this._topo) {
+			this._topo.onDrag(this, e);
+		}
 	},
 
 	_onMarkerClick: function (e) {
@@ -402,6 +457,10 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 
 		this._poly.redraw();
 		this.updateMarkers();
+
+		if (this._topo) {
+			this._topo.onDrag(this, e);
+		}
 	},
 
 	_updateIndexes: function (index, delta) {
@@ -453,8 +512,12 @@ L.Edit.PolyVerticesEdit = L.Handler.extend({
 			marker.off('dragend', onDragEnd, this);
 			marker.off('touchmove', onDragStart, this);
 
-			this._createMiddleMarker(marker1, marker);
-			this._createMiddleMarker(marker, marker2);
+			// A topology rollback/restore may have rebuilt the whole handle
+			// group during _fireEdit; the fresh handles already cover this edge.
+			if (this._markerGroup && this._markerGroup.hasLayer(marker)) {
+				this._createMiddleMarker(marker1, marker);
+				this._createMiddleMarker(marker, marker2);
+			}
 		};
 
 		onClick = function () {

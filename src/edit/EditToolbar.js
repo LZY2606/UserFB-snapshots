@@ -62,7 +62,8 @@ L.EditToolbar = L.Toolbar.extend({
 				handler: new L.EditToolbar.Edit(map, {
 					featureGroup: featureGroup,
 					selectedPathOptions: this.options.edit.selectedPathOptions,
-					poly: this.options.poly
+					poly: this.options.poly,
+					topology: this.options.topology
 				}),
 				title: L.drawLocal.edit.toolbar.buttons.edit
 			},
