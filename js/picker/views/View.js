@@ -107,6 +107,20 @@ export default class View {
     if (this.beforeShow) {
       this.performBeforeHook(el, date);
     }
+
+    // In range-span mode, a day cell is disabled unless the day is available
+    // and has at least one feasible counterpart on the other side of the
+    // range - the same condition used for keyboard navigation
+    const {rangepicker} = this.picker.datepicker;
+    if (
+      this.id === 0
+      && rangepicker
+      && rangepicker.rangeSpan
+      && !classList.contains('disabled')
+      && !rangepicker.isDayReachable(this.picker.datepicker.rangeSideIndex, date)
+    ) {
+      this.setDisabled(date, classList);
+    }
   }
 
   refreshCell(el, cellVal, selected, [rangeStart, rangeEnd]) {

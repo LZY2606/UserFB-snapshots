@@ -103,6 +103,16 @@ function setDate(datepicker, inputDates, options) {
   if (!newDates && !revert) {
     return;
   }
+
+  // When the datepicker belongs to a rangepicker in range-span mode, the
+  // rangepicker takes over: it validates the candidate against the span
+  // constraint and commits both sides of the range atomically.
+  const {rangepicker} = datepicker;
+  if (rangepicker && rangepicker.rangeSpan && !rangepicker._updating) {
+    rangepicker._setSideDate(datepicker.rangeSideIndex, newDates, {revert, autohide});
+    return;
+  }
+
   if (newDates && newDates.toString() !== datepicker.dates.toString()) {
     datepicker.dates = newDates;
     refreshUI(datepicker, render ? 3 : 1, true, viewDate);

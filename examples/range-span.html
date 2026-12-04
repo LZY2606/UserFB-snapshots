@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DateRangePicker — rangeSpan demo</title>
+<!--
+  Manual demo for the rangeSpan option. Serve the repo root over HTTP and
+  open this file, e.g.:
+    npx serve .            # then open /examples/range-span.html
+  The stylesheet is loaded from CDN; if you are offline the demo still
+  works, it just looks unstyled.
+-->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vanillajs-datepicker@1.3.4/dist/css/datepicker.min.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 46rem; }
+  input { font: inherit; padding: .35rem .5rem; }
+  button { font: inherit; margin-right: .5rem; }
+  section { margin-bottom: 1.5rem; }
+  #log { font-family: ui-monospace, monospace; font-size: .85rem; white-space: pre-wrap;
+         border: 1px solid #ccc; padding: .5rem; min-height: 4rem; max-height: 12rem; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>rangeSpan: {min: 2, max: 5}</h1>
+<p>
+  The end date must be 2–5 calendar days after the start date.
+  2024-03-15/16 and all Sundays are disabled; the selectable window is
+  2024-01-01 – 2024-12-31. Try clicking days, typing dates followed by
+  <kbd>Enter</kbd>, and moving the focus with the arrow keys.
+</p>
+
+<section>
+  <div id="range">
+    <input id="start" placeholder="start (yyyy-mm-dd)">
+    <input id="end" placeholder="end (yyyy-mm-dd)">
+  </div>
+</section>
+
+<section>
+  <button id="set-valid">setDates valid (03-10 → 03-13)</button>
+  <button id="set-invalid">setDates invalid (03-10 → 03-20)</button>
+  <button id="toggle-march">toggle “disable April”</button>
+  <button id="clear">clear</button>
+</section>
+
+<section>
+  <div>changeDate events:</div>
+  <div id="log"></div>
+</section>
+
+<script type="module">
+import {DateRangePicker} from '../js/main.js';
+
+const rangeEl = document.getElementById('range');
+const logEl = document.getElementById('log');
+const [startInput, endInput] = rangeEl.querySelectorAll('input');
+
+const range = new DateRangePicker(rangeEl, {
+  format: 'yyyy-mm-dd',
+  minDate: '2024-01-01',
+  maxDate: '2024-12-31',
+  defaultViewDate: '2024-03-01',
+  rangeSpan: {min: 2, max: 5},
+  datesDisabled: ['2024-03-15', '2024-03-16'],
+  daysOfWeekDisabled: [0],
+  todayButton: true,
+  clearButton: true,
+});
+
+function log(side) {
+  const [start, end] = range.getDates('yyyy-mm-dd');
+  logEl.textContent += `${side}: start=${start} end=${end}\n`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+startInput.addEventListener('changeDate', () => log('start'));
+endInput.addEventListener('changeDate', () => log('end'));
+
+document.getElementById('set-valid').addEventListener('click', () => {
+  range.setDates('2024-03-10', '2024-03-13');
+});
+document.getElementById('set-invalid').addEventListener('click', () => {
+  range.setDates('2024-03-10', '2024-03-20'); // span 10 > 5 → rejected as a whole
+});
+let aprilDisabled = false;
+document.getElementById('toggle-march').addEventListener('click', () => {
+  aprilDisabled = !aprilDisabled;
+  // re-solves the current selection against the new rules
+  range.setOptions({
+    datesDisabled: aprilDisabled
+      ? date => date.getFullYear() === 2024 && date.getMonth() === 3
+      : ['2024-03-15', '2024-03-16'],
+  });
+});
+document.getElementById('clear').addEventListener('click', () => {
+  range.setDates({clear: true}, {clear: true});
+});
+</script>
+</body>
+</html>

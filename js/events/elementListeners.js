@@ -27,11 +27,45 @@ function findNextAvailableOne(date, addFn, increase, testFn, min, max) {
   return date;
 }
 
+// Find the closest reachable day in range-span mode, searching day by day
+// from the given date along the key's direction. Returns undefined when no
+// reachable day exists before crossing minDate/maxDate.
+function findNextReachableDay(date, direction, side, rangepicker, min, max) {
+  let newDate = addDays(date, direction);
+  while (isInRange(newDate, min, max)) {
+    if (rangepicker.isDayReachable(side, newDate)) {
+      return newDate;
+    }
+    newDate = addDays(newDate, direction);
+  }
+}
+
 // direction: -1 (left/up), 1 (right/down)
 // vertical: true for up/down, false for left/right
 function moveByArrowKey(datepicker, direction, vertical) {
   const picker = datepicker.picker;
   const currentView = picker.currentView;
+  const rangepicker = datepicker.rangepicker;
+
+  // In range-span mode, the reachability of a day ("the day is available and
+  // has a feasible counterpart") is determined by the rangepicker instead of
+  // the current view's rendered disabled list, so that the search can cross
+  // fully-disabled months and unrendered disabled days.
+  if (rangepicker && rangepicker.rangeSpan && currentView.id === 0) {
+    const {minDate, maxDate} = datepicker.config;
+    const side = datepicker.rangeSideIndex;
+    // try the adjacent day (left/right) or the day 7 days apart (up/down)
+    // first, then keep searching day by day along the key's direction
+    let viewDate = addDays(picker.viewDate, vertical ? direction * 7 : direction);
+    if (!isInRange(viewDate, minDate, maxDate) || !rangepicker.isDayReachable(side, viewDate)) {
+      viewDate = findNextReachableDay(viewDate, direction, side, rangepicker, minDate, maxDate);
+    }
+    if (viewDate !== undefined) {
+      picker.changeFocus(viewDate).render();
+    }
+    return;
+  }
+
   const step = currentView.step || 1;
   let viewDate = picker.viewDate;
   let addFn;
