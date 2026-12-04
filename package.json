@@ -1,0 +1,22 @@
+{
+  "name": "mind-elixir",
+  "version": "0.12.2",
+  "description": "Mind elixir is a free open source mind map core.",
+  "main": "dist/MindElixir.js",
+  "scripts": {},
+  "files": [
+    "package.json",
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ssshooter/mind-elixir-core"
+  },
+  "homepage": "https://mindelixir.ink/",
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "linkedom": "0.18.12"
+  }
+}
