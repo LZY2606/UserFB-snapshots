@@ -10,7 +10,7 @@ if(process.argv.includes('--worker')){
  const results=[];
  for(const group of mod.checks){
   let assertions=0;
-  const c={equal(a,b,msg){assert.deepEqual(a,b,msg);assertions++;},ok(v,msg){assert.ok(v,msg);assertions++;}};
+  const c={equal(a,b,msg){assert.deepEqual(a,b,msg);assertions++;},ok(v,msg){assert.ok(v,msg);assertions++;},deepEqual(a,b,msg){assert.deepEqual(a,b,msg);assertions++;}};
   assert.equal(typeof group.run,'function');await group.run(c);
   assert.ok(assertions>0,'check group did not perform assertions: '+group.name);
   results.push({name:group.name,assertions});

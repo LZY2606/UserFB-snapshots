@@ -1,0 +1,11 @@
+{
+  "name": "keychainlab",
+  "private": true,
+  "type": "module",
+  "description": "Teaching-only one-way key chain lab (Go stdlib + browser Web Crypto)",
+  "scripts": {
+    "serve": "go run ./cmd/server",
+    "test:go": "GOCACHE=$PWD/.gocache GOTELEMETRY=off go test ./...",
+    "checks": "node task_support/run-checks.mjs"
+  }
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>单向密钥链 · 乱序接收实验</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>单向密钥链 · 乱序接收实验</h1>
+  <p class="tagline">
+    安全培训演示：一条单向密钥链在乱序交付下如何保持可恢复状态。
+    本页只搬运教学字节串，<strong>不是聊天产品</strong>，也<strong>不实现 Signal</strong>，
+    不包含密钥协商、双向棘轮或生产安全认证。
+  </p>
+</header>
+
+<main>
+  <section class="panel" aria-labelledby="send-title">
+    <h2 id="send-title">1 · 发送端</h2>
+    <p class="hint">每个“逻辑消息 ID”只对应一份已保存密文。用同一 ID 加相同载荷重试，会返回原密文与原序号；换载荷会被拒绝，不会复用序号。</p>
+    <label>逻辑消息 ID <input id="logical-id" value="msg-a" autocomplete="off" spellcheck="false"></label>
+    <label>教学载荷 <input id="plaintext" value="hello teaching bytes" autocomplete="off"></label>
+    <div class="buttons">
+      <button id="send" type="button">发送（同 ID 重试返回原密文）</button>
+      <button id="send-changed" type="button" class="secondary">用同 ID 换载荷（应被拒绝）</button>
+      <button id="reset" type="button" class="secondary">重置到样例根密钥</button>
+    </div>
+    <p class="counter">发送端下一序号：<span id="sender-next">0</span></p>
+    <ol id="outgoing" class="frames" aria-label="已发送的逻辑消息与帧序号"></ol>
+  </section>
+
+  <section class="panel" aria-labelledby="receive-title">
+    <h2 id="receive-title">2 · 接收端（可乱序交付）</h2>
+    <p class="hint">先交付大序号（例如 3）会缓存 0、1、2 的跳过密钥。认证失败前链不推进、跳过密钥不删除、明文不发布。</p>
+    <div class="buttons">
+      <label class="inline">交付序号 <input id="deliver-index" inputmode="numeric" placeholder="留空=最小未交付序号" size="8"></label>
+      <label class="inline">篡改序号 <input id="tamper-index" inputmode="numeric" value="0" size="6"></label>
+      <button id="deliver-next" type="button">按序号交付（原密文）</button>
+      <button id="deliver-tampered" type="button" class="danger">篡改标签后交付</button>
+      <button id="toggle-store" type="button" class="secondary">模拟持久化失败：开/关</button>
+    </div>
+    <p class="counter">持久化状态：<span id="fail-store" data-kind="ok">healthy</span> · 已提交次数：<span id="store-saves">0</span></p>
+  </section>
+
+  <section class="panel" aria-labelledby="state-title">
+    <h2 id="state-title">3 · 仅显示计数与摘要</h2>
+    <p class="hint">这里不显示链密钥、跳过密钥本身，也不把未认证内容当作预览。明文只在认证成功后出现。</p>
+    <dl class="state">
+      <dt>下一链序号</dt><dd id="next-index">0</dd>
+      <dt>跳过密钥计数</dt><dd id="skipped-count">0 / 8</dd>
+      <dt>缓存的跳过序号</dt><dd id="skipped-indexes">(none)</dd>
+      <dt>链密钥摘要 (SHA-256)</dt>
+      <dd class="digest-wrap">
+        <span id="chain-digest" class="mono full">—</span>
+        <button id="copy-digest" type="button" class="tiny">复制完整摘要</button>
+      </dd>
+      <dt>已认证明文</dt><dd id="plaintext-output" data-kind="none">(no authenticated plaintext)</dd>
+    </dl>
+    <p id="note" class="note" role="status" aria-live="polite">正在加载样例输入…</p>
+  </section>
+
+  <section class="panel prose" aria-labelledby="conventions-title">
+    <h2 id="conventions-title">帧与 nonce 约定</h2>
+    <ul>
+      <li>初始链密钥：样例 <code>materials/channel.json</code> 的 <code>rootKeyHex</code>（32 字节）；通道 <code>channelIDHex</code>（8 字节）。</li>
+      <li><code>messageKey = HMAC-SHA256(chainKey, UTF8("message"))</code>，<code>nextChainKey = HMAC-SHA256(chainKey, UTF8("chain"))</code>。</li>
+      <li>AES-256-GCM，12 字节全零 nonce，128 位标签；标签随密文放在帧里。</li>
+      <li>AAD = <code>channelID(8 字节) || index(无符号 64 位大端)</code>。</li>
+      <li>帧 = <code>channelID(8) || index(8, BE) || ciphertext(含 16 字节标签)</code>；空明文帧最小 32 字节。</li>
+      <li>接收先检查序号差 ≤ 剩余缓存容量（最多 8 个跳过密钥），再在临时副本上派生并认证；只有持久化成功才替换链状态并发布明文。</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>教学实验 · 仅传教学字节串 · 不是 Signal 实现</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
