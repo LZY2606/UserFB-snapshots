@@ -437,11 +437,66 @@ struct list_node {
   unsigned char * data;
 };
 
+/* Chained (concatenated WebM members) support. */
+
+/* Parse root for a member header parsed into a private pool.  The descriptor
+   lists for chained top-level elements are rooted at this layout, which
+   mirrors the prefix of struct nestegg used by ne_top_level_elements. */
+struct ne_member_root {
+  struct ebml ebml;
+  struct segment segment;
+  int64_t segment_offset;
+};
+
+struct ne_chain_member {
+  int owned;                        /* 1: root/pool/maps owned by this struct */
+  struct ne_chain_member * next;    /* linked into ne_chain.owned_head */
+  struct pool_ctx * pool;           /* all header allocations for this member */
+  struct ne_member_root * root;     /* parse root (owned members only) */
+  struct track_entry ** by_index;   /* member Tracks physical order */
+  struct track_number_index * by_number; /* sorted member TrackNumber */
+  unsigned int count;
+  unsigned int * public_map;        /* member-local index -> first-member index */
+  uint64_t tc_scale;                /* resolved Info.TimecodeScale */
+  uint64_t duration_ticks;          /* validated integer Info.Duration */
+  uint64_t duration_ns;             /* duration_ticks * tc_scale (checked) */
+  uint64_t base_ns;                 /* cumulative timeline base for this member */
+  int64_t segment_payload;          /* logical offset of Segment payload start */
+  uint64_t segment_end;             /* logical offset just past the Segment */
+  int unknown_segment;              /* Segment uses the unknown-size vint */
+};
+
+struct ne_chain {
+  struct ne_chain_member * first;   /* canonical first member (aliases ctx tables) */
+  struct ne_chain_member * cur;     /* member currently serving packet reads */
+  struct ne_chain_member * owned_head; /* all committed owned members */
+  int64_t boundary_start;           /* logical offset of next member EBML start */
+  int finished;                     /* clean EOF reached after the last member */
+};
+
+/* Track mapping view used by block parsing.  In legacy mode and for the
+   first chained member public_map is NULL and the local index is the public
+   zero-based track number. */
+struct ne_track_view {
+  struct track_entry ** by_index;
+  struct track_number_index * by_number;
+  unsigned int count;
+  uint64_t tc_scale;
+  uint64_t base_ns;
+  unsigned int * public_map;
+  int chained;
+};
+
 struct saved_state {
   int64_t stream_offset;
   uint64_t last_id;
   uint64_t last_size;
   int last_valid;
+  /* Chained-mode rollback snapshot.  Ignored when ctx->chain is NULL. */
+  struct ne_chain_member * chain_cur;
+  uint64_t chain_cluster_timecode;
+  int chain_read_cluster_timecode;
+  int chain_finished;
 };
 
 struct frame_encryption {
@@ -480,6 +535,14 @@ struct nestegg {
   ne_io io;
   nestegg_log log;
   struct pool_ctx * alloc_pool;
+  /* Pool used for header allocations while parsing a chained candidate
+     member; defaults to alloc_pool for the ordinary single-file path. */
+  struct pool_ctx * active_pool;
+  struct ne_chain * chain;
+  struct ne_track_view view;
+  /* When set, zero-length binary header elements parse as empty values
+     instead of failing; used by nestegg_init_chained. */
+  int lenient_empty_binary;
   uint64_t last_id;
   uint64_t last_size;
   int last_valid;
@@ -487,6 +550,7 @@ struct nestegg {
   struct ebml ebml;
   struct segment segment;
   int64_t segment_offset;
+  uint64_t segment_size;
   struct track_entry ** track_by_index;
   struct track_number_index * track_by_number;
   unsigned int track_count;
@@ -719,6 +783,15 @@ static struct ebml_element_desc ne_top_level_elements[] = {
   E_LAST
 };
 
+/* Same top-level layout as ne_top_level_elements but rooted at
+   struct ne_member_root so a later chained member can be parsed into its
+   own pool without touching the canonical first-member metadata. */
+static struct ebml_element_desc ne_chain_top_level_elements[] = {
+  E_SINGLE_MASTER(ID_EBML, TYPE_MASTER, struct ne_member_root, ebml),
+  E_SINGLE_MASTER_O(ID_SEGMENT, TYPE_MASTER, struct ne_member_root, segment),
+  E_LAST
+};
+
 #undef E_FIELD
 #undef E_FIELD_DEFAULT_UINT
 #undef E_FIELD_DEFAULT_FLOAT
@@ -733,6 +806,16 @@ static struct pool_ctx *
 ne_pool_init(void)
 {
   return calloc(1, sizeof(struct pool_ctx));
+}
+
+/* Pool used by the EBML parser for header-owned allocations.  Chained
+   candidate members temporarily install their own pool so a superseded
+   member's header can be released without touching the canonical first
+   member or any returned packet. */
+static struct pool_ctx *
+ne_parse_pool(nestegg * ctx)
+{
+  return ctx->active_pool ? ctx->active_pool : ctx->alloc_pool;
 }
 
 static void
@@ -1151,7 +1234,7 @@ ne_read_string(nestegg * ctx, char ** val, uint64_t length)
 
   if (length > LIMIT_STRING)
     return -1;
-  str = ne_pool_alloc(length + 1, ctx->alloc_pool);
+  str = ne_pool_alloc(length + 1, ne_parse_pool(ctx));
   if (!str)
     return -1;
   if (length) {
@@ -1167,9 +1250,20 @@ ne_read_string(nestegg * ctx, char ** val, uint64_t length)
 static int
 ne_read_binary(nestegg * ctx, struct ebml_binary * val, uint64_t length)
 {
-  if (length == 0 || length > LIMIT_BINARY)
+  if (length > LIMIT_BINARY)
     return -1;
-  val->data = ne_pool_alloc(length, ctx->alloc_pool);
+  if (length == 0) {
+    /* The ordinary entry keeps its historical rejection of zero-length
+       binary elements.  Chained members treat an empty CodecPrivate (and
+       other binary fields) as an absent/empty value so it compares equal
+       to a missing element. */
+    if (!ctx->lenient_empty_binary)
+      return -1;
+    val->data = NULL;
+    val->length = 0;
+    return 1;
+  }
+  val->data = ne_pool_alloc(length, ne_parse_pool(ctx));
   if (!val->data)
     return -1;
   val->length = length;
@@ -1322,6 +1416,17 @@ ne_ctx_save(nestegg * ctx, struct saved_state * s)
   s->last_id = ctx->last_id;
   s->last_size = ctx->last_size;
   s->last_valid = ctx->last_valid;
+  if (ctx->chain) {
+    s->chain_cur = ctx->chain->cur;
+    s->chain_cluster_timecode = ctx->cluster_timecode;
+    s->chain_read_cluster_timecode = ctx->read_cluster_timecode;
+    s->chain_finished = ctx->chain->finished;
+  } else {
+    s->chain_cur = NULL;
+    s->chain_cluster_timecode = 0;
+    s->chain_read_cluster_timecode = 0;
+    s->chain_finished = 0;
+  }
   return 0;
 }
 
@@ -1409,11 +1514,11 @@ ne_read_master(nestegg * ctx, struct ebml_element_desc * desc)
     return -1;
   }
 
-  node = ne_pool_alloc(sizeof(*node), ctx->alloc_pool);
+  node = ne_pool_alloc(sizeof(*node), ne_parse_pool(ctx));
   if (!node)
     return -1;
   node->id = desc->id;
-  node->data = ne_pool_alloc(desc->size, ctx->alloc_pool);
+  node->data = ne_pool_alloc(desc->size, ne_parse_pool(ctx));
   if (!node->data)
     return -1;
   ne_init_defaults(desc->children, node->data);
@@ -1553,6 +1658,12 @@ ne_parse(nestegg * ctx, struct ebml_element_desc * top_level, int64_t max_offset
       if (r != 1)
         break;
       assert(id == peeked_id);
+
+      /* Remember the declared Segment payload size for chained member
+         boundary tracking.  The offset descriptor below records the
+         payload start; the element end is payload start + size. */
+      if (id == ID_SEGMENT)
+        ctx->segment_size = size;
 
       if (element->flags & DESC_FLAG_OFFSET) {
         data_offset = (int64_t *) (ctx->ancestor->data + element->data_offset);
@@ -1882,10 +1993,42 @@ ne_init_track_indexes(nestegg * ctx)
 }
 
 static int
+ne_map_view_track_number(struct ne_track_view const * view,
+                          uint64_t track_number,
+                          unsigned int * track_index)
+{
+  size_t start = 0;
+  size_t end = view->count;
+
+  if (track_number == 0 || !view->by_number)
+    return -1;
+
+  while (start < end) {
+    size_t middle = start + (end - start) / 2;
+    struct track_number_index const * entry = &view->by_number[middle];
+
+    if (track_number < entry->number) {
+      end = middle;
+    } else if (track_number > entry->number) {
+      start = middle + 1;
+    } else {
+      if (track_index)
+        *track_index = entry->index;
+      return 0;
+    }
+  }
+
+  return -1;
+}
+
+static int
 ne_map_track_number_to_index(nestegg * ctx,
                              uint64_t track_number,
                              unsigned int * track_index)
 {
+  /* Cue/seek helpers always describe the canonical first-member track
+     model.  Packet block mapping uses ctx->view directly so a chained
+     member's local numbers resolve through its own table. */
   size_t start = 0;
   size_t end = ctx->track_count;
 
@@ -1973,7 +2116,7 @@ ne_read_block(nestegg * ctx, uint64_t block_id, uint64_t block_size, nestegg_pac
   struct frame * f;
   struct track_entry * entry;
   uint64_t track_number, length, frame_sizes[256], cluster_tc, flags, frames, tc_scale, total,
-           encoding_type, encryption_algo, encryption_mode;
+           encoding_type, encryption_algo, encryption_mode, packet_ns;
   unsigned int i, lacing, track;
   uint8_t signal_byte, keyframe = NESTEGG_PACKET_HAS_KEYFRAME_UNKNOWN, j = 0;
   size_t consumed = 0, data_size, encryption_size;
@@ -2073,10 +2216,13 @@ ne_read_block(nestegg * ctx, uint64_t block_id, uint64_t block_size, nestegg_pac
   if (total > block_size)
     return -1;
 
-  if (ne_map_track_number_to_index(ctx, track_number, &track) != 0)
+  /* Map the block's TrackNumber through the active member's own sorted
+     number table.  In chained mode @track is a member-local index and is
+     translated to the canonical first-member public index below. */
+  if (ne_map_view_track_number(&ctx->view, track_number, &track) != 0)
     return -1;
 
-  entry = ne_find_track_entry(ctx, track);
+  entry = ctx->view.by_index[track];
   if (!entry)
     return -1;
 
@@ -2090,7 +2236,7 @@ ne_read_block(nestegg * ctx, uint64_t block_id, uint64_t block_size, nestegg_pac
     return -1;
   }
 
-  tc_scale = ne_get_timecode_scale(ctx);
+  tc_scale = ctx->view.tc_scale;
   if (tc_scale == 0)
     return -1;
 
@@ -2105,11 +2251,29 @@ ne_read_block(nestegg * ctx, uint64_t block_id, uint64_t block_size, nestegg_pac
       abs_timecode = 0;
   }
 
+  if (ctx->chain) {
+    uint64_t local_ns;
+
+    /* Checked local scaling against this member's own TimecodeScale and
+       checked addition of the cumulative declared-Duration base.  The
+       contract's input range (non-negative, inside the member's declared
+       Duration) is guaranteed by chained archives; the negative-timecode
+       clamp above keeps the published timestamp non-negative. */
+    if ((uint64_t) abs_timecode > UINT64_MAX / tc_scale)
+      return -1;
+    local_ns = (uint64_t) abs_timecode * tc_scale;
+    if (local_ns > UINT64_MAX - ctx->view.base_ns)
+      return -1;
+    packet_ns = local_ns + ctx->view.base_ns;
+  } else {
+    packet_ns = ne_saturate_mul_uint64((uint64_t) abs_timecode, tc_scale);
+  }
+
   pkt = ne_alloc(sizeof(*pkt));
   if (!pkt)
     return -1;
-  pkt->track = track;
-  pkt->timecode = ne_saturate_mul_uint64((uint64_t) abs_timecode, tc_scale);
+  pkt->track = ctx->view.public_map ? ctx->view.public_map[track] : track;
+  pkt->timecode = packet_ns;
   pkt->keyframe = keyframe;
   pkt->frames = ne_alloc((size_t) frames * sizeof(*pkt->frames));
   if (!pkt->frames) {
@@ -2671,74 +2835,92 @@ ne_free_block_additions(struct block_additional * block_additional)
   }
 }
 
-int
-nestegg_init(nestegg ** context, nestegg_io io, nestegg_log callback, int64_t max_offset)
+/* Chained-mode entry points are implemented with the rest of the chain
+   engine below; forward declarations keep the public init entries here. */
+static int ne_chain_attach_first(nestegg * ctx);
+static void ne_chain_destroy(struct ne_chain * chain);
+
+/* Parse and validate the EBML header and the first Segment's Info/Tracks up
+   to the first Cluster, then build the canonical track number indexes.
+   This is the shared opening sequence of nestegg_init and
+   nestegg_init_chained.  On failure the caller destroys ctx. */
+static int
+ne_init_standard_headers(nestegg * ctx, int64_t max_offset)
 {
   int r;
   uint64_t id, version, docversion;
   char * doctype;
-  nestegg * ctx;
-
-  if (ne_context_new(&ctx, io, callback) != 0)
-    return -1;
 
   r = ne_peek_element_with_io_limit(ctx, &id, max_offset);
-  if (r != 1) {
-    nestegg_destroy(ctx);
+  if (r != 1)
     return -1;
-  }
 
-  if (id != ID_EBML) {
-    nestegg_destroy(ctx);
+  if (id != ID_EBML)
     return -1;
-  }
 
   ctx->log(ctx, NESTEGG_LOG_DEBUG, "ctx %p", ctx);
 
-  if (ne_ctx_push(ctx, ne_top_level_elements, ctx) < 0) {
-    nestegg_destroy(ctx);
+  if (ne_ctx_push(ctx, ne_top_level_elements, ctx) < 0)
     return -1;
-  }
 
   r = ne_parse_with_io_limit(ctx, NULL, max_offset);
   while (ctx->ancestor)
     ne_ctx_pop(ctx);
 
-  if (r != 1) {
-    nestegg_destroy(ctx);
+  if (r != 1)
     return -1;
-  }
 
   if (ne_get_uint(ctx->ebml.ebml_read_version, &version) != 0 ||
-      version != 1) {
-    nestegg_destroy(ctx);
+      version != 1)
     return -1;
-  }
 
   /* DocType's declared default is "matroska"; string defaults are not
      representable in the element descriptors, so apply it here. */
   if (ne_get_string(ctx->ebml.doctype, &doctype) != 0)
     doctype = DOCTYPE_MKV;
-  if (!!strcmp(doctype, DOCTYPE_WEBM) && !!strcmp(doctype, DOCTYPE_MKV)) {
-    nestegg_destroy(ctx);
+  if (!!strcmp(doctype, DOCTYPE_WEBM) && !!strcmp(doctype, DOCTYPE_MKV))
     return -1;
-  }
 
   if (ne_get_uint(ctx->ebml.doctype_read_version, &docversion) != 0 ||
-      docversion < 1 || docversion > 2) {
+      docversion < 1 || docversion > 2)
+    return -1;
+
+  if (!ctx->segment.tracks.track_entry.head)
+    return -1;
+
+  if (ne_init_track_indexes(ctx) != 0)
+    return -1;
+
+  return 0;
+}
+
+static void
+ne_install_canonical_view(nestegg * ctx)
+{
+  ctx->view.by_index = ctx->track_by_index;
+  ctx->view.by_number = ctx->track_by_number;
+  ctx->view.count = ctx->track_count;
+  ctx->view.tc_scale = ne_get_timecode_scale(ctx);
+  ctx->view.base_ns = 0;
+  ctx->view.public_map = NULL;
+  ctx->view.chained = 0;
+}
+
+int
+nestegg_init(nestegg ** context, nestegg_io io, nestegg_log callback, int64_t max_offset)
+{
+  int r;
+  nestegg * ctx;
+
+  if (ne_context_new(&ctx, io, callback) != 0)
+    return -1;
+
+  if (ne_init_standard_headers(ctx, max_offset) != 0) {
     nestegg_destroy(ctx);
     return -1;
   }
 
-  if (!ctx->segment.tracks.track_entry.head) {
-    nestegg_destroy(ctx);
-    return -1;
-  }
-
-  if (ne_init_track_indexes(ctx) != 0) {
-    nestegg_destroy(ctx);
-    return -1;
-  }
+  ne_install_canonical_view(ctx);
 
   r = ne_ctx_save(ctx, &ctx->saved);
   if (r != 0) {
@@ -2751,10 +2933,52 @@ nestegg_init(nestegg ** context, nestegg_io io, nestegg_log callback, int64_t ma
   return 0;
 }
 
+int
+nestegg_init_chained(nestegg ** context, nestegg_io io, nestegg_log callback,
+                     int64_t max_offset)
+{
+  int r;
+  nestegg * ctx;
+
+  if (!context)
+    return -1;
+  *context = NULL;
+
+  if (ne_context_new(&ctx, io, callback) != 0)
+    return -1;
+
+  /* Chained compatibility treats a zero-length binary header element
+     (e.g. an empty CodecPrivate) as an absent/empty value. */
+  ctx->lenient_empty_binary = 1;
+
+  /* The first member follows the ordinary entry's opening sequence,
+     including the max_offset fence. */
+  if (ne_init_standard_headers(ctx, max_offset) != 0) {
+    nestegg_destroy(ctx);
+    return -1;
+  }
+
+  if (ne_chain_attach_first(ctx) != 0) {
+    nestegg_destroy(ctx);
+    return -1;
+  }
+
+  r = ne_ctx_save(ctx, &ctx->saved);
+  if (r != 0) {
+    nestegg_destroy(ctx);
+    return -1;
+  }
+
+  *context = ctx;
+  return 0;
+}
+
 void
 nestegg_destroy(nestegg * ctx)
 {
   assert(ctx->ancestor == NULL);
+  if (ctx->chain)
+    ne_chain_destroy(ctx->chain);
   if (ctx->alloc_pool)
     ne_pool_destroy(ctx->alloc_pool);
   free(ctx->io.io);
@@ -2870,6 +3094,9 @@ nestegg_offset_seek(nestegg * ctx, uint64_t offset)
 {
   int r;
 
+  if (ctx->chain)
+    return -1;
+
   if (offset > INT64_MAX)
     return -1;
 
@@ -2892,6 +3119,9 @@ nestegg_track_seek(nestegg * ctx, unsigned int track, uint64_t tstamp)
   struct cue_track_positions * pos;
   struct track_entry * entry;
   uint64_t seek_pos, tc_scale, track_number;
+
+  if (ctx->chain)
+    return -1;
 
   entry = ne_find_track_entry(ctx, track);
   if (!entry || ne_get_uint(entry->number, &track_number) != 0)
@@ -3433,11 +3663,724 @@ nestegg_track_default_duration(nestegg * ctx, unsigned int track,
   return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Chained concatenated-WebM support                                  */
+/* ------------------------------------------------------------------ */
+
+static int ne_size_is_unknown(uint64_t size);
+
+static struct ne_chain_member *
+ne_chain_member_alloc(void)
+{
+  struct ne_chain_member *m;
+
+  m = ne_alloc(sizeof(*m));
+  if (!m)
+    return NULL;
+  m->root = ne_alloc(sizeof(*m->root));
+  if (!m->root) {
+    free(m);
+    return NULL;
+  }
+  m->pool = ne_pool_init();
+  if (!m->pool) {
+    free(m->root);
+    free(m);
+    return NULL;
+  }
+  m->owned = 1;
+  return m;
+}
+
+static void
+ne_chain_member_free(struct ne_chain_member *m)
+{
+  if (!m)
+    return;
+  if (m->owned) {
+    if (m->pool)
+      ne_pool_destroy(m->pool);
+    free(m->root);
+  }
+  free(m);
+}
+
+static void
+ne_chain_install_view(nestegg * ctx, struct ne_chain_member *m)
+{
+  ctx->view.by_index = m->by_index;
+  ctx->view.by_number = m->by_number;
+  ctx->view.count = m->count;
+  ctx->view.tc_scale = m->tc_scale;
+  ctx->view.base_ns = m->base_ns;
+  ctx->view.public_map = m->public_map;
+  ctx->view.chained = 1;
+}
+
+/* Validate Info.Duration/TimecodeScale and compute the member's declared
+   duration in nanoseconds with checked arithmetic. */
+static int
+ne_chain_resolve_duration(struct info *info, uint64_t scale,
+                          uint64_t * ticks_out, uint64_t * ns_out)
+{
+  double unscaled;
+  uint64_t ticks;
+
+  if (scale == 0)
+    return -1;
+  if (ne_get_float(info->duration, &unscaled) != 0)
+    return -1;
+  /* Finite, positive, integral tick count no larger than 2^53-1. */
+  if (unscaled != unscaled || unscaled <= 0.0)
+    return -1;
+  if (unscaled > (double) (UINT64_C(1) << 53) - 1.0)
+    return -1;
+  ticks = (uint64_t) unscaled;
+  if (ticks == 0 || (double) ticks != unscaled ||
+      ticks > (UINT64_C(1) << 53) - 1)
+    return -1;
+  if (ticks > UINT64_MAX / scale)
+    return -1;
+
+  *ticks_out = ticks;
+  *ns_out = ticks * scale;
+  return 0;
+}
+
+/* Build the member-local physical-order and sorted TrackNumber indexes and
+   enforce TrackUID non-zero/unique plus the original TrackNumber rules. */
+static int
+ne_chain_build_maps(struct ne_chain_member *m)
+{
+  struct ebml_list *tracks = &m->root->segment.tracks.track_entry;
+  struct ebml_list_node *node;
+  size_t i, j;
+
+  if (tracks->count == 0 || tracks->count > LIMIT_TRACKS)
+    return -1;
+
+  m->by_index = ne_pool_alloc(tracks->count * sizeof(*m->by_index), m->pool);
+  m->by_number = ne_pool_alloc(tracks->count * sizeof(*m->by_number), m->pool);
+  m->public_map = ne_pool_alloc(tracks->count * sizeof(*m->public_map), m->pool);
+  if (!m->by_index || !m->by_number || !m->public_map)
+    return -1;
+
+  node = tracks->head;
+  for (i = 0; i < tracks->count; ++i) {
+    struct track_entry *entry;
+    uint64_t number, uid, prev_uid;
+
+    if (!node || node->id != ID_TRACK_ENTRY)
+      return -1;
+    entry = node->data;
+
+    if (ne_get_uint(entry->number, &number) != 0 || number == 0)
+      return -1;
+    if (ne_get_uint(entry->uid, &uid) != 0 || uid == 0)
+      return -1;
+    for (j = 0; j < i; ++j) {
+      if (ne_get_uint(m->by_index[j]->uid, &prev_uid) == 0 &&
+          prev_uid == uid)
+        return -1;
+    }
+
+    m->by_index[i] = entry;
+    m->by_number[i].number = number;
+    m->by_number[i].index = (unsigned int) i;
+    node = node->next;
+  }
+  if (node)
+    return -1;
+
+  qsort(m->by_number, tracks->count, sizeof(*m->by_number),
+        ne_compare_track_number_index);
+
+  for (i = 1; i < tracks->count; ++i) {
+    if (m->by_number[i - 1].number == m->by_number[i].number)
+      return -1;
+  }
+
+  m->count = (unsigned int) tracks->count;
+  return 0;
+}
+
+/* Chain accepts only plain audio/video tracks without ContentEncodings;
+   TrackTimecodeScale is constrained to 1. */
+static int
+ne_chain_validate_entry(struct track_entry *entry)
+{
+  uint64_t type;
+  double track_scale;
+
+  if (ne_get_uint(entry->type, &type) != 0)
+    return -1;
+  if (type != TRACK_TYPE_VIDEO && type != TRACK_TYPE_AUDIO)
+    return -1;
+  if (entry->content_encodings.content_encoding.head)
+    return -1;
+  if (ne_get_float(entry->track_timecode_scale, &track_scale) == 0 &&
+      track_scale != 1.0)
+    return -1;
+  return 0;
+}
+
+static int
+ne_chain_same_uint(struct ebml_type a, struct ebml_type b)
+{
+  uint64_t va, vb;
+  int ra = ne_get_uint(a, &va) == 0;
+  int rb = ne_get_uint(b, &vb) == 0;
+
+  if (!ra || !rb)
+    return ra == rb;
+  return va == vb;
+}
+
+static int
+ne_chain_same_uint_default(struct ebml_type a, struct ebml_type b,
+                           uint64_t default_value)
+{
+  uint64_t va = default_value, vb = default_value;
+
+  ne_get_uint(a, &va);
+  ne_get_uint(b, &vb);
+  return va == vb;
+}
+
+static int
+ne_chain_same_float(struct ebml_type a, struct ebml_type b)
+{
+  double va, vb;
+  int ra = ne_get_float(a, &va) == 0;
+  int rb = ne_get_float(b, &vb) == 0;
+
+  if (!ra || !rb)
+    return ra == rb;
+  if (va == vb)
+    return 1;
+  /* NaN compares equal to NaN (absent mastering metadata is reported NaN). */
+  return va != va && vb != vb;
+}
+
+static int
+ne_chain_same_string(struct ebml_type a, struct ebml_type b)
+{
+  char *sa, *sb;
+
+  if (ne_get_string(a, &sa) != 0 || ne_get_string(b, &sb) != 0)
+    return 0;
+  return strcmp(sa, sb) == 0;
+}
+
+static int
+ne_chain_same_binary(struct ebml_type a, struct ebml_type b)
+{
+  struct ebml_binary ba, bb;
+  size_t la = 0, lb = 0;
+  unsigned char const * da = NULL, * db = NULL;
+
+  if (ne_get_binary(a, &ba) == 0) {
+    da = ba.data;
+    la = ba.length;
+  }
+  if (ne_get_binary(b, &bb) == 0) {
+    db = bb.data;
+    lb = bb.length;
+  }
+  /* Absent CodecPrivate and an empty CodecPrivate are the same. */
+  if (la != lb)
+    return 0;
+  if (la == 0)
+    return 1;
+  return memcmp(da, db, la) == 0;
+}
+
+/* Compare the decode-relevant configuration of two tracks that share a
+   TrackUID.  Names, languages and default-enabled flags are deliberately
+   not compared. */
+static int
+ne_chain_compare_track(struct track_entry const * canonical,
+                      struct track_entry const * candidate)
+{
+  uint64_t type, width_a, width_b, height_a, height_b;
+  uint64_t display_w_a, display_w_b, display_h_a, display_h_b;
+  uint64_t depth_a, depth_b;
+
+  if (!ne_chain_same_uint(canonical->type, candidate->type))
+    return -1;
+  if (!ne_chain_same_string(canonical->codec_id, candidate->codec_id))
+    return -1;
+  if (!ne_chain_same_binary(canonical->codec_private, candidate->codec_private))
+    return -1;
+  if (!ne_chain_same_uint(canonical->default_duration,
+                          candidate->default_duration))
+    return -1;
+  if (!ne_chain_same_uint(canonical->codec_delay, candidate->codec_delay))
+    return -1;
+  if (!ne_chain_same_uint(canonical->seek_preroll, candidate->seek_preroll))
+    return -1;
+
+  if (ne_get_uint(canonical->type, &type) != 0)
+    return -1;
+
+  if (type == TRACK_TYPE_VIDEO) {
+    if (!ne_chain_same_uint(canonical->video.stereo_mode,
+                            candidate->video.stereo_mode))
+      return -1;
+    if (!ne_chain_same_uint(canonical->video.alpha_mode,
+                            candidate->video.alpha_mode))
+      return -1;
+    if (ne_get_uint(canonical->video.pixel_width, &width_a) != 0 ||
+        ne_get_uint(candidate->video.pixel_width, &width_b) != 0 ||
+        width_a != width_b)
+      return -1;
+    if (ne_get_uint(canonical->video.pixel_height, &height_a) != 0 ||
+        ne_get_uint(candidate->video.pixel_height, &height_b) != 0 ||
+        height_a != height_b)
+      return -1;
+    if (!ne_chain_same_uint(canonical->video.pixel_crop_bottom,
+                            candidate->video.pixel_crop_bottom) ||
+        !ne_chain_same_uint(canonical->video.pixel_crop_top,
+                            candidate->video.pixel_crop_top) ||
+        !ne_chain_same_uint(canonical->video.pixel_crop_left,
+                            candidate->video.pixel_crop_left) ||
+        !ne_chain_same_uint(canonical->video.pixel_crop_right,
+                            candidate->video.pixel_crop_right))
+      return -1;
+
+    /* DisplayWidth/Height default to the pixel dimensions, matching the
+       public accessor's derived default. */
+    display_w_a = width_a;
+    display_w_b = width_b;
+    display_h_a = height_a;
+    display_h_b = height_b;
+    ne_get_uint(canonical->video.display_width, &display_w_a);
+    ne_get_uint(candidate->video.display_width, &display_w_b);
+    ne_get_uint(canonical->video.display_height, &display_h_a);
+    ne_get_uint(candidate->video.display_height, &display_h_b);
+    if (display_w_a != display_w_b || display_h_a != display_h_b)
+      return -1;
+
+    if (!ne_chain_same_uint(canonical->video.colour.matrix_coefficients,
+                            candidate->video.colour.matrix_coefficients) ||
+        !ne_chain_same_uint(canonical->video.colour.range,
+                            candidate->video.colour.range) ||
+        !ne_chain_same_uint(canonical->video.colour.transfer_characteristics,
+                            candidate->video.colour.transfer_characteristics) ||
+        !ne_chain_same_uint(canonical->video.colour.primaries,
+                            candidate->video.colour.primaries))
+      return -1;
+    if (!ne_chain_same_uint_default(canonical->video.colour.max_cll,
+                                    candidate->video.colour.max_cll, 0) ||
+        !ne_chain_same_uint_default(canonical->video.colour.max_fall,
+                                    candidate->video.colour.max_fall, 0))
+      return -1;
+    if (!ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_r_chromacity_x,
+            candidate->video.colour.mastering_metadata.primary_r_chromacity_x) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_r_chromacity_y,
+            candidate->video.colour.mastering_metadata.primary_r_chromacity_y) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_g_chromacity_x,
+            candidate->video.colour.mastering_metadata.primary_g_chromacity_x) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_g_chromacity_y,
+            candidate->video.colour.mastering_metadata.primary_g_chromacity_y) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_b_chromacity_x,
+            candidate->video.colour.mastering_metadata.primary_b_chromacity_x) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.primary_b_chromacity_y,
+            candidate->video.colour.mastering_metadata.primary_b_chromacity_y) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.white_point_chromaticity_x,
+            candidate->video.colour.mastering_metadata.white_point_chromaticity_x) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.white_point_chromaticity_y,
+            candidate->video.colour.mastering_metadata.white_point_chromaticity_y) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.luminance_max,
+            candidate->video.colour.mastering_metadata.luminance_max) ||
+        !ne_chain_same_float(
+            canonical->video.colour.mastering_metadata.luminance_min,
+            candidate->video.colour.mastering_metadata.luminance_min))
+      return -1;
+
+    if (!ne_chain_same_uint(canonical->video.projection.type,
+                            candidate->video.projection.type) ||
+        !ne_chain_same_float(canonical->video.projection.pose_yaw,
+                             candidate->video.projection.pose_yaw) ||
+        !ne_chain_same_float(canonical->video.projection.pose_pitch,
+                             candidate->video.projection.pose_pitch) ||
+        !ne_chain_same_float(canonical->video.projection.pose_roll,
+                             candidate->video.projection.pose_roll))
+      return -1;
+  } else if (type == TRACK_TYPE_AUDIO) {
+    if (!ne_chain_same_float(canonical->audio.sampling_frequency,
+                             candidate->audio.sampling_frequency) ||
+        !ne_chain_same_uint(canonical->audio.channels,
+                            candidate->audio.channels))
+      return -1;
+    /* BitDepth has no schema default; the public accessor reports 16. */
+    depth_a = 16;
+    depth_b = 16;
+    ne_get_uint(canonical->audio.bit_depth, &depth_a);
+    ne_get_uint(candidate->audio.bit_depth, &depth_b);
+    if (depth_a != depth_b)
+      return -1;
+  } else {
+    return -1;
+  }
+
+  return 0;
+}
+
+static int
+ne_chain_validate_ebml(struct ebml *ebml)
+{
+  uint64_t version, docversion;
+  char *doctype;
+
+  if (ne_get_uint(ebml->ebml_read_version, &version) != 0 || version != 1)
+    return -1;
+  if (ne_get_string(ebml->doctype, &doctype) != 0)
+    doctype = DOCTYPE_MKV;
+  if (strcmp(doctype, DOCTYPE_WEBM) != 0 &&
+      strcmp(doctype, DOCTYPE_MKV) != 0)
+    return -1;
+  if (ne_get_uint(ebml->doctype_read_version, &docversion) != 0 ||
+      docversion < 1 || docversion > 2)
+    return -1;
+  return 0;
+}
+
+/* Parse one candidate member's EBML header plus Info/Tracks, suspending at
+   its first Cluster exactly like the ordinary init path.  The IO cursor is
+   expected at the start of the member's EBML element. */
+static int
+ne_chain_parse_header(nestegg * ctx, struct ne_chain_member *m)
+{
+  int r;
+  uint64_t id;
+
+  ne_init_defaults(ne_chain_top_level_elements, m->root);
+
+  r = ne_peek_element(ctx, &id, NULL);
+  if (r != 1 || id != ID_EBML)
+    return -1;
+
+  if (ne_ctx_push(ctx, ne_chain_top_level_elements, m->root) < 0)
+    return -1;
+
+  r = ne_parse(ctx, ne_chain_top_level_elements, 0);
+  while (ctx->ancestor)
+    ne_ctx_pop(ctx);
+
+  if (r != 1)
+    return -1;
+  if (ne_chain_validate_ebml(&m->root->ebml) != 0)
+    return -1;
+  if (!m->root->segment.tracks.track_entry.head)
+    return -1;
+
+  return 0;
+}
+
+/* Attach the first member, which was parsed into ctx's canonical storage
+   by ne_init_standard_headers; its tables remain the public track model. */
+static int
+ne_chain_attach_first(nestegg * ctx)
+{
+  struct ne_chain *chain;
+  struct ne_chain_member *first;
+  uint64_t scale;
+  size_t i;
+
+  chain = ne_alloc(sizeof(*chain));
+  first = ne_alloc(sizeof(*first));
+  if (!chain || !first) {
+    free(chain);
+    free(first);
+    return -1;
+  }
+  memset(first, 0, sizeof(*first));
+
+  first->owned = 0;
+  first->by_index = ctx->track_by_index;
+  first->by_number = ctx->track_by_number;
+  first->count = ctx->track_count;
+  first->public_map = NULL;
+  scale = ne_get_timecode_scale(ctx);
+  if (ne_chain_resolve_duration(&ctx->segment.info, scale,
+                                &first->duration_ticks,
+                                &first->duration_ns) != 0)
+    goto fail;
+  first->tc_scale = scale;
+  first->base_ns = 0;
+  first->segment_payload = ctx->segment_offset;
+  if (ctx->segment_size > UINT64_MAX - (uint64_t) ctx->segment_offset)
+    goto fail;
+  first->segment_end = (uint64_t) ctx->segment_offset + ctx->segment_size;
+  first->unknown_segment = ne_size_is_unknown(ctx->segment_size);
+
+  for (i = 0; i < first->count; ++i) {
+    if (ne_chain_validate_entry(first->by_index[i]) != 0)
+      goto fail;
+  }
+
+  chain->first = first;
+  chain->cur = first;
+  chain->finished = 0;
+  chain->owned_head = NULL;
+  ctx->chain = chain;
+  ne_chain_install_view(ctx, first);
+  return 0;
+
+fail:
+  free(first);
+  free(chain);
+  return -1;
+}
+
+static void
+ne_chain_prune(nestegg * ctx, struct ne_chain_member *keep)
+{
+  struct ne_chain *chain = ctx->chain;
+  struct ne_chain_member **pp = &chain->owned_head;
+
+  while (*pp) {
+    struct ne_chain_member *m = *pp;
+    if (m == keep) {
+      pp = &m->next;
+      continue;
+    }
+    *pp = m->next;
+    ne_chain_member_free(m);
+  }
+}
+
+static void
+ne_chain_destroy(struct ne_chain *chain)
+{
+  struct ne_chain_member *m = chain->owned_head;
+
+  while (m) {
+    struct ne_chain_member *next = m->next;
+    ne_chain_member_free(m);
+    m = next;
+  }
+  if (chain->first)
+    ne_chain_member_free(chain->first);
+  free(chain);
+}
+
+/* Discard transition work from a failed read_packet and restore the member
+   identity, local mapping, base and Cluster timecode captured by the saved
+   state.  The IO position/lookahead are restored by ne_ctx_restore. */
+static void
+ne_chain_restore_snapshot(nestegg * ctx, struct saved_state *s)
+{
+  struct ne_chain *chain = ctx->chain;
+  struct ne_chain_member *saved = s->chain_cur;
+
+  ne_chain_prune(ctx, saved);
+  chain->cur = saved;
+  chain->finished = s->chain_finished;
+  ctx->cluster_timecode = s->chain_cluster_timecode;
+  ctx->read_cluster_timecode = s->chain_read_cluster_timecode;
+  ne_chain_install_view(ctx, saved);
+}
+
+/* Begin a public read_packet call: reclaim members superseded by the
+   previous call now that ctx->saved is about to be replaced. */
+static void
+ne_chain_call_begin(nestegg * ctx)
+{
+  ne_chain_prune(ctx, ctx->chain->cur);
+}
+
+/* Read the next outer-level element for the chained loop, translating a
+   member boundary into *boundary=1 without consuming the next member's
+   EBML header in the known-Segment case. */
+static int
+ne_chain_next_element(nestegg * ctx, uint64_t * id, uint64_t * size,
+                       int *boundary)
+{
+  struct ne_chain *chain = ctx->chain;
+  struct ne_chain_member *cur = chain->cur;
+  int64_t start;
+  int r;
+
+  *boundary = 0;
+
+  if (!cur->unknown_segment) {
+    int64_t pos = ne_io_tell(&ctx->io);
+    if (pos < 0)
+      return -1;
+    if ((uint64_t) pos >= cur->segment_end) {
+      chain->boundary_start = pos;
+      *boundary = 1;
+      return 1;
+    }
+  }
+
+  start = ne_io_tell(&ctx->io);
+  if (start < 0)
+    return -1;
+
+  r = ne_read_element(ctx, id, size);
+  if (r != 1)
+    return r;
+
+  /* An EBML element at the outer level can only be the next member's
+     header; an unknown-size Segment ends at this header.  Rewind to its
+     first byte so the common header parser can consume it. */
+  if (*id == ID_EBML) {
+    chain->boundary_start = start;
+    *boundary = 1;
+  }
+  return 1;
+}
+
+/* Parse, validate and commit the next concatenated member.
+   Returns 0 after switching to the new member, 1 at a clean EOF boundary
+   (no further member), -1 on any error. */
+static int
+ne_chain_advance(nestegg * ctx)
+{
+  struct ne_chain *chain = ctx->chain;
+  struct ne_chain_member *cur = chain->cur;
+  struct ne_chain_member *m;
+  unsigned char probe;
+  int r;
+
+  /* A single probe byte distinguishes a clean boundary EOF from a
+     truncated next header; the seek below re-establishes the cursor for
+     the real parse. */
+  r = ne_io_read(&ctx->io, &probe, 1);
+  if (r == 0)
+    return 1;
+  if (r != 1)
+    return -1;
+  if (ne_io_seek(&ctx->io, chain->boundary_start, NESTEGG_SEEK_SET) != 0)
+    return -1;
+  ctx->last_valid = 0;
+
+  m = ne_chain_member_alloc();
+  if (!m)
+    return -1;
+
+  ctx->active_pool = m->pool;
+  r = ne_chain_parse_header(ctx, m);
+  ctx->active_pool = ctx->alloc_pool;
+  if (r != 0) {
+    ne_chain_member_free(m);
+    return -1;
+  }
+
+  if (ne_chain_build_maps(m) != 0) {
+    ne_chain_member_free(m);
+    return -1;
+  }
+  {
+    uint64_t scale = 0;
+    if (ne_get_uint(m->root->segment.info.timecode_scale, &scale) != 0 ||
+        scale == 0 ||
+        ne_chain_resolve_duration(&m->root->segment.info, scale,
+                                  &m->duration_ticks,
+                                  &m->duration_ns) != 0) {
+      ne_chain_member_free(m);
+      return -1;
+    }
+    m->tc_scale = scale;
+  }
+
+  m->segment_payload = m->root->segment_offset;
+  if (ctx->segment_size > UINT64_MAX - (uint64_t) m->root->segment_offset) {
+    ne_chain_member_free(m);
+    return -1;
+  }
+  m->segment_end = (uint64_t) m->root->segment_offset + ctx->segment_size;
+  m->unknown_segment = ne_size_is_unknown(ctx->segment_size);
+
+  if (m->count != chain->first->count) {
+    ne_chain_member_free(m);
+    return -1;
+  }
+
+  /* Match UIDs to the canonical first-member tracks and compare the full
+     decode configuration before enabling the new mapping/time base. */
+  {
+    size_t i, j;
+    for (i = 0; i < m->count; ++i) {
+      struct track_entry *entry = m->by_index[i];
+      uint64_t uid;
+      struct track_entry *canonical = NULL;
+      unsigned int public_index = 0;
+
+      if (ne_chain_validate_entry(entry) != 0) {
+        ne_chain_member_free(m);
+        return -1;
+      }
+      if (ne_get_uint(entry->uid, &uid) != 0) {
+        ne_chain_member_free(m);
+        return -1;
+      }
+      for (j = 0; j < chain->first->count; ++j) {
+        uint64_t canonical_uid;
+        if (ne_get_uint(chain->first->by_index[j]->uid, &canonical_uid) == 0 &&
+            canonical_uid == uid) {
+          canonical = chain->first->by_index[j];
+          public_index = (unsigned int) j;
+          break;
+        }
+      }
+      if (!canonical || ne_chain_compare_track(canonical, entry) != 0) {
+        ctx->log(ctx, NESTEGG_LOG_ERROR,
+                 "chained member track UID/config mismatch at UID %llu",
+                 (unsigned long long) uid);
+        ne_chain_member_free(m);
+        return -1;
+      }
+      m->public_map[i] = public_index;
+    }
+  }
+
+  /* Cumulative base is derived from the active member's declared duration;
+     it is never accumulated mutably, so a reset/retry cannot add a
+     member's duration twice. */
+  if (cur->duration_ns > UINT64_MAX - cur->base_ns) {
+    ne_chain_member_free(m);
+    return -1;
+  }
+  m->base_ns = cur->base_ns + cur->duration_ns;
+
+  /* Commit only after the whole header and compatibility check succeeded. */
+  m->next = chain->owned_head;
+  chain->owned_head = m;
+  chain->cur = m;
+  ne_chain_install_view(ctx, m);
+  ctx->cluster_timecode = 0;
+  ctx->read_cluster_timecode = 0;
+  ctx->log(ctx, NESTEGG_LOG_DEBUG,
+           "chained: switched to member at base %llu ns",
+           (unsigned long long) m->base_ns);
+  return 0;
+}
+
 int
 nestegg_read_reset(nestegg * ctx)
 {
+  int r;
+
   assert(ctx->ancestor == NULL);
-  return ne_ctx_restore(ctx, &ctx->saved);
+  r = ne_ctx_restore(ctx, &ctx->saved);
+  if (r != 0)
+    return -1;
+  if (ctx->chain)
+    ne_chain_restore_snapshot(ctx, &ctx->saved);
+  return 0;
 }
 
 int
@@ -3445,10 +4388,19 @@ nestegg_read_packet(nestegg * ctx, nestegg_packet ** pkt)
 {
   int r, read_block = 0;
   uint64_t id, size;
+  int boundary = 0;
 
   *pkt = NULL;
 
   assert(ctx->ancestor == NULL);
+
+  if (ctx->chain && ctx->chain->finished)
+    return 0;
+
+  /* Reclaim members superseded by the previous call before the saved
+     state is overwritten with this call's starting position. */
+  if (ctx->chain)
+    ne_chain_call_begin(ctx);
 
   /* Prepare for read_reset to resume parsing from this point upon error. */
   r = ne_ctx_save(ctx, &ctx->saved);
@@ -3456,9 +4408,28 @@ nestegg_read_packet(nestegg * ctx, nestegg_packet ** pkt)
     return -1;
 
   while (!read_block) {
-    r = ne_read_element(ctx, &id, &size);
-    if (r != 1)
+    if (ctx->chain) {
+      r = ne_chain_next_element(ctx, &id, &size, &boundary);
+    } else {
+      r = ne_read_element(ctx, &id, &size);
+    }
+    if (r != 1) {
+      if (r == 0 && ctx->chain)
+        ctx->chain->finished = 1;
       return r;
+    }
+
+    if (boundary) {
+      r = ne_chain_advance(ctx);
+      if (r == 1) {
+        /* Clean EOF on the last complete member boundary. */
+        ctx->chain->finished = 1;
+        return 0;
+      }
+      if (r != 0)
+        return -1;
+      continue;
+    }
 
     switch (id) {
     case ID_CLUSTER: {
@@ -3567,7 +4538,7 @@ nestegg_read_packet(nestegg * ctx, nestegg_packet ** pkt)
             }
             return r;
           }
-          tc_scale = ne_get_timecode_scale(ctx);
+          tc_scale = ctx->view.tc_scale;
           if (tc_scale == 0) {
             ne_free_block_additions(block_additional);
             if (*pkt) {
@@ -3576,7 +4547,19 @@ nestegg_read_packet(nestegg * ctx, nestegg_packet ** pkt)
             }
             return -1;
           }
-          block_duration = ne_saturate_mul_uint64(block_duration, tc_scale);
+          if (ctx->chain) {
+            if (block_duration > UINT64_MAX / tc_scale) {
+              ne_free_block_additions(block_additional);
+              if (*pkt) {
+                nestegg_free_packet(*pkt);
+                *pkt = NULL;
+              }
+              return -1;
+            }
+            block_duration *= tc_scale;
+          } else {
+            block_duration = ne_saturate_mul_uint64(block_duration, tc_scale);
+          }
           read_block_duration = 1;
           break;
         }
@@ -3691,6 +4674,11 @@ nestegg_read_last_packet(nestegg * context, unsigned int track,
   if (!context || !packet) {
     return -1;
   }
+
+  /* Chained mode is sequential-only; the non-sequential helpers are not
+     supported and must not move the parser position. */
+  if (context->chain)
+    return -1;
 
   *packet = NULL;
 
@@ -4239,6 +5227,9 @@ nestegg_read_total_frames_count(nestegg * context, uint64_t * frames_out)
   int r;
 
   if (!context || !frames_out)
+    return -1;
+
+  if (context->chain)
     return -1;
 
   if (ne_ctx_save(context, &saved) != 0)

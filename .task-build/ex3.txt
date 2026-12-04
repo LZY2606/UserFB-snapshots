@@ -1,0 +1,2 @@
+chained archive: 2 public tracks in first-member order
+track=0 pts=0 ns chunks=1

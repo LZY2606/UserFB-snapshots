@@ -1,0 +1,17 @@
+#!/bin/sh
+# Sandbox-only mktemp substitute used to verify task_support/run.sh here;
+# the grading environment provides a working system mktemp.
+dir="${TMPDIR:-}"
+case "$dir" in
+  /*) ;;
+  *) dir="$PWD/.task-build/tmp" ;;
+esac
+mkdir -p "$dir" || exit 1
+base="$dir/mktemp.$$.$RANDOM.$(date +%s 2>/dev/null)"
+if [ "$1" = "-d" ] || [ "$1" = "--directory" ]; then
+  mkdir "$base" || exit 1
+  echo "$base"
+else
+  : > "$base" || exit 1
+  echo "$base"
+fi

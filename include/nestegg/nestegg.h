@@ -228,6 +228,30 @@ typedef void (* nestegg_log)(nestegg * context, unsigned int severity, char cons
     @retval -1 Error. */
 int nestegg_init(nestegg ** context, nestegg_io io, nestegg_log callback, int64_t max_offset);
 
+/** Initialize a chained nestegg context for a stream made of several
+    complete WebM members concatenated directly, each with its own EBML
+    header, Segment and zero-based timestamps.  The first member establishes
+    the public track order; later members are matched to those tracks by
+    TrackUID even when their TrackNumber values or Tracks ordering differ.
+    Packet track numbers are reported in the first member's order and packet
+    timestamps are scaled onto one continuous timeline built from each
+    member's declared Info.Duration.  The returned context is driven with the
+    ordinary #nestegg_read_packet, packet query, #nestegg_free_packet,
+    #nestegg_read_reset and #nestegg_destroy calls; seeking and the
+    non-sequential helpers are not supported in chained mode.
+    The parameters and the @a max_offset fence for the first member have the
+    same meaning as for #nestegg_init.
+    @param context  Storage for the new nestegg context.  Set to NULL on
+                    failure.  @see nestegg_destroy
+    @param io       User supplied IO context.
+    @param callback Optional logging callback function pointer.  May be NULL.
+    @param max_offset Optional maximum offset to be read while parsing the
+                      first member's header. Set -1 to ignore.
+    @retval  0 Success.
+    @retval -1 Error. */
+int nestegg_init_chained(nestegg ** context, nestegg_io io, nestegg_log callback,
+                          int64_t max_offset);
+
 /** Destroy a nestegg context and free associated memory.
     @param context #nestegg context to be freed.  @see nestegg_init */
 void nestegg_destroy(nestegg * context);
