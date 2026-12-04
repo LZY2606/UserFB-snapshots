@@ -507,6 +507,109 @@ must be defined. On other platforms it's not strictly required.
 The needed linker and compiler flags can be obtained with pkg-config.
 
 
+## Per-picture vertical tile splits (`frame-tiles`)
+
+Kvazaar has an optional, **default-off** mode that lets every input picture
+choose its own vertical tile boundary.  The split is bound to the picture at
+`encoder_encode()` acceptance time, so layouts can change between consecutive
+pictures **without inserting an IDR, restarting the encoder or draining the
+OWF pipeline**.  The implementation lives in
+[src/frame_tiles.c](src/frame_tiles.c) / [src/frame_tiles.h](src/frame_tiles.h);
+a runnable example is [examples/frame_tiles_demo.c](examples/frame_tiles_demo.c)
+and the dedicated test suite is [tests/frame_tiles.c](tests/frame_tiles.c).
+
+### The fields and the public setter
+
+- `kvz_config.frame_tiles` (set with the `frame-tiles` option, e.g.
+  `config_parse(cfg, "frame-tiles", "1")`).  `0` (default) keeps the stock
+  behaviour and the per-picture field is ignored completely.
+- `kvz_picture.tile_split_ctu`, appended at the end of `kvz_picture` and
+  initialised to `0` by `picture_alloc()`.
+- `int kvz_picture_set_tile_split(kvz_picture *pic, int split_ctu)` is the
+  public way to set the field:
+  - `split_ctu == 0` means **one column tile** (the whole picture).
+  - A positive `s` means the picture is split into two column tiles
+    immediately **before CTU column `s`** of the whole picture.
+  - The legal range is `0 <= s < ceil(width / 64)` (the number of CTU
+    columns).  It returns `1` when the value is legal and copied, and `0`
+    for an illegal value or `NULL` picture; on failure the previous value is
+    left untouched.
+
+A caller may also write `tile_split_ctu` directly.  When `frame_tiles` is
+enabled and an input carries an illegal value, `encoder_encode()` returns `0`
+**before consuming the input** and clears every output pointer/structure; the
+same picture can be corrected and retried.  With `frame_tiles = 0` the field
+is ignored even if it contains an illegal value.
+
+### Supported configuration
+
+`frame_tiles = 1` is accepted only for the restricted, tested profile;
+other combinations are rejected by `encoder_open()` (`kvz_encoder_open`
+returns `NULL`):
+
+- 8-bit, progressive, 4:2:0 (`KVZ_CSP_420` / `KVZ_FORMAT_P420`);
+- even width and height (a final truncated CTU column/row is allowed,
+  e.g. 288x192);
+- `gop_len = 0`, `intra_period = 0`, `ref_frames = 1`, `bipred = 0`;
+- fixed QP (`rc_algorithm = KVZ_NO_RC`, no bitrate/CRF/VBV);
+- rate control, ROI (file or map), VAQ, lookahead and the CU-tree/scene-cut
+  tools disabled;
+- `tmvp_enable = 1` and `mv_constraint = KVZ_MV_CONSTRAIN_NONE` (motion may
+  cross the current tile boundary, as the feature requires);
+- the topology baseline is forced to a single whole-frame tile description
+  with `slices = KVZ_SLICES_TILES` (one independent slice per column tile).
+
+The WPP switch (`wpp = 0/1`), `owf = 0` and `owf = 2`, and multiple worker
+threads are all supported.  The in-loop filters and the other standard tools
+remain available.
+
+### PPS switching and POC/reference continuity
+
+Each in-flight OWF ring state owns its private tile geometry tables and a
+rebuilt state tree for the layout bound to that picture; a shared
+`encoder_control` layout is never mutated, so queued pictures keep their own
+tile scan order, boundaries, slice headers, PPS attribution and task
+identity.
+
+- A PPS (together with VPS/SPS) is written immediately before the first VCL
+  NAL of the picture whose layout changes.  The PPS id is always `0` and may
+  be reused; the new PPS carries the new column widths.  When consecutive
+  pictures have the same layout, parameter sets are not rewritten and the
+  previous PPS stays in effect.
+- POC numbering, the reference list and the reference chain are unchanged by
+  a layout switch: there is no extra IDR and no second encoder instance.
+
+### Reference coordinates across changed boundaries
+
+Tile boundaries isolate intra prediction, merge candidates and loop filtering
+**within the current picture's tiles**, but motion compensation and TMVP read
+the **complete previous reconstructed picture** in global raster
+coordinates.  A CTU/sub-node index from the previous frame's old tile
+topology is therefore never interpreted as the same spatial region after a
+split change: cross-frame task dependencies are mapped by global CTU
+coordinates onto the previous frame's tasks that actually cover the referenced
+support (integer/fractional motion reach, chroma interpolation and filter
+completion margins are accounted for).  Coarse tile-level scheduling waits
+for the relevant previous tile (or the whole previous frame when no finer
+task map exists); finer WPP scheduling only waits for the covered rows/CTUs,
+so a current tile whose references are ready can advance even when an
+unrelated old tile is still busy.  State-ring reuse and shutdown never free
+geometry, pixels or jobs that still have readers, and two interleaved encoder
+instances do not share mutable layout state.
+
+### Running the checks
+
+`bash task_support/run.sh target` configures and builds the static library,
+compiles and runs the fixed public-API consumer
+(`task_support/require_api.c`), builds and runs
+[examples/frame_tiles_demo.c](examples/frame_tiles_demo.c) (writing at least
+12 alternating-partition frames to the path given as its argument), builds
+and runs [tests/frame_tiles.c](tests/frame_tiles.c) with
+[task_support/driver.c](task_support/driver.c) (the `geometry`,
+`dependency` and `pipeline` case groups), and finally runs the production
+baseline (`task_support/baseline.c`).
+
+
 ## Compiling Kvazaar
 If you have trouble regarding compiling the source code, please make an
 [issue](https://github.com/ultravideo/kvazaar/issues) about in Github.

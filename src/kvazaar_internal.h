@@ -54,6 +54,21 @@ struct kvz_encoder {
   unsigned num_encoder_states;
 
   /**
+   * \brief Per-ring-state private encoder controls used by frame-tiles mode.
+   *
+   * Each in-flight state gets a shallow control copy with its own tile/slice
+   * geometry tables so different layouts can coexist in the OWF ring.  NULL
+   * when frame_tiles is disabled (all states share ::control).
+   */
+  struct encoder_control_t** ft_slot_controls;
+
+  /**
+   * \brief Number of entries in ft_slot_controls (equals num_encoder_states
+   *        when frame_tiles is enabled, 0 otherwise).
+   */
+  unsigned ft_num_slot_controls;
+
+  /**
    * \brief Number of the current encoder state.
    *
    * The current state is the one that will be used for encoding the frame

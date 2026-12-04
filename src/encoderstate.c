@@ -46,6 +46,7 @@
 #include "encode_coding_tree.h"
 #include "encoder_state-bitstream.h"
 #include "filter.h"
+#include "frame_tiles.h"
 #include "image.h"
 #include "rate_control.h"
 #include "lookahead.h"
@@ -667,6 +668,9 @@ static void encoder_state_worker_encode_lcu(void * opaque)
   const encoder_control_t * const encoder = state->encoder_control;
   videoframe_t* const frame = state->tile->frame;
 
+  // Frame-tiles test observation point (inert unless an observer is set).
+  kvz_ft_lcu_stage(1, state, lcu);
+
   switch (encoder->cfg.rc_algorithm) {
     case KVZ_NO_RC:
     case KVZ_LAMBDA:
@@ -811,6 +815,9 @@ static void encoder_state_worker_encode_lcu(void * opaque)
       }
     }
   }
+
+  // Frame-tiles test observation point.
+  kvz_ft_lcu_stage(0, state, lcu);
 }
 
 static void encoder_state_encode_leaf(encoder_state_t * const state)
@@ -886,7 +893,15 @@ static void encoder_state_encode_leaf(encoder_state_t * const state)
         // once. The added dependancy is for the first LCU of each wavefront
         // row to depend on the reconstruction status of the row below in the
         // previous frame.
-        if (ref_state != NULL &&
+        if (ctrl->cfg.frame_tiles) {
+          // Dynamic per-picture layouts: the previous frame may have a
+          // different tile geometry, so map this LCU's reference-support
+          // region (integer/fractional motion plus filter margins) to the
+          // previous frame's tasks that actually cover it by global CTU
+          // coordinates.  Child indices of the old layout are never reused
+          // as spatial regions.
+          kvz_ft_add_lcu_job_deps(state, lcu, job[0]);
+        } else if (ref_state != NULL &&
             state->previous_encoder_state->tqj_recon_done &&
             state->frame->slicetype != KVZ_SLICE_I)
         {
@@ -1045,7 +1060,12 @@ static void encoder_state_encode(encoder_state_t * const main_state) {
           kvz_threadqueue_free_job(&main_state->children[i].tqj_recon_done);
           main_state->children[i].tqj_recon_done =
             kvz_threadqueue_job_create(encoder_state_worker_encode_children, &main_state->children[i]);
-          if (main_state->children[i].previous_encoder_state != &main_state->children[i] &&
+          if (main_state->encoder_control->cfg.frame_tiles) {
+            // Dynamic layouts: map this tile's reference support to the
+            // previous frame's covering tile/row jobs by spatial region.
+            kvz_ft_add_tile_job_deps(main_state, i,
+                                     main_state->children[i].tqj_recon_done);
+          } else if (main_state->children[i].previous_encoder_state != &main_state->children[i] &&
               main_state->children[i].previous_encoder_state->tqj_recon_done &&
               !main_state->children[i].frame->is_irap)
           {
@@ -1072,6 +1092,13 @@ static void encoder_state_encode(encoder_state_t * const main_state) {
         }
       }
     } else {
+      // The direct (synchronous) child path creates no cross-frame job
+      // dependencies of its own.  In frame-tiles mode a single-tile frame can
+      // take this path on the API thread while the previous, multi-tile
+      // layout's pool jobs are still running; wait for that previous frame to
+      // finish so the reference picture is stable.  No-op for nested states
+      // and for stock mode / OWF=0.
+      kvz_ft_wait_previous_frame(main_state);
       for (int i = 0; main_state->children[i].encoder_control; ++i) {
         encoder_state_worker_encode_children(&(main_state->children[i]));
       }

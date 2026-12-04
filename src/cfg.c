@@ -215,6 +215,9 @@ int kvz_config_init(kvz_config *cfg)
   cfg->cutree_qg32 = -1;
   cfg->adaptive_gop = 0;
 
+  // Default-off per-picture vertical tile split mode.
+  cfg->frame_tiles = 0;
+
   return 1;
 }
 
@@ -1009,6 +1012,8 @@ int kvz_config_parse(kvz_config *cfg, const char *name, const char *value)
   }
   else if OPT("wpp")
     cfg->wpp = atobool(value);
+  else if OPT("frame-tiles")
+    cfg->frame_tiles = atobool(value) ? 1 : 0;
   else if OPT("owf") {
     cfg->owf = atoi(value);
     if (cfg->owf == 0 && !strcmp(value, "auto")) {

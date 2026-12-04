@@ -1,0 +1,11 @@
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/kvazaar_objects.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/kvazaar.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/dist.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/distcheck.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/test.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/Z20006/attempts/20261204T160058219077Z/repo/.task-build/kvz/CMakeFiles/install/strip.dir

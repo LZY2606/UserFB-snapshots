@@ -43,6 +43,7 @@
 #include "encoder.h"
 #include "encoder_state-geometry.h"
 #include "encoderstate.h"
+#include "frame_tiles.h"
 #include "imagelist.h"
 #include "kvazaar.h"
 #include "kvz_math.h"
@@ -1181,7 +1182,15 @@ static void encoder_state_write_bitstream_main(encoder_state_t * const state)
     encoder_state_write_bitstream_aud(state);
   }
 
-  if (encoder_state_must_write_vps(state)) {
+  // In frame-tiles mode the parameter sets (and in particular the PPS with
+  // the current tile geometry) are written for frame 0 and whenever the
+  // layout changes relative to the previous coding frame; identical
+  // consecutive layouts reuse the previous PPS.  In stock mode the usual
+  // vps_period rule applies.
+  const bool write_parameter_sets = state->ft != NULL
+      ? kvz_ft_must_write_parameter_sets(state)
+      : encoder_state_must_write_vps(state);
+  if (write_parameter_sets) {
     state->frame->first_nal = false;
     kvz_encoder_state_write_parameter_sets(&state->stream, state);
   }

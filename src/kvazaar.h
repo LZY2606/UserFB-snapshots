@@ -547,6 +547,23 @@ typedef struct kvz_config
    *         access mini-GOP and places the periodic key pictures. */
   int8_t adaptive_gop;
 
+  /**
+   * \brief Enable the default-off per-picture vertical tile split mode.
+   *
+   * When 0 (default) the encoder behaves exactly as before and
+   * kvz_picture::tile_split_ctu is ignored.  When 1, every input picture
+   * carries its own split in kvz_picture::tile_split_ctu (see
+   * kvz_picture_set_tile_split()) and the restricted supported profile is
+   * required (8-bit 4:2:0 progressive, even dimensions, gop=0,
+   * ref_frames=1, bipred=0, fixed QP, no rate control/ROI/VAQ/lookahead,
+   * TMVP enabled, MV constraint NONE, slices=tiles); WPP and owf=0/2 with
+   * multiple workers are supported.  Unsupported combinations are rejected
+   * by encoder_open.
+   *
+   * \since frame-tiles
+   */
+  int32_t frame_tiles;
+
 } kvz_config;
 
 /**
@@ -599,7 +616,32 @@ typedef struct kvz_picture {
 
   int8_t gop_layer; //!< \brief GOP layer of a reconstructed picture (adaptive GOP).
 
+  /**
+   * \brief Per-picture vertical tile split (frame-tiles mode).
+   *
+   * 0 (default) means one column tile.  A positive value s means the picture
+   * is split into two column tiles immediately before CTU column s of the
+   * whole picture; the legal range is 0 <= s < ceil(width / 64).  Set it
+   * with kvz_picture_set_tile_split() or write the field directly; an
+   * illegal value makes encoder_encode() reject the picture before consuming
+   * it when the encoder was opened with frame_tiles enabled.  The field is
+   * ignored when frame_tiles is disabled.
+   *
+   * \since frame-tiles
+   */
+  int32_t tile_split_ctu;
+
 } kvz_picture;
+
+/**
+ * \brief Set the per-picture vertical tile split (frame-tiles mode).
+ *
+ * See src/frame_tiles.h for the full contract.  Legal range is
+ * 0 <= split_ctu < ceil(pic->width / 64); returns 1 on success and 0 for an
+ * illegal value (the previous value is unchanged).  The field is ignored by
+ * the encoder unless the encoder was opened with kvz_config::frame_tiles = 1.
+ */
+KVZ_PUBLIC int kvz_picture_set_tile_split(kvz_picture *pic, int split_ctu);
 
 /**
  * \brief NAL unit type codes.

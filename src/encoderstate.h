@@ -52,6 +52,7 @@
 #include "extras/crypto.h"
 
 struct kvz_rc_data;
+struct kvz_ft_runtime;
 
 typedef enum {
   ENCODER_STATE_TYPE_INVALID = 'i',
@@ -388,8 +389,15 @@ typedef struct encoder_state_t {
   threadqueue_job_t * tqj_recon_done; //Reconstruction is done
   threadqueue_job_t * tqj_bitstream_written; //Bitstream is written
 
-  //Constraint structure  
+  //Constraint structure
   void * constraint;
+
+  /**
+   * \brief Per-frame frame-tiles runtime (layout key, write-PPS decision and
+   *        spatial job index).  NULL in stock mode and on child states; only
+   *        the MAIN ring state owns one for the frame currently bound.
+   */
+  struct kvz_ft_runtime *ft;
 
 
 } encoder_state_t;

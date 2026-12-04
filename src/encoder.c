@@ -36,6 +36,7 @@
 #include <stdlib.h>
 
 #include "cfg.h"
+#include "frame_tiles.h"
 #include "gop.h"
 #include "rdo.h"
 #include "strategyselector.h"
@@ -148,6 +149,13 @@ encoder_control_t* kvz_encoder_control_init(const kvz_config *const cfg)
     goto init_failed;
   }
 
+  // The per-picture frame-tiles mode supports only its restricted profile;
+  // reject every other combination here so encoder_open() returns NULL.
+  if (!kvz_frame_tiles_config_supported(cfg)) {
+    fprintf(stderr, "frame-tiles: unsupported configuration (required: 8-bit 4:2:0 progressive, even size, gop=0, ref_frames=1, bipred=0, fixed QP, no RC/ROI/VAQ/lookahead, tmvp on, mv-constraint=none)\n");
+    goto init_failed;
+  }
+
   encoder = calloc(1, sizeof(encoder_control_t));
   if (!encoder) {
     fprintf(stderr, "Failed to allocate encoder control.\n");
@@ -156,6 +164,9 @@ encoder_control_t* kvz_encoder_control_init(const kvz_config *const cfg)
 
   // Take a copy of the config.
   memcpy(&encoder->cfg, cfg, sizeof(encoder->cfg));
+
+  // Frame-tiles owns the tile/slice topology baseline in the control copy.
+  kvz_frame_tiles_normalize_config(&encoder->cfg);
 
   // Copy the ROI file path
   if (cfg->roi.file_path) {

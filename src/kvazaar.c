@@ -43,6 +43,7 @@
 #include "encoder_state-bitstream.h"
 #include "encoder_state-ctors_dtors.h"
 #include "encoderstate.h"
+#include "frame_tiles.h"
 #include "global.h"
 #include "image.h"
 #include "input_frame_buffer.h"
@@ -78,6 +79,17 @@ static void kvazaar_close(kvz_encoder *encoder)
       }
     }
     FREE_POINTER(encoder->states);
+
+    // Release the per-ring-slot frame-tiles geometry controls.  The state
+    // trees (and their jobs) are already finalized and the thread queue has
+    // been stopped, so no worker can still touch them.
+    if (encoder->ft_slot_controls != NULL) {
+      for (unsigned i = 0; i < encoder->ft_num_slot_controls; ++i) {
+        kvz_frame_tiles_slot_control_free(encoder->ft_slot_controls[i]);
+      }
+      FREE_POINTER(encoder->ft_slot_controls);
+      encoder->ft_num_slot_controls = 0;
+    }
 
     // Discard const from the pointer.
     kvz_encoder_control_free((void*) encoder->control);
@@ -121,8 +133,30 @@ static kvz_encoder * kvazaar_open(const kvz_config *cfg)
     goto kvazaar_open_failure;
   }
 
+  // In frame-tiles mode every ring state gets its own control copy with
+  // private geometry tables, so pictures with different splits can be in
+  // flight simultaneously without mutating shared layout.
+  if (encoder->control->cfg.frame_tiles) {
+    encoder->ft_num_slot_controls = encoder->num_encoder_states;
+    encoder->ft_slot_controls =
+        calloc(encoder->ft_num_slot_controls, sizeof(encoder_control_t *));
+    if (!encoder->ft_slot_controls) {
+      goto kvazaar_open_failure;
+    }
+    for (unsigned i = 0; i < encoder->ft_num_slot_controls; ++i) {
+      encoder->ft_slot_controls[i] =
+          kvz_frame_tiles_slot_control_new(encoder->control);
+      if (!encoder->ft_slot_controls[i]) {
+        goto kvazaar_open_failure;
+      }
+    }
+  }
+
   for (unsigned i = 0; i < encoder->num_encoder_states; ++i) {
-    encoder->states[i].encoder_control = encoder->control;
+    encoder->states[i].encoder_control =
+        encoder->ft_slot_controls != NULL
+            ? encoder->ft_slot_controls[i]
+            : encoder->control;
     if (!kvz_encoder_state_init(&encoder->states[i], NULL)) {
       goto kvazaar_open_failure;
     }
@@ -265,6 +299,29 @@ static int encode_internal(kvz_encoder *enc,
 
   encoder_state_t *state = &enc->states[enc->cur_state_num];
 
+  /* Frame-tiles: validate the per-picture split before touching any encoder
+   * state or consuming the input.  On rejection clear every output and
+   * return 0; the same picture can be corrected and retried.  When the mode
+   * is off the field is ignored entirely and the stock path is unchanged. */
+  kvz_picture *ft_owned = NULL;
+  if (enc->control->cfg.frame_tiles && pic_in != NULL) {
+    if (!kvz_frame_tiles_picture_valid(pic_in)) {
+      if (info_out != NULL) memset(info_out, 0, sizeof(*info_out));
+      return 0;
+    }
+
+    /* Bind the layout to this picture and own an independent pixel copy so
+     * later modification or release of the caller's picture cannot change
+     * the frame being encoded. */
+    ft_owned = kvz_frame_tiles_clone_picture(pic_in);
+    if (ft_owned == NULL || !kvz_frame_tiles_bind(state, pic_in)) {
+      kvz_image_free(ft_owned);
+      if (info_out != NULL) memset(info_out, 0, sizeof(*info_out));
+      return 0;
+    }
+    pic_in = ft_owned;
+  }
+
   if (!state->frame->prepared) {
     kvz_encoder_prepare(state);
   }
@@ -286,8 +343,17 @@ static int encode_internal(kvz_encoder *enc,
 
     // Start encoding.
     kvz_encode_one_frame(state, frame);
+
+    // Index this frame's tasks by spatial CTU so the next frame can map its
+    // reference support onto the tasks that actually cover it.
+    kvz_frame_tiles_index_jobs(state);
+
     enc->frames_started += 1;
   }
+
+  /* Release our reference to the deep copy.  kvz_encoder_feed_frame() took
+   * its own copy_ref(), which the state keeps as the source picture. */
+  kvz_image_free(ft_owned);
 
   // If we have finished encoding as many frames as we have started, we are done.
   if (enc->frames_done == enc->frames_started) {

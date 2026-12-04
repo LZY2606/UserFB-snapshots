@@ -50,5 +50,21 @@ struct encoder_state_t;
 int kvz_encoder_state_init(struct encoder_state_t * child_state, struct encoder_state_t * parent_state);
 void kvz_encoder_state_finalize(struct encoder_state_t *state);
 
+/**
+ * \brief Build the tile/slice/wavefront child tree and LCU order for a state
+ *        whose own fields (encoder_control, type, frame/tile/slice/wfrow)
+ *        are already set.  Extracted from kvz_encoder_state_init so the
+ *        frame-tiles mode can rebuild a MAIN state's tree for a new layout.
+ * \return 1 on success, 0 on failure.
+ */
+int kvz_encoder_state_build_children(struct encoder_state_t *child_state);
+
+/**
+ * \brief Tear down and detach the child tree of a MAIN state and install a
+ *        fresh empty children sentinel, ready for
+ *        kvz_encoder_state_build_children().
+ */
+void kvz_encoder_state_reset_children(struct encoder_state_t *state);
+
 
 #endif // ENCODER_STATE_CTORS_DTORS_H_

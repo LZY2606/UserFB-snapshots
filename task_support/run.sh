@@ -26,7 +26,9 @@ rm -f .task-build/frame-tiles.h265
 .task-build/frame-tiles-demo .task-build/frame-tiles.h265
 test -s .task-build/frame-tiles.h265
 cc -std=c11 -DKVZ_STATIC_LIB -I. -I src tests/frame_tiles.c task_support/driver.c "$required_object" .task-build/kvz/libkvazaar.a -lm -pthread -o .task-build/target
-  output_log=$(mktemp)
+  # Some sandboxed environments deny mktemp in the system Darwin temp dir;
+  # fall back to a workspace-local log instead of aborting the harness.
+  output_log=$(mktemp 2>/dev/null || echo ".task-build/target-output.$$.log")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

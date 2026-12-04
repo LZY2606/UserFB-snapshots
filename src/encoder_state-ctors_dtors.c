@@ -41,6 +41,7 @@
 #include "encoder.h"
 #include "encoder_state-geometry.h"
 #include "encoderstate.h"
+#include "frame_tiles.h"
 #include "image.h"
 #include "imagelist.h"
 #include "kvazaar.h"
@@ -379,6 +380,9 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
   child_state->must_code_qp_delta = false;
   child_state->tqj_bitstream_written = NULL;
   child_state->tqj_recon_done = NULL;
+  /* Only MAIN ring states own a frame-tiles runtime; child states are
+   * embedded in malloc'd arrays and must not carry a garbage pointer. */
+  child_state->ft = NULL;
   
   if (!parent_state) {
     const encoder_control_t * const encoder = child_state->encoder_control;
@@ -430,9 +434,22 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
   child_state->cabac.stream = &child_state->stream;
   
   //Create sub-encoders
-  {
-    const encoder_control_t * const encoder = child_state->encoder_control;
-    int child_count = 0;
+  if (!kvz_encoder_state_build_children(child_state)) {
+    return 0;
+  }
+
+#ifdef KVZ_DEBUG_PRINT_THREADING_INFO
+  if (!parent_state) encoder_state_dump_graphviz(child_state);
+#endif //KVZ_DEBUG_PRINT_THREADING_INFO
+
+  return 1;
+}
+
+
+int kvz_encoder_state_build_children(encoder_state_t *child_state)
+{
+  const encoder_control_t * const encoder = child_state->encoder_control;
+  int child_count = 0;
     //We first check the type of this element.
     //If it's a MAIN, it can allow both slices or tiles as child
     //If it's a TILE, it can allow slices as child, if its parent is not a slice, or wavefront rows if there is no other children
@@ -719,8 +736,7 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
       child_state->lcu_order_count = 0;
       child_state->lcu_order = NULL;
     }
-  }
-  
+
   //Validate the structure
   if (child_state->type == ENCODER_STATE_TYPE_TILE) {
     if (child_state->tile->lcu_offset_in_ts < child_state->slice->start_in_ts) {
@@ -743,14 +759,40 @@ int kvz_encoder_state_init(encoder_state_t * const child_state, encoder_state_t 
       return 0;
     }
   }
-  
-#ifdef KVZ_DEBUG_PRINT_THREADING_INFO
-  if (!parent_state) encoder_state_dump_graphviz(child_state);
-#endif //KVZ_DEBUG_PRINT_THREADING_INFO
+
   return 1;
 }
 
+
+void kvz_encoder_state_reset_children(encoder_state_t *state)
+{
+  if (state == NULL) return;
+
+  if (state->children != NULL) {
+    for (int i = 0; state->children[i].encoder_control; ++i) {
+      kvz_encoder_state_finalize(&state->children[i]);
+    }
+    FREE_POINTER(state->children);
+  }
+
+  FREE_POINTER(state->lcu_order);
+  state->lcu_order_count = 0;
+  state->is_leaf = 0;
+
+  // Fresh empty children list with the NULL-control sentinel, matching the
+  // initial state produced by kvz_encoder_state_init().
+  state->children = MALLOC(encoder_state_t, 1);
+  if (state->children != NULL) {
+    state->children[0].encoder_control = NULL;
+  }
+}
+
 void kvz_encoder_state_finalize(encoder_state_t * const state) {
+  if (state == NULL) return;
+
+  // Release the per-frame frame-tiles runtime (layout key and job index).
+  kvz_frame_tiles_runtime_free(state);
+
   if (state->children) {
     int i=0;
     for (i = 0; state->children[i].encoder_control; ++i) {

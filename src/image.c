@@ -108,6 +108,8 @@ kvz_picture * kvz_image_alloc(enum kvz_chroma_format chroma_format, const int32_
 
   im->interlacing = KVZ_INTERLACING_NONE;
 
+  im->tile_split_ctu = 0;
+
   im->roi.roi_array = NULL;
   im->roi.width = 0;
   im->roi.height = 0;
@@ -212,6 +214,9 @@ kvz_picture *kvz_image_make_subimage(kvz_picture *const orig_image,
 
   im->pts = 0;
   im->dts = 0;
+
+  /* Internal subimages never carry a caller-supplied per-picture split. */
+  im->tile_split_ctu = 0;
 
   im->roi = orig_image->roi;
 
