@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const cp = require('node:child_process');
+const destination = path.join(__dirname, 'runtime');
+fs.mkdirSync(destination, {recursive: true});
+cp.execFileSync('tar', ['-xzf', path.join(__dirname, 'dom-runtime.tgz'), '-C', destination]);
+const {JSDOM} = require(path.join(destination, 'node_modules/jsdom'));
+const dom = new JSDOM('<p>runtime</p>');
+if (dom.window.document.querySelector('p').textContent !== 'runtime') throw new Error('DOM runtime unavailable');
+dom.window.close();
+console.log('DOM_RUNTIME_READY jsdom=26.1.0');
