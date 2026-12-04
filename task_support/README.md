@@ -1,0 +1,1 @@
+Node >=22. 无 npm 依赖。运行 node task_support/baseline.mjs；浏览器使用 node task_support/serve.mjs。未来 preview.test.mjs 导出 default async function run(caseOf)，逐一 await caseOf(name, async ({equal,deepEqual,ok,notEqual,throws,rejects}) => {...})，案例名见 verify.mjs，每组至少一次断言。基线保留当前全量重绘行为，不表示增量功能已实现。

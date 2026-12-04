@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "baseline": "node task_support/baseline.mjs",
+    "start": "node task_support/serve.mjs"
+  }
+}
