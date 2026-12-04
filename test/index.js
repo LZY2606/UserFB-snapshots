@@ -3,6 +3,8 @@ import { JSDOM } from "jsdom";
 import {
   dispatch,
   el,
+  Fragment,
+  fragment,
   html,
   list,
   listPool,
@@ -623,6 +625,382 @@ t("list", function (t) {
     t.equals(document.body.contains(test.el), true);
     unmount(document.body, test);
     t.equals(document.body.contains(test.el), false);
+  });
+});
+
+t("fragment", function (t) {
+  t("mount and unmount a multi-root component", function (t) {
+    t.plan(4);
+    setChildren(document.body, []);
+
+    var frag = fragment(
+      text("Name: "),
+      el("input"),
+      el("p.error", "required"),
+    );
+
+    t.ok(frag instanceof Fragment);
+
+    mount(document.body, frag);
+    t.equals(
+      document.body.innerHTML,
+      'Name: <input><p class="error">required</p>',
+    );
+
+    unmount(document.body, frag);
+    t.equals(document.body.innerHTML, "");
+
+    mount(document.body, frag);
+    t.equals(
+      document.body.innerHTML,
+      'Name: <input><p class="error">required</p>',
+    );
+
+    unmount(document.body, frag);
+  });
+
+  t("empty fragment", function (t) {
+    t.plan(4);
+    setChildren(document.body, []);
+
+    var frag = fragment();
+
+    mount(document.body, frag);
+    t.equals(document.body.innerHTML, "");
+    t.equals(document.body.childNodes.length, 2); // the two markers
+
+    setChildren(frag, el("b", "later"));
+    t.equals(document.body.innerHTML, "<b>later</b>");
+
+    unmount(document.body, frag);
+    t.equals(document.body.childNodes.length, 0);
+  });
+
+  t("setChildren content: multi-root, empty, multi-root", function (t) {
+    t.plan(6);
+    setChildren(document.body, []);
+
+    var frag = fragment(el("b", "a"), el("i", "b"));
+
+    mount(document.body, frag);
+    t.equals(document.body.innerHTML, "<b>a</b><i>b</i>");
+
+    setChildren(frag, el("u", "c"));
+    t.equals(document.body.innerHTML, "<u>c</u>");
+
+    setChildren(frag);
+    t.equals(document.body.innerHTML, "");
+
+    setChildren(frag, el("b", "d"), el("i", "e"));
+    t.equals(document.body.innerHTML, "<b>d</b><i>e</i>");
+
+    unmount(document.body, frag);
+    t.equals(document.body.innerHTML, "");
+
+    // setChildren while detached
+    var detached = fragment(el("b", "1"));
+    setChildren(detached, el("i", "2"), el("u", "3"));
+    mount(document.body, detached);
+    t.equals(document.body.innerHTML, "<i>2</i><u>3</u>");
+
+    unmount(document.body, detached);
+  });
+
+  t("reorder fragments with setChildren keeps ranges together", function (t) {
+    t.plan(3);
+    setChildren(document.body, []);
+
+    var a = fragment(el("b", "a1"), el("b", "a2"));
+    var b = fragment(el("i", "b1"));
+    var c = el("u", "c");
+
+    setChildren(document.body, [a, b, c]);
+    t.equals(document.body.innerHTML, "<b>a1</b><b>a2</b><i>b1</i><u>c</u>");
+
+    setChildren(document.body, [c, b, a]);
+    t.equals(document.body.innerHTML, "<u>c</u><i>b1</i><b>a1</b><b>a2</b>");
+
+    setChildren(document.body, []);
+    t.equals(document.body.innerHTML, "");
+  });
+
+  t("nested fragments move as one range, siblings stay put", function (t) {
+    t.plan(3);
+    setChildren(document.body, []);
+
+    var inner = fragment(el("em", "in1"), el("em", "in2"));
+    var outer = fragment(el("b", "before"), inner, el("b", "after"));
+    var sibling = el("u", "sibling");
+
+    mount(document.body, outer);
+    mount(document.body, sibling);
+    t.equals(
+      document.body.innerHTML,
+      "<b>before</b><em>in1</em><em>in2</em><b>after</b><u>sibling</u>",
+    );
+
+    mount(document.body, outer); // move the whole range to the end
+    t.equals(
+      document.body.innerHTML,
+      "<u>sibling</u><b>before</b><em>in1</em><em>in2</em><b>after</b>",
+    );
+
+    unmount(document.body, outer);
+    t.equals(document.body.innerHTML, "<u>sibling</u>");
+
+    unmount(document.body, sibling);
+  });
+
+  t("lifecycle events fire exactly once per real mount / unmount", function (t) {
+    t.plan(1);
+    setChildren(document.body, []);
+
+    var events = [];
+
+    function Item(name) {
+      this.el = el("input");
+      this.onmount = function () {
+        events.push(name + ":onmount");
+      };
+      this.onremount = function () {
+        events.push(name + ":onremount");
+      };
+      this.onunmount = function () {
+        events.push(name + ":onunmount");
+      };
+    }
+
+    var itemA = new Item("a");
+    var itemB = new Item("b");
+    var fragA = fragment(el("label", "A"), itemA);
+    var fragB = fragment(el("label", "B"), itemB);
+
+    setChildren(document.body, [fragA, fragB]);
+    setChildren(document.body, [fragB, fragA]); // reorder only
+
+    unmount(document.body, fragA);
+    unmount(document.body, fragB);
+
+    t.deepEqual(events, [
+      "a:onmount",
+      "b:onmount",
+      "b:onremount",
+      "a:onunmount",
+      "b:onunmount",
+    ]);
+  });
+
+  t("fragment view lifecycle hooks", function (t) {
+    t.plan(1);
+    setChildren(document.body, []);
+
+    var events = [];
+
+    class Field extends Fragment {
+      constructor() {
+        super(el("b", "field"));
+      }
+      onmount() {
+        events.push("mount");
+      }
+      onunmount() {
+        events.push("unmount");
+      }
+    }
+
+    var field = new Field();
+
+    mount(document.body, field);
+    unmount(document.body, field);
+
+    t.deepEqual(events, ["mount", "unmount"]);
+  });
+
+  t("moving a fragment to another parent", function (t) {
+    t.plan(4);
+    setChildren(document.body, []);
+
+    var counts = { onmount: 0, onunmount: 0 };
+
+    function Item() {
+      this.el = el("i", "x");
+      this.onmount = function () {
+        counts.onmount++;
+      };
+      this.onunmount = function () {
+        counts.onunmount++;
+      };
+    }
+
+    var d1 = el("div");
+    var d2 = el("div");
+
+    mount(document.body, d1);
+    mount(document.body, d2);
+
+    var frag = fragment(new Item());
+
+    mount(d1, frag);
+    t.deepEqual(counts, { onmount: 1, onunmount: 0 });
+
+    mount(d2, frag);
+    t.deepEqual(counts, { onmount: 2, onunmount: 1 });
+    t.equals(d1.innerHTML, "");
+    t.equals(d2.innerHTML, "<i>x</i>");
+
+    unmount(document.body, d1);
+    unmount(document.body, d2);
+  });
+
+  t("replace a fragment with an element and vice versa", function (t) {
+    t.plan(4);
+    setChildren(document.body, []);
+
+    var unmounted = 0;
+
+    function Item() {
+      this.el = el("i", "x");
+      this.onunmount = function () {
+        unmounted++;
+      };
+    }
+
+    var frag = fragment(el("b", "f"), new Item());
+
+    mount(document.body, frag);
+    mount(document.body, el("u", "new"), frag, true); // replace fragment
+    t.equals(document.body.innerHTML, "<u>new</u>");
+    t.equals(unmounted, 1);
+
+    var node = el("u", "old");
+    var frag2 = fragment(el("b", "1"), el("b", "2"));
+
+    setChildren(document.body, [node]);
+    mount(document.body, frag2, node, true); // replace element with fragment
+    t.equals(document.body.innerHTML, "<b>1</b><b>2</b>");
+
+    unmount(document.body, frag2);
+    t.equals(document.body.innerHTML, "");
+  });
+
+  t("fragment inside element children", function (t) {
+    t.plan(2);
+    setChildren(document.body, []);
+
+    var frag = fragment(el("b", "1"), el("i", "2"));
+    var div = el("div", el("u", "0"), frag, el("u", "3"));
+
+    t.equals(div.innerHTML, "<u>0</u><b>1</b><i>2</i><u>3</u>");
+
+    mount(document.body, div);
+    unmount(document.body, div);
+    t.equals(document.body.innerHTML, "");
+  });
+
+  t("keyed list of fragments keeps views and input state", function (t) {
+    t.plan(12);
+    setChildren(document.body, []);
+
+    var innerMounted = 0;
+    var innerUnmounted = 0;
+
+    function Inner() {
+      this.el = el("em.hint", "!");
+      this.onmount = function () {
+        innerMounted++;
+      };
+      this.onunmount = function () {
+        innerUnmounted++;
+      };
+    }
+
+    class Row extends Fragment {
+      constructor() {
+        var input = el("input");
+        var error = el("span.err");
+        super(text("row: "), input, error, new Inner());
+        this.input = input;
+        this.error = error;
+      }
+      update(data) {
+        this.input.name = data.id;
+        this.error.textContent = data.error || "";
+      }
+    }
+
+    var rows = list("div", Row, "id");
+
+    mount(document.body, rows);
+
+    rows.update([{ id: "a", error: "ea" }, { id: "b" }, { id: "c" }]);
+
+    var a = rows.views[0];
+    var b = rows.views[1];
+    var c = rows.views[2];
+
+    a.input.value = "typed";
+
+    t.equals(innerMounted, 3);
+
+    rows.update([{ id: "c" }, { id: "a", error: "ea2" }, { id: "b" }]);
+
+    // logical view instances preserved over reorder
+    t.equals(rows.views[0], c);
+    t.equals(rows.views[1], a);
+    t.equals(rows.views[2], b);
+
+    // input state preserved
+    t.equals(a.input.value, "typed");
+
+    // reordering is not a fake unmount
+    t.equals(innerMounted, 3);
+    t.equals(innerUnmounted, 0);
+
+    // DOM order follows the data
+    var names = Array.prototype.map.call(
+      rows.el.querySelectorAll("input"),
+      function (input) {
+        return input.name;
+      },
+    );
+    t.deepEqual(names, ["c", "a", "b"]);
+
+    rows.update([{ id: "b" }]);
+    t.equals(innerUnmounted, 2); // a and c really left the document
+
+    rows.update([]);
+    t.equals(rows.el.innerHTML, "");
+
+    rows.update([{ id: "d" }]);
+    t.equals(rows.el.querySelectorAll("input").length, 1);
+
+    unmount(document.body, rows);
+    t.equals(innerMounted, innerUnmounted);
+  });
+
+  t("list with a fragment parent", function (t) {
+    t.plan(3);
+    setChildren(document.body, []);
+
+    function Item() {
+      this.el = el("p");
+      this.update = function (data) {
+        this.el.textContent = data.id;
+      };
+    }
+
+    var frag = fragment();
+    var items = list(frag, Item, "id");
+
+    mount(document.body, items);
+    items.update([{ id: 1 }, { id: 2 }]);
+    t.equals(document.body.innerHTML, "<p>1</p><p>2</p>");
+
+    items.update([{ id: 2 }, { id: 1 }]);
+    t.equals(document.body.innerHTML, "<p>2</p><p>1</p>");
+
+    unmount(document.body, items);
+    t.equals(document.body.innerHTML, "");
   });
 });
 

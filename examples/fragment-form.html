@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RE:DOM Fragment — form layout example</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 34rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      /*
+       * The form is a single flat grid. Each Field fragment outputs its
+       * label, input and error area as *direct* children of the form —
+       * a wrapper div per field would break this layout (or require
+       * display: contents / subgrid workarounds).
+       */
+      form.fields {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 0.25rem 0.75rem;
+        align-items: baseline;
+      }
+      form.fields .error {
+        grid-column: 2;
+        margin: 0 0 0.75rem;
+        min-height: 1em;
+        color: #c00;
+        font-size: 0.85rem;
+      }
+      .toolbar {
+        margin: 1rem 0;
+        display: flex;
+        gap: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Fragment form layout</h1>
+    <p>
+      Each row below is one logical <code>Field</code> component — a
+      multi-root <code>Fragment</code> rendering a label, an input and an
+      error region as consecutive siblings, with no wrapper element.
+      Reorder the fields and notice how each field keeps its component
+      instance and whatever you typed.
+    </p>
+
+    <!-- classic script + UMD build, so this page also works from file:// -->
+    <script src="../dist/redom.js"></script>
+    <script>
+      const { Fragment, el, list, mount } = redom;
+
+      // One logical field, three DOM roots: label, input, error area.
+      class Field extends Fragment {
+        constructor() {
+          const label = el("label");
+          const input = el("input");
+          const error = el("p.error");
+
+          super(label, input, error);
+
+          this.label = label;
+          this.input = input;
+          this.error = error;
+
+          input.addEventListener("input", () => this.validate());
+        }
+
+        update(data) {
+          this.data = data;
+          this.label.textContent = data.label;
+          this.label.htmlFor = this.input.id = "field-" + data.id;
+          this.input.name = data.id;
+          this.input.placeholder = data.placeholder || "";
+          this.validate();
+        }
+
+        validate() {
+          const empty = this.input.value.trim() === "";
+          this.error.textContent = empty ? `${this.data.label} is required` : "";
+        }
+      }
+
+      const fields = list("form.fields", Field, "id");
+
+      const data = [
+        { id: "name", label: "Name", placeholder: "Ada Lovelace" },
+        { id: "email", label: "E-mail", placeholder: "ada@example.com" },
+        { id: "notes", label: "Notes", placeholder: "Anything else?" },
+      ];
+
+      fields.update(data);
+
+      const shuffle = el("button", { type: "button" }, "Shuffle fields");
+      const add = el("button", { type: "button" }, "Add field");
+      const remove = el("button", { type: "button" }, "Remove last");
+
+      shuffle.onclick = () => fields.update(data.reverse());
+      add.onclick = () => {
+        const id = "extra-" + Date.now();
+        data.push({ id, label: "Extra", placeholder: id });
+        fields.update(data);
+      };
+      remove.onclick = () => {
+        data.pop();
+        fields.update(data);
+      };
+
+      mount(document.body, fields);
+      mount(document.body, el("p.toolbar", shuffle, add, remove));
+    </script>
+  </body>
+</html>

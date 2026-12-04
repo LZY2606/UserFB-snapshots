@@ -68,14 +68,211 @@ html.extend = function extendHtml(...args) {
   return html.bind(this, ...args);
 };
 
+function setChildren(parent, ...children) {
+  const parentEl = getEl(parent);
+  const parentFragment = parentEl.__redom_fragment;
+
+  let first;
+  let boundary = null;
+
+  if (parentFragment) {
+    // a Fragment holds its children between two marker nodes
+    getFragmentParent(parentFragment);
+    first = parentFragment.el.nextSibling;
+    boundary = parentFragment._end;
+  } else {
+    first = parentEl.firstChild;
+  }
+
+  let current = traverse(parent, children, first, boundary);
+
+  while (current && current !== boundary) {
+    const next = getNextNode(current);
+
+    unmount(parent, current);
+
+    current = next;
+  }
+}
+
+function traverse(parent, children, _current, boundary) {
+  let current = _current;
+
+  const childEls = Array(children.length);
+
+  for (let i = 0; i < children.length; i++) {
+    childEls[i] = children[i] && getEl(children[i]);
+  }
+
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+
+    if (!child) {
+      continue;
+    }
+
+    const childEl = childEls[i];
+
+    if (childEl === current) {
+      current = getNextNode(current);
+      continue;
+    }
+
+    if (isNode(childEl)) {
+      const atEnd = current == null || current === boundary;
+      const next = atEnd ? current : getNextNode(current);
+      const exists = child.__redom_index != null;
+      const replace = exists && next === childEls[i + 1];
+
+      mount(parent, child, current, replace);
+
+      if (replace) {
+        current = next;
+      }
+
+      continue;
+    }
+
+    if (child.length != null) {
+      current = traverse(parent, child, current, boundary);
+    }
+  }
+
+  return current;
+}
+
+function text(str) {
+  return document.createTextNode(str != null ? str : "");
+}
+
+function fragment(...children) {
+  return new Fragment(...children);
+}
+
+// A multi-root component: its children live as a contiguous range of
+// sibling nodes between two empty text markers, so no wrapper element
+// is introduced into the document (and into your CSS).
+//
+// `this.el` is the leading marker, which keeps the component contract
+// (`getEl`) intact, while mount / unmount / setChildren treat the whole
+// range [el .. _end] as the component.
+class Fragment {
+  constructor(...children) {
+    const start = text("");
+
+    start.__redom_fragment = this;
+    start.__redom_view = this;
+
+    this.el = start;
+    this._end = text("");
+
+    // keep the range well-formed from the start: both markers
+    // share a parent (a detached container until mounted)
+    getFragmentParent(this);
+
+    if (children.length) {
+      setChildren(this, ...children);
+    }
+  }
+}
+
+// all nodes of the fragment range, markers included
+function getFragmentRange(frag) {
+  const nodes = [];
+  const end = frag._end;
+  let node = frag.el;
+
+  while (node) {
+    nodes.push(node);
+
+    if (node === end) {
+      break;
+    }
+
+    node = node.nextSibling;
+  }
+
+  return nodes;
+}
+
+// the node currently holding the fragment range: the real parent when
+// mounted, a detached container while unmounted (so the range stays intact)
+function getFragmentParent(frag) {
+  const start = frag.el;
+  let parent = start.parentNode;
+
+  if (!parent) {
+    parent = getFragmentContainer(frag);
+
+    if (start.parentNode !== parent) {
+      parent.appendChild(start);
+      parent.appendChild(frag._end);
+    }
+  }
+
+  return parent;
+}
+
+// detached container keeping an unmounted fragment's range together
+function getFragmentContainer(frag) {
+  let container = frag._container;
+
+  if (!container) {
+    container = frag._container = document.createDocumentFragment();
+  }
+
+  return container;
+}
+
+// next sibling of a node, skipping over a whole fragment range
+function getNextNode(node) {
+  if (!node) {
+    return null;
+  }
+
+  const frag = node.__redom_fragment;
+
+  return frag ? frag._end.nextSibling : node.nextSibling;
+}
+
 function unmount(parent, _child) {
   let child = _child;
-  const parentEl = getEl(parent);
+  let parentEl = getEl(parent);
   const childEl = getEl(child);
+
+  const parentFragment = parentEl.__redom_fragment;
+
+  if (parentFragment) {
+    // unmounting from a Fragment: operate on the node currently
+    // holding the fragment range
+    parentEl = getFragmentParent(parentFragment);
+  }
 
   if (child === childEl && childEl.__redom_view) {
     // try to look up the view if not provided
     child = childEl.__redom_view;
+  }
+
+  const childFragment = childEl.__redom_fragment;
+
+  if (childFragment) {
+    // a Fragment unmounts as its whole contiguous range, kept
+    // together in a detached container while unmounted
+    if (childEl.parentNode) {
+      const nodes = getFragmentRange(childFragment);
+      const actualParent = childEl.parentNode;
+      const container = getFragmentContainer(childFragment);
+
+      for (const node of nodes) {
+        doUnmount(node.__redom_view || node, node, actualParent);
+      }
+
+      for (const node of nodes) {
+        container.appendChild(node);
+      }
+    }
+
+    return child;
   }
 
   if (childEl.parentNode) {
@@ -139,8 +336,16 @@ const shadowRootAvailable =
 
 function mount(parent, _child, before, replace) {
   let child = _child;
-  const parentEl = getEl(parent);
+  let parentEl = getEl(parent);
   const childEl = getEl(child);
+
+  const parentFragment = parentEl.__redom_fragment;
+
+  if (parentFragment) {
+    // mounting into a Fragment: operate on the node currently
+    // holding the fragment range and stay inside its markers
+    parentEl = getFragmentParent(parentFragment);
+  }
 
   if (child === childEl && childEl.__redom_view) {
     // try to look up the view if not provided
@@ -153,23 +358,62 @@ function mount(parent, _child, before, replace) {
 
   const wasMounted = childEl.__redom_mounted;
   const oldParent = childEl.parentNode;
+  const childFragment = childEl.__redom_fragment;
+
+  if (childFragment) {
+    // a Fragment mounts as its whole contiguous range
+    const nodes = getFragmentRange(childFragment);
+    const beforeEl =
+      before != null
+        ? getEl(before)
+        : parentFragment
+          ? parentFragment._end
+          : null;
+
+    if (wasMounted && oldParent !== parentEl) {
+      for (const node of nodes) {
+        doUnmount(getView(node), node, oldParent);
+      }
+    }
+
+    for (const node of nodes) {
+      parentEl.insertBefore(node, beforeEl);
+    }
+
+    if (replace && beforeEl) {
+      removeReplaced(parentEl, beforeEl);
+    }
+
+    for (const node of nodes) {
+      doMount(getView(node), node, parentEl, oldParent);
+    }
+
+    return child;
+  }
 
   if (wasMounted && oldParent !== parentEl) {
     doUnmount(child, childEl, oldParent);
   }
 
   if (before != null) {
+    const beforeEl = getEl(before);
+
     if (replace) {
-      const beforeEl = getEl(before);
+      if (beforeEl.__redom_fragment) {
+        parentEl.insertBefore(childEl, beforeEl);
+        removeReplaced(parentEl, beforeEl);
+      } else {
+        if (beforeEl.__redom_mounted) {
+          trigger(beforeEl, "onunmount");
+        }
 
-      if (beforeEl.__redom_mounted) {
-        trigger(beforeEl, "onunmount");
+        parentEl.replaceChild(childEl, beforeEl);
       }
-
-      parentEl.replaceChild(childEl, beforeEl);
     } else {
-      parentEl.insertBefore(childEl, getEl(before));
+      parentEl.insertBefore(childEl, beforeEl);
     }
+  } else if (parentFragment) {
+    parentEl.insertBefore(childEl, parentFragment._end);
   } else {
     parentEl.appendChild(childEl);
   }
@@ -177,6 +421,37 @@ function mount(parent, _child, before, replace) {
   doMount(child, childEl, parentEl, oldParent);
 
   return child;
+}
+
+function getView(node) {
+  return node.__redom_view || node;
+}
+
+// remove the node a `replace` mount swapped out, unmounting a whole
+// fragment range when the swapped out child is a Fragment
+function removeReplaced(parentEl, beforeEl) {
+  const beforeFragment = beforeEl.__redom_fragment;
+
+  if (beforeFragment) {
+    const nodes = getFragmentRange(beforeFragment);
+    const container = getFragmentContainer(beforeFragment);
+
+    for (const node of nodes) {
+      doUnmount(getView(node), node, parentEl);
+    }
+
+    for (const node of nodes) {
+      container.appendChild(node);
+    }
+
+    return;
+  }
+
+  if (beforeEl.__redom_mounted) {
+    trigger(beforeEl, "onunmount");
+  }
+
+  parentEl.removeChild(beforeEl);
 }
 
 function trigger(el, eventName) {
@@ -390,10 +665,6 @@ function setData(el, arg1, arg2) {
   }
 }
 
-function text(str) {
-  return document.createTextNode(str != null ? str : "");
-}
-
 function parseArgumentsInternal(element, args, initial) {
   for (const arg of args) {
     if (arg !== 0 && !arg) {
@@ -434,64 +705,6 @@ function dispatch(child, data, eventName = "redom") {
   const childEl = getEl(child);
   const event = new CustomEvent(eventName, { bubbles: true, detail: data });
   childEl.dispatchEvent(event);
-}
-
-function setChildren(parent, ...children) {
-  const parentEl = getEl(parent);
-  let current = traverse(parent, children, parentEl.firstChild);
-
-  while (current) {
-    const next = current.nextSibling;
-
-    unmount(parent, current);
-
-    current = next;
-  }
-}
-
-function traverse(parent, children, _current) {
-  let current = _current;
-
-  const childEls = Array(children.length);
-
-  for (let i = 0; i < children.length; i++) {
-    childEls[i] = children[i] && getEl(children[i]);
-  }
-
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-
-    if (!child) {
-      continue;
-    }
-
-    const childEl = childEls[i];
-
-    if (childEl === current) {
-      current = current.nextSibling;
-      continue;
-    }
-
-    if (isNode(childEl)) {
-      const next = current?.nextSibling;
-      const exists = child.__redom_index != null;
-      const replace = exists && next === childEls[i + 1];
-
-      mount(parent, child, current, replace);
-
-      if (replace) {
-        current = next;
-      }
-
-      continue;
-    }
-
-    if (child.length != null) {
-      current = traverse(parent, child, current);
-    }
-  }
-
-  return current;
 }
 
 function listPool(View, key, initData) {
@@ -771,4 +984,4 @@ function viewFactory(views, key) {
   };
 }
 
-export { List, ListPool, Place, Router, dispatch, el, h, html, list, listPool, mount, place, ref, router, s, setAttr, setChildren, setData, setStyle, setXlink, svg, text, unmount, viewFactory };
+export { Fragment, List, ListPool, Place, Router, dispatch, el, fragment, h, html, list, listPool, mount, place, ref, router, s, setAttr, setChildren, setData, setStyle, setXlink, svg, text, unmount, viewFactory };

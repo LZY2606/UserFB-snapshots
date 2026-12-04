@@ -1,4 +1,5 @@
 export { dispatch } from "./dispatch.js";
+export { fragment, Fragment } from "./fragment.js";
 export { el, h, html } from "./html.js";
 export { list, List } from "./list.js";
 export { listPool, ListPool } from "./listpool.js";

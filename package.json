@@ -28,7 +28,8 @@
     "postversion": "git push --tags",
     "prepublish": "npm run build && npm run minify && npm run test",
     "postpublish": "npm run dist",
-    "test": "node test/index.js"
+    "test": "node test/index.js",
+    "test:browser": "node test/browser.mjs"
   },
   "repository": {
     "type": "git",

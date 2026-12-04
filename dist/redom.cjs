@@ -181,13 +181,196 @@
     return html.bind.apply(html, [this].concat(args));
   };
 
+  function setChildren(parent) {
+    var parentEl = getEl(parent);
+    var parentFragment = parentEl.__redom_fragment;
+    var first;
+    var boundary = null;
+    if (parentFragment) {
+      // a Fragment holds its children between two marker nodes
+      getFragmentParent(parentFragment);
+      first = parentFragment.el.nextSibling;
+      boundary = parentFragment._end;
+    } else {
+      first = parentEl.firstChild;
+    }
+    for (var _len = arguments.length, children = new Array(_len > 1 ? _len - 1 : 0), _key = 1; _key < _len; _key++) {
+      children[_key - 1] = arguments[_key];
+    }
+    var current = traverse(parent, children, first, boundary);
+    while (current && current !== boundary) {
+      var next = getNextNode(current);
+      unmount(parent, current);
+      current = next;
+    }
+  }
+  function traverse(parent, children, _current, boundary) {
+    var current = _current;
+    var childEls = Array(children.length);
+    for (var i = 0; i < children.length; i++) {
+      childEls[i] = children[i] && getEl(children[i]);
+    }
+    for (var _i = 0; _i < children.length; _i++) {
+      var child = children[_i];
+      if (!child) {
+        continue;
+      }
+      var childEl = childEls[_i];
+      if (childEl === current) {
+        current = getNextNode(current);
+        continue;
+      }
+      if (isNode(childEl)) {
+        var atEnd = current == null || current === boundary;
+        var next = atEnd ? current : getNextNode(current);
+        var exists = child.__redom_index != null;
+        var replace = exists && next === childEls[_i + 1];
+        mount(parent, child, current, replace);
+        if (replace) {
+          current = next;
+        }
+        continue;
+      }
+      if (child.length != null) {
+        current = traverse(parent, child, current, boundary);
+      }
+    }
+    return current;
+  }
+
+  function text(str) {
+    return document.createTextNode(str != null ? str : "");
+  }
+
+  function fragment() {
+    for (var _len = arguments.length, children = new Array(_len), _key = 0; _key < _len; _key++) {
+      children[_key] = arguments[_key];
+    }
+    return _construct(Fragment, children);
+  }
+
+  // A multi-root component: its children live as a contiguous range of
+  // sibling nodes between two empty text markers, so no wrapper element
+  // is introduced into the document (and into your CSS).
+  //
+  // `this.el` is the leading marker, which keeps the component contract
+  // (`getEl`) intact, while mount / unmount / setChildren treat the whole
+  // range [el .. _end] as the component.
+  var Fragment = /*#__PURE__*/_createClass(function Fragment() {
+    _classCallCheck(this, Fragment);
+    var start = text("");
+    start.__redom_fragment = this;
+    start.__redom_view = this;
+    this.el = start;
+    this._end = text("");
+
+    // keep the range well-formed from the start: both markers
+    // share a parent (a detached container until mounted)
+    getFragmentParent(this);
+    for (var _len2 = arguments.length, children = new Array(_len2), _key2 = 0; _key2 < _len2; _key2++) {
+      children[_key2] = arguments[_key2];
+    }
+    if (children.length) {
+      setChildren.apply(undefined, [this].concat(children));
+    }
+  });
+
+  // all nodes of the fragment range, markers included
+  function getFragmentRange(frag) {
+    var nodes = [];
+    var end = frag._end;
+    var node = frag.el;
+    while (node) {
+      nodes.push(node);
+      if (node === end) {
+        break;
+      }
+      node = node.nextSibling;
+    }
+    return nodes;
+  }
+
+  // the node currently holding the fragment range: the real parent when
+  // mounted, a detached container while unmounted (so the range stays intact)
+  function getFragmentParent(frag) {
+    var start = frag.el;
+    var parent = start.parentNode;
+    if (!parent) {
+      parent = getFragmentContainer(frag);
+      if (start.parentNode !== parent) {
+        parent.appendChild(start);
+        parent.appendChild(frag._end);
+      }
+    }
+    return parent;
+  }
+
+  // detached container keeping an unmounted fragment's range together
+  function getFragmentContainer(frag) {
+    var container = frag._container;
+    if (!container) {
+      container = frag._container = document.createDocumentFragment();
+    }
+    return container;
+  }
+
+  // next sibling of a node, skipping over a whole fragment range
+  function getNextNode(node) {
+    if (!node) {
+      return null;
+    }
+    var frag = node.__redom_fragment;
+    return frag ? frag._end.nextSibling : node.nextSibling;
+  }
+
   function unmount(parent, _child) {
     var child = _child;
     var parentEl = getEl(parent);
     var childEl = getEl(child);
+    var parentFragment = parentEl.__redom_fragment;
+    if (parentFragment) {
+      // unmounting from a Fragment: operate on the node currently
+      // holding the fragment range
+      parentEl = getFragmentParent(parentFragment);
+    }
     if (child === childEl && childEl.__redom_view) {
       // try to look up the view if not provided
       child = childEl.__redom_view;
+    }
+    var childFragment = childEl.__redom_fragment;
+    if (childFragment) {
+      // a Fragment unmounts as its whole contiguous range, kept
+      // together in a detached container while unmounted
+      if (childEl.parentNode) {
+        var nodes = getFragmentRange(childFragment);
+        var actualParent = childEl.parentNode;
+        var container = getFragmentContainer(childFragment);
+        var _iterator = _createForOfIteratorHelper(nodes),
+          _step;
+        try {
+          for (_iterator.s(); !(_step = _iterator.n()).done;) {
+            var node = _step.value;
+            doUnmount(node.__redom_view || node, node, actualParent);
+          }
+        } catch (err) {
+          _iterator.e(err);
+        } finally {
+          _iterator.f();
+        }
+        var _iterator2 = _createForOfIteratorHelper(nodes),
+          _step2;
+        try {
+          for (_iterator2.s(); !(_step2 = _iterator2.n()).done;) {
+            var _node = _step2.value;
+            container.appendChild(_node);
+          }
+        } catch (err) {
+          _iterator2.e(err);
+        } finally {
+          _iterator2.f();
+        }
+      }
+      return child;
     }
     if (childEl.parentNode) {
       doUnmount(child, childEl, parentEl);
@@ -236,6 +419,12 @@
     var child = _child;
     var parentEl = getEl(parent);
     var childEl = getEl(child);
+    var parentFragment = parentEl.__redom_fragment;
+    if (parentFragment) {
+      // mounting into a Fragment: operate on the node currently
+      // holding the fragment range and stay inside its markers
+      parentEl = getFragmentParent(parentFragment);
+    }
     if (child === childEl && childEl.__redom_view) {
       // try to look up the view if not provided
       child = childEl.__redom_view;
@@ -245,24 +434,121 @@
     }
     var wasMounted = childEl.__redom_mounted;
     var oldParent = childEl.parentNode;
+    var childFragment = childEl.__redom_fragment;
+    if (childFragment) {
+      // a Fragment mounts as its whole contiguous range
+      var nodes = getFragmentRange(childFragment);
+      var beforeEl = before != null ? getEl(before) : parentFragment ? parentFragment._end : null;
+      if (wasMounted && oldParent !== parentEl) {
+        var _iterator = _createForOfIteratorHelper(nodes),
+          _step;
+        try {
+          for (_iterator.s(); !(_step = _iterator.n()).done;) {
+            var node = _step.value;
+            doUnmount(getView(node), node, oldParent);
+          }
+        } catch (err) {
+          _iterator.e(err);
+        } finally {
+          _iterator.f();
+        }
+      }
+      var _iterator2 = _createForOfIteratorHelper(nodes),
+        _step2;
+      try {
+        for (_iterator2.s(); !(_step2 = _iterator2.n()).done;) {
+          var _node = _step2.value;
+          parentEl.insertBefore(_node, beforeEl);
+        }
+      } catch (err) {
+        _iterator2.e(err);
+      } finally {
+        _iterator2.f();
+      }
+      if (replace && beforeEl) {
+        removeReplaced(parentEl, beforeEl);
+      }
+      var _iterator3 = _createForOfIteratorHelper(nodes),
+        _step3;
+      try {
+        for (_iterator3.s(); !(_step3 = _iterator3.n()).done;) {
+          var _node2 = _step3.value;
+          doMount(getView(_node2), _node2, parentEl, oldParent);
+        }
+      } catch (err) {
+        _iterator3.e(err);
+      } finally {
+        _iterator3.f();
+      }
+      return child;
+    }
     if (wasMounted && oldParent !== parentEl) {
       doUnmount(child, childEl, oldParent);
     }
     if (before != null) {
+      var _beforeEl = getEl(before);
       if (replace) {
-        var beforeEl = getEl(before);
-        if (beforeEl.__redom_mounted) {
-          trigger(beforeEl, "onunmount");
+        if (_beforeEl.__redom_fragment) {
+          parentEl.insertBefore(childEl, _beforeEl);
+          removeReplaced(parentEl, _beforeEl);
+        } else {
+          if (_beforeEl.__redom_mounted) {
+            trigger(_beforeEl, "onunmount");
+          }
+          parentEl.replaceChild(childEl, _beforeEl);
         }
-        parentEl.replaceChild(childEl, beforeEl);
       } else {
-        parentEl.insertBefore(childEl, getEl(before));
+        parentEl.insertBefore(childEl, _beforeEl);
       }
+    } else if (parentFragment) {
+      parentEl.insertBefore(childEl, parentFragment._end);
     } else {
       parentEl.appendChild(childEl);
     }
     doMount(child, childEl, parentEl, oldParent);
     return child;
+  }
+  function getView(node) {
+    return node.__redom_view || node;
+  }
+
+  // remove the node a `replace` mount swapped out, unmounting a whole
+  // fragment range when the swapped out child is a Fragment
+  function removeReplaced(parentEl, beforeEl) {
+    var beforeFragment = beforeEl.__redom_fragment;
+    if (beforeFragment) {
+      var nodes = getFragmentRange(beforeFragment);
+      var container = getFragmentContainer(beforeFragment);
+      var _iterator4 = _createForOfIteratorHelper(nodes),
+        _step4;
+      try {
+        for (_iterator4.s(); !(_step4 = _iterator4.n()).done;) {
+          var node = _step4.value;
+          doUnmount(getView(node), node, parentEl);
+        }
+      } catch (err) {
+        _iterator4.e(err);
+      } finally {
+        _iterator4.f();
+      }
+      var _iterator5 = _createForOfIteratorHelper(nodes),
+        _step5;
+      try {
+        for (_iterator5.s(); !(_step5 = _iterator5.n()).done;) {
+          var _node3 = _step5.value;
+          container.appendChild(_node3);
+        }
+      } catch (err) {
+        _iterator5.e(err);
+      } finally {
+        _iterator5.f();
+      }
+      return;
+    }
+    if (beforeEl.__redom_mounted) {
+      trigger(beforeEl, "onunmount");
+    }
+    parentEl.removeChild(beforeEl);
   }
   function trigger(el, eventName) {
     var _view$eventName;
@@ -300,11 +586,11 @@
     var hooks = childEl.__redom_lifecycle;
     var remount = parentEl === oldParent;
     var hooksFound = false;
-    var _iterator = _createForOfIteratorHelper(hookNames),
-      _step;
+    var _iterator6 = _createForOfIteratorHelper(hookNames),
+      _step6;
     try {
-      for (_iterator.s(); !(_step = _iterator.n()).done;) {
-        var hookName = _step.value;
+      for (_iterator6.s(); !(_step6 = _iterator6.n()).done;) {
+        var hookName = _step6.value;
         if (!remount) {
           // if already mounted, skip this phase
           if (child !== childEl) {
@@ -319,9 +605,9 @@
         }
       }
     } catch (err) {
-      _iterator.e(err);
+      _iterator6.e(err);
     } finally {
-      _iterator.f();
+      _iterator6.f();
     }
     if (!hooksFound) {
       childEl.__redom_lifecycle = {};
@@ -444,10 +730,6 @@
     }
   }
 
-  function text(str) {
-    return document.createTextNode(str != null ? str : "");
-  }
-
   function parseArgumentsInternal(element, args, initial) {
     var _iterator = _createForOfIteratorHelper(args),
       _step;
@@ -494,52 +776,6 @@
       detail: data
     });
     childEl.dispatchEvent(event);
-  }
-
-  function setChildren(parent) {
-    var parentEl = getEl(parent);
-    for (var _len = arguments.length, children = new Array(_len > 1 ? _len - 1 : 0), _key = 1; _key < _len; _key++) {
-      children[_key - 1] = arguments[_key];
-    }
-    var current = traverse(parent, children, parentEl.firstChild);
-    while (current) {
-      var next = current.nextSibling;
-      unmount(parent, current);
-      current = next;
-    }
-  }
-  function traverse(parent, children, _current) {
-    var current = _current;
-    var childEls = Array(children.length);
-    for (var i = 0; i < children.length; i++) {
-      childEls[i] = children[i] && getEl(children[i]);
-    }
-    for (var _i = 0; _i < children.length; _i++) {
-      var child = children[_i];
-      if (!child) {
-        continue;
-      }
-      var childEl = childEls[_i];
-      if (childEl === current) {
-        current = current.nextSibling;
-        continue;
-      }
-      if (isNode(childEl)) {
-        var _current2;
-        var next = (_current2 = current) === null || _current2 === undefined ? undefined : _current2.nextSibling;
-        var exists = child.__redom_index != null;
-        var replace = exists && next === childEls[_i + 1];
-        mount(parent, child, current, replace);
-        if (replace) {
-          current = next;
-        }
-        continue;
-      }
-      if (child.length != null) {
-        current = traverse(parent, child, current);
-      }
-    }
-    return current;
   }
 
   function listPool(View, key, initData) {
@@ -791,12 +1027,14 @@
     };
   }
 
+  exports.Fragment = Fragment;
   exports.List = List;
   exports.ListPool = ListPool;
   exports.Place = Place;
   exports.Router = Router;
   exports.dispatch = dispatch;
   exports.el = el;
+  exports.fragment = fragment;
   exports.h = h;
   exports.html = html;
   exports.list = list;

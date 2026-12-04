@@ -13,7 +13,7 @@ export type RedomQueryArgument = RedomQueryArgumentValue | RedomQueryArgumentVal
 export type RedomElQuery = string | Node | RedomComponentCreator;
 
 export interface RedomComponent {
-    el: HTMLElement | SVGElement | RedomComponent;
+    el: HTMLElement | SVGElement | Text | RedomComponent;
 
     update?(item: any, index: number, data: any, context?: any): void;
 
@@ -36,6 +36,18 @@ export class ListPool {
     constructor(View: RedomComponentConstructor, key?: string, initData?: any);
 
     update(data: any[], context?: any): void;
+}
+
+export class Fragment implements RedomComponent {
+    el: Text;
+
+    constructor(...children: RedomQueryArgument[]);
+
+    onmount?(): void;
+
+    onremount?(): void;
+
+    onunmount?(): void;
 }
 
 export class List implements RedomComponent {
@@ -151,6 +163,8 @@ export function el<Q extends RedomElQuery>(query: Q, ...args: RedomQueryArgument
 
 export function listPool(View: RedomComponentConstructor, key?: string, initData?: any): ListPool;
 export function list(parent: RedomQuery, View: RedomComponentConstructor, key?: string, initData?: any): List;
+
+export function fragment(...children: RedomQueryArgument[]): Fragment;
 
 export function mount<T extends HTMLElement>(parent: RedomElement, child: T, before?: RedomElement, replace?: boolean): T;
 export function mount(parent: RedomElement, child: RedomElement, before?: RedomElement, replace?: boolean): RedomElement;
