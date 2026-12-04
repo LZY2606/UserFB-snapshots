@@ -8,7 +8,7 @@ if [[ $mode == target ]]; then
   c++ -std=c++17 -O0 -w -I. -I3rdParty task_support/driver.c tests/display_dissolve.cpp .task-build/libruntime.a -o .task-build/target
 c++ -std=c++17 -O0 -w -I. -I3rdParty examples/display_dissolve.cpp .task-build/libruntime.a -o .task-build/dissolve-example
 .task-build/dissolve-example
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/display_dissolve_target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

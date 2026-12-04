@@ -29,6 +29,62 @@
 #include "../model/ArmatureData.h"
 
 DRAGONBONES_NAMESPACE_BEGIN
+
+/**
+ * - One render branch of a slot during an explicit display dissolve.
+ * The runtime evaluates the branch geometry in armature (skeleton) space and
+ * hands the adapter a self-owned copy of the vertices and triangle indices;
+ * the arrays never alias the per-frame deform buffers.
+ * @version DragonBones 5.6 (task extension: display dissolve)
+ * @language en_US
+ */
+/**
+ * - 插槽在显式换装渐隐过程中的一个绘制分支。
+ * 运行时在骨架坐标系内完成分支几何求值，交给适配器的顶点与三角形索引均为
+ * 分支自有的拷贝，不会借用下一帧会被改写的形变缓冲。
+ * @version DragonBones 5.6（任务扩展：换装渐隐）
+ * @language zh_CN
+ */
+struct SlotRenderBranch
+{
+    /**
+     * - The original DisplayData identity of this branch (shared ArmatureData cache).
+     */
+    const DisplayData* displayData;
+    /**
+     * - Current branch weight/alpha in [0, 1]; the adapter multiplies the branch color by it.
+     */
+    float alpha;
+    /**
+     * - Display type of the branch (Image or Mesh in this task scope).
+     */
+    DisplayType displayType;
+    /**
+     * - Associated texture data, may be nullptr for a textureless mesh.
+     */
+    const TextureData* texture;
+    /**
+     * - Armature-space vertex positions as interleaved x/y pairs, owned by the branch.
+     * For a mesh this is one position per mesh vertex; for an image it is the four quad corners.
+     */
+    std::vector<float> vertices;
+    /**
+     * - Triangle vertex indices into {@link #vertices}, three ints per triangle.
+     */
+    std::vector<int> triangles;
+    /**
+     * - Authored UV coordinates as interleaved u/v pairs in texture data space (optional).
+     */
+    std::vector<float> uvs;
+
+    SlotRenderBranch() :
+        displayData(nullptr),
+        alpha(1.0f),
+        displayType(DisplayType::Image),
+        texture(nullptr)
+    {}
+};
+
 /**
  * - The slot attached to the armature, controls the display status and properties of the display object.
  * A bone can contain multiple slots.
@@ -145,7 +201,8 @@ public:
     Slot() :
         _deformVertices(nullptr),
         _rawDisplay(nullptr),
-        _meshDisplay(nullptr)
+        _meshDisplay(nullptr),
+        _dissolveOrderSeed(0)
     {}
     virtual ~Slot() {};
 
@@ -206,6 +263,11 @@ public:
      * @internal
      */
     void update(int cacheFrameIndex);
+    /**
+     * @internal - Advance the explicit display-dissolve weights with the raw
+     * Armature::advanceTime argument (not scaled by Animation.timeScale).
+     */
+    void _advanceDissolve(float passedTime);
     /**
      * @private
      */
@@ -330,6 +392,55 @@ public:
         return _displayIndex;
     }
     void setDisplayIndex(int value);
+
+    /**
+     * - Start an explicit cross-dissolve from the currently visible branch weights to the
+     * given display index over `seconds` seconds.
+     * The slot's displayIndex points at `index` immediately on success; the target keeps
+     * receiving its own FFD timeline updates, while branches that leave keep a snapshot of
+     * their local deform and are re-skinned against the current bones every frame.
+     * `index == -1` selects the transparent target (no draw item).
+     * Time is counted from the non-negative argument of Armature::advanceTime and is not
+     * affected by Animation.timeScale.
+     * @param index - Display index in the slot display list, or -1 for transparent.
+     * @param seconds - Linear transition duration in seconds; 0 swaps immediately.
+     * @returns True when the request is valid and the transition was (re)started.
+     * @version DragonBones 5.6 (task extension: display dissolve)
+     * @language en_US
+     */
+    /**
+     * - 从当前可见的分支权重开始，在 `seconds` 秒内线性过渡到指定显示索引。
+     * 成功后插槽的 displayIndex 立即指向目标，目标继续接收属于它的 FFD 时间线；
+     * 离开的分支保存切换瞬间的局部形变快照，之后不再追随 FFD，但每帧仍按当前
+     * 骨骼重新蒙皮。`index == -1` 表示透明目标，不产生绘制项。
+     * 过渡时间按 Armature::advanceTime 的非负实参累计，不受 Animation.timeScale 影响。
+     * @param index - 插槽显示列表中的索引，-1 表示透明。
+     * @param seconds - 线性过渡时长（秒），0 表示立即换装。
+     * @returns 请求合法且过渡已（重新）启动时返回 true。
+     * @version DragonBones 5.6（任务扩展：换装渐隐）
+     * @language zh_CN
+     */
+    bool transitionToDisplay(int index, float seconds);
+
+    /**
+     * - Collect the render branches this slot currently wants drawn, in first-add order.
+     * Each branch owns its armature-space vertices and triangle indices; the call does not
+     * advance the animation. On failure `out` is left untouched.
+     * @param out - Receives the branches (cleared on success).
+     * @returns False when the slot is disposed/unavailable; otherwise true (possibly empty).
+     * @version DragonBones 5.6 (task extension: display dissolve)
+     * @language en_US
+     */
+    /**
+     * - 收集该插槽当前需要绘制的分支，按首次加入顺序输出。
+     * 每个分支持有自有的骨架空间顶点与三角形索引；本调用不推进动画。
+     * 失败时不修改 out。
+     * @param out - 接收分支（成功时先清空）。
+     * @returns 插槽已释放/不可用时返回 false；否则返回 true（可能为空）。
+     * @version DragonBones 5.6（任务扩展：换装渐隐）
+     * @language zh_CN
+     */
+    bool getRenderBranches(std::vector<SlotRenderBranch>& out) const;
 
     /**
      * - The slot name.
@@ -501,6 +612,81 @@ public:
     {
         return _parent;
     }
+
+private:
+    /**
+     * @internal - One tracked dissolve branch. Identity is the original DisplayData
+     * owned by the shared ArmatureData cache.
+     */
+    struct DissolveBranch
+    {
+        DisplayData* displayData;
+        int displayIndex;
+        float alpha;
+        int addOrder;
+        bool frozen;
+        // Owned copy of the runtime deform buffer at the moment the branch left the
+        // active display (per-vertex pairs for unskinned meshes, per-influence pairs
+        // for skinned meshes). Empty while the branch follows the live FFD timeline.
+        std::vector<float> deformSnapshot;
+        // Image quad descriptor captured with the existing pivot convention.
+        float pivotX;
+        float pivotY;
+        float quadWidth;
+        float quadHeight;
+
+        DissolveBranch() :
+            displayData(nullptr),
+            displayIndex(-1),
+            alpha(0.0f),
+            addOrder(0),
+            frozen(false),
+            pivotX(0.0f),
+            pivotY(0.0f),
+            quadWidth(0.0f),
+            quadHeight(0.0f)
+        {}
+    };
+
+    /**
+     * @internal - The active linear transition. Start weights are captured per branch
+     * identity at every transitionToDisplay call so re-calls restart from the weights
+     * currently visible.
+     */
+    struct DissolveTransition
+    {
+        bool active;
+        int targetIndex;
+        DisplayData* targetData; // nullptr means the transparent index -1 target.
+        float duration;
+        float elapsed;
+        std::vector<std::pair<DisplayData*, float>> fromWeights;
+
+        DissolveTransition() :
+            active(false),
+            targetIndex(-1),
+            targetData(nullptr),
+            duration(0.0f),
+            elapsed(0.0f)
+        {}
+    };
+
+    std::vector<DissolveBranch> _dissolveBranches;
+    DissolveTransition _dissolve;
+    int _dissolveOrderSeed;
+
+    DissolveBranch* _findDissolveBranch(DisplayData* displayData);
+    DisplayData* _resolveDissolveDisplay(int index) const;
+    int _dissolveDisplayCount() const;
+    bool _isDissolveSupported(const DisplayData* displayData) const;
+    void _resetDissolveState();
+    void _captureImageDescriptor(DissolveBranch& branch) const;
+    void _snapshotLiveDeform(DissolveBranch& branch);
+    void _settleDissolve();
+    Matrix _branchArmatureMatrix(const DissolveBranch& branch) const;
+    bool _evaluateDissolveBranch(const DissolveBranch& branch, SlotRenderBranch& out) const;
+    bool _evaluateImageBranch(const DissolveBranch& branch, SlotRenderBranch& out) const;
+    bool _evaluateMeshBranch(const DissolveBranch& branch, SlotRenderBranch& out) const;
 };
 
 DRAGONBONES_NAMESPACE_END

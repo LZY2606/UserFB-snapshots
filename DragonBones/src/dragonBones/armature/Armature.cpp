@@ -200,6 +200,13 @@ void Armature::advanceTime(float passedTime)
     // Update animation.
     _animation->advanceTime(passedTime);
 
+    // Advance explicit display-dissolve ramps with the raw Armature::advanceTime
+    // argument; this is intentionally not scaled by Animation.timeScale.
+    for (const auto slot : _slots)
+    {
+        slot->_advanceDissolve(passedTime);
+    }
+
     // Sort slots.
     if (_slotsDirty)
     {
