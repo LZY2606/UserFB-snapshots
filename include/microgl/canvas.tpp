@@ -1743,3 +1743,104 @@ void canvas<bitmap_type, options>::drawText(const char * text, microgl::text::bi
     updateClipRect(old.left, old.top, old.right, old.bottom);
 }
 
+
+// ============================ calligraphic nib stroke ============================
+
+template<typename bitmap_type, microgl::ints::uint8_t options>
+template<typename BlendMode, typename PorterDuff, typename number, typename Sampler>
+void canvas<bitmap_type, options>::drawNibStroke(const Sampler &sampler,
+                                                 const NibKnot *knots,
+                                                 unsigned knot_count,
+                                                 const matrix_3x3<number> &transform,
+                                                 double epsilon, opacity_t opacity,
+                                                 number left, number top,
+                                                 number right, number bottom) {
+    if (knot_count == 0) return;
+    if (!(right > left) || !(bottom > top))
+        throw std::invalid_argument("drawNibStroke: sampling rectangle must have positive size");
+
+    matrix_3x3<double> m;
+    for (unsigned i = 0; i < 9; ++i) m[i] = static_cast<double>(transform[i]);
+    // tessellate first: any illegal argument throws before a single pixel is touched
+    NibMesh mesh = tessellate_nib_stroke(knots, knot_count, m, epsilon);
+    if (mesh.empty()) return;
+
+    // inverse affine transform, device point -> user point
+    const double a00=m(0,0), a01=m(0,1), tx=m(0,2);
+    const double a10=m(1,0), a11=m(1,1), ty=m(1,2);
+    const double det=a00*a11-a01*a10;
+    const double ia00= a11/det, ia01=-a01/det;
+    const double ia10=-a10/det, ia11= a00/det;
+    const double itx=-(ia00*tx+ia01*ty);
+    const double ity=-(ia10*tx+ia11*ty);
+    const double rw=static_cast<double>(right-left);
+    const double rh=static_cast<double>(bottom-top);
+
+    // device pixel bounding box of the owned mesh
+    double minx=mesh.vertices[0].x, maxx=minx;
+    double miny=mesh.vertices[0].y, maxy=miny;
+    for (const auto &v : mesh.vertices) {
+        minx=std::min(minx, v.x); maxx=std::max(maxx, v.x);
+        miny=std::min(miny, v.y); maxy=std::max(maxy, v.y);
+    }
+    const rect clip = _window.clip_rect.intersect(_window.canvas_rect);
+    int x0=std::max(clip.left, static_cast<int>(std::floor(minx)));
+    int y0=std::max(clip.top,  static_cast<int>(std::floor(miny)));
+    int x1=std::min(clip.right-1,  static_cast<int>(std::ceil(maxx)));
+    int y1=std::min(clip.bottom-1, static_cast<int>(std::ceil(maxy)));
+    if (x1 < x0 || y1 < y0) return;
+
+    constexpr unsigned sub = 8;
+    constexpr unsigned samples = sub*sub;
+    constexpr microgl::precision_t uv_bits =
+            static_cast<microgl::precision_t>(microgl::precision::high);
+
+    for (int py=y0; py<=y1; ++py) {
+        for (int px=x0; px<=x1; ++px) {
+            double acc_r=0, acc_g=0, acc_b=0, acc_a=0;
+            unsigned covered=0;
+            for (unsigned sy=0; sy<sub; ++sy) {
+                const double dy=static_cast<double>(py)+(static_cast<double>(sy)+0.5)/sub;
+                for (unsigned sx=0; sx<sub; ++sx) {
+                    const double dx=static_cast<double>(px)+(static_cast<double>(sx)+0.5)/sub;
+                    if (!mesh.contains(dx, dy)) continue;
+                    ++covered;
+                    // inverse map the device sub-sample center into user space
+                    const double ux=ia00*dx+ia01*dy+itx;
+                    const double uy=ia10*dx+ia11*dy+ity;
+                    const double u=(ux-static_cast<double>(left))/rw;
+                    const double v=(uy-static_cast<double>(top))/rh;
+                    color_t src;
+                    const int u_fixed=microgl::math::to_fixed(u, uv_bits);
+                    const int v_fixed=microgl::math::to_fixed(v, uv_bits);
+                    sampler.sample(u_fixed, v_fixed, uv_bits, src);
+                    const double af=static_cast<double>(src.a)/255.0;
+                    // pre-multiply before averaging
+                    acc_r += static_cast<double>(src.r)*af;
+                    acc_g += static_cast<double>(src.g)*af;
+                    acc_b += static_cast<double>(src.b)*af;
+                    acc_a += af;
+                }
+            }
+            if (covered == 0) continue;
+            const double mean_a=acc_a/samples;
+            if (mean_a <= 0.0) continue;
+            // straight (un-pre-multiplied) average source color
+            const double straight_r=acc_r/acc_a;
+            const double straight_g=acc_g/acc_a;
+            const double straight_b=acc_b/acc_a;
+            auto to8=[](double z) {
+                return static_cast<microgl::channel_t>(
+                    std::min(255.0, std::max(0.0, std::floor(z+0.5))));
+            };
+            color_t averaged;
+            averaged.r=to8(straight_r);
+            averaged.g=to8(straight_g);
+            averaged.b=to8(straight_b);
+            averaged.a=to8(255.0*mean_a);
+            // opacity is applied a single time inside blendColor; overlapping
+            // triangles never deepen the ink because the union is tested once
+            blendColor<BlendMode, PorterDuff, 8>(averaged, px, py, opacity);
+        }
+    }
+}

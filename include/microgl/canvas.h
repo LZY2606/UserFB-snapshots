@@ -51,6 +51,7 @@
 #include "functions/distance.h"
 #include "clippers/cohen_sutherland_clipper.h"
 #include "clippers/homo_triangle_clipper.h"
+#include "nib_stroke.h"
 #include "text/bitmap_font.h"
 
 using namespace microtess::triangles;
@@ -1313,6 +1314,38 @@ public:
                       opacity_t opacity=255,
                       number2 u0=number2(0), number2 v0=number2(1),
                       number2 u1=number2(1), number2 v1=number2(0));
+
+    /**
+     * Draw a calligraphic nib stroke: the ink is the union of continuously
+     * moving ellipses described by NibKnots. coverage is evaluated with a
+     * regular 8x8 sub-sample grid per pixel; every covered sub-sample is
+     * sampled exactly once, transparent sources are pre-multiplied before
+     * averaging and opacity is applied a single time.
+     *
+     * @tparam BlendMode   Normal (default) or Multiply
+     * @tparam PorterDuff  FastSourceOverOnOpaque (default)
+     * @tparam number      matrix and rect number type
+     * @tparam Sampler     any microgl sampler
+     *
+     * @param sampler      source sampler
+     * @param knots        nib knots
+     * @param knot_count   number of knots (0 draws nothing)
+     * @param transform    invertible user->device affine matrix
+     * @param epsilon      positive device-space tolerance
+     * @param opacity      8 bit opacity [0..255]
+     * @param left,top,right,bottom user-space sampling rectangle (positive size);
+     *                     a device point p maps to normalized sampler coords
+     *                     ((p'.x-left)/(right-left), (p'.y-top)/(bottom-top))
+     *                     where p' is the inverse-transformed point
+     */
+    template<typename BlendMode=blendmode::Normal,
+            typename PorterDuff=porterduff::FastSourceOverOnOpaque,
+            typename number=float, typename Sampler>
+    void drawNibStroke(const Sampler &sampler,
+                       const NibKnot *knots, unsigned knot_count,
+                       const matrix_3x3<number> &transform,
+                       double epsilon, opacity_t opacity,
+                       number left, number top, number right, number bottom);
 
     /**
      * Draw Bitmap Fonts Text
