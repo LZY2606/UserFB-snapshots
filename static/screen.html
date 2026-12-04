@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>投屏端</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#eee;height:100vh;display:flex;flex-direction:column}
+  header,footer{padding:8px 16px;background:#1d1d1f;font-size:14px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  #frame{flex:1;border:0;background:#fff}
+  #empty{flex:1;display:none;align-items:center;justify-content:center;font-size:48px;color:#666}
+  #offline{position:fixed;top:0;left:0;right:0;background:#b00020;color:#fff;text-align:center;padding:6px;display:none;z-index:9}
+  #ackBtn{font-size:18px;padding:8px 20px;cursor:pointer}
+  .tag{background:#333;border-radius:4px;padding:2px 8px}
+</style>
+</head>
+<body>
+<div id="offline">连接已断开，正在重连…</div>
+<header>
+  <strong>投屏端</strong>
+  <span>文稿版本 <span class="tag" id="rev">-</span></span>
+  <span>当前页 <span class="tag" id="cur">-</span></span>
+  <span id="ackArea"></span>
+</header>
+<iframe id="frame" title="slide"></iframe>
+<div id="empty">（空文稿）</div>
+<footer id="foot">最后确认：无 · 待确认动作：无</footer>
+<script>
+// 投屏端只展示幻灯片与确认状态，从不请求备注接口。
+let state = null, ackTimer = null, acking = null, shownPage;
+const $ = id => document.getElementById(id);
+const es = new EventSource('/events');
+es.addEventListener('state', e => { state = JSON.parse(e.data); render(); });
+es.onopen  = () => { $('offline').style.display = 'none'; };
+es.onerror = () => { $('offline').style.display = 'block'; };
+
+function render() {
+  if (!state) return;
+  $('rev').textContent = state.revision;
+  $('cur').textContent = state.current || '(空)';
+  if (state.current !== shownPage) {
+    shownPage = state.current;
+    if (state.current) {
+      $('frame').style.display = 'block';
+      $('empty').style.display = 'none';
+      $('frame').src = '/slides/' + state.current + '.html';
+    } else {
+      $('frame').style.display = 'none';
+      $('empty').style.display = 'flex';
+    }
+  }
+  const head = state.pending[0];
+  const area = $('ackArea');
+  if (head) {
+    if (state.auto_ack) {
+      area.innerHTML = '<span class="tag">将在 ' + state.ack_delay_ms + 'ms 后自动确认：'
+        + head.action_id.slice(0, 8) + ' → ' + head.to_page + '</span>';
+    } else {
+      area.innerHTML = '';
+      const b = document.createElement('button');
+      b.id = 'ackBtn';
+      b.textContent = '确认翻到 ' + head.to_page + '（' + head.action_id.slice(0, 8) + '…）';
+      b.onclick = () => doAck(head.action_id);
+      area.appendChild(b);
+    }
+  } else {
+    area.innerHTML = '';
+  }
+  maybeAutoAck();
+  const lc = state.last_confirmed;
+  $('foot').textContent =
+    '最后确认：' + (lc ? lc.action_id.slice(0, 8) + '… → ' + lc.to_page : '无')
+    + ' · 待确认动作：' + (state.pending.length
+      ? state.pending.map(c => c.action_id.slice(0, 8) + '…(' + c.from_page + '→' + c.to_page + ')').join(', ')
+      : '无');
+}
+
+function maybeAutoAck() {
+  const head = state && state.pending[0];
+  if (!head || !state.auto_ack) return;
+  if (acking === head.action_id) return;
+  acking = head.action_id;
+  clearTimeout(ackTimer);
+  ackTimer = setTimeout(() => doAck(head.action_id), state.ack_delay_ms);
+}
+
+async function doAck(id) {
+  let ok = false;
+  try {
+    const r = await fetch('/api/ack', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({action_id: id})
+    });
+    ok = r.ok;
+  } catch (e) { /* 离线，稍后重试 */ }
+  if (!ok && acking === id) {
+    acking = null;
+    setTimeout(() => { if (state) maybeAutoAck(); }, 800);
+  }
+}
+</script>
+</body>
+</html>

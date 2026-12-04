@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>遥控端</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:12px;line-height:1.6}
+  #offline{background:#b00020;color:#fff;text-align:center;padding:6px;border-radius:6px;display:none}
+  header{display:flex;gap:12px;flex-wrap:wrap;font-size:14px;background:#f6f8fa;padding:8px 12px;border-radius:8px}
+  .tag{background:#e1e4e8;border-radius:4px;padding:1px 8px}
+  #noteBox{border:1px solid #d1a;color:#503;background:#fdf6ff;border-radius:8px;padding:8px 14px;margin:12px 0}
+  #noteBox h3{margin:4px 0;font-size:14px}
+  #note{white-space:pre-wrap;margin:4px 0}
+  #controls{display:flex;gap:12px;margin:12px 0}
+  #controls button{flex:1;font-size:22px;padding:14px 0;cursor:pointer}
+  #switched{color:#086e0b;font-weight:bold;min-height:1.5em}
+  ul{padding-left:18px;font-size:13px}
+  footer{font-size:13px;color:#555;border-top:1px solid #ddd;padding-top:8px;margin-top:12px}
+</style>
+</head>
+<body>
+<div id="offline">离线：指令已暂存，恢复网络后自动重发（同一动作 ID 不会重复翻页）</div>
+<header>
+  <strong>遥控端</strong>
+  <span>版本 <span class="tag" id="rev">-</span></span>
+  <span>已确认页 <span class="tag" id="cur">-</span></span>
+  <span>本地目标 <span class="tag" id="proj">-</span></span>
+</header>
+<div id="noteBox">
+  <h3>讲稿备注（仅遥控端可见，按稳定页 ID 绑定）</h3>
+  <p id="note">…</p>
+</div>
+<div id="controls">
+  <button id="prev">← 上一页</button>
+  <button id="next">下一页 →</button>
+</div>
+<div id="switched"></div>
+<h3>我的动作</h3>
+<ul id="outbox"></ul>
+<footer id="foot">最后确认：无 · 待确认动作：无</footer>
+<script>
+let state = null, outbox = [], localProjected = '', pumping = false, notePage;
+const $ = id => document.getElementById(id);
+
+function uuid() {
+  return (crypto.randomUUID) ? crypto.randomUUID()
+    : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+}
+function normalize(s) {
+  s.slides = s.slides || [];
+  s.pending = s.pending || [];
+  s.confirmed_ids = s.confirmed_ids || [];
+  return s;
+}
+
+const es = new EventSource('/events');
+es.addEventListener('state', e => { state = normalize(JSON.parse(e.data)); recompute(); render(); });
+es.onopen  = () => { $('offline').style.display = 'none'; pump(); };
+es.onerror = () => { $('offline').style.display = 'block'; };
+
+init();
+async function init() {
+  try {
+    const r = await fetch('/api/state');
+    if (r.ok) { state = normalize(await r.json()); recompute(); render(); }
+  } catch (e) { /* 离线时等待 SSE 恢复 */ }
+}
+
+function serverProjection() {
+  return state.pending.length ? state.pending[state.pending.length - 1].to_page : state.current;
+}
+// 本地目标 = 服务器投影 + 尚未被服务器接受的本地指令，保证连点多次时出发页连续。
+function recompute() {
+  let p = serverProjection();
+  for (const cmd of outbox) {
+    if (cmd._status === 'rejected') continue;
+    if (state.pending.some(x => x.action_id === cmd.action_id)) continue;
+    if (state.confirmed_ids.includes(cmd.action_id)) continue;
+    p = cmd.to_page;
+  }
+  localProjected = p;
+}
+function localTarget(from, op) {
+  const i = state.slides.indexOf(from);
+  if (i < 0) return null;
+  const j = op === 'next' ? i + 1 : i - 1;
+  return (j >= 0 && j < state.slides.length) ? state.slides[j] : null;
+}
+
+function send(op) {
+  if (!state) return;
+  const to = localTarget(localProjected, op);
+  if (to === null) { flash('没有更多页面'); return; }
+  const cmd = {
+    action_id: uuid(), revision: state.revision,
+    from_page: localProjected, op, to_page: to, _status: 'queued'
+  };
+  outbox.push(cmd);
+  localProjected = to;
+  render();
+  pump();
+}
+
+async function pump() {
+  if (pumping || !state) return;
+  pumping = true;
+  try {
+    for (const cmd of outbox) {
+      if (cmd._status !== 'queued') continue;
+      cmd._status = 'sending';
+      try {
+        const r = await fetch('/api/command', {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({
+            action_id: cmd.action_id, revision: cmd.revision,
+            from_page: cmd.from_page, op: cmd.op
+          })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (r.status === 200) {
+          cmd._status = 'sent'; // 含 duplicate：重发被去重，不多翻页
+        } else if (r.status === 409) {
+          cmd._status = 'rejected';
+          cmd._error = body.error === 'stale_revision'
+            ? '版本过旧，请等待同步（当前版本 ' + body.revision + '）'
+            : (body.error || '冲突');
+        } else {
+          cmd._status = 'queued'; // 503 断线等，稍后重试
+        }
+      } catch (e) {
+        cmd._status = 'queued';
+      }
+    }
+  } finally { pumping = false; }
+  render();
+}
+setInterval(pump, 1500);
+
+function cmdStatus(cmd) {
+  if (state.confirmed_ids.includes(cmd.action_id)) return '已确认 ✓';
+  if (state.pending.some(x => x.action_id === cmd.action_id)) return '待确认…';
+  if (cmd._status === 'rejected') return '已拒绝：' + cmd._error;
+  return '待发送/重试中';
+}
+
+async function render() {
+  if (!state) return;
+  $('rev').textContent = state.revision;
+  $('cur').textContent = state.current || '(空)';
+  $('proj').textContent = localProjected || '(空)';
+  $('prev').disabled = $('next').disabled = !state.slides.length;
+
+  // 备注按当前确认页的稳定页 ID 加载
+  if (state.current !== notePage) {
+    notePage = state.current;
+    if (!state.current) {
+      $('note').textContent = '（空文稿，无备注）';
+    } else {
+      try {
+        const r = await fetch('/api/note?page=' + encodeURIComponent(state.current));
+        if (r.ok) {
+          const b = await r.json();
+          if (notePage === b.page) $('note').textContent = b.note;
+        } else {
+          $('note').textContent = '（本页无备注）';
+        }
+      } catch (e) {
+        $('note').textContent = '（离线，备注待加载）';
+        notePage = undefined;
+      }
+    }
+  }
+
+  const lc = state.last_confirmed;
+  $('switched').textContent =
+    (lc && outbox.some(c => c.action_id === lc.action_id))
+      ? '投屏端已确认：已切换到 ' + lc.to_page : '';
+
+  $('outbox').innerHTML = outbox.map(c =>
+    '<li>' + c.action_id.slice(0, 8) + '… ' + c.op + ' ' + c.from_page + '→' + c.to_page
+    + '（版本 ' + c.revision + '） — ' + cmdStatus(c) + '</li>').join('');
+  $('foot').textContent =
+    '最后确认：' + (lc ? lc.action_id.slice(0, 8) + '… → ' + lc.to_page : '无')
+    + ' · 待确认动作：' + (state.pending.length
+      ? state.pending.map(c => c.action_id.slice(0, 8) + '…').join(', ') : '无');
+}
+
+$('prev').onclick = () => send('prev');
+$('next').onclick = () => send('next');
+function flash(msg) {
+  $('switched').textContent = msg;
+  setTimeout(() => { if (state) render(); }, 1500);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>控制面板</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:12px;line-height:1.6}
+  section{border:1px solid #ddd;border-radius:8px;padding:8px 16px;margin:12px 0}
+  button{cursor:pointer;padding:6px 14px;margin:4px 4px 4px 0}
+  pre{background:#f6f8fa;padding:8px;border-radius:6px;font-size:12px;overflow:auto}
+  #netState{font-size:13px;color:#555}
+</style>
+</head>
+<body>
+<h2>控制面板（模拟讲师操作）</h2>
+<section>
+  <h3>网络</h3>
+  <button id="netBtn">…</button>
+  <span id="netState"></span>
+</section>
+<section>
+  <h3>投屏端确认方式</h3>
+  <label><input type="checkbox" id="autoAck"> 自动确认</label>
+  <label>延迟 <input type="number" id="delay" min="0" step="100" style="width:90px"> 毫秒</label>
+  <button id="applyAck">应用</button>
+</section>
+<section>
+  <h3>文稿换版</h3>
+  <div id="decks"></div>
+  <input id="custom" placeholder="自定义页序，如 a,c,d" style="width:200px">
+  <button id="applyCustom">应用自定义版本</button>
+</section>
+<section>
+  <h3>服务器状态（每秒刷新）</h3>
+  <pre id="state">…</pre>
+</section>
+<script>
+let state = null;
+const $ = id => document.getElementById(id);
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/state');
+    state = await r.json();
+    render();
+  } catch (e) {
+    $('state').textContent = '无法连接服务器';
+  }
+}
+
+function render() {
+  $('netBtn').textContent = state.network_up ? '断开网络（模拟断线）' : '恢复网络';
+  $('netState').textContent = state.network_up
+    ? '网络正常' : '已断线：投屏/遥控的 SSE、指令、确认、备注接口均已关闭';
+  if (document.activeElement !== $('delay') && document.activeElement !== $('autoAck')) {
+    $('autoAck').checked = state.auto_ack;
+    $('delay').value = state.ack_delay_ms;
+  }
+  $('state').textContent = JSON.stringify({
+    版本: state.revision,
+    页序: state.slides,
+    最后确认页: state.current,
+    待确认动作: state.pending,
+    最后确认动作: state.last_confirmed
+  }, null, 2);
+}
+
+async function postSettings(s) {
+  await fetch('/api/settings', {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(s)
+  });
+}
+$('netBtn').onclick = async () => {
+  await postSettings({network_up: !state.network_up, auto_ack: state.auto_ack, ack_delay_ms: state.ack_delay_ms});
+  refresh();
+};
+$('applyAck').onclick = async () => {
+  await postSettings({network_up: state.network_up, auto_ack: $('autoAck').checked, ack_delay_ms: +$('delay').value || 0});
+  refresh();
+};
+
+async function loadDecks() {
+  const r = await fetch('/api/decks');
+  const b = await r.json();
+  $('decks').innerHTML = '';
+  for (const d of b.decks) {
+    const btn = document.createElement('button');
+    btn.textContent = d.name + '（[' + d.slides.join(', ') + ']）';
+    btn.onclick = async () => {
+      await fetch('/api/deck', {
+        method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({slides: d.slides})
+      });
+      refresh();
+    };
+    $('decks').appendChild(btn);
+  }
+}
+$('applyCustom').onclick = async () => {
+  const slides = $('custom').value.split(',').map(s => s.trim()).filter(Boolean);
+  await fetch('/api/deck', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({slides})
+  });
+  refresh();
+};
+
+loadDecks();
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
