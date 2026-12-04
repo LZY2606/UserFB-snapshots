@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "seen": [
+          "e1",
+          "e2"
+        ],
+        "clear_pending": true,
+        "new_event": "e3"
+      },
+      "expected": "清除e1/e2后，e3仍未读可见"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "action": "a1",
+        "events": [
+          "execute",
+          "reply-lost",
+          "retry:a1"
+        ]
+      },
+      "expected": "动作效果一次，返回同一回执"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "toast_closed": "e1",
+        "persistent": "e1"
+      },
+      "expected": "持久通知不因此变已读"
+    }
+  ]
+}
