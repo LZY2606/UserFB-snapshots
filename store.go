@@ -69,6 +69,14 @@ func NewCookieStore(keyPairs ...[]byte) *CookieStore {
 type CookieStore struct {
 	Codecs  []securecookie.Codec
 	Options *Options // default configuration
+
+	// shardEnabled must be switched on explicitly with EnableSharding.
+	// When false the store behaves exactly as the legacy single-cookie
+	// implementation.
+	shardEnabled bool
+	// shardBudget is the maximum on-the-wire "name=value" size in bytes for
+	// any single cookie emitted while sharding.
+	shardBudget int
 }
 
 // Get returns a session for the given name after adding it to the registry.
@@ -92,18 +100,15 @@ func (s *CookieStore) New(r *http.Request, name string) (*Session, error) {
 	opts := *s.Options
 	session.Options = &opts
 	session.IsNew = true
-	var err error
-	if c, errCookie := r.Cookie(name); errCookie == nil {
-		err = securecookie.DecodeMulti(name, c.Value, &session.Values,
-			s.Codecs...)
-		if err == nil {
-			session.IsNew = false
-		}
-	}
+	err := s.loadSession(r, name, session)
 	return session, err
 }
 
 // Save adds a single session to the response.
+//
+// When sharding is enabled, a value that does not fit the configured cookie
+// budget is split into authenticated fragment cookies; otherwise the session
+// is written as a single legacy cookie.
 func (s *CookieStore) Save(r *http.Request, w http.ResponseWriter,
 	session *Session) error {
 	encoded, err := securecookie.EncodeMulti(session.Name(), session.Values,
@@ -111,8 +116,11 @@ func (s *CookieStore) Save(r *http.Request, w http.ResponseWriter,
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
-	return nil
+	if !s.shardEnabled {
+		http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
+		return nil
+	}
+	return s.saveSharded(r, w, session, encoded)
 }
 
 // MaxAge sets the maximum age for the store and the underlying cookie

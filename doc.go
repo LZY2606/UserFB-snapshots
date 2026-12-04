@@ -203,5 +203,49 @@ at once: it's sessions.Save(). Here's an example:
 
 This is possible because when we call Get() from a session store, it adds the
 session to a common registry. Save() uses it to save all registered sessions.
+
+# Sharding large cookie sessions
+
+A CookieStore writes one signed cookie, which browsers traditionally limit to
+about 4096 bytes. To keep using only cookies for larger sessions, enable
+sharding explicitly on the store; the Get/Save API does not change and no
+server-side storage is required:
+
+	store := sessions.NewCookieStore(authKey)
+	// Pass 0 for sessions.DefaultShardCookieBudget (3072). The argument is the
+	// maximum on-the-wire size, in bytes, of any single emitted cookie.
+	if err := store.EnableSharding(0); err != nil {
+		// handle error
+	}
+
+When enabled, Save still produces a single fully signed securecookie value.
+If it fits the configured budget it is stored as the ordinary single cookie;
+otherwise the value is split into fragment cookies named "session#0",
+"session#1", and so on. Each fragment is itself a securecookie encoding of an
+envelope holding a random generation id, the fragment index, the total number
+of fragments and one chunk of the encoded session.
+
+On read the whole fragment group is validated before anything is accepted:
+all fragments must share one generation and one total, the present indices
+must be exactly 0..total-1, and each envelope index must match its cookie
+name. A missing, duplicated or tampered fragment, or a group whose fragments
+come from different saves, rejects the entire group. The fragments are then
+reassembled and the original whole-value HMAC is verified again.
+
+Selection order never bypasses validation. If fragment cookies are present
+the sharded path is used and a broken group is an error even if a valid legacy
+single cookie is also sent, so an attacker cannot force a downgrade to a stale
+session. When no fragment is present, the legacy single cookie is decoded as
+before, which keeps pre-sharding cookies readable. Key rotation through
+multiple codecs applies to both the fragment envelopes and the reassembled
+value.
+
+Deleting a session (Options.MaxAge = -1) expires the legacy cookie and every
+fragment; when a session shrinks, or an earlier save used more fragments, the
+surplus fragment cookies are expired with the same Path, Domain, SameSite,
+Secure and HttpOnly options. The byte budget counts len(name)+1+len(value)
+for each cookie and must be between 256 and 4096; at most 100 fragments are
+emitted per save. See the README for a capacity table and the overhead
+breakdown.
 */
 package sessions

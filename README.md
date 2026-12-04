@@ -64,6 +64,102 @@ And finally we call `session.Save()` to save the session in the response.
 
 More examples are available at [package documentation](https://pkg.go.dev/github.com/gorilla/sessions).
 
+## Cookie sharding for large sessions
+
+A `CookieStore` normally writes one signed cookie, and browsers traditionally
+cap a single cookie at about 4096 bytes. Sharding is an **explicit, opt-in**
+mode that keeps the same `Get`/`Save` API but splits an oversized encoded
+session across several smaller cookies. No server-side storage is added.
+
+```go
+store := sessions.NewCookieStore(authKey)
+
+// 0 means sessions.DefaultShardCookieBudget (3072). The value is the maximum
+// on-the-wire size, in bytes, of any single emitted cookie.
+if err := store.EnableSharding(0); err != nil {
+    log.Fatal(err)
+}
+```
+
+When enabled, `Save` still produces one fully signed securecookie value. If
+that value fits the budget it is written as the ordinary single cookie. If it
+does not, it is cut into fragments stored in cookies named
+`session-name#0`, `session-name#1`, ... Every fragment is wrapped in its own
+authenticated envelope carrying:
+
+- a random **generation** id shared by all fragments of that save,
+- the fragment **index** and the **total** number of fragments,
+- one chunk of the encoded session.
+
+On read, the store only accepts a group whose fragments share one generation
+and one total, whose indices are exactly `0..total-1`, and whose names match
+their envelope indices. A missing fragment, a duplicate, fragments mixed from
+two saves, a bad signature or an index/name mismatch rejects the **whole**
+group — a valid prefix is never accepted on its own. The fragments are then
+reassembled and the original whole-value HMAC is verified a second time, so a
+group stitched from individually valid fragments of different saves still
+fails.
+
+### Read order, key rotation and compatibility
+
+1. If any fragment cookie is present, the sharded path is taken. A broken
+   group is an error even when a valid legacy single cookie is also sent: the
+   store never silently downgrades, which would let an attacker force a stale
+   session.
+2. If no fragment is present, the legacy single cookie is decoded exactly as
+   before. Old, non-sharded cookies therefore keep working after sharding is
+   enabled, and small sessions never change wire format.
+3. Both the fragment envelopes and the reassembled value are validated with
+   `DecodeMulti`, so key rotation works unchanged: codecs are tried in order
+   and old keys still validate existing fragments.
+
+Deleting a session (`Options.MaxAge = -1`) expires the legacy cookie and
+**every** fragment. When a session shrinks back to one cookie, or an older
+generation used more fragments, the surplus fragment cookies are expired.
+All fragments and all expiration cookies reuse the same `Path`, `Domain`,
+`SameSite`, `Secure` and `HttpOnly` options.
+
+### Capacity calculation
+
+The budget counts the complete on-the-wire pair of each cookie:
+
+```
+cookie size = len(name) + 1 + len(value)   // the "name=value" bytes
+```
+
+Two encoding layers apply, both inherited from `securecookie` (gob, then
+base64url at 4/3, then an HMAC):
+
+- the whole session becomes one encoded value of roughly **1.8–1.95×** its
+  gob payload for typical string data;
+- each fragment envelope adds a fixed **~208 bytes** of value overhead and
+  grows at about **1.8 bytes on the wire per payload byte**.
+
+The store binary-searches the largest chunk that fits each envelope and runs
+a verification re-encoding pass, so the exact fragment count is computed
+rather than guessed. Measured with a hash-key-only store and a string payload
+(one gob value, different data shapes produce different gob sizes):
+
+| gob payload | budget 3072: cookies / largest cookie | budget 4096: cookies / largest cookie |
+|-------------|----------------------------------------|----------------------------------------|
+| 500 B       | 1 / 1048 B                             | 1 / 1048 B                             |
+| 1000 B      | 1 / 1940 B                             | 1 / 1940 B                             |
+| 1500 B      | 1 / 2824 B                             | 1 / 2824 B                             |
+| 2000 B      | 3 / 3066 B                             | 1 / 3716 B                             |
+| 3000 B      | 4 / 3066 B                             | 3 / 4090 B                             |
+| 4000 B      | 5 / 3066 B                             | 4 / 4090 B                             |
+| 6000 B      | 7 / 3066 B                             | 5 / 4090 B                             |
+| 8000 B      | 10 / 3066 B                            | 7 / 4090 B                             |
+
+Bounds and practical limits:
+
+- the budget must be between 256 and 4096 bytes (`DefaultShardCookieBudget`
+  is 3072); a single securecookie value cannot exceed 4096 bytes,
+- at most 100 fragments are emitted for one save,
+- browsers also cap the **total** `Cookie` header and the number of cookies
+  per domain (often ~50–180), so sharding raises the ceiling substantially
+  but is not unlimited.
+
 ## Store Implementations
 
 Other implementations of the `sessions.Store` interface:
