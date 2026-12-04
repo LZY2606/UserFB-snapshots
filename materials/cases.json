@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "select": "parent:p",
+        "children_pending": true,
+        "reply_children": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": "a、b到达后继承选择，加载前显示未知范围"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "selected": "p",
+        "excluded": "p/a",
+        "new_child": "p/b"
+      },
+      "expected": "a不选，b选；p为部分选"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "node": "x",
+        "move": [
+          "p",
+          "q"
+        ],
+        "reply_from_old_parent": "p@old"
+      },
+      "expected": "按q的新祖先意图求值，旧回复不重挂x"
+    }
+  ]
+}
