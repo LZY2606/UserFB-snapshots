@@ -19,6 +19,14 @@ type Context struct {
 	index    int                    // the index of the currently executing handler in handlers
 	handlers []Handler              // the handlers associated with the current route
 	writer   DataWriter
+
+	// request-scoped resource state; reset on every init so pooled contexts
+	// never expose a previous request's cache, closed marks or resolve chain.
+	scopeResources map[string]*scopedResource // resources successfully constructed during this request
+	scopeOrder     []string                   // construction order, used for reverse-order release
+	scopeResolving []string                   // names currently being constructed (cycle detection)
+	scopeClosed    map[string]bool            // names already released
+	committed      bool                       // whether the final response has been committed
 }
 
 // NewContext creates a new Context object with the given response, request, and the handlers.
@@ -171,6 +179,7 @@ func (c *Context) Read(data interface{}) error {
 // The method calls the data writer set via SetDataWriter() to do the actual writing.
 // By default, the DefaultDataWriter will be used.
 func (c *Context) Write(data interface{}) error {
+	c.markCommitted()
 	return c.writer.Write(c.Response, data)
 }
 
@@ -178,7 +187,36 @@ func (c *Context) Write(data interface{}) error {
 // See Write() for details on how data is written to response.
 func (c *Context) WriteWithStatus(data interface{}, statusCode int) error {
 	c.Response.WriteHeader(statusCode)
+	c.markCommitted()
 	return c.Write(data)
+}
+
+// ResponseCommitted reports whether the final response has already been
+// committed for this request. It tracks the first terminal write made through
+// Write, WriteWithStatus or a direct call to Context.Response.Write/WriteHeader.
+// Once committed, error handling can no longer alter the status, headers or
+// body: writes attempted during error handling are isolated and discarded.
+func (c *Context) ResponseCommitted() bool {
+	return c.committed
+}
+
+// markCommitted flips the commitment flag. The flag is set the first time the
+// response becomes terminal, either here or through the tracking response writer.
+func (c *Context) markCommitted() {
+	c.committed = true
+}
+
+// isolateResponse swaps the response writer for one that discards every write.
+// It is used while handling an error after the response has already been
+// committed, so callbacks and the default error exit cannot mutate the reply
+// that is already on the wire. The original writer is restored by the returned
+// cleanup function.
+func (c *Context) isolateResponse() func() {
+	original := c.Response
+	// A fresh, empty header map ensures the committed response's headers cannot
+	// be mutated either; all writes, including header changes, are discarded.
+	c.Response = &discardResponseWriter{header: make(http.Header)}
+	return func() { c.Response = original }
 }
 
 // SetDataWriter sets the data writer that will be used by Write().
@@ -189,11 +227,19 @@ func (c *Context) SetDataWriter(writer DataWriter) {
 
 // init sets the request and response of the context and resets all other properties.
 func (c *Context) init(response http.ResponseWriter, request *http.Request) {
-	c.Response = response
+	// Wrap the writer so direct calls to Response.Write/WriteHeader are also
+	// tracked as terminal responses. Every request gets a fresh wrapper.
+	c.Response = &commitTrackingWriter{ResponseWriter: response, context: c}
 	c.Request = request
 	c.data = nil
 	c.index = -1
 	c.writer = DefaultDataWriter
+
+	c.scopeResources = nil
+	c.scopeOrder = nil
+	c.scopeResolving = nil
+	c.scopeClosed = nil
+	c.committed = false
 }
 
 func getContentType(req *http.Request) string {

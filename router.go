@@ -22,13 +22,23 @@ type (
 		RouteGroup
 		IgnoreTrailingSlash bool // whether to ignore trailing slashes in the end of the request URL
 		UseEscapedPath      bool // whether to use encoded URL instead of decoded URL to match routes
-		pool                sync.Pool
-		routes              []*Route
-		namedRoutes         map[string]*Route
-		stores              map[string]routeStore
-		maxParams           int
-		notFound            []Handler
-		notFoundHandlers    []Handler
+		// ScopeErrorHandler, when set, receives every error produced by the handler
+		// chain and every resource release error, in the order they are produced.
+		// Returning nil means the error has been handled. Returning a non-nil error
+		// sends that error through the default error response without invoking the
+		// callback again. The callback may call Context.Resolve: resources that are
+		// still alive return their existing instances, new resources can be created
+		// and are released before the remaining resources, and released resources
+		// cannot be resurrected.
+		ScopeErrorHandler func(*Context, error) error
+		pool              sync.Pool
+		routes            []*Route
+		namedRoutes       map[string]*Route
+		stores            map[string]routeStore
+		scopeFactories    map[string]ScopeFactory
+		maxParams         int
+		notFound          []Handler
+		notFoundHandlers  []Handler
 	}
 
 	// routeStore stores route paths and the corresponding handlers.
@@ -82,10 +92,59 @@ func (r *Router) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	} else {
 		c.handlers, c.pnames = r.find(req.Method, r.normalizeRequestPath(req.URL.Path), c.pvalues)
 	}
-	if err := c.Next(); err != nil {
-		r.handleError(c, err)
-	}
+	r.serveWithScope(c)
 	r.pool.Put(c)
+}
+
+// serveWithScope runs the handler chain and the request-scope shutdown around it.
+// Resources stay alive until this method returns rather than until a single
+// Next() call returns, so nested middleware can still use them after Next().
+// Handler errors (including Abort, 404/405 and ordinary handler errors) and
+// release errors all go through the same shutdown and error-handling process.
+func (r *Router) serveWithScope(c *Context) {
+	chainErr := c.Next()
+	if chainErr != nil {
+		r.dispatchScopeError(c, chainErr)
+	}
+
+	// Release one resource at a time in reverse construction order. A failing
+	// release does not stop the drain: its error is handled first, and any
+	// resource the error handler creates is pushed onto the stack and released
+	// before the remaining resources of the original stack.
+	for {
+		resource, ok := c.nextScopedResource()
+		if !ok {
+			return
+		}
+		if resource == nil || resource.release == nil {
+			continue
+		}
+		if err := resource.release(); err != nil {
+			r.dispatchScopeError(c, err)
+		}
+	}
+}
+
+// dispatchScopeError routes one error to the configured ScopeErrorHandler.
+// If no callback is configured, or the callback itself returns an error, the
+// error is rendered with the default error response. The callback is never
+// invoked for an error it produced itself.
+//
+// When the response has already been committed, the callback still runs and may
+// resolve resources, but every write it (or the default error exit) attempts is
+// isolated and discarded so the response already on the wire stays unchanged.
+func (r *Router) dispatchScopeError(c *Context, err error) {
+	if c.ResponseCommitted() {
+		restore := c.isolateResponse()
+		defer restore()
+	}
+	if r.ScopeErrorHandler == nil {
+		r.handleError(c, err)
+		return
+	}
+	if cbErr := r.ScopeErrorHandler(c, err); cbErr != nil {
+		r.handleError(c, cbErr)
+	}
 }
 
 // Route returns the named route.
