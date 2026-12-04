@@ -64,6 +64,10 @@ type TableCell struct {
 	// on selectable cells.
 	Clicked func() bool
 
+	// The span of this cell in logical rows and columns when the table uses
+	// span layout (see Table.SetSpanColumns). Zero values are treated as 1.
+	spanRows, spanColumns int
+
 	// The position and width of the cell the last time table was drawn.
 	x, y, width int
 }
@@ -218,6 +222,21 @@ func (c *TableCell) GetLastPosition() (x, y, width int) {
 // cells, if the function returns "true", the "selected" event is not fired.
 func (c *TableCell) SetClickedFunc(clicked func() bool) *TableCell {
 	c.Clicked = clicked
+	return c
+}
+
+// SetSpan sets the number of logical rows and columns this cell occupies when
+// the table is in span layout mode (see [Table.SetSpanColumns]). The cell is
+// the anchor of the merged rectangle and its text is wrapped across the full
+// width of the covered columns. Positions covered by the span are no longer
+// drawn as separate cells but their original cell content stays in the
+// [TableContent] and becomes visible again when span layout is disabled.
+//
+// If SetSpan is never called, the cell spans 1×1. The caller guarantees that
+// the span sizes are positive, that the rectangle stays within the table, and
+// that spans do not overlap.
+func (c *TableCell) SetSpan(rows, columns int) *TableCell {
+	c.spanRows, c.spanColumns = rows, columns
 	return c
 }
 
@@ -533,6 +552,18 @@ type Table struct {
 	// An optional function which gets called when the user presses Escape, Tab,
 	// or Backtab. Also when the user presses Enter if nothing is selectable.
 	done func(key tcell.Key)
+
+	// When non-nil, span layout is enabled. The slice gives the fixed text
+	// width of each logical column; its length is the logical column count.
+	spanWidths []int
+
+	// The layout model computed during the most recent span draw (or on demand
+	// for hit testing). Nil when span layout is disabled.
+	span *spanModel
+
+	// The logical column kept for vertical movement in span mode, determined
+	// by the most recent horizontal move or mouse click.
+	spanTargetColumn int
 }
 
 // NewTable returns a new [Table].
@@ -647,6 +678,15 @@ func (t *Table) GetSelection() (row, column int) {
 // is available (even if the selection ends up being the same as before and even
 // if cells are not selectable).
 func (t *Table) Select(row, column int) *Table {
+	if t.spanWidths != nil {
+		m := t.span
+		if m == nil {
+			m = t.buildSpanModel()
+		}
+		if ar, ac, ok := m.normalizeAnchor(row, column); ok {
+			row, column = ar, ac
+		}
+	}
 	t.selectedRow, t.selectedColumn = row, column
 	t.clampToSelection = true
 	if t.selectionChanged != nil {
@@ -683,6 +723,36 @@ func (t *Table) GetOffset() (row, column int) {
 // default TableContent data structure.
 func (t *Table) SetEvaluateAllRows(all bool) *Table {
 	t.evaluateAllRows = all
+	return t
+}
+
+// SetSpanColumns enables or disables the optional span layout. Pass a non-empty
+// slice of positive integers to enable it: the slice length defines the number
+// of logical columns and each value is the fixed text width (in screen cells)
+// of that logical column. Row count still comes from the [TableContent] and all
+// cells are still provided by the content; [TableCell.SetSpan] declares
+// row/column spans on anchor cells.
+//
+// In span layout the table always draws its grid: one separator cell between
+// adjacent logical columns/rows and one outer frame cell. Separator lines
+// inside a span are omitted and their space is used by the anchor's wrapped
+// text. Column widths and wrapping are computed once for the full logical
+// table and are unaffected by the screen size; resizing only changes
+// clipping. Fixed rows/columns and offsets are still counted in logical
+// rows/columns and spans may cross the frozen boundaries or the scroll
+// origin.
+//
+// Pass nil (or an empty slice) to restore the original table layout. The
+// original cells, including those covered by spans, remain in the content
+// and are rendered by the ordinary layout again.
+func (t *Table) SetSpanColumns(widths []int) *Table {
+	if len(widths) == 0 {
+		t.spanWidths = nil
+	} else {
+		t.spanWidths = append([]int(nil), widths...)
+	}
+	t.span = nil
+	t.spanTargetColumn = 0
 	return t
 }
 
@@ -796,6 +866,11 @@ func (t *Table) GetColumnCount() int {
 // The layout of the table when it was last drawn is used so if anything has
 // changed in the meantime, the results may not be reliable.
 func (t *Table) CellAt(x, y int) (row, column int) {
+	if t.spanWidths != nil {
+		row, column, _ = t.spanHitAt(x, y)
+		return
+	}
+
 	rectX, rectY, _, _ := t.GetInnerRect()
 
 	// Determine row as seen on screen.
@@ -874,6 +949,13 @@ func (t *Table) SetWrapSelection(vertical, horizontal bool) *Table {
 // Draw draws this primitive onto the screen.
 func (t *Table) Draw(screen tcell.Screen) {
 	t.Box.DrawForSubclass(screen, t)
+
+	// Span layout uses its own logical-first projection while reusing the
+	// Table's cells, styles, text wrapping and selection coloring.
+	if t.spanWidths != nil {
+		t.drawSpan(screen)
+		return
+	}
 
 	// What's our available screen space?
 	_, totalHeight := screen.Size()
@@ -1383,6 +1465,12 @@ func (t *Table) InputHandler() func(event *tcell.EventKey, setFocus func(p Primi
 			return
 		}
 
+		// Span layout has its own anchor-based navigation.
+		if t.spanWidths != nil {
+			t.handleSpanKey(event)
+			return
+		}
+
 		// Movement functions.
 		previouslySelectedRow, previouslySelectedColumn := t.selectedRow, t.selectedColumn
 		lastColumn := t.content.GetColumnCount() - 1
@@ -1705,6 +1793,11 @@ func (t *Table) MouseHandler() func(action MouseAction, event *tcell.EventMouse,
 			setFocus(t)
 			consumed = true
 		case MouseLeftClick:
+			if t.spanWidths != nil {
+				t.handleSpanMouseClick(x, y)
+				consumed = true
+				return
+			}
 			selectEvent := true
 			row, column := t.CellAt(x, y)
 			cell := t.content.GetCell(row, column)
