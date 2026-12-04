@@ -1,0 +1,108 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Scribe comment view</title>
+<style>
+  body { font-family: sans-serif; margin: 2em; max-width: 60em; }
+  #editor { border: 1px solid #ccc; padding: .5em; color: #777; background: #fafafa; }
+  #host { border: 1px solid #69c; padding: .5em; min-height: 2em; }
+  span[data-comment-gap] { background: #eee; color: #999; padding: 0 .3em; border-radius: 3px; }
+  #snapshot { background: #f4f4f4; padding: .5em; white-space: pre-wrap; font-size: 12px; }
+  label { display: block; margin: .2em 0; }
+  button { margin-right: .5em; }
+</style>
+</head>
+<body>
+<h1>Comment review projection</h1>
+<p>Source document (read-only while the view is mounted):</p>
+<div id="editor"><p>ab<strong>HIDE</strong>cd</p><p>Second <em>paragraph</em> text.</p></div>
+<p>Projection — tick comments to show their ranges, select visible text, then replace:</p>
+<div id="host"></div>
+<div id="comments"></div>
+<p>
+  <input id="html" value="<em>X</em>" size="32">
+  <button id="replace">Replace selection</button>
+  <button id="undo">Undo</button>
+  <button id="redo">Redo</button>
+</p>
+<pre id="snapshot"></pre>
+<script src="../task_support/vendor/node_modules/requirejs/require.js"></script>
+<script>
+requirejs.config({
+  baseUrl: '../',
+  paths: {
+    immutable: 'task_support/vendor/node_modules/immutable/dist/immutable'
+  }
+});
+requirejs(['src/scribe', 'src/plugins/comment-view'], function (Scribe, createCommentView) {
+  var editor = document.getElementById('editor');
+  var host = document.getElementById('host');
+  var scribe = new Scribe(editor, {undo: {enabled: true, manager: false, limit: 100, interval: 250}});
+
+  // Positions are UTF-16 half-open intervals over the whole text; paragraph
+  // boundaries and BRs each count as one newline.
+  var comments = [
+    {id: 'L1', body: 'Check the opening', from: 0, to: 2},
+    {id: 'L2', body: 'Tail wording', from: 6, to: 8},
+    {id: 'L3', body: 'Second paragraph', from: 9, to: 25}
+  ];
+  var view = createCommentView(scribe, host, comments);
+
+  var listEl = document.getElementById('comments');
+  function applyActive() {
+    var ids = [];
+    Array.prototype.forEach.call(listEl.querySelectorAll('input:checked'), function (box) {
+      ids.push(box.value);
+    });
+    view.setActive(ids);
+    render();
+  }
+  comments.forEach(function (comment) {
+    var label = document.createElement('label');
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = comment.id;
+    box.checked = true;
+    box.addEventListener('change', applyActive);
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(
+      ' ' + comment.id + ' [' + comment.from + ', ' + comment.to + '): ' + comment.body));
+    listEl.appendChild(label);
+  });
+
+  function render() {
+    var snap = view.snapshot();
+    document.getElementById('snapshot').textContent =
+      'visibleText: ' + snap.visibleText + '\n' +
+      'html: ' + snap.html + '\n' +
+      'comments: ' + JSON.stringify(snap.comments);
+  }
+
+  // Keep the host selection alive when the buttons are clicked.
+  Array.prototype.forEach.call(document.querySelectorAll('button'), function (button) {
+    button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+  });
+
+  document.getElementById('replace').addEventListener('click', function () {
+    var selection = document.getSelection();
+    if (!selection.rangeCount) { return; }
+    var ok = view.replace(selection.getRangeAt(0), document.getElementById('html').value);
+    if (!ok) {
+      window.alert('Nothing replaceable selected (only visible source text can be replaced).');
+    }
+    render();
+  });
+  document.getElementById('undo').addEventListener('click', function () {
+    scribe.getCommand('undo').execute();
+  });
+  document.getElementById('redo').addEventListener('click', function () {
+    scribe.getCommand('redo').execute();
+  });
+  scribe.on('scribe:content-changed', render);
+
+  applyActive();
+});
+</script>
+</body>
+</html>
