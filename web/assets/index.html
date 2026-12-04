@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>组件导航树 · 懒加载与意图选择</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>组件导航树</h1>
+    <p class="sub">虚拟化渲染 · 可暂停的懒加载回复 · 选择意图传播 · 移动后按新祖先求值</p>
+    <div class="toolbar">
+      <button id="btn-normal" type="button">场景1 normal：挂起→释放继承</button>
+      <button id="btn-counter" type="button">场景2 counterexample：包含+排除=部分选</button>
+      <button id="btn-recovery" type="button">场景3 recovery：移动+旧回复失效</button>
+      <button id="btn-move" type="button">移动焦点节点…</button>
+      <button id="btn-save" type="button">保存（模拟关闭）</button>
+      <button id="btn-restore" type="button">重新打开并恢复</button>
+      <button id="btn-export" type="button">刷新导出</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="tree-panel">
+      <h2>组件层级（手写虚拟化，无现成树组件）</h2>
+      <div id="scroller" class="scroller" tabindex="0" role="tree" aria-label="组件树">
+        <div id="spacer" class="spacer">
+          <div id="viewport" class="viewport"></div>
+        </div>
+      </div>
+      <ul class="legend">
+        <li><span class="box state-all">✓</span> 全选</li>
+        <li><span class="box state-none"></span> 未选</li>
+        <li><span class="box state-partial">▭</span> 部分选</li>
+        <li><span class="box state-unknown">?</span> 未知范围（未加载子孙，不算全选）</li>
+      </ul>
+      <p class="hint">
+        鼠标：单击选择、Shift/⌃ 点击扩选、点勾选框切换包含/排除（Shift+勾选框批量切换）、点 ▸ 懒加载展开。<br/>
+        键盘：↑↓ 移动焦点，Shift+↑↓ 扩选，空格切换意图，←/→ 折叠/展开，Home/End 跳转，回车展开。
+      </p>
+    </section>
+
+    <section class="side">
+      <h2>挂起的子节点回复</h2>
+      <div id="pending" class="pending"></div>
+      <h2>导出（意图 + 已知成员）</h2>
+      <pre id="export" class="export"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
