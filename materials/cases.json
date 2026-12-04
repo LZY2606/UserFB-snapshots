@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "request_draft": "a",
+        "current_draft": "b",
+        "result": "text"
+      },
+      "expected": "进入a的待领取区，不插入b"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "result_id": "r1",
+        "actions": [
+          "deliver",
+          "ack",
+          "reload",
+          "redeliver"
+        ]
+      },
+      "expected": "草稿只插入一次"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "selector": "cancel",
+        "draft": "old"
+      },
+      "expected": "草稿仍为old，没有插入回执"
+    }
+  ]
+}

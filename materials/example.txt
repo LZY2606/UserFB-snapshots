@@ -1,0 +1,2 @@
+本地选择样例
+Hello local document
