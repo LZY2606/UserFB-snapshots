@@ -1,10 +1,16 @@
 import { atom, nanostoresGlobal } from '../atom/index.js'
 import { clean } from '../clean-stores/index.js'
 import { onMount } from '../lifecycle/index.js'
+import {
+  assertSameScope,
+  scopeClearTimeout,
+  scopeSetTimeout
+} from '../scope/internal.js'
 import { warn } from '../warn/index.js'
 
 let computedStore = (stores, cb, batched) => {
   if (!Array.isArray(stores)) stores = [stores]
+  assertSameScope(stores)
 
   let previousArgs
   let currentEpoch
@@ -53,8 +59,8 @@ let computedStore = (stores, cb, batched) => {
   let timer
   let run = batched
     ? () => {
-        clearTimeout(timer)
-        timer = setTimeout(set)
+        scopeClearTimeout($computed, timer)
+        timer = scopeSetTimeout($computed, set)
       }
     : set
 

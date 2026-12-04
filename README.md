@@ -7,7 +7,7 @@ A tiny state manager for **React**, **React Native**, **Preact**, **Vue**,
 **Svelte**, **Solid**, **Lit**, **Angular**, and vanilla JS.
 It uses **many atomic stores** and direct manipulation.
 
-- **Small.** Between 351 and 844 bytes (minified and brotlied).
+- **Small.** Between 440 and 1200 bytes (minified and brotlied).
   Zero dependencies. It uses [Size Limit] to control size.
 - **Fast.** With small atomic and derived stores, you do not need to call
   the selector function for all components on every store change.
@@ -90,6 +90,7 @@ export const Admins = () => {
   - [Alpine.js](#alpinejs)
   - [Vanilla JS](#vanilla-js)
   - [Server-Side Rendering](#server-side-rendering)
+  - [Request Scopes](#request-scopes)
   - [Tests](#tests)
 - [Best Practices](#best-practices)
   - [Move Logic from Components to Stores](#move-logic-from-components-to-stores)
@@ -826,6 +827,73 @@ await allTasks()
 
 const html = ReactDOMServer.renderToString(<App />)
 ```
+
+### Request Scopes
+
+When several pages are rendered in parallel in the same Node.js process,
+a single global store would let one request read another request’s state.
+A **scope** gives every request its own instances of the same store graph.
+
+Define the graph once through **store factories**; each factory receives
+the scope and resolves its dependencies from it:
+
+```js
+import { atom, computed, createScope, getStore } from 'nanostores'
+
+let createUser = () => atom({ theme: 'light' })
+let createTheme = scope =>
+  computed(getStore(createUser, scope), user => user.theme)
+```
+
+Create a scope per request, resolve stores explicitly from it, and destroy
+it when the request ends. `getStore()` memoizes the factory, so the same
+factory always returns the same instance within one scope:
+
+```js
+async function handleRequest() {
+  let scope = createScope()
+  try {
+    let $user = getStore(createUser, scope)
+    let $theme = getStore(createTheme, scope)
+
+    $user.set({ theme: 'dark' })
+    // Interleaved requests never see this write: each scope has its own
+    // instances, listeners and lazy resources.
+    return $theme.get()
+  } finally {
+    destroyScope(scope)
+  }
+}
+```
+
+`destroyScope()` runs the `onMount` destructors of lazy stores, drops their
+listeners and cancels every timer the scoped stores scheduled (unmount
+delays, `batched()` recomputes). A late unmount timer of a destroyed
+request can never touch another request’s instance.
+
+There is no mutable global “current scope”: carry the scope object through
+every async task and pass it to `getStore()`. For convenience
+`runInScope()` makes it available to `currentScope()` (and, on Node.js,
+keeps it across `await` through `AsyncLocalStorage`); nested calls restore
+the outer scope:
+
+```js
+import { currentScope, runInScope } from 'nanostores'
+
+runInScope(scope, () => {
+  currentScope() // => scope
+  getStore(createUser) // the scope argument is optional here
+})
+```
+
+Dependencies of a `computed()` store must come from the same scope; mixing
+scopes throws a locatable error. A cycle between factories throws
+`Circular store creation …` with the factory chain instead of recursing
+forever. `getScope(store)` tells which scope owns a store, or `null` for
+global stores.
+
+Stores created without a scope (the browser case) keep their existing
+global-instance semantics; scopes are fully opt-in.
 
 ### Tests
 

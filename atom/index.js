@@ -1,4 +1,5 @@
 import { clean } from '../clean-stores/index.js'
+import { registerStore, scopeDestroy } from '../scope/internal.js'
 
 let listenerQueue = []
 let lqIndex = 0
@@ -134,6 +135,16 @@ export const atom = initialValue => {
     },
     value: initialValue
   }
+
+  // destroyScope() runs onStop/onMount teardown and drops every listener
+  // without waiting for the unmount delay.
+  $atom[scopeDestroy] = () => {
+    listeners = []
+    $atom.lc = 0
+    $atom.off()
+  }
+
+  registerStore($atom)
 
   if (process.env.NODE_ENV !== 'production') {
     $atom[clean] = () => {

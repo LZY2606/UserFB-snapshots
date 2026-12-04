@@ -1,4 +1,5 @@
 import { clean } from '../clean-stores/index.js'
+import { scopeDestroy, scopeSetTimeout } from '../scope/internal.js'
 
 const START = 0
 const STOP = 1
@@ -135,13 +136,17 @@ export let onMount = ($store, initialize) => {
     $store.events[UNMOUNT] = []
     $store.off = () => {
       originOff()
-      setTimeout(() => {
-        if ($store.active && !$store.lc) {
-          $store.active = false
-          for (let destroy of $store.events[UNMOUNT]) destroy()
-          $store.events[UNMOUNT] = []
-        }
-      }, STORE_UNMOUNT_DELAY)
+      scopeSetTimeout(
+        $store,
+        () => {
+          if ($store.active && !$store.lc) {
+            $store.active = false
+            for (let destroy of $store.events[UNMOUNT]) destroy()
+            $store.events[UNMOUNT] = []
+          }
+        },
+        STORE_UNMOUNT_DELAY
+      )
     }
 
     if (process.env.NODE_ENV !== 'production') {
@@ -152,6 +157,18 @@ export let onMount = ($store, initialize) => {
         $store.active = false
         originClean()
       }
+    }
+
+    // destroyScope() must release lazy resources at once, without waiting
+    // for the unmount debounce (the request is already gone).
+    let originScopeDestroy = $store[scopeDestroy]
+    $store[scopeDestroy] = () => {
+      if ($store.active) {
+        $store.active = false
+        for (let destroy of $store.events[UNMOUNT]) destroy()
+        $store.events[UNMOUNT] = []
+      }
+      originScopeDestroy?.()
     }
 
     return () => {

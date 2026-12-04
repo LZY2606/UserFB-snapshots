@@ -48,4 +48,14 @@ export {
   StoreValue,
   WritableStore
 } from './map/index.js'
+export {
+  createScope,
+  currentScope,
+  destroyScope,
+  getScope,
+  getStore,
+  runInScope,
+  Scope,
+  StoreFactory
+} from './scope/index.js'
 export { allTasks, cleanTasks, startTask, task, Task } from './task/index.js'
