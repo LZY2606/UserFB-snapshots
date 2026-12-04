@@ -89,6 +89,7 @@
 #include "print.h"
 #include "duma_sem.h"
 #include "paging.h"
+#include "duma_access_internal.h"
 
 #if defined(WIN32) && !defined(__CYGWIN__) && !defined(__MINGW32__) && !defined(__MINGW64__)
 DUMA_EXTERN_C void StackTraceCleanup();
@@ -204,6 +205,10 @@ struct _DUMA_Slot
   void            * protAddress;
   size_t            internalSize;
   size_t            userSize;
+
+  /* Offline access-diagnostics identity for this live allocation.
+   * 0 for internal allocator storage and empty slots. */
+  duma_alloc_identity access_identity;
 
 #if 0
   /* just for checking compiler warnings / errors */
@@ -1005,6 +1010,9 @@ void duma_init(void)
 
   /* initialization finished */
   _duma_s.init_state = DUMAIS_OUT_INIT;
+
+  /* tracking starts now; allocations made from here on are eligible */
+  _duma_access_enable();
 }
 
 
@@ -1213,6 +1221,21 @@ void * duma_alloc_return( void * address )
   return address;
 }
 
+
+static unsigned _duma_access_source_for_allocator(enum _DUMA_Allocator a)
+{
+  switch ( a )
+  {
+  case EFA_MALLOC:         return DUMA_ACCESS_SRC_MALLOC;
+  case EFA_CALLOC:         return DUMA_ACCESS_SRC_CALLOC;
+  case EFA_MEMALIGN:       return DUMA_ACCESS_SRC_MEMALIGN;
+  case EFA_POSIX_MEMALIGN: return DUMA_ACCESS_SRC_POSIX_MEMALIGN;
+  case EFA_REALLOC:        return DUMA_ACCESS_SRC_REALLOC;
+  case EFA_VALLOC:         return DUMA_ACCESS_SRC_VALLOC;
+  case EFA_STRDUP:         return DUMA_ACCESS_SRC_STRDUP;
+  default:                 return DUMA_ACCESS_SRC_UNKNOWN; /* C++ / internal */
+  }
+}
 
 /* Function: _duma_allocate
  *
@@ -1648,6 +1671,43 @@ void * _duma_allocate(size_t alignment, size_t userSize, int protectBelow, int f
       #endif
     #endif
 
+    /* Register this live allocation with the offline diagnostics.  The
+     * real red-zone layout is known here, while the allocator lock is held.
+     * Internal allocator storage never becomes a user object identity. */
+    fullSlot->access_identity = 0;
+    if ( EFA_INT_ALLOC != allocator && userSize )
+    {
+      uintptr_t mapA = (uintptr_t)fullSlot->internalAddress;
+      uintptr_t mapB = mapA + fullSlot->internalSize;
+      uintptr_t guardA = (uintptr_t)fullSlot->protAddress;
+      uintptr_t guardB = guardA + (endAddr - (DUMA_ADDR)protAddr);
+      uintptr_t userA = (uintptr_t)userAddr;
+      uintptr_t userB = userA + userSize;
+      uintptr_t sbA = 0, sbB = 0, saA = 0, saB = 0;
+
+      if ( guardA < userA )
+      {
+        /* protect-below: guard precedes the request; slack lies above it */
+        sbA = sbB = userA;
+        saA = userB < mapB ? userB : mapB;
+        saB = mapB;
+      }
+      else
+      {
+        sbA = mapA;
+        sbB = userA;
+        saA = userB < guardA ? userB : guardA;
+        saB = guardA;
+      }
+      fullSlot->access_identity =
+        _duma_access_note_alloc(userA, userSize,
+                                _duma_access_source_for_allocator(allocator),
+                                mapA, fullSlot->internalSize,
+                                guardA, (size_t)(guardB - guardA),
+                                sbA, sbB > sbA ? (size_t)(sbB - sbA) : 0,
+                                saA, saB > saA ? (size_t)(saB - saA) : 0);
+    }
+
     /* initialise no mans land of slot */
     _duma_init_slack( fullSlot );
 
@@ -1821,6 +1881,11 @@ void _duma_deallocate(void * address, int protectAllocList, enum _DUMA_Allocator
 
   internalSizekB = (slot->internalSize+1023) >>10;
 
+  /* BEGIN access-diagnostics free transaction.  The event stream must see
+   * the lifecycle transition and the two-stage mapping withdrawal exactly
+   * once, never a half-withdrawn state.  begin/end are recursive and hold
+   * the same allocator lock the caller already owns. */
+  _duma_access_txn_begin();
   /* protect memory, that nobody can access it */
   /* Free as much protected memory, that we can protect this one */
   /* is there need? and is there a way to free such much? */
@@ -1842,6 +1907,7 @@ void _duma_deallocate(void * address, int protectAllocList, enum _DUMA_Allocator
     slot->state = DUMAST_ALL_PROTECTED;
     Page_DenyAccess(slot->internalAddress, slot->internalSize);
     _duma_s.sumProtectedMem += internalSizekB;
+    _duma_access_note_free(slot->access_identity, 1);
 
 #ifndef DUMA_NO_LEAKDETECTION
     if ( lineno )
@@ -1854,6 +1920,7 @@ void _duma_deallocate(void * address, int protectAllocList, enum _DUMA_Allocator
   }
   else
   {
+    _duma_access_note_free(slot->access_identity, 0);
     /* free all the memory */
     Page_Delete(slot->internalAddress, slot->internalSize);
     _duma_s.sumAllocatedMem -= internalSizekB;
@@ -1868,6 +1935,8 @@ void _duma_deallocate(void * address, int protectAllocList, enum _DUMA_Allocator
     slot->filename      = 0;
     slot->lineno        = 0;
 #endif
+    _duma_access_note_unmapped(slot->access_identity);
+    slot->access_identity = 0;
 #if defined(WIN32) && !defined(__CYGWIN__) && !defined(__MINGW32__) && !defined(__MINGW64__)
     if(slot->stacktrace)
     {
@@ -1876,6 +1945,8 @@ void _duma_deallocate(void * address, int protectAllocList, enum _DUMA_Allocator
     }
 #endif
   }
+
+  _duma_access_txn_end();
 
   if ( protectAllocList )
   {
@@ -2113,6 +2184,12 @@ void * _duma_realloc(void * oldBuffer, size_t newSize  DUMA_PARAMLIST_FL)
     }
     else if ( newSize > 0 )
       memcpy(ptr, oldBuffer, newSize);
+
+    /* Successful realloc ends the old identity whether or not the address
+     * moved.  The new block already carries a fresh identity.  A zero-size
+     * realloc that really returned memory also ends it (the branch above is
+     * reached only when ptr != NULL). */
+    _duma_access_note_reallocated(slot->access_identity);
 
     _duma_deallocate(oldBuffer, 0 /*=protectAllocList*/, EFA_REALLOC  DUMA_PARAMS_FL);
   }

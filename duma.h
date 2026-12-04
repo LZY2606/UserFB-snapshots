@@ -30,6 +30,8 @@
  */
 
 #include <stdlib.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /*
  * #include <stdlib.h>
@@ -51,6 +53,238 @@
 #else
   #define DUMA_EXTERN_C   extern
 #endif
+
+#ifndef DUMA_ACCESS_API_DEFINED
+#define DUMA_ACCESS_API_DEFINED
+
+/* Return codes for the access diagnostics.  0 is success. */
+#define DUMA_ACCESS_OK           0
+#define DUMA_ACCESS_EINVAL       1  /* bad argument or illegal state */
+#define DUMA_ACCESS_EOVERFLOW    2  /* integer address addition wrapped */
+#define DUMA_ACCESS_ENOTFOUND    3  /* no such live allocation */
+#define DUMA_ACCESS_EDISABLED    4  /* internal storage ran out, latched */
+#define DUMA_ACCESS_ECOMPLEX     5  /* too many fragments to report */
+#define DUMA_ACCESS_ENOMEM       6  /* internal storage allocation failed */
+#define DUMA_ACCESS_ESTATE       7  /* identity state is not legal here */
+
+/*
+ * Offline, allocation-identity aware access diagnostics.
+ *
+ * Every address handed to this interface is an integer (uintptr_t).  The
+ * diagnostics never dereference the address under analysis and never
+ * install a signal handler.  Facts about the real red-zone layout are
+ * supplied by the allocator adapter while DUMA's normal lock is held.
+ */
+
+typedef unsigned long long duma_alloc_identity;
+
+typedef struct duma_access_ref   duma_access_ref;   /* opaque owning reference */
+typedef struct duma_access_event duma_access_event; /* opaque frozen observation */
+
+enum duma_access_kind
+{
+    DUMA_ACCESS_READ  = 1
+  , DUMA_ACCESS_WRITE = 2
+};
+
+enum duma_access_ref_state
+{
+    DUMA_ACCESS_UNASSOCIATED = 0  /* no reference was supplied */
+  , DUMA_ACCESS_LIVE         = 1
+  , DUMA_ACCESS_FREED        = 2  /* block freed */
+  , DUMA_ACCESS_REALLOCATED  = 3  /* old block ended by a successful realloc */
+};
+
+/* Physical role of an observed address range at capture time. */
+enum duma_access_segment_kind
+{
+    DUMA_ACCESS_SEG_REQUEST   = 0 /* user request bytes of a live allocation */
+  , DUMA_ACCESS_SEG_ALIGNMENT = 1 /* readable alignment slack, outside request */
+  , DUMA_ACCESS_SEG_GUARD     = 2 /* red-zone / inaccessible protection page */
+  , DUMA_ACCESS_SEG_FREED     = 3 /* mapping retained after free (two-stage) */
+  , DUMA_ACCESS_SEG_UNKNOWN   = 4 /* no allocation claims the range */
+  , DUMA_ACCESS_SEG_INTERNAL  = 5 /* allocator or diagnostic internal storage */
+  , DUMA_ACCESS_SEG_FOREIGN   = 6 /* request/slack of a *different* identity */
+};
+
+/* Allocation source categories recorded by the real allocator adapter. */
+enum duma_access_source
+{
+    DUMA_ACCESS_SRC_UNKNOWN = 0
+  , DUMA_ACCESS_SRC_MALLOC  = 1
+  , DUMA_ACCESS_SRC_CALLOC  = 2
+  , DUMA_ACCESS_SRC_MEMALIGN = 3
+  , DUMA_ACCESS_SRC_POSIX_MEMALIGN = 4
+  , DUMA_ACCESS_SRC_REALLOC = 5
+  , DUMA_ACCESS_SRC_VALLOC  = 6
+  , DUMA_ACCESS_SRC_STRDUP  = 7
+  , DUMA_ACCESS_SRC_INTERNAL = 8
+};
+
+#define DUMA_ACCESS_MAX_SEGMENTS  32
+#define DUMA_ACCESS_MAX_FRAGMENTS 8
+
+struct duma_access_segment
+{
+    uintptr_t                 start;
+    size_t                    length;
+    enum duma_access_segment_kind kind;
+    duma_alloc_identity       owner;        /* current owning identity, 0 = none */
+    uintptr_t                 owner_start;  /* owner's original request start, 0 = n/a */
+    size_t                    owner_size;   /* owner's original request size */
+    int                       owner_live;   /* 1 = owner currently live */
+};
+
+struct duma_access_fragment
+{
+    uintptr_t start;
+    size_t    length;
+    int       before_request;  /* 1 = before original request, 0 = after */
+};
+
+/*
+ * Serialisable explanation of a single frozen observation.
+ *
+ * Lifecycle failure (stale_reference) and spatial violation (out_of_bounds)
+ * are independent bits and may both be set.  valid is set only for a live
+ * reference with a positive-length access entirely inside the original
+ * request.  A zero-length observation sets no_access and never reports a
+ * spatial violation.  With no reference the report is unassociated and
+ * contains only physical facts.
+ */
+struct duma_access_report
+{
+    enum duma_access_kind  kind;
+    uintptr_t              address;
+    size_t                 length;
+
+    int                    overflowed;
+    int                    has_reference;
+    int                    unassociated;
+    int                    no_access;
+
+    duma_alloc_identity    ref_identity;
+    unsigned               ref_source;
+    enum duma_access_ref_state ref_state;
+    unsigned long long     ref_transition_seq;
+
+    int                    valid;
+    int                    out_of_bounds;
+    int                    stale_reference;
+    int                    reused_by_other;
+
+    size_t                 segment_count;
+    struct duma_access_segment segments[DUMA_ACCESS_MAX_SEGMENTS];
+
+    size_t                 fragment_count;
+    struct duma_access_fragment fragments[DUMA_ACCESS_MAX_FRAGMENTS];
+};
+
+struct duma_access_ref_facts
+{
+    duma_alloc_identity identity;
+    uintptr_t           start;
+    size_t              size;
+    unsigned            source;
+    const char         *source_name;
+};
+
+/*
+ * Acquire an owning diagnostic reference for the exact user start of a
+ * positive-length live allocation.  Internal addresses, zero-length
+ * allocations, unknown addresses and addresses of already freed blocks
+ * return NULL.  The reference does not pin, protect or delay the user
+ * allocation in any way.
+ */
+DUMA_EXTERN_C duma_access_ref * duma_access_acquire(uintptr_t user_start);
+
+/* Read-only query of the facts captured by a reference. */
+DUMA_EXTERN_C int duma_access_ref_facts(const duma_access_ref *ref,
+                                        struct duma_access_ref_facts *out);
+
+/*
+ * Freeze one observation.  ref may be NULL (unassociated physical facts).
+ * The address and length are integers and are never dereferenced.  Returns
+ * 0 on success and stores a new event in *out_event (which must not be NULL
+ * and is left untouched on failure).  Parameter errors and address+length
+ * wrap fail without publishing a partial event.
+ */
+DUMA_EXTERN_C int duma_access_capture(duma_access_ref *ref,
+                                      uintptr_t address,
+                                      size_t length,
+                                      enum duma_access_kind kind,
+                                      duma_access_event **out_event);
+
+/* Copy a frozen event into a caller-owned serialisable record. */
+DUMA_EXTERN_C int duma_access_explain(const duma_access_event *event,
+                                      struct duma_access_report *out_report);
+
+/* Explicit release; passing NULL has no effect. */
+DUMA_EXTERN_C void duma_access_ref_release(duma_access_ref *ref);
+DUMA_EXTERN_C void duma_access_event_release(duma_access_event *event);
+
+/* Static name for a source category, for reporting. */
+DUMA_EXTERN_C const char * duma_access_source_name(unsigned source);
+
+/*
+ * Deterministic integer-address input for the same interpreter used by
+ * real captures.  Identities, lifecycle facts and physical layout segments
+ * are caller-owned arrays of integers.  Conflicting identity facts,
+ * overlapping or wrapping ranges and illegal states are rejected.  A
+ * successful call publishes an event that explains exactly like a real
+ * capture.
+ */
+struct duma_access_identity_fact
+{
+    duma_alloc_identity    identity;
+    uintptr_t              request_start;
+    size_t                 request_size;
+    enum duma_access_ref_state state;  /* LIVE, FREED or REALLOCATED only */
+    unsigned long long     transition_seq;
+};
+
+struct duma_access_layout_segment
+{
+    uintptr_t              start;
+    size_t                 length;
+    enum duma_access_segment_kind kind;
+    duma_alloc_identity    owner;
+};
+
+struct duma_access_input
+{
+    const struct duma_access_identity_fact    *identities;
+    size_t                                     identity_count;
+    const struct duma_access_layout_segment   *segments;
+    size_t                                     segment_count;
+
+    int                    has_reference;
+    duma_alloc_identity    ref_identity;
+    uintptr_t              address;
+    size_t                 length;
+    enum duma_access_kind  kind;
+};
+
+DUMA_EXTERN_C int duma_access_synthetic_capture(const struct duma_access_input *input,
+                                                duma_access_event **out_event);
+
+/* Small accounting record, useful for leak/reclaim checks. */
+struct duma_access_stats
+{
+    size_t identities;       /* identity records retained now */
+    size_t live;             /* live identities */
+    size_t freed_mapped;     /* freed identities whose mapping is retained */
+    size_t refs;
+    size_t events;
+    size_t chunks;           /* internal diagnostic storage pages */
+    size_t allocs_total;     /* identities ever created in this process */
+    size_t allocation_failures;
+    int    disabled;         /* latched diagnostic-unavailable state */
+};
+
+DUMA_EXTERN_C int duma_access_stats(struct duma_access_stats *out);
+
+#endif /* DUMA_ACCESS_API_DEFINED */
 
 #ifdef DUMA_NO_DUMA
 

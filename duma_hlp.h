@@ -53,6 +53,9 @@ reduceProtectedMemory( size_t reductionSizekB )
       Page_Delete( (char*)slot->internalAddress + newSize, delSize );
       alreadyReducekB += (delSize+1023) >>10;
       slot->state           = DUMAST_BEGIN_PROTECTED;
+      /* first withdrawal stage: only the prefix of the mapping survives */
+      _duma_access_note_shrink(slot->access_identity,
+                               (uintptr_t)slot->internalAddress, newSize);
       /* but keep the slot and userAddr */
       slot->internalSize    = newSize;
 
@@ -77,6 +80,9 @@ reduceProtectedMemory( size_t reductionSizekB )
       /* free all the memory */
       Page_Delete(slot->internalAddress, slot->internalSize);
       alreadyReducekB += (slot->internalSize+1023) >>10;
+      /* second withdrawal stage: the mapping no longer exists */
+      _duma_access_note_unmapped(slot->access_identity);
+      slot->access_identity = 0;
       /* free slot and userAddr */
       slot->internalAddress = slot->userAddress = 0;
       slot->internalSize    = slot->userSize    = 0;

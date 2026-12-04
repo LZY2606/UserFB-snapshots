@@ -1,0 +1,164 @@
+Access diagnostics for DUMA
+===========================
+
+Overview
+--------
+
+DUMA traditionally answers one question: "which slot currently owns this
+address?"  That is not sufficient to audit an access.  An old pointer can name
+a block that was already freed while the very same address was later handed to
+a different allocation.  A current-address lookup then reports the access as a
+normal access of the *new* object.
+
+The access-diagnostics API in `duma_access.c` records the *identity* of the
+allocation an observation was based on, its lifecycle state at observation time,
+and the real protected/unprotected layout, then interprets the observation
+offline from integer addresses:
+
+* it never dereferences the address under analysis,
+* it never reads or writes a guard page or a freed user page,
+* it installs no signal handler,
+* it never asks the slot table (allocList) what is true now while explaining.
+
+The interpreter only reports facts.  Lifecycle failure (`stale_reference`) and
+spatial violation (`out_of_bounds`) are independent flags and may both be set.
+Without a reference the report is `unassociated` and contains physical facts
+only, so no post-free access is asserted automatically.
+
+Public API (`duma.h`)
+---------------------
+
+The types `duma_access_ref` and `duma_access_event` are opaque.  All references
+and events are owned by the caller and freed explicitly; releasing `NULL` is a
+no-op.  All addresses are `uintptr_t` integers.
+
+    duma_access_ref *duma_access_acquire(uintptr_t user_start);
+    int  duma_access_ref_facts(const duma_access_ref *, struct duma_access_ref_facts *);
+    int  duma_access_capture(duma_access_ref *ref_or_null, uintptr_t address,
+                             size_t length, enum duma_access_kind,
+                             duma_access_event **out_event);
+    int  duma_access_explain(const duma_access_event *, struct duma_access_report *);
+    void duma_access_ref_release(duma_access_ref *);
+    void duma_access_event_release(duma_access_event *);
+    const char *duma_access_source_name(unsigned source);
+
+`duma_access_acquire` accepts only the exact user start address of a
+positive-length live allocation.  Interior addresses, zero-length allocations,
+unknown addresses and already-freed addresses fail with `NULL`.  The returned
+reference carries the unique allocation identity (monotonic per process, never
+reused even when the address is), the original request range and the allocation
+source (malloc/calloc/memalign/posix_memalign/realloc/valloc/strdup).
+
+`duma_access_capture` freezes one observation.  Argument errors, an illegal
+kind and `address + length` wrap fail before any event is published.  A non-zero
+range is split, using the real layout, into request bytes, readable alignment
+slack, guard pages, retained freed mapping and unknown bytes.  Each piece names
+its current physical owner identity and that owner's original request.  Ranges
+spanning several allocations are recorded in full, not just by the first byte.
+Other allocator/diagnostic storage never appears as a user object.
+
+`duma_access_explain` copies the frozen event into a serializable
+`struct duma_access_report`: access kind and range, reference identity,
+`LIVE`/`FREED`/`REALLOCATED` state at observation time, the transition sequence
+number, fragments outside the original request, and each physical segment.
+Captured events are immutable across later frees, address reuse, slot growth and
+reference release.
+
+Semantics
+---------
+
+* `valid` requires a live reference and a non-zero access entirely inside the
+  original request.  A byte in readable alignment slack is still
+  `out_of_bounds`.
+* Zero length sets `no_access`; the reference state is still reported but no
+  memory-violation flag is raised.
+* A stale reference that lands in a different live object sets both
+  `stale_reference` and `reused_by_other`; it can never be a valid access of
+  the new object.
+* Unknown addresses are `UNKNOWN`; the module never guesses a nearby block.
+
+Real allocator integration
+--------------------------
+
+The real adapter in `duma.c` reports trusted facts while DUMA's own lock is
+held:
+
+* successful `malloc`/`calloc`/`memalign`/`posix_memalign`/`valloc`/`strdup`/
+  `realloc` register a new identity;
+* `free` marks the identity `FREED` and records whether the mapping is retained
+  (two-stage withdrawal) or deleted;
+* a successful `realloc` ends the old identity, whether or not the address
+  moved, and gives the result a new identity; a failed `realloc` that leaves
+  the old block valid keeps the old reference live; the real zero-size path is
+  followed, so a non-NULL zero-size result is not treated as failure;
+* `reduceProtectedMemory` reports both withdrawal stages (shrink, then unmap),
+  after which the old bytes become `UNKNOWN` or a surviving guard;
+* events for a `free` or `realloc` see a single atomic transition, never a
+  half-withdrawn mapping;
+* allocator-internal storage (`EFA_INT_ALLOC`) and the diagnostic module's own
+  storage never get a user identity.
+
+The module allocates its bookkeeping with `mmap`, not `malloc`, so it cannot
+recurse through the path it observes.  Nothing it returns pins, unprotects or
+delays the real user page: holding references or events cannot postpone
+protection, return or reuse.  When the last owner disappears (reference,
+mapping, and event facts), dead identity history is reclaimed; the ledger does
+not grow without bound.  If internal storage allocation ever fails, the module
+latches "diagnostics unavailable": new `acquire`/`capture` then fail
+explicitly, existing events still explain and release, and the allocator keeps
+working.  The sequence counter keeps advancing for the whole process; there is
+no extra allocator reset or re-init protocol.
+
+Deterministic integer input
+---------------------------
+
+`duma_access_synthetic_capture` feeds the *same* interpreter with caller-owned
+arrays of identities, lifecycle facts and physical layout segments.  It rejects
+duplicate identities, two live owners of an overlapping range, dangling
+segment owners, overlapping or wrapping segments, illegal states and
+`address+length` wrap.  A successful synthetic capture yields events identical
+to real ones.  This is how the "old block freed / partially unmapped / new block
+reuses the same address / old reference accesses it" scenario is reproduced
+deterministically in the contract test, without reading or writing any page.
+
+Restrictions
+------------
+
+* This is a diagnostic aid, not a sandbox or a sanitizer: only accesses routed
+  through `capture` are examined.
+* An unknown address is never resolved by proximity; unrelated addresses in
+  the same process may legitimately be reported as `UNKNOWN`.
+* Identities and transition numbers are allocation events, not content
+  provenance; equality of identity does not imply the same contents.
+* The report always describes what the adapter recorded at observation time.
+  Later address reuse does not rewrite it, by design.
+* Build only with C and the system thread library; do not use this interface
+  from a signal handler.
+* `duma_access_acquire` is intended to be called from an ordinary thread;
+  captures and releases are safe to interleave with allocations and are serial
+  against them.
+
+Building and testing
+--------------------
+
+    bash task_support/run.sh baseline
+    bash task_support/run.sh target
+
+`target` builds `duma_access.c` and `test/access_contract.c`, runs the
+`attribution`, `lifecycle` and `ownership` task groups, then re-runs the healthy
+`baseline` and `old_healthy` comparisons.  The tests only perform healthy real
+operations and obtain integer facts through the API; they never read guard
+pages, freed user memory, or fabricated addresses.
+
+Example
+-------
+
+    cc -std=gnu99 -pthread -DDUMA_NO_CPP_SUPPORT \
+       -DDUMA_NO_GLOBAL_MALLOC_FREE -DDUMA_EXPLICIT_INIT \
+       -DDUMA_PREFER_GETENV -DDUMA_NO_HANG_MSG -I. \
+       example_access.c duma.c duma_access.c print.c sem_inc.c -o example_access
+    ./example_access
+
+The example shows an in-bounds access, an out-of-bounds byte, and a stale
+reference observed after `free`; the frozen after-free event still reports the
+same facts after allocator churn.
