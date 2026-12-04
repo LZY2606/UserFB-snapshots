@@ -62,16 +62,43 @@ export class Place implements RedomComponent {
     update(visible: boolean, data?: any): void;
 }
 
+export interface RouterScope {
+    /** Register a resource cleanup run in reverse registration order.
+     *  Only callable while the view's prepare(data, scope) is running. */
+    defer(cleanup: () => void | Promise<void>): void;
+}
+
+export interface RedomAsyncComponent extends RedomComponent {
+    /** Prepared while detached from the DOM; awaited before the old view leaves. */
+    prepare?(data: any, scope: RouterScope): void | Promise<void>;
+
+    /** Optional exit transition hook; awaited before the old view is unmounted
+     *  during an asynchronous route switch. Dispose does not call leave(). */
+    leave?(): void | Promise<void>;
+}
+
 export class Router implements RedomComponent {
     el: HTMLElement | SVGElement;
+
+    route?: string;
+    view?: RedomComponent;
 
     constructor(parent: RedomQuery, Views: RouterDictionary, initData?: any);
 
     update(route: string, data?: any): void;
+
+    /** Serialized asynchronous route switch with prepare/leave/scope lifecycle. */
+    updateAsync(route: string, data?: any): Promise<void>;
+
+    /** Close the router and release the active view and its scope.
+     *  Returns the same shared promise on every call. */
+    dispose(): Promise<void>;
+
+    onunmount?(): void;
 }
 
 export interface RouterDictionary {
-    [key: string]: RedomComponentConstructor;
+    [key: string]: RedomComponentConstructor | RedomAsyncComponent | RedomElement;
 }
 
 type HTMLElementOfStringLiteral<Q extends string> =
