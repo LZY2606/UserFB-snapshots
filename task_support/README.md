@@ -1,0 +1,7 @@
+Run the unchanged production baseline with `node task_support/baseline.mjs`. Node 20+ is needed; runtime dependencies are vendored, so no install is needed.
+
+Add contracts.mjs exporting async functions named identity, gesture, session, fields. Each gets `check`, with equal(actual, expected, message), ok(value, message), and throws(fn, error). Every group must execute at least two assertions; run-target.cjs fails for missing files, missing groups, empty groups and failed assertions. It cannot establish coverage or correctness of the assertions you write. Run `node task_support/run-target.cjs`.
+
+The DOM host is Happy DOM 20.8.4. It uses a real DOM implementation but has no layout engine or native pointer capture. Optional HTTPS is disabled with throwing getters; the tests use no fetch/network. Timers can be advanced with host.clock.tick(ms); Promise/queueMicrotask remain genuine JS microtasks. No screen reader result is implied by DOM writes. Add a browser example using the actual production script and CSS, and report browser-only limitations.
+
+Coloris baseline installs canvas-hex-host.mjs: the production code uses canvas only for CSS color normalization. This adapter accepts exactly #RRGGBB and the internal #000 reset, fails on other colors, and performs no drawing. It is baseline-only. Gradient target tests must use an actual browser Canvas or supply a documented faithful host for the supported colors; this file does not prove general CSS color parsing, layout, or pointer capture.
