@@ -1,0 +1,15 @@
+{
+  "name": "notification-center",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "桌面应用通知中心：30 秒聚合、读/清范围隔离、动作版本与有效期校验、幂等回执、可推进时钟与迟到事件面板",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "check:inputs": "node task_support/check-inputs.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>应用通知中心</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>通知中心</h1>
+    <div class="clock">
+      <span class="dot" id="conn-dot" title="SSE 连接状态"></span>
+      <span id="clock-label">--</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 左列：短暂提示 + 持久通知 -->
+    <section class="col-main">
+      <h2>短暂提示（toast）<small>关闭提示不影响持久通知的已读状态</small></h2>
+      <div id="toasts" class="toasts"></div>
+
+      <div class="section-head">
+        <h2>持久通知 / 操作通知</h2>
+        <div class="head-actions">
+          <button id="btn-undo" class="btn secondary" disabled>撤销清除 (<span id="undo-depth">0</span>)</button>
+        </div>
+      </div>
+      <div id="groups" class="groups"></div>
+      <p id="empty-hint" class="empty" hidden>暂无可见通知（已清除或尚未投递）。</p>
+    </section>
+
+    <!-- 右列：控制面板 + 计数证据 -->
+    <aside class="col-side">
+      <h2>控制面板</h2>
+
+      <fieldset>
+        <legend>虚拟时钟</legend>
+        <div class="row">
+          <button class="btn" data-advance="10000">+10 秒</button>
+          <button class="btn" data-advance="30000">+30 秒</button>
+          <button class="btn" data-advance="60000">+60 秒</button>
+        </div>
+        <div class="row">
+          <input type="number" id="advance-ms" min="0" step="1000" value="15000" />
+          <button class="btn" id="btn-advance-custom">推进自定义毫秒</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>迟到事件</legend>
+        <p class="hint">按住队列：<b id="held-count">0</b> 条</p>
+        <ul id="held-list" class="held-list"></ul>
+        <div class="row">
+          <button class="btn" id="btn-release-all">全部释放</button>
+          <button class="btn" id="btn-release-one">释放 1 条</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>故障与校验注入</legend>
+        <label class="check"><input type="checkbox" id="cfg-drop" /> 动作/操作回复丢失（掐断响应）</label>
+        <label class="check"><input type="checkbox" id="cfg-bad-version" /> 动作请求带错误版本号</label>
+        <label class="check"><input type="checkbox" id="cfg-suspend" /> 已读/清除先挂起，手动完成</label>
+        <div class="row">
+          服务回复延迟
+          <input type="number" id="cfg-delay" min="0" step="500" value="0" /> ms
+          <button class="btn small" id="btn-apply-delay">应用</button>
+        </div>
+        <div id="pending-box" class="pending-box" hidden>
+          <p>待完成操作（成员范围已冻结）：</p>
+          <ul id="pending-list"></ul>
+          <button class="btn warn" id="btn-complete-pending">完成全部待处理操作</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>随包脚本快捷投递</legend>
+        <div class="row wrap">
+          <button class="btn small" data-scenario="demo">demo</button>
+          <button class="btn small" data-scenario="burst">burst 聚合</button>
+          <button class="btn small" data-scenario="action">action 动作</button>
+          <button class="btn small" data-scenario="held">held 按住</button>
+          <button class="btn small" data-scenario="late">late 迟到</button>
+        </div>
+        <p class="hint">命令行等价：<code>node scripts/emit-events.mjs --scenario burst</code></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>动作计数（行为证据）</legend>
+        <table class="counters" id="counters"></table>
+      </fieldset>
+
+      <button class="btn danger" id="btn-reset">重置全部状态</button>
+    </aside>
+  </main>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
