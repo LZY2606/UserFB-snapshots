@@ -94,6 +94,15 @@
 # define DISTRHO_PLUGIN_WANT_TIMEPOS 0
 #endif
 
+/* Opt-in, VST3-only: make parameter automation sample-accurate.
+ * When enabled, the VST3 wrapper splits a process block at every parameter-event
+ * boundary and calls the existing Plugin::run() once per segment. Parameter values
+ * are applied as discrete steps (no interpolation). Defaults to off so existing
+ * plugins keep their block-based parameter behaviour. */
+#ifndef DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+# define DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES 0
+#endif
+
 #ifndef DISTRHO_UI_FILE_BROWSER
 # define DISTRHO_UI_FILE_BROWSER 0
 #endif

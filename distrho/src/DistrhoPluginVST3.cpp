@@ -54,6 +54,7 @@
 #include "travesty/factory.h"
 #include "travesty/host.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -350,69 +351,94 @@ class PluginVst3
             {
                 MidiEvent& midiEvent(midiEvents[count++]);
                 midiEvent.frame = event->sampleOffset;
-
-                const InputEventStorage& eventStorage(*event->storage);
-
-                switch (eventStorage.type)
-                {
-                case NoteOn:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = 0x90 | (eventStorage.noteOn.channel & 0xf);
-                    midiEvent.data[1] = eventStorage.noteOn.pitch;
-                    midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.noteOn.velocity * 127)));
-                    midiEvent.data[3] = 0;
-                    break;
-                case NoteOff:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = 0x80 | (eventStorage.noteOff.channel & 0xf);
-                    midiEvent.data[1] = eventStorage.noteOff.pitch;
-                    midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.noteOff.velocity * 127)));
-                    midiEvent.data[3] = 0;
-                    break;
-                /* TODO
-                case SysexData:
-                    break;
-                */
-                case PolyPressure:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = 0xA0 | (eventStorage.polyPressure.channel & 0xf);
-                    midiEvent.data[1] = eventStorage.polyPressure.pitch;
-                    midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.polyPressure.pressure * 127)));
-                    midiEvent.data[3] = 0;
-                    break;
-                case CC_Normal:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = 0xB0 | (eventStorage.midi[0] & 0xf);
-                    midiEvent.data[1] = eventStorage.midi[1];
-                    midiEvent.data[2] = eventStorage.midi[2];
-                    break;
-                case CC_ChannelPressure:
-                    midiEvent.size = 2;
-                    midiEvent.data[0] = 0xD0 | (eventStorage.midi[0] & 0xf);
-                    midiEvent.data[1] = eventStorage.midi[1];
-                    midiEvent.data[2] = 0;
-                    break;
-                case CC_Pitchbend:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = 0xE0 | (eventStorage.midi[0] & 0xf);
-                    midiEvent.data[1] = eventStorage.midi[1];
-                    midiEvent.data[2] = eventStorage.midi[2];
-                    break;
-                case UI_MIDI:
-                    midiEvent.size = 3;
-                    midiEvent.data[0] = eventStorage.midi[0];
-                    midiEvent.data[1] = eventStorage.midi[1];
-                    midiEvent.data[2] = eventStorage.midi[2];
-                    break;
-                default:
-                    midiEvent.size = 0;
-                    break;
-                }
+                convertStorage(midiEvent, *event->storage);
             }
 
             return count;
         }
 
+        /* Convert only the events that fall inside the half-open sample range [start, end).
+         * The frame written to the MidiEvent is relative to `start`, matching the audio segment
+         * that the plugin is about to process. */
+        uint32_t convertRange(MidiEvent midiEvents[kMaxMidiEvents],
+                              const int32_t start, const int32_t end) const noexcept
+        {
+            uint32_t count = 0;
+
+            for (const InputEvent* event = firstEvent; event != nullptr; event = event->next)
+            {
+                if (event->sampleOffset < start || event->sampleOffset >= end)
+                    continue;
+
+                MidiEvent& midiEvent(midiEvents[count++]);
+                midiEvent.frame = event->sampleOffset - start;
+                convertStorage(midiEvent, *event->storage);
+            }
+
+            return count;
+        }
+
+    private:
+        static void convertStorage(MidiEvent& midiEvent, const InputEventStorage& eventStorage) noexcept
+        {
+            switch (eventStorage.type)
+            {
+            case NoteOn:
+                midiEvent.size = 3;
+                midiEvent.data[0] = 0x90 | (eventStorage.noteOn.channel & 0xf);
+                midiEvent.data[1] = eventStorage.noteOn.pitch;
+                midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.noteOn.velocity * 127)));
+                midiEvent.data[3] = 0;
+                break;
+            case NoteOff:
+                midiEvent.size = 3;
+                midiEvent.data[0] = 0x80 | (eventStorage.noteOff.channel & 0xf);
+                midiEvent.data[1] = eventStorage.noteOff.pitch;
+                midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.noteOff.velocity * 127)));
+                midiEvent.data[3] = 0;
+                break;
+            /* TODO
+            case SysexData:
+                break;
+            */
+            case PolyPressure:
+                midiEvent.size = 3;
+                midiEvent.data[0] = 0xA0 | (eventStorage.polyPressure.channel & 0xf);
+                midiEvent.data[1] = eventStorage.polyPressure.pitch;
+                midiEvent.data[2] = std::max(0, std::min(127, d_roundToIntPositive(eventStorage.polyPressure.pressure * 127)));
+                midiEvent.data[3] = 0;
+                break;
+            case CC_Normal:
+                midiEvent.size = 3;
+                midiEvent.data[0] = 0xB0 | (eventStorage.midi[0] & 0xf);
+                midiEvent.data[1] = eventStorage.midi[1];
+                midiEvent.data[2] = eventStorage.midi[2];
+                break;
+            case CC_ChannelPressure:
+                midiEvent.size = 2;
+                midiEvent.data[0] = 0xD0 | (eventStorage.midi[0] & 0xf);
+                midiEvent.data[1] = eventStorage.midi[1];
+                midiEvent.data[2] = 0;
+                break;
+            case CC_Pitchbend:
+                midiEvent.size = 3;
+                midiEvent.data[0] = 0xE0 | (eventStorage.midi[0] & 0xf);
+                midiEvent.data[1] = eventStorage.midi[1];
+                midiEvent.data[2] = eventStorage.midi[2];
+                break;
+            case UI_MIDI:
+                midiEvent.size = 3;
+                midiEvent.data[0] = eventStorage.midi[0];
+                midiEvent.data[1] = eventStorage.midi[1];
+                midiEvent.data[2] = eventStorage.midi[2];
+                break;
+            default:
+                midiEvent.size = 0;
+                break;
+            }
+        }
+
+    public:
         bool appendEvent(const v3_event& event) noexcept
         {
             // only save events that can be converted directly into MIDI
@@ -581,6 +607,74 @@ class PluginVst3
     } inputEventList;
    #endif // DISTRHO_PLUGIN_WANT_MIDI_INPUT
 
+   #if DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+    /* Collects every point from the host input parameter queues into a single,
+     * globally time-sorted list. Only discrete parameter values are handled; points
+     * between two offsets are not interpolated.
+     *
+     * Ordering rules:
+     *  - ascending sample offset
+     *  - at the same offset, points are ordered by their (real VST3) parameter id,
+     *    stable regardless of the order the host provided the queues in
+     *  - multiple points for the same parameter at the same offset keep only the
+     *    last one in queue order
+     */
+    struct ParameterChangeList {
+        static constexpr const uint32_t kMaxChanges = 1024;
+
+        struct Change {
+            int32_t offset;
+            v3_param_id paramId;
+            double normalized;
+        };
+
+        Change changes[kMaxChanges];
+        uint32_t count;
+
+        void init() noexcept
+        {
+            count = 0;
+        }
+
+        bool add(const int32_t offset, const v3_param_id paramId, const double normalized) noexcept
+        {
+            uint32_t pos = 0;
+
+            // find the insertion position, keeping offsets ascending and, for equal offsets,
+            // parameter ids ascending. For an existing duplicate (same offset and param id)
+            // we replace the older point so the last one in the queue wins.
+            for (; pos < count; ++pos)
+            {
+                const Change& cur(changes[pos]);
+
+                if (offset < cur.offset)
+                    break;
+                if (offset == cur.offset)
+                {
+                    if (paramId < cur.paramId)
+                        break;
+                    if (paramId == cur.paramId)
+                    {
+                        changes[pos].normalized = normalized;
+                        return false;
+                    }
+                }
+            }
+
+            DISTRHO_SAFE_ASSERT_RETURN(count < kMaxChanges, true);
+
+            for (uint32_t i = count; i > pos; --i)
+                changes[i] = changes[i-1];
+
+            changes[pos].offset = offset;
+            changes[pos].paramId = paramId;
+            changes[pos].normalized = normalized;
+
+            return ++count == kMaxChanges;
+        }
+    };
+   #endif // DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+
 public:
     PluginVst3(v3_host_application** const host, const bool isComponent)
         : fPlugin(this, writeMidiCallback, requestParameterValueChangeCallback, nullptr),
@@ -609,6 +703,7 @@ public:
        #endif
        #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
         , fHostEventOutputHandle(nullptr)
+        , fMidiOutputFrameOffset(0)
        #endif
        #if DISTRHO_PLUGIN_WANT_PROGRAMS
         , fCurrentProgram(0)
@@ -1457,6 +1552,12 @@ public:
 
         if (data->nframes <= 0)
         {
+           #if DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+            // still reject malformed parameter queues, even for an empty block
+            const v3_result res = collectParameterChanges(data, false);
+            if (res != V3_OK)
+                return res;
+           #endif
             updateParametersFromProcessing(data->output_params, 0);
             return V3_OK;
         }
@@ -1554,6 +1655,15 @@ public:
             }
         }
       #endif
+
+       #if DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+        const v3_result segmentedResult = processSegmented(data, inputs, outputs);
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        fHostEventOutputHandle = nullptr;
+       #endif
+        if (segmentedResult != V3_OK)
+            return segmentedResult;
+       #else
 
         if (v3_param_changes** const inparamsptr = data->input_params)
         {
@@ -1653,9 +1763,265 @@ public:
             }
         }
 
+       #endif // !DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+
         updateParametersFromProcessing(data->output_params, data->nframes - 1);
         return V3_OK;
     }
+
+   #if DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+    /* Sample-accurate parameter automation.
+     * The block is split at every parameter-event boundary and the existing Plugin::run()
+     * is invoked once per segment. Values are applied as discrete steps at boundaries.
+     */
+    v3_result processSegmented(v3_process_data* const data, const float** const inputs, float** const outputs)
+    {
+        const int32_t blockSize = data->nframes;
+
+        // gather and validate every host parameter point before any audio is processed.
+        // MIDI CC parameter points are folded into inputEventList by the same pass.
+        const v3_result collectResult = collectParameterChanges(data);
+        if (collectResult != V3_OK)
+            return collectResult;
+
+        // nothing to split on: run the block in one go, exactly like the default path
+        if (fParameterChanges.count == 0)
+        {
+           #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+            const uint32_t midiEventCount = inputEventList.convert(fMidiEvents);
+            fPlugin.run(inputs, outputs, static_cast<uint32_t>(blockSize), fMidiEvents, midiEventCount);
+           #else
+            fPlugin.run(inputs, outputs, static_cast<uint32_t>(blockSize));
+           #endif
+            return V3_OK;
+        }
+
+        // run segments, applying changes at boundaries. Offset 0 is applied before the first
+        // segment; offset == blockSize is committed after the last segment with no zero-length run.
+        int32_t segmentStart = 0;
+        uint32_t changeIndex = 0;
+
+        if (fParameterChanges.changes[0].offset == 0)
+        {
+            // apply all changes at offset 0 before processing any audio
+            for (; changeIndex < fParameterChanges.count; ++changeIndex)
+            {
+                const ParameterChangeList::Change& change(fParameterChanges.changes[changeIndex]);
+
+                if (change.offset != 0)
+                    break;
+
+                _setNormalizedPluginParameterValue(change.paramId - kVst3InternalParameterCount,
+                                                   change.normalized);
+            }
+        }
+
+        uint32_t next = changeIndex;
+
+        while (next < fParameterChanges.count)
+        {
+            const int32_t boundary = fParameterChanges.changes[next].offset;
+
+            if (boundary == blockSize)
+                break;
+
+            // process audio before this boundary
+            if (boundary > segmentStart)
+                runSegment(data, inputs, outputs, segmentStart, boundary);
+
+            // then apply all changes at this boundary, in stable parameter id order
+            for (; next < fParameterChanges.count; ++next)
+            {
+                const ParameterChangeList::Change& change(fParameterChanges.changes[next]);
+
+                if (change.offset != boundary)
+                    break;
+
+                _setNormalizedPluginParameterValue(change.paramId - kVst3InternalParameterCount,
+                                                   change.normalized);
+            }
+
+            segmentStart = boundary;
+        }
+
+        // final segment, up to the end of the block
+        if (segmentStart < blockSize)
+            runSegment(data, inputs, outputs, segmentStart, blockSize);
+
+        // apply changes exactly at the block tail; they take effect on the next block
+        for (; next < fParameterChanges.count; ++next)
+        {
+            const ParameterChangeList::Change& change(fParameterChanges.changes[next]);
+            DISTRHO_SAFE_ASSERT_BREAK(change.offset == blockSize);
+
+            _setNormalizedPluginParameterValue(change.paramId - kVst3InternalParameterCount,
+                                               change.normalized);
+        }
+
+        return V3_OK;
+    }
+
+    /* Collect and validate all host input parameter queues.
+     * Rejects (before any audio is processed) negative offsets, offsets past the block end,
+     * out-of-order points and unknown parameter ids. Returns V3_OK when the queues are valid.
+     */
+    v3_result collectParameterChanges(const v3_process_data* const data, const bool collectMidiCC = true)
+    {
+        fParameterChanges.init();
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+        bool canAppendMoreEvents = true;
+       #endif
+
+        if (v3_param_changes** const inparamsptr = data->input_params)
+        {
+            int32_t offset;
+            double normalized;
+
+            for (int32_t i = 0, count = v3_cpp_obj(inparamsptr)->get_param_count(inparamsptr); i < count; ++i)
+            {
+                v3_param_value_queue** const queue = v3_cpp_obj(inparamsptr)->get_param_data(inparamsptr, i);
+                DISTRHO_SAFE_ASSERT_BREAK(queue != nullptr);
+
+                const v3_param_id rindex = v3_cpp_obj(queue)->get_param_id(queue);
+
+                if (rindex >= fVst3ParameterCount)
+                {
+                    d_stderr("VST3 sample-accurate parameters: invalid parameter id %u", rindex);
+                    return V3_INVALID_ARG;
+                }
+
+                const int32_t pcount = v3_cpp_obj(queue)->get_point_count(queue);
+
+                if (pcount <= 0)
+                    continue;
+
+                int32_t previousOffset = -1;
+
+                for (int32_t j = 0; j < pcount; ++j)
+                {
+                    if (v3_cpp_obj(queue)->get_point(queue, j, &offset, &normalized) != V3_OK)
+                    {
+                        d_stderr("VST3 sample-accurate parameters: failed to read point");
+                        return V3_INVALID_ARG;
+                    }
+
+                    if (offset < 0 || offset > data->nframes || offset < previousOffset)
+                    {
+                        d_stderr("VST3 sample-accurate parameters: invalid point offset %d (block %d)",
+                                 offset, data->nframes);
+                        return V3_INVALID_ARG;
+                    }
+
+                    previousOffset = offset;
+
+                   #if DPF_VST3_HAS_INTERNAL_PARAMETERS
+                    if (rindex < kVst3InternalParameterCount)
+                    {
+                       #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+                        // MIDI CC parameters map onto MIDI events, never onto regular DSP parameters
+                        if (collectMidiCC && canAppendMoreEvents && rindex >= kVst3InternalParameterMidiCC_start)
+                        {
+                            if (inputEventList.appendCC(offset, rindex, normalized))
+                                canAppendMoreEvents = false;
+                        }
+                       #endif
+                        continue;
+                    }
+                   #endif
+
+                    if (fParameterChanges.add(offset, rindex, normalized))
+                    {
+                        d_stderr("VST3 sample-accurate parameters: too many parameter points");
+                        return V3_INVALID_ARG;
+                    }
+                }
+            }
+        }
+
+        return V3_OK;
+    }
+
+
+    /* Process the half-open sample range [start, end) of the current block.
+     * Audio pointers are advanced into the segment, MIDI events carry segment-relative
+     * frames and TimePosition advances by the frames already processed.
+     */
+    void runSegment(v3_process_data* const data,
+                    const float** const inputs, float** const outputs,
+                    const int32_t start, const int32_t end)
+    {
+        DISTRHO_SAFE_ASSERT_RETURN(end > start,);
+
+        const uint32_t frames = static_cast<uint32_t>(end - start);
+
+        const float* segmentInputs[DISTRHO_PLUGIN_NUM_INPUTS != 0 ? DISTRHO_PLUGIN_NUM_INPUTS : 1];
+        /* */ float* segmentOutputs[DISTRHO_PLUGIN_NUM_OUTPUTS != 0 ? DISTRHO_PLUGIN_NUM_OUTPUTS : 1];
+
+        for (uint32_t i = 0; i < (DISTRHO_PLUGIN_NUM_INPUTS != 0 ? DISTRHO_PLUGIN_NUM_INPUTS : 1); ++i)
+            segmentInputs[i] = inputs[i] != fDummyAudioBuffer ? inputs[i] + start : fDummyAudioBuffer;
+
+        for (uint32_t i = 0; i < (DISTRHO_PLUGIN_NUM_OUTPUTS != 0 ? DISTRHO_PLUGIN_NUM_OUTPUTS : 1); ++i)
+            segmentOutputs[i] = outputs[i] != fDummyAudioBuffer ? outputs[i] + start : fDummyAudioBuffer;
+
+       #if DISTRHO_PLUGIN_WANT_TIMEPOS
+        // Advance the position from the original block context by the frames already processed.
+        // Transport discontinuities are only reflected at the original block start.
+        if (data->ctx != nullptr && start != 0)
+        {
+            TimePosition timePosition(fTimePosition);
+            timePosition.frame += static_cast<uint64_t>(start);
+
+            if (timePosition.bbt.valid && timePosition.bbt.ticksPerBeat > 0.0 &&
+                timePosition.bbt.beatsPerMinute > 0.0 && fPlugin.getSampleRate() > 0.0)
+            {
+                const double framesPerBeat = fPlugin.getSampleRate() * 60.0 / timePosition.bbt.beatsPerMinute;
+                const double beatsPerBar   = timePosition.bbt.beatsPerBar > 0.0 ? timePosition.bbt.beatsPerBar : 4.0;
+
+                // ticks elapsed within this segment, relative to the block start
+                double ticks = static_cast<double>(start) / framesPerBeat * timePosition.bbt.ticksPerBeat;
+
+                // re-anchor BBT at the block start, then advance tick/beat/bar with carry
+                double tick = timePosition.bbt.tick + ticks;
+                int32_t beat = timePosition.bbt.beat;
+                int32_t bar  = timePosition.bbt.bar;
+
+                while (tick >= timePosition.bbt.ticksPerBeat)
+                {
+                    tick -= timePosition.bbt.ticksPerBeat;
+                    if (++beat > static_cast<int32_t>(beatsPerBar))
+                    {
+                        beat = 1;
+                        ++bar;
+                    }
+                }
+
+                timePosition.bbt.tick  = tick;
+                timePosition.bbt.beat  = beat;
+                timePosition.bbt.bar   = bar;
+                timePosition.bbt.barStartTick = timePosition.bbt.ticksPerBeat * beatsPerBar * (bar - 1);
+            }
+
+            fPlugin.setTimePosition(timePosition);
+        }
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        fMidiOutputFrameOffset = static_cast<uint32_t>(start);
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+        const uint32_t midiEventCount = inputEventList.convertRange(fMidiEvents, start, end);
+        fPlugin.run(segmentInputs, segmentOutputs, frames, fMidiEvents, midiEventCount);
+       #else
+        fPlugin.run(segmentInputs, segmentOutputs, frames);
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        fMidiOutputFrameOffset = 0;
+       #endif
+    }
+   #endif // DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
 
     uint32_t getTailSamples() const noexcept
     {
@@ -2477,14 +2843,20 @@ private:
    #if DISTRHO_PLUGIN_WANT_LATENCY
     uint32_t fLastKnownLatency;
    #endif
-  #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+   #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
     MidiEvent fMidiEvents[kMaxMidiEvents];
    #if DISTRHO_PLUGIN_HAS_UI
     SmallStackRingBuffer fNotesRingBuffer;
    #endif
   #endif
+   #if DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES
+    ParameterChangeList fParameterChanges;
+   #endif
    #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
     v3_event_list** fHostEventOutputHandle;
+    // when processing in segments, plugin output frames are relative to the segment;
+    // this offset is added back before forwarding to the host
+    uint32_t fMidiOutputFrameOffset;
    #endif
    #if DISTRHO_PLUGIN_WANT_PROGRAMS
     uint32_t fCurrentProgram;
@@ -3067,7 +3439,7 @@ private:
 
         v3_event event;
         std::memset(&event, 0, sizeof(event));
-        event.sample_offset = midiEvent.frame;
+        event.sample_offset = midiEvent.frame + fMidiOutputFrameOffset;
 
         const uint8_t* const data = midiEvent.size > MidiEvent::kDataSize ? midiEvent.dataExt : midiEvent.data;
 

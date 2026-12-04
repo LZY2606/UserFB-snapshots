@@ -132,6 +132,33 @@
 // #define DISTRHO_PLUGIN_WANT_TIMEPOS 0
 
 /**
+   Whether to make VST3 parameter automation sample-accurate.
+
+   By default parameter changes are only applied at block boundaries: any point at frame 0
+   is applied before the block, and the last point in the block is applied after the whole
+   block, so volume/gate changes lag by one block.
+
+   When this macro is enabled, the VST3 wrapper splits each process block at every parameter
+   event boundary and calls the existing Plugin::run() once per segment. Parameter values are
+   applied as discrete steps at the boundaries (there is no interpolation between points).
+   Plugin authors do not need to implement a separate processing function.
+
+   Notes:
+   - Only the VST3 format honours this; other formats keep their normal behaviour.
+   - Input MIDI events are assigned to the half-open sample interval that contains them;
+     the frame passed to run() is segment-relative, while plugin MIDI output is offset back
+     to the original block position.
+   - TimePosition advances by the number of frames already processed within the block.
+   - Output parameters, trigger resets and host notifications still settle on the original
+     block boundary.
+   - Queues with negative offsets, offsets past the block end or descending offsets are
+     rejected before any audio is processed.
+
+   @note This macro defaults to 0; existing plugins keep their block-based behaviour.
+ */
+// #define DISTRHO_PLUGIN_WANT_VST3_SAMPLE_ACCURATE_PARAMETER_CHANGES 0
+
+/**
    Whether the UI uses Cairo for drawing instead of the default OpenGL mode.
    When enabled your UI instance will subclass CairoTopLevelWidget instead of TopLevelWidget.
  */

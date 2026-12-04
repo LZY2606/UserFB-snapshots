@@ -40,3 +40,12 @@ The following tests are present:
  Runs a few basic tests with Window showing, hiding and event loop.
  Will try to create a window on screen.
  Should automatically close after a few seconds.
+
+ - vst3-sample-accurate
+ A self-contained C++ fake VST3 host that drives the real exported processor interface of a
+ UI-less test plugin. Verifies the opt-in sample-accurate VST3 parameter automation feature:
+ block splitting at parameter boundaries, step (non-interpolated) values, MIDI range
+ assignment, output MIDI offsetting, time position advance, tail/duplicate/invalid points,
+ zero-frame blocks, in-place processing and block-size invariance.
+ Build and run with tests/vst3-sample-accurate/build-and-run.sh; see its README.md.
+
