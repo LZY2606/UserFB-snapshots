@@ -1,0 +1,5 @@
+!task_support/
+!task_support/vendor/
+!task_support/vendor/node_modules/
+!task_support/vendor/node_modules/**
+.task-output/
