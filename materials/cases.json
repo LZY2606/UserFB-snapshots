@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "master_nodes": [
+          "a",
+          "b"
+        ],
+        "override": {
+          "a.text": "专用"
+        },
+        "reorder": [
+          "b",
+          "a"
+        ]
+      },
+      "expected": "专用文案仍属于a，不移动到b"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "actions": [
+          "override:a.color=red",
+          "delete-master:a",
+          "undo-master-delete:a"
+        ]
+      },
+      "expected": "a恢复后颜色仍为red"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "actions": [
+          "detach:i",
+          "change-master:a.text"
+        ]
+      },
+      "expected": "i的物化内容不再变化"
+    }
+  ]
+}
