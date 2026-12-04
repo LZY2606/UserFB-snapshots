@@ -1,0 +1,768 @@
+[
+    {
+        "label": "Abricotine",
+        "platform": "darwin",
+        "permanent": true,
+        "submenu": [
+            {
+                "labelKey": "menu-about",
+                "command": "about",
+                "permanent": true
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-edit-preferences",
+                "accelerator": "CmdOrCtrl+,",
+                "command": "editConfigFile",
+                "permanent": true
+            },
+            {
+                "labelKey": "menu-open-config-dir",
+                "command": "openConfigDir",
+                "permanent": true
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-hide",
+                "role": "hide",
+                "permanent": true
+            },
+            {
+                "labelKey": "menu-hide-others",
+                "role": "hideothers",
+                "permanent": true
+            },
+            {
+                "labelKey": "menu-show-all",
+                "role": "unhide",
+                "permanent": true
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-quit",
+                "command": "quit",
+                "accelerator": "CmdOrCtrl+Q",
+                "permanent": true
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-file",
+        "permanent": true,
+        "submenu": [
+            {
+                "labelKey": "menu-new-document",
+                "accelerator": "CmdOrCtrl+N",
+                "command": "new",
+                "permanent": true
+            },
+            {
+                "labelKey": "menu-open",
+                "accelerator": "CmdOrCtrl+O",
+                "command": "open",
+                "permanent": true
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-save",
+                "accelerator": "CmdOrCtrl+S",
+                "command": "save"
+            },
+            {
+                "labelKey": "menu-save-as",
+                "accelerator": "CmdOrCtrl+Shift+S",
+                "command": "saveAs"
+            },
+            {
+                "labelKey": "menu-save-autosave",
+                "command": "autosave",
+                "type": "checkbox",
+                "checked": "startup-commands:autosave"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-export-html",
+                "id": "exportHtml",
+                "submenu": []
+            },
+            {
+                "labelKey": "menu-copy-images-on-html-export",
+                "command": "toggleCopyImagesOnHtmlExport",
+                "type": "checkbox",
+                "checked": "copy-images-on-html-export"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-tasks",
+                "id": "tasks",
+                "submenu": []
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-close-document",
+                "accelerator": "CmdOrCtrl+Shift+W",
+                "command": "close"
+            },
+            {
+                "labelKey": "menu-close-window",
+                "accelerator": "CmdOrCtrl+W",
+                "role": "close"
+            },
+            {
+                "labelKey": "menu-quit",
+                "accelerator": "CmdOrCtrl+Q",
+                "command": "quit",
+                "platform": "linux, win32"
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-edit",
+        "submenu": [
+            {
+                "labelKey": "menu-undo",
+                "accelerator": "CmdOrCtrl+Z",
+                "role": "undo"
+            },
+            {
+                "labelKey": "menu-redo",
+                "accelerator": "CmdOrCtrl+Y",
+                "role": "redo"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-cut",
+                "accelerator": "CmdOrCtrl+X",
+                "role": "cut"
+            },
+            {
+                "labelKey": "menu-copy",
+                "accelerator": "CmdOrCtrl+C",
+                "role": "copy"
+            },
+            {
+                "labelKey": "menu-copy-with-formatting",
+                "accelerator": "CmdOrCtrl+Shift+C",
+                "command": "copyRTF"
+            },
+            {
+                "labelKey": "menu-copy-html",
+                "accelerator": "Alt+Shift+C",
+                "command": "copyHtml"
+            },
+            {
+                "labelKey": "menu-paste",
+                "accelerator": "CmdOrCtrl+V",
+                "role": "paste"
+            },
+            {
+                "labelKey": "menu-selectAll",
+                "accelerator": "CmdOrCtrl+A",
+                "role": "selectall"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-find",
+                "accelerator": "CmdOrCtrl+F",
+                "command": "find"
+            },
+            {
+                "labelKey": "menu-find-next",
+                "accelerator": "F3",
+                "command": "findNext",
+                "enabled": true
+            },
+            {
+                "labelKey": "menu-find-previous",
+                "accelerator": "Shift+F3",
+                "command": "findPrev",
+                "enabled": true
+            },
+            {
+                "labelKey": "menu-replace",
+                "accelerator": "CmdOrCtrl+H",
+                "command": "replace"
+            },
+            {
+                "labelKey": "menu-replace-all",
+                "accelerator": "CmdOrCtrl+Shift+H",
+                "command": "replaceAll"
+            },
+            {
+                "labelKey": "menu-search-clear",
+                "accelerator": "CmdOrCtrl+Shift+F",
+                "command": "clearSearch"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-spelling",
+                "id": "spelling",
+                "submenu": [
+                    {
+                        "labelKey": "menu-spelling-disabled",
+                        "type": "radio",
+                        "checked": false,
+                        "command": "setDictionary",
+                        "parameters": false
+                    }
+                ]
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-brackets-auto-close",
+                "command": "autoCloseBrackets",
+                "type": "checkbox",
+                "checked": "startup-commands:autoCloseBrackets"
+            },
+            {
+                "type": "separator",
+                "platform": "linux, win32"
+            },
+            {
+                "labelKey": "menu-edit-preferences",
+                "command": "editConfigFile",
+                "platform": "linux, win32"
+            },
+            {
+                "labelKey": "menu-open-config-dir",
+                "command": "openConfigDir",
+                "platform": "linux, win32"
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-format",
+        "submenu": [
+            {
+                "labelKey": "format-italic",
+                "accelerator": "CmdOrCtrl+I",
+                "command": "format",
+                "parameters": "italic"
+            },
+            {
+                "labelKey": "format-bold",
+                "accelerator": "CmdOrCtrl+B",
+                "command": "format",
+                "parameters": "bold"
+            },
+            {
+                "labelKey": "format-strikethrough",
+                "accelerator": "CmdOrCtrl+/",
+                "command": "format",
+                "parameters": "strikethrough"
+            },
+            {
+                "labelKey": "format-code",
+                "accelerator": "CmdOrCtrl+.",
+                "command": "format",
+                "parameters": "code"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "format-heading1",
+                "accelerator": "CmdOrCtrl+1",
+                "command": "format",
+                "parameters": "h1"
+            },
+            {
+                "labelKey": "format-heading2",
+                "accelerator": "CmdOrCtrl+2",
+                "command": "format",
+                "parameters": "h2"
+            },
+            {
+                "labelKey": "format-heading3",
+                "accelerator": "CmdOrCtrl+3",
+                "command": "format",
+                "parameters": "h3"
+            },
+            {
+                "labelKey": "format-heading4",
+                "accelerator": "CmdOrCtrl+4",
+                "command": "format",
+                "parameters": "h4"
+            },
+            {
+                "labelKey": "format-heading5",
+                "accelerator": "CmdOrCtrl+5",
+                "command": "format",
+                "parameters": "h5"
+            },
+            {
+                "labelKey": "format-heading6",
+                "accelerator": "CmdOrCtrl+6",
+                "command": "format",
+                "parameters": "h6"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "format-list-unordered",
+                "accelerator": "CmdOrCtrl+Shift+U",
+                "command": "format",
+                "parameters": "ul"
+            },
+            {
+                "labelKey": "format-list-ordered",
+                "accelerator": "CmdOrCtrl+Shift+O",
+                "command": "format",
+                "parameters": "ol"
+            },
+            {
+                "labelKey": "format-list-todo",
+                "accelerator": "CmdOrCtrl+Shift+T",
+                "command": "format",
+                "parameters": "todolist"
+            },
+            {
+                "labelKey": "format-quote",
+                "accelerator": "CmdOrCtrl+,",
+                "command": "format",
+                "parameters": "quote"
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-insert",
+        "submenu": [
+            {
+                "labelKey": "menu-insert-image",
+                "submenu": [
+                    {
+                        "labelKey": "menu-insert-image-from-computer",
+                        "accelerator": "CmdOrCtrl+Shift+I",
+                        "command": "imageFromComputer"
+                    },
+                    {
+                        "labelKey": "menu-insert-image-from-url",
+                        "accelerator": "Shift+Alt+I",
+                        "command": "format",
+                        "parameters": "image"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-image-copy-all",
+                        "command": "imagesImportAll"
+                    }
+                ]
+            },
+            {
+                "labelKey": "menu-insert-link",
+                "accelerator": "CmdOrCtrl+L",
+                "command": "format",
+                "parameters": "link"
+            },
+            {
+                "labelKey": "menu-insert-anchor",
+                "accelerator": "CmdOrCtrl+Shift+A",
+                "command": "format",
+                "parameters": "anchor"
+            },
+            {
+                "labelKey": "menu-insert-codeblock",
+                "accelerator": "CmdOrCtrl+Shift+.",
+                "command": "format",
+                "parameters": "codeblock"
+            },
+            {
+                "labelKey": "menu-insert-math-formula",
+                "accelerator": "CmdOrCtrl+M",
+                "command": "format",
+                "parameters": "math"
+            },
+            {
+                "labelKey": "menu-insert-hr",
+                "accelerator": "CmdOrCtrl+R",
+                "command": "format",
+                "parameters": "hr"
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-table",
+        "submenu": [
+            {
+                "labelKey": "menu-new-table",
+                "submenu": [
+                    {
+                        "labelKey": "menu-new-table-2x2",
+                        "command": "tableCreate",
+                        "parameters": [2, 2]
+                    },
+                    {
+                        "labelKey": "menu-new-table-2x3",
+                        "command": "tableCreate",
+                        "parameters": [2, 3]
+                    },
+                    {
+                        "labelKey": "menu-new-table-2x4",
+                        "command": "tableCreate",
+                        "parameters": [2, 4]
+                    },
+                    {
+                        "labelKey": "menu-new-table-2x5",
+                        "command": "tableCreate",
+                        "parameters": [2, 5]
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-new-table-3x2",
+                        "command": "tableCreate",
+                        "parameters": [3, 2]
+                    },
+                    {
+                        "labelKey": "menu-new-table-3x3",
+                        "command": "tableCreate",
+                        "parameters": [3, 3]
+                    },
+                    {
+                        "labelKey": "menu-new-table-3x4",
+                        "command": "tableCreate",
+                        "parameters": [3, 4]
+                    },
+                    {
+                        "labelKey": "menu-new-table-3x5",
+                        "command": "tableCreate",
+                        "parameters": [3, 5]
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-new-table-4x2",
+                        "command": "tableCreate",
+                        "parameters": [4, 2]
+                    },
+                    {
+                        "labelKey": "menu-new-table-4x3",
+                        "command": "tableCreate",
+                        "parameters": [4, 3]
+                    },
+                    {
+                        "labelKey": "menu-new-table-4x4",
+                        "command": "tableCreate",
+                        "parameters": [4, 4]
+                    },
+                    {
+                        "labelKey": "menu-new-table-4x5",
+                        "command": "tableCreate",
+                        "parameters": [4, 5]
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-new-table-5x2",
+                        "command": "tableCreate",
+                        "parameters": [5, 2]
+                    },
+                    {
+                        "labelKey": "menu-new-table-5x3",
+                        "command": "tableCreate",
+                        "parameters": [5, 3]
+                    },
+                    {
+                        "labelKey": "menu-new-table-5x4",
+                        "command": "tableCreate",
+                        "parameters": [5, 4]
+                    },
+                    {
+                        "labelKey": "menu-new-table-5x5",
+                        "command": "tableCreate",
+                        "parameters": [5, 5]
+                    }
+                ]
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-table-rows",
+                "submenu": [
+                    {
+                        "labelKey": "menu-table-rows-add-before",
+                        "command": "tableAddRowBefore"
+                    },
+                    {
+                        "labelKey": "menu-table-rows-add-after",
+                        "command": "tableAddRowAfter"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-table-rows-remove",
+                        "command": "tableRemoveRow"
+                    }
+                ]
+            },
+            {
+                "labelKey": "menu-table-columns",
+                "submenu": [
+                    {
+                        "labelKey": "menu-table-columns-add-before",
+                        "command": "tableAddColBefore"
+                    },
+                    {
+                        "labelKey": "menu-table-columns-add-after",
+                        "command": "tableAddColAfter"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-table-columns-remove",
+                        "command": "tableRemoveCol"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-table-align-left",
+                        "command": "tableAlignLeft"
+                    },
+                    {
+                        "labelKey": "menu-table-align-center",
+                        "command": "tableAlignCenter"
+                    },
+                    {
+                        "labelKey": "menu-table-align-right",
+                        "command": "tableAlignRight"
+                    },
+                    {
+                        "labelKey": "menu-table-align-clear",
+                        "command": "tableAlignClear"
+                    }
+                ]
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-table-beautify",
+                "command": "tableBeautify",
+                "accelerator": "CmdOrCtrl+Shift+B"
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-view",
+        "submenu": [
+            {
+                "labelKey": "menu-view-in-browser",
+                "accelerator": "F6",
+                "command": "viewInBrowser"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-theme",
+                "id": "themes",
+                "submenu": []
+
+            },
+            {
+                "labelKey": "menu-auto-preview",
+                "submenu": [
+                    {
+                        "labelKey": "menu-auto-preview-images",
+                        "command": "toggleAutopreview",
+                        "parameters": "image",
+                        "type": "checkbox",
+                        "checked": "autopreview:image"
+                    },
+                    {
+                        "labelKey": "menu-auto-preview-todolists",
+                        "command": "toggleAutopreview",
+                        "parameters": "todolist",
+                        "type": "checkbox",
+                        "checked": "autopreview:todolist"
+                    },
+                    {
+                        "labelKey": "menu-auto-preview-anchors",
+                        "command": "toggleAutopreview",
+                        "parameters": "anchor",
+                        "type": "checkbox",
+                        "checked": "autopreview:anchor"
+                    },
+                    {
+                        "labelKey": "menu-auto-preview-math",
+                        "command": "toggleAutopreview",
+                        "parameters": "math",
+                        "type": "checkbox",
+                        "checked": "autopreview:math"
+                    },
+                    {
+                        "labelKey": "menu-auto-preview-iframes",
+                        "command": "toggleAutopreview",
+                        "parameters": "iframe",
+                        "type": "checkbox",
+                        "checked": "autopreview:iframe"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-auto-preview-security",
+                        "command": "toggleAutopreviewSecurity",
+                        "type": "checkbox",
+                        "checked": "autopreview-security"
+                    }
+                ]
+            },
+            {
+                "labelKey": "menu-developer",
+                "submenu": [
+                    {
+                        "labelKey": "menu-reload",
+                        "accelerator": "CmdOrCtrl+Alt+F5",
+                        "command": "reload"
+                    },
+                    {
+                        "labelKey": "menu-reload-theme",
+                        "accelerator": "CmdOrCtrl+F5",
+                        "command": "reloadTheme"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-run",
+                        "accelerator": "F2",
+                        "command": "execCommand"
+                    },
+                    {
+                        "labelKey": "menu-devtools",
+                        "accelerator": "F12",
+                        "command": "devtools"
+                    },
+                    {
+                        "type": "separator"
+                    },
+                    {
+                        "labelKey": "menu-open-temp-dir",
+                        "command": "openTempDir"
+                    },
+                    {
+                        "labelKey": "menu-open-app-dir",
+                        "command": "openAppDir"
+                    }
+                ]
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-font-size-increase",
+                "accelerator": "CmdOrCtrl+=",
+                "command": "increaseFontSize"
+            },
+            {
+                "labelKey": "menu-font-size-decrease",
+                "accelerator": "CmdOrCtrl+-",
+                "command": "decreaseFontSize"
+            },
+            {
+                "labelKey": "menu-font-size-reset",
+                "accelerator": "CmdOrCtrl+0",
+                "command": "resetFontSize"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-show-menu-bar",
+                "accelerator": "Alt+Shift+M",
+                "command": "showMenuBar",
+                "type": "checkbox",
+                "checked": "window:showMenuBar",
+                "platform": "linux, win32"
+            },
+            {
+                "labelKey": "menu-show-table-of-contents",
+                "accelerator": "Alt+Shift+T",
+                "command": "showTocPane",
+                "type": "checkbox",
+                "checked": "startup-commands:showTocPane"
+            },
+            {
+                "labelKey": "menu-show-blocks",
+                "accelerator": "Alt+Shift+B",
+                "command": "showBlocks",
+                "type": "checkbox",
+                "checked": "startup-commands:showBlocks"
+            },
+            {
+                "labelKey": "menu-show-last-line-indicator",
+                "accelerator": "Alt+Shift+L",
+                "command": "showLastLineIndicator",
+                "type": "checkbox",
+                "checked": "startup-commands:showLastLineIndicator"
+            },
+            {
+                "labelKey": "menu-show-hidden-chars",
+                "accelerator": "Alt+Shift+H",
+                "command": "showHiddenCharacters",
+                "type": "checkbox",
+                "checked": "startup-commands:showHiddenCharacters"
+            },
+            {
+                "type": "separator"
+            },
+            {
+                "labelKey": "menu-fullscreen",
+                "accelerator": "F11",
+                "command": "toggleFullscreen",
+                "type": "checkbox",
+                "checked": false
+            }
+        ]
+    },
+    {
+        "labelKey": "menu-help",
+        "role": "help",
+        "permanent": true,
+        "submenu": [
+            {
+                "labelKey": "menu-about",
+                "command": "about",
+                "platform": "linux, win32"
+            },
+            {
+                "labelKey": "menu-visitHomepage",
+                "command": "homepage",
+                "permanent": true
+            }
+        ]
+    }
+]
