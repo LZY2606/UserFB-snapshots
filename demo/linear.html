@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Linear wizard</title>
+<link rel="stylesheet" href="/dist/main.min.css">
+<form class="wizard"><div class="wizard-content">
+<section class="wizard-step" data-id="one"><label>Name <input required data-field-id="name" name="name"></label></section>
+<section class="wizard-step" data-id="two"><label>Organisation <input required data-field-id="org" name="org"></label></section>
+<section class="wizard-step" data-id="three">Review and finish.</section>
+</div></form><output id="status"></output>
+<script type="module">
+import Wizard from '/src/core/wizard.js';
+const wizard=new Wizard();wizard.init();window.wizard=wizard;
+document.querySelector('form').addEventListener('wz.form.submit',()=>document.querySelector('#status').textContent='Finished');
+</script>
