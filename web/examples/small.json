@@ -1,0 +1,10 @@
+{
+  "fields": [
+    { "id": "mode", "kind": "enum", "values": ["a", "b"] },
+    { "id": "n", "kind": "integer", "min": 0, "max": 2 }
+  ],
+  "rows": [
+    { "id": "r1", "conditions": { "mode": ["a"], "n": [0, 1] }, "action": "P" },
+    { "id": "r2", "conditions": { "mode": ["a"], "n": [1, 2] }, "action": "Q" }
+  ]
+}

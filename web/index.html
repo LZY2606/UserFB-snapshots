@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>判定表规则审阅</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>判定表规则审阅</h1>
+  <p class="sub">本地应用：字段域与规则均来自随包 JSON，穷尽分区分析，不使用随机采样、不连接线上服务或外部求解器。</p>
+</header>
+
+<main>
+  <section id="status-bar">
+    <span id="stale-banner" class="banner hidden">⚠ 规则已修改，以下结论已过期，请重新运行分析。</span>
+    <span id="draft-banner" class="banner warn hidden">草稿校验未通过：已保留你的草稿，已发布表不受影响。</span>
+    <span id="published-note" class="banner ok hidden">当前审阅表：草稿（已发布表仍为随包 table.json，未被覆盖）。</span>
+  </section>
+
+  <section class="card">
+    <h2>1. 当前判定表</h2>
+    <div id="spec-view"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 穷尽分析（覆盖漏洞 / 冲突）</h2>
+    <button id="btn-analyze" type="button">运行穷尽分析</button>
+    <span id="analyze-meta" class="meta"></span>
+    <div id="analysis-view"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. 部分输入（省略 = 未知，不会被当作空串或默认值）</h2>
+    <div id="partial-form"></div>
+    <div class="row-actions">
+      <button id="btn-partial" type="button">分析部分输入</button>
+      <button id="btn-partial-clear" type="button" class="secondary">全部置为未知</button>
+    </div>
+    <div id="partial-view"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. 规则草稿编辑（非法区间保留草稿，不覆盖已发布表）</h2>
+    <textarea id="draft" spellcheck="false" rows="14"></textarea>
+    <div class="row-actions">
+      <button id="btn-validate" type="button">校验草稿</button>
+      <button id="btn-apply" type="button" disabled>校验通过后应用为审阅表</button>
+      <button id="btn-reset" type="button" class="secondary">恢复已发布表</button>
+    </div>
+    <div id="draft-msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>5. 交互示例（随包 examples.json）</h2>
+    <div id="examples-view"></div>
+  </section>
+
+  <section class="card">
+    <h2>6. 独立小域暴力枚举核对</h2>
+    <p class="sub">对独立小域表逐一枚举全部完整配置，与分区引擎的结论逐项核对；大域会被暴力枚举器拒绝。</p>
+    <button id="btn-crosscheck" type="button">运行小域枚举核对</button>
+    <div id="crosscheck-view"></div>
+  </section>
+</main>
+
+<template id="tpl-witness">
+  <div class="witness">
+    <div class="witness-head"></div>
+    <button type="button" class="linkbtn witness-toggle">展开见证（查看实际命中行）</button>
+    <div class="witness-body hidden"></div>
+  </div>
+</template>
+
+<script src="app.js"></script>
+</body>
+</html>

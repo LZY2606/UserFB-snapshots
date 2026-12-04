@@ -1,0 +1,88 @@
+[
+  {
+    "id": "boundary-adjacent",
+    "title": "区间边界：相邻闭区间不留假缺口",
+    "description": "整数闭区间 [0,4] 与 [5,9] 在边界 4/5 处相邻，合起来覆盖整个域 0..9。",
+    "expect": "0 个覆盖漏洞、0 个冲突；边界 4 命中 LOW、5 命中 HIGH，可展开见证核对。",
+    "spec": {
+      "fields": [{ "id": "x", "kind": "integer", "min": 0, "max": 9 }],
+      "rows": [
+        { "id": "r1", "conditions": { "x": [0, 4] }, "action": "LOW" },
+        { "id": "r2", "conditions": { "x": [5, 9] }, "action": "HIGH" }
+      ]
+    }
+  },
+  {
+    "id": "boundary-shared",
+    "title": "区间边界：共享端点的不同动作构成冲突",
+    "description": "[0,5] 与 [5,9] 在闭区间端点 x=5 重叠，且动作不同；最小冲突见证就是 x=5。",
+    "expect": "1 个冲突区域，最小完整配置 x=5，同时命中 r1 与 r2。",
+    "spec": {
+      "fields": [{ "id": "x", "kind": "integer", "min": 0, "max": 9 }],
+      "rows": [
+        { "id": "r1", "conditions": { "x": [0, 5] }, "action": "LOW" },
+        { "id": "r2", "conditions": { "x": [5, 9] }, "action": "HIGH" }
+      ]
+    }
+  },
+  {
+    "id": "duplicate-same-action",
+    "title": "重复同动作行：允许重叠，不算冲突",
+    "description": "两行条件完全相同且动作都是 A；同动作重叠是允许的，表仍完整覆盖。",
+    "expect": "0 个漏洞、0 个冲突；任一配置的见证同时列出 r1、r2，动作集合只有 {A}。",
+    "spec": {
+      "fields": [{ "id": "x", "kind": "integer", "min": 0, "max": 9 }],
+      "rows": [
+        { "id": "r1", "conditions": { "x": [0, 9] }, "action": "A" },
+        { "id": "r2", "conditions": { "x": [0, 9] }, "action": "A" }
+      ]
+    }
+  },
+  {
+    "id": "partial-input",
+    "title": "部分输入：只给定 quality=final，其余字段未知",
+    "description": "width 保持未知（不是空串或默认值），后端按全域探索：可能 compact 或 full，width 500..600 会冲突，但不可能落空。",
+    "expect": "possibleActions=[compact,full]，conflictPossible=true，gapPossible=false，并给出可展开的完整见证。",
+    "spec": {
+      "fields": [
+        { "id": "width", "kind": "integer", "min": 0, "max": 1000 },
+        { "id": "quality", "kind": "enum", "values": ["draft", "final"] }
+      ],
+      "rows": [
+        { "id": "r1", "conditions": { "width": [0, 600] }, "action": "compact" },
+        { "id": "r2", "conditions": { "width": [500, 1000], "quality": ["final"] }, "action": "full" }
+      ]
+    },
+    "partial": {
+      "quality": { "enumValues": ["final"] }
+    }
+  },
+  {
+    "id": "invalid-draft",
+    "title": "非法区间草稿：保留草稿且不覆盖已发布表",
+    "description": "草稿含 lo>hi 的非法区间 [8,2]。点击按钮把它放入草稿框，再点“校验草稿”：报错并保留文本，已发布表与旧审阅表不变。",
+    "expect": "校验返回 invalid；“应用为审阅表”按钮保持禁用；恢复已发布表后一切正常。",
+    "draft": {
+      "fields": [{ "id": "x", "kind": "integer", "min": 0, "max": 9 }],
+      "rows": [
+        { "id": "r1", "conditions": { "x": [8, 2] }, "action": "LOW" }
+      ]
+    }
+  },
+  {
+    "id": "small-enum",
+    "title": "独立小域：枚举 × 小整数，供暴力枚举核对",
+    "description": "mode∈{a,b}、n∈0..2 的完整笛卡尔积只有 6 个配置，独立暴力枚举器逐配置核对分区引擎。",
+    "expect": "(a,1) 为冲突；mode=b 的 3 个配置全部落空；引擎区域数与暴力配置数一一对应。",
+    "spec": {
+      "fields": [
+        { "id": "mode", "kind": "enum", "values": ["a", "b"] },
+        { "id": "n", "kind": "integer", "min": 0, "max": 2 }
+      ],
+      "rows": [
+        { "id": "r1", "conditions": { "mode": ["a"], "n": [0, 1] }, "action": "P" },
+        { "id": "r2", "conditions": { "mode": ["a"], "n": [1, 2] }, "action": "Q" }
+      ]
+    }
+  }
+]
