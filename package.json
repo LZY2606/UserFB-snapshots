@@ -1,0 +1,22 @@
+{
+  "name": "idb-storage-inspector",
+  "version": "1.0.0",
+  "description": "原生浏览器 IndexedDB 存储检查器：预览-重验-单事务删除，Node.js 仅提供本地静态页面。",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node task_support/run-checks.mjs",
+    "check-inputs": "node task_support/check-inputs.mjs"
+  },
+  "keywords": [
+    "indexeddb",
+    "storage",
+    "offline"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "fake-indexeddb": "^6.2.9"
+  }
+}

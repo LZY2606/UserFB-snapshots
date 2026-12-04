@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>第二个写入标签（制造变化 / 阻塞）</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header>
+    <h1>第二个写入标签</h1>
+    <p class="sub">
+      本标签会<strong>持续持有</strong> <code>offline-demo</code> 的连接，用来制造两类竞态：
+      在检查器预览之后改写数据；或保持连接不释放，阻塞它的版本升级 / 删库请求。
+    </p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>连接状态</h2>
+      <pre id="conn" class="meta">未连接。</pre>
+      <div class="row">
+        <button id="hold" type="button">打开并持有连接（开始阻塞）</button>
+        <button id="release" type="button">关闭连接（释放阻塞）</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>写入记录</h2>
+      <div class="grid">
+        <label>键 <input id="w-key" type="text" value="b" /></label>
+        <label>值 <input id="w-value" type="text" value='{"v":9}' /></label>
+      </div>
+      <div class="row">
+        <button id="w-put" type="button">新增 / 覆盖该键</button>
+        <button id="w-delete" type="button">删除该键</button>
+        <button id="w-update-a" type="button">把 a 改成 v2（触发值变化）</button>
+      </div>
+      <p class="hint">写入后回到检查器标签直接点“确认清除”，可观察重验拦截。</p>
+    </section>
+
+    <section class="card">
+      <h2>结构变化</h2>
+      <div class="row">
+        <button id="w-upgrade" type="button">本标签升级数据库版本</button>
+        <span class="hint">升级后检查器里基于旧版本的计划会在重验时被拒绝。</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>事件日志</h2>
+      <pre id="log" class="meta"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="./writer.js"></script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IndexedDB 存储检查器（同源演示）</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header>
+    <h1>IndexedDB 存储检查器</h1>
+    <p class="sub">
+      仅管理本同源下的演示数据库 <code>offline-demo</code>。所有清除动作都在本页用浏览器原生
+      IndexedDB API 完成，Node 后端只提供静态文件，<strong>没有任何删除浏览器数据的接口</strong>。
+    </p>
+  </header>
+
+  <main>
+    <section class="card" id="peers-card">
+      <h2>在线标签</h2>
+      <div id="peers">正在收集同源标签…</div>
+      <div class="row">
+        <button id="open-writer" type="button">打开第二个写入标签</button>
+        <span class="hint">该标签会持有数据库连接，可用来制造写入变化与升级/删库阻塞。</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>1. 演示数据库</h2>
+      <div class="row">
+        <button id="init-db" type="button">初始化 / 重置演示库</button>
+        <button id="refresh-meta" type="button">刷新库信息</button>
+        <button id="upgrade-db" type="button">请求升级版本（演示阻塞）</button>
+        <button id="delete-db" type="button" class="danger">删除整个数据库（演示阻塞）</button>
+      </div>
+      <pre id="db-meta" class="meta">尚未读取。</pre>
+      <div id="block-banner" class="banner hidden">
+        <div>
+          <strong>等待被阻塞：</strong><span id="block-reason"></span>
+          <ul id="block-sources"></ul>
+        </div>
+        <button id="block-cancel" type="button" class="warn">取消等待</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. 选择对象仓与键条件</h2>
+      <div class="grid">
+        <label>数据库
+          <select id="db-select"></select>
+        </label>
+        <label>对象仓
+          <select id="store-select"></select>
+        </label>
+        <label>条件类型
+          <select id="cond-type">
+            <option value="all">全部键（all）</option>
+            <option value="keys">精确键集合</option>
+            <option value="range">键范围</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid" id="cond-keys-row">
+        <label class="wide">精确键（逗号分隔，仅字符串键）
+          <input id="cond-keys" type="text" placeholder="例如：a, c" />
+        </label>
+      </div>
+      <div class="grid hidden" id="cond-range-row">
+        <label>下界 <input id="range-lower" type="text" placeholder="a" /></label>
+        <label>上界 <input id="range-upper" type="text" placeholder="z" /></label>
+        <label><input id="range-lower-open" type="checkbox" /> 下界开区间</label>
+        <label><input id="range-upper-open" type="checkbox" /> 上界开区间</label>
+      </div>
+      <div class="row">
+        <button id="build-plan" type="button">生成清除预览</button>
+        <span class="hint">预览会快照数据库版本、精确键集合与每个值的 SHA-256 摘要。</span>
+      </div>
+    </section>
+
+    <section class="card" id="plan-card">
+      <h2>3. 清除预览与确认</h2>
+      <pre id="plan-empty" class="meta">尚未生成预览。</pre>
+      <div id="plan-view" class="hidden">
+        <p>
+          预览时间 <code id="plan-time"></code> ｜ 快照数据库版本
+          <code id="plan-version"></code> ｜ 待删键数 <code id="plan-count"></code>
+        </p>
+        <table>
+          <thead><tr><th>键</th><th>值摘要（SHA-256，截断）</th></tr></thead>
+          <tbody id="plan-rows"></tbody>
+        </table>
+        <div class="row">
+          <button id="confirm-delete" type="button" class="danger">确认清除（先重验，再单事务删除）</button>
+          <button id="discard-plan" type="button">放弃预览</button>
+        </div>
+        <p class="hint">
+          确认时<strong>不会重新执行键条件</strong>：预览之后其它标签新增的键即使满足条件也保持原样；
+          一旦版本升级或任一待删值变化，流程立即停止并要求重新预览。
+        </p>
+      </div>
+      <div id="plan-outcome" class="banner hidden"></div>
+    </section>
+
+    <section class="card">
+      <h2>4. 当前对象仓记录</h2>
+      <div class="row">
+        <button id="refresh-rows" type="button">刷新记录</button>
+        <span class="hint">用于对比“计划内删除”和“后来新增键保留”。</span>
+      </div>
+      <table>
+        <thead><tr><th>键</th><th>值</th></tr></thead>
+        <tbody id="data-rows"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>事件日志</h2>
+      <pre id="log" class="meta"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
