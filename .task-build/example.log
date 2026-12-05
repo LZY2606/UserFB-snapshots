@@ -1,0 +1,8 @@
+SA_BALANCE_DEMO start seconds=0.50 sampled_ticks=0.5000 bones=4 joints=3 masses=2 contacts=2
+SA_BALANCE_DEMO solved iterations=102 objective=166.4676
+SA_BALANCE_DEMO center_of_mass=(-0.1273, 0.8870, 0.0000)
+SA_BALANCE_DEMO contact=0 force=(-0.886, 12.653, 0.000) normal_load=12.322
+SA_BALANCE_DEMO contact=1 force=(0.886, 2.062, 0.000) normal_load=1.936
+SA_BALANCE_DEMO residuals eq=4.01e-06 violation=0.00e+00 stationarity=1.08e-09 complementarity=0.00e+00
+SA_BALANCE_DEMO skinned_vertex=(-0.1780, 1.1827, 0.0000)
+SA_BALANCE_DEMO_OK

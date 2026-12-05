@@ -4,6 +4,9 @@
 
 namespace SA
 {
+	struct BalanceConfig;
+	struct BalanceResult;
+
 	class SkeletalModel
 	{
 	public:
@@ -11,6 +14,12 @@ namespace SA
 		~SkeletalModel();
 
 		void                            Update(float a_Dt);
+
+		// Re-sample the original animation at the absolute time seconds and solve the
+		// joint-bias / contact-force balance problem. On success the corrected pose is
+		// published through the same FK + CPU skinning path as Update(). On failure the
+		// model, its time and the result object are left untouched.
+		bool                            UpdateBalanced(double seconds, const BalanceConfig& a_Config, BalanceResult& a_Result);
 
 		unsigned int                    GetNumMeshes() const { return m_Meshes.size(); }
 		const sAnimatedMesh&            GetMesh(unsigned int i) const { return m_Meshes[i]; }
@@ -34,6 +43,17 @@ namespace SA
 		glm::mat4x4                     m_GlobalInverseTransform;
 
 		float                           m_AnimationTime;
+
+		// One-shot balance correction hook: per-bone local rotation delta that is
+		// right-multiplied onto the sampled animation rotation inside ReadNodeHierarchy.
+		// Only populated while UpdateBalanced commits a solved pose; cleared afterwards so
+		// the next ordinary Update() plays the untouched animation.
+		std::vector<glm::quat>          m_BalanceDelta;
+		bool                            m_ApplyBalanceDelta;
+		// Float global node transforms G_i from the most recent hierarchy pass, indexed
+		// by bone index. The balance report audits its constraints against these exact
+		// matrices consumed by production skinning.
+		std::vector<glm::mat4x4>        m_LastNodeGlobal;
 
 	private:
 		void                            ReadNodeHierarchy(float AnimationTime, sAnimation& a_Animation, sSkeleton& a_Skeleton, sBone& a_Bone, const glm::mat4x4& ParentTransform);

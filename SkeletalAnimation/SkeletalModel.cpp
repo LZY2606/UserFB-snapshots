@@ -6,8 +6,9 @@
 
 namespace SA
 {
-	SkeletalModel::SkeletalModel() 
+	SkeletalModel::SkeletalModel()
 		: m_AnimationTime(0.0f)
+		, m_ApplyBalanceDelta(false)
 	{
 		Clear();
 	}
@@ -50,6 +51,10 @@ namespace SA
 
 		m_GlobalInverseTransform = glm::mat4x4(1);
 		m_AnimationTime = 0.0f;
+
+		m_BalanceDelta.clear();
+		m_ApplyBalanceDelta = false;
+		m_LastNodeGlobal.clear();
 	}
 
 
@@ -75,6 +80,8 @@ namespace SA
 		glm::mat4x4 NodeTransformation(a_Bone.NodeTransform);
 		const sNodeAnimation* pNewNodeAnim = FindNodeAnim(a_Animation, NodeName);
 
+		unsigned int BoneIndex = Skeleton_FindBoneIndex(a_Skeleton, NodeName);
+
 		if (pNewNodeAnim)
 		{
 			glm::vec3 Translation = NodeAnimation_FindInterpolatedPosition(*pNewNodeAnim, AnimationTime);
@@ -91,11 +98,25 @@ namespace SA
 			NodeTransformation = TranslationM2 * RotationM2;// * ScalingM2;
 		}
 
+		// Optional balance correction: q' = q * Exp(axis*theta), i.e. the bounded hinge
+		// bias is right-multiplied onto the sampled local rotation. Translation and the
+		// bind NodeTransform are otherwise untouched. The hook is active only for the
+		// single committed UpdateBalanced pass.
+		if (m_ApplyBalanceDelta && BoneIndex != static_cast<unsigned int>(-1) && BoneIndex < m_BalanceDelta.size())
+		{
+			NodeTransformation = NodeTransformation * glm::toMat4(m_BalanceDelta[BoneIndex]);
+		}
+
 		glm::mat4x4 GlobalTransformation = ParentTransform * NodeTransformation;
 
-		unsigned int BoneIndex = Skeleton_FindBoneIndex(a_Skeleton, NodeName);
-		if (BoneIndex != -1)
+		if (m_LastNodeGlobal.size() != a_Skeleton.Bones.size())
 		{
+			m_LastNodeGlobal.assign(a_Skeleton.Bones.size(), glm::mat4x4(1));
+		}
+		if (BoneIndex != static_cast<unsigned int>(-1))
+		{
+			m_LastNodeGlobal[BoneIndex] = GlobalTransformation;
+
 			sBone* pBone = &a_Skeleton.Bones[BoneIndex];
 			pBone->FinalTransformation = m_GlobalInverseTransform * GlobalTransformation * pBone->OffsetMatrix;
 		}
