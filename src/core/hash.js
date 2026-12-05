@@ -24,15 +24,19 @@ let stringify = (data) => {
 };
 
 /**
- * Generates the needed className
+ * Compiles a goober input into its stable className and parsed rule text,
+ * without committing the rule to any stylesheet.
+ *
+ * This is the single compile chain shared by the direct `hash` commit path
+ * and `createStyleScope`, so scoped rules keep goober's stable identifiers
+ * (the same content always yields the same `go<Hash>` class/animation name)
+ * and go through the same `parse`/prefixer pipeline.
  * @param {String|Object} compiled
- * @param {Object} sheet StyleSheet target
- * @param {Object} global Global flag
- * @param {Boolean} append Append or not
  * @param {Boolean} keyframes Keyframes mode. The input is the keyframes body that needs to be wrapped.
- * @returns {String}
+ * @param {Boolean} global Global mode. Drops the leading class selector.
+ * @returns {{className: String, parsed: String}}
  */
-export let hash = (compiled, sheet, global, append, keyframes) => {
+export let compileRule = (compiled, keyframes, global) => {
     // Get a string representation of the object or the value that is called 'compiled'
     let stringifiedCompiled = stringify(compiled);
 
@@ -58,6 +62,21 @@ export let hash = (compiled, sheet, global, append, keyframes) => {
                 : astish(compiled),
             global ? '' : '.' + className
         ));
+
+    return { className, parsed };
+};
+
+/**
+ * Generates the needed className
+ * @param {String|Object} compiled
+ * @param {Object} sheet StyleSheet target
+ * @param {Object} global Global flag
+ * @param {Boolean} append Append or not
+ * @param {Boolean} keyframes Keyframes mode. The input is the keyframes body that needs to be wrapped.
+ * @returns {String}
+ */
+export let hash = (compiled, sheet, global, append, keyframes) => {
+    let { className, parsed } = compileRule(compiled, keyframes, global);
 
     // If the global flag is set, save the current stringified and compiled CSS to `cache.g`
     // to allow replacing styles in <style /> instead of appending them.

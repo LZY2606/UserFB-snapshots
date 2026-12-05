@@ -68,6 +68,45 @@ export function keyframes(
     ...props: Array<string | number>
 ): string;
 
+/**
+ * A transactional, reference-counted style scope bound to a Document or
+ * ShadowRoot, created by {@link createStyleScope}.
+ *
+ * `css`, `keyframes` and `styled` use the same style writing API as the
+ * global goober entries and go through the same compile chain (stable
+ * class/animation identifiers, theme hook, prefixer and styled inheritance).
+ * Rule generation must happen inside the owning scope's synchronous
+ * `render(fn)`; `styled` components may be defined ahead of time.
+ */
+export interface StyleScope {
+    css: typeof css;
+    keyframes: typeof keyframes;
+    styled: StyledFunction;
+    /**
+     * Runs `fn` synchronously, collects the rules generated during this
+     * round and atomically replaces the scope's previous ownership set on
+     * success. Returns `fn`'s return value. Throws the original error when
+     * `fn` or a style function throws; a thenable return aborts the round
+     * with a TypeError.
+     */
+    render<T>(fn: () => T): T;
+    /**
+     * Releases every rule owned by this scope. Shared rules stay alive for
+     * the other scopes on the same target; the last owner removes the rule.
+     * Idempotent. All other methods throw after disposal.
+     */
+    dispose(): void;
+}
+
+/**
+ * Creates an isolated, round-based style scope for the given `target`
+ * (the current `document` or a `ShadowRoot`). Scopes on the same target
+ * share the physical rules of identical content (one stable rule per
+ * class/animation name) with reference-counted ownership and stable
+ * first-entry ordering; different shadow roots manage independent sheets.
+ */
+export function createStyleScope(target: Document | ShadowRoot): StyleScope;
+
 export type StyledVNode<T> = ((props: T, ...args: any[]) => any) & {
     defaultProps?: T;
     displayName?: string;

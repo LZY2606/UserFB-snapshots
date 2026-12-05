@@ -1,7 +1,7 @@
 import { h, ComponentChildren } from 'preact';
 import { forwardRef as preactForwardRef } from 'preact/compat';
 import { forwardRef as reactForwardRef } from 'react';
-import { styled, setup, css, glob, keyframes } from '../goober';
+import { styled, setup, css, glob, keyframes, createStyleScope } from '../goober';
 
 // This would be an ambient module declaration in the client's project
 declare module '../goober' {
@@ -167,3 +167,39 @@ const testGlob = () => {
         }
     });
 };
+
+const testStyleScope = (target: Document | ShadowRoot) => {
+    const scope = createStyleScope(target);
+
+    const scopeClass: string = scope.css({ color: 'red' });
+    const scopeAnimation: string = scope.keyframes({
+        from: { opacity: 0 },
+        to: { opacity: 1 }
+    });
+    const scopeTagged: string = scope.css`
+        color: red;
+        animation: ${scopeAnimation} 1s linear;
+    `;
+
+    const ScopeThemeBox = scope.styled('div')<{ isActive: boolean }>(({ theme, isActive }) => ({
+        color: isActive ? 'tomato' : theme.colors.primary
+    }));
+
+    const rendered: number = scope.render(() => {
+        const node = ScopeThemeBox({ isActive: true });
+        return node.tag ? 1 : 0;
+    });
+
+    const returnValue: string = scope.render(() => scopeClass + scopeTagged);
+
+    scope.dispose();
+    scope.dispose();
+
+    // The returned value is exactly the callback's synchronous return.
+    const _check: string = returnValue;
+    const _check2: number = rendered;
+};
+
+// A Document and a ShadowRoot are both valid targets.
+testStyleScope(document);
+testStyleScope(document.createElement('div').attachShadow({ mode: 'open' }));
