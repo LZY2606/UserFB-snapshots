@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "object": "getter-with-counter",
+        "action": "expand"
+      },
+      "expected": "列描述符，getter调用计数为0"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "object": "self-cycle",
+        "action": "expand-twice"
+      },
+      "expected": "回链指向同暂停代次的原对象句柄"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "request_pause": 1,
+        "current_pause": 2,
+        "reply_handle": 1
+      },
+      "expected": "旧求值结果丢弃，不修改新对象树"
+    }
+  ]
+}
