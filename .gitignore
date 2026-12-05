@@ -1,0 +1,5 @@
+.task-build/
+!node_modules/
+!node_modules/**
+!task_support/node_modules/
+!task_support/node_modules/**
