@@ -372,6 +372,11 @@ void YGNodeStyleSetWidthMaxContent(YGNodeRef node) {
       node, Dimension::Width, StyleSizeLength::ofMaxContent());
 }
 
+void YGNodeStyleSetWidthMinContent(YGNodeRef node) {
+  updateStyle<&Style::dimension, &Style::setDimension>(
+      node, Dimension::Width, StyleSizeLength::ofMinContent());
+}
+
 void YGNodeStyleSetWidthFitContent(YGNodeRef node) {
   updateStyle<&Style::dimension, &Style::setDimension>(
       node, Dimension::Width, StyleSizeLength::ofFitContent());

@@ -116,6 +116,24 @@ YG_EXPORT void YGNodeStyleSetWidth(YGNodeRef node, float width);
 YG_EXPORT void YGNodeStyleSetWidthPercent(YGNodeRef node, float width);
 YG_EXPORT void YGNodeStyleSetWidthAuto(YGNodeRef node);
 YG_EXPORT void YGNodeStyleSetWidthMaxContent(YGNodeRef node);
+
+/**
+ * Sets the explicit width to the `min-content` keyword (`YGUnitMinContent`).
+ *
+ * The node's border-box width is resolved during layout from its in-flow
+ * contents: row/row-reverse nowrap containers sum child min-content
+ * contributions (including margins) plus fixed point column-gap; wrapping
+ * row containers and column/column-reverse containers take the largest single
+ * contribution. Padding, border and point min/max constraints apply;
+ * display:none and absolute children do not contribute. Circular percentage
+ * widths/min-max/margins/padding/gaps probe as auto/zero, while the node's
+ * own percentage padding/margin resolve against an externally determined
+ * reference. The resolved width then goes through the normal flex layout
+ * paths. `YGNodeStyleGetWidth` reads back `YGUnitMinContent`. This unit is
+ * only supported for width; height, min/max-width and flex-basis do not use
+ * it.
+ */
+YG_EXPORT void YGNodeStyleSetWidthMinContent(YGNodeRef node);
 YG_EXPORT void YGNodeStyleSetWidthFitContent(YGNodeRef node);
 YG_EXPORT void YGNodeStyleSetWidthStretch(YGNodeRef node);
 YG_EXPORT YGValue YGNodeStyleGetWidth(YGNodeConstRef node);

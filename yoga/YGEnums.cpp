@@ -287,6 +287,8 @@ const char* YGUnitToString(const YGUnit value) {
       return "fit-content";
     case YGUnitStretch:
       return "stretch";
+    case YGUnitMinContent:
+      return "min-content";
   }
   return "unknown";
 }

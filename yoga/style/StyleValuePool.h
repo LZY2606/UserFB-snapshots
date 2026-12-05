@@ -46,6 +46,8 @@ class StyleValuePool {
       handle.setType(StyleValueHandle::Type::Auto);
     } else if (sizeValue.isMaxContent()) {
       storeKeyword(handle, StyleValueHandle::Keyword::MaxContent);
+    } else if (sizeValue.isMinContent()) {
+      storeKeyword(handle, StyleValueHandle::Keyword::MinContent);
     } else if (sizeValue.isStretch()) {
       storeKeyword(handle, StyleValueHandle::Keyword::Stretch);
     } else if (sizeValue.isFitContent()) {
@@ -91,6 +93,8 @@ class StyleValuePool {
       return StyleSizeLength::ofAuto();
     } else if (isKeyword(handle, StyleValueHandle::Keyword::MaxContent)) {
       return StyleSizeLength::ofMaxContent();
+    } else if (isKeyword(handle, StyleValueHandle::Keyword::MinContent)) {
+      return StyleSizeLength::ofMinContent();
     } else if (isKeyword(handle, StyleValueHandle::Keyword::FitContent)) {
       return StyleSizeLength::ofFitContent();
     } else if (isKeyword(handle, StyleValueHandle::Keyword::Stretch)) {

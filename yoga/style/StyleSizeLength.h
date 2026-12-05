@@ -56,6 +56,10 @@ class StyleSizeLength {
     return StyleSizeLength{{}, Unit::MaxContent};
   }
 
+  constexpr static StyleSizeLength ofMinContent() {
+    return StyleSizeLength{{}, Unit::MinContent};
+  }
+
   constexpr static StyleSizeLength ofFitContent() {
     return StyleSizeLength{{}, Unit::FitContent};
   }
@@ -74,6 +78,10 @@ class StyleSizeLength {
 
   constexpr bool isMaxContent() const {
     return unit_ == Unit::MaxContent;
+  }
+
+  constexpr bool isMinContent() const {
+    return unit_ == Unit::MinContent;
   }
 
   constexpr bool isFitContent() const {

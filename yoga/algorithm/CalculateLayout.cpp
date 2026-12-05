@@ -1219,6 +1219,205 @@ static MinContentSize computeMinContentMainSize(
       generationCount);
 }
 
+// ---------------------------------------------------------------------------
+// Explicit `width: min-content` (YGUnitMinContent) intrinsic width probe.
+//
+// This is separate from the CSS Flexbox §4.5 automatic-minimum walk above:
+// that walk feeds the per-item auto-min floor and mirrors FlexLayout's
+// sum-always aggregation, while this probe defines the used width of a node
+// whose width style is explicitly `min-content`. The resulting border-box
+// width is handed to the normal layout pipeline as a definite width, so the
+// regular flex grow/shrink, alignment, wrapping and absolute positioning
+// paths stay in charge of the formal layout.
+//
+// Aggregation along the horizontal axis (the width being found):
+//   * row / row-reverse + nowrap: sum of the in-flow children's border-box
+//     min-content contributions (each including its horizontal margins) plus
+//     the fixed point column-gap between them;
+//   * row / row-reverse + wrap / wrap-reverse: the largest single
+//     contribution (items may each take their own line, so no gap sum);
+//   * column / column-reverse: the largest single contribution (width is the
+//     cross axis).
+// The node's own padding and border are added by the caller. display:none
+// and position:absolute children do not contribute.
+//
+// Circular percentages never borrow the width being solved: descendant
+// percentage widths behave as auto content, percentage min/max do not clamp
+// (their NaN reference makes the comparisons no-ops), and circular
+// percentage margins/padding/column-gaps probe as zero. Only the feature
+// node's own percentage padding/border resolve against the externally
+// determined owner width (see resolveMinContentWidthStyle).
+//
+// The walk is read-only with respect to layout results: it never writes
+// measured dimensions, positions or the shared min-content memo, and it does
+// not clone nodes. The formal pass below performs the usual cloning and
+// caching.
+// ---------------------------------------------------------------------------
+
+static float probeMinContentContentWidth(
+    yoga::Node* const node,
+    const Direction direction);
+
+// The border-box min-content width of `node` inside the probe subtree, with
+// all percentage references indefinite so circular percentages collapse.
+static float probeMinContentBorderBox(
+    yoga::Node* const node,
+    const Direction direction) {
+  const float contentWidth =
+      probeMinContentContentWidth(node, direction);
+  const float paddingAndBorder = paddingAndBorderForAxis(
+      node, FlexDirection::Row, direction, YGUndefined);
+  const float boxWidth =
+      yoga::maxOrDefined(contentWidth + paddingAndBorder, 0.0f);
+  // Point-value min/max constraints and the padding/border floor apply;
+  // percentage bounds cannot resolve against the unknown probe width.
+  return boundAxis(
+      node,
+      FlexDirection::Row,
+      direction,
+      boxWidth,
+      YGUndefined,
+      YGUndefined);
+}
+
+// The intrinsic content-box width of `node`'s in-flow contents under the
+// width: min-content aggregation rules (excluding the node's own
+// padding/border).
+static float probeMinContentContentWidth(
+    yoga::Node* const node,
+    const Direction direction) {
+  // Precedence 1: a static min-content declaration short-circuits the whole
+  // walk for any node (leaf or container), matching the §4.5 probe.
+  const FloatOptional staticMinContent = node->getMinContentWidth();
+  if (staticMinContent.isDefined()) {
+    return yoga::maxOrDefined(staticMinContent.unwrap(), 0.0f);
+  }
+
+  // Precedence 2/3 for a measured leaf: the dedicated min-content callback
+  // with `AtMost 0`, otherwise the regular measure callback with the same
+  // constraint. The unbounded (`Undefined`) measurement is never used, so a
+  // text measurer's max-content answer cannot stand in for min-content.
+  if (node->hasMeasureFunc()) {
+    const YGSize measured = node->hasMinContentMeasureFunc()
+        ? node->measureMinContent(
+              0.0f,
+              MeasureMode::AtMost,
+              YGUndefined,
+              MeasureMode::Undefined)
+        : node->measure(
+              0.0f,
+              MeasureMode::AtMost,
+              YGUndefined,
+              MeasureMode::Undefined);
+    return yoga::maxOrDefined(
+        yoga::isDefined(measured.width) ? measured.width : 0.0f, 0.0f);
+  }
+
+  const size_t childCount = node->getChildCount();
+  if (childCount == 0) {
+    return 0.0f;
+  }
+
+  const Style& style = node->style();
+  const FlexDirection mainAxis =
+      resolveDirection(style.flexDirection(), direction);
+  const bool horizontalMainAxis = isRow(mainAxis);
+  const bool nowrap = style.flexWrap() == Wrap::NoWrap;
+
+  float summedContribution = 0.0f;
+  float largestContribution = 0.0f;
+  size_t contributingChildren = 0;
+
+  for (size_t i = 0; i < childCount; i++) {
+    yoga::Node* const child = node->getChild(i);
+    const Style& childStyle = child->style();
+
+    if (childStyle.display() == Display::None ||
+        childStyle.positionType() == PositionType::Absolute) {
+      continue;
+    }
+
+    const Direction childDirection = child->resolveDirection(direction);
+
+    float childBorderBoxWidth;
+    // An explicit point width is a fixed contribution. `statedSize` resolves
+    // it to border-box (honoring content-box sizing) and leaves percentage
+    // and keyword units undefined; those fall through to the content probe.
+    const FloatOptional statedWidth = statedSize(
+        childStyle,
+        childDirection,
+        Dimension::Width,
+        YGUndefined);
+    if (statedWidth.isDefined()) {
+      childBorderBoxWidth = boundAxis(
+          child,
+          FlexDirection::Row,
+          childDirection,
+          statedWidth.unwrap(),
+          YGUndefined,
+          YGUndefined);
+    } else {
+      // Percentage widths are circular here and behave as auto content;
+      // auto/max-content/fit-content/stretch contribute their min-content
+      // content as well. A child with `width: min-content` recurses through
+      // the very same rules, so nested min-content containers aggregate
+      // correctly.
+      childBorderBoxWidth =
+          probeMinContentBorderBox(child, childDirection);
+    }
+
+    // Margins along the probed axis are part of the child's contribution.
+    // Percentage margins reference the width being computed and probe zero.
+    const float childMargin =
+        childStyle.computeMarginForAxis(FlexDirection::Row, YGUndefined);
+    const float contribution = childBorderBoxWidth + childMargin;
+
+    summedContribution += contribution;
+    largestContribution = std::max(largestContribution, contribution);
+    contributingChildren++;
+  }
+
+  if (horizontalMainAxis && nowrap) {
+    // Row/row-reverse without wrapping: contributions add, and the fixed
+    // point column-gap is inserted between every adjacent pair. A percentage
+    // column-gap is circular and resolves to zero in the probe.
+    if (contributingChildren > 1) {
+      const float columnGap =
+          style.computeGapForAxis(FlexDirection::Row, YGUndefined);
+      summedContribution +=
+          columnGap * static_cast<float>(contributingChildren - 1);
+    }
+    return summedContribution;
+  }
+
+  // Wrapping row containers and every column/column-reverse container size
+  // their intrinsic width by the widest single contribution.
+  return largestContribution;
+}
+
+// Resolves the `width: min-content` style of `node` to the concrete
+// border-box width the layout pipeline should use. `externalOwnerWidth` is
+// the containing-block reference the ongoing layout already has (the owner
+// width passed into this node's layout call); it is used only for the node's
+// OWN percentage padding/border, which reference an already determined
+// external width rather than the width being solved. The node's own point
+// min/max and percentage bounds are applied by the regular boundAxis path
+// once this width is fed back as a definite constraint.
+static float resolveMinContentWidthStyle(
+    yoga::Node* const node,
+    const Direction direction,
+    const float externalOwnerWidth) {
+  const float contentWidth =
+      probeMinContentContentWidth(node, direction);
+  const float ownPaddingAndBorder = paddingAndBorderForAxis(
+      node, FlexDirection::Row, direction, externalOwnerWidth);
+  float resolvedWidth = contentWidth + ownPaddingAndBorder;
+  if (!yoga::isDefined(resolvedWidth) || resolvedWidth < 0.0f) {
+    resolvedWidth = 0.0f;
+  }
+  return resolvedWidth;
+}
+
 // Computes the CSS Flexbox §4.5 automatic minimum main-axis size for
 // `child`. Returns Undefined when no auto-min applies (feature off, explicit
 // `min-{w,h}` already set, or `display:none`); 0 when the item's own
@@ -2993,10 +3192,10 @@ static bool isCachedForOwnerSize(
 
 bool calculateLayoutInternal(
     yoga::Node* const node,
-    const float availableWidth,
+    float availableWidth,
     const float availableHeight,
     const Direction ownerDirection,
-    const SizingMode widthSizingMode,
+    SizingMode widthSizingMode,
     const SizingMode heightSizingMode,
     const float ownerWidth,
     const float ownerHeight,
@@ -3008,6 +3207,28 @@ bool calculateLayoutInternal(
   LayoutResults* layout = &node->getLayout();
 
   depth++;
+
+  // An explicit `width: min-content` style resolves to the node's intrinsic
+  // border-box width before any cache lookup or layout work. The style itself
+  // is never mutated, so `YGNodeStyleGetWidth` still reports
+  // YGUnitMinContent and style copies/comparisons keep the keyword; the
+  // resolved width is presented to the rest of the pipeline as a definite
+  // (StretchFit) outer width (border-box plus the node's horizontal margins,
+  // matching this routine's parameter convention). The regular layout paths
+  // then resolve descendant percentages and gaps against the final content
+  // box and run flex/grow/shrink, alignment, wrapping and absolute layout
+  // unchanged.
+  if (node->style().dimension(Dimension::Width).isMinContent()) {
+    const Direction resolvedDirection =
+        node->resolveDirection(ownerDirection);
+    const float minContentBorderBoxWidth =
+        resolveMinContentWidthStyle(node, resolvedDirection, ownerWidth);
+    const float rowMargin =
+        node->style().computeMarginForAxis(FlexDirection::Row, ownerWidth);
+    availableWidth = minContentBorderBoxWidth +
+        (yoga::isDefined(rowMargin) ? rowMargin : 0.0f);
+    widthSizingMode = SizingMode::StretchFit;
+  }
 
   const bool needToVisitNode =
       isCacheStale(node, ownerDirection, generationCount);

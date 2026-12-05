@@ -10,7 +10,9 @@ if [ ! -f .task-build/libyoga.a ] || [ -n "$(find yoga -type f -newer .task-buil
 fi
 if [[ $mode == target ]]; then
   c++ -std=c++20 -I. -x c++ task_support/driver.c task_support/contracts.cpp -x none .task-build/libyoga.a -o .task-build/target
-  output_log=$(mktemp)
+  # Keep the captured log inside the build directory: some sandboxes deny
+  # writes to the system temp directory that a bare `mktemp` selects.
+  output_log=".task-build/target-output.log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
