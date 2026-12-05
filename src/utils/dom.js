@@ -3,8 +3,11 @@ import vari from '../var'
 
 // DOM manipulation
 let $d = document
-export let findEle = id => {
-  return $d.querySelector(`[data-nodeid=me${id}]`)
+// Global lookup is kept for single-map compatibility. Instance-scoped lookups
+// pass their own container so two maps can use the same node ids independently.
+export let findEle = (id, scope) => {
+  let box = scope || $d
+  return box.querySelector(`[data-nodeid=me${id}]`)
 }
 
 export let createGroup = function (node) {

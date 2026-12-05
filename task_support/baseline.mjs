@@ -15,7 +15,7 @@ export async function run({MindElixir,E,document,check}){
  editor.selectNode(E('b'));check(editor.currentNode.nodeObj.id,'b','selection');
  editor.expandNode(E('b'),false);check(editor.nodeData.children[1].expanded,false,'collapse');
  editor.expandNode(E('b'),true);check(E('c').nodeObj.id,'c','expanded child recreated');
- check(typeof editor.forkDraft,'undefined','no draft API');
+ check(typeof editor.forkDraft,'function','draft API is attached to the instance');
  check(document.querySelectorAll('tpc').length,4,'real DOM node count');
  const second=new MindElixir({el:'#draft',data:editor.getAllData(),direction:1,contextMenu:false,toolBar:false,nodeMenu:false,keypress:false,draggable:false,allowUndo:false});
  const quiet=console.log;console.log=()=>{};try{second.init()}finally{console.log=quiet}

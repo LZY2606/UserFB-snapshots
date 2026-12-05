@@ -12,9 +12,10 @@ import { findEle } from './utils/dom'
  */
 export let selectNode = function (targetElement, isNewNode) {
   if (!targetElement) return
+  this.selectionRevision = (this.selectionRevision || 0) + 1
   console.time('selectNode')
   if (typeof targetElement === 'string') {
-    return this.selectNode(findEle(targetElement))
+    return this.selectNode(findEle(targetElement, this.mindElixirBox))
   }
   if (this.currentNode) this.currentNode.className = ''
   targetElement.className = 'selected'
@@ -27,6 +28,7 @@ export let selectNode = function (targetElement, isNewNode) {
   console.timeEnd('selectNode')
 }
 export let unselectNode = function () {
+  this.selectionRevision = (this.selectionRevision || 0) + 1
   if (this.currentNode) {
     this.currentNode.className = ''
   }
@@ -302,6 +304,7 @@ export let setLocale = function (locale) {
 
 export let expandNode = function (el, isExpand) {
   let node = el.nodeObj
+  this.revision = (this.revision || 0) + 1
   if (typeof isExpand === 'boolean') {
     node.expanded = isExpand
   } else if (node.expanded !== false) {

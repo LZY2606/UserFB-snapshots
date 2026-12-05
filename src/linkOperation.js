@@ -8,6 +8,7 @@ import {
 import { createSvgGroup } from './utils/svg'
 // custom link
 export let createLink = function (from, to, isInitPaint, obj) {
+  if (!isInitPaint) this.revision = (this.revision || 0) + 1
   let map = this.map.getBoundingClientRect()
   if (!from || !to) {
     return // not expand
@@ -119,6 +120,7 @@ export let createLink = function (from, to, isInitPaint, obj) {
 }
 
 export let removeLink = function (linkSvg) {
+  this.revision = (this.revision || 0) + 1
   let link
   if (linkSvg) {
     link = linkSvg

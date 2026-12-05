@@ -62,6 +62,7 @@ import nodeDraggable from './plugin/nodeDraggable'
 import keypress from './plugin/keypress'
 
 import Bus from './utils/pubsub'
+import {createFork} from './draft'
 
 import './index.less'
 import './plugin/contextMenu.less'
@@ -118,7 +119,8 @@ function MindElixir({
   primaryNodeVerticalGap
 }) {
   vari.newTopicName = newTopicName
-  this.mindElixirBox = document.querySelector(el)
+  this.mindElixirBox =
+    typeof el === 'string' ? document.querySelector(el) : el || null
   this.history = [] // TODO
   this.before = before || {}
   this.nodeData = data.nodeData || {}
@@ -148,7 +150,9 @@ function MindElixir({
   this.primaryNodeVerticalGap = primaryNodeVerticalGap
 
   this.isUndo = false
+  this.revision = 0
   this.bus.addListener('operation', operation => {
+    this.revision += 1
     if (this.isUndo) {
       this.isUndo = false
       return
@@ -169,19 +173,19 @@ function MindElixir({
     this.isUndo = true
     if (operation.name === 'moveNode') {
       this.moveNode(
-        E(operation.obj.fromObj.id),
-        E(operation.obj.originParentId)
+        this.findNode(operation.obj.fromObj.id),
+        this.findNode(operation.obj.originParentId)
       )
     } else if (operation.name === 'removeNode') {
       if (operation.originSiblingId) {
-        this.insertBefore(E(operation.originSiblingId), operation.obj)
+        this.insertBefore(this.findNode(operation.originSiblingId), operation.obj)
       } else {
-        this.addChild(E(operation.originParentId), operation.obj)
+        this.addChild(this.findNode(operation.originParentId), operation.obj)
       }
     } else if (operation.name === 'addChild') {
-      this.removeNode(E(operation.obj.id))
+      this.removeNode(this.findNode(operation.obj.id))
     } else if (operation.name === 'finishEdit') {
-      this.setNodeTopic(E(operation.obj.id), operation.origin)
+      this.setNodeTopic(this.findNode(operation.obj.id), operation.origin)
     } else {
       this.isUndo = false
     }
@@ -191,7 +195,14 @@ function MindElixir({
 MindElixir.prototype = {
   addParentLink,
   getObjById,
-  // node operation
+  forkDraft: function (options) {
+    if (!this.mindElixirBox) throw new Error('call init() before forkDraft()')
+    return createFork(MindElixir, this, options)
+  },
+  // Instance-scoped node lookup: only this map's DOM, never another instance.
+  findNode: function (id) {
+    return this.mindElixirBox.querySelector(`[data-nodeid=me${id}]`)
+  },
   insertSibling: async function (...args) {
     if (
       !this.before.insertSibling ||

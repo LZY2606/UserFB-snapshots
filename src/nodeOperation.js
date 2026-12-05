@@ -18,8 +18,9 @@ let $d = document
  * @namespace NodeOperation
  */
 export let updateNodeStyle = function (object) {
+  this.revision = (this.revision || 0) + 1
   if (!object.style) return
-  let nodeEle = findEle(object.id)
+  let nodeEle = findEle(object.id, this.mindElixirBox)
   nodeEle.style.color = object.style.color
   nodeEle.style.background = object.style.background
   nodeEle.style.fontSize = object.style.fontSize + 'px'
@@ -28,8 +29,9 @@ export let updateNodeStyle = function (object) {
 }
 
 export let updateNodeTags = function (object) {
+  this.revision = (this.revision || 0) + 1
   if (!object.tags) return
-  let nodeEle = findEle(object.id)
+  let nodeEle = findEle(object.id, this.mindElixirBox)
   let tags = object.tags
   let tagsEl = nodeEle.querySelector('.tags')
   if (tagsEl) {
@@ -44,8 +46,9 @@ export let updateNodeTags = function (object) {
 }
 
 export let updateNodeIcons = function (object) {
+  this.revision = (this.revision || 0) + 1
   if (!object.icons) return
-  let nodeEle = findEle(object.id)
+  let nodeEle = findEle(object.id, this.mindElixirBox)
   let icons = object.icons
   let iconsEl = nodeEle.querySelector('.icons')
   if (iconsEl) {
@@ -171,7 +174,7 @@ export let addChild = function (el, node) {
   if (nodeObj.expanded === false) {
     this.expandNode(nodeEle, true)
     // dom reset thus
-    nodeEle = E(nodeObj.id)
+    nodeEle = findEle(nodeObj.id, this.mindElixirBox)
   }
   let newNodeObj = node || generateNewObj()
   nodeObj.expanded = true
@@ -224,6 +227,7 @@ export let addChild = function (el, node) {
 export let moveUpNode = function (el) {
   let nodeEle = el || this.currentNode
   if (!nodeEle) return
+  this.revision = (this.revision || 0) + 1
   let grp = nodeEle.parentNode.parentNode
   let obj = nodeEle.nodeObj
   moveUpObj(obj)
@@ -245,6 +249,7 @@ export let moveUpNode = function (el) {
 export let moveDownNode = function (el) {
   let nodeEle = el || this.currentNode
   if (!nodeEle) return
+  this.revision = (this.revision || 0) + 1
   let grp = nodeEle.parentNode.parentNode
   let obj = nodeEle.nodeObj
   moveDownObj(obj)
@@ -332,8 +337,8 @@ export let moveNode = function (from, to) {
   let originParentId = fromObj.parent.id
   if (toObj.expanded === false) {
     this.expandNode(to, true)
-    from = E(fromObj.id)
-    to = E(toObj.id)
+    from = findEle(fromObj.id, this.mindElixirBox)
+    to = findEle(toObj.id, this.mindElixirBox)
   }
   if (!checkMoveValid(fromObj, toObj)) {
     console.warn('Invalid move')
@@ -379,6 +384,7 @@ export let moveNode = function (from, to) {
 }
 
 export let moveNodeBefore = function (from, to) {
+  this.revision = (this.revision || 0) + 1
   let fromObj = from.nodeObj
   let toObj = to.nodeObj
   moveNodeBeforeObj(fromObj, toObj)
@@ -393,6 +399,7 @@ export let moveNodeBefore = function (from, to) {
 }
 
 export let moveNodeAfter = function (from, to) {
+  this.revision = (this.revision || 0) + 1
   let fromObj = from.nodeObj
   let toObj = to.nodeObj
   moveNodeAfterObj(fromObj, toObj)
@@ -423,6 +430,7 @@ export let beginEdit = function (el) {
 }
 
 export let setNodeTopic = function (tpc, topic) {
+  this.revision = (this.revision || 0) + 1
   tpc.childNodes[0].textContent = topic
   tpc.nodeObj.topic = topic
   this.linkDiv()
@@ -435,8 +443,8 @@ export function processPrimaryNode(primaryNode, obj) {
   } else if (this.direction === RIGHT) {
     primaryNode.className = 'rhs'
   } else if (this.direction === SIDE) {
-    let l = $d.querySelectorAll('.lhs').length
-    let r = $d.querySelectorAll('.rhs').length
+    let l = this.mindElixirBox.querySelectorAll('.lhs').length
+    let r = this.mindElixirBox.querySelectorAll('.rhs').length
     if (l <= r) {
       primaryNode.className = 'lhs'
       obj.direction = LEFT

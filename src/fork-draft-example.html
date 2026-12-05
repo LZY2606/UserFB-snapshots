@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mind Elixir — fork draft merge example</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 13px/1.4 system-ui, -apple-system, sans-serif;
+        color: #222;
+        background: #f6f7f9;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        padding: 10px 14px;
+        background: #fff;
+        border-bottom: 1px solid #dde1e7;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      .toolbar h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+      .toolbar button {
+        font: inherit;
+        padding: 6px 10px;
+        border: 1px solid #c7ccd4;
+        background: #fff;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .toolbar button:hover { background: #eef1f5; }
+      .toolbar button.primary { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+      .toolbar button.primary:hover { background: #255d9a; }
+      .toolbar button:disabled { opacity: .45; cursor: not-allowed; }
+      .maps { display: flex; gap: 12px; padding: 12px; align-items: stretch; }
+      .pane {
+        flex: 1 1 0;
+        min-width: 0;
+        background: #fff;
+        border: 1px solid #dde1e7;
+        border-radius: 10px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .pane header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        border-bottom: 1px solid #eef1f5;
+        font-weight: 600;
+      }
+      .pane header .hint { font-weight: 400; color: #667085; font-size: 12px; }
+      .map { height: 540px; }
+      .sidepanel {
+        margin: 0 12px 12px;
+        background: #fff;
+        border: 1px solid #dde1e7;
+        border-radius: 10px;
+        padding: 12px 14px;
+        max-height: 320px;
+        overflow: auto;
+      }
+      .sidepanel h2 { font-size: 13px; margin: 0 0 8px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+      .chip {
+        border: 1px solid #c7ccd4;
+        border-radius: 999px;
+        padding: 3px 9px;
+        background: #f8fafc;
+        cursor: pointer;
+        font: inherit;
+      }
+      .chip.on { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+      .status { font-size: 12px; color: #475467; margin-bottom: 8px; }
+      .group {
+        border: 1px solid #f0d5d5;
+        background: #fff7f7;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-bottom: 8px;
+      }
+      .group .kind { font-weight: 600; color: #b42318; }
+      .group .ids { color: #667085; font-size: 12px; }
+      .group .pick { display: flex; gap: 6px; margin-top: 6px; }
+      .group .pick button { font: inherit; padding: 3px 9px; border-radius: 6px; border: 1px solid #c7ccd4; background: #fff; cursor: pointer; }
+      .group .pick button.on { background: #b42318; border-color: #b42318; color: #fff; }
+      .legend { color: #667085; font-size: 12px; }
+      .toast { font-size: 12px; color: #475467; margin-left: auto; }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <h1>Fork draft</h1>
+      <button id="fork" class="primary">Start draft</button>
+      <button id="refresh" disabled>Refresh draft nodes</button>
+      <button id="preview">Preview selection</button>
+      <button id="apply" class="primary" disabled>Apply</button>
+      <button id="cancel" disabled>Cancel draft</button>
+      <span class="toast" id="toast"></span>
+    </div>
+
+    <div class="maps">
+      <div class="pane">
+        <header>Main map <span class="hint">keeps editing while the draft is open</span></header>
+        <div class="map" id="main"></div>
+      </div>
+      <div class="pane">
+        <header>Draft map <span class="hint">edit freely, then select subtrees</span></header>
+        <div class="map" id="draft"></div>
+      </div>
+    </div>
+
+    <div class="sidepanel">
+      <h2>Preview selection</h2>
+      <div class="status" id="status">Start a draft to begin.</div>
+      <div class="chips" id="roots"></div>
+      <div id="groups"></div>
+      <div class="legend">
+        Click draft nodes to add them as subtree roots. Ancestors the draft created
+        are pulled in automatically; conflicts appear as groups with one main/draft decision each.
+      </div>
+    </div>
+
+    <script type="module">
+      // Bundled build path: in the repo this page is served through the same
+      // module graph as src/index.js (e.g. `npm run dev` / a static bundler).
+      import MindElixir, { E } from '../src/index.js'
+
+      const data = {
+        nodeData: {
+          id: 'root',
+          topic: 'Product plan',
+          root: true,
+          children: [
+            {
+              id: 'p',
+              topic: 'Research',
+              children: [
+                { id: 'a', topic: 'Interviews' },
+                { id: 'b', topic: 'Survey' },
+                { id: 'c', topic: 'Competitors' },
+              ],
+            },
+            { id: 'q', topic: 'Design', children: [{ id: 'd', topic: 'Prototype' }] },
+            { id: 'r', topic: 'Launch' },
+          ],
+        },
+        linkData: {},
+      }
+
+      const quiet = fn => {
+        const log = console.log
+        console.log = () => {}
+        try { return fn() } finally { console.log = log }
+      }
+
+      const main = new MindElixir({
+        el: '#main',
+        data,
+        direction: 1,
+        contextMenu: true,
+        toolBar: false,
+        nodeMenu: true,
+        keypress: true,
+        draggable: true,
+        allowUndo: true,
+      })
+      quiet(() => main.init())
+
+      let handle = null
+      let draft = null
+      let roots = []
+      let plan = null
+      let choices = {}
+
+      const $ = id => document.getElementById(id)
+      const toast = (msg) => { $('toast').textContent = msg }
+
+      function status(msg) { $('status').textContent = msg }
+
+      function nodeLabel(id) {
+        const el = draft && draft.findNode(id)
+        if (el) return `${el.nodeObj.topic} (${id})`
+        const el2 = main.findNode(id)
+        return el2 ? `${el2.nodeObj.topic} (${id})` : id
+      }
+
+      function renderRoots() {
+        const box = $('roots')
+        box.innerHTML = ''
+        if (!draft) return
+        // offer the draft's primary-level and deeper nodes as candidates
+        const candidateIds = []
+        const walk = (node, depth) => {
+          if (depth > 0) candidateIds.push(node.id)
+          for (const child of node.children || []) walk(child, depth + 1)
+        }
+        walk(draft.nodeData, 0)
+        for (const id of candidateIds) {
+          const chip = document.createElement('button')
+          chip.className = 'chip' + (roots.includes(id) ? ' on' : '')
+          chip.textContent = nodeLabel(id)
+          chip.onclick = () => {
+            roots = roots.includes(id) ? roots.filter(x => x !== id) : [...roots, id]
+            clearPlan()
+            renderRoots()
+          }
+          box.appendChild(chip)
+        }
+      }
+
+      function clearPlan() {
+        plan = null
+        choices = {}
+        $('groups').innerHTML = ''
+        $('apply').disabled = true
+        $('toast').textContent = ''
+        if (draft) status('Select draft subtrees, then preview.')
+      }
+
+      function renderPlan(result) {
+        $('groups').innerHTML = ''
+        if (result.status === 'closed' || result.status === 'stale') {
+          status(`Preview ${result.status}.`)
+          $('apply').disabled = true
+          return
+        }
+        // Auto-brought ancestors created by the draft, shown before the groups.
+        const deps = document.createElement('div')
+        deps.className = 'status'
+        deps.textContent = result.addedDependencies.length
+          ? 'Auto-brought ancestors: ' + result.addedDependencies.map(nodeLabel).join(' → ')
+          : 'No draft-created ancestors needed.'
+        $('groups').appendChild(deps)
+        if (result.status === 'ready') {
+          status('Ready. No conflicts — apply to merge the selected subtrees.')
+          $('apply').disabled = false
+          return
+        }
+        status('Conflicts found. Choose main or draft for each group, then apply.')
+        for (const group of result.conflicts) {
+          const el = document.createElement('div')
+          el.className = 'group'
+          const kind = document.createElement('div')
+          kind.className = 'kind'
+          kind.textContent = `${group.kind} conflict`
+          const ids = document.createElement('div')
+          ids.className = 'ids'
+          ids.textContent = group.nodeIds.map(nodeLabel).join(', ')
+          const pick = document.createElement('div')
+          pick.className = 'pick'
+          for (const which of ['main', 'draft']) {
+            const b = document.createElement('button')
+            b.textContent = which === 'main' ? 'Keep main' : 'Use draft'
+            b.className = choices[group.id] === which ? 'on' : ''
+            b.onclick = () => {
+              choices[group.id] = which
+              renderPlan(result)
+            }
+            pick.appendChild(b)
+          }
+          el.appendChild(kind)
+          el.appendChild(ids)
+          el.appendChild(pick)
+          $('groups').appendChild(el)
+        }
+        $('apply').disabled = Object.keys(choices).length < result.conflicts.length
+      }
+
+      $('refresh').onclick = () => {
+        if (!draft) return
+        renderRoots()
+        status('Draft node list refreshed.')
+      }
+
+      $('fork').onclick = () => {
+        if (handle) return
+        handle = main.forkDraft({ el: '#draft' })
+        draft = handle.editor
+        roots = []
+        plan = null
+        choices = {}
+        $('fork').disabled = true
+        $('preview').disabled = false
+        $('refresh').disabled = false
+        $('cancel').disabled = false
+        status('Draft opened. Edit the right-hand map, then select subtree roots.')
+        renderRoots()
+      }
+
+      $('preview').onclick = () => {
+        if (!handle) return
+        renderRoots()
+        if (!roots.length) { toast('Select at least one draft subtree root first.'); return }
+        const result = handle.preview(roots)
+        plan = result
+        choices = {}
+        renderPlan(result)
+        renderRoots()
+      }
+
+      $('apply').onclick = () => {
+        if (!handle || !plan || !plan.token) return
+        const result = handle.apply(plan.token, choices)
+        if (result.status === 'applied') {
+          status(`Applied ${result.changed.length} change(s). Draft handle closed.`)
+          toast(`Merged: ${result.changed.length} node(s).`)
+          handle = null
+          draft = null
+          clearPlan()
+          $('groups').innerHTML = ''
+          $('fork').disabled = false
+          $('preview').disabled = true
+          $('refresh').disabled = true
+          $('cancel').disabled = true
+          renderRoots()
+        } else if (result.status === 'blocked') {
+          status('Blocked: the selected structure would create an invalid map. Nothing was written.')
+          toast('Blocked by cycle/duplicate parent – nothing written.')
+        } else if (result.status === 'stale') {
+          status('Plan is stale because a map changed after preview. Preview again.')
+          clearPlan()
+        } else {
+          status(`Apply returned ${result.status}.`)
+        }
+      }
+
+      $('cancel').onclick = () => {
+        if (!handle) return
+        handle.cancel()
+        handle = null
+        draft = null
+        roots = []
+        clearPlan()
+        $('fork').disabled = false
+        $('preview').disabled = true
+        $('refresh').disabled = true
+        $('cancel').disabled = true
+        $('status').textContent = 'Draft cancelled. The main map is untouched.'
+        document.getElementById('draft').innerHTML = ''
+      }
+
+      $('preview').disabled = true
+
+      // Keep the browser example discoverable for the automated check.
+      window.__draftExample = { main, getDraft: () => draft, getPlan: () => plan, getChoices: () => choices }
+    </script>
+  </body>
+</html>

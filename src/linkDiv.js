@@ -283,11 +283,11 @@ export default function linkDiv(primaryNode) {
   for (let prop in this.linkData) {
     let link = this.linkData[prop]
     if (typeof link.from === 'string')
-      this.createLink(findEle(link.from), findEle(link.to), true, link)
+      this.createLink(findEle(link.from, this.mindElixirBox), findEle(link.to, this.mindElixirBox), true, link)
     else
       this.createLink(
-        findEle(link.from.nodeObj.id),
-        findEle(link.to.nodeObj.id),
+        findEle(link.from.nodeObj.id, this.mindElixirBox),
+        findEle(link.to.nodeObj.id, this.mindElixirBox),
         true,
         link
       )
