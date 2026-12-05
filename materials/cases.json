@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "files": [
+          {
+            "name": "a.png",
+            "bytes": "01"
+          },
+          {
+            "name": "a.png",
+            "bytes": "02"
+          }
+        ]
+      },
+      "expected": "两个不同cid，正文引用分别指向各自字节"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "cid": "img1",
+        "rename": [
+          "a.png",
+          "b.png"
+        ]
+      },
+      "expected": "正文cid:img1不变"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "chosen_boundary": "part-1",
+        "body": "contains part-1"
+      },
+      "expected": "改选边界，不生成与正文碰撞的MIME结构"
+    }
+  ]
+}
