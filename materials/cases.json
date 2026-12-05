@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "rules": [
+          "S->a A d",
+          "S->b A e",
+          "S->a B e",
+          "S->b B d",
+          "A->c",
+          "B->c"
+        ]
+      },
+      "expected": "规范LR(1)无冲突；合并相同核后在d、e上出现归约/归约冲突"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "rules": [
+          "E->E + E",
+          "E->id"
+        ]
+      },
+      "expected": "规范表本来已有移进/归约冲突，不标成合并新引入"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "rules": [
+          "S->A",
+          "A->a A",
+          "A->epsilon"
+        ],
+        "tokens": []
+      },
+      "expected": "ε闭包正确，空输入可接受；重复刷新不无限生成同一项目集"
+    }
+  ]
+}
