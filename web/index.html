@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>触读缩写的双视图消歧编辑</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>触读缩写的双视图消歧编辑</h1>
+  <p class="disclaimer">这是教材作者的<strong>课程自定义编码</strong>，不宣称符合任何通行盲文标准，也不调用翻译服务。</p>
+  <div class="toolbar">
+    <label>文档 <select id="doc-select"></select></label>
+    <button id="btn-new">新建</button>
+    <button id="btn-save">保存</button>
+    <button id="btn-save-as">另存为</button>
+    <button id="btn-load-sample">载入示例</button>
+    <span id="save-status" class="status" role="status"></span>
+  </div>
+</header>
+
+<main>
+  <section class="pane" aria-labelledby="src-title">
+    <h2 id="src-title">原文</h2>
+    <p class="hint">点选文字后可直接修改。每个触读单元都对应这里的连续字素区间。</p>
+    <div id="source-view" class="source-view" contenteditable="true" spellcheck="false" aria-label="原文编辑区"></div>
+    <div class="src-actions">
+      <label>把选中单元替换为原文 <input id="unit-source-input" type="text" placeholder="例如 ab"></label>
+      <button id="btn-unit-replace">替换选中单元</button>
+    </div>
+    <div id="unit-inspector" class="inspector" aria-live="polite"></div>
+  </section>
+
+  <section class="pane" aria-labelledby="cells-title">
+    <h2 id="cells-title">触读单元</h2>
+    <p class="hint">缩写产生的 cells 是一个不可拆分的单元。点选一个单元后可在下方整段替换；若对应多种原文，必须确认。</p>
+    <div id="cells-view" class="cells-view" aria-label="触读单元列表"></div>
+    <div class="cells-actions">
+      <label>整段替换为 cells <input id="cells-input" type="text" placeholder="例如 ⠁"></label>
+      <button id="btn-cells-replace">替换选中单元</button>
+    </div>
+    <div id="pending-panel" class="pending" hidden aria-live="assertive"></div>
+  </section>
+</main>
+
+<aside class="side">
+  <section>
+    <h2>规则表（教材作者提供）</h2>
+    <p class="hint">正向优先：最长 source → 高 priority → 规则 ID 字典序小。</p>
+    <table id="rules-table"><thead><tr><th>ID</th><th>source</th><th>cells</th><th>priority</th><th>整词</th></tr></thead><tbody></tbody></table>
+    <div id="rule-warning" class="warning" hidden></div>
+  </section>
+  <section>
+    <h2>同一 cells 的多个原文</h2>
+    <ul id="ambiguity-list" class="ambiguity-list"></ul>
+  </section>
+  <section>
+    <h2>人工消歧记录</h2>
+    <ul id="choice-list" class="choice-list"></ul>
+  </section>
+  <section>
+    <h2>状态</h2>
+    <pre id="status-json" class="status-json"></pre>
+  </section>
+</aside>
+
+<div id="toast" class="toast" hidden role="status"></div>
+<div id="browser-demo" class="demo-banner"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
