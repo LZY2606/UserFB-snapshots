@@ -2713,6 +2713,523 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
     }
 #endif /* MINIZ_NO_STDIO */
 
+    /* ------------------- .ZIP archive preflight: central/local agreement vs. an approved table */
+
+    enum
+    {
+        MZ_ZIP_PREFLIGHT_MAX_NAME_BYTES = 64 * 1024,
+        MZ_ZIP_PREFLIGHT_MAX_ENTRIES = 65535
+    };
+
+    typedef struct
+    {
+        mz_zip_archive *m_pZip;
+        const mz_uint8 *m_pMem;
+        size_t m_size;
+        const mz_zip_preflight_member *m_pMembers;
+        mz_uint32 m_num_members;
+        const mz_zip_preflight_limits *m_pLimits;
+        mz_zip_preflight_report *m_pReport;
+        mz_uint8 *m_pName_buf;
+        mz_uint32 m_name_buf_size;
+        mz_bool *m_pTable_used;
+        mz_uint32 m_detail_count;
+        mz_bool m_have_detail_room;
+    } mz_zip_preflight_state;
+
+    static void mz_zip_preflight_note(mz_zip_preflight_state *pState, const mz_zip_preflight_detail *pDetail)
+    {
+        if ((!pState->m_pReport) || (!pState->m_pReport->m_details) || (!pState->m_have_detail_room))
+            return;
+        if ((pState->m_detail_count >= pState->m_pReport->m_detail_capacity) ||
+            ((pState->m_pLimits) && (pState->m_detail_count >= pState->m_pLimits->max_details)))
+        {
+            pState->m_have_detail_room = MZ_FALSE;
+            return;
+        }
+
+        pState->m_pReport->m_details[pState->m_detail_count++] = *pDetail;
+        if (pState->m_detail_count >= pState->m_pReport->m_detail_capacity)
+            pState->m_have_detail_room = MZ_FALSE;
+    }
+
+    static mz_zip_preflight_result mz_zip_preflight_fail(mz_zip_preflight_state *pState, mz_zip_preflight_result result, const mz_zip_preflight_detail *pDetail)
+    {
+        if (pDetail)
+            mz_zip_preflight_note(pState, pDetail);
+        return result;
+    }
+
+    /* Compares the archive's raw name bytes against a table row over exactly a_len bytes. Both sides must supply
+       the same byte count; neither side is limited by MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE. */
+    static mz_bool mz_zip_preflight_names_equal(const mz_uint8 *pA, mz_uint32 a_len, const char *pB, size_t b_len)
+    {
+        mz_uint32 i;
+        if ((mz_uint64)a_len != (mz_uint64)b_len)
+            return MZ_FALSE;
+        for (i = 0; i < a_len; ++i)
+            if (MZ_TOLOWER(pA[i]) != MZ_TOLOWER((mz_uint8)pB[i]))
+                return MZ_FALSE;
+        return MZ_TRUE;
+    }
+
+    /* Parses a zip64 extended-information field. need_uncomp/need_comp/need_ofs follow the field order mandated
+       by the zip64 record: uncompressed size, compressed size, local header offset, each present only when the
+       32-bit base field held 0xFFFFFFFF. Returns MZ_FALSE on malformed records. */
+    static mz_bool mz_zip_preflight_parse_zip64(const mz_uint8 *pExtra, mz_uint32 extra_len, mz_bool need_uncomp, mz_bool need_comp, mz_bool need_ofs,
+                                                mz_uint64 *pUncomp, mz_uint64 *pComp, mz_uint64 *pOfs, mz_bool *pFound)
+    {
+        mz_uint32 remaining = extra_len;
+        *pFound = MZ_FALSE;
+        while (remaining >= sizeof(mz_uint16) * 2)
+        {
+            mz_uint32 field_id = MZ_READ_LE16(pExtra);
+            mz_uint32 field_size = MZ_READ_LE16(pExtra + sizeof(mz_uint16));
+            if (field_size + sizeof(mz_uint16) * 2 > remaining)
+                return MZ_FALSE;
+            if (field_id == MZ_ZIP64_EXTENDED_INFORMATION_FIELD_HEADER_ID)
+            {
+                const mz_uint8 *pField = pExtra + sizeof(mz_uint16) * 2;
+                mz_uint32 avail = field_size;
+                if (need_uncomp)
+                {
+                    if (avail < sizeof(mz_uint64))
+                        return MZ_FALSE;
+                    if (pUncomp)
+                        *pUncomp = MZ_READ_LE64(pField);
+                    pField += sizeof(mz_uint64);
+                    avail -= sizeof(mz_uint64);
+                }
+                if (need_comp)
+                {
+                    if (avail < sizeof(mz_uint64))
+                        return MZ_FALSE;
+                    if (pComp)
+                        *pComp = MZ_READ_LE64(pField);
+                    pField += sizeof(mz_uint64);
+                    avail -= sizeof(mz_uint64);
+                }
+                if (need_ofs)
+                {
+                    if (avail < sizeof(mz_uint64))
+                        return MZ_FALSE;
+                    if (pOfs)
+                        *pOfs = MZ_READ_LE64(pField);
+                }
+                *pFound = MZ_TRUE;
+                return MZ_TRUE;
+            }
+            pExtra += field_size + sizeof(mz_uint16) * 2;
+            remaining -= field_size + sizeof(mz_uint16) * 2;
+        }
+        return remaining ? MZ_FALSE : MZ_TRUE;
+    }
+
+    /* Reads every meaningful field of a central record. pFound_zip64 reports whether the central sizes came from
+       a zip64 extended-information field. */
+    static mz_bool mz_zip_preflight_central_fields(mz_zip_archive *pZip, mz_uint32 file_index, mz_uint8 *pName_buf, mz_uint32 name_buf_size,
+                                                   mz_uint32 *pName_len, mz_uint32 *pFlags, mz_uint16 *pMethod, mz_uint32 *pCrc, mz_uint64 *pComp,
+                                                   mz_uint64 *pUncomp, mz_uint64 *pLocal_ofs, mz_bool *pFound_zip64)
+    {
+        const mz_uint8 *p = mz_zip_get_cdh(pZip, file_index);
+        const mz_uint8 *pExtra;
+        mz_uint32 name_len, extra_len;
+
+        if (!p)
+            return MZ_FALSE;
+
+        name_len = MZ_READ_LE16(p + MZ_ZIP_CDH_FILENAME_LEN_OFS);
+        extra_len = MZ_READ_LE16(p + MZ_ZIP_CDH_EXTRA_LEN_OFS);
+        if (name_len > name_buf_size)
+            return MZ_FALSE;
+
+        memcpy(pName_buf, p + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE, name_len);
+
+        *pName_len = name_len;
+        *pFlags = MZ_READ_LE16(p + MZ_ZIP_CDH_BIT_FLAG_OFS);
+        *pMethod = MZ_READ_LE16(p + MZ_ZIP_CDH_METHOD_OFS);
+        *pCrc = MZ_READ_LE32(p + MZ_ZIP_CDH_CRC32_OFS);
+        *pComp = MZ_READ_LE32(p + MZ_ZIP_CDH_COMPRESSED_SIZE_OFS);
+        *pUncomp = MZ_READ_LE32(p + MZ_ZIP_CDH_DECOMPRESSED_SIZE_OFS);
+        *pLocal_ofs = MZ_READ_LE32(p + MZ_ZIP_CDH_LOCAL_HEADER_OFS);
+        *pFound_zip64 = MZ_FALSE;
+
+        if (MZ_MAX(MZ_MAX(*pComp, *pUncomp), *pLocal_ofs) == MZ_UINT32_MAX)
+        {
+            pExtra = p + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE + name_len;
+            if (!mz_zip_preflight_parse_zip64(pExtra, extra_len, *pUncomp == MZ_UINT32_MAX, *pComp == MZ_UINT32_MAX, *pLocal_ofs == MZ_UINT32_MAX,
+                                              pUncomp, pComp, pLocal_ofs, pFound_zip64))
+                return MZ_FALSE;
+        }
+        return MZ_TRUE;
+    }
+
+    static mz_bool mz_zip_preflight_is_directory(const mz_uint8 *pName, mz_uint32 name_len, mz_uint32 ext_attr)
+    {
+        if ((name_len) && (pName[name_len - 1] == '/'))
+            return MZ_TRUE;
+        return (ext_attr & MZ_ZIP_DOS_DIR_ATTRIBUTE_BITFLAG) != 0;
+    }
+
+    static void mz_zip_preflight_fill_name(mz_zip_preflight_detail *pDetail, const mz_uint8 *pName, mz_uint32 name_len)
+    {
+        mz_uint32 n = MZ_MIN(name_len, (mz_uint32)(sizeof(pDetail->m_name) - 1));
+        memcpy(pDetail->m_name, pName, n);
+        pDetail->m_name[n] = '\0';
+    }
+
+    /* Verifies one central record against the local record that the central index points at, using the zip64 and
+       legal data-descriptor rules that mz_zip_validate_file already follows. Returns OK only when both records
+       describe the same member. */
+    static mz_zip_preflight_result mz_zip_preflight_check_entry(mz_zip_preflight_state *pState, mz_uint32 file_index, const mz_uint8 *pName, mz_uint32 name_len,
+                                                                 mz_uint32 c_flags, mz_uint16 c_method, mz_uint32 c_crc, mz_uint64 c_comp, mz_uint64 c_uncomp,
+                                                                 mz_uint64 c_ofs, mz_bool found_zip64_c, mz_zip_preflight_detail *pDetail)
+    {
+        const mz_uint8 *pMem = pState->m_pMem;
+        size_t size = pState->m_size;
+        const mz_uint8 *pLocal;
+        mz_uint64 local_record_ofs, local_data_ofs;
+        mz_uint64 l_comp, l_uncomp;
+        mz_uint32 l_flags, l_crc, l_name_len, l_extra_len;
+        mz_uint16 l_method;
+        mz_bool found_zip64_l = MZ_FALSE;
+        mz_uint32 i;
+
+        pDetail->m_file_index = file_index;
+        pDetail->m_central_source = 1;
+        pDetail->m_central_crc32 = c_crc;
+        pDetail->m_central_uncomp_size = c_uncomp;
+        mz_zip_preflight_fill_name(pDetail, pName, name_len);
+
+        /* Same central name twice: ambiguous regardless of which header is damaged. The
+           caller notes the diagnostic row, so the check only returns the verdict here. */
+        for (i = 0; i < file_index; ++i)
+        {
+            const mz_uint8 *pOther = mz_zip_get_cdh(pState->m_pZip, i);
+            if (pOther)
+            {
+                mz_uint32 other_len = MZ_READ_LE16(pOther + MZ_ZIP_CDH_FILENAME_LEN_OFS);
+                if (mz_zip_preflight_names_equal(pOther + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE, other_len, (const char *)pName, name_len))
+                    return MZ_ZIP_PREFLIGHT_DUPLICATE_NAME;
+            }
+        }
+
+        /* The central index chooses the record; local offsets are never trusted. */
+        local_record_ofs = c_ofs;
+        if ((local_record_ofs > (mz_uint64)size) || (((mz_uint64)size - local_record_ofs) < MZ_ZIP_LOCAL_DIR_HEADER_SIZE))
+            return MZ_ZIP_PREFLIGHT_READ_ERROR;
+
+        pLocal = pMem + local_record_ofs;
+        if (MZ_READ_LE32(pLocal) != MZ_ZIP_LOCAL_DIR_HEADER_SIG)
+            return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+
+        l_flags = MZ_READ_LE16(pLocal + MZ_ZIP_LDH_BIT_FLAG_OFS);
+        l_method = MZ_READ_LE16(pLocal + MZ_ZIP_LDH_METHOD_OFS);
+        l_crc = MZ_READ_LE32(pLocal + MZ_ZIP_LDH_CRC32_OFS);
+        l_comp = MZ_READ_LE32(pLocal + MZ_ZIP_LDH_COMPRESSED_SIZE_OFS);
+        l_uncomp = MZ_READ_LE32(pLocal + MZ_ZIP_LDH_DECOMPRESSED_SIZE_OFS);
+        l_name_len = MZ_READ_LE16(pLocal + MZ_ZIP_LDH_FILENAME_LEN_OFS);
+        l_extra_len = MZ_READ_LE16(pLocal + MZ_ZIP_LDH_EXTRA_LEN_OFS);
+
+        pDetail->m_local_source = 1;
+        pDetail->m_local_crc32 = l_crc;
+        pDetail->m_local_uncomp_size = l_uncomp;
+
+        if ((c_flags != l_flags) || (c_method != l_method) || (name_len != l_name_len))
+        {
+            pDetail->m_both = 1;
+            return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+        }
+
+        if ((local_record_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + l_name_len + l_extra_len) > (mz_uint64)size)
+            return MZ_ZIP_PREFLIGHT_READ_ERROR;
+
+        if (!mz_zip_preflight_names_equal(pLocal + MZ_ZIP_LOCAL_DIR_HEADER_SIZE, l_name_len, (const char *)pName, name_len))
+        {
+            pDetail->m_both = 1;
+            return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+        }
+
+        local_data_ofs = local_record_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + l_name_len + l_extra_len;
+
+        if ((l_comp == MZ_UINT32_MAX) || (l_uncomp == MZ_UINT32_MAX))
+        {
+            if (!mz_zip_preflight_parse_zip64(pLocal + MZ_ZIP_LOCAL_DIR_HEADER_SIZE + l_name_len, l_extra_len, l_uncomp == MZ_UINT32_MAX, l_comp == MZ_UINT32_MAX, MZ_FALSE,
+                                              &l_uncomp, &l_comp, NULL, &found_zip64_l))
+            {
+                pDetail->m_both = 1;
+                return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+            }
+            pDetail->m_local_uncomp_size = l_uncomp;
+        }
+
+        /* A central zip64 extended field does not force a matching local field: both sides' effective sizes are
+           compared below, and a deferred-size local record is checked against its descriptor instead. */
+
+        if (((l_flags & MZ_ZIP_LDH_BIT_FLAG_HAS_LOCATOR) != 0) && (!l_comp) && (!l_crc))
+        {
+            /* Legal data descriptor: the local header deferred both CRC and sizes. Read the descriptor that follows
+               the compressed bytes located via the central index. Its width follows the zip64 rules. */
+            mz_uint32 num_words = ((c_comp > MZ_UINT32_MAX) || (c_uncomp > MZ_UINT32_MAX) || found_zip64_c || found_zip64_l) ? 6 : 4;
+            mz_uint8 desc_buf[32];
+            const mz_uint8 *pDesc;
+            mz_bool has_id;
+
+            if ((local_data_ofs > (mz_uint64)size) || (((mz_uint64)size - local_data_ofs) < c_comp) ||
+                (((mz_uint64)size - local_data_ofs - c_comp) < sizeof(mz_uint32) * num_words))
+                return MZ_ZIP_PREFLIGHT_READ_ERROR;
+
+            memcpy(desc_buf, pMem + local_data_ofs + c_comp, sizeof(mz_uint32) * num_words);
+            has_id = (MZ_READ_LE32(desc_buf) == MZ_ZIP_DATA_DESCRIPTOR_ID);
+            pDesc = has_id ? desc_buf + sizeof(mz_uint32) : desc_buf;
+
+            if ((MZ_READ_LE32(pDesc) != c_crc) ||
+                ((num_words == 6) && ((MZ_READ_LE64(pDesc + sizeof(mz_uint32)) != c_comp) || (MZ_READ_LE64(pDesc + sizeof(mz_uint32) + sizeof(mz_uint64)) != c_uncomp))) ||
+                ((num_words == 4) && ((MZ_READ_LE32(pDesc + sizeof(mz_uint32)) != c_comp) || (MZ_READ_LE32(pDesc + 2 * sizeof(mz_uint32)) != c_uncomp))))
+            {
+                pDetail->m_both = 1;
+                return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+            }
+        }
+        else if ((l_crc != c_crc) || (l_comp != c_comp) || (l_uncomp != c_uncomp))
+        {
+            pDetail->m_both = 1;
+            return MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+        }
+
+        return MZ_ZIP_PREFLIGHT_OK;
+    }
+
+    /* Cross-checks the approved table row against the archive entry's central record: category, declared
+       uncompressed size, and (for non-directories) CRC. The full name bytes must match exactly. */
+    static mz_zip_preflight_result mz_zip_preflight_check_table(mz_zip_preflight_state *pState, mz_uint32 file_index, const mz_uint8 *pName, mz_uint32 name_len,
+                                                                mz_uint32 c_crc, mz_uint64 c_uncomp, mz_uint32 ext_attr, mz_zip_preflight_detail *pDetail)
+    {
+        const mz_zip_preflight_member *pMember = NULL;
+        mz_bool is_dir = mz_zip_preflight_is_directory(pName, name_len, ext_attr);
+        mz_uint32 idx;
+
+        MZ_CLEAR_OBJ(*pDetail);
+        pDetail->m_file_index = file_index;
+        mz_zip_preflight_fill_name(pDetail, pName, name_len);
+
+        for (idx = 0; idx < pState->m_num_members; ++idx)
+        {
+            if (mz_zip_preflight_names_equal(pName, name_len, pState->m_pMembers[idx].m_name, pState->m_pMembers[idx].m_name_size))
+            {
+                pMember = &pState->m_pMembers[idx];
+                break;
+            }
+        }
+
+        if (!pMember)
+            return mz_zip_preflight_fail(pState, MZ_ZIP_PREFLIGHT_ARCHIVE_EXTRA_MEMBER, pDetail);
+
+        if (!pState->m_pTable_used[idx])
+            pState->m_pTable_used[idx] = MZ_TRUE;
+        else
+            return mz_zip_preflight_fail(pState, MZ_ZIP_PREFLIGHT_DUPLICATE_NAME, pDetail);
+
+        pDetail->m_central_source = 1;
+        pDetail->m_central_crc32 = c_crc;
+        pDetail->m_central_uncomp_size = c_uncomp;
+
+        /* A zero-byte entry may legitimately arrive as a row that declared it empty. Reclassify only when the
+           table declared zero size and every other asserted field already agrees. */
+        if ((pMember->m_kind == 'f') && (c_uncomp == 0) && (!is_dir) && (pMember->m_uncomp_size == 0) && (pMember->m_crc32 == c_crc))
+            return MZ_ZIP_PREFLIGHT_OK;
+
+        if (pMember->m_kind == 'd')
+        {
+            if ((!is_dir) || (c_uncomp != pMember->m_uncomp_size))
+                return mz_zip_preflight_fail(pState, MZ_ZIP_PREFLIGHT_MEMBER_MISMATCH, pDetail);
+        }
+        else if (pMember->m_kind == 'e')
+        {
+            if ((is_dir) || (c_uncomp != 0) || (pMember->m_uncomp_size != 0) || (pMember->m_crc32 != c_crc))
+                return mz_zip_preflight_fail(pState, MZ_ZIP_PREFLIGHT_MEMBER_MISMATCH, pDetail);
+        }
+        else
+        {
+            /* 'f' requires a non-empty, non-directory member whose declared size and CRC match the row. */
+            if ((is_dir) || (c_uncomp != pMember->m_uncomp_size) || (c_crc != pMember->m_crc32))
+                return mz_zip_preflight_fail(pState, MZ_ZIP_PREFLIGHT_MEMBER_MISMATCH, pDetail);
+        }
+
+        return MZ_ZIP_PREFLIGHT_OK;
+    }
+
+    mz_bool mz_zip_preflight_mem(const void *pMem, size_t size, const mz_zip_preflight_member *pMembers, mz_uint32 num_members,
+                                 const mz_zip_preflight_limits *pLimits, mz_zip_preflight_report *pReport)
+    {
+        mz_zip_archive zip;
+        mz_zip_preflight_state state;
+        mz_zip_preflight_result result = MZ_ZIP_PREFLIGHT_OK;
+        mz_zip_preflight_limits empty_limits;
+        mz_zip_preflight_report empty_report;
+        mz_uint8 *pName_buf = NULL;
+        mz_bool *pTable_used = NULL;
+        mz_uint32 i;
+        mz_uint64 declared = 0;
+        mz_uint32 capacity;
+
+        if (!pLimits)
+        {
+            MZ_CLEAR_OBJ(empty_limits);
+            pLimits = &empty_limits;
+        }
+        if (!pReport)
+        {
+            MZ_CLEAR_OBJ(empty_report);
+            pReport = &empty_report;
+        }
+
+        {
+            mz_zip_preflight_detail *pDetails = pReport->m_details;
+            capacity = (pDetails && pLimits->max_details) ? pLimits->max_details : 0;
+            MZ_CLEAR_OBJ(*pReport);
+            /* Preserve the caller's diagnostic buffer across the clear; it is not data the report owns. */
+            pReport->m_details = pDetails;
+            pReport->m_detail_capacity = capacity;
+        }
+        pReport->m_status = MZ_ZIP_PREFLIGHT_INVALID_ARGUMENT;
+        pReport->m_table_entries = num_members;
+
+        if ((!pMem) || (!size) || ((!pMembers) && (num_members)))
+            return MZ_FALSE;
+        if ((num_members > pLimits->max_entries) || (num_members > MZ_ZIP_PREFLIGHT_MAX_ENTRIES))
+        {
+            pReport->m_status = MZ_ZIP_PREFLIGHT_LIMIT_EXCEEDED;
+            return MZ_FALSE;
+        }
+
+        for (i = 0; i < num_members; ++i)
+        {
+            if ((!pMembers[i].m_name) || (!pMembers[i].m_name_size) || (pMembers[i].m_name_size > MZ_ZIP_PREFLIGHT_MAX_NAME_BYTES) ||
+                ((pMembers[i].m_kind != 'f') && (pMembers[i].m_kind != 'd') && (pMembers[i].m_kind != 'e')))
+                return MZ_FALSE;
+        }
+
+        /* A private reader over the same bytes. No caller-owned mz_zip_archive is read or modified, so a previous
+           reader's error state and query results remain exactly as they were. */
+        mz_zip_zero_struct(&zip);
+        if (!mz_zip_reader_init_mem(&zip, pMem, size, MZ_ZIP_FLAG_DO_NOT_SORT_CENTRAL_DIRECTORY))
+        {
+            mz_zip_reader_end_internal(&zip, MZ_FALSE);
+            pReport->m_status = MZ_ZIP_PREFLIGHT_READ_ERROR;
+            return MZ_FALSE;
+        }
+
+        pReport->m_archive_entries = zip.m_total_files;
+        if (zip.m_total_files > pLimits->max_entries)
+        {
+            mz_zip_reader_end_internal(&zip, MZ_TRUE);
+            pReport->m_status = MZ_ZIP_PREFLIGHT_LIMIT_EXCEEDED;
+            return MZ_FALSE;
+        }
+
+        pName_buf = (mz_uint8 *)MZ_MALLOC(MZ_ZIP_PREFLIGHT_MAX_NAME_BYTES + 1);
+        pTable_used = (mz_bool *)MZ_MALLOC(sizeof(mz_bool) * (num_members ? num_members : 1));
+        if ((!pName_buf) || (!pTable_used))
+        {
+            MZ_FREE(pName_buf);
+            MZ_FREE(pTable_used);
+            mz_zip_reader_end_internal(&zip, MZ_TRUE);
+            pReport->m_status = MZ_ZIP_PREFLIGHT_RESOURCE_ERROR;
+            return MZ_FALSE;
+        }
+        memset(pTable_used, 0, sizeof(mz_bool) * (num_members ? num_members : 1));
+
+        MZ_CLEAR_OBJ(state);
+        state.m_pZip = &zip;
+        state.m_pMem = (const mz_uint8 *)pMem;
+        state.m_size = size;
+        state.m_pMembers = pMembers;
+        state.m_num_members = num_members;
+        state.m_pLimits = pLimits;
+        state.m_pReport = pReport;
+        state.m_pName_buf = pName_buf;
+        state.m_name_buf_size = MZ_ZIP_PREFLIGHT_MAX_NAME_BYTES;
+        state.m_pTable_used = pTable_used;
+        state.m_have_detail_room = (capacity != 0) ? MZ_TRUE : MZ_FALSE;
+
+        for (i = 0; (i < zip.m_total_files) && (result == MZ_ZIP_PREFLIGHT_OK); ++i)
+        {
+            const mz_uint8 *pCentral = mz_zip_get_cdh(&zip, i);
+            mz_uint32 name_len = 0, flags = 0, crc = 0, ext_attr;
+            mz_uint16 method = 0;
+            mz_uint64 comp = 0, uncomp = 0, local_ofs = 0;
+            mz_bool found_zip64 = MZ_FALSE;
+            mz_zip_preflight_detail detail;
+
+            MZ_CLEAR_OBJ(detail);
+            detail.m_file_index = i;
+            if (!pCentral)
+            {
+                result = MZ_ZIP_PREFLIGHT_INVALID_ARGUMENT;
+                break;
+            }
+            ext_attr = MZ_READ_LE32(pCentral + MZ_ZIP_CDH_EXTERNAL_ATTR_OFS);
+
+            if (!mz_zip_preflight_central_fields(&zip, i, pName_buf, MZ_ZIP_PREFLIGHT_MAX_NAME_BYTES, &name_len, &flags, &method, &crc, &comp, &uncomp, &local_ofs,
+                                                 &found_zip64))
+            {
+                result = MZ_ZIP_PREFLIGHT_HEADER_MISMATCH;
+                detail.m_central_source = 0;
+                detail.m_file_index = i;
+                mz_zip_preflight_note(&state, &detail);
+                break;
+            }
+            /* The declared-size budget is applied to central records before any local record is read, so an
+               over-budget archive never reaches a confirmed status. */
+            if ((pLimits->max_declared_bytes - declared) < uncomp)
+            {
+                result = MZ_ZIP_PREFLIGHT_LIMIT_EXCEEDED;
+                break;
+            }
+            declared += uncomp;
+
+            result = mz_zip_preflight_check_entry(&state, i, pName_buf, name_len, flags, method, crc, comp, uncomp, local_ofs, found_zip64, &detail);
+            if (result != MZ_ZIP_PREFLIGHT_OK)
+            {
+                /* The detail row describes the member that failed; note it once here. */
+                mz_zip_preflight_note(&state, &detail);
+                break;
+            }
+
+            result = mz_zip_preflight_check_table(&state, i, pName_buf, name_len, crc, uncomp, ext_attr, &detail);
+            if (result != MZ_ZIP_PREFLIGHT_OK)
+                break;
+
+            pReport->m_checked_entries++;
+        }
+
+        if (result == MZ_ZIP_PREFLIGHT_OK)
+        {
+            for (i = 0; i < num_members; ++i)
+            {
+                if (!pTable_used[i])
+                {
+                    result = MZ_ZIP_PREFLIGHT_MEMBER_MISSING;
+                    break;
+                }
+            }
+        }
+
+        if (result == MZ_ZIP_PREFLIGHT_DUPLICATE_NAME)
+            pReport->m_duplicate_count++;
+        pReport->m_declared_bytes = declared;
+        pReport->m_detail_count = state.m_detail_count;
+        pReport->m_status = result;
+
+        MZ_FREE(pName_buf);
+        MZ_FREE(pTable_used);
+        mz_zip_reader_end_internal(&zip, MZ_TRUE);
+
+        return (result == MZ_ZIP_PREFLIGHT_OK) ? MZ_TRUE : MZ_FALSE;
+    }
+
+
     /* ------------------- .ZIP archive writing */
 
 #ifndef MINIZ_NO_ARCHIVE_WRITING_APIS

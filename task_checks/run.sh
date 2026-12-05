@@ -12,5 +12,8 @@ if [[ ! -s "$fixture" ]]; then
 fi
 cmake -S . -B "$temp/build" -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_PROJECT=OFF
 cmake --build "$temp/build" -j 3
-cc -I . -I "$temp/build" "$fixture" "$(find "$temp/build" -name libminiz.a -print -quit)" -o "$temp/run"
+# The review driver supplies main() and task_check(). Link with the real compiler so this works both
+# standalone and under task_review/run.sh (whose wrapper normally attaches the driver itself).
+host_cc=${TASK_REVIEW_CC:-cc}
+"$host_cc" -I . -I "$temp/build" "$fixture" "$(find "$temp/build" -name libminiz.a -print -quit)" task_review/driver.c -o "$temp/run"
 "$temp/run"

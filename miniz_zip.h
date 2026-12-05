@@ -343,6 +343,95 @@ extern "C"
     /* Validates an entire archive by calling mz_zip_validate_file() on each file. */
     MINIZ_EXPORT mz_bool mz_zip_validate_archive(mz_zip_archive *pZip, mz_uint flags);
 
+    /* -------- ZIP preflight: central/local header agreement vs. an approved member list */
+
+    /* Result codes returned by mz_zip_preflight_mem(). Every archive/member state maps to exactly one code. */
+    typedef enum
+    {
+        MZ_ZIP_PREFLIGHT_OK = 0,               /* every archive member agreed with its local header and matched a distinct approved row */
+        MZ_ZIP_PREFLIGHT_DUPLICATE_NAME,       /* the archive contains the same member name more than once */
+        MZ_ZIP_PREFLIGHT_HEADER_MISMATCH,      /* a central record and its local header do not describe the same member */
+        MZ_ZIP_PREFLIGHT_ARCHIVE_EXTRA_MEMBER, /* the archive contains a member that is absent from the approved table */
+        MZ_ZIP_PREFLIGHT_MEMBER_MISSING,       /* the approved table lists a member that is absent from the archive */
+        MZ_ZIP_PREFLIGHT_MEMBER_MISMATCH,      /* a matched member's category, declared size, or CRC differs from the table */
+        MZ_ZIP_PREFLIGHT_READ_ERROR,           /* archive bytes could not be read while inspecting a record */
+        MZ_ZIP_PREFLIGHT_LIMIT_EXCEEDED,       /* an entry/byte budget was exceeded before a verdict */
+        MZ_ZIP_PREFLIGHT_RESOURCE_ERROR,       /* a preflight allocation failed */
+        MZ_ZIP_PREFLIGHT_INVALID_ARGUMENT      /* name bytes, table rows, or limits are unusable */
+    } mz_zip_preflight_result;
+
+    /* One approved member table row. Names are compared over exactly m_name_size bytes, independent of
+       MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE, so a truncated display name can never weaken the comparison. m_kind is
+       'f' for a non-empty file, 'e' for a zero-byte file, and 'd' for a directory. For 'd' rows m_crc32 is ignored;
+       for all rows m_uncomp_size is the expected declared uncompressed size. */
+    typedef struct
+    {
+        const char *m_name;
+        size_t m_name_size;
+        char m_kind;
+        mz_uint64 m_uncomp_size;
+        mz_uint32 m_crc32;
+    } mz_zip_preflight_member;
+
+    /* Caller-supplied ceilings. max_entries must cover both the archive's entry count and the table's row count;
+       max_declared_bytes bounds the sum of the declared uncompressed sizes from the central records; max_details
+       bounds the number of diagnostic rows the report may fill. Exceeding any ceiling yields
+       MZ_ZIP_PREFLIGHT_LIMIT_EXCEEDED, never a confirmed status. */
+    typedef struct
+    {
+        mz_uint32 max_entries;
+        mz_uint64 max_declared_bytes;
+        mz_uint32 max_details;
+    } mz_zip_preflight_limits;
+
+    /* One diagnostic row. m_file_index is the central-directory index that located the record. The three "source"
+       flags are 1 when the corresponding side's fields were readable; the three set flags say which side(s) held
+       the fields that disagreed. m_name is a truncated central name, for diagnostics only. */
+    typedef struct
+    {
+        mz_uint32 m_file_index;
+        mz_uint32 m_central_source;
+        mz_uint32 m_local_source;
+        mz_uint32 m_central_only;
+        mz_uint32 m_local_only;
+        mz_uint32 m_both;
+        mz_uint64 m_central_uncomp_size;
+        mz_uint64 m_local_uncomp_size;
+        mz_uint32 m_central_crc32;
+        mz_uint32 m_local_crc32;
+        char m_name[64];
+    } mz_zip_preflight_detail;
+
+    /* The report. m_status is always set. Details are meaningful up to m_detail_count, never beyond the caller's
+       m_detail_capacity or the limits' max_details. */
+    typedef struct
+    {
+        mz_zip_preflight_result m_status;
+        mz_uint32 m_detail_count;
+        mz_uint32 m_detail_capacity;
+        mz_zip_preflight_detail *m_details;
+        mz_uint32 m_archive_entries;
+        mz_uint32 m_table_entries;
+        mz_uint32 m_checked_entries;
+        mz_uint64 m_declared_bytes;
+        mz_uint32 m_duplicate_count;
+    } mz_zip_preflight_report;
+
+    /* Checks, entirely in memory, that every central-directory record agrees with the local header and optional
+       data descriptor that follow it, and that the archive and the approved table describe exactly the same
+       members. Actual records are located through the central directory only. No member is decompressed, nothing
+       is written to disk, and no caller-owned mz_zip_archive is read or modified, so a reader's prior error state
+       and query results are left untouched.
+
+       This proves structure and declared-field agreement only. It makes no claim about the authenticity,
+       correctness, or signature status of the compressed data itself.
+
+       Returns MZ_TRUE and MZ_ZIP_PREFLIGHT_OK only when the whole archive and table agree. Otherwise returns
+       MZ_FALSE with the first explanatory status and, when a report with capacity is supplied, up to max_details
+       diagnostic rows. pReport and pReport->m_details may be NULL. */
+    MINIZ_EXPORT mz_bool mz_zip_preflight_mem(const void *pMem, size_t size, const mz_zip_preflight_member *pMembers, mz_uint32 num_members,
+                                              const mz_zip_preflight_limits *pLimits, mz_zip_preflight_report *pReport);
+
     /* Misc utils/helpers, valid for ZIP reading or writing */
     MINIZ_EXPORT mz_bool mz_zip_validate_mem_archive(const void *pMem, size_t size, mz_uint flags, mz_zip_error *pErr);
 #ifndef MINIZ_NO_STDIO
