@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>应用网络故障演练器</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>应用网络故障演练器</h1>
+  <p class="sub">每个会话拥有独立的虚拟网络与虚拟毫秒时钟。不代理真实网站，也不抓取外部数据。</p>
+</header>
+
+<main>
+  <section class="card" id="download-card">
+    <div class="row spread">
+      <h2>示例下载页</h2>
+      <span class="badge" id="page-status" data-status="idle">idle</span>
+    </div>
+    <dl class="meta">
+      <div><dt>当前请求</dt><dd id="current-request">—</dd></div>
+      <div><dt>虚拟时钟</dt><dd><span id="clock">0</span> ms</dd></div>
+    </dl>
+    <div class="progress-line">
+      <span>实际已确认字节：<strong id="confirmed-bytes">0</strong></span>
+      <span class="muted">（没有伪进度条；下方是真实收到的内容）</span>
+    </div>
+    <pre class="payload" id="received-payload" aria-live="polite"></pre>
+    <div class="headers">
+      <h3>响应头</h3>
+      <pre id="response-headers">（尚未收到响应头）</pre>
+    </div>
+    <p class="error" id="error-text" hidden></p>
+    <div class="buttons">
+      <button id="btn-start" type="button">开始下载</button>
+      <button id="btn-cancel" type="button" disabled>取消请求</button>
+      <button id="btn-retry" type="button" disabled>重试</button>
+    </div>
+    <p class="note">取消只撤销该请求剩余事件，已交付字节保留；旧请求晚到的完成不会把重试页面标为成功。</p>
+  </section>
+
+  <section class="card" id="panel-card">
+    <div class="row spread">
+      <h2>调度面板</h2>
+      <span class="badge" id="pause-badge" data-status="running">运行中</span>
+    </div>
+    <div class="row buttons">
+      <button id="btn-advance" type="button">推进到下一到期事件</button>
+      <button id="btn-advance10" type="button">前进 10 ms</button>
+      <button id="btn-pause" type="button">暂停时钟</button>
+      <button id="btn-replay" type="button">从头重放</button>
+    </div>
+    <div class="row">
+      <label class="jump">推进到 <input id="jump-to" type="number" min="0" step="1" value="0"> ms</label>
+      <button id="btn-jump" type="button">执行</button>
+      <button id="btn-late" type="button">注入旧请求晚到完成</button>
+      <button id="btn-new-session" type="button">新建会话</button>
+    </div>
+    <div class="row" id="pending-row">
+      <label class="jump">最近待执行时间 <strong id="next-due">—</strong></label>
+      <label class="jump">本次执行 <strong id="last-advance">—</strong></label>
+    </div>
+    <h3>待执行队列（按 time, seq）</h3>
+    <table id="queue-table">
+      <thead><tr><th>time</th><th>seq</th><th>kind</th><th>request</th><th>owned</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>请求</h3>
+    <table id="requests-table">
+      <thead><tr><th>id</th><th>状态</th><th>已确认字节</th><th>已收内容</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>执行回执 / 晚到完成</h3>
+    <ol id="receipts-list" class="receipts"></ol>
+    <h3>脚本（虚拟毫秒，相对请求开始）</h3>
+    <p class="muted">编辑后点“应用脚本”会新建一个全新会话。events 的 owned=false 表示取消不撤销（用于旧回复晚到）。</p>
+    <textarea id="script-editor" spellcheck="false" rows="10"></textarea>
+    <div class="row">
+      <button id="btn-apply-script" type="button">应用脚本</button>
+      <button id="btn-load-default" type="button">载入内置脚本</button>
+      <span class="muted" id="session-label"></span>
+    </div>
+  </section>
+</main>
+
+<aside class="card sequence" id="sequence-card">
+  <div class="row spread">
+    <h2>界面状态序列</h2>
+    <span class="muted">重放后应与原序列逐项一致</span>
+  </div>
+  <ol id="sequence-list" class="sequence-list"></ol>
+</aside>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
