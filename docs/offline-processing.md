@@ -202,6 +202,59 @@ unchanged frame count and exact protected PCM, and shows cancellation wiring.
 Its order and amounts illustrate API composition; later stages can change peaks
 established earlier. CTest builds and runs this example as `offline_chain`.
 
+## Piecewise delay alignment
+
+`OfflineDelayAligner<T>` fits the delay between a complete reference and a
+delivery recorded on another device - an initial offset, a slow clock drift,
+and repeated percussive hits that make several correlation peaks plausible.
+It does not produce one delay for the programme: complete reference windows
+(overlapping by `windowFrames - hopFrames`) each contribute up to three
+separated candidates from the same GCC-PHAT cross-spectrum and sub-sample
+refinement `DelayEstimator` uses.
+
+```cpp
+#include "DSPark.h"
+
+auto alignRecording(const dspark::AudioBuffer<float>& reference,
+                    const dspark::AudioBuffer<float>& delivery, double rate)
+{
+    dspark::OfflineDelayAligner<float>::Options options;
+    options.windowFrames = 16384;
+    options.hopFrames = 4096;
+    options.maxDelaySamples = 4800.0;
+    options.maxDriftSamples = 64.0;
+    return dspark::OfflineDelayAligner<float>::align(
+        reference.toView(), delivery.toView(), rate, options);
+}
+```
+
+Candidates are examined strongest first (equal peaks: smaller absolute coarse
+delay, then smaller signed delay), dropped when their refined delay exceeds
+`maxDelaySamples` or their confidence is below `minConfidence`, and spaced by
+at least `minCandidateSpacing` on the refined delay. A candidate records the
+reference coordinate of its window centre and its delivery coordinate
+(reference + delay).
+
+Segments chain reachable candidates from the first window that has any: the
+delay change must stay within `maxDriftSamples` and delivery coordinates must
+strictly increase. A window with no reachable successor closes the segment at
+the last reachable window and starts a new one. One empty window may be crossed
+at twice the limit, gaining an extrapolated anchor at the linear midpoint;
+longer blanks end the segment. Each segment picks the complete path with the
+largest confidence sum over real anchors, ties on the lexicographically smaller
+absolute-delay sequence and then candidate generation order.
+
+`Result::anchors` distinguishes real and extrapolated anchors and reports
+polarity per anchor. The corrected output has the reference length: adjacent
+anchors map the reference linearly onto the delivery coordinate, four samples
+(i-1, i, i+1, i+2) are Catmull-Rom interpolated, an isolated anchor is usable
+only at its exact reference position, and frames between segments, outside
+them or whose four reads leave the delivery are zero and flagged invalid in
+`validFrames`. `finish()` is const and idempotent; the whole-program
+`prepare`/`push`/`finish` path keeps the streaming API available to a host
+that feeds both tracks in blocks. Inputs are averaged to mono for the fit;
+delivery channels stay separate for the render.
+
 ## Attack and pulse maps
 
 `OfflineTransientAnalyzer<T>` analyzes immutable mono/stereo sources at 8-384 kHz.

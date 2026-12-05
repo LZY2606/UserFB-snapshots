@@ -6,6 +6,35 @@ All notable user-facing changes to DSPark are documented here.
 
 ### Added
 
+- `OfflineDelayAligner`: piecewise delay between a complete reference and a
+  delivery recorded on another device. Each complete reference window reuses
+  the DelayEstimator cross-spectrum (GCC-PHAT, parabolic first fraction and the
+  iterated weighted phase-slope fit) and keeps up to three candidates that are
+  at least `minCandidateSpacing` apart after refinement, taking the strongest
+  absolute peak first (equal peaks: smaller absolute coarse delay, then smaller
+  signed delay). A candidate is dropped when its refined delay exceeds
+  `maxDelaySamples` or its confidence is below `minConfidence`. Each candidate
+  records the window centre's reference coordinate and its delivery coordinate
+  (reference plus delay). Segments begin at the first window with candidates
+  and chain reachable candidates: adjacent candidates must stay within
+  `maxDriftSamples` and their delivery coordinates must strictly increase. An
+  interrupted chain closes at the last reachable window and the failed window
+  starts a new segment; one empty window may be crossed at twice the drift
+  limit with an extrapolated anchor at its linear midpoint (zero confidence),
+  longer blanks end the segment. Each segment selects the complete path with
+  the highest real-anchor confidence sum, ties broken by the lexicographically
+  smaller absolute-delay sequence and then by candidate generation order.
+  Anchors carry an `extrapolated` flag and a reported polarity. The corrected
+  render has the reference length: adjacent anchors (both included) map the
+  reference linearly onto the delivery coordinate, four samples (i-1, i, i+1,
+  i+2) go through Catmull-Rom, an isolated anchor is usable only at its exact
+  reference position, and samples between segments, outside them or whose four
+  reads cross the delivery boundary are zero and marked invalid. Streaming
+  `prepare`/`push`/`finish` and a one-call `align` are provided. Tests generate
+  repetitive percussion with silence and a hypothetical clock drift, a negative
+  drifted inverted recording, a two-map piecewise render, and the three-window
+  case (delays 0, {0,10}, 10 with drift limit 1) where the first two windows
+  form a path but cannot continue into the third.
 - `Compressor`: three stages between the ballistics and the gain, all off by
   default. `setReleaseLanding(ms)` makes the last decibels of a release come
   back slowly: the gain that is heard takes every deeper reduction at once
