@@ -39,6 +39,8 @@ private:
   double*   m_lutSfNorm; // 1 / 2^(X/4)
   double*   m_lutXExp43; // for X^(4/3)
   uint8_t   m_maxSfIndex; // 1,..., 127
+  unsigned  m_maxTransfLength; // allocated m_coeffMagn length
+  unsigned  m_coeffTempLength; // allocated m_coeffTemp length
 #if EC_TRELLIS_OPT_CODING
   uint8_t   m_maxSize8M1; // (size/8)-1
   uint8_t   m_numCStates; // states/SFB
@@ -72,6 +74,7 @@ public:
   // public functions
   unsigned* getCoeffMagnPtr ()                      const { return m_coeffMagn; }
   double*   getSfNormTabPtr ()                      const { return m_lutSfNorm; }
+  double*   getXExp43TabPtr ()                      const { return m_lutXExp43; }
   uint8_t getScaleFacOffset (const double absValue) const { return uint8_t (SF_QUANT_OFFSET + FOUR_LOG102 * log10 (__max (1.0, absValue))); }
   unsigned  initQuantMemory (const unsigned maxTransfLength,
 #if EC_TRELLIS_OPT_CODING
@@ -87,6 +90,10 @@ public:
                              const uint16_t* const grpOffsets, uint32_t* const grpStats,  // quant./coding statistics
                              const unsigned numSfb, uint8_t* const quantCoeffs); // returns RD optimization bit count
 #endif
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (std::vector <uint8_t>& state) const;
+  void restoreState (const std::vector <uint8_t>& state);
 }; // SfbQuantizer
 
 #endif // _QUANTIZATION_H_

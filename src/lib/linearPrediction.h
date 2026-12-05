@@ -47,6 +47,10 @@ public:
                              short* const parCorCoeffs, short* const lpCoeffs);
   bool  similarParCorCoeffs (const short* const parCorCoeffs1, const short* const parCorCoeffs2, const uint16_t nCoeffs,
                              const uint16_t parCorCoeffBitDepth = 10);
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (int64_t state[2 * MAX_PREDICTION_ORDER]) const;
+  void restoreState (const int64_t state[2 * MAX_PREDICTION_ORDER]);
 }; // LinearPredictor
 
 #endif // _LINEAR_PREDICTION_H_

@@ -419,3 +419,14 @@ bool LinearPredictor::similarParCorCoeffs (const short* const parCorCoeffs1, con
 
   return (sumAbsDiff + 12u * nCoeffs < ((4u * nCoeffs) << (parCorCoeffBitDepth >> 1)));
 }
+
+// full state capture/reinstall for candidate trial encodings
+void LinearPredictor::snapshotState (int64_t state[2 * MAX_PREDICTION_ORDER]) const
+{
+  memcpy (state, m_tempBuf, 2 * MAX_PREDICTION_ORDER * sizeof (int64_t));
+}
+
+void LinearPredictor::restoreState (const int64_t state[2 * MAX_PREDICTION_ORDER])
+{
+  memcpy (m_tempBuf, state, 2 * MAX_PREDICTION_ORDER * sizeof (int64_t));
+}

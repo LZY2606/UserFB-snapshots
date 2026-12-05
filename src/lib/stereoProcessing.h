@@ -20,6 +20,19 @@
 #define SP_EPS                  1
 #define SP_DIV (1.0 / 4294967296.0)
 
+// complete joint-stereo processor state for candidate trial rollback
+struct StereoProcessorState
+{
+  int32_t originBandMdct1[320];
+  int32_t originBandMdct2[320];
+  int32_t originBandMdst1[320];
+  int32_t originBandMdst2[320];
+  std::minstd_rand randomInt32;
+  int32_t randomIntMemRe[1+MAX_NUM_SWB_LONG/2];
+  int32_t randomIntMemIm[1+MAX_NUM_SWB_LONG/2];
+  uint8_t stereoCorrValue[1024 >> SA_BW_SHIFT];
+};
+
 // joint-channel processing class
 class StereoProcessor
 {
@@ -50,6 +63,10 @@ public:
                                  const uint8_t    bitRateMode, const bool    useFullFrameMS,
                                  const bool    reversePredDir, const uint8_t realOnlyOffset,
                                  uint32_t* const sfbStepSize1, uint32_t* const sfbStepSize2);
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (StereoProcessorState& state) const;
+  void restoreState (const StereoProcessorState& state);
 }; // StereoProcessor
 
 #endif // _STEREO_PROCESSING_H_

@@ -716,3 +716,33 @@ unsigned EntropyCoder::initWindowCoding (const bool forceArithReset, const bool 
 
   return 0; // no error
 }
+
+// full state capture/reinstall for candidate trial encodings
+void EntropyCoder::snapshotState (EntropyCoderState& state) const
+{
+  state.qcCurr.assign (m_qcCurr, m_qcCurr + m_maxTupleLength);
+  state.qcPrev.assign (m_qcPrev, m_qcPrev + m_maxTupleLength + 1);
+  state.acBits = m_acBits;
+  state.acHigh = m_acHigh;
+  state.acLow  = m_acLow;
+  state.acSize = m_acSize;
+  state.csCurr = m_csCurr;
+  state.maxTupleLength = m_maxTupleLength;
+  state.shortTrafoCurr = m_shortTrafoCurr;
+  state.shortTrafoPrev = m_shortTrafoPrev;
+}
+
+void EntropyCoder::restoreState (const EntropyCoderState& state)
+{
+  if (state.maxTupleLength != m_maxTupleLength) return; // size mismatch, never happens internally
+
+  memcpy (m_qcCurr, state.qcCurr.data (), m_maxTupleLength * sizeof (uint8_t));
+  memcpy (m_qcPrev, state.qcPrev.data (), (m_maxTupleLength + 1) * sizeof (uint8_t));
+  m_acBits = state.acBits;
+  m_acHigh = state.acHigh;
+  m_acLow  = state.acLow;
+  m_acSize = state.acSize;
+  m_csCurr = state.csCurr;
+  m_shortTrafoCurr = state.shortTrafoCurr;
+  m_shortTrafoPrev = state.shortTrafoPrev;
+}

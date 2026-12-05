@@ -26,7 +26,7 @@ private:
 
   // member variables
   uint16_t  m_1stGapFillSfb;
-  int16_t   m_1stNonZeroSfb[NUM_WINDOW_GROUPS];
+  int16_t   m_1stNonZeroSfb[8]; // one per window group, up to eight groups in grouping RDO
 
 public:
 
@@ -40,6 +40,10 @@ public:
                                   const uint8_t numSwbShort, SfbGroupData& grpData /*modified*/,
                                   const unsigned nSamplesInFrame, const unsigned samplingRate,
                                   const unsigned sampRateBitSave, const uint8_t specFlat);
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (std::vector <uint8_t>& state) const;
+  void restoreState (const std::vector <uint8_t>& state);
 }; // SpecGapFiller
 
 #endif // _SPEC_GAP_FILLING_H_

@@ -609,3 +609,28 @@ unsigned StereoProcessor::applyPredJointStereo (int32_t* const mdctSpectrum1, in
 
   return numSfbPredSte; // no error
 }
+
+// full state capture/reinstall for candidate trial encodings
+void StereoProcessor::snapshotState (StereoProcessorState& state) const
+{
+  memcpy (state.originBandMdct1, m_originBandMdct1, sizeof (state.originBandMdct1));
+  memcpy (state.originBandMdct2, m_originBandMdct2, sizeof (state.originBandMdct2));
+  memcpy (state.originBandMdst1, m_originBandMdst1, sizeof (state.originBandMdst1));
+  memcpy (state.originBandMdst2, m_originBandMdst2, sizeof (state.originBandMdst2));
+  state.randomInt32 = m_randomInt32;
+  memcpy (state.randomIntMemRe, m_randomIntMemRe, sizeof (state.randomIntMemRe));
+  memcpy (state.randomIntMemIm, m_randomIntMemIm, sizeof (state.randomIntMemIm));
+  memcpy (state.stereoCorrValue, m_stereoCorrValue, sizeof (state.stereoCorrValue));
+}
+
+void StereoProcessor::restoreState (const StereoProcessorState& state)
+{
+  memcpy (m_originBandMdct1, state.originBandMdct1, sizeof (m_originBandMdct1));
+  memcpy (m_originBandMdct2, state.originBandMdct2, sizeof (m_originBandMdct2));
+  memcpy (m_originBandMdst1, state.originBandMdst1, sizeof (m_originBandMdst1));
+  memcpy (m_originBandMdst2, state.originBandMdst2, sizeof (m_originBandMdst2));
+  m_randomInt32 = state.randomInt32;
+  memcpy (m_randomIntMemRe, state.randomIntMemRe, sizeof (m_randomIntMemRe));
+  memcpy (m_randomIntMemIm, state.randomIntMemIm, sizeof (m_randomIntMemIm));
+  memcpy (m_stereoCorrValue, state.stereoCorrValue, sizeof (m_stereoCorrValue));
+}

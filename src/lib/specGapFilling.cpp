@@ -319,3 +319,21 @@ uint8_t SpecGapFiller::getSpecGapFillParams (const SfbQuantizer& sfbQuantizer, c
 
   return CLIP_UCHAR (u | (diff + 16)); // combined level and offset
 }
+
+// full state capture/reinstall for candidate trial encodings
+void SpecGapFiller::snapshotState (std::vector <uint8_t>& state) const
+{
+  state.resize (sizeof (m_1stGapFillSfb) + sizeof (m_1stNonZeroSfb));
+  uint8_t* p = state.data ();
+
+  memcpy (p, &m_1stGapFillSfb, sizeof (m_1stGapFillSfb)); p += sizeof (m_1stGapFillSfb);
+  memcpy (p, m_1stNonZeroSfb, sizeof (m_1stNonZeroSfb));
+}
+
+void SpecGapFiller::restoreState (const std::vector <uint8_t>& state)
+{
+  const uint8_t* p = state.data ();
+
+  memcpy (&m_1stGapFillSfb, p, sizeof (m_1stGapFillSfb)); p += sizeof (m_1stGapFillSfb);
+  memcpy (m_1stNonZeroSfb, p, sizeof (m_1stNonZeroSfb));
+}

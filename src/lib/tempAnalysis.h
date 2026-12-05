@@ -45,6 +45,10 @@ public:
                              const int nSamplesInFrame, const unsigned lookaheadOffset, const uint8_t sbrShift,
                              int32_t* const lrCoreTimeSignals[USAC_MAX_NUM_CHANNELS] = nullptr, // if using SBR
                              const unsigned lfeChannelIndex = USAC_MAX_NUM_CHANNELS); // to skip an LFE channel
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (std::vector <uint8_t>& state) const;
+  void restoreState (const std::vector <uint8_t>& state);
 }; // TempAnalyzer
 
 #endif // _TEMP_ANALYSIS_H_

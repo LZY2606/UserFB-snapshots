@@ -503,6 +503,8 @@ SfbQuantizer::SfbQuantizer ()
   m_lutXExp43 = nullptr;
 
   m_maxSfIndex = 0;
+  m_maxTransfLength = 0;
+  m_coeffTempLength = 0;
 #if EC_TRELLIS_OPT_CODING
   m_numCStates = 0;
 
@@ -559,6 +561,8 @@ unsigned SfbQuantizer::initQuantMemory (const unsigned maxTransfLength,
   }
 
   m_maxSfIndex = maxScaleFacIndex;
+  m_maxTransfLength = maxTransfLength;
+  m_coeffTempLength = maxTransfLength + quantRateLength;
 
   if ((m_coeffMagn = (unsigned*) malloc (maxTransfLength * sizeof (unsigned))) == nullptr ||
 #if EC_TRELLIS_OPT_CODING
@@ -1080,3 +1084,72 @@ unsigned SfbQuantizer::quantizeSpecRDOC (EntropyCoder& entropyCoder, uint8_t* co
   return targetBitCount;
 }
 #endif // EC_TRELLIS_OPT_CODING
+
+// full state capture/reinstall for candidate trial encodings
+void SfbQuantizer::snapshotState (std::vector <uint8_t>& state) const
+{
+#if EC_TRELLIS_OPT_CODING
+  const unsigned numBands = 52;
+  const unsigned bytes = m_maxTransfLength * sizeof (unsigned) + m_coeffTempLength * sizeof (uint8_t) +
+                         numBands * m_numCStates * sizeof (double) +
+                         numBands * m_numCStates * sizeof (uint8_t) +
+                         numBands * m_numCStates * m_numCStates * sizeof (uint16_t);
+  state.resize (bytes);
+  uint8_t* p = state.data ();
+
+  memcpy (p, m_coeffMagn, m_maxTransfLength * sizeof (unsigned)); p += m_maxTransfLength * sizeof (unsigned);
+  memcpy (p, m_coeffTemp, m_coeffTempLength * sizeof (uint8_t)); p += m_coeffTempLength * sizeof (uint8_t);
+  for (unsigned b = 0; b < numBands; b++)
+  {
+    if (m_quantDist[b]) memcpy (p, m_quantDist[b], m_numCStates * sizeof (double));
+    else memset (p, 0, m_numCStates * sizeof (double));
+    p += m_numCStates * sizeof (double);
+  }
+  for (unsigned b = 0; b < numBands; b++)
+  {
+    if (m_quantInSf[b]) memcpy (p, m_quantInSf[b], m_numCStates * sizeof (uint8_t));
+    else memset (p, 0, m_numCStates * sizeof (uint8_t));
+    p += m_numCStates * sizeof (uint8_t);
+  }
+  for (unsigned b = 0; b < numBands; b++)
+  {
+    if (m_quantRate[b]) memcpy (p, m_quantRate[b], m_numCStates * m_numCStates * sizeof (uint16_t));
+    else memset (p, 0, m_numCStates * m_numCStates * sizeof (uint16_t));
+    p += m_numCStates * m_numCStates * sizeof (uint16_t);
+  }
+#else
+  state.resize (m_maxTransfLength * sizeof (unsigned) + m_coeffTempLength * sizeof (uint8_t));
+  uint8_t* p = state.data ();
+  memcpy (p, m_coeffMagn, m_maxTransfLength * sizeof (unsigned)); p += m_maxTransfLength * sizeof (unsigned);
+  memcpy (p, m_coeffTemp, m_coeffTempLength * sizeof (uint8_t));
+#endif
+}
+
+void SfbQuantizer::restoreState (const std::vector <uint8_t>& state)
+{
+  const uint8_t* p = state.data ();
+
+  memcpy (m_coeffMagn, p, m_maxTransfLength * sizeof (unsigned)); p += m_maxTransfLength * sizeof (unsigned);
+  memcpy (m_coeffTemp, p, m_coeffTempLength * sizeof (uint8_t)); p += m_coeffTempLength * sizeof (uint8_t);
+#if EC_TRELLIS_OPT_CODING
+  const unsigned numBands = 52;
+  for (unsigned b = 0; b < numBands; b++) // always advance, mirroring snapshotState()
+  {
+    if (m_quantDist[b]) memcpy (m_quantDist[b], p, m_numCStates * sizeof (double));
+    p += m_numCStates * sizeof (double);
+  }
+  for (unsigned b = 0; b < numBands; b++)
+  {
+    if (m_quantInSf[b]) memcpy (m_quantInSf[b], p, m_numCStates * sizeof (uint8_t));
+    p += m_numCStates * sizeof (uint8_t);
+  }
+  for (unsigned b = 0; b < numBands; b++)
+  {
+    if (m_quantRate[b])
+    {
+      memcpy (m_quantRate[b], p, m_numCStates * m_numCStates * sizeof (uint16_t));
+    }
+    p += m_numCStates * m_numCStates * sizeof (uint16_t);
+  }
+#endif
+}

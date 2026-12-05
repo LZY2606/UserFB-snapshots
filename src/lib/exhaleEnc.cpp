@@ -11,6 +11,7 @@
 
 #include "exhaleLibPch.h"
 #include "exhaleEnc.h"
+#include "groupRdo.h"
 
 // static helper functions
 static double modifiedBesselFunctionOfFirstKind (const double x)
@@ -471,6 +472,42 @@ static const uint8_t windowGroupingTable[8][NUM_WINDOW_GROUPS] = { // for window
   {1, 1, 3, 3}, {1, 1, 1, 5}, {2, 1, 1, 4}, {3, 1, 1, 3}, {4, 1, 1, 2}, {5, 1, 1, 1}, {3, 3, 1, 1}, {1, 3, 3, 1}
 };
 
+// --- offline short-window grouping RDO helpers ---------------------------------------------
+// decode a seven-bit scale_factor_grouping mask into 1..8 group lengths summing to 8;
+// bit 6 (MSB) is the boundary between physical windows 0 and 1, bit 0 between windows 6 and 7
+static uint8_t groupingMaskToLengths (const uint8_t mask, uint8_t* const groupLength)
+{
+  uint8_t numGroups = 1;
+  uint8_t length = 1;
+  uint8_t gr = 0;
+
+  for (int b = 6; b >= 0; b--)
+  {
+    if (mask & (1 << b)) // merge boundary: current group grows
+    {
+      length++;
+    }
+    else // break boundary: start a new group
+    {
+      groupLength[gr++] = length;
+      length = 1;
+      numGroups++;
+    }
+  }
+  groupLength[gr] = length;
+  return numGroups;
+}
+
+// true if the mask corresponds to one of the eight legacy table groupings
+static bool groupingMaskInLegacyTable (const uint8_t mask)
+{
+  for (unsigned t = 0; t < 8; t++)
+  {
+    if (scaleFactorGrouping[t] == mask) return true;
+  }
+  return false;
+}
+
 // window_sequence equalizer
 static const USAC_WSEQ windowSequenceSynch[5][5] = {  // 1st: chan index 0, 2nd: chan index 1
   {ONLY_LONG,   LONG_START,  EIGHT_SHORT, LONG_STOP,   STOP_START }, // left: ONLY_LONG
@@ -823,11 +860,12 @@ unsigned ExhaleEncoder::psychBitAllocation () // perceptual bit-allocation via s
       const TnsData&  tnsData1 = coreConfig.tnsData[1];
       uint8_t realOnlyStartSfb = (eightShorts0 ? m_numSwbShort : m_numSwbLong) - __max (tnsData0.filterLength[0], tnsData1.filterLength[0]);
 
-      if (coreConfig.commonWindow && (coreConfig.stereoMode == 0) && (m_perCorrHCurr[el] > SCHAR_MAX || m_perCorrLCurr[el] > (UCHAR_MAX * 5) / 8))
+      if (coreConfig.commonWindow && !m_groupingRdoActive && (coreConfig.stereoMode == 0) &&
+          (m_perCorrHCurr[el] > SCHAR_MAX || m_perCorrLCurr[el] > (UCHAR_MAX * 5) / 8))
       {
         coreConfig.stereoMode = 1;
       }
-      if (m_perCorrHCurr[el] > 128) // execute stereo pre-processing to increase correlation
+      if (m_perCorrHCurr[el] > 128 && !m_groupingRdoActive) // execute stereo pre-processing to increase correlation
       {
         const int16_t chanCorrSign = (coreConfig.stereoConfig & 2 ? -1 : 1);
         const uint16_t nSamplesMax = (useMaxBandwidth ? nSamplesInFrame : swbOffsetsL[m_swbTableIdx][__min (m_numSwbLong, maxSfbLong + 1)]);
@@ -1079,7 +1117,9 @@ unsigned ExhaleEncoder::psychBitAllocation () // perceptual bit-allocation via s
         SfbGroupData& grpData = coreConfig.groupingData[ch];
         TnsData&      tnsData = coreConfig.tnsData[ch];
 
-        if (tnsData.numFilters[0] + tnsData.numFilters[1] + tnsData.numFilters[2] > 0)
+        unsigned numTnsFilters = 0;
+        for (unsigned n = 0; n < TNS_MAX_SHORT_FILTERS; n++) numTnsFilters += tnsData.numFilters[n];
+        if (numTnsFilters > 0)
         {
           s = tnsData.firstTnsWindow = 0; // store length-1 group map for bit-stream writing
           for (uint16_t gr = 0; gr < grpData.numWindowGroups; s += grpData.windowGroupLength[gr++])
@@ -1870,7 +1910,10 @@ unsigned ExhaleEncoder::temporalProcessing () // determine time-domain aspects o
         if (((winSeq0 == EIGHT_SHORT) == (coreConfig.icsInfoPrev[0].windowSequence == EIGHT_SHORT)) && !m_indepFlag &&
             ((winSeq1 == EIGHT_SHORT) == (coreConfig.icsInfoPrev[1].windowSequence == EIGHT_SHORT)) && (coreConfig.stereoMode > 0))
         {
-          const unsigned lastGrpOffset = (coreConfig.icsInfoPrev[0].windowSequence == EIGHT_SHORT ? m_numSwbShort * (NUM_WINDOW_GROUPS - 1) : 0);
+          const unsigned prevGroups = coreConfig.groupingData[0].numWindowGroups > 0 ?
+                                      coreConfig.groupingData[0].numWindowGroups : NUM_WINDOW_GROUPS;
+          const unsigned lastGrpOffset = (coreConfig.icsInfoPrev[0].windowSequence == EIGHT_SHORT
+                                          ? m_numSwbShort * (prevGroups - 1) : 0);
           const unsigned maxSfbStePrev = __max (coreConfig.icsInfoPrev[0].maxSfb, coreConfig.icsInfoPrev[1].maxSfb) + 1u; // for safety
 
           memcpy (coreConfig.stereoDataPrev, &coreConfig.stereoDataCurr[lastGrpOffset], __min (60 - lastGrpOffset, maxSfbStePrev) * sizeof (uint8_t));
@@ -1890,8 +1933,14 @@ unsigned ExhaleEncoder::temporalProcessing () // determine time-domain aspects o
       const bool eightShorts = (wsCurr == EIGHT_SHORT);
       SfbGroupData&  grpData = coreConfig.groupingData[ch];
 
-      grpData.numWindowGroups = (eightShorts ? NUM_WINDOW_GROUPS : 1);  // fill groupingData
       memcpy (grpData.windowGroupLength, windowGroupingTable[icsCurr.windowGrouping], NUM_WINDOW_GROUPS * sizeof (uint8_t));
+      if (eightShorts)
+      {
+        uint8_t numGroups = 0; // table groupings always use four groups, RDO may use up to eight
+        while (numGroups < NUM_WINDOW_GROUPS && grpData.windowGroupLength[numGroups] > 0) numGroups++;
+        grpData.numWindowGroups = numGroups;
+      }
+      else grpData.numWindowGroups = 1;
 
       errorValue |= m_transform.applyMCLT (timeSig, eightShorts, icsPrev.windowShape != WINDOW_SINE, icsCurr.windowShape != WINDOW_SINE,
                                            wsCurr > LONG_START /*lOL*/, (wsCurr % 3) != ONLY_LONG /*lOR*/, m_mdctSignals[ci], m_mdstSignals[ci]);
@@ -1900,6 +1949,503 @@ unsigned ExhaleEncoder::temporalProcessing () // determine time-domain aspects o
   } // for el
 
   return errorValue;
+}
+
+// =====================================================================================
+// offline short-window grouping rate-distortion optimization
+// =====================================================================================
+
+void ExhaleEncoder::captureGroupingState (GroupRdoFrameSnapshot& snap) const
+{
+  const unsigned nChannels = toNumChannels (m_channelConf);
+  const unsigned nSamplesInFrame = toFrameLength (m_frameLength);
+
+  for (unsigned ch = 0; ch < nChannels; ch++)
+  {
+    snap.mdct[ch].assign (m_mdctSignals[ch], m_mdctSignals[ch] + nSamplesInFrame);
+    snap.mdst[ch].assign (m_mdstSignals[ch], m_mdstSignals[ch] + nSamplesInFrame);
+    snap.quantMag[ch].assign (m_mdctQuantMag[ch], m_mdctQuantMag[ch] + nSamplesInFrame);
+    m_entropyCoder[ch].snapshotState (snap.entropy[ch]);
+  }
+  for (unsigned el = 0; el < m_numElements; el++)
+  {
+    snap.coreElement[el].resize (sizeof (CoreCoderData));
+    memcpy (snap.coreElement[el].data (), m_elementData[el], sizeof (CoreCoderData));
+  }
+  m_outStream.snapshotState (snap.writer);
+  m_stereoCoder.snapshotState (snap.stereo);
+  m_specAnalyzer.snapshotState (snap.specAnalyzer);
+  m_bitAllocator.snapshotState (snap.bitAllocator);
+  m_specGapFiller.snapshotState (snap.gapFiller);
+  m_sfbQuantizer.snapshotState (snap.quantizer);
+  m_linPredictor.snapshotState (snap.linPredictor);
+
+  memcpy (snap.specAnaCurr, m_specAnaCurr, sizeof (snap.specAnaCurr));
+  memcpy (snap.tempAnaCurr, m_tempAnaCurr, sizeof (snap.tempAnaCurr));
+  memcpy (snap.bandwidCurr, m_bandwidCurr, sizeof (snap.bandwidCurr));
+  memcpy (snap.bandwidPrev, m_bandwidPrev, sizeof (snap.bandwidPrev));
+  memcpy (snap.tempFlatPrev, m_tempFlatPrev, sizeof (snap.tempFlatPrev));
+  memcpy (snap.specFlatPrev, m_specFlatPrev, sizeof (snap.specFlatPrev));
+  memcpy (snap.perCorrHCurr, m_perCorrHCurr, sizeof (snap.perCorrHCurr));
+  memcpy (snap.perCorrLCurr, m_perCorrLCurr, sizeof (snap.perCorrLCurr));
+  memcpy (snap.sfbLoudMem, m_sfbLoudMem, sizeof (snap.sfbLoudMem));
+  snap.rateFactor = m_rateFactor;
+}
+
+void ExhaleEncoder::restoreGroupingState (const GroupRdoFrameSnapshot& snap)
+{
+  const unsigned nChannels = toNumChannels (m_channelConf);
+  const unsigned nSamplesInFrame = toFrameLength (m_frameLength);
+
+  for (unsigned ch = 0; ch < nChannels; ch++)
+  {
+    memcpy (m_mdctSignals[ch], snap.mdct[ch].data (), nSamplesInFrame * sizeof (int32_t));
+    memcpy (m_mdstSignals[ch], snap.mdst[ch].data (), nSamplesInFrame * sizeof (int32_t));
+    memcpy (m_mdctQuantMag[ch], snap.quantMag[ch].data (), nSamplesInFrame * sizeof (uint8_t));
+    m_entropyCoder[ch].restoreState (snap.entropy[ch]);
+  }
+  for (unsigned el = 0; el < m_numElements; el++)
+  {
+    memcpy (m_elementData[el], snap.coreElement[el].data (), sizeof (CoreCoderData));
+  }
+  m_outStream.restoreState (snap.writer);
+  m_stereoCoder.restoreState (snap.stereo);
+  m_specAnalyzer.restoreState (snap.specAnalyzer);
+  m_bitAllocator.restoreState (snap.bitAllocator);
+  m_specGapFiller.restoreState (snap.gapFiller);
+  m_sfbQuantizer.restoreState (snap.quantizer);
+  m_linPredictor.restoreState (snap.linPredictor);
+
+  memcpy (m_specAnaCurr, snap.specAnaCurr, sizeof (m_specAnaCurr));
+  memcpy (m_tempAnaCurr, snap.tempAnaCurr, sizeof (m_tempAnaCurr));
+  memcpy (m_bandwidCurr, snap.bandwidCurr, sizeof (m_bandwidCurr));
+  memcpy (m_bandwidPrev, snap.bandwidPrev, sizeof (m_bandwidPrev));
+  memcpy (m_tempFlatPrev, snap.tempFlatPrev, sizeof (m_tempFlatPrev));
+  memcpy (m_specFlatPrev, snap.specFlatPrev, sizeof (m_specFlatPrev));
+  memcpy (m_perCorrHCurr, snap.perCorrHCurr, sizeof (m_perCorrHCurr));
+  memcpy (m_perCorrLCurr, snap.perCorrLCurr, sizeof (m_perCorrLCurr));
+  memcpy (m_sfbLoudMem, snap.sfbLoudMem, sizeof (m_sfbLoudMem));
+  m_rateFactor = snap.rateFactor;
+}
+
+// rebuild grouping, group statistics and the short-window TNS decision for one mask
+void ExhaleEncoder::applyShortGroupingMask (const uint8_t mask, const unsigned el, const unsigned nrChannels)
+{
+  const unsigned nSamplesInFrame = toFrameLength (m_frameLength);
+  const unsigned nSamplesInShort = nSamplesInFrame >> 3;
+  const uint16_t* const swbOffsets = swbOffsetsS[m_swbTableIdx];
+  CoreCoderData& coreConfig = *m_elementData[el];
+
+  coreConfig.commonMaxSfb = false;
+  coreConfig.commonTnsData = false;
+  coreConfig.tnsActive = false;
+  coreConfig.tnsOnLeftRight = true;
+  coreConfig.stereoConfig = coreConfig.stereoMode = 0; // M/S and predictive stereo disabled
+  memset (coreConfig.tnsData, 0, nrChannels * sizeof (TnsData));
+
+  for (unsigned ch = 0; ch < nrChannels; ch++)
+  {
+    SfbGroupData& grpData = coreConfig.groupingData[ch];
+    IcsInfo& icsCurr = coreConfig.icsInfoCurr[ch];
+    TnsData& tnsData = coreConfig.tnsData[ch];
+    uint16_t* const grpSO = grpData.sfbOffsets;
+    uint8_t groupLength[GROUP_RDO_MAX_GROUPS];
+    const uint8_t numGroups = groupingMaskToLengths (mask, groupLength);
+
+    memset (grpSO, 0, (1 + MAX_NUM_SWB_SHORT * NUM_WINDOW_GROUPS) * sizeof (uint16_t));
+    memcpy (grpSO, swbOffsets, (m_numSwbShort + 1) * sizeof (uint16_t));
+    grpSO[m_numSwbShort] = uint16_t (nSamplesInShort);
+
+    grpData.numWindowGroups = numGroups;
+    memset (grpData.windowGroupLength, 0, sizeof (grpData.windowGroupLength));
+    memcpy (grpData.windowGroupLength, groupLength, numGroups * sizeof (uint8_t));
+    icsCurr.windowGrouping = mask; // seven-bit scale_factor_grouping as transmitted
+    icsCurr.maxSfb = __min (icsCurr.maxSfb, brModeAndFsToMaxSfbShort (m_bitRateMode, toSamplingRate (m_frequencyIdx)));
+    grpData.sfbsPerGroup = icsCurr.maxSfb;
+#if !EE_MORE_MSE
+    findActualBandwidthShort (&icsCurr.maxSfb, grpSO, m_mdctSignals[ch], nrChannels < 2 ? nullptr : m_mdstSignals[ch], nSamplesInShort);
+#endif
+    grpData.sfbsPerGroup = icsCurr.maxSfb;
+
+    eightShortGrouping (grpData, grpSO, m_mdctSignals[ch], nrChannels < 2 ? nullptr : m_mdstSignals[ch]);
+
+    // TNS: only length-1 groups are eligible, up to all eight physical windows
+    unsigned s = getOptParCorCoeffs (grpData, icsCurr.maxSfb, tnsData, ch,
+                                     (ch > 0 && coreConfig.commonWindow ? coreConfig.tnsData[0].firstTnsWindow : 0));
+    for (uint16_t n = 0, gr = 0; gr < grpData.numWindowGroups; gr++)
+    {
+      if (grpData.windowGroupLength[gr] == 1)
+      {
+        const uint8_t tonality = (m_specAnaCurr[ch] >> 16) & UCHAR_MAX;
+        tnsData.filterOrder[n] = m_linPredictor.calcOptTnsCoeffs (tnsData.coeffParCor[n], tnsData.coeff[n], &tnsData.coeffResLow[n],
+                                                                  tnsData.filterOrder[n], s, tonality >> (m_tempFlatPrev[ch] >> 5));
+        tnsData.numFilters[n] = (tnsData.filterOrder[n] > 0 ? 1 : 0);
+        if ((ch == 0) && (tnsData.numFilters[n] == 0) && (tnsData.firstTnsWindow == gr)) tnsData.firstTnsWindow++;
+        n++;
+      }
+    }
+    m_tempFlatPrev[ch] = (uint8_t) s;
+  }
+
+  if (nrChannels > 1 && coreConfig.commonWindow) // keep the common-window TNS synchronization rules
+  {
+    uint8_t& maxSfb0 = coreConfig.icsInfoCurr[0].maxSfb;
+    uint8_t& maxSfb1 = coreConfig.icsInfoCurr[1].maxSfb;
+    const uint8_t maxSfbSte = __max (maxSfb0, maxSfb1);
+    TnsData& tnsData0 = coreConfig.tnsData[0];
+    TnsData& tnsData1 = coreConfig.tnsData[1];
+    unsigned s = 0;
+
+    if ((maxSfb0 > 0) && (maxSfb1 > 0))
+    {
+      const int specFlat[2] = {int (m_specAnaCurr[0] >> 16) & UCHAR_MAX, int (m_specAnaCurr[1] >> 16) & UCHAR_MAX};
+      const int tnsStart[2] = {int (m_specAnaCurr[0] & 31), int (m_specAnaCurr[1] & 31)};
+
+      if ((abs (specFlat[0] - specFlat[1]) <= (UCHAR_MAX >> 3)) &&
+          (abs (tnsStart[0] - tnsStart[1]) <= (UCHAR_MAX >> 4)))
+      {
+        coreConfig.commonTnsData = true;
+        for (uint16_t n = 0; n < TNS_MAX_SHORT_FILTERS; n++)
+        {
+          if ((s = __max (tnsData0.filterOrder[n], tnsData1.filterOrder[n])) == 0) continue;
+          if (m_linPredictor.similarParCorCoeffs (tnsData0.coeffParCor[n], tnsData1.coeffParCor[n], s, LP_DEPTH))
+          {
+            applyTnsCoeff2ChannelSynch (m_linPredictor, tnsData0, tnsData1, s, n, &coreConfig.commonTnsData);
+          }
+          else coreConfig.commonTnsData = false;
+        }
+        if (coreConfig.commonTnsData || (abs (tnsStart[0] - tnsStart[1]) <= (UCHAR_MAX >> 5)))
+        {
+          const uint32_t avgTnsStart = (tnsStart[0] + tnsStart[1]) >> 1;
+          m_specAnaCurr[0] = (m_specAnaCurr[0] & (UINT_MAX - 31)) | avgTnsStart;
+          m_specAnaCurr[1] = (m_specAnaCurr[1] & (UINT_MAX - 31)) | avgTnsStart;
+        }
+      }
+      maxSfb0 = maxSfb1 = maxSfbSte;
+    }
+    coreConfig.commonMaxSfb = (maxSfb0 == maxSfb1);
+  }
+
+  // zero out-of-bandwidth coefficients and (re)compute RMS, applying TNS filtering
+  for (unsigned ch = 0; ch < nrChannels; ch++)
+  {
+    SfbGroupData& grpData = coreConfig.groupingData[ch];
+    const uint16_t* const grpSO = grpData.sfbOffsets;
+    const IcsInfo& icsCurr = coreConfig.icsInfoCurr[ch];
+    const bool realOnlyCalc = (nrChannels < 2);
+    unsigned s = 0;
+    uint16_t gr = 0;
+
+    for (gr = 0; gr < grpData.numWindowGroups; gr++)
+    {
+      const unsigned grMax = grpSO[grpData.sfbsPerGroup + m_numSwbShort * gr];
+      s += nSamplesInShort * grpData.windowGroupLength[gr];
+      memset (&m_mdctSignals[ch][grMax], 0, (s - grMax) * sizeof (int32_t));
+      memset (&m_mdstSignals[ch][grMax], 0, (s - grMax) * sizeof (int32_t));
+    }
+    memset (grpData.sfbRmsValues, 0, (MAX_NUM_SWB_SHORT * NUM_WINDOW_GROUPS) * sizeof (uint32_t));
+
+    if (icsCurr.maxSfb > 0)
+    {
+      const uint8_t* nFilters = coreConfig.tnsData[ch].numFilters;
+      uint8_t n = 0;
+      for (gr = 0; gr < grpData.numWindowGroups; gr++)
+      {
+        if (grpData.windowGroupLength[gr] == 1)
+        {
+          applyTnsToWinGroup (grpData, gr, grpData.sfbsPerGroup, coreConfig.tnsData[ch], ch, n, realOnlyCalc);
+          coreConfig.tnsActive |= (nFilters[n++] > 0);
+        }
+        if ((grpData.windowGroupLength[gr] > 1) || (nFilters[n - 1] == 0))
+        {
+          s = m_numSwbShort * gr;
+          m_specAnalyzer.getMeanAbsValues (m_mdctSignals[ch], realOnlyCalc ? nullptr : m_mdstSignals[ch],
+                                           grpSO[grpData.sfbsPerGroup + s], nrChannels < 2 ? USAC_MAX_NUM_CHANNELS : ch,
+                                           &grpSO[s], grpData.sfbsPerGroup, &grpData.sfbRmsValues[s]);
+        }
+      }
+    }
+    grpData.sfbsPerGroup = icsCurr.maxSfb;
+  }
+
+  if (nrChannels > 1 && coreConfig.commonWindow && (m_bitRateMode <= 5))
+  {
+    m_perCorrLCurr[el] = stereoCorrGrouping (coreConfig.groupingData[0], nSamplesInFrame, coreConfig.stereoDataCurr);
+  }
+  for (unsigned ch = 0; ch < nrChannels; ch++) // length-1 group map for bit-stream writing
+  {
+    TnsData& tnsData = coreConfig.tnsData[ch];
+    unsigned numTns = 0;
+    for (unsigned n = 0; n < TNS_MAX_SHORT_FILTERS; n++) numTns += tnsData.numFilters[n];
+    if (numTns > 0)
+    {
+      unsigned s = 0;
+      tnsData.firstTnsWindow = 0;
+      for (uint16_t gr = 0; gr < coreConfig.groupingData[ch].numWindowGroups;
+           s += coreConfig.groupingData[ch].windowGroupLength[gr++])
+      {
+        if (coreConfig.groupingData[ch].windowGroupLength[gr] == 1) tnsData.firstTnsWindow |= (1u << s);
+      }
+    }
+  }
+}
+
+void ExhaleEncoder::recordTnsObservation (GroupRdoChannelObs& obs, const TnsData& tnsData, const SfbGroupData& grpData)
+{
+  memset (obs.tnsWindow, 255, sizeof (obs.tnsWindow));
+  memset (obs.tnsOrder, 0, sizeof (obs.tnsOrder));
+  memset (obs.tnsCoefRes, 0, sizeof (obs.tnsCoefRes));
+  memset (obs.tnsCoeff, 0, sizeof (obs.tnsCoeff));
+  obs.numTnsWindows = 0;
+
+  uint8_t physWin = 0, n = 0;
+  for (uint16_t gr = 0; gr < grpData.numWindowGroups; physWin += grpData.windowGroupLength[gr++])
+  {
+    if (grpData.windowGroupLength[gr] != 1) continue;
+    if (tnsData.numFilters[n] > 0)
+    {
+      obs.tnsWindow[physWin] = n;
+      obs.tnsOrder[physWin] = tnsData.filterOrder[n];
+      obs.tnsLength[physWin] = tnsData.filterLength[n];
+      obs.tnsCoefRes[physWin] = tnsData.coeffResLow[n] ? 1 : 0;
+      for (unsigned i = 0; i < MAX_PREDICTION_ORDER; i++) obs.tnsCoeff[physWin][i] = tnsData.coeff[n][i];
+      obs.numTnsWindows++;
+    }
+    n++;
+  }
+}
+
+double ExhaleEncoder::computeCandidateDistortion (const GroupRdoFrameSnapshot& snap, GroupRdoChannelObs* obs,
+                                                  const unsigned nrChannels, const uint8_t maxSfb)
+{
+  const unsigned nSamplesInFrame = toFrameLength (m_frameLength);
+  const unsigned nSamplesInShort = nSamplesInFrame >> 3;
+  const uint16_t* const swbOffsets = swbOffsetsS[m_swbTableIdx];
+  const double* const lutXExp43 = m_sfbQuantizer.getXExp43TabPtr ();
+  const double* const lutSfNorm = m_sfbQuantizer.getSfNormTabPtr ();
+  double totalDist = 0.0;
+  const CoreCoderData& coreConfig = *m_elementData[0];
+
+  for (unsigned ch = 0; ch < nrChannels; ch++)
+  {
+    const SfbGroupData& grpData = coreConfig.groupingData[ch];
+    const TnsData& tnsData = coreConfig.tnsData[ch];
+    double reconPhys[GROUP_RDO_NUM_WINDOWS][128]; // nSamplesInShort is 128 for the supported 1024-sample frames
+    double energy[GROUP_RDO_NUM_WINDOWS];
+
+    memset (reconPhys, 0, sizeof (reconPhys));
+    for (unsigned w = 0; w < GROUP_RDO_NUM_WINDOWS; w++) energy[w] = 0.0;
+    for (unsigned w = 0; w < GROUP_RDO_NUM_WINDOWS; w++)
+    {
+      for (unsigned k = 0; k < nSamplesInShort; k++)
+      {
+        energy[w] += double (snap.mdct[ch][w * nSamplesInShort + k]) * double (snap.mdct[ch][w * nSamplesInShort + k]);
+      }
+    }
+
+    // dequantize the transmitted grouped spectrum, then ungroup to physical windows
+    uint8_t physWin = 0;
+    for (uint16_t gr = 0; gr < grpData.numWindowGroups; physWin += grpData.windowGroupLength[gr++])
+    {
+      const uint8_t grpLength = grpData.windowGroupLength[gr];
+      const uint16_t* const grpOff = &grpData.sfbOffsets[m_numSwbShort * gr];
+      const uint8_t* const grpSf = &grpData.scaleFactors[m_numSwbShort * gr];
+
+      for (uint8_t b = 0; b < maxSfb; b++)
+      {
+        const uint16_t swbWidth = swbOffsets[b + 1] - swbOffsets[b];
+        const uint8_t scaleIndex = grpSf[b];
+        const double gain = 1.0 / lutSfNorm[scaleIndex]; // 2^(s/4)
+        for (uint8_t w2 = 0; w2 < grpLength; w2++)
+        {
+          for (uint16_t k = 0; k < swbWidth; k++)
+          {
+            const uint16_t groupedIdx = grpOff[b] + w2 * swbWidth + k;
+            const uint8_t q = m_mdctQuantMag[ch][groupedIdx];
+            double value = 0.0;
+            if (q > 0)
+            {
+              const double sign = (m_mdctSignals[ch][groupedIdx] < 0 ? -1.0 : 1.0);
+              value = sign * lutXExp43[q] * gain;
+            }
+            reconPhys[physWin + w2][swbOffsets[b] + k] = value;
+          }
+        }
+      }
+    }
+
+    // inverse TNS on every eligible physical window, using the transmitted quantized coefficients
+    uint8_t tnsPhys = 0, n = 0;
+    for (uint16_t gr = 0; gr < grpData.numWindowGroups; tnsPhys += grpData.windowGroupLength[gr++])
+    {
+      if (grpData.windowGroupLength[gr] != 1) continue;
+      if (tnsData.numFilters[n] > 0)
+      {
+        const uint8_t order = tnsData.filterOrder[n];
+        short parCor[MAX_PREDICTION_ORDER] = {0, 0, 0, 0};
+        short filterC[MAX_PREDICTION_ORDER] = {0, 0, 0, 0};
+        m_linPredictor.quantTnsToLpCoeffs (tnsData.coeff[n], order, tnsData.coeffResLow[n], parCor, filterC);
+        const uint8_t tnsStartSfb = 3 + 32000 / toSamplingRate (m_frequencyIdx);
+        const uint16_t start = swbOffsets[tnsStartSfb];
+        const uint16_t stop = swbOffsets[__min (unsigned (grpData.sfbsPerGroup), m_numSwbShort)];
+        double* const win = reconPhys[tnsPhys];
+
+        // inverse of the upward analysis filter in applyTnsToWinGroup(), using the
+        // same fixed-point LP coefficients and rounding, evaluated in physical units
+        for (uint16_t k = start; k < stop; k++)
+        {
+          int64_t predScaled = 0;
+          for (uint8_t i = 0; i < order; i++)
+          {
+            if (k > i) predScaled += int64_t (win[k - 1 - i]) * filterC[i];
+          }
+          win[k] -= double ((predScaled + (1 << (LP_DEPTH - 2))) >> (LP_DEPTH - 1));
+        }
+      }
+      n++;
+    }
+
+    double channelDist = 0.0;
+    for (unsigned w = 0; w < GROUP_RDO_NUM_WINDOWS; w++)
+    {
+      double windowDist = 0.0;
+      for (unsigned k = 0; k < nSamplesInShort; k++)
+      {
+        const double diff = reconPhys[w][k] - double (snap.mdct[ch][w * nSamplesInShort + k]);
+        windowDist += diff * diff;
+      }
+      windowDist /= __max (1.0, energy[w]);
+      if (obs != nullptr) obs[ch].windowDist[w] = windowDist;
+      channelDist += windowDist;
+    }
+    if (obs != nullptr) obs[ch].channelDist = channelDist;
+    totalDist += channelDist;
+  }
+  (void) maxSfb;
+  return totalDist;
+}
+
+unsigned ExhaleEncoder::shortGroupingRdoFrame ()
+{
+  const unsigned nChannels = toNumChannels (m_channelConf);
+  const unsigned nSamplesInFrame = toFrameLength (m_frameLength);
+  const unsigned el = 0;
+  CoreCoderData& coreConfig = *m_elementData[el];
+
+  // grouping-independent spectral analysis, as in the head of spectralProcessing()
+  m_specAnalyzer.getSpectralBandwidth (m_bandwidPrev, nChannels);
+  if (m_specAnalyzer.spectralAnalysis (m_mdctSignals, m_mdstSignals, nChannels, nSamplesInFrame,
+                                       toSamplingRate (m_frequencyIdx))) return 2;
+  m_specAnalyzer.getSpecAnalysisStats (m_specAnaCurr, nChannels);
+  m_specAnalyzer.getSpectralBandwidth (m_bandwidCurr, nChannels);
+
+  // establish the short SFB count shared by every candidate
+  const uint16_t* const swbOffsets = swbOffsetsS[m_swbTableIdx];
+  m_numSwbShort = 0;
+  while (m_numSwbShort < MAX_NUM_SWB_SHORT && swbOffsets[m_numSwbShort] < nSamplesInFrame / 8) m_numSwbShort++;
+  for (unsigned ch = 0; ch < nChannels; ch++)
+  {
+    coreConfig.icsInfoCurr[ch].maxSfb = m_numSwbShort;
+  }
+
+  GroupRdoFrameSnapshot snap;
+  captureGroupingState (snap);
+
+  GroupRdoFrameObs& record = m_groupingRdoObs;
+  record.frameIndex = m_frameCount;
+  record.numChannels = uint8_t (nChannels);
+  record.numSwbShort = m_numSwbShort;
+  memcpy (record.swbOffsets, swbOffsets, (m_numSwbShort + 1) * sizeof (uint16_t));
+  for (unsigned ch = 0; ch < nChannels; ch++)
+  {
+    memcpy (record.originalMdct[ch], snap.mdct[ch].data (), nSamplesInFrame * sizeof (int32_t));
+  }
+  const uint32_t numCandidates = m_groupingRdoControl.restrictMask ? 1u : uint32_t (GROUP_RDO_NUM_MASKS);
+  for (unsigned i = 0; i < GROUP_RDO_NUM_MASKS; i++)
+  {
+    if (m_groupingRdoControl.restrictMask) record.enumOrder[i] = m_groupingRdoControl.onlyMask;
+    else record.enumOrder[i] = m_groupingRdoControl.reverseEnumeration ? uint8_t (GROUP_RDO_NUM_MASKS - 1 - i) : uint8_t (i);
+  }
+
+  m_groupingRdoActive = true;
+  double bestCost = 0.0;
+  uint8_t bestMask = record.enumOrder[0];
+  uint32_t bestIndex = 0;
+  bool haveBest = false;
+
+  for (uint32_t cand = 0; cand < numCandidates; cand++)
+  {
+    const uint8_t mask = record.enumOrder[cand];
+    restoreGroupingState (snap);
+    applyShortGroupingMask (mask, el, nChannels);
+    if (psychBitAllocation ()) return 1;
+    const unsigned auBytes = quantizationCoding ();
+    if (auBytes < 3) return 2;
+
+    GroupRdoCandidateObs& co = record.candidate[cand];
+    memset (&co, 0, sizeof (co));
+    co.mask = mask;
+    co.numGroups = coreConfig.groupingData[0].numWindowGroups;
+    memcpy (co.groupLength, coreConfig.groupingData[0].windowGroupLength, co.numGroups * sizeof (uint8_t));
+    co.auBytes = auBytes;
+
+    for (unsigned ch = 0; ch < nChannels; ch++)
+    {
+      GroupRdoChannelObs& cho = co.channel[ch];
+      cho.maxSfb = coreConfig.icsInfoCurr[ch].maxSfb;
+      recordTnsObservation (cho, coreConfig.tnsData[ch], coreConfig.groupingData[ch]);
+      memcpy (cho.quantMag, m_mdctQuantMag[ch], nSamplesInFrame * sizeof (uint8_t));
+      for (unsigned k = 0; k < nSamplesInFrame; k++)
+      {
+        cho.quantSign[k] = int8_t (m_mdctSignals[ch][k] < 0 ? -1 : (m_mdctSignals[ch][k] > 0 ? 1 : 0));
+      }
+      const SfbGroupData& grpData = coreConfig.groupingData[ch];
+      for (uint16_t gr = 0; gr < grpData.numWindowGroups; gr++)
+      {
+        memcpy (&cho.scaleFactors[gr * GROUP_RDO_MAX_SFB], &grpData.scaleFactors[m_numSwbShort * gr],
+                grpData.sfbsPerGroup * sizeof (uint8_t));
+        memcpy (&cho.sfbOffsets[gr * GROUP_RDO_MAX_SFB], &grpData.sfbOffsets[m_numSwbShort * gr],
+                (grpData.sfbsPerGroup + 1) * sizeof (uint16_t));
+      }
+    }
+
+    co.distortion = computeCandidateDistortion (snap, co.channel, nChannels, coreConfig.icsInfoCurr[0].maxSfb);
+    co.rateCost = m_groupingRdoLambda * 8.0 * double (auBytes);
+    co.cost = co.distortion + co.rateCost;
+
+    const double tol = 1e-12 * __max (1.0, __max (fabs (co.cost), fabs (haveBest ? bestCost : co.cost)));
+    if (!haveBest || co.cost < bestCost - tol || (fabs (co.cost - bestCost) <= tol && mask < bestMask))
+    {
+      bestCost = co.cost;
+      bestMask = mask;
+      bestIndex = cand;
+      haveBest = true;
+    }
+  }
+
+  // commit only the winner, encoded once from the identical pre-grouping state
+  restoreGroupingState (snap);
+  applyShortGroupingMask (bestMask, el, nChannels);
+  if (psychBitAllocation ()) { m_groupingRdoActive = false; return 1; }
+  const unsigned winnerBytes = quantizationCoding ();
+  m_groupingRdoActive = false;
+
+  record.winnerMask = bestMask;
+  record.winnerIndex = bestIndex;
+  m_groupingRdoObsValid = true;
+  m_groupingRdoFrameCount++;
+  return winnerBytes;
+}
+
+unsigned ExhaleEncoder::getShortGroupingResult (unsigned char* winnerMask, unsigned char* isLegacyMask) const
+{
+  if (winnerMask != nullptr) *winnerMask = m_groupingRdoObsValid ? m_groupingRdoObs.winnerMask : 0;
+  if (isLegacyMask != nullptr)
+  {
+    *isLegacyMask = 0;
+    if (m_groupingRdoObsValid) *isLegacyMask = groupingMaskInLegacyTable (m_groupingRdoObs.winnerMask) ? 1 : 0;
+  }
+  return m_groupingRdoFrameCount;
 }
 
 // constructor
@@ -1934,6 +2480,15 @@ ExhaleEncoder::ExhaleEncoder (int32_t* const inputPcmData,           unsigned ch
   m_outAuData    = outputAuData;
   m_pcm24Data    = inputPcmData;
   m_tempIntBuf   = nullptr;
+  m_groupingRdoLambda = 0.0;
+  m_encoderInitialized = false;
+  m_groupingRdoActive  = false;
+  m_groupingRdoControl.reverseEnumeration = false;
+  m_groupingRdoControl.restrictMask = false;
+  m_groupingRdoControl.onlyMask = 0;
+  m_groupingRdoObsValid = false;
+  m_groupingRdoFrameCount = 0;
+  memset (&m_groupingRdoObs, 0, sizeof (m_groupingRdoObs));
 
   // initialize all helper structs
   for (unsigned el = 0; el < USAC_MAX_NUM_ELEMENTS; el++)
@@ -2044,6 +2599,11 @@ unsigned ExhaleEncoder::encodeLookahead ()
   {
     return 2; // internal error in temporal processing
   }
+  if (m_groupingRdoLambda > 0.0 && m_elementData[0]->icsInfoCurr[0].windowSequence == EIGHT_SHORT &&
+      (nChannels < 2 || m_elementData[0]->icsInfoCurr[1].windowSequence == EIGHT_SHORT))
+  {
+    return shortGroupingRdoFrame (); // offline grouping search, both channels eight-short
+  }
   if (spectralProcessing ()) // MCLT domain: (common_)max_sfb, grouping 2, TNS, and SFB data
   {
     return 2; // internal error in spectral processing
@@ -2088,6 +2648,11 @@ unsigned ExhaleEncoder::encodeFrame ()
   if (temporalProcessing ()) // time domain: window length, overlap, grouping, and transform
   {
     return 2; // internal error in temporal processing
+  }
+  if (m_groupingRdoLambda > 0.0 && m_elementData[0]->icsInfoCurr[0].windowSequence == EIGHT_SHORT &&
+      (nChannels < 2 || m_elementData[0]->icsInfoCurr[1].windowSequence == EIGHT_SHORT))
+  {
+    return shortGroupingRdoFrame (); // offline grouping search, both channels eight-short
   }
   if (spectralProcessing ()) // MCLT domain: (common_)max_sfb, grouping 2, TNS, and SFB data
   {
@@ -2134,6 +2699,16 @@ unsigned ExhaleEncoder::initEncoder (unsigned char* const audioConfigBuffer, uin
   if ((m_outAuData == nullptr) || (m_pcm24Data == nullptr))
   {
     errorValue |=  16;
+  }
+  if (m_groupingRdoLambda > 0.0) // offline grouping RDO only supports one constrained configuration
+  {
+    const unsigned samplingRate = toSamplingRate (m_frequencyIdx);
+
+    if (samplingRate != 48000 || m_frameLength != CCFL_1024 || m_shiftValSBR != 0 ||
+        (nChannels != 1 && nChannels != 2) || m_bitRateMode != 3)
+    {
+      errorValue |= 512; // grouping RDO supports only 48k/1024/no-SBR/mono-or-stereo/mode 3
+    }
   }
   if (errorValue > 0) return errorValue;
 
@@ -2257,11 +2832,42 @@ unsigned ExhaleEncoder::initEncoder (unsigned char* const audioConfigBuffer, uin
     }
   }
 
+  m_encoderInitialized = true;
   return errorValue;
+}
+
+// offline short-window grouping RDO configuration
+int ExhaleEncoder::setShortGroupingRdo (double lambda)
+{
+  if (m_encoderInitialized) return 1; // only accepted before initEncoder()
+  if (lambda == 0.0)
+  {
+    m_groupingRdoLambda = 0.0; // disable, leaves the rest of the configuration untouched
+    return 0;
+  }
+  if (!isfinite (lambda) || lambda < 1e-8 || lambda > 1.0) return 1;
+
+  m_groupingRdoLambda = lambda;
+  return 0;
 }
 
 extern "C"
 {
+// offline short-window grouping RDO configuration
+EXHALE_DECL int exhaleSetShortGroupingRdo (ExhaleEncAPI* exhaleEnc, double lambda)
+{
+  if (exhaleEnc == nullptr) return 1;
+  return reinterpret_cast<ExhaleEncoder*> (exhaleEnc)->setShortGroupingRdo (lambda);
+}
+
+// read-only inspection of the latest eight-short grouping search
+EXHALE_DECL unsigned exhaleGetShortGroupingResult (ExhaleEncAPI* exhaleEnc, unsigned char* winnerMask,
+                                                   unsigned char* isLegacyMask)
+{
+  if (exhaleEnc == nullptr) return 0;
+  return reinterpret_cast<ExhaleEncoder*> (exhaleEnc)->getShortGroupingResult (winnerMask, isLegacyMask);
+}
+
 // C constructor
 EXHALE_DECL ExhaleEncAPI* exhaleCreate (int32_t* const inputPcmData,   unsigned char* const outputAuData,
                                         const unsigned sampleRate,     const unsigned numChannels,

@@ -61,6 +61,27 @@ EXHALE_DECL unsigned exhaleEncodeLookahead (ExhaleEncAPI*);
 /* C frame encoder */
 EXHALE_DECL unsigned exhaleEncodeFrame (ExhaleEncAPI*);
 
+/* short-window grouping rate-distortion optimization (offline quality mode)
+ *
+ * lambda == 0 disables the mode (default, output stays byte-identical to the
+ * unmodified encoder). A finite lambda in [1e-8, 1] enables evaluation of all
+ * 128 seven-bit scale_factor_grouping masks for eight-short frames. The
+ * setting is only accepted before exhaleInitEncoder(); unsupported coding
+ * parameters (only 48 kHz, 1024-sample frames, no SBR, mono or stereo,
+ * bit-rate mode 3) make exhaleInitEncoder() fail while the mode is enabled.
+ * Returns 0 on success and 1 on a null pointer, an illegal lambda, or a call
+ * after initialization; the previous configuration is left unchanged. */
+EXHALE_DECL int exhaleSetShortGroupingRdo (ExhaleEncAPI*, double lambda);
+
+/* read-only inspection of the latest eight-short grouping search.
+ *
+ * Returns the number of eight-short frames searched so far and, when at least
+ * one such frame has been encoded while the grouping quality mode is enabled,
+ * reports the most recent frame's committed seven-bit grouping mask and
+ * whether it is one of the eight legacy table masks. Pass null pointers for
+ * outputs that are not needed. This never changes the produced bit-stream. */
+EXHALE_DECL unsigned exhaleGetShortGroupingResult (ExhaleEncAPI*, unsigned char* winnerMask, unsigned char* isLegacyMask);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

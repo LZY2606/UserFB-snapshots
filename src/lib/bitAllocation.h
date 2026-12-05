@@ -55,6 +55,10 @@ public:
                              const unsigned nChannels, const unsigned samplingRate, uint32_t* const sfbStepSizes,
                              const unsigned firstChannelIndex, const uint8_t* const sfm, const bool commonWindow,
                              const uint8_t* const sfbStereoData = nullptr, const uint8_t stereoConfig = 0);
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (std::vector <uint8_t>& state) const;
+  void restoreState (const std::vector <uint8_t>& state);
 }; // BitAllocator
 
 #endif // _BIT_ALLOCATION_H_

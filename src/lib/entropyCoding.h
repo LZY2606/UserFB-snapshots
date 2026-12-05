@@ -20,6 +20,21 @@
 #define INDEX_SIZE           121
 #define EC_TRELLIS_OPT_CODING  1
 
+// complete arithmetic-coder state, used to roll trial encodings back
+struct EntropyCoderState
+{
+  std::vector <uint8_t> qcCurr;
+  std::vector <uint8_t> qcPrev;
+  uint16_t acBits;         // bits_to_follow in arith_encode, 0..31
+  uint16_t acHigh;         // high in arith_encode
+  uint16_t acLow;          // low in arith_encode
+  uint16_t acSize;         // context window size
+  uint32_t csCurr;         // context state
+  unsigned maxTupleLength; // allocated tuple buffer size
+  bool     shortTrafoCurr; // current/previous window-length flags
+  bool     shortTrafoPrev;
+};
+
 // lossless entropy coding class
 class EntropyCoder
 {
@@ -75,6 +90,10 @@ public:
 
   unsigned initCodingMemory (const unsigned maxTransfLength);
   unsigned initWindowCoding (const bool forceArithReset, const bool shortWin = false);
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (EntropyCoderState& state) const;
+  void restoreState (const EntropyCoderState& state);
 
   bool     getIsShortWindow () const                     { return m_shortTrafoCurr; }
   void     setIsShortWindow (const bool shortWin)        { m_shortTrafoCurr = shortWin; }

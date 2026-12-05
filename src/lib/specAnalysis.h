@@ -34,6 +34,7 @@ private:
   short    m_parCorCoeffs[USAC_MAX_NUM_CHANNELS][MAX_PREDICTION_ORDER];
   uint32_t m_specAnaStats[USAC_MAX_NUM_CHANNELS];
   uint32_t m_tnsPredGains[USAC_MAX_NUM_CHANNELS];
+  unsigned m_maxTransfLength; // allocated length of each m_magnSpectra entry
   LinearPredictor* m_tnsPredictor;
 
 public:
@@ -59,6 +60,10 @@ public:
                              const int32_t* const mdstSignal1, const int32_t* const mdstSignal2,
                              const unsigned nSamplesMax, const unsigned nSamplesInFrame, const bool shortTransforms,
                              uint8_t* const stereoCorrValue); // per-band LR correlation
+
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (std::vector <uint8_t>& state) const;
+  void restoreState (const std::vector <uint8_t>& state);
 }; // SpecAnalyzer
 
 #endif // _SPEC_ANALYSIS_H_

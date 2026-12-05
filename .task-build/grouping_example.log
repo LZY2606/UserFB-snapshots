@@ -1,0 +1,2 @@
+GROUPING_PREVIEW aus=30 short_frames=29 novel_masks=28 PASS
+  preroll=16 asc=.task-build/grouping-preview.asc au=.task-build/grouping-preview.au

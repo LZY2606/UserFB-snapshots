@@ -50,6 +50,7 @@ SpecAnalyzer::SpecAnalyzer ()
     m_specAnaStats[ch] = 0;
     memset (m_parCorCoeffs[ch], 0, MAX_PREDICTION_ORDER * sizeof (short));
   }
+  m_maxTransfLength = 0;
   m_tnsPredictor = nullptr;
 }
 
@@ -166,6 +167,7 @@ unsigned SpecAnalyzer::initSigAnaMemory (LinearPredictor* const linPredictor, co
     return 1; // invalid arguments error
   }
   m_tnsPredictor = linPredictor;
+  m_maxTransfLength = maxTransfLength;
 
   for (unsigned ch = 0; ch < nChannels; ch++)
   {
@@ -459,4 +461,55 @@ int16_t SpecAnalyzer::stereoSigAnalysis (const int32_t* const mdctSignal1, const
   }
 
   return b;
+}
+
+// full state capture/reinstall for candidate trial encodings
+void SpecAnalyzer::snapshotState (std::vector <uint8_t>& state) const
+{
+  const unsigned bytes = sizeof (unsigned) + sizeof (m_bandwidthOff) + sizeof (m_magnCorrPrev) +
+                         USAC_MAX_NUM_CHANNELS * m_maxTransfLength * sizeof (uint32_t) +
+                         sizeof (m_meanAbsValue) + sizeof (m_numAnaBands) + sizeof (m_parCorCoeffs) +
+                         sizeof (m_specAnaStats) + sizeof (m_tnsPredGains);
+  state.resize (bytes);
+  uint8_t* p = state.data ();
+
+  memcpy (p, &m_maxTransfLength, sizeof (unsigned)); p += sizeof (unsigned);
+  memcpy (p, m_bandwidthOff, sizeof (m_bandwidthOff)); p += sizeof (m_bandwidthOff);
+  memcpy (p, m_magnCorrPrev, sizeof (m_magnCorrPrev)); p += sizeof (m_magnCorrPrev);
+  for (unsigned ch = 0; ch < USAC_MAX_NUM_CHANNELS; ch++)
+  {
+    if (m_magnSpectra[ch] != nullptr)
+    {
+      memcpy (p, m_magnSpectra[ch], m_maxTransfLength * sizeof (uint32_t));
+    }
+    else memset (p, 0, m_maxTransfLength * sizeof (uint32_t));
+    p += m_maxTransfLength * sizeof (uint32_t);
+  }
+  memcpy (p, m_meanAbsValue, sizeof (m_meanAbsValue)); p += sizeof (m_meanAbsValue);
+  memcpy (p, m_numAnaBands, sizeof (m_numAnaBands));   p += sizeof (m_numAnaBands);
+  memcpy (p, m_parCorCoeffs, sizeof (m_parCorCoeffs)); p += sizeof (m_parCorCoeffs);
+  memcpy (p, m_specAnaStats, sizeof (m_specAnaStats)); p += sizeof (m_specAnaStats);
+  memcpy (p, m_tnsPredGains, sizeof (m_tnsPredGains));
+}
+
+void SpecAnalyzer::restoreState (const std::vector <uint8_t>& state)
+{
+  const uint8_t* p = state.data ();
+  unsigned maxTransfLength = 0;
+
+  memcpy (&maxTransfLength, p, sizeof (unsigned)); p += sizeof (unsigned);
+  if (maxTransfLength != m_maxTransfLength) return; // size mismatch, never happens internally
+
+  memcpy (m_bandwidthOff, p, sizeof (m_bandwidthOff)); p += sizeof (m_bandwidthOff);
+  memcpy (m_magnCorrPrev, p, sizeof (m_magnCorrPrev)); p += sizeof (m_magnCorrPrev);
+  for (unsigned ch = 0; ch < USAC_MAX_NUM_CHANNELS; ch++)
+  {
+    if (m_magnSpectra[ch] != nullptr) memcpy (m_magnSpectra[ch], p, m_maxTransfLength * sizeof (uint32_t));
+    p += m_maxTransfLength * sizeof (uint32_t);
+  }
+  memcpy (m_meanAbsValue, p, sizeof (m_meanAbsValue)); p += sizeof (m_meanAbsValue);
+  memcpy (m_numAnaBands, p, sizeof (m_numAnaBands));   p += sizeof (m_numAnaBands);
+  memcpy (m_parCorCoeffs, p, sizeof (m_parCorCoeffs)); p += sizeof (m_parCorCoeffs);
+  memcpy (m_specAnaStats, p, sizeof (m_specAnaStats)); p += sizeof (m_specAnaStats);
+  memcpy (m_tnsPredGains, p, sizeof (m_tnsPredGains));
 }

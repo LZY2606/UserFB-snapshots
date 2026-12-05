@@ -13,3 +13,36 @@ SfbQuantizer::initQuantMemory 建表 m_lutSfNorm[s]=2^(-s/4)，m_lutXExp43[q]=q^
 用仅在测试构建打开的只读观察器披露每候选的掩码、分组长度、物理TNS窗口、量化谱、符号和尺度、D、完整AU字节数及赢家；接口形状由实现决定并写入README。允许测试控制枚举顺序，控制项不进入正常公开编码ABI。候选历史必须同时保留数组内容与指针归属，不能浅拷贝后共写原来的上下文内存。
 
 tests/grouping_cases.cc 不定义main；用task_cases/task_case_count注册 partition、tns、decision、history、compat，TASK_CHECK表达实际内容断言。例程 examples/grouping_preview.cc 定义普通main，运行 `.task-build/grouping_preview .task-build`，输出 grouping-preview.asc 与 grouping-preview.au（每AU四字节小端长度后紧跟payload），至少20个AU；输出一行 `GROUPING_PREVIEW aus=N short_frames=S novel_masks=M PASS`，N>=20、S>=1、M>=1，三项要从真实编码记录计算。短窗与非旧表赢家需来自非零真实PCM，测试可以另用可控谱证明精确的单窗TNS资格和赢家。
+
+Implementation notes (this delivery)
+------------------------------------
+
+* The public entry point is `exhaleSetShortGroupingRdo()` (declared in
+  `include/exhaleDecl.h`). It is only accepted before `exhaleInitEncoder()`;
+  while enabled, `exhaleInitEncoder()` rejects anything other than 48 kHz,
+  1024-sample frames, no SBR, mono/stereo and bit-rate mode 3.
+* An eight-short frame evaluates all 128 seven-bit masks
+  (`ExhaleEncoder::shortGroupingRdoFrame`). Every candidate starts from one
+  identical pre-grouping snapshot; the entropy coder, bit-stream writer,
+  spectral/temporal/bit/gap-filler/quantizer/stereo and linear-predictor
+  components provide `snapshotState()`/`restoreState()` so the 128 trial
+  encodings cannot advance any frame-to-frame history. Only the winner is
+  re-encoded once and committed.
+* M/S and predictive stereo are disabled for the searched frame; both channels
+  keep `common_window`, the common grouping and the existing common TNS
+  synchronization rules, and are evaluated on their original left/right MDCT.
+* Short-window TNS is probed only for length-1 groups; the internal TNS filter
+  storage was widened to eight so every physical window can be eligible.
+* The physical-unit reconstruction uses `sign * q^(4/3) * 2^(s/4)` where `s`
+  is the internal quantizer scale index; the inverse TNS uses
+  `quantTnsToLpCoeffs()` on the transmitted quantized coefficients with the
+  same fixed-point rounding as `applyTnsToWinGroup()`. Coefficients above
+  `max_sfb` are reconstructed as zero. The candidate AU length is the complete
+  `createAudioFrame()` result, so it includes byte alignment and any
+  AudioPreRoll extension.
+* The observation structures live in `src/lib/groupRdo.h`; they are read-only
+  test/inspection support and are not part of the public ABI. The public
+  `exhaleGetShortGroupingResult()` exposes the winner mask and its legacy/
+  novel classification for the preview example.
+* With lambda 0 the new code is never reached and the bit-stream is byte
+  identical to the unmodified encoder (verified against a pristine build).

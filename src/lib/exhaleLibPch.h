@@ -25,7 +25,7 @@
 #define MAX_NUM_SWB_LONG       51
 #define MAX_NUM_SWB_SHORT      15
 #define MIN_NUM_SWB_SHORT      12
-#define NUM_WINDOW_GROUPS       4 // must be between 4 and 8
+#define NUM_WINDOW_GROUPS       8 // maximum, table-based frames only use the first 4
 #define USAC_MAX_NUM_CHANNELS   8
 #define USAC_MAX_NUM_ELCONFIGS 13
 #define USAC_MAX_NUM_ELEMENTS   5
@@ -76,8 +76,8 @@ typedef enum ELEM_TYPE : int8_t
 // window_sequence defines for ICS
 typedef enum USAC_WSEQ : uint8_t
 {
-  ONLY_LONG   = 0, // one symmetric long window  .´`.
-  LONG_START  = 1, // asymmet. long-start window .´|_
+  ONLY_LONG   = 0, // one symmetric long window  .ï¿½`.
+  LONG_START  = 1, // asymmet. long-start window .ï¿½|_
   EIGHT_SHORT = 2, // 8 symmetric short windows  _MM_
   LONG_STOP   = 3, // asymmet. long-stop window  _|`.
   STOP_START  = 4  // symmet. stop-start window  _||_
@@ -100,16 +100,17 @@ struct IcsInfo
 };
 
 // tns_data(): channel data struct
+#define TNS_MAX_SHORT_FILTERS 8 // one per physical short window (grouping RDO)
 struct TnsData
 {
-  int8_t    coeff[3][MAX_PREDICTION_ORDER]; // f
-  int16_t   coeffParCor[3][MAX_PREDICTION_ORDER];
-  bool      coeffResLow[3];  // 1: coef_res[w]=0
-  bool      filterDownward[3]; // direction[f]=1
-  uint8_t   filterLength[3]; // filter length[f]
-  uint8_t   filterOrder[3];   // filter order[f]
+  int8_t    coeff[TNS_MAX_SHORT_FILTERS][MAX_PREDICTION_ORDER]; // f
+  int16_t   coeffParCor[TNS_MAX_SHORT_FILTERS][MAX_PREDICTION_ORDER];
+  bool      coeffResLow[TNS_MAX_SHORT_FILTERS];  // 1: coef_res[w]=0
+  bool      filterDownward[TNS_MAX_SHORT_FILTERS]; // direction[f]=1
+  uint8_t   filterLength[TNS_MAX_SHORT_FILTERS]; // filter length[f]
+  uint8_t   filterOrder[TNS_MAX_SHORT_FILTERS];   // filter order[f]
   uint8_t   firstTnsWindow; // filtered window w
-  uint8_t   numFilters[3]; // n_filt[w]={0 or 1}
+  uint8_t   numFilters[TNS_MAX_SHORT_FILTERS]; // n_filt[w]={0 or 1}
 };
 
 // scale factor group. data struct

@@ -23,6 +23,7 @@
 #include "specGapFilling.h"
 #include "stereoProcessing.h"
 #include "tempAnalysis.h"
+#include "groupRdo.h"
 
 // constant and experimental macro
 #define WIN_SCALE double (1 << 23)
@@ -123,6 +124,15 @@ private:
   int16_t         m_tranLocNext[USAC_MAX_NUM_CHANNELS];
   LappedTransform m_transform; // time-frequency transform
 
+  // offline short-window grouping RDO (exhaleSetShortGroupingRdo)
+  double          m_groupingRdoLambda; // 0 = disabled
+  bool            m_encoderInitialized; // initEncoder() has run
+  bool            m_groupingRdoActive;  // an eight-short frame is being searched
+  GroupRdoControl m_groupingRdoControl; // test-only controls
+  GroupRdoFrameObs m_groupingRdoObs;    // latest eight-short frame record
+  bool            m_groupingRdoObsValid;
+  unsigned        m_groupingRdoFrameCount; // number of eight-short frames searched
+
   // helper functions
   unsigned applyTnsToWinGroup (SfbGroupData& grpData, const uint8_t grpIndex, const uint8_t maxSfb, TnsData& tnsData,
                                const unsigned channelIndex, const unsigned n, const bool realOnlyCalc);
@@ -133,6 +143,13 @@ private:
   uint32_t getThr             (const unsigned channelIndex, const unsigned sfbIndex);
   unsigned psychBitAllocation ();
   unsigned quantizationCoding ();
+  unsigned shortGroupingRdoFrame (); // 128-mask search for an eight-short frame
+  void     captureGroupingState (GroupRdoFrameSnapshot& snap) const;
+  void     restoreGroupingState (const GroupRdoFrameSnapshot& snap);
+  void     applyShortGroupingMask (const uint8_t mask, const unsigned el, const unsigned nrChannels);
+  double   computeCandidateDistortion (const GroupRdoFrameSnapshot& snap, GroupRdoChannelObs* obs,
+                                       const unsigned nrChannels, const uint8_t maxSfb);
+  void     recordTnsObservation (GroupRdoChannelObs& obs, const TnsData& tnsData, const SfbGroupData& grpData);
   unsigned spectralProcessing ();
   unsigned temporalProcessing ();
 
@@ -153,6 +170,11 @@ public:
   unsigned encodeLookahead ();
   unsigned encodeFrame ();
   unsigned initEncoder (unsigned char* const audioConfigBuffer, uint32_t* const audioConfigBytes = nullptr);
+  int      setShortGroupingRdo (double lambda); // backing implementation of exhaleSetShortGroupingRdo
+  unsigned getShortGroupingResult (unsigned char* winnerMask, unsigned char* isLegacyMask) const;
+  void     setGroupingRdoControl (const GroupRdoControl& control) { m_groupingRdoControl = control; }
+  const GroupRdoFrameObs* getGroupingRdoObs () const { return m_groupingRdoObsValid ? &m_groupingRdoObs : nullptr; }
+  bool     isGroupingRdoObsValid () const { return m_groupingRdoObsValid; }
 
 }; // ExhaleEncoder
 

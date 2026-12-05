@@ -151,3 +151,37 @@ Development
 If you are interested in contributing to exhale, please email one of
 the developers. Merge requests with fixes and/or speedups are highly
 appreciated.
+
+
+Offline short-window grouping quality mode
+------------------------------------------
+
+For 48 kHz, 1024-sample, no-SBR, mono or stereo encoding at bit-rate mode 3,
+the library can evaluate all 128 seven-bit `scale_factor_grouping` masks for
+every eight-short frame instead of choosing one of the eight built-in table
+groupings. Enable it once before initialization:
+
+`
+ExhaleEncAPI* enc = exhaleCreate (...);
+exhaleSetShortGroupingRdo (enc, lambda); /* 0 disables, finite 1e-8..1 enables */
+exhaleInitEncoder (enc, ...);
+`
+
+Each candidate is rebuilt from the same ungrouped physical short-window
+spectrum with its own group statistics and short-window TNS decision (TNS is
+still only probed on length-one groups). The committed mask minimizes
+`J = sum D[c,w] + lambda * 8 * AU_bytes`, where `D[c,w]` is the per-channel,
+per-physical-window squared reconstruction error normalized by
+`max(1, E[c,w])`, measured against the original left/right MDCT after inverse
+TNS. The 128 trial encodings are rolled back so no arithmetic-coder,
+short/long-window mapping, random-number, rate-accumulator or
+AudioPreRoll/IPF writer state is advanced; only the winner is written.
+
+With the mode disabled (the default) the output is byte-identical to the
+unmodified encoder, and the standard USAC syntax is unchanged: the selected
+mask is still an ordinary seven-bit `scale_factor_grouping` field. M/S and
+predictive stereo are switched off for the searched frame, which keeps the
+common-window, common-grouping structure and the original left/right spectra.
+
+See `task_support/grouping_contract.md` for the full formula and
+`examples/grouping_preview.cc` for a runnable example.

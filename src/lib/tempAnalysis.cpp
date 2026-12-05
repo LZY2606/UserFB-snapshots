@@ -432,3 +432,36 @@ unsigned TempAnalyzer::temporalAnalysis (const int32_t* const timeSignals[USAC_M
 
   return 0; // no error
 }
+
+// full state capture/reinstall for candidate trial encodings
+void TempAnalyzer::snapshotState (std::vector <uint8_t>& state) const
+{
+  const unsigned bytes = sizeof (m_avgAbsHpPrev) + sizeof (m_maxAbsHpPrev) + sizeof (m_maxHfLevPrev) +
+                         sizeof (m_maxIdxHpPrev) + sizeof (m_pitchLagPrev) + sizeof (m_filtSampPrev) +
+                         sizeof (m_tempAnaStats) + sizeof (m_transientLoc);
+  state.resize (bytes);
+  uint8_t* p = state.data ();
+
+  memcpy (p, m_avgAbsHpPrev, sizeof (m_avgAbsHpPrev)); p += sizeof (m_avgAbsHpPrev);
+  memcpy (p, m_maxAbsHpPrev, sizeof (m_maxAbsHpPrev)); p += sizeof (m_maxAbsHpPrev);
+  memcpy (p, m_maxHfLevPrev, sizeof (m_maxHfLevPrev)); p += sizeof (m_maxHfLevPrev);
+  memcpy (p, m_maxIdxHpPrev, sizeof (m_maxIdxHpPrev)); p += sizeof (m_maxIdxHpPrev);
+  memcpy (p, m_pitchLagPrev, sizeof (m_pitchLagPrev)); p += sizeof (m_pitchLagPrev);
+  memcpy (p, m_filtSampPrev, sizeof (m_filtSampPrev)); p += sizeof (m_filtSampPrev);
+  memcpy (p, m_tempAnaStats, sizeof (m_tempAnaStats)); p += sizeof (m_tempAnaStats);
+  memcpy (p, m_transientLoc, sizeof (m_transientLoc));
+}
+
+void TempAnalyzer::restoreState (const std::vector <uint8_t>& state)
+{
+  const uint8_t* p = state.data ();
+
+  memcpy (m_avgAbsHpPrev, p, sizeof (m_avgAbsHpPrev)); p += sizeof (m_avgAbsHpPrev);
+  memcpy (m_maxAbsHpPrev, p, sizeof (m_maxAbsHpPrev)); p += sizeof (m_maxAbsHpPrev);
+  memcpy (m_maxHfLevPrev, p, sizeof (m_maxHfLevPrev)); p += sizeof (m_maxHfLevPrev);
+  memcpy (m_maxIdxHpPrev, p, sizeof (m_maxIdxHpPrev)); p += sizeof (m_maxIdxHpPrev);
+  memcpy (m_pitchLagPrev, p, sizeof (m_pitchLagPrev)); p += sizeof (m_pitchLagPrev);
+  memcpy (m_filtSampPrev, p, sizeof (m_filtSampPrev)); p += sizeof (m_filtSampPrev);
+  memcpy (m_tempAnaStats, p, sizeof (m_tempAnaStats)); p += sizeof (m_tempAnaStats);
+  memcpy (m_transientLoc, p, sizeof (m_transientLoc));
+}

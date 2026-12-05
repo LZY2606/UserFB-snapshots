@@ -57,7 +57,7 @@ static void jndPowerLawAndPeakSmoothing (uint32_t* const  stepSizes, const unsig
 
     if ((stepSizeM3 <= stepSizeM2) && (stepSizeM3 <= stepSizeM1) && (stepSizeB <= stepSizeM2) && (stepSizeB <= stepSizeM1))
     {
-      const uint32_t maxM3M0 = __max (stepSizeM3, stepSizeB); // smoothen local spectral peak of _´`- shape
+      const uint32_t maxM3M0 = __max (stepSizeM3, stepSizeB); // smoothen local spectral peak of _ï¿½`- shape
 
       stepSizes[b - 2] = uint32_t ((modifiedB * stepSizes[b - 2] + oneMinusB * __min (maxM3M0, stepSizes[b - 2]) + 64) >> 7); // _-`-
       stepSizes[b - 1] = uint32_t ((modifiedB * stepSizes[b - 1] + oneMinusB * __min (maxM3M0, stepSizes[b - 1]) + 64) >> 7); // _---
@@ -540,4 +540,27 @@ unsigned BitAllocator::imprSfbStepSizes (const SfbGroupData* const groupData[USA
   } // for ch
 
   return 0; // no error
+}
+
+// full state capture/reinstall for candidate trial encodings
+void BitAllocator::snapshotState (std::vector <uint8_t>& state) const
+{
+  const unsigned bytes = sizeof (m_avgStepSize) + sizeof (m_avgSpecFlat) + sizeof (m_avgTempFlat) + sizeof (m_rateIndex);
+  state.resize (bytes);
+  uint8_t* p = state.data ();
+
+  memcpy (p, m_avgStepSize, sizeof (m_avgStepSize)); p += sizeof (m_avgStepSize);
+  memcpy (p, m_avgSpecFlat, sizeof (m_avgSpecFlat)); p += sizeof (m_avgSpecFlat);
+  memcpy (p, m_avgTempFlat, sizeof (m_avgTempFlat)); p += sizeof (m_avgTempFlat);
+  memcpy (p, &m_rateIndex, sizeof (m_rateIndex));
+}
+
+void BitAllocator::restoreState (const std::vector <uint8_t>& state)
+{
+  const uint8_t* p = state.data ();
+
+  memcpy (m_avgStepSize, p, sizeof (m_avgStepSize)); p += sizeof (m_avgStepSize);
+  memcpy (m_avgSpecFlat, p, sizeof (m_avgSpecFlat)); p += sizeof (m_avgSpecFlat);
+  memcpy (m_avgTempFlat, p, sizeof (m_avgTempFlat)); p += sizeof (m_avgTempFlat);
+  memcpy (&m_rateIndex, p, sizeof (m_rateIndex));
 }

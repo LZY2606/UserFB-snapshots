@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wall -Wshadow  -Wuninitialized -O3 -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/exhaleApp.dir/loudnessEstim.cpp.o CMakeFiles/exhaleApp.dir/basicMP4Writer.cpp.o CMakeFiles/exhaleApp.dir/exhaleApp.cpp.o CMakeFiles/exhaleApp.dir/basicWavReader.cpp.o CMakeFiles/exhaleApp.dir/exhaleAppPch.cpp.o -o exhale  ../lib/libexhale.a

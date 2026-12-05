@@ -373,7 +373,7 @@ unsigned BitStreamWriter::writeChannelWiseTnsData (const TnsData& tnsData, const
   for (unsigned n = 0, w = 0; w < numWindows; w++)
   {
     bitCount += offsetBits;
-    if ((n >= 3) || ((tnsData.firstTnsWindow & (1u << w)) == 0))
+    if ((n >= TNS_MAX_SHORT_FILTERS) || ((tnsData.firstTnsWindow & (1u << w)) == 0))
     {
       m_auBitStream.write (0/*n_filt[w] = 0*/, offsetBits);
     }
@@ -498,9 +498,11 @@ unsigned BitStreamWriter::writeFDChannelStream (const CoreCoderData& elData, Ent
     }
   } // for g
 
-  if (!elData.commonTnsData && (tnsData.numFilters[0] + tnsData.numFilters[1] + tnsData.numFilters[2] > 0))
+  if (!elData.commonTnsData)
   {
-    bitCount += writeChannelWiseTnsData (tnsData, eightShorts);
+    unsigned numTnsFilters = 0;
+    for (unsigned n = 0; n < TNS_MAX_SHORT_FILTERS; n++) numTnsFilters += tnsData.numFilters[n];
+    if (numTnsFilters > 0) bitCount += writeChannelWiseTnsData (tnsData, eightShorts);
   }
 
   bitCount += (indepFlag ? 1 : 2); // arith_reset_flag, fac_data_present bits
@@ -791,13 +793,18 @@ unsigned BitStreamWriter::writeStereoCoreToolInfo (const CoreCoderData& elData, 
     }
     else  // tns_present_both and tns_data_present[1]
     {
-      const bool tnsPresentBoth = (tnsData0.numFilters[0] + tnsData0.numFilters[1] + tnsData0.numFilters[2] > 0) &&
-                                  (tnsData1.numFilters[0] + tnsData1.numFilters[1] + tnsData1.numFilters[2] > 0);
+      unsigned numTns0 = 0, numTns1 = 0;
+      for (unsigned n = 0; n < TNS_MAX_SHORT_FILTERS; n++)
+      {
+        numTns0 += tnsData0.numFilters[n];
+        numTns1 += tnsData1.numFilters[n];
+      }
+      const bool tnsPresentBoth = (numTns0 > 0) && (numTns1 > 0);
       m_auBitStream.write (tnsPresentBoth ? 1 : 0, 1);
       bitCount++;
       if (!tnsPresentBoth)
       {
-        m_auBitStream.write (tnsData1.numFilters[0] + tnsData1.numFilters[1] + tnsData1.numFilters[2] > 0 ? 1 : 0, 1);
+        m_auBitStream.write (numTns1 > 0 ? 1 : 0, 1);
         bitCount++;
       }
     }
@@ -1138,4 +1145,39 @@ unsigned BitStreamWriter::createAudioFrame (CoreCoderData** const elementData,  
   memcpy (accessUnit, &m_auBitStream.stream.front (), __min (ci * (ipf ? 1248 : 768), bitCount >> 3));
 #endif
   return (bitCount >> 3);  // byte count
+}
+
+// full state capture/reinstall for candidate trial encodings
+void BitStreamWriter::snapshotState (BitStreamWriterState& state) const
+{
+  state.heldBitChunk = m_auBitStream.heldBitChunk;
+  state.heldBitCount = m_auBitStream.heldBitCount;
+  state.stream = m_auBitStream.stream;
+  state.auByteCount = m_auByteCount;
+  state.numSwbShort = m_numSwbShort;
+  state.uCharBuffer = m_uCharBuffer;
+#ifndef NO_PREROLL_DATA
+  memcpy (state.usacConfig, m_usacConfig, sizeof (state.usacConfig));
+  state.usacConfigLen = m_usacConfigLen;
+#endif
+#if !RESTRICT_TO_AAC
+  memcpy (state.usacIpfState, m_usacIpfState, sizeof (state.usacIpfState));
+#endif
+}
+
+void BitStreamWriter::restoreState (const BitStreamWriterState& state)
+{
+  m_auBitStream.heldBitChunk = state.heldBitChunk;
+  m_auBitStream.heldBitCount = state.heldBitCount;
+  m_auBitStream.stream = state.stream;
+  m_auByteCount = state.auByteCount;
+  m_numSwbShort = state.numSwbShort;
+  m_uCharBuffer = state.uCharBuffer;
+#ifndef NO_PREROLL_DATA
+  memcpy (m_usacConfig, state.usacConfig, sizeof (m_usacConfig));
+  m_usacConfigLen = state.usacConfigLen;
+#endif
+#if !RESTRICT_TO_AAC
+  memcpy (m_usacIpfState, state.usacIpfState, sizeof (m_usacIpfState));
+#endif
 }

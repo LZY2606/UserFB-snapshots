@@ -18,6 +18,22 @@
 #define CORE_MODE_FD            0
 #define SFB_PER_PRED_BAND       2
 
+// complete writer state, used to roll trial access-unit creation back
+struct BitStreamWriterState
+{
+  uint8_t  heldBitChunk;
+  uint8_t  heldBitCount;
+  std::vector <uint8_t> stream;
+  uint64_t auByteCount;
+  uint8_t  numSwbShort;
+  uint8_t* uCharBuffer; // external temp buffer pointer, not owned
+#ifndef NO_PREROLL_DATA
+  uint8_t  usacConfig[20];
+  uint16_t usacConfigLen;
+#endif
+  uint8_t  usacIpfState[6];
+};
+
 // output bit-stream writer class
 class BitStreamWriter
 {
@@ -35,6 +51,7 @@ private:
 #if !RESTRICT_TO_AAC
   uint8_t      m_usacIpfState[6];
 #endif
+
   // helper functions
   void     writeByteAlignment (); // write 0s for byte alignment
   unsigned writeChannelWiseIcsInfo (const IcsInfo& icsInfo);
@@ -63,6 +80,9 @@ public:
     }
   // destructor
   ~BitStreamWriter() { m_auBitStream.reset (); }
+  // full state capture/reinstall for candidate trial encodings
+  void snapshotState (BitStreamWriterState& state) const;
+  void restoreState (const BitStreamWriterState& state);
   // public functions
   unsigned createAudioConfig (const char samplingFrequencyIndex,  const bool shortFrameLength,
                               const uint8_t chConfigurationIndex, const uint8_t numElements,
