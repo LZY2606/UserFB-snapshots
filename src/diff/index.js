@@ -21,6 +21,15 @@ import { Fragment } from '../create-element';
 import options from '../options';
 import { assign, removeNode, slice } from '../util';
 import { diffChildren } from './children';
+import {
+	cleanDeferredVNode,
+	disposePendingElement,
+	isActivatingVNode,
+	isBoundaryVNode,
+	isDeferring,
+	isPendingElement,
+	noteBoundary
+} from './defer';
 import { setProperty } from './props';
 
 /**
@@ -597,6 +606,13 @@ function diffElementNodes(
 		excessDomChildren = NULL;
 	}
 
+	// A waiting boundary whose wrapper is reused by a render that is not
+	// deferring supersedes it: whatever gets mounted into that position must
+	// not receive the events captured while it was waiting.
+	if (nodeType && dom && !isDeferring() && isPendingElement(dom)) {
+		disposePendingElement(dom);
+	}
+
 	if (!nodeType) {
 		// During hydration, we still have to split merged text from SSR'd HTML.
 		if (oldProps !== newProps && (!isHydrating || dom.data != newProps)) {
@@ -675,6 +691,17 @@ function diffElementNodes(
 			}
 
 			newVNode._children = [];
+		} else if (
+			isDeferring() &&
+			isBoundaryVNode(newVNode) &&
+			!isActivatingVNode(newVNode)
+		) {
+			// Deferred boundary: claim the wrapper and its whole subtree as-is.
+			// The children are not diffed, so no component is created and no
+			// handler attached inside. They get hydrated on first interaction.
+			if (oldHtml) dom.textContent = '';
+			newVNode._children = [];
+			noteBoundary(newVNode, dom, globalContext, namespace);
 		} else {
 			if (oldHtml) dom.textContent = '';
 
@@ -770,6 +797,10 @@ export function applyRef(ref, value, vnode, owner) {
 export function unmount(vnode, parentVNode, skipRemove) {
 	let r, end, nodes;
 	if (options.unmount) options.unmount(vnode);
+
+	// A waiting deferred boundary loses everything queued for it: whatever
+	// component later occupies this position must not receive those events.
+	cleanDeferredVNode(vnode);
 
 	if ((r = vnode.ref) && (!r.current || r.current == vnode._dom)) {
 		applyRef(r, NULL, parentVNode, vnode);

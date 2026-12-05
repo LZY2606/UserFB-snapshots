@@ -68,6 +68,14 @@ export interface PreactDOMAttributes {
 	dangerouslySetInnerHTML?: {
 		__html: Parameters<DOMParser['parseFromString']>[0];
 	};
+	/**
+	 * Marks this element's subtree as a deferred hydration boundary when the
+	 * root `hydrate()` call opted into `deferHydration`. It stays server
+	 * rendered until a discrete event targeting it happens.
+	 */
+	deferHydration?: boolean | undefined;
+	/** Alias for `deferHydration`. */
+	hydrateOnInteraction?: boolean | undefined;
 }
 
 export interface ErrorInfo {
@@ -271,8 +279,29 @@ export interface ContainerNode {
 	removeChild(child: ContainerNode): ContainerNode;
 }
 
+/**
+ * Options accepted by `hydrate()`.
+ *
+ * `deferHydration` enables boundary-scoped deferred hydration: host elements
+ * rendered with a truthy `deferHydration` (or `hydrateOnInteraction`) prop keep
+ * their server-rendered DOM untouched until a discrete event targeting them
+ * happens. That event is replayed to the boundary's handlers once it has
+ * hydrated, without redispatching anything on the document.
+ *
+ * `events` lists the event types that activate a boundary (defaults to
+ * `click` and `input`).
+ */
+export interface HydrateOptions {
+	deferHydration?: boolean;
+	events?: string | string[];
+}
+
 export function render(vnode: ComponentChild, parent: ContainerNode): void;
-export function hydrate(vnode: ComponentChild, parent: ContainerNode): void;
+export function hydrate(
+	vnode: ComponentChild,
+	parent: ContainerNode,
+	options?: HydrateOptions
+): void;
 export function createPortal(
 	vnode: ComponentChildren,
 	container: ContainerNode

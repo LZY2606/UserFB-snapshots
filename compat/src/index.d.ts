@@ -317,7 +317,7 @@ declare namespace React {
 	export function hydrate(
 		vnode: _preact.ComponentChild,
 		parent: _preact.ContainerNode,
-		callback?: () => void
+		callbackOrOptions?: (() => void) | _preact.HydrateOptions
 	): Component | null;
 
 	export function unmountComponentAtNode(

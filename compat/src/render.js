@@ -139,7 +139,15 @@ export function render(vnode, parent, callback) {
 }
 
 export function hydrate(vnode, parent, callback) {
-	preactHydrate(vnode, parent);
+	// React's signature is `hydrate(vnode, parent, callback)`. Accepting an
+	// options object in the third slot keeps the option form available without
+	// breaking the callback form.
+	if (callback && typeof callback == 'object') {
+		preactHydrate(vnode, parent, callback);
+	} else {
+		preactHydrate(vnode, parent);
+	}
+
 	if (typeof callback == 'function') callback();
 
 	return vnode ? vnode._component : null;
