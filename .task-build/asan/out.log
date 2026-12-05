@@ -1,0 +1,14 @@
+CASE branches key_alias_divergent checks=13
+CASE branches distinct_alias_divergent checks=84
+CASE branches duplicate_frame checks=26
+GROUP branches cases=3 checks=123 COMPLETE
+CASE ownership nested_free_ancestor checks=16
+CASE ownership sibling_isolation checks=114
+CASE ownership free_children_first checks=7
+CASE ownership fork_before_first_packet checks=8
+GROUP ownership cases=4 checks=145 COMPLETE
+CASE timeline clock_continuity checks=49
+CASE timeline timeline_matches_encoder checks=30
+CASE timeline fork_of_fork_timeline checks=45
+GROUP timeline cases=3 checks=124 COMPLETE
+TARGET_COMPLETE cases=10

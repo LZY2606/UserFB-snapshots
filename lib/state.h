@@ -376,6 +376,44 @@ struct oc_base_opt_data{
 };
 
 
+/*The maximum number of reference frame surfaces a single context may have live
+   at one time.
+  A decoder needs at most three distinct surfaces at once: the gold frame,
+   the previous frame, and the frame being decoded.
+  We provide a few more than three so the decoder can always find a slot that
+   is either empty or exclusively owned, and can therefore reuse one in place
+   without dropping a still-referenced frame or copying it.
+  Forked contexts share surfaces; they do not consume slots in one another.
+  The encoder uses exactly six (the OC_FRAME_* enum entries).*/
+#define OC_MAX_REF_SLOTS (8)
+
+/*A reference frame surface.
+  Pixel storage is reference-counted so that contexts created with
+   th_decode_fork() can share already-decoded reference frames read-only
+   instead of copying them.
+  A surface is writable only by the single context holding the sole reference
+   (refs==1); otherwise it is shared read-only.
+  Sharing at a fork increments refs, so neither the source nor the forked
+   context will write to it again until one of them reuses the slot for a new
+   frame, at which point it first drops its own reference and allocates a fresh
+   surface for itself.
+  The last context to drop its reference frees the pixel storage.
+  Surfaces are separate heap objects rather than embedded in the slot table so
+   that shared ownership outlives any one slot table.*/
+typedef struct oc_ref_frame_surface {
+  /*The number of contexts that currently refer to this surface.
+    When this reaches zero, the pixel storage is released.*/
+  int                 refs;
+  /*The allocation handle for the pixel storage, used to free it when the last
+     reference is dropped.*/
+  unsigned char      *handle;
+  /*The image planes of this surface.
+     The width, height and stride fields are identical for every surface in a
+     given stream; only the data pointers differ.*/
+  th_ycbcr_buffer     bufs;
+}oc_ref_frame_surface;
+
+
 /*State information common to both the encoder and decoder.*/
 struct oc_theora_state{
   /*The stream information.*/
@@ -427,16 +465,29 @@ struct oc_theora_state{
   ptrdiff_t           ncoded_fragis[3];
   /*The total number of coded fragments.*/
   ptrdiff_t           ntotal_coded_fragis;
-  /*The actual buffers used for the reference frames.*/
-  th_ycbcr_buffer     ref_frame_bufs[6];
-  /*The index of the buffers being used for each OC_FRAME_* reference frame.*/
-  int                 ref_frame_idx[6];
-  /*The storage for the reference frame buffers.
-    This is just ref_frame_bufs[ref_frame_idx[i]][0].data, but is cached here
-     for faster look-up.*/
-  unsigned char      *ref_frame_data[6];
-  /*The handle used to allocate the reference frame buffers.*/
-  unsigned char      *ref_frame_handle;
+  /*The reference frame surfaces, indexed by slot index.
+    A slot either holds a surface owned exclusively by this context (and may
+     be written), or one shared read-only with other contexts created via
+     th_decode_fork().
+    A NULL slot is empty; a new surface can be allocated into it on demand.
+    A context has at most OC_MAX_REF_SLOTS live surfaces at once; forks can
+     share surfaces but do not consume additional slots in the source.*/
+  oc_ref_frame_surface *ref_frame_slots[OC_MAX_REF_SLOTS];
+  /*The image planes for each slot.
+    These are mirrors of ref_frame_slots[i]->bufs and never change while that
+     surface occupies the slot; they are updated whenever a new surface is
+     installed. Keeping them here makes the common decode paths agnostic of the
+     surface indirection.*/
+  th_ycbcr_buffer       ref_frame_bufs[OC_MAX_REF_SLOTS];
+  /*The number of slots in ref_frame_slots that may be used.*/
+  int                   nref_slots;
+  /*The index of the buffers being used for each OC_FRAME_* reference frame.
+    This is a slot index into ref_frame_slots, or -1 if unset.*/
+  int                   ref_frame_idx[6];
+  /*The Y' plane data pointer for each OC_FRAME_* reference frame.
+    This is just ref_frame_slots[ref_frame_idx[i]]->bufs[0].data, but is cached
+     here for faster look-up.*/
+  unsigned char        *ref_frame_data[6];
   /*The strides for each plane in the reference frames.*/
   int                 ref_ystride[3];
   /*The number of unique border patterns.*/
@@ -490,6 +541,17 @@ extern const oc_set_chroma_mvs_func OC_SET_CHROMA_MVS_TABLE[TH_PF_NFORMATS];
 int oc_state_init(oc_theora_state *_state,const th_info *_info,int _nrefs);
 void oc_state_clear(oc_theora_state *_state);
 void oc_state_accel_init_c(oc_theora_state *_state);
+/*Reference-surface sharing support (see th_decode_fork()).*/
+void oc_state_surface_ref(oc_ref_frame_surface *_surf);
+void oc_state_surface_unref(oc_ref_frame_surface *_surf);
+oc_ref_frame_surface *oc_state_slot_surface(const oc_theora_state *_state,
+ int _slot);
+void oc_state_slot_adopt(oc_theora_state *_state,int _slot,
+ oc_ref_frame_surface *_surf);
+int oc_state_writable_slot(oc_theora_state *_state,const int *_avoid,
+ int _navoid);
+oc_ref_frame_surface *oc_state_slot_new_surface(oc_theora_state *_state,
+ int _slot);
 void oc_state_borders_fill_rows(oc_theora_state *_state,int _refi,int _pli,
  int _y0,int _yend);
 void oc_state_borders_fill_caps(oc_theora_state *_state,int _refi,int _pli);

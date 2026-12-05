@@ -257,6 +257,68 @@ extern int th_decode_headerin(th_info *_info,th_comment *_tc,
  * \retval NULL If the decoding parameters were invalid.*/
 extern th_dec_ctx *th_decode_alloc(const th_info *_info,
  const th_setup_info *_setup);
+/**Creates an independent decoder context that begins from the current state of
+ *  an existing one.
+ *
+ * This allows an application to try several alternative continuations from
+ *  the same point in a stream (e.g., normal playback in one context and a
+ *  trial decode of a later edit in another) without decoding the shared
+ *  prefix more than once.
+ *
+ * The source context must be in a stable state when this is called: either
+ *  before the first video packet has been submitted, or immediately after
+ *  th_decode_packetin() has returned (including #TH_DUPFRAME).
+ * The call may not be made while a striped decode callback or telemetry
+ *  rendering is in progress.
+ *
+ * The returned context inherits the stream configuration, the current
+ *  granule position and frame counters, and read-only access to the source's
+ *  currently available decoded reference frames.
+ *
+ * The source's already-decoded reference frame pixels are _not_ copied: the
+ *  two contexts share them read-only. Each context keeps its own parse
+ *  workspace and allocates fresh pixel buffers for the frames it decodes
+ *  going forward. As a result:
+ *  - The first th_decode_ycbcr_out() call on the new context, before it
+ *    decodes any new packet, returns the same planes (including the same
+ *    data pointers) as the source.
+ *  - Submitting identical packets to the source and to the fork produces
+ *    identical decoded output and return codes, plane by plane and row by
+ *    row, as if the shared prefix had been decoded from the start.
+ *  - Submitting different packets to sibling contexts does not affect one
+ *    another.
+ *
+ * The new context may be used with th_decode_packetin(), th_decode_ycbcr_out(),
+ *  th_decode_ctl() and th_decode_free() exactly like one returned by
+ *  th_decode_alloc(); the caller does not need to re-submit any headers or
+ *  earlier packets.
+ * Its post-processing level starts disabled and its striped decode callback
+ *  starts unset; these may be configured again with th_decode_ctl().
+ *
+ * The source and all of its forks may be freed in any order; the storage for
+ *  every shared frame is released once the last context referencing it is
+ *  freed.
+ *
+ * <b>Image buffer lifetime:</b> the pointers returned by
+ *  th_decode_ycbcr_out() on a forked context remain subject to the same
+ *  lifetime rules as those from any other decoder context. A pointer obtained
+ *  from a context is owned by <tt>libtheoradec</tt> and may be freed or
+ *  overwritten without notification when a subsequent frame is decoded in
+ *  <em>that same</em> context. Sharing frames across contexts does not extend
+ *  this lifetime: the application must not retain a pointer from one context
+ *  and expect it to remain valid after that context has decoded further
+ *  frames.
+ *
+ * \param _src The decoder context to fork. If this is <tt>NULL</tt>, or if it
+ *              has post-processing enabled or a striped decode callback set,
+ *              no context is created.
+ * \return The new, independent decoder context.
+ * \retval NULL \a _src was <tt>NULL</tt>, it had post-processing enabled or a
+ *               striped decode callback set, or memory allocation failed.
+ *               The source context remains valid and unchanged in this case.
+ * \see th_decode_alloc()
+ * \see th_decode_free()*/
+extern th_dec_ctx *th_decode_fork(const th_dec_ctx *_src);
 /**Releases all storage used for the decoder setup information.
  * This should be called after you no longer want to create any decoders for
  *  a stream whose headers you have parsed with th_decode_headerin().

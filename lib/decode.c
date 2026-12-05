@@ -371,6 +371,11 @@ static int oc_dec_init(oc_dec_ctx *_dec,const th_info *_info,
   int pli;
   int qi;
   int ret;
+  /*Zero the context up front so that fields not otherwise initialized (e.g.,
+     the output image buffer before the first frame is decoded) start at a
+     well-defined value; th_decode_fork() relies on the output buffer being
+     deterministic even before any packet has been submitted.*/
+  memset(_dec,0,sizeof(*_dec));
   ret=oc_state_init(&_dec->state,_info,3);
   if(ret<0)return ret;
   ret=oc_huff_trees_copy(_dec->huff_tables,
@@ -436,6 +441,123 @@ static void oc_dec_clear(oc_dec_ctx *_dec){
   _ogg_free(_dec->dct_tokens);
   oc_huff_trees_clear(_dec->huff_tables);
   oc_state_clear(&_dec->state);
+}
+
+
+/*Initializes a decoder context as a fork of another one.
+  The new context gets its own parse/reconstruction scratch space and its own
+   copy of all static stream configuration, but shares the source's reference
+   frame pixels read-only rather than copying them.
+  Return: 0 on success, or a negative TH_E* code on failure (in which case the
+   new context has been cleaned up).*/
+static int oc_dec_fork(oc_dec_ctx *_dst,const oc_dec_ctx *_src){
+  int qi;
+  int pli;
+  int qti;
+  int framei;
+  int nextslot;
+  int src2dst[OC_MAX_REF_SLOTS];
+  int ret;
+  th_info info;
+  /*state.info stores pic_y in the bitstream's bottom-up orientation, but
+     oc_state_init() expects it in the application's top-down orientation and
+     inverts it itself; undo that inversion before handing it over.*/
+  info=_src->state.info;
+  info.pic_y=info.frame_height-info.pic_height-info.pic_y;
+  memset(_dst,0,sizeof(*_dst));
+  ret=oc_state_init(&_dst->state,&info,3);
+  if(ret<0)return ret;
+  ret=oc_huff_trees_copy(_dst->huff_tables,
+   (const ogg_int16_t *const *)_src->huff_tables);
+  if(ret<0){
+    oc_state_clear(&_dst->state);
+    return ret;
+  }
+  _dst->dct_tokens=(unsigned char *)_ogg_malloc((64+64+1)*
+   _dst->state.nfrags*sizeof(_dst->dct_tokens[0]));
+  if(_dst->dct_tokens==NULL){
+    oc_huff_trees_clear(_dst->huff_tables);
+    oc_state_clear(&_dst->state);
+    return TH_EFAULT;
+  }
+  /*Copy the static dequantization and post-processing tables.
+    These are derived from the setup header, which may have been freed by the
+     application, so we cannot recompute them; we clone them from the source
+     instead.*/
+  for(qi=0;qi<64;qi++)for(pli=0;pli<3;pli++)for(qti=0;qti<2;qti++){
+    _dst->state.dequant_tables[qi][pli][qti]=
+     _dst->state.dequant_table_data[qi][pli][qti];
+  }
+  memcpy(_dst->state.dequant_table_data,_src->state.dequant_table_data,
+   sizeof(_dst->state.dequant_table_data));
+  memcpy(_dst->pp_dc_scale,_src->pp_dc_scale,sizeof(_src->pp_dc_scale));
+  memcpy(_dst->pp_sharp_mod,_src->pp_sharp_mod,sizeof(_src->pp_sharp_mod));
+  memcpy(_dst->state.loop_filter_limits,_src->state.loop_filter_limits,
+   sizeof(_dst->state.loop_filter_limits));
+  /*The fork starts with post-processing disabled and no striped callback, so
+     that it is a plain decoding context as documented for th_decode_fork().*/
+  _dst->pp_level=OC_PP_LEVEL_DISABLED;
+  _dst->dc_qis=NULL;
+  _dst->variances=NULL;
+  _dst->pp_frame_data=NULL;
+  _dst->stripe_cb.ctx=NULL;
+  _dst->stripe_cb.stripe_decoded=NULL;
+  _dst->dct_tokens_count=0;
+#if defined(HAVE_CAIRO)
+  _dst->telemetry_bits=0;
+  _dst->telemetry_qi=0;
+  _dst->telemetry_mbmode=0;
+  _dst->telemetry_mv=0;
+  _dst->telemetry_frame_data=NULL;
+#endif
+  /*Share the source's currently available reference frame surfaces.
+    Each distinct source surface is installed once in a slot of the new context
+     and gets one additional reference; the pixels are never copied.*/
+  nextslot=0;
+  for(framei=0;framei<OC_MAX_REF_SLOTS;framei++)src2dst[framei]=-1;
+  for(framei=0;framei<6;framei++){
+    int si;
+    si=_src->state.ref_frame_idx[framei];
+    if(si>=0){
+      oc_ref_frame_surface *surf;
+      surf=oc_state_slot_surface(&_src->state,si);
+      if(surf==NULL)continue;
+      if(src2dst[si]<0){
+        /*The initial three slots already hold fresh surfaces for this
+           context; replacing them with the shared surface drops those.*/
+        if(nextslot>=_dst->state.nref_slots){
+          if(nextslot>=OC_MAX_REF_SLOTS){
+            oc_dec_clear(_dst);
+            return TH_EFAULT;
+          }
+          _dst->state.nref_slots=nextslot+1;
+        }
+        oc_state_surface_ref(surf);
+        oc_state_slot_adopt(&_dst->state,nextslot,surf);
+        src2dst[si]=nextslot++;
+      }
+      _dst->state.ref_frame_idx[framei]=src2dst[si];
+      _dst->state.ref_frame_data[framei]=
+       _dst->state.ref_frame_bufs[src2dst[si]][0].data;
+    }
+    else{
+      _dst->state.ref_frame_idx[framei]=-1;
+      _dst->state.ref_frame_data[framei]=NULL;
+    }
+  }
+  /*Copy the timeline and packet state needed to continue decoding, so that
+     the fork's granule positions and frame numbering match the source.*/
+  _dst->state.keyframe_num=_src->state.keyframe_num;
+  _dst->state.curframe_num=_src->state.curframe_num;
+  _dst->state.granpos=_src->state.granpos;
+  _dst->state.frame_type=_src->state.frame_type;
+  _dst->state.nqis=_src->state.nqis;
+  memcpy(_dst->state.qis,_src->state.qis,sizeof(_dst->state.qis));
+  /*The output planes match the source's exactly until the fork decodes a new
+     frame, so th_decode_ycbcr_out() yields identical pointers immediately.*/
+  memcpy(_dst->pp_frame_buf,_src->pp_frame_buf,sizeof(_dst->pp_frame_buf));
+  _dst->pp_frame_state=_src->pp_frame_state;
+  return 0;
 }
 
 
@@ -1977,6 +2099,29 @@ void th_decode_free(th_dec_ctx *_dec){
   }
 }
 
+th_dec_ctx *th_decode_fork(const th_dec_ctx *_src){
+  oc_dec_ctx *dec;
+  if(_src==NULL)return NULL;
+  /*Only plain decoding contexts may be forked: post-processing keeps mutable
+     per-frame state that is not part of the reference frame data, and a
+     striped callback would legally observe partially decoded frames.
+    A context with post-processing enabled at any point still owns its
+     post-processing work buffers even if the level was later set back to zero,
+     so treat any remaining storage as "enabled".*/
+  if(_src->pp_level>OC_PP_LEVEL_DISABLED||
+   _src->stripe_cb.stripe_decoded!=NULL||
+   _src->dc_qis!=NULL||_src->variances!=NULL||_src->pp_frame_data!=NULL){
+    return NULL;
+  }
+  dec=oc_aligned_malloc(sizeof(*dec),16);
+  if(dec==NULL)return NULL;
+  if(oc_dec_fork(dec,_src)<0){
+    oc_aligned_free(dec);
+    return NULL;
+  }
+  return dec;
+}
+
 int th_decode_ctl(th_dec_ctx *_dec,int _req,void *_buf,
  size_t _buf_sz){
   switch(_req){
@@ -2059,14 +2204,25 @@ static void oc_dec_init_dummy_frame(th_dec_ctx *_dec){
   int        yheight;
   int        chstride;
   int        cheight;
-  _dec->state.ref_frame_idx[OC_FRAME_GOLD]=0;
-  _dec->state.ref_frame_idx[OC_FRAME_PREV]=0;
-  _dec->state.ref_frame_idx[OC_FRAME_SELF]=0;
+  int        slot;
+  /*Pick a slot this context may safely write.
+    No reference frame is set yet, so nothing needs to be avoided; a slot still
+     shared with a forked context is given a fresh surface rather than
+     overwritten.*/
+  slot=oc_state_writable_slot(&_dec->state,NULL,0);
+  if(slot<0)slot=0;
+  if(_dec->state.ref_frame_slots[slot]==NULL||
+   _dec->state.ref_frame_slots[slot]->refs>1){
+    oc_state_slot_new_surface(&_dec->state,slot);
+  }
+  _dec->state.ref_frame_idx[OC_FRAME_GOLD]=slot;
+  _dec->state.ref_frame_idx[OC_FRAME_PREV]=slot;
+  _dec->state.ref_frame_idx[OC_FRAME_SELF]=slot;
   _dec->state.ref_frame_data[OC_FRAME_GOLD]=
    _dec->state.ref_frame_data[OC_FRAME_PREV]=
    _dec->state.ref_frame_data[OC_FRAME_SELF]=
-   _dec->state.ref_frame_bufs[0][0].data;
-  memcpy(_dec->pp_frame_buf,_dec->state.ref_frame_bufs[0],
+   _dec->state.ref_frame_bufs[slot][0].data;
+  memcpy(_dec->pp_frame_buf,_dec->state.ref_frame_bufs[slot],
    sizeof(_dec->pp_frame_buf[0])*3);
   info=&_dec->state.info;
   yhstride=abs(_dec->state.ref_ystride[0]);
@@ -2076,7 +2232,8 @@ static void oc_dec_init_dummy_frame(th_dec_ctx *_dec){
   yplane_sz=yhstride*(size_t)yheight+16;
   cplane_sz=chstride*(size_t)cheight;
   yoffset=yhstride*(ptrdiff_t)(yheight-OC_UMV_PADDING-1)+OC_UMV_PADDING;
-  memset(_dec->state.ref_frame_data[0]-yoffset,0x80,yplane_sz+2*cplane_sz);
+  memset(_dec->state.ref_frame_data[OC_FRAME_SELF]-yoffset,0x80,
+   yplane_sz+2*cplane_sz);
 }
 
 #if defined(HAVE_CAIRO)
@@ -2786,9 +2943,27 @@ int th_decode_packetin(th_dec_ctx *_dec,const ogg_packet *_op,
     telemetry=_dec->telemetry_mbmode||_dec->telemetry_mv||
      _dec->telemetry_qi||_dec->telemetry_bits;
 #endif
-    /*Select a free buffer to use for the reconstructed version of this frame.*/
-    for(refi=0;refi==_dec->state.ref_frame_idx[OC_FRAME_GOLD]||
-     refi==_dec->state.ref_frame_idx[OC_FRAME_PREV];refi++);
+    /*Select a free buffer to use for the reconstructed version of this frame.
+      A slot still used as a reference (gold or previous) is never reused.
+      A slot whose surface is still shared with a forked context is not
+       overwritten either: a fresh surface is allocated into it, dropping only
+       this context's reference so the forked contexts keep the old pixels.*/
+    {
+      int avoid[2];
+      int navoid;
+      navoid=0;
+      avoid[navoid++]=_dec->state.ref_frame_idx[OC_FRAME_GOLD];
+      if(_dec->state.ref_frame_idx[OC_FRAME_PREV]!=
+       _dec->state.ref_frame_idx[OC_FRAME_GOLD]){
+        avoid[navoid++]=_dec->state.ref_frame_idx[OC_FRAME_PREV];
+      }
+      refi=oc_state_writable_slot(&_dec->state,avoid,navoid);
+      if(refi<0)return TH_EFAULT;
+      if(_dec->state.ref_frame_slots[refi]==NULL||
+       _dec->state.ref_frame_slots[refi]->refs>1){
+        if(oc_state_slot_new_surface(&_dec->state,refi)==NULL)return TH_EFAULT;
+      }
+    }
     _dec->state.ref_frame_idx[OC_FRAME_SELF]=refi;
     _dec->state.ref_frame_data[OC_FRAME_SELF]=
      _dec->state.ref_frame_bufs[refi][0].data;

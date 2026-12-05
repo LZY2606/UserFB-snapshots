@@ -536,39 +536,28 @@ static void oc_state_frarray_clear(oc_theora_state *_state){
 }
 
 
-/*Initializes the buffers used for reconstructed frames.
-  These buffers are padded with 16 extra pixels on each side, to allow
-   unrestricted motion vectors without special casing the boundary.
-  If chroma is decimated in either direction, the padding is reduced by a
-   factor of 2 on the appropriate sides.
-  _nrefs: The number of reference buffers to init; must be in the range 3...6.*/
-static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
-  th_info       *info;
-  unsigned char *ref_frame_data;
-  size_t         ref_frame_data_sz;
-  size_t         ref_frame_sz;
-  size_t         yplane_sz;
-  size_t         cplane_sz;
-  int            yhstride;
-  int            yheight;
-  int            chstride;
-  int            cheight;
-  ptrdiff_t      align;
+/*Allocates a new reference frame surface with the given dimensions.
+  The surface starts out with one reference, owned by nobody until it is
+   installed in a context's slot table.
+  Return: The new surface, or NULL on allocation failure.*/
+static oc_ref_frame_surface *oc_ref_surface_alloc(const th_info *_info){
+  oc_ref_frame_surface *surf;
+  unsigned char        *handle;
+  size_t                yplane_sz;
+  size_t                cplane_sz;
+  int                   yhstride;
+  int                   yheight;
+  int                   chstride;
+  int                   cheight;
   ptrdiff_t      yoffset;
   ptrdiff_t      coffset;
-  ptrdiff_t     *frag_buf_offs;
-  ptrdiff_t      fragi;
-  int            hdec;
-  int            vdec;
-  int            rfi;
-  int            pli;
-  if(_nrefs<3||_nrefs>6)return TH_EINVAL;
-  info=&_state->info;
-  /*Compute the image buffer parameters for each plane.*/
-  hdec=!(info->pixel_fmt&1);
-  vdec=!(info->pixel_fmt&2);
-  yhstride=info->frame_width+2*OC_UMV_PADDING;
-  yheight=info->frame_height+2*OC_UMV_PADDING;
+  ptrdiff_t      align;
+  int                   hdec;
+  int                   vdec;
+  hdec=!(_info->pixel_fmt&1);
+  vdec=!(_info->pixel_fmt&2);
+  yhstride=_info->frame_width+2*OC_UMV_PADDING;
+  yheight=_info->frame_height+2*OC_UMV_PADDING;
   /*Require 16-byte aligned rows in the chroma planes.*/
   chstride=(yhstride>>hdec)+15&~15;
   cheight=yheight>>vdec;
@@ -580,55 +569,104 @@ static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
      bytes, the initial padding on the first row may only be 8 bytes.
     Compute the offset needed to the actual image data to a multiple of 16.*/
   align=-coffset&15;
-  ref_frame_sz=yplane_sz+2*cplane_sz+16;
-  ref_frame_data_sz=_nrefs*ref_frame_sz;
-  /*Check for overflow.
-    The same caveats apply as for oc_state_frarray_init().*/
+  /*Check for overflow in the plane size computations.
+    The same caveats apply as for oc_state_frarray_init(): on 32-bit platforms
+     the address-space-preserving limits are enforced here, but the caller is
+     ultimately responsible for rejecting unreasonably large frames.*/
   if(yplane_sz/yhstride!=(size_t)yheight||2*cplane_sz+16<cplane_sz||
-   ref_frame_sz<yplane_sz||ref_frame_data_sz/_nrefs!=ref_frame_sz){
-    return TH_EIMPL;
+   yplane_sz+2*cplane_sz+16<yplane_sz)return NULL;
+  surf=(oc_ref_frame_surface *)_ogg_malloc(sizeof(*surf));
+  if(surf==NULL)return NULL;
+  handle=oc_aligned_malloc(yplane_sz+2*cplane_sz+16,16);
+  if(handle==NULL){
+    _ogg_free(surf);
+    return NULL;
   }
-  ref_frame_data=oc_aligned_malloc(ref_frame_data_sz,16);
+  surf->refs=1;
+  surf->handle=handle;
+  surf->bufs[0].width=(ogg_uint32_t)_info->frame_width;
+  surf->bufs[0].height=(ogg_uint32_t)_info->frame_height;
+  surf->bufs[0].stride=yhstride;
+  surf->bufs[1].width=surf->bufs[2].width=
+   (ogg_uint32_t)(_info->frame_width>>hdec);
+  surf->bufs[1].height=surf->bufs[2].height=
+   (ogg_uint32_t)(_info->frame_height>>vdec);
+  surf->bufs[1].stride=surf->bufs[2].stride=chstride;
+  surf->bufs[0].data=handle+yoffset;
+  surf->bufs[1].data=handle+yplane_sz+align+coffset;
+  surf->bufs[2].data=handle+yplane_sz+align+coffset+cplane_sz;
+  /*Flip the buffer upside down.
+    This allows us to decode Theora's bottom-up frames in their natural
+     order, yet return a top-down buffer with a positive stride to the user.*/
+  oc_ycbcr_buffer_flip(surf->bufs,surf->bufs);
+  return surf;
+}
+
+/*Releases one reference to a surface, freeing it if that was the last.*/
+static void oc_ref_surface_unref(oc_ref_frame_surface *_surf){
+  if(_surf==NULL)return;
+  if(--_surf->refs>0)return;
+  oc_aligned_free(_surf->handle);
+  _surf->handle=NULL;
+  _ogg_free(_surf);
+}
+
+/*Installs a surface in one of a context's slots, updating the cached image
+   planes and dropping the slot's previous surface, if any.
+  The surface's reference count is not changed; the caller must already hold a
+   reference to it (or have just allocated it).*/
+static void oc_state_slot_set(oc_theora_state *_state,int _slot,
+ oc_ref_frame_surface *_surf){
+  oc_ref_frame_surface *old;
+  old=_state->ref_frame_slots[_slot];
+  _state->ref_frame_slots[_slot]=_surf;
+  if(_surf!=NULL)memcpy(_state->ref_frame_bufs[_slot],_surf->bufs,
+   sizeof(_state->ref_frame_bufs[_slot]));
+  else memset(_state->ref_frame_bufs[_slot],0,
+   sizeof(_state->ref_frame_bufs[_slot]));
+  if(old!=NULL)oc_ref_surface_unref(old);
+}
+
+/*Initializes the reference frame surfaces.
+  _nrefs: The number of reference surfaces to allocate up front; must be in the
+           range 3...OC_MAX_REF_SLOTS.
+  The fragment buffer offsets are computed from the first surface; they are
+   relative to the start of a slot's Y' plane data and are therefore valid for
+   every surface with the same dimensions.*/
+static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
+  ptrdiff_t     *frag_buf_offs;
+  ptrdiff_t      fragi;
+  unsigned char *base;
+  int            pli;
+  int            rfi;
+  if(_nrefs<3||_nrefs>OC_MAX_REF_SLOTS)return TH_EINVAL;
+  for(rfi=0;rfi<OC_MAX_REF_SLOTS;rfi++){
+    _state->ref_frame_slots[rfi]=NULL;
+    memset(_state->ref_frame_bufs[rfi],0,sizeof(_state->ref_frame_bufs[rfi]));
+  }
+  _state->nref_slots=_nrefs;
   frag_buf_offs=_state->frag_buf_offs=
    _ogg_malloc(_state->nfrags*sizeof(*frag_buf_offs));
-  if(ref_frame_data==NULL||frag_buf_offs==NULL){
-    _ogg_free(frag_buf_offs);
-    oc_aligned_free(ref_frame_data);
-    return TH_EFAULT;
-  }
-  /*Set up the width, height and stride for the image buffers.*/
-  _state->ref_frame_bufs[0][0].width=info->frame_width;
-  _state->ref_frame_bufs[0][0].height=info->frame_height;
-  _state->ref_frame_bufs[0][0].stride=yhstride;
-  _state->ref_frame_bufs[0][1].width=_state->ref_frame_bufs[0][2].width=
-   info->frame_width>>hdec;
-  _state->ref_frame_bufs[0][1].height=_state->ref_frame_bufs[0][2].height=
-   info->frame_height>>vdec;
-  _state->ref_frame_bufs[0][1].stride=_state->ref_frame_bufs[0][2].stride=
-   chstride;
-  for(rfi=1;rfi<_nrefs;rfi++){
-    memcpy(_state->ref_frame_bufs[rfi],_state->ref_frame_bufs[0],
-     sizeof(_state->ref_frame_bufs[0]));
-  }
-  _state->ref_frame_handle=ref_frame_data;
-  /*Set up the data pointers for the image buffers.*/
+  if(frag_buf_offs==NULL)return TH_EFAULT;
+  _state->ref_ystride[0]=-(_state->info.frame_width+2*OC_UMV_PADDING);
+  _state->ref_ystride[1]=_state->ref_ystride[2]=
+   -((((_state->info.frame_width+2*OC_UMV_PADDING)>>
+   (!(_state->info.pixel_fmt&1)))+15)&~15);
+  /*Install the initial surfaces.*/
   for(rfi=0;rfi<_nrefs;rfi++){
-    _state->ref_frame_bufs[rfi][0].data=ref_frame_data+yoffset;
-    ref_frame_data+=yplane_sz+align;
-    _state->ref_frame_bufs[rfi][1].data=ref_frame_data+coffset;
-    ref_frame_data+=cplane_sz;
-    _state->ref_frame_bufs[rfi][2].data=ref_frame_data+coffset;
-    ref_frame_data+=cplane_sz+(16-align);
-    /*Flip the buffer upside down.
-      This allows us to decode Theora's bottom-up frames in their natural
-       order, yet return a top-down buffer with a positive stride to the user.*/
-    oc_ycbcr_buffer_flip(_state->ref_frame_bufs[rfi],
-     _state->ref_frame_bufs[rfi]);
+    oc_ref_frame_surface *surf;
+    surf=oc_ref_surface_alloc(&_state->info);
+    if(surf==NULL){
+      int i;
+      for(i=0;i<rfi;i++)oc_state_slot_set(_state,i,NULL);
+      _ogg_free(frag_buf_offs);
+      _state->frag_buf_offs=NULL;
+      return TH_EFAULT;
+    }
+    oc_state_slot_set(_state,rfi,surf);
   }
-  _state->ref_ystride[0]=-yhstride;
-  _state->ref_ystride[1]=_state->ref_ystride[2]=-chstride;
-  /*Initialize the fragment buffer offsets.*/
-  ref_frame_data=_state->ref_frame_bufs[0][0].data;
+  /*Initialize the fragment buffer offsets from the first occupied slot.*/
+  base=_state->ref_frame_bufs[0][0].data;
   fragi=0;
   for(pli=0;pli<3;pli++){
     th_img_plane      *iplane;
@@ -648,7 +686,7 @@ static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
       unsigned char *hpix;
       hpix=vpix;
       for(hfragi_end=fragi+nhfrags;fragi<hfragi_end;fragi++){
-        frag_buf_offs[fragi]=hpix-ref_frame_data;
+        frag_buf_offs[fragi]=hpix-base;
         hpix+=8;
       }
       vpix+=stride*8;
@@ -671,10 +709,95 @@ static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
 }
 
 static void oc_state_ref_bufs_clear(oc_theora_state *_state){
+  int rfi;
   _ogg_free(_state->frag_buf_offs);
-  oc_aligned_free(_state->ref_frame_handle);
+  _state->frag_buf_offs=NULL;
+  for(rfi=0;rfi<OC_MAX_REF_SLOTS;rfi++){
+    oc_state_slot_set(_state,rfi,NULL);
+  }
 }
 
+
+/*---- Reference-surface sharing API used by the decoder fork support ----*/
+
+/*Adds an extra reference to a surface, for sharing with a forked context.*/
+void oc_state_surface_ref(oc_ref_frame_surface *_surf){
+  if(_surf!=NULL)_surf->refs++;
+}
+
+/*Drops one reference to a surface, freeing its storage with the last.*/
+void oc_state_surface_unref(oc_ref_frame_surface *_surf){
+  oc_ref_surface_unref(_surf);
+}
+
+/*Returns the surface occupying a slot, or NULL if the slot is empty.*/
+oc_ref_frame_surface *oc_state_slot_surface(const oc_theora_state *_state,
+ int _slot){
+  if(_slot<0||_slot>=_state->nref_slots)return NULL;
+  return _state->ref_frame_slots[_slot];
+}
+
+/*Installs a surface in a slot without copying pixels.
+  The caller transfers one reference it already holds to this context; the
+   slot's previous surface (which the caller does not own) is released.
+  The slot index must be within the currently allocated slot range.*/
+void oc_state_slot_adopt(oc_theora_state *_state,int _slot,
+ oc_ref_frame_surface *_surf){
+  oc_ref_frame_surface *old;
+  old=_state->ref_frame_slots[_slot];
+  _state->ref_frame_slots[_slot]=_surf;
+  if(_surf!=NULL)memcpy(_state->ref_frame_bufs[_slot],_surf->bufs,
+   sizeof(_state->ref_frame_bufs[_slot]));
+  else memset(_state->ref_frame_bufs[_slot],0,
+   sizeof(_state->ref_frame_bufs[_slot]));
+  if(old!=NULL&&old!=_surf)oc_ref_surface_unref(old);
+}
+
+/*Finds or creates a slot this context may write a new frame into, without
+   overwriting any slot in _avoid (which must name surfaces still needed as
+   references, such as gold and previous), and without disturbing any slot
+   still shared with a forked context.
+  If every existing slot is unavailable, a new slot index is appended, growing
+   nref_slots, up to OC_MAX_REF_SLOTS.
+  Return: The slot index, or -1 if none is available or allocation fails.*/
+int oc_state_writable_slot(oc_theora_state *_state,const int *_avoid,
+ int _navoid){
+  int rfi;
+  /*Prefer an empty, or exclusively-owned, non-avoided slot.
+    Reusing an exclusively-owned slot is always safe: releasing this context's
+     own reference cannot disturb any other context.*/
+  for(rfi=0;rfi<_state->nref_slots;rfi++){
+    int k;
+    oc_ref_frame_surface *s;
+    for(k=0;k<_navoid;k++)if(_avoid[k]==rfi)break;
+    if(k<_navoid)continue;
+    s=_state->ref_frame_slots[rfi];
+    if(s==NULL||s->refs==1)return rfi;
+  }
+  /*Otherwise take a non-avoided slot even if it is shared; dropping this
+     context's reference to the old surface is still safe, since the forked
+     contexts hold their own references.*/
+  for(rfi=0;rfi<_state->nref_slots;rfi++){
+    int k;
+    for(k=0;k<_navoid;k++)if(_avoid[k]==rfi)break;
+    if(k<_navoid)continue;
+    return rfi;
+  }
+  if(_state->nref_slots<OC_MAX_REF_SLOTS)return _state->nref_slots++;
+  return -1;
+}
+
+/*Allocates a fresh surface and installs it in the given slot, which must be
+   empty or exclusively owned.
+  Return: The surface installed, or NULL on allocation failure.*/
+oc_ref_frame_surface *oc_state_slot_new_surface(oc_theora_state *_state,
+ int _slot){
+  oc_ref_frame_surface *surf;
+  surf=oc_ref_surface_alloc(&_state->info);
+  if(surf==NULL)return NULL;
+  oc_state_slot_set(_state,_slot,surf);
+  return surf;
+}
 
 void oc_state_accel_init_c(oc_theora_state *_state){
   _state->cpu_flags=0;

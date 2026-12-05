@@ -1,0 +1,21 @@
+CASE branches key_alias_divergent checks=13
+CASE branches distinct_alias_divergent checks=84
+CASE branches duplicate_frame checks=26
+GROUP branches cases=3 checks=123 COMPLETE
+CASE ownership nested_free_ancestor checks=16
+CASE ownership sibling_isolation checks=114
+CASE ownership free_children_first checks=7
+CASE ownership fork_before_first_packet checks=8
+GROUP ownership cases=4 checks=145 COMPLETE
+CASE timeline clock_continuity checks=49
+CASE timeline timeline_matches_encoder checks=30
+CASE timeline fork_of_fork_timeline checks=45
+GROUP timeline cases=3 checks=124 COMPLETE
+TARGET_COMPLETE cases=10
+THEORA_FRAME index=0 key=1 bytes=83 granule=64 sum=193536
+THEORA_FRAME index=1 key=0 bytes=23 granule=65 sum=199488
+THEORA_FRAME index=2 key=0 bytes=17 granule=66 sum=205632
+THEORA_FRAME index=3 key=0 bytes=17 granule=67 sum=211776
+THEORA_FRAME index=4 key=0 bytes=17 granule=68 sum=217920
+THEORA_FRAME index=5 key=0 bytes=17 granule=69 sum=224064
+THEORA_BASELINE_OK frames=6 keyframes=1 interframes=5 setup_freed=1
