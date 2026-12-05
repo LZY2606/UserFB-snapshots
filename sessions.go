@@ -38,6 +38,10 @@ type Session struct {
 	IsNew   bool
 	store   Store
 	name    string
+	// flashViews tracks, per flash key, how many leading flashes have been
+	// captured by ViewFlashes and are pending confirmation. They are only
+	// dropped from Values when an atomic save commits successfully.
+	flashViews map[string]int
 }
 
 // Flashes returns a slice of flash messages from the session.
@@ -72,6 +76,91 @@ func (s *Session) AddFlash(value interface{}, vars ...string) {
 		flashes = v.([]interface{})
 	}
 	s.Values[key] = append(flashes, value)
+}
+
+// ViewFlashes returns the current batch of flash messages for the given key
+// without removing them from the session, unlike Flashes.
+//
+// A single variadic argument is accepted, and it is optional: it defines
+// the flash key. If not defined "_flash" is used by default.
+//
+// The returned batch is confirmable: it is only dropped from the session
+// when an atomic save (see SaveAll) commits successfully. If the atomic
+// save fails to prepare, the same batch is returned again on the next call
+// within the same request, so the save can be retried. Flashes added after
+// the view was taken are not part of the batch and are kept for the next
+// request. Repeated calls for the same key return the same batch and never
+// dequeue it twice.
+func (s *Session) ViewFlashes(vars ...string) []interface{} {
+	key := flashesKey
+	if len(vars) > 0 {
+		key = vars[0]
+	}
+	if s.flashViews == nil {
+		s.flashViews = make(map[string]int)
+	}
+	if n, ok := s.flashViews[key]; ok {
+		// The view for this key was already taken; return the same batch
+		// without dequeuing again.
+		if cur, ok := s.Values[key].([]interface{}); ok && len(cur) >= n {
+			return cur[:n]
+		}
+		return nil
+	}
+	flashes, _ := s.Values[key].([]interface{})
+	s.flashViews[key] = len(flashes)
+	return flashes
+}
+
+// valuesForSave returns the session values as they should be persisted by an
+// atomic save: flashes captured by ViewFlashes are excluded, while flashes
+// added after the view was taken are kept.
+func (s *Session) valuesForSave() map[interface{}]interface{} {
+	if len(s.flashViews) == 0 {
+		return s.Values
+	}
+	values := make(map[interface{}]interface{}, len(s.Values))
+	for k, v := range s.Values {
+		values[k] = v
+	}
+	for key, n := range s.flashViews {
+		if n == 0 {
+			continue
+		}
+		cur, ok := s.Values[key].([]interface{})
+		if !ok || len(cur) < n {
+			continue
+		}
+		if rest := cur[n:]; len(rest) == 0 {
+			delete(values, key)
+		} else {
+			values[key] = rest
+		}
+	}
+	return values
+}
+
+// confirmFlashViews drops the flashes captured by ViewFlashes from the
+// session values. It is called once an atomic save has committed.
+func (s *Session) confirmFlashViews() {
+	if len(s.flashViews) == 0 {
+		return
+	}
+	for key, n := range s.flashViews {
+		if n == 0 {
+			continue
+		}
+		cur, ok := s.Values[key].([]interface{})
+		if !ok || len(cur) < n {
+			continue
+		}
+		if rest := cur[n:]; len(rest) == 0 {
+			delete(s.Values, key)
+		} else {
+			s.Values[key] = append([]interface{}(nil), rest...)
+		}
+	}
+	s.flashViews = nil
 }
 
 // Save is a convenience method to save this session. It is the same as calling
@@ -163,6 +252,66 @@ func (s *Registry) Save(w http.ResponseWriter) error {
 	return nil
 }
 
+// SaveAll atomically saves all sessions registered for the current request.
+//
+// Unlike Save, it first prepares every session (encoding its values and
+// validating the resulting cookie) and only writes to the response once all
+// sessions have been prepared successfully. If any session cannot be
+// prepared -- because a value cannot be encoded, or its cookie name or
+// options are invalid -- an error is returned and the response is left
+// untouched: no Set-Cookie header is written for any session.
+//
+// Every store used by the registered sessions must implement Preparer with
+// a prepare phase that does not change external state (CookieStore does).
+// If any store does not, SaveAll returns an error before calling any store
+// method, instead of pretending it can roll back writes that already
+// happened.
+func (s *Registry) SaveAll(w http.ResponseWriter) error {
+	// Phase 0: every session must have a store that supports preparing a
+	// save without side effects. Fail before touching any store otherwise.
+	for name, info := range s.sessions {
+		if info.s.store == nil {
+			return fmt.Errorf("sessions: missing store for session %q", name)
+		}
+		if _, ok := info.s.store.(Preparer); !ok {
+			return fmt.Errorf(
+				"sessions: store %T for session %q does not support atomic save",
+				info.s.store, name)
+		}
+	}
+	// Phase 1: prepare all sessions. No external state is changed and
+	// nothing is written to the response in this phase.
+	type pendingSave struct {
+		session *Session
+		save    PreparedSave
+	}
+	pending := make([]pendingSave, 0, len(s.sessions))
+	for name, info := range s.sessions {
+		prepared, err := info.s.store.(Preparer).Prepare(s.request, info.s)
+		if err != nil {
+			return fmt.Errorf(
+				"sessions: error preparing session %q -- %v", name, err)
+		}
+		pending = append(pending, pendingSave{session: info.s, save: prepared})
+	}
+	// Phase 2: commit. Confirm flash views only for sessions whose save
+	// was actually written.
+	var errMulti MultiError
+	for _, p := range pending {
+		if err := p.save.Commit(w); err != nil {
+			errMulti = append(errMulti, fmt.Errorf(
+				"sessions: error saving session %q -- %v",
+				p.session.Name(), err))
+			continue
+		}
+		p.session.confirmFlashViews()
+	}
+	if errMulti != nil {
+		return errMulti
+	}
+	return nil
+}
+
 // Helpers --------------------------------------------------------------------
 
 func init() {
@@ -172,6 +321,12 @@ func init() {
 // Save saves all sessions used during the current request.
 func Save(r *http.Request, w http.ResponseWriter) error {
 	return GetRegistry(r).Save(w)
+}
+
+// SaveAll atomically saves all sessions used during the current request.
+// See Registry.SaveAll for details.
+func SaveAll(r *http.Request, w http.ResponseWriter) error {
+	return GetRegistry(r).SaveAll(w)
 }
 
 // NewCookie returns an http.Cookie with the options set. It also sets

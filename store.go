@@ -6,6 +6,7 @@ package sessions
 
 import (
 	"encoding/base32"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +35,28 @@ type Store interface {
 
 	// Save should persist session to the underlying store implementation.
 	Save(r *http.Request, w http.ResponseWriter, s *Session) error
+}
+
+// Preparer is implemented by stores that can prepare a session save without
+// changing any external state, enabling atomic saves via Registry.SaveAll.
+//
+// The prepare phase must be side-effect free: it may encode and validate
+// the session, but it must not write to the response, the filesystem, the
+// network, or any other external state. CookieStore implements it. Stores
+// whose saves cannot be staged without side effects (for example
+// FilesystemStore, which writes session files) must not implement it;
+// Registry.SaveAll reports a clear error for such stores before calling
+// any store method.
+type Preparer interface {
+	// Prepare encodes and validates the session, returning a PreparedSave
+	// that can later be committed to the response.
+	Prepare(r *http.Request, s *Session) (PreparedSave, error)
+}
+
+// PreparedSave is the result of a successful Preparer.Prepare call. Commit
+// applies the previously prepared save to the response.
+type PreparedSave interface {
+	Commit(w http.ResponseWriter) error
 }
 
 // CookieStore ----------------------------------------------------------------
@@ -112,6 +135,40 @@ func (s *CookieStore) Save(r *http.Request, w http.ResponseWriter,
 		return err
 	}
 	http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
+	return nil
+}
+
+// Prepare encodes the session and validates the resulting cookie without
+// writing anything, so a batch of sessions can be saved atomically via
+// Registry.SaveAll. The encoded values exclude flashes captured through
+// Session.ViewFlashes; those are dropped from the session only when the
+// atomic save commits.
+func (s *CookieStore) Prepare(r *http.Request, session *Session) (PreparedSave, error) {
+	if !isCookieNameValid(session.Name()) {
+		return nil, fmt.Errorf(
+			"sessions: invalid character in cookie name: %s", session.Name())
+	}
+	encoded, err := securecookie.EncodeMulti(session.Name(),
+		session.valuesForSave(), s.Codecs...)
+	if err != nil {
+		return nil, err
+	}
+	cookie := NewCookie(session.Name(), encoded, session.Options)
+	if err := cookie.Valid(); err != nil {
+		return nil, fmt.Errorf("sessions: invalid cookie %q: %v",
+			session.Name(), err)
+	}
+	return &preparedCookie{cookie: cookie}, nil
+}
+
+// preparedCookie is a PreparedSave that writes a single prepared cookie.
+type preparedCookie struct {
+	cookie *http.Cookie
+}
+
+// Commit writes the prepared Set-Cookie header to the response.
+func (p *preparedCookie) Commit(w http.ResponseWriter) error {
+	http.SetCookie(w, p.cookie)
 	return nil
 }
 
