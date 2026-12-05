@@ -18,6 +18,7 @@
   "src": [
     "src/utarray.h",
     "src/uthash.h",
+    "src/uthash_audit.h",
     "src/utlist.h",
     "src/utringbuffer.h",
     "src/utstack.h",

@@ -8,8 +8,9 @@ target)
   mkdir -p .task-build
 
 cc -std=c99 -O2 -Isrc -I.  -x c -c task_support/driver.c -o .task-build/driver-standard.o
-cc -std=c99 -O2 -Isrc -I.  tests/hash_audit.c .task-build/driver-standard.o  -o .task-build/target-standard
-  output_log=$(mktemp)
+cc -std=c99 -O2 -Isrc -I.  -x c -c src/uthash_audit.c -o .task-build/uthash_audit-standard.o
+cc -std=c99 -O2 -Isrc -I.  tests/hash_audit.c .task-build/uthash_audit-standard.o .task-build/driver-standard.o  -o .task-build/target-standard
+  output_log=$(mktemp "${TMPDIR:-/tmp}/hash-audit.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   for build in standard; do
     printf 'TARGET_BUILD %s\n' "$build"

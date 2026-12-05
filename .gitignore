@@ -1,3 +1,4 @@
 *~
 *.out
 keystat.*
+.task-build/
