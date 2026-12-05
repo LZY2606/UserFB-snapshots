@@ -50,12 +50,14 @@ export interface MimeNodeOptions {
 
 /**
  * An address object as accepted in address headers and produced by getAddresses. Either a
- * mailbox with an address or a group holding a list of addresses
+ * mailbox with an address or a group holding a list of addresses. A recipient of an SMTP
+ * envelope may also carry its own `dsn` value, which is never written into a header
  */
 export interface MimeNodeAddress {
     name?: string | undefined;
     address?: string | undefined;
     group?: MimeNodeAddress[] | undefined;
+    dsn?: unknown;
 }
 
 /**
@@ -135,19 +137,36 @@ export interface MimeNodeContentObject {
 export type MimeNodeContent = string | Buffer | Readable | MimeNodeContentObject;
 
 /**
+ * A recipient in an SMTP envelope. An address carried as an object with a `dsn` value is
+ * kept as such, so the DSN settings stay with the recipient they belong to instead of
+ * being flattened into a plain address string
+ */
+export interface MimeNodeEnvelopeRecipient extends MimeNodeAddress {
+    /** Delivery status notification settings for this recipient, an SMTP envelope field only */
+    dsn?: unknown;
+}
+
+/**
  * SMTP envelope as returned by getEnvelope. Custom fields of an envelope set with
- * setEnvelope are carried along
+ * setEnvelope are carried along. `to` holds the plain recipient addresses. When any
+ * recipient of the message carried its own dsn settings, `recipients` holds every
+ * recipient in envelope order as `{address, dsn}`, so a repeated address with a different
+ * policy stays two entries. The dsn value is an SMTP envelope field and never goes into a
+ * To, Cc or Bcc header
  */
 export interface MimeNodeEnvelope {
     from: string | false;
     to: string[];
+    /** Per-recipient DSN settings, set when at least one recipient had a dsn */
+    recipients?: MimeNodeEnvelopeRecipient[] | undefined;
     [key: string]: unknown;
 }
 
 /**
  * Envelope as accepted by setEnvelope. Recipients are collected from to, cc and bcc, any
- * other field is copied to the envelope as is. A `from` of false is the null sender of a
- * bounce message, it is sent as MAIL FROM:<>
+ * other field is copied to the envelope as is. A recipient may be an address object with a
+ * `dsn` value; that value is an SMTP envelope field and never goes into a header. A `from`
+ * of false is the null sender of a bounce message, it is sent as MAIL FROM:<>
  */
 export interface MimeNodeEnvelopeInput {
     from?: MimeNodeAddressInput | false | undefined;
@@ -1212,14 +1231,48 @@ class MimeNode {
             }
         }
         const seenRecipients = new Set<string>();
-        const recipients: MimeNodeAddress[] = [];
+        const recipients: MimeNodeEnvelopeRecipient[] = [];
         ['to', 'cc', 'bcc'].forEach(key => {
             if (envelope[key]) {
-                this._convertAddresses(this._parseEnvelopeAddresses(envelope[key] as MimeNodeAddressInput), recipients, seenRecipients);
+                const parsed = this._parseEnvelopeAddresses(envelope[key] as MimeNodeAddressInput);
+                // A recipient with its own dsn keeps it and is never deduplicated against
+                // another: the same address may be listed twice with different policies, and
+                // both need their own delivery. A dsn is an SMTP envelope field, the address
+                // parser leaves it on the entry it was given with
+                // Walk the parsed entries in order, so an address that repeats with
+                // different policies keeps every occurrence in the order the caller wrote it
+                for (const entry of parsed) {
+                    if (!entry.address) {
+                        continue;
+                    }
+                    if (entry.dsn) {
+                        const normalized = this._normalizeAddress(entry.address);
+                        // an explicit recipient with its own dsn is never deduplicated: the
+                        // same address may appear again with a different policy
+                        const withDsn = {
+                            ...entry,
+                            address: normalized
+                        } as MimeNodeEnvelopeRecipient;
+                        recipients.push(withDsn);
+                        continue;
+                    }
+                    if (!seenRecipients.has(entry.address)) {
+                        seenRecipients.add(entry.address);
+                        recipients.push(entry);
+                    }
+                }
             }
         });
 
-        this._envelope.to = recipients.map(to => to.address as string).filter(address => address);
+        this._envelope.to = recipients.filter(to => to.address).map(to => to.address as string);
+        if (recipients.some(to => to.dsn)) {
+            // The per-recipient form is built only when some recipient carries its own policy,
+            // and `null` entries stand for the recipients that inherit the envelope-level dsn.
+            // Without it the SMTP layer can not tell where a repeated address starts over
+            (this._envelope as MimeNodeEnvelope).recipients = recipients
+                .filter(to => to.address)
+                .map(to => (to.dsn ? { address: to.address as string, dsn: to.dsn } : { address: to.address as string }));
+        }
 
         const standardFields = ['to', 'cc', 'bcc', 'from'];
         shared.copyOwnKeys(this._envelope, envelope, key => standardFields.includes(key));
@@ -1795,7 +1848,9 @@ class MimeNode {
                     values.push(`${this._encodeAddressName(address.name)} <${address.address}>`);
                 }
 
-                if (!seenAddresses.has(address.address)) {
+                // A recipient with its own dsn is never folded into an earlier entry: the same
+                // address may repeat with a different policy and needs both deliveries
+                if (address.dsn || !seenAddresses.has(address.address)) {
                     seenAddresses.add(address.address);
                     uniqueList.push(address);
                 }

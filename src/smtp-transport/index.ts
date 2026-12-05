@@ -13,7 +13,7 @@ import type { NodemailerError, ResultCallback } from '../errors.js';
 import * as packageData from '../package-info.js';
 import type MailMessage from '../mailer/mail-message.js';
 import type { default as Mail, GetSocketCallback, SentMessageInfo, SendMailOptions, TransportOptions, VerifyCallback } from '../mailer/index.js';
-import type { MimeNodeEnvelope } from '../mime-node/index.js';
+import type { MimeNodeEnvelope, MimeNodeEnvelopeRecipient } from '../mime-node/index.js';
 
 /**
  * Authentication settings, either from the transport options or from the message data.
@@ -340,7 +340,11 @@ class SMTPTransport extends EventEmitter {
                     recipients.join(', ')
                 );
 
-                smtp.send(envelope as SMTPEnvelope, mail.message.createReadStream(), (err, info) => {
+                // A message that needs several SMTP transactions (one per RET group) is built
+                // once, and every transaction streams the same compiled MIME bytes. The factory
+                // is called only for the transactions that follow the first
+                const createMessageStream = () => mail.message.createReadStream();
+                smtp.send(envelope as SMTPEnvelope, createMessageStream, (err, info) => {
                     if (returned) {
                         // the connection error handler has already reported this send
                         return;
@@ -357,10 +361,15 @@ class SMTPTransport extends EventEmitter {
                         );
                         return finish(err);
                     }
-                    (info as SMTPSentMessageInfo).envelope = {
+                    const sentEnvelope: MimeNodeEnvelope = {
                         from: envelope.from,
                         to: envelope.to
                     };
+                    if (envelope.recipients) {
+                        // the per-recipient dsn entries are part of the envelope that was sent
+                        sentEnvelope.recipients = envelope.recipients as MimeNodeEnvelopeRecipient[];
+                    }
+                    (info as SMTPSentMessageInfo).envelope = sentEnvelope;
                     (info as SMTPSentMessageInfo).messageId = messageId;
                     try {
                         return finish(null, info as SMTPSentMessageInfo);

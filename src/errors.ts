@@ -147,6 +147,12 @@ export interface NodemailerError extends NodeJS.ErrnoException {
     rejected?: string[] | undefined;
     /** Per-recipient errors for the rejected addresses */
     rejectedErrors?: NodemailerError[] | undefined;
+    /** Per-recipient delivery results of a failed send, see SMTPConnectionRecipientResult */
+    recipients?: unknown[] | undefined;
+    /** Per-transaction delivery results of a failed send, see SMTPConnectionTransactionResult */
+    transactions?: unknown[] | undefined;
+    /** DSN options the server could not be given, see SMTPConnectionDsnSkipped */
+    dsn?: unknown[] | undefined;
     /** The code the error had before Nodemailer set its own, such as ECONNREFUSED for an ESOCKET error */
     originalCode?: string | undefined;
     /** Which wait an ETIMEDOUT error ended: connecting, the greeting, a TLS upgrade or an idle socket */

@@ -39,6 +39,34 @@ Other bundled transports (stream, JSON, sendmail and SES) ignore the signal once
 
 When an SMTP connection closes, Nodemailer ends the socket and destroys it if the server has not closed its side within `socketCloseTimeout` milliseconds (default 5000). Set it to `0` to destroy the socket right away. This applies to SMTP and pooled SMTP, including aborted sends and `transporter.close({ force: true })`. It does not tell you whether the server accepted a message that was in flight.
 
+## Per-recipient delivery status notifications
+
+DSN options can be set on every recipient of the SMTP envelope, next to the envelope-wide `dsn`:
+
+```js
+await transporter.sendMail({
+    from: 'sender@example.com',
+    to: 'first@example.com',
+    envelope: {
+        from: 'sender@example.com',
+        to: [
+            { address: 'first@example.com', dsn: { ret: 'HDRS', notify: ['FAILURE', 'DELAY'] } },
+            { address: 'second@example.com', dsn: { ret: 'FULL', notify: 'SUCCESS' } },
+            // this address is delivered a second time, with its own policy
+            { address: 'first@example.com', dsn: { ret: 'FULL', notify: 'NEVER', recipient: 'original@example.com' } }
+        ]
+    },
+    subject: 'Hello',
+    text: 'Body'
+});
+```
+
+`notify` is `'NEVER'` or a combination of `'SUCCESS'`, `'FAILURE'` and `'DELAY'`, and `recipient` is sent as `ORCPT`. Fields a recipient does not set inherit the envelope-level `dsn`, and a plain string recipient keeps working as before. These values live in the SMTP envelope only: they are never written into a `To`, `Cc` or `Bcc` header.
+
+`RET` belongs to `MAIL FROM`, so recipients with different effective `RET` values cannot be delivered in one SMTP transaction. Nodemailer groups the recipients by `RET` and sends one transaction per group, in the order the groups first appear. The message is compiled once, so every group sends exactly the same body, attachments and Message-ID; a one-time readable attachment stream is buffered for the groups that follow the first.
+
+The send result lists a `recipients` entry per original recipient, in the order of the envelope, with its `status` (`pending`, `rejected`, `failed` or `accepted`) and the `transaction` it belongs to, and a `transactions` entry per group with its `ret` and `status`. When a group is refused, the recipients of that group are marked and later groups are not attempted; a group that was already accepted is never sent again. If the server does not advertise DSN, the message is sent normally without the parameters and the unused options are listed in `info.dsn`.
+
 ## Having an issue?
 
 #### First review the docs

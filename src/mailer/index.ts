@@ -492,7 +492,10 @@ class Mail<out T = SentMessageInfo, out D extends TransportOptions = TransportOp
                 mail.setPriorityHeaders();
                 mail.setListHeaders();
 
-                recipientCount = mail.message.getEnvelope().to.length;
+                // the envelope lists one entry per recipient actually delivered, a repeated
+                // address with its own dsn included
+                const envelope = mail.message.getEnvelope();
+                recipientCount = envelope.recipients ? envelope.recipients.length : envelope.to.length;
             } catch (err: any) {
                 // message data can throw while it is compiled, the error belongs to the callback
                 this.logger.error(

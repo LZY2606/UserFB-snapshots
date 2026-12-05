@@ -295,6 +295,9 @@ export default class PoolResource extends EventEmitter {
         this._sending = true;
         // a connection that sent messages before may have been dropped by the server in between
         const reused = this.messages > 0;
+        // For a message split into several RET transactions, the first transaction captures the
+        // encoded bytes and the rest replay them, so the attachment streams of one message are
+        // read only once and every transaction sends exactly the same message
         const messageStream = mail.message.createReadStream();
 
         this.connection.send(envelope as SMTPEnvelope, messageStream, (err, info) => {

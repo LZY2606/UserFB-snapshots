@@ -202,6 +202,14 @@ export type SMTPConnectionCustomAuthHandler = (ctx: SMTPConnectionCustomAuthCont
 export interface SMTPEnvelopeAddress {
     address?: string | undefined;
     name?: string | undefined;
+    /**
+     * Delivery status notification settings for this recipient (RFC 3461). A recipient
+     * without its own dsn uses the envelope level dsn. `ret` selects the SMTP transaction
+     * this recipient is delivered in, `notify` and `recipient` become NOTIFY and ORCPT
+     * on its RCPT TO. This value is an SMTP envelope field only, it is never written to
+     * the To, Cc or Bcc headers
+     */
+    dsn?: SMTPEnvelopeDsn | undefined;
 }
 
 /**
@@ -230,6 +238,68 @@ export interface SMTPEnvelopeDsn {
 export type SMTPEnvelopeDsnNotify = 'NEVER' | 'SUCCESS' | 'FAILURE' | 'DELAY';
 
 /**
+ * Why a DSN option was not used for a message, see SMTPConnectionSendInfo.dsn
+ */
+export type SMTPConnectionDsnSkippedReason = 'unsupported';
+
+/**
+ * A DSN option the server could not be given
+ */
+export interface SMTPConnectionDsnSkipped {
+    /** Which option was not used: the envelope level DSN, or a recipient's DSN */
+    scope: 'envelope' | 'recipient';
+    /** Recipient address the option belongs to, unset for the envelope level DSN */
+    recipient?: string | undefined;
+    /** Why the option was not used, the server does not support DSN */
+    reason: SMTPConnectionDsnSkippedReason;
+    /** The DSN parameters that were not used, for example 'RET=FULL' or 'NOTIFY=SUCCESS' */
+    options: string[];
+}
+
+/**
+ * A recipient as delivered, in the order of the original SMTP envelope `to` value
+ */
+export interface SMTPConnectionRecipientResult {
+    /** Recipient address, as it was in the envelope */
+    address: string;
+    /** Which SMTP transaction carried the recipient, indexing SMTPConnectionSendInfo.transactions */
+    transaction: number;
+    /** Position of this recipient in the original envelope `to` value */
+    index: number;
+    /**
+     * Delivery state of this recipient: `pending` when its transaction was never attempted,
+     * `rejected` when the server refused RCPT TO, `failed` when the server refused the message
+     * DATA, `accepted` when the server took the message with this recipient
+     */
+    status: 'pending' | 'rejected' | 'failed' | 'accepted';
+    /** Server response for the step that decided the state, when there was one */
+    response?: string | undefined;
+    /** The error for a rejected or failed recipient */
+    error?: NodemailerError | undefined;
+}
+
+/**
+ * State of one SMTP transaction, one MAIL FROM .. DATA unit. Recipients whose effective RET
+ * differs cannot share a transaction, so one logical message may need several
+ */
+export interface SMTPConnectionTransactionResult {
+    /** RET parameter of the transaction, null when it carried no DSN */
+    ret: string | null;
+    /**
+     * How far the transaction got: `pending` when it was never attempted, `rejected` when the
+     * server refused MAIL FROM or every RCPT TO, `failed` when it refused DATA, and `accepted`
+     * when it took the message
+     */
+    status: 'pending' | 'rejected' | 'failed' | 'accepted';
+    /** Recipients of this transaction, as their envelope addresses */
+    recipients: string[];
+    /** Server response for the step that decided the state, when there was one */
+    response?: string | undefined;
+    /** The error when the transaction was rejected or failed */
+    error?: NodemailerError | undefined;
+}
+
+/**
  * Envelope object accepted by send()
  */
 export interface SMTPEnvelope {
@@ -237,6 +307,12 @@ export interface SMTPEnvelope {
     from?: string | SMTPEnvelopeAddress | false | undefined;
     /** Recipient address or addresses */
     to?: string | SMTPEnvelopeAddress | Array<string | SMTPEnvelopeAddress> | undefined;
+    /**
+     * Per-recipient entries with their own dsn settings, in envelope order. When set, this
+     * decides the recipients and `to` is only the plain address list. A MimeNode envelope
+     * that carries DSN-tagged recipients yields this field
+     */
+    recipients?: Array<string | SMTPEnvelopeAddress> | undefined;
     /** Message size in bytes, sent as the SIZE parameter when the server supports it */
     size?: number | string | undefined;
     /** DSN parameters, sent when the server supports the DSN extension */
@@ -248,13 +324,72 @@ export interface SMTPEnvelope {
 }
 
 /**
+ * The effective DSN of one recipient, and whether the caller gave that recipient its own
+ * @internal
+ */
+interface SMTPConnectionRecipientDsn {
+    dsn: SMTPEnvelopeDsn | null;
+    /** The normalized dsn the caller gave this recipient, null when it inherits the envelope one */
+    ownDsn: SMTPEnvelopeDsn | null;
+}
+
+/**
+ * One recipient of a planned SMTP transaction
+ * @internal
+ */
+interface SMTPConnectionPlannedRecipient {
+    address: string;
+    /** Effective DSN settings of this recipient, null when it has none */
+    dsn: SMTPEnvelopeDsn | null;
+    /** Position in the original envelope `to` value */
+    index: number;
+    /** The result entry this recipient fills in */
+    result: SMTPConnectionRecipientResult;
+}
+
+/**
+ * One MAIL FROM .. DATA unit of a message. Recipients whose effective RET differs can not
+ * share a transaction, so they are split into one of these each
+ * @internal
+ */
+interface SMTPConnectionPlannedTransaction {
+    /** RET parameter of the transaction, null when there is none */
+    ret: string | null;
+    /** ENVID parameter, shared by every transaction of the message */
+    envid: string | null;
+    recipients: SMTPConnectionPlannedRecipient[];
+    result: SMTPConnectionTransactionResult;
+}
+
+/**
+ * A transaction as it is being sent
+ * @internal
+ */
+interface SMTPConnectionActiveTransaction {
+    plan: SMTPConnectionPlannedTransaction;
+    pipelined: boolean;
+    /** Recipients still waiting for RCPT TO */
+    rcptQueue: SMTPConnectionPlannedRecipient[];
+    /** Recipients whose RCPT TO reply has not arrived yet */
+    recipientQueue: SMTPConnectionPlannedRecipient[];
+    accepted: SMTPConnectionPlannedRecipient[];
+    rejected: SMTPConnectionPlannedRecipient[];
+    rejectedErrors: NodemailerError[];
+    mailError?: NodemailerError | undefined;
+    /** The message stream the transaction is reading, so close() can stop it @internal */
+    messageStream?: Readable | false | undefined;
+    /** The last command sent in this transaction, used to name the step that decided its state @internal */
+    lastReply?: string | undefined;
+}
+
+/**
  * The envelope as tracked by the connection while a message is being sent. The from and to
  * values are normalized to strings and the recipient bookkeeping is added by _setEnvelope
  */
 export interface SMTPConnectionEnvelope extends SMTPEnvelope {
     from?: string | undefined;
     to?: string[] | undefined;
-    /** Recipients still waiting for RCPT TO */
+    /** Recipients still waiting for RCPT TO, the transaction currently being attempted @internal */
     rcptQueue: string[];
     /** Recipients the server rejected */
     rejected: string[];
@@ -266,6 +401,16 @@ export interface SMTPConnectionEnvelope extends SMTPEnvelope {
     pipelined?: boolean | undefined;
     /** The MAIL FROM failure of a pipelined envelope, reported once the DATA reply is in @internal */
     mailError?: NodemailerError | undefined;
+    /** The transactions to attempt, in order @internal */
+    transactions?: SMTPConnectionPlannedTransaction[] | undefined;
+    /** One result per original recipient, filled in as the transactions run @internal */
+    recipientResults?: SMTPConnectionRecipientResult[] | undefined;
+    /** DSN options the server could not be given @internal */
+    dsnSkipped?: SMTPConnectionDsnSkipped[] | undefined;
+    /** True when the server advertised DSN @internal */
+    dsnSupported?: boolean | undefined;
+    /** The transaction currently being attempted @internal */
+    activeTransaction?: SMTPConnectionActiveTransaction | false | undefined;
 }
 
 /**
@@ -292,7 +437,7 @@ export interface SMTPConnectionSendInfo extends SMTPConnectionEnvelopeInfo {
     messageTime: number;
     /** Size of the encoded message in bytes */
     messageSize: number;
-    /** Final server response for the message */
+    /** Final server response for the message, the last transaction that got a reply */
     response: string;
     /**
      * Message-ID the server gave the message, with angle brackets, when its final reply names
@@ -300,6 +445,22 @@ export interface SMTPConnectionSendInfo extends SMTPConnectionEnvelopeInfo {
      * the Message-ID header, so the delivered copy carries this id instead of messageId
      */
     serverMessageId?: string | undefined;
+    /**
+     * One result per SMTP transaction, in the order they were attempted. A message whose
+     * recipients use different RET values is delivered in several transactions; with a single
+     * RET there is one entry
+     */
+    transactions?: SMTPConnectionTransactionResult[] | undefined;
+    /**
+     * One result per original envelope recipient, in the order of the envelope `to` value.
+     * The same address listed twice, even with the same DSN settings, yields two entries
+     */
+    recipients?: SMTPConnectionRecipientResult[] | undefined;
+    /**
+     * DSN options that were not used because the server does not support DSN. Delivery itself
+     * went ahead without them
+     */
+    dsn?: SMTPConnectionDsnSkipped[] | undefined;
 }
 
 /**
@@ -335,8 +496,15 @@ export type SMTPConnectionConnectCallback = (err?: NodemailerError) => void;
  */
 interface SMTPConnectionPendingSend {
     callback: ResultCallback<SMTPConnectionSendInfo>;
-    stream: Readable | false;
+    /**
+     * The message to send: a stream, a Buffer, or a function that produces a fresh stream for
+     * each attempt. A message split into several transactions needs a stream per transaction,
+     * since the encoded bytes of one transaction are consumed by that transaction
+     */
+    stream: Readable | Buffer | string | (() => Readable) | false;
     onStreamError: (err: Error) => void;
+    /** When the DATA of the current transaction started, for the messageTime @internal */
+    messageStartedAt?: number | undefined;
 }
 
 /**
@@ -553,8 +721,6 @@ class SMTPConnection extends EventEmitter {
      * @internal
      */
     _responseActions: SMTPConnectionResponseAction[];
-    /** @internal */
-    _recipientQueue: string[];
 
     /**
      * Timer of the connection phase in progress: connecting, the greeting or a TLS upgrade
@@ -592,6 +758,21 @@ class SMTPConnection extends EventEmitter {
      * @internal
      */
     _pendingSend: SMTPConnectionPendingSend | false;
+
+    /** The message bytes of the first transaction, used again by every later transaction @internal */
+    _messageReplay: Buffer | string | false;
+    /** When the envelope of the current message started, for envelopeTime @internal */
+    _envelopeStartedAt: number;
+    /** When the DATA of the current message started, for messageTime @internal */
+    _messageStartedAt: number;
+    /** Size of the encoded message of the current message @internal */
+    _messageSize: number;
+    /** Final server reply for the message, the DATA reply of the last transaction that got one @internal */
+    _lastTransactionResponse: string | false;
+    /** True when some envelope address of the current message needs SMTPUTF8 @internal */
+    _envelopeUseSmtpUtf8: boolean;
+    /** The callback handed to _setEnvelope, called once the whole message is handled @internal */
+    _envelopeCallback: SMTPConnectionEnvelopeCallback | false;
 
     /**
      * Callback handed to connect(), cleared once the handshake finishes
@@ -735,7 +916,6 @@ class SMTPConnection extends EventEmitter {
         this._maxAllowedSize = 0;
 
         this._responseActions = [];
-        this._recipientQueue = [];
 
         this._phaseTimer = false;
 
@@ -747,6 +927,13 @@ class SMTPConnection extends EventEmitter {
 
         this._currentDataStream = false;
         this._pendingSend = false;
+        this._messageReplay = false;
+        this._envelopeStartedAt = 0;
+        this._messageStartedAt = 0;
+        this._messageSize = 0;
+        this._lastTransactionResponse = false;
+        this._envelopeUseSmtpUtf8 = false;
+        this._envelopeCallback = false;
         this._connectCallback = false;
 
         this._onSocketData = chunk => this._onData(chunk);
@@ -1065,15 +1252,29 @@ class SMTPConnection extends EventEmitter {
             this._currentDataStream = false;
         }
 
+        // The message stream of the transaction being attempted is released as well. An
+        // already ended stream is left as it was: the end of a piped source is what lets the
+        // DATA stream be flushed to the socket, and destroying it here would cut that short
+        const activeTransaction = this._envelope ? (this._envelope as SMTPConnectionEnvelope).activeTransaction : false;
+        if (activeTransaction && activeTransaction.messageStream && !activeTransaction.messageStream.readableEnded) {
+            try {
+                activeTransaction.messageStream.destroy();
+            } catch (_E) {
+                // ignore
+            }
+            activeTransaction.messageStream = false;
+        }
+
         // Detach from the message stream as well and release whatever it reads from, the message
         // can not be sent over this connection anymore. The listener is swapped for a no-op rather
         // than removed, a stream destroyed with an error would otherwise throw it as unhandled
         if (this._pendingSend) {
             const { stream, onStreamError } = this._pendingSend;
-            if (stream) {
-                stream.removeListener('error', onStreamError);
-                stream.on('error', TEARDOWN_NOOP);
-                stream.destroy();
+            const current = typeof stream === 'function' ? false : (stream as Readable | false);
+            if (current && typeof (current as Readable).removeListener === 'function') {
+                (current as Readable).removeListener('error', onStreamError);
+                (current as Readable).on('error', TEARDOWN_NOOP);
+                (current as Readable).destroy();
             }
             this._pendingSend = false;
         }
@@ -1292,11 +1493,14 @@ class SMTPConnection extends EventEmitter {
     /**
      * Sends a message
      *
-     * @param envelope Envelope object, {from: addr, to: [addr]}
-     * @param message String, Buffer or a Stream
+     * @param envelope Envelope object, {from: addr, to: [addr]}. A recipient may be an
+     *        {address, dsn} object, see SMTPEnvelopeAddress. Recipients whose effective RET
+     *        differs are delivered in separate SMTP transactions
+     * @param message String, Buffer or a Stream, or a function returning a fresh message stream
+     *        for each SMTP transaction (needed when the recipients split into several)
      * @param done Callback to return once sending is completed
      */
-    send(envelope: SMTPEnvelope, message: string | Buffer | Readable, done: SMTPConnectionSendCallback): void {
+    send(envelope: SMTPEnvelope, message: string | Buffer | Readable | (() => Readable), done: SMTPConnectionSendCallback): void {
         // ensure that the callback is only called once. The public callback type has a
         // required result, the error paths hand over the error alone
         let returned = false;
@@ -1329,60 +1533,35 @@ class SMTPConnection extends EventEmitter {
             return;
         }
 
+        const messageStream = typeof message === 'function' ? false : (message as Readable | Buffer | string);
         const pendingSend: SMTPConnectionPendingSend = {
             callback,
-            stream: false,
+            stream: message as Readable | Buffer | string | (() => Readable),
             onStreamError: err => callback(this._formatError(err, 'ESTREAM', false, 'API'))
         };
-        if (typeof (message as Readable).on === 'function') {
-            pendingSend.stream = message as Readable;
-            pendingSend.stream.on('error', pendingSend.onStreamError);
+        if (messageStream && typeof (messageStream as Readable).on === 'function') {
+            pendingSend.stream = messageStream as Readable;
+            (messageStream as Readable).on('error', pendingSend.onStreamError);
         }
         this._pendingSend = pendingSend;
 
-        const startTime = Date.now();
+        // _setEnvelope runs every transaction the recipients need and calls back once with the
+        // final result, or with an error that carries the per-transaction bookkeeping
         this._setEnvelope(envelope, (err, info) => {
             if (err) {
                 // the message is not going to be sent, release whatever the stream reads from
-                if (typeof (message as Readable).destroy === 'function') {
-                    (message as Readable).destroy();
+                const current = this._pendingSend ? this._pendingSend.stream : false;
+                if (current && typeof (current as Readable).destroy === 'function') {
+                    (current as Readable).destroy();
+                } else if (messageStream && typeof (messageStream as Readable).destroy === 'function') {
+                    (messageStream as Readable).destroy();
                 }
+                this._clearSendState();
 
                 return callback(err);
             }
-            const envelopeTime = Date.now();
-            const stream = this._createSendStream((err, str) => {
-                if (err) {
-                    return callback(err);
-                }
 
-                // the envelope info becomes the send result once the timings are on it
-                const result = info as SMTPConnectionSendInfo;
-                result.envelopeTime = envelopeTime - startTime;
-                result.messageTime = Date.now() - envelopeTime;
-                result.messageSize = stream.outByteCount;
-                result.response = str as string;
-
-                const serverMessageId = parseServerMessageId(result.response, this.options.host);
-                if (serverMessageId) {
-                    result.serverMessageId = serverMessageId;
-                }
-
-                // an LMTP server answers the message once per recipient, so recipients can be
-                // refused after the envelope info was built without any rejected errors on it
-                const rejectedErrors = (this._envelope as SMTPConnectionEnvelope | undefined)?.rejectedErrors;
-                if (!result.rejectedErrors && rejectedErrors && rejectedErrors.length) {
-                    result.rejectedErrors = rejectedErrors;
-                }
-
-                return callback(null, result);
-            });
-            if (typeof (message as Readable).pipe === 'function') {
-                (message as Readable).pipe(stream);
-            } else {
-                stream.write(message);
-                stream.end();
-            }
+            return callback(null, info as SMTPConnectionSendInfo);
         });
     }
 
@@ -1496,8 +1675,40 @@ class SMTPConnection extends EventEmitter {
         this._responseActions = [];
         this.close();
         if (pendingSend) {
-            pendingSend.callback((envelope && envelope.mailError) || this._formatError('Server closed the connection', 'ECONNECTION', str, 'CONN'));
+            // whatever was accepted before this point stays accepted; the rest is never attempted
+            const err = this._buildSendError((envelope && envelope.mailError) || this._formatError('Server closed the connection', 'ECONNECTION', str, 'CONN'));
+            this._clearSendState();
+            pendingSend.callback(err);
         }
+    }
+
+    /**
+     * Puts the bookkeeping of a failed send onto the error, so the caller sees per-recipient and
+     * per-transaction states even when the message as a whole failed
+     *
+     * @param err The error that ended the send
+     * @returns The same error, with the bookkeeping attached
+     * @internal
+     */
+    _buildSendError(err: NodemailerError): NodemailerError {
+        const envelope = this._envelope as SMTPConnectionEnvelope | false;
+        if (!envelope) {
+            return err;
+        }
+        if (envelope.transactions) {
+            err.transactions = envelope.transactions.map(transaction => transaction.result);
+        }
+        if (envelope.recipientResults) {
+            err.recipients = envelope.recipientResults;
+            err.rejected = envelope.recipientResults.filter(recipient => recipient.status === 'rejected').map(recipient => recipient.address);
+            err.rejectedErrors = envelope.recipientResults
+                .filter(recipient => recipient.status === 'rejected' && recipient.error)
+                .map(recipient => recipient.error as NodemailerError);
+        }
+        if (envelope.dsnSkipped?.length) {
+            err.dsn = envelope.dsnSkipped;
+        }
+        return err;
     }
 
     /**
@@ -1606,10 +1817,13 @@ class SMTPConnection extends EventEmitter {
         // close() forgets the send in flight, it is completed with this same error afterwards so
         // a late message stream error has nothing left to report
         const pendingSend = this._pendingSend;
+
         this.emit('error', err);
         this.close();
         if (pendingSend) {
-            pendingSend.callback(err);
+            const sendError = this._buildSendError(err);
+            this._clearSendState();
+            pendingSend.callback(sendError);
         }
     }
 
@@ -1968,15 +2182,19 @@ class SMTPConnection extends EventEmitter {
      * @internal
      */
     _setEnvelope(envelope: SMTPEnvelope | undefined, callback: SMTPConnectionEnvelopeCallback): void {
-        const args: string[] = [];
         let useSmtpUtf8 = false;
+        this._envelopeCallback = callback;
 
         this._envelope = (envelope || {}) as SMTPConnectionEnvelope;
         this._envelope.from = ((this._envelope.from && (this._envelope.from as SMTPEnvelopeAddress).address) || this._envelope.from || '').toString().trim();
 
-        this._envelope.to = ([] as Array<string | SMTPEnvelopeAddress>)
-            .concat((this._envelope.to as SMTPEnvelope['to']) || [])
-            .map(to => ((to && (to as SMTPEnvelopeAddress).address) || to || '').toString().trim());
+        // Recipient addresses and their own DSN values are read before `to` is replaced by the
+        // plain address list. Everything DSN related stays in the SMTP envelope, it is never
+        // written into a To, Cc or Bcc header
+        const recipientSource = (this._envelope.recipients as SMTPEnvelope['to']) || (this._envelope.to as SMTPEnvelope['to']);
+        const recipientInputs = ([] as Array<string | SMTPEnvelopeAddress>).concat(recipientSource || []);
+        const recipientAddresses = recipientInputs.map(to => ((to && (to as SMTPEnvelopeAddress).address) || to || '').toString().trim());
+        this._envelope.to = recipientAddresses;
 
         if (!this._envelope.to.length) {
             return callback(this._formatError('No recipients defined', 'EENVELOPE', false, 'API'));
@@ -2004,19 +2222,42 @@ class SMTPConnection extends EventEmitter {
             }
         }
 
-        // clone the recipients array for latter manipulation
-        this._envelope.rcptQueue = ([] as string[]).concat(this._envelope.to || []);
-        this._envelope.rejected = [];
-        this._envelope.rejectedErrors = [];
-        this._envelope.accepted = [];
-
+        // the envelope level DSN is validated once and is the fallback of every recipient
+        let envelopeDsn: SMTPEnvelopeDsn | null = null;
         if (this._envelope.dsn) {
             try {
-                this._envelope.dsn = this._setDsnEnvelope(this._envelope.dsn);
+                envelopeDsn = this._setDsnEnvelope(this._envelope.dsn);
             } catch (err: any) {
                 return callback(this._formatError('Invalid DSN ' + err.message, 'EENVELOPE', false, 'API'));
             }
+            this._envelope.dsn = envelopeDsn;
         }
+
+        // Every recipient gets an effective DSN: the fields it does not set itself are
+        // inherited from the envelope level DSN
+        const recipientDsns: SMTPConnectionRecipientDsn[] = [];
+        for (let i = 0; i < recipientInputs.length; i++) {
+            const input = recipientInputs[i];
+            const ownDsn = input && typeof input === 'object' ? (input as SMTPEnvelopeAddress).dsn : undefined;
+            try {
+                recipientDsns.push({
+                    dsn: this._mergeRecipientDsn(envelopeDsn, ownDsn || {}),
+                    ownDsn: ownDsn ? this._setDsnEnvelope(ownDsn) : null
+                });
+            } catch (err: any) {
+                const target = ownDsn ? 'Invalid DSN for ' + JSON.stringify(recipientAddresses[i]) + ': ' : 'Invalid DSN ';
+                return callback(this._formatError(target + err.message, 'EENVELOPE', false, 'API'));
+            }
+        }
+
+        this._envelope.rcptQueue = [];
+        this._envelope.rejected = [];
+        this._envelope.rejectedErrors = [];
+        this._envelope.accepted = [];
+        this._envelope.dsnSupported = this._supportedExtensions.includes('DSN');
+
+        // plan the transactions, one per distinct effective RET
+        this._envelope.transactions = this._planTransactions(recipientAddresses, recipientDsns);
 
         // RFC 8689: validate REQUIRETLS eligibility before queuing the MAIL FROM
         // response action, so a rejection here cannot leave an orphaned action in
@@ -2035,52 +2276,233 @@ class SMTPConnection extends EventEmitter {
         // replies in between, which saves two round trips for every message
         this._envelope.pipelined = this._supportedExtensions.includes('PIPELINING');
 
-        this._responseActions.push(str => {
-            this._actionMAIL(str, callback);
-        });
+        this._envelope.activeTransaction = false;
+        this._usingSmtpUtf8 = false;
+        this._using8BitMime = false;
+        this._envelopeStartedAt = Date.now();
+        this._envelopeUseSmtpUtf8 = useSmtpUtf8;
 
+        this._beginTransaction(0);
+    }
+
+    /**
+     * Splits the recipients into the SMTP transactions they have to be delivered in: one per
+     * distinct effective RET value, in the order of first appearance. A recipient without a
+     * DSN, and a server without DSN support, produce a single transaction without RET
+     *
+     * @param addresses Recipient addresses in envelope order
+     * @param dsns Effective DSN settings per recipient
+     * @returns The transactions to attempt
+     * @internal
+     */
+    _planTransactions(addresses: string[], dsns: SMTPConnectionRecipientDsn[]): SMTPConnectionPlannedTransaction[] {
+        const transactions: SMTPConnectionPlannedTransaction[] = [];
+        const byRet = new Map<string, SMTPConnectionPlannedTransaction>();
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+
+        envelope.recipientResults = [];
+        envelope.dsnSkipped = [];
+
+        // A server without DSN support is sent the message without any DSN parameters, and
+        // every option that was asked for is reported back as unused: the envelope level ones
+        // once, each recipient's own ones with that recipient
+        if (!envelope.dsnSupported) {
+            const envelopeOptions = envelope.dsn ? this._dsnOptionNames(envelope.dsn) : [];
+            if (envelopeOptions.length) {
+                envelope.dsnSkipped.push({
+                    scope: 'envelope',
+                    reason: 'unsupported',
+                    options: envelopeOptions
+                });
+            }
+        }
+
+        for (let i = 0; i < addresses.length; i++) {
+            const { dsn, ownDsn } = dsns[i];
+            const result: SMTPConnectionRecipientResult = {
+                address: addresses[i],
+                transaction: 0,
+                index: i,
+                status: 'pending'
+            };
+            envelope.recipientResults.push(result);
+
+            if (!envelope.dsnSupported && ownDsn) {
+                const options = this._dsnOptionNames(ownDsn);
+                if (options.length) {
+                    envelope.dsnSkipped.push({
+                        scope: 'recipient',
+                        recipient: addresses[i],
+                        reason: 'unsupported',
+                        options
+                    });
+                }
+            }
+
+            const ret = (envelope.dsnSupported ? dsn?.ret : null) || null;
+            const key = ret === null ? '' : ret;
+            let transaction = byRet.get(key);
+            if (!transaction) {
+                transaction = {
+                    ret,
+                    // ENVID names the message, not the recipient: it is the envelope level value
+                    envid: envelope.dsnSupported ? ((envelope.dsn as SMTPEnvelopeDsn | undefined)?.envid ?? null) : null,
+                    recipients: [],
+                    result: {
+                        ret,
+                        status: 'pending',
+                        recipients: []
+                    }
+                };
+                byRet.set(key, transaction);
+                transactions.push(transaction);
+            }
+            const plannedRecipient: SMTPConnectionPlannedRecipient = {
+                address: addresses[i],
+                dsn,
+                index: i,
+                result
+            };
+            transaction.recipients.push(plannedRecipient);
+            transaction.result.recipients.push(addresses[i]);
+            result.transaction = transactions.indexOf(transaction);
+        }
+
+        return transactions;
+    }
+
+    /**
+     * The DSN option names set in a value, for the report of options the server could not take
+     *
+     * @param dsn DSN settings
+     * @returns Names such as 'RET=FULL' or 'NOTIFY=SUCCESS'
+     * @internal
+     */
+    _dsnOptionNames(dsn: SMTPEnvelopeDsn): string[] {
+        const names: string[] = [];
+        if (dsn.ret) {
+            names.push('RET=' + dsn.ret);
+        }
+        if (dsn.notify) {
+            names.push('NOTIFY=' + dsn.notify);
+        }
+        if (dsn.orcpt) {
+            names.push('ORCPT=' + dsn.orcpt);
+        }
+        if (dsn.envid) {
+            names.push('ENVID=' + dsn.envid);
+        }
+        return names;
+    }
+
+    /**
+     * Merges a recipient's own DSN settings over the envelope level ones, validating the
+     * fields the recipient sets. An unset field inherits the envelope value
+     *
+     * @param base Envelope level DSN, may be null
+     * @param own The recipient's own DSN settings
+     * @returns The effective DSN of the recipient
+     * @internal
+     */
+    _mergeRecipientDsn(base: SMTPEnvelopeDsn | null, own: SMTPEnvelopeDsn): SMTPEnvelopeDsn {
+        const raw: SMTPEnvelopeDsn = Object.assign({}, base || {});
+        const defined = (key: keyof SMTPEnvelopeDsn) => own[key] !== undefined && own[key] !== null;
+        if (defined('ret') || defined('return')) {
+            raw.ret = own.ret;
+            raw.return = own.return;
+        }
+        if (defined('envid') || defined('id')) {
+            raw.envid = own.envid;
+            raw.id = own.id;
+        }
+        if (defined('notify')) {
+            raw.notify = own.notify;
+        }
+        if (defined('recipient') || defined('orcpt')) {
+            raw.recipient = own.recipient;
+            raw.orcpt = own.orcpt;
+        }
+        return this._setDsnEnvelope(raw);
+    }
+
+    /**
+     * Opens the transaction at the given position: sends MAIL FROM, then either waits for its
+     * reply before sending the RCPT TO commands one by one, or with PIPELINING sends every
+     * RCPT TO and DATA at once
+     *
+     * @param index Position of the transaction in the planned list
+     * @internal
+     */
+    _beginTransaction(index: number): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const transactions = envelope.transactions || [];
+        if (index >= transactions.length) {
+            return this._finishSend();
+        }
+        // a connection that was closed or destroyed meanwhile can not carry more transactions
+        if (this._destroyed || this._closing) {
+            return;
+        }
+
+        const plan = transactions[index];
+        const active: SMTPConnectionActiveTransaction = {
+            plan,
+            pipelined: !!envelope.pipelined,
+            rcptQueue: plan.recipients.slice(),
+            recipientQueue: [],
+            accepted: [],
+            rejected: [],
+            rejectedErrors: []
+        };
+        envelope.activeTransaction = active;
+        envelope.accepted = [];
+        envelope.rejected = [];
+        envelope.rejectedErrors = [];
+        envelope.rcptQueue = active.rcptQueue.map(recipient => recipient.address);
+        envelope.mailError = undefined;
+
+        const args: string[] = [];
         // If the server supports SMTPUTF8 and the envelope includes an internationalized
         // email address then append SMTPUTF8 keyword to the MAIL FROM command
-        if (useSmtpUtf8 && this._supportedExtensions.includes('SMTPUTF8')) {
+        if (this._envelopeUseSmtpUtf8 && this._supportedExtensions.includes('SMTPUTF8')) {
             args.push('SMTPUTF8');
             this._usingSmtpUtf8 = true;
         }
-
         // If the server supports 8BITMIME and the message might contain non-ascii bytes
         // then append the 8BITMIME keyword to the MAIL FROM command
-        if (this._envelope.use8BitMime && this._supportedExtensions.includes('8BITMIME')) {
+        if (envelope.use8BitMime && this._supportedExtensions.includes('8BITMIME')) {
             args.push('BODY=8BITMIME');
             this._using8BitMime = true;
         }
-
-        if (this._envelope.size && this._supportedExtensions.includes('SIZE')) {
-            const sizeValue = Number(this._envelope.size) || 0;
+        if (envelope.size && this._supportedExtensions.includes('SIZE')) {
+            const sizeValue = Number(envelope.size) || 0;
             if (sizeValue > 0) {
                 args.push('SIZE=' + sizeValue);
             }
         }
 
-        // If the server supports DSN and the envelope includes an DSN prop
-        // then append DSN params to the MAIL FROM command
-        if (this._envelope.dsn && this._supportedExtensions.includes('DSN')) {
-            if (this._envelope.dsn.ret) {
-                args.push('RET=' + shared.encodeXText(this._envelope.dsn.ret));
-            }
-            if (this._envelope.dsn.envid) {
-                args.push('ENVID=' + shared.encodeXText(this._envelope.dsn.envid));
-            }
+        // RET belongs to MAIL FROM and decides which transaction a recipient is in. ENVID
+        // belongs to the message and is sent with every one of its transactions
+        if (envelope.dsnSupported && plan.ret) {
+            args.push('RET=' + shared.encodeXText(plan.ret));
+        }
+        if (envelope.dsnSupported && plan.envid) {
+            args.push('ENVID=' + shared.encodeXText(plan.envid));
         }
 
         // RFC 8689: append the REQUIRETLS keyword to MAIL FROM. Eligibility
         // (TLS connection + server support) was already validated above, before
         // the response action was queued.
-        if (this._envelope.requireTLSExtensionEnabled) {
+        if (envelope.requireTLSExtensionEnabled) {
             args.push('REQUIRETLS');
         }
 
-        const mailFrom = 'MAIL FROM:<' + this._envelope.from + '>' + (args.length ? ' ' + args.join(' ') : '');
-        this._recipientQueue = [];
-        if (!this._envelope.pipelined) {
+        const mailFrom = 'MAIL FROM:<' + envelope.from + '>' + (args.length ? ' ' + args.join(' ') : '');
+        active.lastReply = mailFrom;
+
+        this._responseActions.push(str => this._actionMAIL(str, active));
+
+        if (!active.pipelined) {
             this._sendCommand(mailFrom);
             return;
         }
@@ -2089,29 +2511,412 @@ class SMTPConnection extends EventEmitter {
         const socket = this._socket as net.Socket;
         socket.cork();
         this._sendCommand(mailFrom);
-        while (this._envelope.rcptQueue.length) {
-            this._sendRcpt(this._envelope.rcptQueue.shift() as string, callback);
+        while (active.rcptQueue.length) {
+            this._sendRcpt(active.rcptQueue.shift() as SMTPConnectionPlannedRecipient, active);
         }
-        this._responseActions.push(str => {
-            this._actionDATA(str, callback);
-        });
+        this._responseActions.push(str => this._actionDATA(str, active));
         this._sendCommand('DATA');
         socket.uncork();
     }
 
     /**
-     * Sends RCPT TO for a recipient and queues the handler for the reply
+     * Ends the current transaction with the given state and moves on to the next one. An
+     * already accepted transaction is never re-sent: the next transaction starts only once
+     * the DATA of the current one is fully answered
      *
-     * @param recipient Recipient address
-     * @param callback Callback to run once the envelope is processed
+     * @param active The transaction that ended
+     * @param status State it reached
+     * @param err Error that ended it, when there was one
+     * @param response Server reply that decided its state
      * @internal
      */
-    _sendRcpt(recipient: string, callback: SMTPConnectionEnvelopeCallback): void {
-        this._recipientQueue.push(recipient);
-        this._responseActions.push(str => {
-            this._actionRCPT(str, callback);
+    _completeTransaction(active: SMTPConnectionActiveTransaction, status: 'rejected' | 'failed' | 'accepted', err?: NodemailerError, response?: string): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const plan = active.plan;
+
+        plan.result.status = status;
+        if (response && !active.mailError) {
+            plan.result.response = response;
+        }
+        if (err) {
+            plan.result.error = err;
+            if (status === 'rejected' && !err.command) {
+                err.command = active.lastReply;
+            }
+        }
+        if (active.mailError) {
+            plan.result.response = active.mailError.response;
+        }
+
+        for (const recipient of plan.recipients) {
+            const rejection = active.rejectedErrors.find(rejectedError => rejectedError.recipient === recipient.address);
+
+            if (status === 'accepted') {
+                // a recipient refused at RCPT time stays rejected when the rest of its
+                // transaction went through, and a recipient an LMTP server refused per
+                // recipient keeps that state as well
+                if (recipient.result.status === 'failed') {
+                    continue;
+                }
+                if (rejection) {
+                    recipient.result.status = 'rejected';
+                    recipient.result.response = rejection.response;
+                    recipient.result.error = rejection;
+                    continue;
+                }
+                recipient.result.status = 'accepted';
+                if (response) {
+                    recipient.result.response = response;
+                }
+                continue;
+            }
+
+            if (status === 'rejected') {
+                recipient.result.status = 'rejected';
+                if (active.mailError) {
+                    // MAIL FROM was refused: every RCPT TO of the transaction went unanswered
+                    recipient.result.response = active.mailError.response;
+                    recipient.result.error = active.mailError;
+                } else {
+                    recipient.result.response = rejection?.response || response;
+                    recipient.result.error = rejection || err;
+                }
+            } else {
+                // DATA was refused: the recipients were taken at RCPT time but the message did
+                // not go through
+                recipient.result.status = 'failed';
+                recipient.result.response = response;
+                recipient.result.error = err || this._formatError('Message failed', 'EMESSAGE', response, 'DATA');
+            }
+        }
+
+        // the transaction is over, the connection is between transactions again
+        envelope.activeTransaction = false;
+        envelope.rcptQueue = [];
+        envelope.rejected = [];
+        envelope.rejectedErrors = [];
+        envelope.accepted = [];
+
+        // A failed DATA ends the delivery of this message, and so does a refused MAIL FROM: the
+        // sender is the same for every group, so a later one would be refused in the same way.
+        // Whatever groups were not attempted yet stay pending, and nothing is sent again. A
+        // transaction whose every RCPT TO was refused affects only itself, a later group can
+        // still reach its recipients
+        if (status === 'failed' || (status === 'rejected' && active.mailError)) {
+            return this._finishSend();
+        }
+
+        this._advanceTransaction();
+    }
+
+    /**
+     * Starts the next planned transaction, or ends the send once there is none left
+     * @internal
+     */
+    _advanceTransaction(): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const transactions = envelope.transactions || [];
+        const next = transactions.findIndex(transaction => transaction.result.status === 'pending');
+        if (next < 0) {
+            return this._finishSend();
+        }
+        this._beginTransaction(next);
+    }
+
+    /**
+     * Builds the error for a transaction the server took no recipient for
+     *
+     * @param active The transaction
+     * @param str The reply being handled
+     * @internal
+     */
+    _allRecipientsRejectedError(active: SMTPConnectionActiveTransaction, str?: string): NodemailerError {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        // report a temporary rejection when there is one, taking the last reply would mark the
+        // whole message as permanently failed although some recipients were only deferred
+        const deferred = active.rejectedErrors.find(rejectedErr => rejectedErr.responseCode && rejectedErr.responseCode < 500);
+        const lastRejected = active.rejectedErrors[active.rejectedErrors.length - 1];
+        const reply = deferred?.response ?? (active.pipelined && lastRejected ? lastRejected.response : str) ?? '';
+        const err = this._formatError("Can't send mail - all recipients were rejected", 'EENVELOPE', reply, 'RCPT TO');
+        err.rejected = active.rejected.map(recipient => recipient.address);
+        err.rejectedErrors = active.rejectedErrors;
+        envelope.rejected = err.rejected;
+        envelope.rejectedErrors = active.rejectedErrors;
+        return err;
+    }
+
+    /**
+     * Starts the DATA phase of a transaction whose RCPT TO commands were accepted
+     * @param active The transaction
+     * @internal
+     */
+    _startData(active: SMTPConnectionActiveTransaction): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        envelope.accepted = active.accepted.map(recipient => recipient.address);
+        envelope.rejected = active.rejected.map(recipient => recipient.address);
+        envelope.rejectedErrors = active.rejectedErrors.slice();
+
+        this._messageStartedAt = Date.now();
+
+        const dataStream = this._createSendStream(active, (err, str) => {
+            if (err) {
+                return this._completeTransaction(active, 'failed', err, err.response);
+            }
+            this._lastTransactionResponse = str as string;
+            this._messageSize = dataStream.outByteCount;
+            active.plan.result.response = str as string;
+            return this._completeTransaction(active, 'accepted', undefined, str as string);
         });
-        this._sendCommand('RCPT TO:<' + recipient + '>' + this._getDsnRcptToArgs());
+
+        this._feedMessage(dataStream, active);
+    }
+
+    /**
+     * Gets the raw message for a DATA phase. The first transaction uses the message handed to
+     * send(), later transactions replay the bytes captured from that one (or a fresh stream if
+     * the caller passed a factory), so every transaction sends exactly the same message
+     *
+     * @returns The message source
+     * @internal
+     */
+    _getMessageSource(): Readable | Buffer | string | false {
+        const pending = this._pendingSend;
+        if (!pending) {
+            return false;
+        }
+        if (this._messageReplay) {
+            return this._messageReplay;
+        }
+        if (typeof pending.stream === 'function') {
+            return (pending.stream as () => Readable)();
+        }
+        return pending.stream as Readable | Buffer | string | false;
+    }
+
+    /**
+     * Pipes the message source into the DATA stream of the current transaction and captures the
+     * bytes when they are needed again for a later transaction
+     *
+     * @param dataStream DATA stream of the transaction
+     * @param active Transaction that reads the message
+     * @internal
+     */
+    _feedMessage(dataStream: DataStream, active: SMTPConnectionActiveTransaction): void {
+        const pending = this._pendingSend;
+        if (!pending) {
+            dataStream.destroy(this._formatError('Message stream is not available anymore', 'ESTREAM', false, 'API'));
+            return;
+        }
+
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        // The first transaction captures the exact encoded bytes when another transaction still
+        // follows, and every later transaction replays that copy. This keeps one logical message
+        // byte-identical across its transactions and makes one-time readable content, such as an
+        // attachment stream, usable for all of them. A message delivered in a single transaction
+        // is never buffered in memory. A message the server may refuse is still captured, so a
+        // later group can be given the same bytes even when the first group failed
+        const remaining = (envelope.transactions || []).filter(transaction => transaction.result.status === 'pending').length;
+        // the transaction being sent is still pending at this point, so more than one pending
+        // transaction means this one is not the last
+        const capture = !this._messageReplay && remaining > 1;
+
+        const source = this._getMessageSource();
+        if (!source) {
+            dataStream.destroy(this._formatError('Message stream is not available anymore', 'ESTREAM', false, 'API'));
+            return;
+        }
+
+        const onSourceError = (err: Error) => {
+            dataStream.destroy(err);
+        };
+
+        if (typeof (source as Readable).pipe !== 'function') {
+            if (capture) {
+                this._messageReplay = source as Buffer | string;
+            }
+            dataStream.write(source as Buffer | string);
+            dataStream.end();
+            return;
+        }
+
+        const stream = source as Readable;
+        active.messageStream = stream;
+        stream.on('error', onSourceError);
+
+        if (capture) {
+            const chunks: Buffer[] = [];
+            const captureData = (chunk: Buffer | string) => {
+                chunks.push(Buffer.isBuffer(chunk) ? Buffer.from(chunk) : Buffer.from(chunk, 'utf8'));
+            };
+            const captureEnd = () => {
+                this._messageReplay = Buffer.concat(chunks);
+            };
+            stream.on('data', captureData);
+            stream.once('end', captureEnd);
+            dataStream.once('close', () => {
+                stream.removeListener('data', captureData);
+                stream.removeListener('end', captureEnd);
+            });
+        }
+
+        stream.once('end', () => stream.removeListener('error', onSourceError));
+        stream.pipe(dataStream);
+    }
+
+    /**
+     * Resets the per-message state after a send finished, so a connection that stays open for
+     * another message starts clean
+     * @internal
+     */
+    _clearSendState(): void {
+        this._messageReplay = false;
+        this._envelopeCallback = false;
+        this._envelopeStartedAt = 0;
+        this._messageStartedAt = 0;
+        this._messageSize = 0;
+        this._lastTransactionResponse = false;
+        this._envelopeUseSmtpUtf8 = false;
+    }
+
+    /**
+     * Finishes the send once every transaction reached a final state and hands the result to the
+     * callback of send()
+     * @internal
+     */
+    _finishSend(): void {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const callback = this._envelopeCallback;
+        if (!callback) {
+            return;
+        }
+        this._envelopeCallback = false;
+
+        const accepted: string[] = [];
+        const rejected: string[] = [];
+        const rejectedErrors: NodemailerError[] = [];
+        for (const recipient of envelope.recipientResults || []) {
+            if (recipient.status === 'accepted') {
+                accepted.push(recipient.address);
+            } else if (recipient.status === 'rejected') {
+                rejected.push(recipient.address);
+                if (recipient.error) {
+                    rejectedErrors.push(recipient.error);
+                }
+            }
+        }
+
+        const result: SMTPConnectionSendInfo = {
+            accepted,
+            rejected,
+            envelopeTime: Date.now() - this._envelopeStartedAt,
+            messageTime: Date.now() - (this._messageStartedAt || this._envelopeStartedAt),
+            messageSize: this._messageSize,
+            response: this._lastTransactionResponse || ''
+        };
+        if (this._ehloLines && this._ehloLines.length) {
+            result.ehlo = this._ehloLines;
+        }
+        if (rejectedErrors.length) {
+            result.rejectedErrors = rejectedErrors;
+        }
+
+        const transactions: SMTPConnectionTransactionResult[] = (envelope.transactions || []).map(transaction => {
+            const transactionResult = transaction.result;
+            if (transactionResult.status === 'accepted') {
+                const acceptedInTransaction = transaction.recipients.filter(recipient => recipient.result.status === 'accepted');
+                if (acceptedInTransaction.length) {
+                    transactionResult.response = acceptedInTransaction[acceptedInTransaction.length - 1].result.response || transactionResult.response;
+                }
+            }
+            return transactionResult;
+        });
+        result.transactions = transactions;
+        result.recipients = envelope.recipientResults;
+        if (envelope.dsnSkipped?.length) {
+            result.dsn = envelope.dsnSkipped;
+        }
+
+        const anyAccepted = transactions.some(transaction => transaction.status === 'accepted');
+        const anyFailed = transactions.some(transaction => transaction.status === 'failed');
+        // A failing DATA refuses the message for that group; even when an earlier group went
+        // out, the message as a whole did not reach every recipient, so the send reports the
+        // failure. The per-transaction and per-recipient bookkeeping stays on the error
+        if (anyAccepted && !anyFailed) {
+            result.response = this._lastTransactionResponse || result.response;
+            const serverMessageId = parseServerMessageId(result.response, this.options.host);
+            if (serverMessageId) {
+                result.serverMessageId = serverMessageId;
+            }
+            this._clearSendState();
+            return callback(null, result);
+        }
+
+        // nothing went through: report an error, with the per-transaction and per-recipient
+        // bookkeeping still on it so the caller can see which group failed and how
+        const failedTransaction = transactions.find(transaction => transaction.status === 'failed');
+        const errorOptions: (NodemailerError | null | undefined)[] = [];
+        if (failedTransaction?.error) {
+            errorOptions.push(failedTransaction.error);
+        }
+        for (const transaction of transactions) {
+            if (transaction.status === 'rejected' && transaction.error) {
+                errorOptions.push(transaction.error);
+            }
+        }
+        const firstError = errorOptions.find((candidate): candidate is NodemailerError => !!candidate);
+        // a fresh error object, so the per-transaction error stays the reason of that one
+        // transaction and does not grow a reference cycle through the bookkeeping
+        const err = this._formatError(
+            firstError ? firstError.message.replace(/: .*$/s, '') : 'Message failed',
+            firstError?.code || 'EMESSAGE',
+            firstError?.response,
+            firstError?.command
+        );
+        err.transactions = transactions;
+        err.recipients = envelope.recipientResults;
+        err.rejected = rejected;
+        err.rejectedErrors = rejectedErrors;
+        if (envelope.dsnSkipped?.length) {
+            err.dsn = envelope.dsnSkipped;
+        }
+        this._clearSendState();
+        return callback(err);
+    }
+
+    /**
+     * Sends RCPT TO for a recipient of an active transaction and queues the handler for the reply
+     *
+     * @param recipient Planned recipient
+     * @param active The transaction it belongs to
+     * @internal
+     */
+    _sendRcpt(recipient: SMTPConnectionPlannedRecipient, active: SMTPConnectionActiveTransaction): void {
+        active.recipientQueue.push(recipient);
+        this._responseActions.push(str => {
+            this._actionRCPT(str, active);
+        });
+        this._sendCommand('RCPT TO:<' + recipient.address + '>' + this._getDsnRcptToArgs(recipient.dsn));
+    }
+
+    /**
+     * NOTIFY and ORCPT of a recipient. A server without DSN support gets neither
+     *
+     * @param dsn Effective DSN settings of the recipient, null when it has none
+     * @returns The RCPT TO parameters, including the leading space, or an empty string
+     * @internal
+     */
+    _getDsnRcptToArgs(dsn: SMTPEnvelopeDsn | null): string {
+        const envelope = this._envelope as SMTPConnectionEnvelope;
+        const args: string[] = [];
+        if (dsn && envelope.dsnSupported) {
+            if (dsn.notify) {
+                args.push('NOTIFY=' + shared.encodeXText(dsn.notify as string));
+            }
+            if (dsn.orcpt) {
+                args.push('ORCPT=' + shared.encodeXText(dsn.orcpt as string));
+            }
+        }
+        return args.length ? ' ' + args.join(' ') : '';
     }
 
     /** @internal */
@@ -2164,32 +2969,13 @@ class SMTPConnection extends EventEmitter {
     }
 
     /** @internal */
-    _getDsnRcptToArgs(): string {
-        const envelope = this._envelope as SMTPConnectionEnvelope;
-        const args: string[] = [];
-        // If the server supports DSN and the envelope includes an DSN prop
-        // then append DSN params to the RCPT TO command
-        if (envelope.dsn && this._supportedExtensions.includes('DSN')) {
-            if (envelope.dsn.notify) {
-                args.push('NOTIFY=' + shared.encodeXText(envelope.dsn.notify as string));
-            }
-            if (envelope.dsn.orcpt) {
-                args.push('ORCPT=' + shared.encodeXText(envelope.dsn.orcpt as string));
-            }
-        }
-        return args.length ? ' ' + args.join(' ') : '';
-    }
-
-    /** @internal */
-    _createSendStream(callback: SMTPConnectionResponseCallback): DataStream {
-        const envelope = this._envelope as SMTPConnectionEnvelope;
+    _createSendStream(active: SMTPConnectionActiveTransaction, callback: SMTPConnectionResponseCallback): DataStream {
         const dataStream = new DataStream();
-
         if (this.options.lmtp) {
-            envelope.accepted.forEach((recipient, i) => {
-                const final = i === envelope.accepted.length - 1;
+            active.accepted.forEach((recipient, i) => {
+                const final = i === active.accepted.length - 1;
                 this._responseActions.push(str => {
-                    this._actionLMTPStream(recipient, final, str, callback);
+                    this._actionLMTPStream(recipient.address, final, str, callback);
                 });
             });
         } else {
@@ -2645,172 +3431,142 @@ class SMTPConnection extends EventEmitter {
     }
 
     /**
-     * Handle response for a MAIL FROM: command
+     * Handle response for a MAIL FROM: command of the active transaction
      *
      * @param str Message from the server
-     * @param callback Callback to run once the envelope is processed
+     * @param active The transaction it belongs to
      * @internal
      */
-    _actionMAIL(str: string, callback: SMTPConnectionEnvelopeCallback): void {
+    _actionMAIL(str: string, active: SMTPConnectionActiveTransaction): void {
         const envelope = this._envelope as SMTPConnectionEnvelope;
+        active.lastReply = 'MAIL FROM';
         if (Number(str.charAt(0)) !== 2) {
             const message =
                 this._usingSmtpUtf8 && /^550 /.test(str) && /[\x80-\uFFFF]/.test(envelope.from as string)
                     ? 'Internationalized mailbox name not allowed'
                     : 'Mail command failed';
-            envelope.mailError = this._formatError(message, 'EENVELOPE', str, 'MAIL FROM');
+            active.mailError = this._formatError(message, 'EENVELOPE', str, 'MAIL FROM');
+            envelope.mailError = active.mailError;
         }
 
-        this._advanceEnvelope(str, callback);
+        this._advanceEnvelope(str, active);
     }
 
     /**
-     * Handle response for a RCPT TO: command
+     * Handle response for a RCPT TO: command of an active transaction
      *
      * @param str Message from the server
-     * @param callback Callback to run once the envelope is processed
+     * @param active The transaction it belongs to
      * @internal
      */
-    _actionRCPT(str: string, callback: SMTPConnectionEnvelopeCallback): void {
+    _actionRCPT(str: string, active: SMTPConnectionActiveTransaction): void {
         const envelope = this._envelope as SMTPConnectionEnvelope;
-        let err: NodemailerError;
-        const curRecipient = this._recipientQueue.shift() as string;
+        active.lastReply = 'RCPT TO';
+        const recipient = active.recipientQueue.shift() as SMTPConnectionPlannedRecipient;
         if (Number(str.charAt(0)) !== 2) {
             // this is a soft error
             const message =
-                this._usingSmtpUtf8 && /^553 /.test(str) && /[\x80-\uFFFF]/.test(curRecipient)
+                this._usingSmtpUtf8 && /^553 /.test(str) && /[\x80-\uFFFF]/.test(recipient.address)
                     ? 'Internationalized mailbox name not allowed'
                     : 'Recipient command failed';
-            envelope.rejected.push(curRecipient);
+            active.rejected.push(recipient);
             // store error for the failed recipient
-            err = this._formatError(message, 'EENVELOPE', str, 'RCPT TO');
-            err.recipient = curRecipient;
+            const err = this._formatError(message, 'EENVELOPE', str, 'RCPT TO');
+            err.recipient = recipient.address;
+            active.rejectedErrors.push(err);
+            envelope.rejected.push(recipient.address);
             envelope.rejectedErrors.push(err);
+            envelope.rcptQueue = active.rcptQueue.map(queued => queued.address);
         } else {
-            envelope.accepted.push(curRecipient);
+            active.accepted.push(recipient);
+            envelope.accepted.push(recipient.address);
+            envelope.rcptQueue = active.rcptQueue.map(queued => queued.address);
         }
 
-        this._advanceEnvelope(str, callback);
+        this._advanceEnvelope(str, active);
     }
 
     /**
-     * Moves the envelope on after a reply to MAIL FROM or RCPT TO. A pipelined envelope sent every
-     * command at once and is decided by the reply to DATA. Otherwise the commands go one at a
-     * time: the next recipient, or once every reply is in, DATA or the error that ends the message
+     * Moves a transaction on after a reply to MAIL FROM or RCPT TO. A pipelined transaction sent
+     * every command at once and is decided by the reply to DATA. Otherwise the commands go one at
+     * a time: the next recipient, or once every reply is in, DATA or the error that ends it
      *
      * @param str The reply that was handled
-     * @param callback Callback to run once the envelope is processed
+     * @param active The transaction
      * @internal
      */
-    _advanceEnvelope(str: string, callback: SMTPConnectionEnvelopeCallback): void {
-        const envelope = this._envelope as SMTPConnectionEnvelope;
-        if (envelope.pipelined) {
+    _advanceEnvelope(str: string, active: SMTPConnectionActiveTransaction): void {
+        if (active.pipelined) {
             return;
         }
 
-        if (envelope.mailError) {
-            return callback(envelope.mailError);
+        if (active.mailError) {
+            return this._completeTransaction(active, 'rejected', active.mailError, str);
         }
 
-        if (envelope.rcptQueue.length) {
-            return this._sendRcpt(envelope.rcptQueue.shift() as string, callback);
+        if (active.rcptQueue.length) {
+            return this._sendRcpt(active.rcptQueue.shift() as SMTPConnectionPlannedRecipient, active);
         }
 
-        if (this._recipientQueue.length) {
+        if (active.recipientQueue.length) {
             // replies still to come
             return;
         }
 
-        const err = this._envelopeError(str);
-        if (err) {
-            return callback(err);
+        if (!active.accepted.length) {
+            return this._completeTransaction(active, 'rejected', this._allRecipientsRejectedError(active, str), str);
         }
-        this._responseActions.push(str => {
-            this._actionDATA(str, callback);
-        });
+
+        this._responseActions.push(str => this._actionDATA(str, active));
         this._sendCommand('DATA');
     }
 
     /**
-     * Decides how the envelope went once every reply to MAIL FROM and RCPT TO is in. Called after
-     * the last RCPT TO reply, or with PIPELINING on the reply to the DATA command sent along
-     *
-     * @param str The reply being handled
-     * @returns The error to fail the message with, or null when DATA can go ahead
-     * @internal
-     */
-    _envelopeError(str: string): NodemailerError | null {
-        const envelope = this._envelope as SMTPConnectionEnvelope;
-        if (envelope.mailError) {
-            return envelope.mailError;
-        }
-        if (envelope.accepted.length) {
-            return null;
-        }
-        // report a temporary rejection when there is one, taking the last reply would mark the
-        // whole message as permanently failed although some recipients were only deferred
-        const deferred = envelope.rejectedErrors.find(rejectedErr => rejectedErr.responseCode && rejectedErr.responseCode < 500);
-        const lastRejected = envelope.rejectedErrors[envelope.rejectedErrors.length - 1];
-        const reply = deferred?.response ?? (envelope.pipelined && lastRejected ? lastRejected.response : str);
-        // every recipient was rejected
-        const err = this._formatError("Can't send mail - all recipients were rejected", 'EENVELOPE', reply as string, 'RCPT TO');
-        err.rejected = envelope.rejected;
-        err.rejectedErrors = envelope.rejectedErrors;
-        return err;
-    }
-
-    /**
-     * Handle response for a DATA command
+     * Handle response for a DATA command of a transaction
      *
      * @param str Message from the server
-     * @param callback Callback to run once the envelope is processed
+     * @param active The transaction
      * @internal
      */
-    _actionDATA(str: string, callback: SMTPConnectionEnvelopeCallback): void {
+    _actionDATA(str: string, active: SMTPConnectionActiveTransaction): void {
         const envelope = this._envelope as SMTPConnectionEnvelope;
+        active.lastReply = 'DATA';
 
-        if (envelope.pipelined) {
-            const err = this._envelopeError(str);
+        if (active.pipelined) {
+            let err: NodemailerError | null = null;
+            if (active.mailError) {
+                err = active.mailError;
+            } else if (!active.accepted.length) {
+                err = this._allRecipientsRejectedError(active, str);
+            }
+
             if (err) {
                 if (/^3/.test(str)) {
-                    if (envelope.mailError) {
+                    if (active.mailError) {
                         // A server that refused the sender has no transaction to end, one that
                         // took DATA anyway can not be trusted with an empty message either.
                         // Drop the connection instead of answering it
                         this.close();
-                        return callback(err);
+                        return this._completeTransaction(active, 'rejected', err, str);
                     }
                     // A server must refuse DATA without an accepted recipient, this one took it
                     // anyway. End the empty message, it has nobody to go to, so the session
                     // stays usable
-                    this._responseActions.push(() => callback(err));
+                    this._responseActions.push(() => this._completeTransaction(active, 'rejected', err, str));
                     this._sendCommand('.');
                     return;
                 }
-                return callback(err);
+                return this._completeTransaction(active, 'rejected', err, str);
             }
         }
 
         // response should be 354 but according to this issue https://github.com/eleith/emailjs/issues/24
         // some servers might use 250 instead, so lets check for 2 or 3 as the first digit
         if (!/^[23]/.test(str)) {
-            return callback(this._formatError('Data command failed', 'EENVELOPE', str, 'DATA'));
+            return this._completeTransaction(active, 'failed', this._formatError('Data command failed', 'EENVELOPE', str, 'DATA'), str);
         }
 
-        const response: SMTPConnectionEnvelopeInfo = {
-            accepted: envelope.accepted as string[],
-            rejected: envelope.rejected as string[]
-        };
-
-        if (this._ehloLines && this._ehloLines.length) {
-            response.ehlo = this._ehloLines;
-        }
-
-        if (envelope.rejectedErrors.length) {
-            response.rejectedErrors = envelope.rejectedErrors;
-        }
-
-        callback(null, response);
+        this._startData(active);
     }
 
     /**
@@ -2841,16 +3597,27 @@ class SMTPConnection extends EventEmitter {
      */
     _actionLMTPStream(recipient: string, final: boolean, str: string, callback: SMTPConnectionResponseCallback): void {
         const envelope = this._envelope as SMTPConnectionEnvelope;
-        let err: NodemailerError;
+        const active = envelope.activeTransaction as SMTPConnectionActiveTransaction | false;
         if (Number(str.charAt(0)) !== 2) {
-            // Message failed
-            err = this._formatError('Message failed for recipient ' + recipient, 'EMESSAGE', str, 'DATA');
+            // Message failed for this one recipient
+            const err = this._formatError('Message failed for recipient ' + recipient, 'EMESSAGE', str, 'DATA');
             err.recipient = recipient;
             envelope.rejected.push(recipient);
             envelope.rejectedErrors.push(err);
             for (let i = 0, len = envelope.accepted.length; i < len; i++) {
                 if (envelope.accepted[i] === recipient) {
                     envelope.accepted.splice(i, 1);
+                }
+            }
+            if (active) {
+                const planned = active.accepted.find(candidate => candidate.address === recipient);
+                if (planned) {
+                    active.accepted.splice(active.accepted.indexOf(planned), 1);
+                    active.rejected.push(planned);
+                    active.rejectedErrors.push(err);
+                    planned.result.status = 'failed';
+                    planned.result.response = str;
+                    planned.result.error = err;
                 }
             }
         }
