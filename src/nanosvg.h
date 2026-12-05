@@ -103,7 +103,8 @@ enum NSVGfillRule {
 };
 
 enum NSVGflags {
-	NSVG_FLAGS_VISIBLE = 0x01
+	NSVG_FLAGS_VISIBLE = 0x01,
+	NSVG_FLAGS_IMAGE = 0x02
 };
 
 enum NSVGpaintOrder {
@@ -162,15 +163,31 @@ typedef struct NSVGshape
 	char fillGradient[64];		// Optional 'id' of fill gradient
 	char strokeGradient[64];	// Optional 'id' of stroke gradient
 	float xform[6];				// Root transformation for fill/stroke gradient
+	int drawOrder;				// Document order for interleaving with images.
 	NSVGpath* paths;			// Linked list of paths in the image.
 	struct NSVGshape* next;		// Pointer to next shape, or NULL if last element.
 } NSVGshape;
+
+typedef struct NSVGimageNode
+{
+	char* href;					// Referenced image href (never opened by the parser).
+	float x, y, width, height;	// Placement rectangle in local SVG user coordinates.
+	float xform[6];				// Local image coords -> raster image units (viewBox applied).
+	float opacity;				// Opacity of the image node.
+	char alignX, alignY, alignType;	// preserveAspectRatio x/y align and meet/slice/none.
+	unsigned char flags;		// Logical or of NSVG_FLAGS_* flags.
+	unsigned char valid;		// Zero when the placement rectangle is not finite/positive.
+	int drawOrder;				// Document order for interleaving with shapes.
+	float bounds[4];			// Bounds of the transformed placement rectangle.
+	struct NSVGimageNode* next;	// Pointer to next image, or NULL if last element.
+} NSVGimageNode;
 
 typedef struct NSVGimage
 {
 	float width;				// Width of the image.
 	float height;				// Height of the image.
 	NSVGshape* shapes;			// Linked list of shapes in the image.
+	NSVGimageNode* images;		// Linked list of images in the image.
 } NSVGimage;
 
 // Parses SVG file from a file, returns SVG image as paths.
@@ -467,6 +484,8 @@ typedef struct NSVGparser
 	NSVGstyleDeclaration* styles;
 	NSVGgradientData* gradients;
 	NSVGshape* shapesTail;
+	NSVGimageNode* imagesTail;
+	int drawOrder;
 	float viewMinx, viewMiny, viewWidth, viewHeight;
 	int alignX, alignY, alignType;
 	float dpi;
@@ -692,6 +711,16 @@ static void nsvg__deletePaths(NSVGpath* path)
 			free(path->pts);
 		free(path);
 		path = next;
+	}
+}
+
+static void nsvg__deleteImages(NSVGimageNode* image)
+{
+	while (image) {
+		NSVGimageNode* next = image->next;
+		free(image->href);
+		free(image);
+		image = next;
 	}
 }
 
@@ -1006,6 +1035,7 @@ static void nsvg__addShape(NSVGparser* p)
 	shape->fillRule = attr->fillRule;
 	shape->opacity = attr->opacity;
     shape->paintOrder = attr->paintOrder;
+	shape->drawOrder = p->drawOrder++;
 
 	shape->paths = p->plist;
 	p->plist = NULL;
@@ -2721,6 +2751,132 @@ static void nsvg__parseSVG(NSVGparser* p, const char** attr)
 	}
 }
 
+static void nsvg__parseAspectRatio(const char* str, char* alignX, char* alignY, char* alignType)
+{
+	*alignX = NSVG_ALIGN_MID;
+	*alignY = NSVG_ALIGN_MID;
+	*alignType = NSVG_ALIGN_MEET;
+
+	if (strstr(str, "none") != 0) {
+		*alignType = NSVG_ALIGN_NONE;
+		return;
+	}
+	if (strstr(str, "xMin") != 0)
+		*alignX = NSVG_ALIGN_MIN;
+	else if (strstr(str, "xMax") != 0)
+		*alignX = NSVG_ALIGN_MAX;
+	if (strstr(str, "yMin") != 0)
+		*alignY = NSVG_ALIGN_MIN;
+	else if (strstr(str, "yMax") != 0)
+		*alignY = NSVG_ALIGN_MAX;
+	if (strstr(str, "slice") != 0)
+		*alignType = NSVG_ALIGN_SLICE;
+}
+
+static int nsvg__allFinite(const float* values, int count)
+{
+	int i;
+	for (i = 0; i < count; i++) {
+		if (!isfinite(values[i]))
+			return 0;
+	}
+	return 1;
+}
+
+static void nsvg__parseImage(NSVGparser* p, const char** attr)
+{
+	NSVGattrib* a;
+	NSVGimageNode* node;
+	const char* href = NULL;
+	const char* xlinkHref = NULL;
+	const char* aspect = NULL;
+	float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+	float xform[6];
+	float savedOpacity;
+	float opacity = 1.0f;
+	unsigned char visible;
+	int level;
+	int i;
+
+	level = p->attrHead;
+	savedOpacity = nsvg__getAttr(p)->opacity;
+	nsvg__pushAttr(p);
+	// An image has its own opacity; group opacity is not applied to it yet.
+	a = nsvg__getAttr(p);
+	a->opacity = 1.0f;
+
+	for (i = 0; attr[i]; i += 2) {
+		if (!nsvg__parseAttr(p, attr[i], attr[i + 1])) {
+			if (strcmp(attr[i], "x") == 0)
+				x = nsvg__parseCoordinate(p, attr[i + 1], nsvg__actualOrigX(p), nsvg__actualWidth(p));
+			else if (strcmp(attr[i], "y") == 0)
+				y = nsvg__parseCoordinate(p, attr[i + 1], nsvg__actualOrigY(p), nsvg__actualHeight(p));
+			else if (strcmp(attr[i], "width") == 0)
+				w = nsvg__parseCoordinate(p, attr[i + 1], 0.0f, nsvg__actualWidth(p));
+			else if (strcmp(attr[i], "height") == 0)
+				h = nsvg__parseCoordinate(p, attr[i + 1], 0.0f, nsvg__actualHeight(p));
+			else if (strcmp(attr[i], "href") == 0)
+				href = attr[i + 1];
+			else if (strcmp(attr[i], "xlink:href") == 0)
+				xlinkHref = attr[i + 1];
+			else if (strcmp(attr[i], "preserveAspectRatio") == 0)
+				aspect = attr[i + 1];
+		}
+	}
+
+	memcpy(xform, a->xform, sizeof(xform));
+	opacity = a->opacity;
+	visible = a->visible;
+	if (p->attrHead > level)
+		nsvg__popAttr(p);
+	else
+		nsvg__getAttr(p)->opacity = savedOpacity; // stack full: undo the probe
+
+	if (href == NULL)
+		href = xlinkHref;
+
+	node = (NSVGimageNode*)malloc(sizeof(NSVGimageNode));
+	if (node == NULL)
+		return;
+	memset(node, 0, sizeof(NSVGimageNode));
+
+	if (href != NULL) {
+		size_t len = strlen(href);
+		node->href = (char*)malloc(len + 1);
+		if (node->href == NULL) {
+			free(node);
+			return;
+		}
+		memcpy(node->href, href, len + 1);
+	}
+
+	node->x = x;
+	node->y = y;
+	node->width = w;
+	node->height = h;
+	memcpy(node->xform, xform, sizeof(xform));
+	node->opacity = opacity;
+	nsvg__parseAspectRatio(aspect ? aspect : "", &node->alignX, &node->alignY, &node->alignType);
+
+	node->flags = (visible ? NSVG_FLAGS_VISIBLE : 0x00) | NSVG_FLAGS_IMAGE;
+	node->valid = (unsigned char)(isfinite(x) && isfinite(y) && isfinite(w) && isfinite(h) &&
+								  w > 0.0f && h > 0.0f && nsvg__allFinite(node->xform, 6));
+	if (node->valid) {
+		node->bounds[0] = x;
+		node->bounds[1] = y;
+		node->bounds[2] = x + w;
+		node->bounds[3] = y + h;
+	}
+
+	node->drawOrder = p->drawOrder++;
+
+	if (p->image->images == NULL)
+		p->image->images = node;
+	else
+		p->imagesTail->next = node;
+	p->imagesTail = node;
+}
+
 static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char type)
 {
 	int i;
@@ -2884,6 +3040,8 @@ static void nsvg__startElement(void* ud, const char* el, const char** attr)
 		nsvg__pushAttr(p);
 		nsvg__parsePoly(p, attr, 1);
 		nsvg__popAttr(p);
+	} else if (strcmp(el, "image") == 0) {
+		nsvg__parseImage(p, attr);
 	} else  if (strcmp(el, "linearGradient") == 0) {
 		nsvg__parseGradient(p, attr, NSVG_PAINT_LINEAR_GRADIENT);
 	} else if (strcmp(el, "radialGradient") == 0) {
@@ -3012,20 +3170,26 @@ static void nsvg__content(void* ud, const char* s)
 static void nsvg__imageBounds(NSVGparser* p, float* bounds)
 {
 	NSVGshape* shape;
-	shape = p->image->shapes;
-	if (shape == NULL) {
-		bounds[0] = bounds[1] = bounds[2] = bounds[3] = 0.0;
-		return;
+	NSVGimageNode* img;
+	int first = 1;
+
+	bounds[0] = bounds[1] = bounds[2] = bounds[3] = 0.0;
+
+	for (img = p->image->images; img != NULL; img = img->next) {
+		if (!img->valid) continue;
+		bounds[0] = first ? img->bounds[0] : nsvg__minf(bounds[0], img->bounds[0]);
+		bounds[1] = first ? img->bounds[1] : nsvg__minf(bounds[1], img->bounds[1]);
+		bounds[2] = first ? img->bounds[2] : nsvg__maxf(bounds[2], img->bounds[2]);
+		bounds[3] = first ? img->bounds[3] : nsvg__maxf(bounds[3], img->bounds[3]);
+		first = 0;
 	}
-	bounds[0] = shape->bounds[0];
-	bounds[1] = shape->bounds[1];
-	bounds[2] = shape->bounds[2];
-	bounds[3] = shape->bounds[3];
-	for (shape = shape->next; shape != NULL; shape = shape->next) {
-		bounds[0] = nsvg__minf(bounds[0], shape->bounds[0]);
-		bounds[1] = nsvg__minf(bounds[1], shape->bounds[1]);
-		bounds[2] = nsvg__maxf(bounds[2], shape->bounds[2]);
-		bounds[3] = nsvg__maxf(bounds[3], shape->bounds[3]);
+
+	for (shape = p->image->shapes; shape != NULL; shape = shape->next) {
+		bounds[0] = first ? shape->bounds[0] : nsvg__minf(bounds[0], shape->bounds[0]);
+		bounds[1] = first ? shape->bounds[1] : nsvg__minf(bounds[1], shape->bounds[1]);
+		bounds[2] = first ? shape->bounds[2] : nsvg__maxf(bounds[2], shape->bounds[2]);
+		bounds[3] = first ? shape->bounds[3] : nsvg__maxf(bounds[3], shape->bounds[3]);
+		first = 0;
 	}
 }
 
@@ -3047,6 +3211,45 @@ static void nsvg__scaleGradient(NSVGgradient* grad, float tx, float ty, float sx
 
 	nsvg__xformSetScale(t, sx, sy);
 	nsvg__xformMultiply (grad->xform, t);
+}
+
+static void nsvg__scaleImageToViewbox(NSVGparser* p, float tx, float ty, float sx, float sy)
+{
+	NSVGimageNode* img;
+	int i;
+
+	for (img = p->image->images; img != NULL; img = img->next) {
+		// The image rectangle lives in the element's local user coordinates.
+		// Vector paths are mapped by the element transform first and then by
+		// the root viewBox transform, so compose in that same order.
+		float vb[6];
+		vb[0] = sx; vb[1] = 0.0f;
+		vb[2] = 0.0f; vb[3] = sy;
+		vb[4] = tx * sx; vb[5] = ty * sy;
+		nsvg__xformMultiply(vb, img->xform);	// vb = vb * xform (element first)
+		memcpy(img->xform, vb, sizeof(float) * 6);
+
+		if (img->valid) {
+			float corners[4][2];
+			corners[0][0] = img->x; corners[0][1] = img->y;
+			corners[1][0] = img->x + img->width; corners[1][1] = img->y;
+			corners[2][0] = img->x; corners[2][1] = img->y + img->height;
+			corners[3][0] = img->x + img->width; corners[3][1] = img->y + img->height;
+			for (i = 0; i < 4; i++) {
+				float x, y;
+				nsvg__xformPoint(&x, &y, corners[i][0], corners[i][1], img->xform);
+				if (i == 0) {
+					img->bounds[0] = img->bounds[2] = x;
+					img->bounds[1] = img->bounds[3] = y;
+				} else {
+					img->bounds[0] = nsvg__minf(img->bounds[0], x);
+					img->bounds[1] = nsvg__minf(img->bounds[1], y);
+					img->bounds[2] = nsvg__maxf(img->bounds[2], x);
+					img->bounds[3] = nsvg__maxf(img->bounds[3], y);
+				}
+			}
+		}
+	}
 }
 
 static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
@@ -3105,6 +3308,7 @@ static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
 	sx *= us;
 	sy *= us;
 	avgs = (sx+sy) / 2.0f;
+	nsvg__scaleImageToViewbox(p, tx, ty, sx, sy);
 	for (shape = p->image->shapes; shape != NULL; shape = shape->next) {
 		shape->bounds[0] = (shape->bounds[0] + tx) * sx;
 		shape->bounds[1] = (shape->bounds[1] + ty) * sy;
@@ -3270,6 +3474,7 @@ void nsvgDelete(NSVGimage* image)
 		free(shape);
 		shape = snext;
 	}
+	nsvg__deleteImages(image->images);
 	free(image);
 }
 

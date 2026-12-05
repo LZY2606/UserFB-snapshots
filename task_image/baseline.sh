@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-build=$(mktemp -d)
+build=$(mktemp -d "${TMPDIR:-/tmp}/task-image-baseline.XXXXXX")
 cleanup() {
  if [[ -f "$build/probe" ]]; then unlink "$build/probe"; fi
  rmdir "$build"

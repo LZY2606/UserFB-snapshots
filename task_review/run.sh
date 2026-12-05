@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-log=$(mktemp)
+log=$(mktemp "${TMPDIR:-/tmp}/task-review.XXXXXX")
 trap 'rm -f "$log"' EXIT
 export TASK_REVIEW_TARGET='checks/image_viewport.c'
 export TASK_REVIEW_ROOT="$PWD"

@@ -9,7 +9,7 @@ esac
 for file in src/nsvg_image.h src/nsvg_image.c checks/image_viewport.c; do
  test -s "$file" || { echo "missing production or test file: $file" >&2; exit 2; }
 done
-build=$(mktemp -d)
+build=$(mktemp -d "${TMPDIR:-/tmp}/task-image.XXXXXX")
 cleanup() {
  if [[ -f "$build/check" ]]; then unlink "$build/check"; fi
  rmdir "$build"
