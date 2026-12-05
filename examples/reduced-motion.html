@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>auto-animate prefers-reduced-motion contract</title>
+  <style>
+    body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 12px; }
+    #result { font-weight: 700; font-family: ui-monospace, Menlo, monospace; }
+    .row { height: 34px; margin: 4px 0; padding: 0 10px; display: flex; align-items: center;
+      background: #e8f7ee; border: 1px solid #9ad8b4; border-radius: 6px; width: 300px; }
+  </style>
+</head>
+<body>
+  <h1>prefers-reduced-motion contract</h1>
+  <div id="result">PENDING</div>
+  <div id="list"></div>
+
+  <script src="./auto-animate.browser.js"></script>
+  <script>
+    ;(async function () {
+      const result = document.getElementById('result')
+      let assertions = 0
+      const assert = (condition, message) => {
+        if (!condition) throw new Error(message || 'assertion failed')
+        assertions++
+      }
+      const raf = () => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const frames = async (n) => { for (let i = 0; i < n; i++) await raf() }
+
+      try {
+        const reducedMQ = window.matchMedia('(prefers-reduced-motion: reduce)')
+        assert(reducedMQ.matches === true,
+          'expected the browser to report prefers-reduced-motion: reduce (launch with --force-prefers-reduced-motion); got matches=' + reducedMQ.matches)
+
+        // Default config (even with continueLayout opted in) must stay inert
+        // under reduced motion unless disrespectUserMotionPreference is set.
+        const list = document.getElementById('list')
+        for (let i = 0; i < 4; i++) {
+          const row = document.createElement('div')
+          row.className = 'row'
+          row.textContent = 'Row ' + (i + 1)
+          list.appendChild(row)
+        }
+        const ctl = window.autoAnimate(list, { duration: 200, continueLayout: true })
+        assert(ctl.isEnabled() === false, 'controller should be disabled under reduced motion')
+        await wait(120)
+
+        // Trigger a reorder, a width change and an add.
+        list.insertBefore(list.children[2], list.children[0])
+        list.children[0].style.width = '220px'
+        const added = document.createElement('div')
+        added.className = 'row'
+        added.textContent = 'Added'
+        list.appendChild(added)
+        await frames(4)
+        await wait(150)
+
+        const active = list.getAnimations({ subtree: true })
+          .filter((a) => a.playState === 'running' || a.playState === 'paused')
+        assert(active.length === 0, 'no animations may run under reduced motion (active=' + active.length + ')')
+        assert(list.children.length === 5, 'DOM add still applies under reduced motion')
+        assert(Math.abs(list.children[0].getBoundingClientRect().width - 220) <= 1,
+          'width change still applies at natural layout')
+
+        // The explicit opt-out continues to work.
+        const list2 = document.createElement('div')
+        document.body.appendChild(list2)
+        for (let i = 0; i < 3; i++) {
+          const row = document.createElement('div')
+          row.className = 'row'
+          row.textContent = 'Opt ' + (i + 1)
+          list2.appendChild(row)
+        }
+        const ctl2 = window.autoAnimate(list2, { duration: 120, disrespectUserMotionPreference: true })
+        assert(ctl2.isEnabled() === true, 'disrespectUserMotionPreference re-enables animations')
+        await wait(120)
+        list2.insertBefore(list2.children[2], list2.children[0])
+        await frames(4)
+        const optAnims = list2.getAnimations({ subtree: true })
+        assert(optAnims.length >= 1, 'opt-out configuration animates despite reduced motion')
+
+        result.textContent = 'REDUCED_MOTION_OK:' + assertions
+        console.log('REDUCED_MOTION_OK assertions=' + assertions)
+      } catch (error) {
+        result.textContent = 'REDUCED_MOTION_FAIL:' + String(error && error.message || error)
+        console.error('REDUCED_MOTION_FAIL', error)
+      }
+    })()
+  </script>
+</body>
+</html>

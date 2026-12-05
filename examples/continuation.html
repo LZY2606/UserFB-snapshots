@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>auto-animate · continueLayout 接续模式手动逐步示例</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #eef1f7; }
+    .page { max-width: 900px; margin: 0 auto; background: #fff; border-radius: 12px;
+      padding: 24px 28px; box-shadow: 0 8px 30px rgba(20, 30, 60, .12); }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    h2 { font-size: 15px; margin: 22px 0 8px; color: #2b3a67; }
+    p.desc { color: #4a5578; font-size: 13px; line-height: 1.6; margin: 6px 0; }
+    code { background: #eef2ff; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .steps { background: #f7f8fb; border: 1px solid #dde3f0; border-radius: 8px; padding: 10px 14px;
+      font-size: 13px; line-height: 1.8; }
+    a { color: #3556d6; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>auto-animate <code>continueLayout: true</code> — 连续布局更新的接续模式</h1>
+    <p class="desc">
+      场景：同一个列表项 <b>TARGET</b> 先向右移动；走到中途（已冻结在 50%）时，
+      再改宽度、再次排序，同时外层滚动容器发生位移；父子两个容器都启用了 auto-animate。
+      每段接缝都记录“上一段实际显示的矩形”与“下一段第一帧矩形”，位置/尺寸误差 ≤ 1px 即通过。
+    </p>
+    <div class="steps">
+      操作顺序：<b>① 第一段：右移</b>（真实播放 700ms）→ <b>② 走到中点并冻结</b>（暂停并 seek 到 50%，记录接缝矩形）
+      → <b>③ 第二段：宽度+排序+外层滚动（接续）</b>（新动画第一帧必须从冻结的实际矩形开始）→
+      可选 <b>④ 再次接续（链式）</b> 与 <b>▶ 继续播放</b>。
+    </div>
+
+    <div class="aa-controls">
+      <button class="aa-btn" id="btn-step1">① 第一段：右移</button>
+      <button class="aa-btn secondary" id="btn-mid" disabled>② 走到中点并冻结</button>
+      <button class="aa-btn" id="btn-step2" disabled>③ 第二段：宽度+排序+滚动（接续）</button>
+      <button class="aa-btn secondary" id="btn-chain" disabled>④ 再接续一段（链式）</button>
+      <button class="aa-btn secondary" id="btn-play" disabled>▶ 继续播放</button>
+      <button class="aa-btn secondary" id="btn-reset">↺ 重置页面</button>
+    </div>
+
+    <div id="manual-verdict" class="aa-verdict" style="background:#eef2ff;color:#33407a;border:1px solid #c7d2fe;">
+      等待开始：请先点击 ①。
+    </div>
+
+    <table class="aa-seam-table" id="seam-table">
+      <thead>
+        <tr><th>接缝</th><th>上一段实际矩形 (l,t / w×h)</th><th>下一段首帧矩形</th><th>最大误差</th><th>结果</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div id="manual-stage"></div>
+    <div id="manual-log" class="aa-log" aria-live="polite"></div>
+
+    <h2>其他必须覆盖的场景（普通增删 / destroy 后变化）</h2>
+    <p class="desc">
+      下方普通列表使用默认配置（未开启 continueLayout）。“销毁控制器”后再触发 DOM 变化，
+      不应产生任何动画或遗留观察任务；日志会输出销毁后仍在运行的动画数量（应为 0）。
+    </p>
+    <div class="aa-controls">
+      <button class="aa-btn secondary" id="btn-add">普通添加一行</button>
+      <button class="aa-btn secondary" id="btn-remove">普通删除最后一行</button>
+      <button class="aa-btn secondary" id="btn-destroy">销毁 basic 控制器</button>
+      <button class="aa-btn secondary" id="btn-after-destroy">destroy 后触发 DOM 变化</button>
+    </div>
+    <div id="basic-stage"></div>
+
+    <h2>自动化回归</h2>
+    <p class="desc">
+      无界面的确定性断言页：<a href="./continuation-auto.html">continuation-auto.html</a>
+      （标记 <code>TARGET_CASES_OK:n</code>，由 <code>task_support/contracts.mjs</code> 经
+      <code>task_support/browser.mjs</code> 驱动）。
+      减少动态效果页面：<a href="./reduced-motion.html">reduced-motion.html</a>
+      （契约以 <code>--force-prefers-reduced-motion</code> 启动 Chrome 运行，标记 <code>REDUCED_MOTION_OK:n</code>）。
+    </p>
+    <p class="aa-note">
+      直接用浏览器打开本文件即可手动逐步推进（脚本为经典 script，无需构建或本地服务器）。
+      若通过 <code>file://</code> 打开受限，可在仓库根目录运行 <code>python3 -m http.server</code> 后访问
+      <code>http://localhost:8000/examples/continuation.html</code>。
+    </p>
+  </div>
+
+  <script src="./auto-animate.browser.js"></script>
+  <script src="./continuation-app.js"></script>
+  <script>
+    window.addEventListener('DOMContentLoaded', function () {
+      window.ContinuationLab.initManual()
+    })
+  </script>
+</body>
+</html>

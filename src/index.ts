@@ -89,6 +89,205 @@ const enabled = new WeakSet<Element>()
 let root: HTMLElement
 
 /**
+ * Monotonic segment generation per element. Every new animation segment
+ * bumps it so a stale `finish` listener from an interrupted older segment
+ * can never commit a re-measurement or an `onAnimationEnd` callback over the
+ * newer target rectangle.
+ */
+const generations = new WeakMap<Element, number>()
+
+function nextGeneration(el: Element): number {
+  const generation = (generations.get(el) ?? 0) + 1
+  generations.set(el, generation)
+  return generation
+}
+
+/**
+ * WAAPI rejects `animation.finished` (AbortError) whenever an animation is
+ * cancelled. In continuation mode segments are interrupted routinely by a
+ * newer layout change, so attach a permanent no-op rejection handler to
+ * every segment; completion work is driven by the `finish` event listeners
+ * (and `updatePos` still awaits the same promise with its own catch).
+ */
+function silenceFinished(animation: Animation): void {
+  animation.finished?.catch?.(() => {})
+}
+
+/**
+ * The rectangle an element was actually displaying at its most recently
+ * sampled animation frame, in viewport CSS pixels. This is the seam a
+ * continuation segment must start from.
+ */
+interface SeamSnapshot {
+  left: number
+  top: number
+  width: number
+  height: number
+  /** The animation that was running when the rectangle was sampled. */
+  anim: Animation
+}
+
+/**
+ * Latest sampled seam rectangle per element with a running `remain`
+ * animation. Weakly held so destroyed/removed elements cannot leak.
+ */
+const seams = new WeakMap<Element, SeamSnapshot>()
+/**
+ * Elements whose displayed rectangle is sampled once per animation frame.
+ */
+const seamTracked = new Set<Element>()
+let seamFrame = 0
+
+/**
+ * Sample the live displayed rectangle of every tracked element. Sampling in
+ * a frame callback captures the last painted state even when the next layout
+ * mutation is processed by a mutation observer before the next paint.
+ */
+function seamSampleFrame() {
+  seamFrame = 0
+  seamTracked.forEach((el) => {
+    const anim = animations.get(el)
+    if (
+      !el.isConnected ||
+      !anim ||
+      anim.playState === "finished" ||
+      anim.playState === "idle"
+    ) {
+      seamTracked.delete(el)
+      seams.delete(el)
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    seams.set(el, {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      anim,
+    })
+  })
+  if (seamTracked.size > 0 && typeof requestAnimationFrame === "function") {
+    seamFrame = requestAnimationFrame(seamSampleFrame)
+  }
+}
+
+/**
+ * Keep per-frame seam sampling alive for an element with a running layout
+ * animation. The loop is shared globally and stops itself when empty.
+ */
+function trackSeam(el: Element) {
+  if (typeof requestAnimationFrame !== "function") return
+  seamTracked.add(el)
+  if (!seamFrame) seamFrame = requestAnimationFrame(seamSampleFrame)
+}
+
+/**
+ * Drop continuation state for an element and cancel the shared frame loop
+ * when no tracked elements remain. Used on segment completion and on
+ * disable/destroy/cleanup so no observation task can later revive animation.
+ */
+function clearSeam(el: Element) {
+  seamTracked.delete(el)
+  seams.delete(el)
+  if (seamTracked.size === 0 && seamFrame) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(seamFrame)
+    seamFrame = 0
+  }
+}
+
+/**
+ * Whether the resolved configuration opts into continuation handling. Object
+ * configs use the `continueLayout` option; a plugin function may carry the
+ * same flag to receive seam coordinates.
+ */
+function continuationEnabled(
+  config: AutoAnimateOptions | AutoAnimationPlugin,
+): boolean {
+  return isPlugin(config)
+    ? (config as AutoAnimationPlugin & { continueLayout?: boolean })
+        .continueLayout === true
+    : config.continueLayout === true
+}
+
+/**
+ * Read the seam of the animation currently running on `el`. Only a sample
+ * that belongs to exactly that animation is accepted, so a snapshot left by
+ * an older segment can never be reused for a newer one. Must be called
+ * before the previous animation is cancelled.
+ */
+function readSeam(
+  el: Element,
+  current: Animation | undefined,
+): SeamSnapshot | undefined {
+  if (!current || !continuationEnabled(getOptions(el))) return undefined
+  const seam = seams.get(el)
+  return seam && seam.anim === current ? seam : undefined
+}
+
+/**
+ * Convert a viewport-space displacement into the element's own transform
+ * units. Only the linear part of ancestor transforms participates in a
+ * delta; their translation components (for example a parent's running FLIP
+ * or a scroll offset already reflected in the measured rectangle) must not
+ * be applied to the child again. Translation-only ancestor chains — the
+ * common auto-animate case — map one-for-one.
+ */
+function viewportDeltaToLocal(
+  el: Element,
+  dx: number,
+  dy: number,
+): [number, number] {
+  if (typeof DOMMatrix === "undefined") return [dx, dy]
+  try {
+    // Linear part of the accumulated ancestor transform, represented as
+    // x' = a*x + c*y, y' = b*x + d*y.
+    let a = 1
+    let b = 0
+    let c = 0
+    let d = 1
+    let node: Element | null = el.parentElement
+    while (node) {
+      const transform = getComputedStyle(node).transform
+      if (transform && transform !== "none") {
+        const m = new DOMMatrix(transform)
+        // Compose M_node * M_so_far while walking from the parent upward.
+        const na = m.a * a + m.c * b
+        const nb = m.b * a + m.d * b
+        const nc = m.a * c + m.c * d
+        const nd = m.b * c + m.d * d
+        a = na
+        b = nb
+        c = nc
+        d = nd
+      }
+      node = node.parentElement
+    }
+    const det = a * d - b * c
+    if (!det || !Number.isFinite(det)) return [dx, dy]
+    return [(d * dx - c * dy) / det, (-b * dx + a * dy) / det]
+  } catch {
+    return [dx, dy]
+  }
+}
+
+/**
+ * Express a sampled viewport seam rectangle in the library's scroll-adjusted
+ * coordinate convention (the same one `getCoords` produces). The scroll
+ * offset is read now; because the new coordinates are measured in the same
+ * convention the offset cancels out in any coordinate delta the plugin
+ * derives.
+ */
+function seamToCoords(el: Element, seam: SeamSnapshot): Coordinates {
+  const { x, y } = getScrollOffset(el)
+  return {
+    top: seam.top + y,
+    left: seam.left + x,
+    width: seam.width,
+    height: seam.height,
+  }
+}
+
+/**
  * The root’s XY scroll positions.
  */
 let scrollX = 0
@@ -463,13 +662,19 @@ function animate(el: Element) {
   const preExisting = coords.has(el)
   if (isMounted && siblings.has(el)) siblings.delete(el)
 
-  if (animations.get(el)?.playState !== "finished") {
-    animations.get(el)?.cancel()
+  const previousAnimation = animations.get(el)
+  // Capture the rectangle actually on screen BEFORE cancelling the previous
+  // segment. Continuation starts the next segment from this seam — never
+  // from the previous segment's origin and never from its target.
+  const seam = readSeam(el, previousAnimation)
+
+  if (previousAnimation?.playState !== "finished") {
+    previousAnimation?.cancel()
   }
   if (NEW in el) {
     add(el)
   } else if (preExisting && isMounted) {
-    remain(el)
+    remain(el, seam)
   } else if (preExisting && !isMounted) {
     remove(el)
   } else {
@@ -646,9 +851,11 @@ function ended(el: Element, action: AutoAnimateAction, opts = getOptions(el)) {
 /**
  * The element in question is remaining in the DOM.
  * @param el - Element to flip
+ * @param seam - The live on-screen rectangle captured before the previous
+ *   animation was cancelled, when continuation is opted in and available.
  * @returns
  */
-function remain(el: Element) {
+function remain(el: Element, seam?: SeamSnapshot) {
   const oldCoords = coords.get(el)
   const newCoords = getCoords(el)
   if (!isEnabled(el) || !allowed(el, "remain")) return coords.set(el, newCoords)
@@ -661,53 +868,116 @@ function remain(el: Element) {
   let animation: Animation
   if (!oldCoords) return
   const pluginOrOptions = getOptions(el)
+  const wantsContinuation = continuationEnabled(pluginOrOptions)
+  const continuation = Boolean(seam) && wantsContinuation
   if (typeof pluginOrOptions !== "function") {
-    let deltaLeft = oldCoords.left - newCoords.left
-    let deltaTop = oldCoords.top - newCoords.top
-    const deltaRight =
-      oldCoords.left + oldCoords.width - (newCoords.left + newCoords.width)
-    const deltaBottom =
-      oldCoords.top + oldCoords.height - (newCoords.top + newCoords.height)
+    const options = pluginOrOptions as AutoAnimateOptions
+    let start: Record<string, any>
+    let end: Record<string, any>
+    if (continuation && seam) {
+      // Continuation seam: reproduce the sampled on-screen rectangle as the
+      // first keyframe. The delta is measured against the element's current
+      // un-animated rectangle, which already includes every ancestor
+      // transform and scroll offset, so a parent's displacement is accounted
+      // for by the browser's own rect geometry and is never re-derived (and
+      // therefore never double-counted) on the child.
+      const baseRect = el.getBoundingClientRect()
+      const [deltaLeft, deltaTop] = viewportDeltaToLocal(
+        el,
+        seam.left - baseRect.left,
+        seam.top - baseRect.top,
+      )
+      const [widthFrom, widthTo, heightFrom, heightTo] = getTransitionSizes(
+        el,
+        {
+          top: seam.top,
+          left: seam.left,
+          width: seam.width,
+          height: seam.height,
+        },
+        newCoords,
+      )
+      start = {
+        transform: `translate(${deltaLeft}px, ${deltaTop}px)`,
+      }
+      end = {
+        transform: `translate(0, 0)`,
+      }
+      if (widthFrom !== widthTo) {
+        start.width = `${widthFrom}px`
+        end.width = `${widthTo}px`
+      }
+      if (heightFrom !== heightTo) {
+        start.height = `${heightFrom}px`
+        end.height = `${heightTo}px`
+      }
+    } else {
+      let deltaLeft = oldCoords.left - newCoords.left
+      let deltaTop = oldCoords.top - newCoords.top
+      const deltaRight =
+        oldCoords.left + oldCoords.width - (newCoords.left + newCoords.width)
+      const deltaBottom =
+        oldCoords.top + oldCoords.height - (newCoords.top + newCoords.height)
 
-    // element is probably anchored and doesn't need to be offset
-    if (deltaBottom == 0) deltaTop = 0
-    if (deltaRight == 0) deltaLeft = 0
+      // element is probably anchored and doesn't need to be offset
+      if (deltaBottom == 0) deltaTop = 0
+      if (deltaRight == 0) deltaLeft = 0
 
-    const [widthFrom, widthTo, heightFrom, heightTo] = getTransitionSizes(
-      el,
-      oldCoords,
-      newCoords,
-    )
-    const start: Record<string, any> = {
-      transform: `translate(${deltaLeft}px, ${deltaTop}px)`,
-    }
-    const end: Record<string, any> = {
-      transform: `translate(0, 0)`,
-    }
-    if (widthFrom !== widthTo) {
-      start.width = `${widthFrom}px`
-      end.width = `${widthTo}px`
-    }
-    if (heightFrom !== heightTo) {
-      start.height = `${heightFrom}px`
-      end.height = `${heightTo}px`
+      const [widthFrom, widthTo, heightFrom, heightTo] = getTransitionSizes(
+        el,
+        oldCoords,
+        newCoords,
+      )
+      start = {
+        transform: `translate(${deltaLeft}px, ${deltaTop}px)`,
+      }
+      end = {
+        transform: `translate(0, 0)`,
+      }
+      if (widthFrom !== widthTo) {
+        start.width = `${widthFrom}px`
+        end.width = `${widthTo}px`
+      }
+      if (heightFrom !== heightTo) {
+        start.height = `${heightFrom}px`
+        end.height = `${heightTo}px`
+      }
     }
     animation = el.animate([start, end], {
-      duration: (pluginOrOptions as AutoAnimateOptions).duration,
-      easing: (pluginOrOptions as AutoAnimateOptions).easing,
+      duration: options.duration,
+      easing: options.easing,
     })
   } else {
+    const plugin = pluginOrOptions as AutoAnimationPlugin
+    // The plugin call's runtime coordinate order is (old, new), matching
+    // the built-in FLIP math. For a continuation-aware plugin the old
+    // coordinates are the live seam instead of the last committed target.
+    // Coordinate-driven plugins therefore join the seam; plugins that do
+    // not use the coordinates keep their own keyframes and behave exactly
+    // as before (stable degradation to the classic restart).
+    const pluginOldCoords: Coordinates =
+      continuation && seam ? seamToCoords(el, seam) : oldCoords
     const [keyframes] = getPluginTuple(
-      pluginOrOptions(el, "remain", oldCoords, newCoords),
+      plugin(el, "remain", pluginOldCoords, newCoords),
     )
     animation = new Animation(keyframes)
     animation.play()
   }
+  const generation = nextGeneration(el)
   animations.set(el, animation)
+  silenceFinished(animation)
   coords.set(el, newCoords)
+  // Only the opt-in continuation path needs per-frame seam sampling; the
+  // default FLIP path keeps its original observation/timing behavior.
+  if (wantsContinuation) trackSeam(el)
   animation.addEventListener(
     "finish",
     () => {
+      // A newer segment owns this element: its completion path (or the
+      // interrupting cancel) is responsible for re-measuring. Never let a
+      // stale finish callback overwrite the newer target rectangle.
+      if (generations.get(el) !== generation) return
+      clearSeam(el)
       updatePos(el, false)
       ended(el, "remain")
     },
@@ -752,9 +1022,12 @@ function add(el: Element) {
     animation.play()
   }
   animations.set(el, animation)
+  silenceFinished(animation)
+  const generation = nextGeneration(el)
   animation.addEventListener(
     "finish",
     () => {
+      if (generations.get(el) !== generation) return
       updatePos(el, false)
       ended(el, "add")
     },
@@ -772,6 +1045,7 @@ function cleanUp(el: Element, styles?: Partial<CSSStyleDeclaration>) {
   coords.delete(el)
   siblings.delete(el)
   animations.delete(el)
+  clearSeam(el)
   intersections.get(el)?.disconnect()
   intersections.delete(el)
   resize?.unobserve(el)
@@ -984,6 +1258,7 @@ function remove(el: Element) {
     animation.play()
   }
   animations.set(el, animation)
+  silenceFinished(animation)
   animation.addEventListener(
     "finish",
     () => {
@@ -1119,6 +1394,20 @@ export interface AutoAnimateOptions {
    */
   stagger?: number
   /**
+   * Continue a layout (`remain`) animation from the rectangle the element
+   * is actually displaying when another layout change interrupts it
+   * mid-flight. Without this (the default), every new change restarts FLIP
+   * from the last measured target coordinates, so an interrupted second
+   * segment jumps back to the previous segment's origin or its target.
+   *
+   * With this enabled the next segment starts at the live on-screen
+   * rectangle (position *and* size, within rounding), including when an
+   * animated parent or a scrolling ancestor moved between the changes.
+   * Parent displacement is read from the live rectangle and is never
+   * applied to the child a second time.
+   */
+  continueLayout?: boolean
+  /**
    * Called when an element's animation finishes (not when it is cancelled or
    * skipped). For `remove`, the element has already been taken out of the DOM.
    */
@@ -1150,6 +1439,19 @@ export interface AutoAnimationPlugin {
       : undefined,
     oldCoordinates?: T extends "remain" ? Coordinates : undefined,
   ): KeyframeEffect | [KeyframeEffect, AutoAnimationPluginOptions]
+  /**
+   * Opt into continuation-aware coordinate delivery for this plugin. When
+   * `true` and a `remain` animation is interrupted mid-flight while the
+   * parent configuration has continuation enabled, the plugin's `remain`
+   * call receives the element's live seam rectangle (expressed in the same
+   * scroll-adjusted coordinate convention as the usual old coordinates) as
+   * its old-coordinates argument. Plugins that derive their FLIP offset from
+   * those coordinates continue seamlessly. A plugin that ignores the
+   * coordinates (or returns fixed keyframes) cannot continue and simply
+   * falls back to its standard restart, which always ends at the correct
+   * target without any stuck state.
+   */
+  continueLayout?: boolean
 }
 
 /**
@@ -1207,6 +1509,11 @@ export default function autoAnimate(
           else a?.cancel()
         } catch {}
         animations.delete(node)
+        // Invalidate any segment completion callback still queued and drop
+        // the per-frame seam sampler so no observation task can resume
+        // animation after disable.
+        generations.set(node, (generations.get(node) ?? 0) + 1)
+        clearSeam(node)
         const d = debounces.get(node)
         if (d) clearTimeout(d)
         debounces.delete(node)
@@ -1230,10 +1537,13 @@ export default function autoAnimate(
           else a?.cancel()
         } catch {}
         animations.delete(node)
-        // disconnect observers
+        // Disconnect observers
         const io = intersections.get(node)
         io?.disconnect()
         intersections.delete(node)
+        // Clear continuation sampling and invalidate stale finish callbacks
+        generations.set(node, (generations.get(node) ?? 0) + 1)
+        clearSeam(node)
         // clear intervals and debounces
         stopPolling(node)
         const d = debounces.get(node)
