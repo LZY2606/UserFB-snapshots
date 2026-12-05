@@ -171,6 +171,7 @@ typedef struct NSVGimage
 	float width;				// Width of the image.
 	float height;				// Height of the image.
 	NSVGshape* shapes;			// Linked list of shapes in the image.
+	int missingReferences;		// Number of local '#id' <use> references that could not be resolved to a <symbol>.
 } NSVGimage;
 
 // Parses SVG file from a file, returns SVG image as paths.
@@ -455,6 +456,50 @@ typedef struct NSVGstyleDeclaration
 	struct NSVGstyleDeclaration* next;
 } NSVGstyleDeclaration;
 
+// Recorded XML event used to replay a <symbol> declaration for each <use> instance.
+enum NSVGeventType {
+	NSVG_EVT_START = 0,
+	NSVG_EVT_END = 1,
+	NSVG_EVT_CONTENT = 2
+};
+
+typedef struct NSVGevent
+{
+	int type;					// NSVG_EVT_*
+	char* el;					// Element name for start/end events (owned)
+	char** attr;				// NULL-terminated name/value pair array for start events (owned strings)
+	char* text;					// Content text for content events (owned)
+} NSVGevent;
+
+// A retained <symbol> declaration. The event stream is the reusable definition;
+// the symbol itself is never emitted as shapes on the main canvas.
+typedef struct NSVGSymbol
+{
+	char id[64];
+	int hasViewBox;
+	float viewMinx, viewMiny, viewWidth, viewHeight;
+	int alignX, alignY, alignType;	// preserveAspectRatio parsing, defaults to xMidYMid meet
+	NSVGevent* events;
+	int nevents;
+	int cevents;
+	struct NSVGSymbol* next;
+} NSVGSymbol;
+
+// A single <use> reference found on the main canvas (top-level only; uses nested
+// inside symbols are replayed from the symbol event stream). The resolved attribute
+// frame captures the instance's own presentation attributes together with the
+// inherited state from its ancestors; its xform holds the accumulated transform
+// (ancestor chain plus the use element's own transform).
+typedef struct NSVGUseRef
+{
+	char id[64];				// Local '#id' target, without the '#'
+	int isLocal;				// 1 when the reference is a same-file fragment ('#id' / 'url(#id)')
+	float x, y;
+	float width, height;
+	NSVGattrib frame;
+	struct NSVGUseRef* next;
+} NSVGUseRef;
+
 typedef struct NSVGparser
 {
 	NSVGattrib attr[NSVG_MAX_ATTR];
@@ -473,6 +518,12 @@ typedef struct NSVGparser
 	char pathFlag;
 	char defsFlag;
 	char styleFlag;
+	NSVGSymbol* symbols;			// Retained symbol declarations (head-linked)
+	NSVGUseRef* uses;				// Top-level use references in document order (tail-linked)
+	NSVGSymbol* capture;			// Symbol currently being recorded, or NULL
+	int captureDepth;				// Open-tag nesting depth inside the captured symbol
+	int missingUseCount;			// Unresolved local use references seen during expansion
+	NSVGUseRef* usesTail;
 } NSVGparser;
 
 static void nsvg__xformIdentity(float* t)
@@ -712,12 +763,52 @@ static void nsvg__deleteGradientData(NSVGgradientData* grad)
 	}
 }
 
+static void nsvg__deleteEvents(NSVGevent* events, int nevents)
+{
+	int i;
+	for (i = 0; i < nevents; i++) {
+		NSVGevent* ev = &events[i];
+		int j;
+		free(ev->el);
+		free(ev->text);
+		if (ev->attr) {
+			for (j = 0; ev->attr[j] != NULL; j++)
+				free(ev->attr[j]);
+			free(ev->attr);
+		}
+	}
+}
+
+static void nsvg__deleteSymbols(NSVGSymbol* sym)
+{
+	NSVGSymbol* next;
+	while (sym != NULL) {
+		next = sym->next;
+		nsvg__deleteEvents(sym->events, sym->nevents);
+		free(sym->events);
+		free(sym);
+		sym = next;
+	}
+}
+
+static void nsvg__deleteUses(NSVGUseRef* use)
+{
+	NSVGUseRef* next;
+	while (use != NULL) {
+		next = use->next;
+		free(use);
+		use = next;
+	}
+}
+
 static void nsvg__deleteParser(NSVGparser* p)
 {
 	if (p != NULL) {
 		nsvg__deleteStyles(p->styles);
 		nsvg__deletePaths(p->plist);
 		nsvg__deleteGradientData(p->gradients);
+		nsvg__deleteSymbols(p->symbols);
+		nsvg__deleteUses(p->uses);
 		nsvgDelete(p->image);
 		free(p->pts);
 		free(p);
@@ -1974,6 +2065,8 @@ static void nsvg__parseStyle(NSVGparser* p, const char* str)
 	while (*str) {
 		// Left Trim
 		while(*str && nsvg__isspace(*str)) ++str;
+		if (!*str)
+			break;	// Trailing whitespace after the last ';' (empty declaration).
 		start = str;
 		while(*str && *str != ';') ++str;
 		end = str;
@@ -2833,7 +2926,222 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	stop->offset = curAttr->stopOffset;
 }
 
-static void nsvg__startElement(void* ud, const char* el, const char** attr)
+// --- Local <symbol>/<use> support -----------------------------------------
+//
+// Symbols are retained as replayable XML event streams instead of being built
+// into shapes while parsing: a <symbol> declaration never reaches the main
+// canvas directly, and every <use> instantiates the same declaration with its
+// own x/y/width/height, transform and inherited presentation state.
+
+static char* nsvg__dupString(const char* s)
+{
+	size_t n;
+	char* r;
+	if (s == NULL) return NULL;
+	n = strlen(s);
+	r = (char*)malloc(n + 1);
+	if (r == NULL) return NULL;
+	memcpy(r, s, n + 1);
+	return r;
+}
+
+static NSVGevent* nsvg__symbolPushEvent(NSVGSymbol* sym, int type)
+{
+	NSVGevent* ev;
+	if (sym->nevents >= sym->cevents) {
+		int nc = sym->cevents ? sym->cevents * 2 : 16;
+		NSVGevent* ne = (NSVGevent*)realloc(sym->events, (size_t)nc * sizeof(NSVGevent));
+		if (ne == NULL) return NULL;
+		sym->events = ne;
+		sym->cevents = nc;
+	}
+	ev = &sym->events[sym->nevents++];
+	memset(ev, 0, sizeof(NSVGevent));
+	ev->type = type;
+	return ev;
+}
+
+static void nsvg__recordStartEvent(NSVGSymbol* sym, const char* el, const char** attr)
+{
+	NSVGevent* ev = nsvg__symbolPushEvent(sym, NSVG_EVT_START);
+	int nattr = 0, i;
+	char** pairs;
+	if (ev == NULL) return;
+	ev->el = nsvg__dupString(el);
+	while (attr[nattr] != NULL) nattr += 2;
+	nattr /= 2;
+	pairs = (char**)malloc((size_t)(2 * nattr + 2) * sizeof(char*));
+	if (pairs == NULL) return;
+	for (i = 0; i < nattr; i++) {
+		pairs[2*i + 0] = nsvg__dupString(attr[2*i + 0]);
+		pairs[2*i + 1] = nsvg__dupString(attr[2*i + 1]);
+	}
+	pairs[2*nattr + 0] = NULL;
+	pairs[2*nattr + 1] = NULL;
+	ev->attr = pairs;
+}
+
+static void nsvg__recordEndEvent(NSVGSymbol* sym, const char* el)
+{
+	NSVGevent* ev = nsvg__symbolPushEvent(sym, NSVG_EVT_END);
+	if (ev == NULL) return;
+	ev->el = nsvg__dupString(el);
+}
+
+static void nsvg__recordContentEvent(NSVGSymbol* sym, const char* text)
+{
+	NSVGevent* ev = nsvg__symbolPushEvent(sym, NSVG_EVT_CONTENT);
+	if (ev == NULL) return;
+	ev->text = nsvg__dupString(text);
+}
+
+// Parse the symbol's own viewBox and preserveAspectRatio. Unlike the root <svg>
+// defaults, a symbol without preserveAspectRatio follows the SVG spec default
+// of xMidYMid meet.
+static void nsvg__parseSymbolViewAttrs(NSVGSymbol* sym, const char** attr)
+{
+	int i;
+	sym->alignX = NSVG_ALIGN_MID;
+	sym->alignY = NSVG_ALIGN_MID;
+	sym->alignType = NSVG_ALIGN_MEET;
+	for (i = 0; attr[i]; i += 2) {
+		if (strcmp(attr[i], "id") == 0) {
+			strncpy(sym->id, attr[i + 1], 63);
+			sym->id[63] = '\0';
+		} else if (strcmp(attr[i], "viewBox") == 0) {
+			const char* s = attr[i + 1];
+			char buf[64];
+			s = nsvg__parseNumber(s, buf, 64);
+			sym->viewMinx = nsvg__atof(buf);
+			while (*s && (nsvg__isspace(*s) || *s == '%' || *s == ',')) s++;
+			if (!*s) continue;
+			s = nsvg__parseNumber(s, buf, 64);
+			sym->viewMiny = nsvg__atof(buf);
+			while (*s && (nsvg__isspace(*s) || *s == '%' || *s == ',')) s++;
+			if (!*s) continue;
+			s = nsvg__parseNumber(s, buf, 64);
+			sym->viewWidth = nsvg__atof(buf);
+			while (*s && (nsvg__isspace(*s) || *s == '%' || *s == ',')) s++;
+			if (!*s) continue;
+			s = nsvg__parseNumber(s, buf, 64);
+			sym->viewHeight = nsvg__atof(buf);
+			sym->hasViewBox = sym->viewWidth > 0.0f && sym->viewHeight > 0.0f;
+		} else if (strcmp(attr[i], "preserveAspectRatio") == 0) {
+			const char* v = attr[i + 1];
+			if (strstr(v, "none") != 0) {
+				sym->alignType = NSVG_ALIGN_NONE;
+			} else {
+				if (strstr(v, "xMin") != 0) sym->alignX = NSVG_ALIGN_MIN;
+				else if (strstr(v, "xMid") != 0) sym->alignX = NSVG_ALIGN_MID;
+				else if (strstr(v, "xMax") != 0) sym->alignX = NSVG_ALIGN_MAX;
+				if (strstr(v, "yMin") != 0) sym->alignY = NSVG_ALIGN_MIN;
+				else if (strstr(v, "yMid") != 0) sym->alignY = NSVG_ALIGN_MID;
+				else if (strstr(v, "yMax") != 0) sym->alignY = NSVG_ALIGN_MAX;
+				sym->alignType = NSVG_ALIGN_MEET;
+				if (strstr(v, "slice") != 0) sym->alignType = NSVG_ALIGN_SLICE;
+			}
+		}
+	}
+}
+
+static void nsvg__beginSymbolCapture(NSVGparser* p, const char* el, const char** attr)
+{
+	NSVGSymbol* sym = (NSVGSymbol*)calloc(1, sizeof(NSVGSymbol));
+	if (sym == NULL) return;
+	nsvg__parseSymbolViewAttrs(sym, attr);
+	// Keep the symbol's own start tag so replay can apply its presentation attrs.
+	nsvg__recordStartEvent(sym, el, attr);
+	p->capture = sym;
+	p->captureDepth = 1;
+}
+
+static void nsvg__finishSymbolCapture(NSVGparser* p)
+{
+	NSVGSymbol* sym = p->capture;
+	if (sym == NULL) return;
+	p->capture = NULL;
+	p->captureDepth = 0;
+	sym->next = p->symbols;
+	p->symbols = sym;
+}
+
+// Numeric attribute (x/y/width/height of <use>); unit suffixes are ignored, the
+// values are plain user units for the exporter-generated cards.
+static float nsvg__useNumber(const char* str)
+{
+	char buf[64];
+	if (str == NULL) return 0.0f;
+	nsvg__parseNumber(str, buf, 64);
+	return (float)nsvg__atof(buf);
+}
+
+// Classify a use reference. Returns 1 for a same-file fragment reference
+// ("#id" or "url(#id)") and fills id with the target (may be empty for a bare
+// '#'); returns 0 for external references (path/scheme) or no fragment at all,
+// which this implementation does not resolve.
+static int nsvg__parseLocalRef(char* id, int size, const char* str)
+{
+	int i = 0;
+	id[0] = '\0';
+	if (str == NULL) return 0;
+	while (*str && nsvg__isspace(*str)) str++;
+	if (strncmp(str, "url(", 4) == 0) {
+		str += 4;
+		while (*str && nsvg__isspace(*str)) str++;
+		if (*str != '#') return 0;	// url() pointing at an external resource
+		str++;
+	} else if (*str == '#') {
+		str++;
+	} else {
+		return 0;					// Not a same-file fragment reference.
+	}
+	while (*str && *str != ')' && !nsvg__isspace(*str) && i < size - 1)
+		id[i++] = *str++;
+	id[i] = '\0';
+	return 1;
+}
+
+static void nsvg__parseUseAttrs(NSVGUseRef* u, const char** attr)
+{
+	int i;
+	memset(u, 0, sizeof(NSVGUseRef));
+	for (i = 0; attr[i]; i += 2) {
+		if (strcmp(attr[i], "href") == 0 || strcmp(attr[i], "xlink:href") == 0) {
+			u->isLocal = nsvg__parseLocalRef(u->id, (int)sizeof(u->id), attr[i + 1]);
+		} else if (strcmp(attr[i], "x") == 0) {
+			u->x = nsvg__useNumber(attr[i + 1]);
+		} else if (strcmp(attr[i], "y") == 0) {
+			u->y = nsvg__useNumber(attr[i + 1]);
+		} else if (strcmp(attr[i], "width") == 0) {
+			u->width = nsvg__useNumber(attr[i + 1]);
+		} else if (strcmp(attr[i], "height") == 0) {
+			u->height = nsvg__useNumber(attr[i + 1]);
+		}
+	}
+}
+
+// Snapshot a top-level <use> together with the resolved attribute frame at that
+// point (ancestor inheritance plus the use element's own presentation/transform).
+static void nsvg__recordUse(NSVGparser* p, const char** attr)
+{
+	NSVGUseRef* u = (NSVGUseRef*)calloc(1, sizeof(NSVGUseRef));
+	if (u == NULL) return;
+	nsvg__parseUseAttrs(u, attr);
+
+	nsvg__pushAttr(p);
+	nsvg__parseAttribs(p, attr);
+	memcpy(&u->frame, nsvg__getAttr(p), sizeof(NSVGattrib));
+	nsvg__popAttr(p);
+
+	u->next = NULL;
+	if (p->usesTail != NULL)
+		p->usesTail->next = u;
+	else
+		p->uses = u;
+	p->usesTail = u;
+}
+
+static void nsvg__handleStartElement(void* ud, const char* el, const char** attr)
 {
 	NSVGparser* p = (NSVGparser*)ud;
 
@@ -2899,7 +3207,7 @@ static void nsvg__startElement(void* ud, const char* el, const char** attr)
 	}
 }
 
-static void nsvg__endElement(void* ud, const char* el)
+static void nsvg__handleEndElement(void* ud, const char* el)
 {
 	NSVGparser* p = (NSVGparser*)ud;
 
@@ -2912,6 +3220,42 @@ static void nsvg__endElement(void* ud, const char* el)
 	} else if (strcmp(el, "style") == 0) {
 		p->styleFlag = 0;
 	}
+}
+
+// SAX entry points: intercept <symbol>/<use> and symbol capture before the
+// normal element handling.
+static void nsvg__startElement(void* ud, const char* el, const char** attr)
+{
+	NSVGparser* p = (NSVGparser*)ud;
+
+	if (p->capture != NULL) {
+		nsvg__recordStartEvent(p->capture, el, attr);
+		p->captureDepth++;
+		return;
+	}
+	if (strcmp(el, "symbol") == 0) {
+		nsvg__beginSymbolCapture(p, el, attr);
+		return;
+	}
+	if (strcmp(el, "use") == 0 && !p->defsFlag) {
+		nsvg__recordUse(p, attr);
+		return;
+	}
+	nsvg__handleStartElement(p, el, attr);
+}
+
+static void nsvg__endElement(void* ud, const char* el)
+{
+	NSVGparser* p = (NSVGparser*)ud;
+
+	if (p->capture != NULL) {
+		nsvg__recordEndEvent(p->capture, el);
+		p->captureDepth--;
+		if (p->captureDepth <= 0)
+			nsvg__finishSymbolCapture(p);
+		return;
+	}
+	nsvg__handleEndElement(p, el);
 }
 
 static char *nsvg__strndup(const char *s, size_t n)
@@ -2928,6 +3272,11 @@ static char *nsvg__strndup(const char *s, size_t n)
 static void nsvg__content(void* ud, const char* s)
 {
 	NSVGparser* p = (NSVGparser*)ud;
+	if (p->capture != NULL) {
+		// Capture text (e.g. <style> rules) as part of the symbol event stream.
+		nsvg__recordContentEvent(p->capture, s);
+		return;
+	}
 	if (!p->styleFlag)
 		return;
 
@@ -3170,6 +3519,193 @@ static void nsvg__createGradients(NSVGparser* p)
 	}
 }
 
+// --- <use> instantiation ----------------------------------------------------
+
+#define NSVG_USE_CHAIN_MAX 64
+
+static NSVGSymbol* nsvg__findSymbol(NSVGparser* p, const char* id)
+{
+	NSVGSymbol* sym;
+	if (id == NULL || *id == '\0') return NULL;
+	for (sym = p->symbols; sym != NULL; sym = sym->next) {
+		if (strcmp(sym->id, id) == 0)
+			return sym;
+	}
+	return NULL;
+}
+
+// Build the matrix mapping symbol-local coordinates into root SVG user units:
+//   M = instanceFrameXform * Translate(x,y) * symbolViewportMap
+// The viewport map applies the symbol viewBox with its preserveAspectRatio rule
+// into the use's width/height rectangle. The instance frame already contains the
+// use element's own transform composed with its ancestor chain.
+static void nsvg__buildInstanceMap(const NSVGUseRef* u, const NSVGSymbol* sym,
+								   const float* frameXform, float* M)
+{
+	float uw = u->width > 0.0f ? u->width
+		: (sym->hasViewBox && sym->viewWidth > 0.0f ? sym->viewWidth : 1.0f);
+	float uh = u->height > 0.0f ? u->height
+		: (sym->hasViewBox && sym->viewHeight > 0.0f ? sym->viewHeight : 1.0f);
+	float v[6], txy[6], m[6];
+
+	if (!sym->hasViewBox || sym->viewWidth <= 0.0f || sym->viewHeight <= 0.0f) {
+		// No viewBox: symbol coordinates line up 1:1 with the use viewport.
+		nsvg__xformIdentity(v);
+	} else if (sym->alignType == NSVG_ALIGN_NONE) {
+		// Non-uniform scaling independently on both axes.
+		float sx = uw / sym->viewWidth;
+		float sy = uh / sym->viewHeight;
+		v[0] = sx;  v[1] = 0.0f;
+		v[2] = 0.0f; v[3] = sy;
+		v[4] = -sym->viewMinx * sx;
+		v[5] = -sym->viewMiny * sy;
+	} else {
+		// Uniform scale with meet/slice and x/y alignment offsets.
+		float sx0 = uw / sym->viewWidth;
+		float sy0 = uh / sym->viewHeight;
+		float s = sym->alignType == NSVG_ALIGN_SLICE ? nsvg__maxf(sx0, sy0) : nsvg__minf(sx0, sy0);
+		float cw = sym->viewWidth * s;
+		float ch = sym->viewHeight * s;
+		float ox = sym->alignX == NSVG_ALIGN_MIN ? 0.0f
+			: sym->alignX == NSVG_ALIGN_MAX ? uw - cw : (uw - cw) * 0.5f;
+		float oy = sym->alignY == NSVG_ALIGN_MIN ? 0.0f
+			: sym->alignY == NSVG_ALIGN_MAX ? uh - ch : (uh - ch) * 0.5f;
+		v[0] = s;  v[1] = 0.0f;
+		v[2] = 0.0f; v[3] = s;
+		v[4] = ox - sym->viewMinx * s;
+		v[5] = oy - sym->viewMiny * s;
+	}
+
+	nsvg__xformSetTranslation(txy, u->x, u->y);
+	memcpy(m, txy, sizeof(m));
+	nsvg__xformPremultiply(m, v);			// m = Translate(x,y) * viewportMap
+	memcpy(M, frameXform, sizeof(float) * 6);
+	nsvg__xformPremultiply(M, m);			// M = instanceFrame * m
+}
+
+static void nsvg__instantiateSymbol(NSVGparser* p, NSVGSymbol* sym,
+								   const NSVGattrib* base, const float map[6],
+								   NSVGSymbol** chain, int depth);
+
+// Replay a <use> event found inside a symbol stream: resolve its target and
+// recursively instantiate it with the current replay frame as inheritance base.
+static void nsvg__replayUseEvent(NSVGparser* p, const NSVGevent* ev,
+								 NSVGSymbol** chain, int depth)
+{
+	NSVGUseRef u;
+	NSVGattrib frame;
+	NSVGSymbol* target;
+	float M[6];
+
+	nsvg__parseUseAttrs(&u, (const char**)ev->attr);
+	if (!u.isLocal)
+		return;	// External or missing reference form: out of scope, render nothing.
+
+	// Resolve the nested use's presentation state and transform in the live
+	// replay attribute stack (symbol/g frames of the enclosing declaration).
+	nsvg__pushAttr(p);
+	nsvg__parseAttribs(p, (const char**)ev->attr);
+	memcpy(&frame, nsvg__getAttr(p), sizeof(NSVGattrib));
+	nsvg__popAttr(p);
+
+	target = nsvg__findSymbol(p, u.id);
+	if (target == NULL) {
+		p->missingUseCount++;
+		if (p->image != NULL)
+			p->image->missingReferences++;
+		return;
+	}
+
+	nsvg__buildInstanceMap(&u, target, frame.xform, M);
+	nsvg__instantiateSymbol(p, target, &frame, M, chain, depth);
+}
+
+// Instantiate one symbol by replaying its recorded event stream through the
+// normal shape-building pipeline. The seeded attribute frame carries the
+// instance's inherited paint/state and the fully composed placement matrix, so
+// every emitted shape goes through the usual transform/gradient/viewBox path.
+// `chain` lists symbols currently being expanded along this reference branch;
+// re-entering a symbol on the chain skips only the cycle-forming branch.
+static void nsvg__instantiateSymbol(NSVGparser* p, NSVGSymbol* sym,
+								   const NSVGattrib* base, const float map[6],
+								   NSVGSymbol** chain, int depth)
+{
+	NSVGattrib* savedAttr = NULL;
+	int savedHead = p->attrHead;
+	int i;
+
+	for (i = 0; i < depth; i++) {
+		if (chain[i] == sym)
+			return;	// Reference cycle: drop just this branch.
+	}
+	if (depth >= NSVG_USE_CHAIN_MAX)
+		return;		// Malformed/deep recursion backstop.
+
+	// Nested replays share the parser attribute stack; preserve the outer
+	// replay's frames so subsequent events keep resolving correctly.
+	savedAttr = (NSVGattrib*)malloc(sizeof(p->attr));
+	if (savedAttr != NULL)
+		memcpy(savedAttr, p->attr, sizeof(p->attr));
+
+	p->attrHead = 0;
+	p->attr[0] = *base;
+	memcpy(p->attr[0].xform, map, sizeof(float) * 6);
+
+	chain[depth] = sym;
+
+	for (i = 0; i < sym->nevents; i++) {
+		const NSVGevent* ev = &sym->events[i];
+		if (ev->type == NSVG_EVT_START) {
+			if (strcmp(ev->el, "use") == 0) {
+				nsvg__replayUseEvent(p, ev, chain, depth + 1);
+			} else if (strcmp(ev->el, "symbol") == 0) {
+				// A nested symbol start behaves like a container frame.
+				nsvg__pushAttr(p);
+				nsvg__parseAttribs(p, (const char**)ev->attr);
+			} else {
+				nsvg__handleStartElement(p, ev->el, (const char**)ev->attr);
+			}
+		} else if (ev->type == NSVG_EVT_END) {
+			if (strcmp(ev->el, "symbol") == 0) {
+				nsvg__popAttr(p);
+			} else {
+				nsvg__handleEndElement(p, ev->el);
+			}
+		} else if (ev->type == NSVG_EVT_CONTENT) {
+			nsvg__content(p, ev->text);
+		}
+	}
+
+	if (savedAttr != NULL) {
+		memcpy(p->attr, savedAttr, sizeof(p->attr));
+		free(savedAttr);
+	}
+	p->attrHead = savedHead;
+}
+
+// Expand every top-level <use> (forward references are fine because all symbol
+// declarations were captured during the single XML pass).
+static void nsvg__expandUses(NSVGparser* p)
+{
+	NSVGUseRef* u;
+	NSVGSymbol* chain[NSVG_USE_CHAIN_MAX];
+
+	for (u = p->uses; u != NULL; u = u->next) {
+		NSVGSymbol* sym;
+		float M[6];
+		if (!u->isLocal)
+			continue;	// Only same-file '#id' references are handled.
+		sym = nsvg__findSymbol(p, u->id);
+		if (sym == NULL) {
+			p->missingUseCount++;
+			p->image->missingReferences++;
+			continue;
+		}
+		nsvg__buildInstanceMap(u, sym, u->frame.xform, M);
+		nsvg__instantiateSymbol(p, sym, &u->frame, M, chain, 0);
+	}
+}
+
 NSVGimage* nsvgParse(char* input, const char* units, float dpi)
 {
 	NSVGparser* p;
@@ -3183,7 +3719,10 @@ NSVGimage* nsvgParse(char* input, const char* units, float dpi)
 
 	nsvg__parseXML(input, nsvg__startElement, nsvg__endElement, nsvg__content, p);
 
-	// Create gradients after all definitions have been parsed
+	// Instantiate local <use> references from retained <symbol> declarations.
+	nsvg__expandUses(p);
+
+	// Create gradients after all definitions and replayed symbol content exist.
 	nsvg__createGradients(p);
 
 	// Scale to viewBox
