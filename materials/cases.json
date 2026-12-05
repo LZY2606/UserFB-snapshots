@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "parents": {
+          "r": [],
+          "a": [
+            "r"
+          ],
+          "b": [
+            "a"
+          ],
+          "z": [
+            "b"
+          ]
+        },
+        "good": [
+          "r"
+        ],
+        "bad": [
+          "z"
+        ]
+      },
+      "expected": "候选a,b,z；下一测试a，最坏集合大小2，平局按ID"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "parents": {
+          "r": [],
+          "a": [
+            "r"
+          ],
+          "b": [
+            "r"
+          ],
+          "z": [
+            "a",
+            "b"
+          ]
+        },
+        "good": [
+          "r"
+        ],
+        "bad": [
+          "a",
+          "b",
+          "z"
+        ]
+      },
+      "expected": "a和b都是已确认首坏点，不强行选唯一"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "parents": {
+          "r": [],
+          "a": [
+            "r"
+          ],
+          "z": [
+            "a"
+          ]
+        },
+        "bad": [
+          "a"
+        ],
+        "good": [
+          "z"
+        ]
+      },
+      "expected": "单调假设冲突，显示a→z，不继续推荐测试"
+    }
+  ]
+}
