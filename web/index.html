@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DOM 事件传播调试器 · 教学版</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="4" r="2.2"></circle>
+          <circle cx="5" cy="12" r="2.2"></circle>
+          <circle cx="19" cy="12" r="2.2"></circle>
+          <circle cx="12" cy="20" r="2.2"></circle>
+          <path d="M10.4 5.8 6.6 10.4M13.6 5.8l3.8 4.6M6.8 13.8l3.6 4.4M17.2 13.8l-3.6 4.4"></path>
+        </svg>
+      </span>
+      <div>
+        <h1>DOM 事件传播调试器 <span class="brand-tag">教学版</span></h1>
+        <p class="subtitle">捕获 / 目标 / 冒泡逐步调试 · 开放与封闭 Shadow Root · 路径冻结 · 录制回放</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="server-pill" id="server-pill" data-testid="server-status" title="Go 本地会话服务连接状态">
+        <span class="server-dot" id="server-dot"></span>
+        <span id="server-text">会话服务检测中…</span>
+      </div>
+      <button class="btn" id="btn-new-session" data-testid="btn-new-session" type="button">新建会话</button>
+      <button class="btn btn-primary" id="btn-load-demo" data-testid="btn-load-demo" type="button">载入教学示例</button>
+      <button class="btn btn-ghost" id="btn-clear" data-testid="btn-clear" type="button">清空画布</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ① 节点树构建器 -->
+    <section class="panel builder-panel" aria-label="节点树构建器">
+      <header class="panel-h">
+        <h2>① 搭建节点树</h2>
+        <span class="hint">先选中容器，再添加</span>
+      </header>
+
+      <div class="tool-form">
+        <label class="field">
+          <span>标签</span>
+          <select id="new-tag" data-testid="new-tag">
+            <option value="div">div</option>
+            <option value="section">section</option>
+            <option value="article">article</option>
+            <option value="main">main</option>
+            <option value="header">header</option>
+            <option value="footer">footer</option>
+            <option value="button">button</option>
+            <option value="span">span</option>
+            <option value="p">p</option>
+            <option value="a">a</option>
+            <option value="ul">ul</option>
+            <option value="li">li</option>
+          </select>
+        </label>
+        <label class="field field-grow">
+          <span>节点名称（可选）</span>
+          <input id="new-label" data-testid="new-label" type="text" placeholder="如 card / secret-btn" maxlength="40" />
+        </label>
+        <button class="btn btn-primary" id="btn-add-element" data-testid="btn-add-element" type="button">＋ 添加普通节点</button>
+      </div>
+
+      <div class="tool-form">
+        <label class="field">
+          <span>Shadow 模式</span>
+          <select id="shadow-mode" data-testid="shadow-mode">
+            <option value="open">open（外部可访问 shadowRoot）</option>
+            <option value="closed">closed（外部不可见内部）</option>
+          </select>
+        </label>
+        <button class="btn" id="btn-add-shadow" data-testid="btn-add-shadow" type="button">为选中宿主挂载 Shadow Root</button>
+      </div>
+
+      <div class="tree-outline" id="tree-outline" data-testid="tree-outline" aria-label="节点树大纲"></div>
+      <div class="node-editor" id="node-editor" data-testid="node-editor"></div>
+    </section>
+
+    <!-- ② 结构画布 + ③ 控制台 -->
+    <section class="center-col">
+      <div class="panel stage-panel">
+        <header class="panel-h">
+          <h2>② 结构画布</h2>
+          <span class="hint" id="stage-hint">点击节点选中；高亮为本次传播路径</span>
+        </header>
+        <div class="stage" id="stage" data-testid="stage"></div>
+        <div class="legend" aria-hidden="true">
+          <span><i class="dot-phase capture"></i>捕获</span>
+          <span><i class="dot-phase target"></i>目标</span>
+          <span><i class="dot-phase bubble"></i>冒泡</span>
+          <span><i class="dot-boundary open"></i>open 边界</span>
+          <span><i class="dot-boundary closed"></i>closed 边界</span>
+          <span class="legend-note">本页面不拦截浏览器事件循环；所有事件均由应用内可暂停分发器产生</span>
+        </div>
+      </div>
+
+      <div class="panel console-panel">
+        <header class="panel-h">
+          <h2>③ 事件分发控制台</h2>
+          <span class="hint">开始即冻结路径与监听器清单</span>
+        </header>
+
+        <div class="event-config">
+          <label class="field">
+            <span>事件类型</span>
+            <input id="event-type" data-testid="event-type" type="text" value="teach-click" maxlength="40" />
+          </label>
+          <label class="check-field">
+            <input type="checkbox" id="event-composed" data-testid="event-composed" />
+            <span>composed（允许穿越 Shadow 边界）</span>
+          </label>
+          <label class="field">
+            <span>分发目标</span>
+            <select id="target-select" data-testid="target-select"></select>
+          </label>
+        </div>
+
+        <div class="scenario-row" data-testid="scenario-row">
+          <span class="scenario-title">一键场景：</span>
+          <button class="btn btn-sm" type="button" data-scenario="stop-prop" data-testid="scenario-stop-prop">案例① stopPropagation</button>
+          <button class="btn btn-sm" type="button" data-scenario="stop-immediate" data-testid="scenario-stop-immediate">案例② stopImmediate</button>
+          <button class="btn btn-sm" type="button" data-scenario="closed-noncomposed" data-testid="scenario-closed-noncomposed">案例③ 封闭根·不组合</button>
+          <button class="btn btn-sm" type="button" data-scenario="closed-composed" data-testid="scenario-closed-composed">案例④ 封闭根·组合·外部视角</button>
+          <button class="btn btn-sm" type="button" data-scenario="open-composed" data-testid="scenario-open-composed">案例⑤ 开放根对照</button>
+          <button class="btn btn-sm btn-warn" type="button" id="btn-mutation-demo" data-testid="btn-mutation-demo">暂停中变异冻结演示</button>
+        </div>
+
+        <div class="transport">
+          <button class="btn btn-primary btn-lg" id="btn-start" data-testid="btn-start" type="button">▶ 开始分发</button>
+          <button class="btn btn-primary btn-lg" id="btn-step" data-testid="btn-step" type="button" disabled>⏭ 下一步（一个监听器）</button>
+          <button class="btn" id="btn-auto" data-testid="btn-auto" type="button" disabled>▶ 自动播放</button>
+          <button class="btn" id="btn-reset" data-testid="btn-reset" type="button" disabled>↺ 重置本次</button>
+          <button class="btn btn-accent" id="btn-replay" data-testid="btn-replay" type="button" disabled>⟲ 回放本次记录</button>
+        </div>
+        <div class="run-status" id="run-status" data-testid="run-status">未开始 —— 选择目标后点击「开始分发」</div>
+        <div class="freeze-note" id="freeze-note" data-testid="freeze-note"></div>
+      </div>
+    </section>
+
+    <!-- ④ 单步检查器 -->
+    <aside class="panel inspector-panel" aria-label="单步检查器">
+      <header class="panel-h inspector-h">
+        <h2>④ 单步检查器</h2>
+        <div class="view-toggle" role="group" aria-label="路径视角">
+          <button class="toggle-btn active" id="view-observer" data-testid="view-observer" type="button">观察者路径</button>
+          <button class="toggle-btn" id="view-full" data-testid="view-full" type="button">完整内部路径</button>
+        </div>
+      </header>
+
+      <div class="step-detail" id="step-detail" data-testid="step-detail">
+        <div class="empty-hint">开始分发后，每一步显示<strong>当前监听器视角</strong>下的传播路径、重定向 target 与副作用。</div>
+      </div>
+
+      <div class="path-view" id="path-view" data-testid="path-view" aria-live="polite"></div>
+      <div class="path-view full-path-view" id="full-path-view" data-testid="full-path-view" hidden></div>
+
+      <div class="step-list-wrap">
+        <h3 class="list-title">步骤时间线 <span class="hint">（点击历史步骤可回看，不会重新执行）</span></h3>
+        <ol class="step-list" id="step-list" data-testid="step-list"></ol>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ⑤ 副作用 + ⑥ Go 会话服务 -->
+  <section class="bottom-grid">
+    <div class="panel effects-panel">
+      <header class="panel-h">
+        <h2>⑤ 监听器副作用记录</h2>
+        <div class="panel-h-right">
+          <span class="metric">监听器实际执行 <b id="live-exec-count" data-testid="live-exec-count">0</b> 次</span>
+          <button class="btn btn-sm btn-ghost" id="btn-clear-effects" type="button">清空实时日志</button>
+        </div>
+      </header>
+      <div class="effect-log" id="effect-log" data-testid="effect-log" aria-live="polite">
+        <div class="empty-hint">实时运行时，每个监听器的调用与计数器 / stop / 抛错等副作用会记录在这里。</div>
+      </div>
+      <div class="replay-effect-head" id="replay-effect-head" hidden>
+        <span class="replay-badge">回放记录的副作用（只读，不再次执行）</span>
+      </div>
+      <div class="effect-log replay-log" id="replay-effect-log" data-testid="replay-effect-log"></div>
+    </div>
+
+    <div class="panel session-panel">
+      <header class="panel-h">
+        <h2>⑥ Go 本地会话服务</h2>
+        <div class="panel-h-right">
+          <button class="btn btn-sm" id="btn-save-workspace" data-testid="btn-save-workspace" type="button">保存当前结构</button>
+          <button class="btn btn-sm" id="btn-refresh-sessions" data-testid="btn-refresh-sessions" type="button">刷新</button>
+        </div>
+      </header>
+      <div class="session-info" id="session-info" data-testid="session-info">正在连接 Go 服务…</div>
+      <div class="server-sessions" id="server-sessions" data-testid="server-sessions"></div>
+      <h3 class="list-title">轨迹库 <span class="hint">（完成一次分发后自动上传到会话；回放只读记录）</span></h3>
+      <div class="trace-library" id="trace-library" data-testid="trace-library"></div>
+      <div class="replay-bar" id="replay-bar" data-testid="replay-bar" hidden>
+        <span class="replay-badge" id="replay-title">回放模式 · 仅重放已记录步骤</span>
+        <span class="replay-cursor" id="replay-cursor" data-testid="replay-cursor"></span>
+        <span class="replay-controls">
+          <button class="btn btn-sm" id="replay-prev" data-testid="replay-prev" type="button">← 上一步</button>
+          <button class="btn btn-sm btn-primary" id="replay-next" data-testid="replay-next" type="button">下一步 →</button>
+          <button class="btn btn-sm" id="replay-auto" data-testid="replay-auto" type="button">自动回放</button>
+          <button class="btn btn-sm btn-ghost" id="replay-exit" data-testid="replay-exit" type="button">退出回放</button>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" data-testid="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

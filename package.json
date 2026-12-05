@@ -1,0 +1,17 @@
+{
+  "name": "dom-event-debugger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "教学用 DOM 事件传播调试器：原生 JS 页面 + Go 本地会话服务",
+  "scripts": {
+    "check": "node task_support/run-checks.mjs",
+    "check-inputs": "node task_support/check-inputs.mjs",
+    "test:engine": "node --test test/engine.test.mjs",
+    "test:smoke": "node test/app-smoke.mjs",
+    "test:js": "node task_support/run-checks.mjs && node --test test/engine.test.mjs && node test/app-smoke.mjs",
+    "build:go": "go build -o dom-event-debugger .",
+    "test:go": "go test ./...",
+    "start": "go run ."
+  }
+}

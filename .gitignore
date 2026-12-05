@@ -1,0 +1,14 @@
+# Go 本地会话服务的运行时数据（JSON 持久化）
+/data/
+
+# 构建产物
+/dom-event-debugger
+/ded-server
+*.exe
+
+# 日志与临时文件
+*.log
+.DS_Store
+
+# Node（本项目无运行时依赖，仅测试可能使用）
+node_modules/
