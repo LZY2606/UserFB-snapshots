@@ -454,6 +454,10 @@ struct mesh_t {
       num_face_vertices;          // The number of vertices per
                                   // face. 3 = triangle, 4 = quad, ...
   std::vector<int> material_ids;  // per-face material ID
+  // Per output face, the zero-based index of the original `f` record it came
+  // from within the same shape. All triangles produced by triangulating one
+  // n-gon share the same id. Empty when the source information is unavailable.
+  std::vector<uint32_t> source_face_ids;
   std::vector<unsigned int> smoothing_group_ids;  // per-face smoothing group
                                                   // ID(0 = off. positive value
                                                   // = group id)
@@ -898,6 +902,7 @@ struct basic_mesh_t {
   std::vector<index_t, index_alloc> indices;
   std::vector<unsigned int, uint_alloc> num_face_vertices;
   std::vector<int, int_alloc> material_ids;
+  std::vector<uint32_t, uint_alloc> source_face_ids;
   std::vector<unsigned int, uint_alloc> smoothing_group_ids;
   std::vector<basic_tag_t<Alloc>, tag_alloc> tags;
 };
@@ -1130,7 +1135,11 @@ struct OptAttrib {
 
   TypedArray<index_t> indices;        ///< flattened face indices
   TypedArray<int> face_num_verts;     ///< vertices per face
-  TypedArray<int> material_ids;       ///< per-face material id
+  // Per-face material id
+  TypedArray<int> material_ids;
+  /// Per-face provenance: zero-based `f` record index within the shape that
+  /// contains the face. Empty when unavailable.
+  TypedArray<uint32_t> source_face_ids;
   TypedArray<unsigned int> smoothing_group_ids; ///< per-face smoothing group
 };
 
@@ -6296,10 +6305,10 @@ struct vertex_index_t {
 struct face_t {
   unsigned int
       smoothing_group_id;  // smoothing group id. 0 = smoothing groupd is off.
-  int pad_;
+  uint32_t source_face_id;  // zero-based index of this `f` record in its shape.
   std::vector<vertex_index_t> vertex_indices;  // face vertex indices.
 
-  face_t() : smoothing_group_id(0), pad_(0) {}
+  face_t() : smoothing_group_id(0), source_face_id(0) {}
 };
 
 // Internal data structure for line representation
@@ -7783,6 +7792,9 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           shape->mesh.material_ids.push_back(material_id);
           shape->mesh.material_ids.push_back(material_id);
 
+          shape->mesh.source_face_ids.push_back(face.source_face_id);
+          shape->mesh.source_face_ids.push_back(face.source_face_id);
+
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
 
@@ -7922,6 +7934,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8108,6 +8121,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8146,6 +8160,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8164,6 +8179,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
         shape->mesh.num_face_vertices.push_back(
             static_cast<unsigned int>(npolys));
         shape->mesh.material_ids.push_back(material_id);  // per face
+        shape->mesh.source_face_ids.push_back(face.source_face_id);
         shape->mesh.smoothing_group_ids.push_back(
             face.smoothing_group_id);  // per face
       }
@@ -8879,6 +8895,11 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
   shape_t shape;
 
+  // Zero-based index of the next `f` record within the shape currently being
+  // accumulated. Reset whenever a new shape begins; preserved when the
+  // material changes force an internal append of the same shape.
+  uint32_t source_face_counter = 0;
+
   bool found_all_colors = true;
 
   // Handle BOM
@@ -9074,6 +9095,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       face_t face;
 
       face.smoothing_group_id = current_smoothing_id;
+      face.source_face_id = source_face_counter++;
       face.vertex_indices.reserve(3);
 
       size_t f_loop_max = sr.remaining() + 1;
@@ -9106,7 +9128,6 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       sr.skip_line();
       continue;
     }
-
     // use mtl
     if (sr.match("usemtl", 6) && (sr.peek_at(6) == ' ' || sr.peek_at(6) == '\t')) {
       sr.advance(6);
@@ -9206,6 +9227,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       }
 
       shape = shape_t();
+      source_face_counter = 0;
 
       // material = -1;
       prim_group.clear();
@@ -9262,6 +9284,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       // material = -1;
       prim_group.clear();
       shape = shape_t();
+      source_face_counter = 0;
 
       sr.advance(2);
       std::string rest = sr.read_line();
@@ -11355,6 +11378,7 @@ static void ConvertLegacyShapeToBasic(const shape_t &src, basic_shape_t<> *dst) 
   opt_assign_vector(&dst->mesh.indices, src.mesh.indices);
   opt_assign_vector(&dst->mesh.num_face_vertices, src.mesh.num_face_vertices);
   opt_assign_vector(&dst->mesh.material_ids, src.mesh.material_ids);
+  opt_assign_vector(&dst->mesh.source_face_ids, src.mesh.source_face_ids);
   opt_assign_vector(&dst->mesh.smoothing_group_ids,
                     src.mesh.smoothing_group_ids);
   dst->mesh.tags = src.mesh.tags;
@@ -12373,6 +12397,11 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
   attrib->indices.resize(total_idx);
   attrib->face_num_verts.resize(static_cast<size_t>(total_faces));
   attrib->material_ids.resize(static_cast<size_t>(total_faces), -1);
+  // Per output face provenance: the zero-based index of the original `f`
+  // record within the shape that contains it. Every triangle produced by
+  // triangulating one face shares the record's id.
+  std::vector<uint32_t> all_source_face_ids(
+      static_cast<size_t>(total_faces), 0);
   std::vector<unsigned char> thread_saw_any_vertex_color(num_t, 0);
   std::vector<unsigned char> thread_missing_vertex_color(num_t, 0);
   std::vector<real_t> all_colors(num_v * 3, real_t(1.0));
@@ -12671,6 +12700,9 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
         std::memmove(&all_smoothing_group_ids[dst_face],
                      &all_smoothing_group_ids[src_face],
                      fc_count * sizeof(unsigned int));
+        std::memmove(&all_source_face_ids[dst_face],
+                     &all_source_face_ids[src_face],
+                     fc_count * sizeof(uint32_t));
       }
       dst_idx += idx_count;
       dst_face += fc_count;
@@ -12681,6 +12713,7 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
   attrib->face_num_verts.resize(actual_num_faces);
   attrib->material_ids.resize(actual_num_faces);
   all_smoothing_group_ids.resize(actual_num_faces);
+  all_source_face_ids.resize(actual_num_faces);
 
   opt_appendOutOfBoundsWarnings(
       warn, greatest_v_idx, greatest_vn_idx, greatest_vt_idx,
@@ -12710,6 +12743,8 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
     size_t face_prev_offset = 0;
     bool shape_has_face_record = false;
     bool have_active_shape_name = false;
+    // Number of `f` records seen so far in the shape currently being built.
+    uint32_t source_face_counter = 0;
 
     for (size_t t = 0; t < num_t; t++) {
       const OptThreadData &td = thread_data[t];
@@ -12734,6 +12769,7 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
               shape.name = name;
               face_prev_offset = 0;
               have_active_shape_name = true;
+              source_face_counter = 0;
             } else {
               if (!have_active_shape_name) {
                 // faces before first group/object
@@ -12749,6 +12785,10 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
                 prev_shape.mesh.material_ids.assign(
                     attrib->material_ids.begin(),
                     attrib->material_ids.begin() +
+                        static_cast<std::ptrdiff_t>(face_count));
+                prev_shape.mesh.source_face_ids.assign(
+                    all_source_face_ids.begin(),
+                    all_source_face_ids.begin() +
                         static_cast<std::ptrdiff_t>(face_count));
                 prev_shape.mesh.smoothing_group_ids.assign(
                     all_smoothing_group_ids.begin(),
@@ -12774,6 +12814,11 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
                         static_cast<std::ptrdiff_t>(face_prev_offset),
                     attrib->material_ids.begin() +
                         static_cast<std::ptrdiff_t>(face_count));
+                prev_shape.mesh.source_face_ids.assign(
+                    all_source_face_ids.begin() +
+                        static_cast<std::ptrdiff_t>(face_prev_offset),
+                    all_source_face_ids.begin() +
+                        static_cast<std::ptrdiff_t>(face_count));
                 prev_shape.mesh.smoothing_group_ids.assign(
                     all_smoothing_group_ids.begin() +
                         static_cast<std::ptrdiff_t>(face_prev_offset),
@@ -12784,13 +12829,22 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
               shape.name = name;
               face_prev_offset = face_count;
               have_active_shape_name = true;
+              source_face_counter = 0;
             }
             shape_has_face_record = false;
           }
         } else {
           // SEQ_FACE
           shape_has_face_record = true;
-          face_count += command_written_faces[t][entry.index];
+          uint32_t emitted =
+              command_written_faces[t][entry.index];
+          for (uint32_t w = 0; w < emitted; w++) {
+            all_source_face_ids[face_count + w] = source_face_counter;
+          }
+          // Number every original `f` record, even one that produced no
+          // triangles (degenerate), so later records keep their true index.
+          source_face_counter++;
+          face_count += emitted;
         }
       }
     }
@@ -12813,6 +12867,11 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
           attrib->material_ids.begin() +
               static_cast<std::ptrdiff_t>(face_prev_offset),
           attrib->material_ids.begin() +
+              static_cast<std::ptrdiff_t>(face_count));
+      final_shape.mesh.source_face_ids.assign(
+          all_source_face_ids.begin() +
+              static_cast<std::ptrdiff_t>(face_prev_offset),
+          all_source_face_ids.begin() +
               static_cast<std::ptrdiff_t>(face_count));
       final_shape.mesh.smoothing_group_ids.assign(
           all_smoothing_group_ids.begin() +
@@ -13360,6 +13419,9 @@ static bool LoadObjOptTyped_internal(OptResult *result,
   attrib.material_ids.allocate(arena, total_faces);
   for (size_t i = 0; i < total_faces; i++)
     attrib.material_ids[i] = -1;
+  // Per-face provenance, filled during shape construction below.
+  TypedArray<uint32_t> all_source_face_ids;
+  all_source_face_ids.allocate(arena, total_faces);
 
   // Smoothing group ids — only if any smoothing commands seen
   TypedArray<unsigned int> all_smoothing_group_ids;
@@ -13677,6 +13739,8 @@ static bool LoadObjOptTyped_internal(OptResult *result,
   attrib.indices.truncate(actual_num_indices);
   attrib.face_num_verts.truncate(actual_num_faces);
   attrib.material_ids.truncate(actual_num_faces);
+  all_source_face_ids.truncate(actual_num_faces);
+  attrib.source_face_ids = all_source_face_ids;
   if (any_smoothing) {
     all_smoothing_group_ids.truncate(actual_num_faces);
     attrib.smoothing_group_ids = all_smoothing_group_ids;
@@ -13708,6 +13772,7 @@ static bool LoadObjOptTyped_internal(OptResult *result,
     std::string current_name;
     size_t face_prev_offset = 0;
     bool have_active_shape_name = false;
+    uint32_t source_face_counter = 0;
 
     auto emit_shape = [&](const std::string &name, size_t f_start, size_t f_end) {
       if (f_end <= f_start) return;
@@ -13743,6 +13808,7 @@ static bool LoadObjOptTyped_internal(OptResult *result,
               current_name = name;
               face_prev_offset = 0;
               have_active_shape_name = true;
+              source_face_counter = 0;
             } else {
               if (!have_active_shape_name) {
                 emit_shape(std::string(), 0, face_count);
@@ -13752,11 +13818,17 @@ static bool LoadObjOptTyped_internal(OptResult *result,
               current_name = name;
               face_prev_offset = face_count;
               have_active_shape_name = true;
+              source_face_counter = 0;
             }
           }
         } else {
           // SEQ_FACE
-          face_count += command_written_faces[t][entry.index];
+          uint32_t emitted = command_written_faces[t][entry.index];
+          for (uint32_t w = 0; w < emitted; w++) {
+            all_source_face_ids[face_count + w] = source_face_counter;
+          }
+          source_face_counter++;
+          face_count += emitted;
         }
       }
     }

@@ -1,0 +1,19 @@
+CASE stripParity planar_chain_single_strip checks=12
+CASE stripParity all_triangles_ccw checks=11
+CASE stripParity shapes_do_not_mix checks=8
+CASE stripParity material_change_breaks checks=26
+GROUP stripParity cases=4 checks=57 COMPLETE
+CASE stripSeams uv_split_stays_distinct checks=14
+CASE stripSeams missing_attribute_is_identity checks=7
+CASE stripSeams three_face_edge_breaks checks=9
+GROUP stripSeams cases=3 checks=30 COMPLETE
+CASE stripPicking ngon_provenance checks=16
+CASE stripPicking material_append_keeps_counting checks=18
+CASE stripPicking decoded_triangles_match_sources checks=5
+CASE stripPicking deterministic checks=36
+CASE stripPicking error_zero_area checks=7
+CASE stripPicking error_index_width checks=4
+CASE stripPicking error_not_triangulated checks=4
+CASE stripPicking index_buffer_invariants checks=14
+GROUP stripPicking cases=8 checks=104 COMPLETE
+TARGET_COMPLETE cases=15
