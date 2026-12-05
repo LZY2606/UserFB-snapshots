@@ -127,6 +127,66 @@ The full list of callbacks exposed by `GLcanvas` to interact with user events (e
 ## Other examples
 A tutorial with detailed info on how to use the library is under developement. In the meanwhile, you can explore the [**examples**](https://github.com/mlivesu/cinolib/tree/master/examples#examples)  folder, which contains a constantly growing number of sample projects that showcase the core features of the library, and will be the backbone of the forthcoming tutorial.
 
+## Offline multi-resolution detail editing
+`cinolib::MultiresDetail` (in `cinolib/multires_detail.h`) is an offline
+multi-resolution editing session for oriented, finite, non-degenerate
+two-manifold triangle meshes (boundaries and multiple components are allowed).
+It is built from a source `Trimesh<>` and a number of refinement levels in
+`[1,3]`, owns an independent snapshot of the source, and never opens a window
+or uses the GPU. Geometry only: it depends on the C++17 standard library and
+the bundled Eigen. The implementation lives in `multires_detail.cpp`, while
+the reusable sparse analysis machinery lives in
+`detail/multires_projection.h/.cpp`; both are built as separate translation
+units and are not pulled in by the header.
+
+Each level is a real `subdivision_1_to_4` refinement of the previous one, so
+the finest level has the genuine subdivided connectivity (and can be edited
+further, e.g. with `edge_split`). The optional `SubdivisionParentReport`
+argument of `subdivision_1_to_4` records, without altering the produced mesh,
+the parent vertex/point and the parent edge endpoints of every new vertex and
+the parent polygon of every output polygon, following the actual deletion and
+id-swap order of the production routine.
+
+Definitions used by the session:
+
+* **Interpolation and rest geometry.** For level `l`, `P_l` is the midpoint
+  interpolation matrix (`n_l x n_{l-1}`): one identity row per old vertex and
+  two rows of weight `1/2` per edge midpoint. The rest geometry of level `l`
+  is obtained by applying `P_l` to the rest geometry of level `l-1`.
+* **Mass.** The fixed mass `m_{l,i}` of a vertex is one third of the sum of the
+  areas of the triangles incident to it in the rest geometry of level `l`.
+* **Analysis.** Given the finest geometry `H_L`, for `l = L,...,1` the session
+  solves `C = argmin_C sum_i m_{l,i} ||(P_l C - H_l)_i||^2` (sparse SPD normal
+  equations, factorized once at construction), sets `Q = P_l C` and
+  `D = H_l - Q`, stores `D` as level-`l` detail, and passes `H_{l-1} = C`
+  down. The coarse level is therefore a genuine least-squares re-solve, not a
+  subset of the input vertices; `P_l^T M_l D` is zero to relative `1e-9`.
+* **Local frames and anchors.** For every vertex of the predicted mesh `Q`,
+  `N` is the normalized sum of the oriented twice-area vectors of its incident
+  triangles. The anchor is fixed at construction: the first incident
+  neighbour, by increasing vertex id, whose edge has a non-zero projection
+  (`>= 1e-12` of its edge length) onto the rest tangent plane. `T` is the
+  current anchor edge orthogonalized against the current `N` and normalized,
+  and `B = N x T`. Details are stored as
+  `(D.dot(T), D.dot(B), D.dot(N))`, so they are local and rigid-motion
+  invariant.
+* **Synthesis.** Starting from the coarse level, each level interpolates the
+  already detailed result of the level below, recomputes `T/B/N` on that
+  predicted mesh, and adds the local detail back. `set_coarse` replaces the
+  coarse level and runs the same loop, keeping all details.
+
+`analyze` and `set_coarse` are atomic (on failure the previous coarse level,
+details, result and counter are preserved). Invalid sizes, levels or
+non-finite values raise `std::invalid_argument`; zero-area predicted faces,
+vanishing normal sums, a degenerate fixed anchor or a failed sparse solve
+raise `std::runtime_error`. `factorization_count()` is the number of
+numerical sparse factorizations actually performed (equal to the number of
+levels after construction, and never larger). `result()` returns an immutable
+`shared_ptr<const Trimesh<>>` with real connectivity, unit geometric normals
+and an up-to-date bounding box, and can be saved through the ordinary OBJ
+entry point. See `examples/multires_detail.cpp` for a complete two-level
+workflow.
+
 ## Contributors
 Marco Livesu is the creator and lead developer of the library. CinoLib has also received contributions from: Daniela Cabiddu and Tommaso Sorgente (CNR IMATI), Claudio Mancinelli and Enrico Puppo (University of Genoa), Chrystiano Araújo (UBC), Thomas Alderighi (CNR ISTI), Fabrizio Corda, Gianmarco Cherchi and Federico Meloni (University of Cagliari).
 

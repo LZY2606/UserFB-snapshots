@@ -41,11 +41,42 @@
 namespace cinolib
 {
 
+// Optional, purely informational description of where the elements of a
+// subdivided mesh come from. Passing a report to subdivision_1_to_4 does not
+// change the mesh that is produced: it only records the lineage of the actual
+// output elements, in the actual output order (including the effect of the
+// deletions and id swaps performed by the production routine).
+//
+// For every vertex of the output mesh:
+//   - old vertices have is_midpoint == false and parent_point == their own id
+//     (parent_edge_v0 == parent_edge_v1 == parent_point).
+//   - edge midpoints have is_midpoint == true, parent_edge_v0/parent_edge_v1
+//     are the endpoints of the original edge that was split, and parent_point
+//     is parent_edge_v0 (the lower numbered endpoint of that edge).
+//
+// For every polygon of the output mesh, face_parents contains the id of the
+// original polygon it was generated from.
+//
+struct SubdivisionVertexParent
+{
+    bool is_midpoint   = false;
+    uint parent_point  = 0;
+    uint parent_edge_v0 = 0;
+    uint parent_edge_v1 = 0;
+};
+
+struct SubdivisionParentReport
+{
+    std::vector<SubdivisionVertexParent> vertices;     // indexed by output vertex id
+    std::vector<uint>                    face_parents; // indexed by output polygon id
+};
+
 // Splits each mesh triangle into 4 subtriangles, splitting mesh edges at their midpoint
 //
 template<class M, class V, class E, class P>
 CINO_INLINE
-void subdivision_1_to_4(Trimesh<M,V,E,P> & m);
+void subdivision_1_to_4(Trimesh<M,V,E,P> & m,
+                        SubdivisionParentReport * parent_report = nullptr);
 
 }
 
