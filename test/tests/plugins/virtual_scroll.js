@@ -43,7 +43,9 @@ describe('plugin: virtual_scroll', function() {
 				load_calls++;
 				var url_params		= this.getUrl(query);
 				var data			= DataProvider(url_params[0],url_params[1]);
-				this.setNextUrl(query,[query,url_params[1]+1]);
+				// The local source serves two pages per query and then signals the end
+				// with a null cursor (maxOptions only limits how many options render).
+				this.setNextUrl(query, url_params[1] < 1 ? [query,url_params[1]+1] : null);
 				callback(data.data);
 			}
 		});
@@ -115,7 +117,7 @@ describe('plugin: virtual_scroll', function() {
 				load_calls++;
 				var url_params		= this.getUrl(query);
 				var data			= DataProvider(url_params[0],url_params[1]);
-				this.setNextUrl(query,[query,url_params[1]+1]);
+				this.setNextUrl(query, url_params[1] < 1 ? [query,url_params[1]+1] : null);
 				callback(data.data);
 			},
 			shouldLoadMore:function(){
@@ -485,5 +487,381 @@ describe('plugin: virtual_scroll', function() {
 
 		assert.equal( load_calls, 3, 'the second page adds nothing new, so the third page should load without further scrolling' );
 		assert.equal( Object.keys(test.instance.options).length, 25, 'should load every option' );
+	});
+
+
+	// ------------------------------------------------------------------
+	// Retryable cursors, per-query state and merge semantics
+	// ------------------------------------------------------------------
+
+	// Activate the loading_more sentinel the same way the scroll/keyboard tests do;
+	// the browser (and the jsdom runner) turns the resulting scroll into a loadMore.
+	async function activateLoadMore(test){
+		var indicator = test.instance.dropdown_content.querySelector('.loading-more-results');
+		assert.isOk( indicator, 'loading-more indicator should be present' );
+		test.instance.setActiveOption(indicator);
+		await waitFor(150);
+	}
+
+	function optionOrder(instance){
+		return Array.prototype.map.call(
+			instance.dropdown_content.querySelectorAll('[role="option"]'),
+			function(el){ return el.dataset.value; }
+		);
+	}
+
+
+	it_n('retries a failed page with the same cursor and merges the successful page',async ()=>{
+
+		var requested_cursors	= [];
+		var pending				= {};
+
+		var test = setup_test('<input>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 1,
+			maxOptions: null,
+			firstUrl: function(query){
+				return {q:query,page:0};
+			},
+			load: function(query, callback) {
+				var cursor	= this.getUrl(query);
+				requested_cursors.push(cursor);
+				var key		= query+':'+cursor.page;
+				var self	= this;
+
+				// The local loader keeps each response under its query:page key so the
+				// test can fail or resolve it on demand (out-of-order control).
+				pending[key] = function(succeed){
+					if( succeed === false ){
+						callback(); // conventional failure signal: callback() with no options
+						return;
+					}
+					var data = [];
+					for( var i = 0; i < 4; i++ ){
+						data.push({value: query+'-p'+cursor.page+'-i'+i});
+					}
+					var next = cursor.page < 1 ? {q:query,page:cursor.page+1} : null;
+					self.setNextUrl(query,next);
+					callback(data);
+				};
+			}
+		});
+
+		await asyncClick(test.instance.control);
+		await asyncType('a');
+		await waitFor(100);
+		pending['a:0'](true);
+		await waitFor(100);
+		assert.equal( Object.keys(test.instance.options).length, 4, 'first page should load' );
+		assert.deepEqual( requested_cursors, [{q:'a',page:0}] );
+
+		// Request the second page (cursor {q:a,page:1}).
+		await activateLoadMore(test);
+		assert.deepEqual( requested_cursors, [{q:'a',page:0},{q:'a',page:1}], 'page 2 uses the committed cursor' );
+		assert.isOk( pending['a:1'], 'page 2 request should be pending' );
+
+		// The page fails: the cursor must remain retryable instead of being consumed.
+		pending['a:1'](false);
+		await waitFor(100);
+		assert.equal( test.instance.loading, 0, 'loading counter should be balanced after failure' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.load-error-results').length, 1, 'retry footer should be rendered' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.retry-load-more').length, 1, 'retry button should be rendered' );
+
+		// Activating the retry control re-requests the exact same cursor.
+		var retryBtn = test.instance.dropdown_content.querySelector('.retry-load-more');
+		retryBtn.click();
+		await waitFor(100);
+		assert.deepEqual( requested_cursors, [
+			{q:'a',page:0},{q:'a',page:1},{q:'a',page:1}
+		], 'retry must request the same cursor again' );
+
+		// Resolve the retried request (the loader re-registered pending['a:1']).
+		pending['a:1'](true);
+		await waitFor(100);
+		assert.equal( Object.keys(test.instance.options).length, 8, 'both pages should be merged after retry' );
+		assert.deepEqual( optionOrder(test.instance), [
+			'a-p0-i0','a-p0-i1','a-p0-i2','a-p0-i3',
+			'a-p1-i0','a-p1-i1','a-p1-i2','a-p1-i3'
+		], 'successful pages merge in return order' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.load-error-results').length, 0, 'error footer cleared after success' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.no-more-results').length, 1, 'the final cursor is null' );
+	});
+
+
+	it_n('keeps loaded pages and the next cursor independent per query when switching ab -> abc -> ab',async ()=>{
+
+		var cursors	= [];
+		var pending	= {};
+		var pages	= {
+			'ab': [
+				[{value:'ab-p0-0'},{value:'ab-p0-1'},{value:'ab-p0-2'}],
+				[{value:'ab-p1-0'},{value:'ab-p1-1'},{value:'ab-p1-2'}]
+			],
+			'abc': [
+				[{value:'abc-p0-0'},{value:'abc-p0-1'},{value:'abc-p0-2'}],
+				[{value:'abc-p1-0'},{value:'abc-p1-1'}]
+			]
+		};
+
+		var test = setup_test('<input>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 1,
+			maxOptions: null,
+			firstUrl: function(query){
+				return {q:query,page:0};
+			},
+			load: function(query, callback) {
+				var cursor	= this.getUrl(query);
+				cursors.push(query+':'+cursor.page);
+				var self	= this;
+				pending[query+':'+cursor.page] = function(){
+					var table	= pages[query] || [];
+					var data	= table[cursor.page] || [];
+					var next	= cursor.page+1 < table.length ? {q:query,page:cursor.page+1} : null;
+					self.setNextUrl(query,next);
+					callback(data);
+				};
+			}
+		});
+
+		await asyncClick(test.instance.control);
+		await asyncType('ab');
+		await waitFor(100);
+		pending['ab:0']();
+		await waitFor(100);
+		assert.deepEqual( optionOrder(test.instance), ['ab-p0-0','ab-p0-1','ab-p0-2'], 'ab first page displayed' );
+
+		// ab page 2 is requested and left in flight.
+		await activateLoadMore(test);
+		assert.isOk( pending['ab:1'], 'ab page 2 pending' );
+
+		// Switch to abc; its first page is also left in flight.
+		await asyncType('c');
+		await waitFor(100);
+		assert.equal( test.instance.control_input.value, 'abc' );
+		assert.isOk( pending['abc:0'], 'abc first page pending' );
+		assert.equal( test.instance.loading, 2, 'both queries have an in-flight request' );
+
+		// abc answers first and becomes the visible menu.
+		pending['abc:0']();
+		await waitFor(100);
+		assert.deepEqual( optionOrder(test.instance), ['abc-p0-0','abc-p0-1','abc-p0-2'], 'abc results displayed' );
+
+		// The late ab page 2 lands while abc is active. It must not touch the menu.
+		pending['ab:1']();
+		await waitFor(100);
+		assert.equal( test.instance.loading, 0, 'late callback balances its own request' );
+		assert.deepEqual( optionOrder(test.instance), ['abc-p0-0','abc-p0-1','abc-p0-2'], 'late ab callback must not overwrite the abc menu' );
+
+		// Remove the trailing c to return to ab: its pages are restored from cache,
+		// its cursor is preserved and no new request is issued.
+		var cursorsBefore	= cursors.length;
+		await asyncType('\b');
+		await waitFor(100);
+		assert.equal( test.instance.control_input.value, 'ab' );
+		assert.equal( cursors.length, cursorsBefore, 'returning to a cached query must not refetch' );
+		assert.deepEqual( optionOrder(test.instance), [
+			'ab-p0-0','ab-p0-1','ab-p0-2','ab-p1-0','ab-p1-1','ab-p1-2'
+		], 'ab loaded pages restored in return order' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.no-more-results').length, 1, 'ab reached its saved end cursor' );
+
+		// Switch back to abc: its first page is cached and its independent page-1 cursor works.
+		await asyncType('c');
+		await waitFor(100);
+		assert.equal( test.instance.control_input.value, 'abc' );
+		assert.deepEqual( optionOrder(test.instance), ['abc-p0-0','abc-p0-1','abc-p0-2'], 'abc cache restored' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.loading-more-results').length, 1, 'abc saved next cursor still offered' );
+		await activateLoadMore(test);
+		assert.deepEqual( cursors.slice(-1), ['abc:1'], 'abc page 2 is requested from its own cursor, not the ab cursor' );
+		pending['abc:1']();
+		await waitFor(100);
+		assert.deepEqual( optionOrder(test.instance), ['abc-p0-0','abc-p0-1','abc-p0-2','abc-p1-0','abc-p1-1'], 'abc page 2 merged' );
+	});
+
+
+	it_n('updates a duplicate value in place and keeps its first-occurrence position',async ()=>{
+
+		var test = setup_test('<input>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 1,
+			maxOptions: null,
+			firstUrl: function(query){
+				return [query,0];
+			},
+			load: function(query, callback) {
+				var url		= this.getUrl(query);
+				var page	= url[1];
+				this.setNextUrl(query, page < 1 ? [query,page+1] : null);
+				if( page === 0 ){
+					callback([
+						{value:'d-1'},
+						{value:'d-dup', text:'duplicate v1'},
+						{value:'d-2'}
+					]);
+				}else{
+					callback([
+						{value:'d-3'},
+						{value:'d-dup', text:'duplicate v2 updated'},
+						{value:'d-4'}
+					]);
+				}
+			}
+		});
+
+		await asyncClick(test.instance.control);
+		await asyncType('d');
+		await waitFor(100);
+		assert.deepEqual( optionOrder(test.instance), ['d-1','d-dup','d-2'] );
+
+		await activateLoadMore(test);
+		await waitFor(100);
+
+		assert.equal( Object.keys(test.instance.options).length, 5, 'duplicate value is merged into one option' );
+		assert.equal( test.instance.options['d-dup'].text, 'duplicate v2 updated', 'duplicate payload updates the existing option' );
+		assert.deepEqual( optionOrder(test.instance), ['d-1','d-dup','d-2','d-3','d-4'], 'pages merge in return order' );
+		assert.equal( optionOrder(test.instance).indexOf('d-dup'), 1, 'duplicate keeps the position of its first occurrence' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('[role="option"][data-value="d-dup"]').length, 1, 'only one node is rendered for the duplicate' );
+	});
+
+
+	it_n('uses the server cursor, not maxOptions, to decide whether another page exists',async ()=>{
+
+		var load_calls	= 0;
+
+		var test = setup_test('<input>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 1,
+			maxOptions: 2,
+			firstUrl: function(query){
+				return [query,0];
+			},
+			load: function(query, callback) {
+				load_calls++;
+				var url		= this.getUrl(query);
+				var page	= url[1];
+				this.setNextUrl(query, page < 2 ? [query,page+1] : null);
+				var data = [];
+				for( var i = 0; i < 3; i++ ){
+					data.push({value:'m-p'+page+'-i'+i});
+				}
+				callback(data);
+			},
+			shouldLoadMore:function(){
+				// Drive exactly one page per sentinel activation; the plugin's own
+				// post-page re-check is covered by the "page adds no new options" test.
+				if( this.activeOption && this.activeOption == this.dropdown_content.querySelector('.loading-more-results') ){
+					return true;
+				}
+				return false;
+			}
+		});
+
+		await asyncClick(test.instance.control);
+		await asyncType('m');
+		await waitFor(100);
+
+		assert.equal( test.instance.dropdown_content.querySelectorAll('[role="option"]').length, 2, 'maxOptions caps the rendered options' );
+		assert.equal( Object.keys(test.instance.options).length, 3, 'the full page stays in the options store' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.loading-more-results').length, 1, 'the display cap must not hide the next cursor' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.no-more-results').length, 0 );
+
+		await activateLoadMore(test);
+		assert.equal( load_calls, 2, 'second page fetched despite the display cap' );
+		assert.equal( Object.keys(test.instance.options).length, 6 );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.loading-more-results').length, 1, 'cursor for page 3 still available' );
+
+		await activateLoadMore(test);
+		assert.equal( load_calls, 3, 'third page fetched' );
+		assert.equal( Object.keys(test.instance.options).length, 9, 'every page is stored' );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.loading-more-results').length, 0 );
+		assert.equal( test.instance.dropdown_content.querySelectorAll('.no-more-results').length, 1, 'end is signalled only by the null cursor' );
+	});
+
+
+	it_n('retains selected items that are not present in the current page',async ()=>{
+
+		var test = setup_test('<select multiple><option value="keep" selected>keep</option></select>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 1,
+			maxOptions: null,
+			firstUrl: function(query){
+				return [query,0];
+			},
+			load: function(query, callback) {
+				this.getUrl(query);
+				this.setNextUrl(query,null);
+				var data = [];
+				for( var i = 0; i < 3; i++ ){
+					data.push({value:'z-'+i});
+				}
+				callback(data);
+			}
+		});
+
+		assert.deepEqual( test.instance.items, ['keep'], 'markup selected value is an item' );
+		assert.isOk( test.instance.control.querySelector('[data-ts-item][data-value="keep"]'), 'selected tag rendered before search' );
+
+		await asyncClick(test.instance.control);
+		await asyncType('z');
+		await waitFor(100);
+
+		assert.deepEqual( test.instance.items, ['keep'], 'selected item survives the remote page load' );
+		assert.isOk( test.instance.options['keep'], 'selected option data is retained' );
+		assert.isOk( test.instance.control.querySelector('[data-ts-item][data-value="keep"]'), 'selected tag stays rendered while page results show' );
+		assert.deepEqual( optionOrder(test.instance), ['z-0','z-1','z-2'], 'the menu shows only the current page' );
+	});
+
+
+	it_n('does not throw when pending callbacks resolve after the component is destroyed',async ()=>{
+
+		var callbacks = {};
+
+		var test = setup_test('<input>',{
+			plugins:['virtual_scroll'],
+			labelField: 'value',
+			valueField: 'value',
+			searchField: 'value',
+			loadThrottle: 0,
+			firstUrl: function(query){
+				return {q:query,page:0};
+			},
+			load: function(query, callback) {
+				callbacks[query] = callback;
+			}
+		});
+
+		await asyncClick(test.instance.control);
+		await asyncType('ab');
+		await waitFor(50);
+		assert.isFunction( callbacks['ab'], 'request should be pending' );
+
+		assert.doesNotThrow(function(){
+			test.instance.destroy();
+		});
+		assert.isFalse( document.body.contains(test.instance.wrapper), 'wrapper removed on destroy' );
+
+		// A late success and a late failure after destruction must be swallowed.
+		assert.doesNotThrow(function(){
+			callbacks['ab']([{value:'ab-0',text:'ab'}]);
+		});
+		assert.doesNotThrow(function(){
+			callbacks['ab'](undefined, undefined, new Error('late failure after destroy'));
+		});
+		await waitFor(50);
 	});
 });

@@ -90,6 +90,43 @@
 			}
 		}
 	}
+
+	.loading-more-results,
+	.no-more-results,
+	.load-error-results {
+		text-align: center;
+		color: $select-color-optgroup-text;
+		font-size: 0.9em;
+	}
+
+	// The retry footer carries the .option class but is not selectable, so undo
+	// the dimmed .option opacity and lay the message + button out in a row.
+	.load-error-results {
+		opacity: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.retry-load-more {
+		font: inherit;
+		line-height: 1.2;
+		padding: 0.2rem 0.7rem;
+		border: 1px solid $select-dropdown-border;
+		border-radius: $select-border-radius;
+		background: $select-color-dropdown;
+		color: $select-color-dropdown-item-active-text;
+		cursor: pointer;
+
+		&:hover,
+		&:focus-visible {
+			background: $select-color-dropdown-item-active;
+			color: $select-color-dropdown-item-active-text;
+			outline: none;
+		}
+	}
 }
 
 .#{$select-ns}-dropdown-content {

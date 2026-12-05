@@ -72,6 +72,132 @@ new TomSelect('#reddit-search',{
 {{ demo( label, html, script) }}
 
 
+{% set local_label %}
+<label class="h2 mb-3">
+	Retryable local pagination (offline, controllable loader)
+</label>
+<p class="text-muted mb-2">
+	This demo uses an in-memory loader instead of a network source so the new retryable
+	cursor semantics can be explored deterministically. Type <code>ab</code>, scroll to the
+	bottom (or press <kbd>↓</kbd> onto the loading row) to fetch page&nbsp;2; it fails once on
+	purpose and the dropdown shows a <strong>Retry</strong> control that re-requests the same
+	cursor. Then type <code>c</code> for <code>abc</code> and remove it with <kbd>Backspace</kbd>
+	to return to <code>ab</code>: each query keeps its own loaded pages and next cursor.
+	Finally try <code>d</code>: page&nbsp;2 repeats the <code>d-dup</code> value with an updated
+	label, which updates the existing option in place without moving its first position.
+</p>
+{% endset %}
+
+{% set local_html %}
+<input type="text" id="local-scroll-search" placeholder="Try: ab, abc, ab again, or d" autocomplete="off">
+<div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+	<div class="form-check form-switch mb-0">
+		<input class="form-check-input" type="checkbox" id="local-fail-page2" checked>
+		<label class="form-check-label small" for="local-fail-page2">Fail the next page-2 request once</label>
+	</div>
+	<button type="button" class="btn btn-sm btn-outline-secondary" id="local-demo-reset">Reset demo</button>
+	<span class="small text-muted" id="local-demo-status" role="status"></span>
+</div>
+{% endset %}
+
+{% set local_script %}
+(function () {
+	var input			= document.querySelector('#local-scroll-search');
+	var failToggle		= document.querySelector('#local-fail-page2');
+	var resetBtn		= document.querySelector('#local-demo-reset');
+	var statusEl		= document.querySelector('#local-demo-status');
+	var instance		= null;
+
+	function setStatus(text) {
+		statusEl.textContent = text;
+	}
+
+	// In-memory pages for any query. The same value (<query>-dup) is returned on
+	// both pages with a different title to demonstrate in-place duplicate updates.
+	function buildPage(query, page) {
+		var q = query || '';
+		if (page === 0) {
+			return [
+				{ value: q + '-p0-0', title: q + ' · first result' },
+				{ value: q + '-dup', title: q + ' · duplicate (first label)' },
+				{ value: q + '-p0-2', title: q + ' · third result' }
+			];
+		}
+		return [
+			{ value: q + '-p1-0', title: q + ' · second page, item 1' },
+			{ value: q + '-dup', title: q + ' · duplicate (updated label)' },
+			{ value: q + '-p1-2', title: q + ' · second page, item 3' }
+		];
+	}
+
+	function mount() {
+		if (instance) {
+			instance.destroy();
+		}
+		failToggle.checked = true;
+		setStatus('Ready — type a query such as ab.');
+
+		instance = new TomSelect('#local-scroll-search', {
+			plugins: ['virtual_scroll'],
+			valueField: 'value',
+			labelField: 'title',
+			searchField: ['title', 'value'],
+			maxOptions: null,
+			loadThrottle: 50,
+
+			// firstUrl() supplies the cursor for the first page of a query.
+			firstUrl: function (query) {
+				return { q: query, page: 0 };
+			},
+
+			// getUrl() reserves the cursor for the page being fetched; setNextUrl()
+			// commits the following cursor only after a successful page. A bare
+			// callback() signals failure, so the plugin restores the reserved
+			// cursor and the Retry control re-requests the very same page.
+			load: function (query, callback) {
+				var cursor	= this.getUrl(query);
+				var self	= this;
+
+				setStatus('Requesting "' + query + '" page ' + cursor.page + ' …');
+
+				// Simulated latency so the loading footer is visible.
+				setTimeout(function () {
+					// The armed failure targets the page-2 cursor and is consumed once.
+					if (cursor.page === 1 && failToggle.checked) {
+						failToggle.checked = false;
+						setStatus('Page ' + cursor.page + ' for "' + query + '" failed — choose Retry in the dropdown.');
+						callback();
+						return;
+					}
+
+					var data	= buildPage(cursor.q, cursor.page);
+					var next	= cursor.page === 0 ? { q: query, page: 1 } : null;
+					self.setNextUrl(query, next);
+					setStatus('Loaded "' + query + '" page ' + cursor.page + ' (' + data.length + ' items).');
+					callback(data);
+				}, 350);
+			},
+
+			render: {
+				loading_more: function () {
+					return '<div class="loading-more-results"><div class="spinner"></div> Loading local page …</div>';
+				}
+			}
+		});
+
+		instance.on('load', function (options) {
+			setStatus('Merged ' + (options ? options.length : 0) + ' options for "' + instance.lastValue + '".');
+		});
+	}
+
+	resetBtn.addEventListener('click', mount);
+	mount();
+})();
+{% endset %}
+
+{{ demo( local_label, local_html, local_script) }}
+
+
 <h2>Related Tom Select Settings</h2>
 
 {{ config_table([
@@ -112,10 +238,33 @@ new TomSelect('#reddit-search',{
 			type:'callback',
 			default:'function(data,escape){\n	return `<div class="no-more-results">No more results</div>`;\n}',
 			highlight:true
+		},
+		{
+			name:'render.load_error',
+			desc:'Renders the footer shown when a page request fails or is cancelled and its cursor can be retried. The default markup includes a <code>Retry</code> button with <code>data-action="retry-load-more"</code>; clicking it calls <code>instance.retryLoad(query)</code>, which re-requests the same cursor. A loader signals failure with a bare <code>callback()</code> (or a truthy third <code>error</code> argument).',
+			type:'callback',
+			default:'function(data,escape){\n	return `<div class="load-error-results">Failed to load more results. <button type="button" class="retry-load-more" data-action="retry-load-more">Retry</button></div>`;\n}',
+			highlight:true
 		}
 
 	])
 }}
+
+
+<h2>Pagination state and retries</h2>
+<p>
+	Each query string keeps its own pagination state: its confirmed pages (merged in return order),
+	the cursor reserved by the request in flight and the committed cursor for the next page.
+	<code>getUrl(query)</code> reserves the current cursor when your <code>load()</code> runs; the
+	cursor is only committed once the page is confirmed by <code>callback(options)</code>. If the
+	request fails or is cancelled, the reservation is rolled back, so the next retry fetches the
+	exact same page. Successful pages are merged in order and a repeated <code>value</code> updates
+	the existing option without changing its first-occurrence position. <code>maxOptions</code> only
+	caps how many options are rendered; it never stops pagination while a cursor is available.
+	Switching between queries (for example <code>ab</code> → <code>abc</code> → <code>ab</code>)
+	restores each query's cached pages and cursor, and late callbacks from an old query never
+	overwrite the active menu, loading state or another query's cursor.
+</p>
 
 
 <h2>Plugin Configuration</h2>

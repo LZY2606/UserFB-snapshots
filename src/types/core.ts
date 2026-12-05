@@ -53,6 +53,7 @@ export type TomTemplates = {
 	'not_loading'		: TomTemplateNull,
 	'loading_more'		: TomTemplateNull,
 	'no_more_results'	: TomTemplateNull,
+	'load_error'		: TomTemplateNull,
 }
 
 export type TomTemplateNames = keyof TomTemplates;
