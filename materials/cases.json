@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "snapshot": "doc:v1",
+        "actions": [
+          "submit",
+          "edit:v2",
+          "finish"
+        ]
+      },
+      "expected": "下载包只有v1及其对应附件"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "phase": "before-rename",
+        "action": "cancel"
+      },
+      "expected": "取消成功，临时包不可下载"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "phase": "after-rename",
+        "action": "cancel"
+      },
+      "expected": "返回已完成，原下载保持可用"
+    }
+  ]
+}
