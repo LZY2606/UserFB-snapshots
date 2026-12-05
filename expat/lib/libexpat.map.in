@@ -143,4 +143,7 @@ LIBEXPAT_2.11.0 {
   XML_GetBuffer64;
   XML_Parse64;
   XML_ParseBuffer64;
+  XML_SetAllocationBudgetLimit;
+  XML_GetAllocationBudgetInfo;
+  XML_ResetAllocationBudgetSampling;
 } LIBEXPAT_2.9.0;

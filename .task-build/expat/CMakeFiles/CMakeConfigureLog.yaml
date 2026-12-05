@@ -1,0 +1,2823 @@
+
+---
+events:
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineSystem.cmake:12 (find_program)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_UNAME"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "uname"
+    candidate_directories:
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/Users/lzy/.qoder/entry/uname"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/uname"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/uname"
+      - "/Users/lzy/.dotnet/uname"
+      - "/Users/lzy/.local/bin/uname"
+      - "/usr/local/bin/uname"
+      - "/System/Cryptexes/App/usr/bin/uname"
+    found: "/usr/bin/uname"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineSystem.cmake:212 (message)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      The system is: Darwin - 27.2.0 - arm64
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeUnixFindMake.cmake:5 (find_program)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_MAKE_PROGRAM"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "gmake"
+      - "make"
+      - "smake"
+    candidate_directories:
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/Users/lzy/.qoder/entry/gmake"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/gmake"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/gmake"
+      - "/Users/lzy/.dotnet/gmake"
+      - "/Users/lzy/.local/bin/gmake"
+      - "/usr/local/bin/gmake"
+      - "/System/Cryptexes/App/usr/bin/gmake"
+      - "/usr/bin/gmake"
+      - "/bin/gmake"
+      - "/usr/sbin/gmake"
+      - "/sbin/gmake"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/gmake"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/gmake"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/gmake"
+      - "/pkg/env/global/bin/gmake"
+      - "/Library/Apple/usr/bin/gmake"
+      - "/opt/homebrew/bin/gmake"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/gmake"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/gmake"
+      - "/Users/lzy/.deno/bin/gmake"
+      - "/Users/lzy/.cargo/bin/gmake"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/gmake"
+      - "/Applications/ChatGPT.app/Contents/Resources/gmake"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/gmake"
+      - "/Users/lzy/.qoder/entry/make"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/make"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/make"
+      - "/Users/lzy/.dotnet/make"
+      - "/Users/lzy/.local/bin/make"
+      - "/usr/local/bin/make"
+      - "/System/Cryptexes/App/usr/bin/make"
+    found: "/usr/bin/make"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompiler.cmake:73 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:64 (_cmake_find_compiler)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_C_COMPILER"
+    description: "C compiler"
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "cc"
+      - "gcc"
+      - "cl"
+      - "bcc"
+      - "xlc"
+      - "icx"
+      - "clang"
+    candidate_directories:
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/Users/lzy/.qoder/entry/cc"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/cc"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/cc"
+      - "/Users/lzy/.dotnet/cc"
+      - "/Users/lzy/.local/bin/cc"
+      - "/usr/local/bin/cc"
+      - "/System/Cryptexes/App/usr/bin/cc"
+    found: "/usr/bin/cc"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:468 (find_file)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:506 (CMAKE_DETERMINE_COMPILER_ID_WRITE)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:8 (CMAKE_DETERMINE_COMPILER_ID_BUILD)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:64 (__determine_compiler_id_test)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:122 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "file"
+    variable: "src_in"
+    description: "Path to a file."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "CMakeCCompilerId.c.in"
+    candidate_directories:
+      - "/opt/homebrew/share/cmake/Modules/"
+    found: "/opt/homebrew/share/cmake/Modules/CMakeCCompilerId.c.in"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:17 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:64 (__determine_compiler_id_test)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:122 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Compiling the C compiler identification source file "CMakeCCompilerId.c" succeeded.
+      Compiler: /usr/bin/cc 
+      Build flags: 
+      Id flags:  
+      
+      The output was:
+      0
+      
+      
+      Compilation of the C compiler identification source "CMakeCCompilerId.c" produced "a.out"
+      
+      The C compiler identification is AppleClang, found in:
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/4.3.3/CompilerIdC/a.out
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerId.cmake:296 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:122 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Detecting C compiler apple sysroot: "/usr/bin/cc" "-E" "apple-sdk.c"
+        # 1 "apple-sdk.c"
+        # 1 "<built-in>" 1
+        # 1 "<built-in>" 3
+        # 484 "<built-in>" 3
+        # 1 "<command line>" 1
+        # 1 "<built-in>" 2
+        # 1 "apple-sdk.c" 2
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 1 3 4
+        # 89 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityVersions.h" 1 3 4
+        # 90 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 2 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/TargetConditionals.h" 1 3 4
+        # 91 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 2 3 4
+        # 207 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Availability.h" 1 3 4
+        # 196 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Availability.h" 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityVersions.h" 1 3 4
+        # 197 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Availability.h" 2 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternal.h" 1 3 4
+        # 33 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternal.h" 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityVersions.h" 1 3 4
+        # 34 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternal.h" 2 3 4
+        # 198 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Availability.h" 2 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternalLegacy.h" 1 3 4
+        # 34 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternalLegacy.h" 3 4
+        # 1 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternal.h" 1 3 4
+        # 35 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityInternalLegacy.h" 2 3 4
+        # 199 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Availability.h" 2 3 4
+        # 208 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/AvailabilityMacros.h" 2 3 4
+        # 2 "apple-sdk.c" 2
+        
+        
+      Found apple sysroot: /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_AR"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "ar"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/ar"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_RANLIB"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "ranlib"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/ranlib"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_STRIP"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "strip"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/strip"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_LINKER"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "ld"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/ld"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_NM"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "nm"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/nm"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_OBJDUMP"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "objdump"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    found: "/usr/bin/objdump"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_OBJCOPY"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "objcopy"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/usr/bin/objcopy"
+      - "/Users/lzy/.qoder/entry/objcopy"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/objcopy"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/objcopy"
+      - "/Users/lzy/.dotnet/objcopy"
+      - "/Users/lzy/.local/bin/objcopy"
+      - "/usr/local/bin/objcopy"
+      - "/System/Cryptexes/App/usr/bin/objcopy"
+      - "/bin/objcopy"
+      - "/usr/sbin/objcopy"
+      - "/sbin/objcopy"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/objcopy"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/objcopy"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/objcopy"
+      - "/pkg/env/global/bin/objcopy"
+      - "/Library/Apple/usr/bin/objcopy"
+      - "/opt/homebrew/bin/objcopy"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/objcopy"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/objcopy"
+      - "/Users/lzy/.deno/bin/objcopy"
+      - "/Users/lzy/.cargo/bin/objcopy"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/objcopy"
+      - "/Applications/ChatGPT.app/Contents/Resources/objcopy"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/objcopy"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_READELF"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "readelf"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/usr/bin/readelf"
+      - "/Users/lzy/.qoder/entry/readelf"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/readelf"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/readelf"
+      - "/Users/lzy/.dotnet/readelf"
+      - "/Users/lzy/.local/bin/readelf"
+      - "/usr/local/bin/readelf"
+      - "/System/Cryptexes/App/usr/bin/readelf"
+      - "/bin/readelf"
+      - "/usr/sbin/readelf"
+      - "/sbin/readelf"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/readelf"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/readelf"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/readelf"
+      - "/pkg/env/global/bin/readelf"
+      - "/Library/Apple/usr/bin/readelf"
+      - "/opt/homebrew/bin/readelf"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/readelf"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/readelf"
+      - "/Users/lzy/.deno/bin/readelf"
+      - "/Users/lzy/.cargo/bin/readelf"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/readelf"
+      - "/Applications/ChatGPT.app/Contents/Resources/readelf"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/readelf"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_DLLTOOL"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "dlltool"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/usr/bin/dlltool"
+      - "/Users/lzy/.qoder/entry/dlltool"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/dlltool"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/dlltool"
+      - "/Users/lzy/.dotnet/dlltool"
+      - "/Users/lzy/.local/bin/dlltool"
+      - "/usr/local/bin/dlltool"
+      - "/System/Cryptexes/App/usr/bin/dlltool"
+      - "/bin/dlltool"
+      - "/usr/sbin/dlltool"
+      - "/sbin/dlltool"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/dlltool"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/dlltool"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/dlltool"
+      - "/pkg/env/global/bin/dlltool"
+      - "/Library/Apple/usr/bin/dlltool"
+      - "/opt/homebrew/bin/dlltool"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/dlltool"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/dlltool"
+      - "/Users/lzy/.deno/bin/dlltool"
+      - "/Users/lzy/.cargo/bin/dlltool"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/dlltool"
+      - "/Applications/ChatGPT.app/Contents/Resources/dlltool"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/dlltool"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_ADDR2LINE"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "addr2line"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/usr/bin/addr2line"
+      - "/Users/lzy/.qoder/entry/addr2line"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/addr2line"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/addr2line"
+      - "/Users/lzy/.dotnet/addr2line"
+      - "/Users/lzy/.local/bin/addr2line"
+      - "/usr/local/bin/addr2line"
+      - "/System/Cryptexes/App/usr/bin/addr2line"
+      - "/bin/addr2line"
+      - "/usr/sbin/addr2line"
+      - "/sbin/addr2line"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/addr2line"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/addr2line"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/addr2line"
+      - "/pkg/env/global/bin/addr2line"
+      - "/Library/Apple/usr/bin/addr2line"
+      - "/opt/homebrew/bin/addr2line"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/addr2line"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/addr2line"
+      - "/Users/lzy/.deno/bin/addr2line"
+      - "/Users/lzy/.cargo/bin/addr2line"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/addr2line"
+      - "/Applications/ChatGPT.app/Contents/Resources/addr2line"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/addr2line"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeFindBinUtils.cmake:243 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCCompiler.cmake:200 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_TAPI"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: false
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: false
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "tapi"
+    candidate_directories:
+      - "/usr/bin/"
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/usr/bin/tapi"
+      - "/Users/lzy/.qoder/entry/tapi"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/tapi"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/tapi"
+      - "/Users/lzy/.dotnet/tapi"
+      - "/Users/lzy/.local/bin/tapi"
+      - "/usr/local/bin/tapi"
+      - "/System/Cryptexes/App/usr/bin/tapi"
+      - "/bin/tapi"
+      - "/usr/sbin/tapi"
+      - "/sbin/tapi"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/tapi"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/tapi"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/tapi"
+      - "/pkg/env/global/bin/tapi"
+      - "/Library/Apple/usr/bin/tapi"
+      - "/opt/homebrew/bin/tapi"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/tapi"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/tapi"
+      - "/Users/lzy/.deno/bin/tapi"
+      - "/Users/lzy/.cargo/bin/tapi"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/tapi"
+      - "/Applications/ChatGPT.app/Contents/Resources/tapi"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/tapi"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  -
+    kind: "find-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Platform/Darwin.cmake:66 (find_program)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeSystemSpecificInformation.cmake:32 (include)"
+      - "CMakeLists.txt:44 (project)"
+    mode: "program"
+    variable: "CMAKE_INSTALL_NAME_TOOL"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "install_name_tool"
+    candidate_directories:
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+    searched_directories:
+      - "/Users/lzy/.qoder/entry/install_name_tool"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/install_name_tool"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/install_name_tool"
+      - "/Users/lzy/.dotnet/install_name_tool"
+      - "/Users/lzy/.local/bin/install_name_tool"
+      - "/usr/local/bin/install_name_tool"
+      - "/System/Cryptexes/App/usr/bin/install_name_tool"
+    found: "/usr/bin/install_name_tool"
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+      CMAKE_INSTALL_PREFIX: "/usr/local"
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerABI.cmake:83 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:44 (project)"
+    checks:
+      - "Detecting C compiler ABI info"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "CMAKE_C_ABI_COMPILED"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_e1631/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_e1631.dir/build.make CMakeFiles/cmTC_e1631.dir/build
+        Building C object CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o
+        /usr/bin/cc   -v -Wl,-v -MD -MT CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -MF CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o.d -o CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -c /opt/homebrew/share/cmake/Modules/CMakeCCompilerABI.c
+        Apple clang version 21.0.0 (clang-2100.4.1.1)
+        Target: arm64-apple-darwin27.2.0
+        Thread model: posix
+        InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+        clang: warning: -Wl,-v: 'linker' input unused [-Wunused-command-line-argument]
+         "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang" -cc1 -triple arm64-apple-macosx27.2.0 -Wundef-prefix=TARGET_OS_ -Wdeprecated-objc-isa-usage -Werror=deprecated-objc-isa-usage -Werror=implicit-function-declaration -emit-obj -disable-free -clear-ast-before-backend -disable-llvm-verifier -discard-value-names -main-file-name CMakeCCompilerABI.c -mrelocation-model pic -pic-level 2 -mframe-pointer=non-leaf -fno-strict-return -ffp-contract=on -fno-rounding-math -funwind-tables=1 -fobjc-msgsend-selector-stubs -fno-sized-deallocation -target-sdk-version=27.2 -fdepfile-entry=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json -fvisibility-inlines-hidden-static-local-var -fno-modulemap-allow-subdirectory-search -fdefine-target-os-macros -fno-assume-unique-vtables -fno-modulemap-allow-subdirectory-search -enable-tlsdesc -target-cpu apple-m1 -target-feature +v8.5a -target-feature +aes -target-feature +altnzcv -target-feature +ccdp -target-feature +ccpp -target-feature +complxnum -target-feature +crc -target-feature +dotprod -target-feature +flagm -target-feature +fp-armv8 -target-feature +fp16fml -target-feature +fptoint -target-feature +fullfp16 -target-feature +jsconv -target-feature +lse -target-feature +neon -target-feature +pauth -target-feature +perfmon -target-feature +predres -target-feature +ras -target-feature +rcpc -target-feature +rdm -target-feature +sb -target-feature +sha2 -target-feature +sha3 -target-feature +specrestrict -target-feature +ssbs -target-abi darwinpcs -debugger-tuning=lldb -fdebug-compilation-dir=/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh -target-linker-version 27033.1 -v -fcoverage-compilation-dir=/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh -resource-dir /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21 -dependency-file CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o.d -skip-unused-modulemap-deps -MT CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -sys-header-deps -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I/usr/local/include -internal-isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/local/include -internal-isystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include -internal-externc-isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include -internal-externc-isystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/SubFrameworks -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/Library/Frameworks -Wno-elaborated-enum-base -ferror-limit 19 -stack-protector 1 -fstack-check -mdarwin-stkchk-strong-link -fblocks -fencode-extended-block-signature -fregister-global-dtors-with-atexit -fgnuc-version=4.2.1 -fskip-odr-check-in-gmf -fmax-type-align=16 -fcommon -clang-vendor-feature=+disableNonDependentMemberExprInCurrentInstantiation -fno-odr-hash-protocols -clang-vendor-feature=+enableAggressiveVLAFolding -clang-vendor-feature=+revert09abecef7bbf -clang-vendor-feature=+thisNoAlignAttr -clang-vendor-feature=+thisNoNullAttr -clang-vendor-feature=+disableAtImportPrivateFrameworkInImplementationError -Wno-error=allocator-wrappers -fdwarf2-cfi-asm -o CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -x c /opt/homebrew/share/cmake/Modules/CMakeCCompilerABI.c
+        clang -cc1 version 21.0.0 (clang-2100.4.1.1) default target arm64-apple-darwin27.2.0
+        ignoring nonexistent directory "/usr/local/include"
+        ignoring nonexistent directory "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/local/include"
+        ignoring nonexistent directory "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/Library/Frameworks"
+        #include "..." search starts here:
+        #include <...> search starts here:
+         /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include
+         /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include
+         /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include
+         /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks (framework directory)
+         /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/SubFrameworks (framework directory)
+        End of search list.
+        Linking C executable cmTC_e1631
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_e1631.dir/link.txt --verbose=1
+        Apple clang version 21.0.0 (clang-2100.4.1.1)
+        Target: arm64-apple-darwin27.2.0
+        Thread model: posix
+        InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+         "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld" -demangle -lto_library /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 27.2.0 27.2 -syslibroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -mllvm -enable-linkonceodr-outlining -o cmTC_e1631 -L/usr/local/lib -v CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -lSystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a
+        @(#)PROGRAM:ld PROJECT:ld-27106.1
+        BUILD 19:06:34 Oct 19 2026
+        configured to support archs: armv6 armv7 armv7s arm64 arm64e arm64_32 i386 x86_64 x86_64h armv6m armv7k armv7m armv7em armv8m.main armv8.1m.main
+        LTO support using: LLVM version 21.0.0 (static support for 30, runtime is 30)
+        TAPI support using: Apple TAPI version 21.0.0 (tapi-2100.3.8.1)
+        Library search paths:
+        	/usr/local/lib
+        	/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib
+        	/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/swift
+        Framework search paths:
+        	/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks
+        /usr/bin/cc  -v -Wl,-v CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -o cmTC_e1631
+        
+      exitCode: 0
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerABI.cmake:122 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Effective list of requested architectures (possibly empty)  : ""
+      Effective list of architectures found in the ABI info binary: "arm64"
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerABI.cmake:217 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Parsed C implicit include dir info: rv=done
+        found start of include info
+        found start of implicit include info
+          add: [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include]
+          add: [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include]
+          add: [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include]
+        end of search list found
+        collapse include dir [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include] ==> [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include]
+        collapse include dir [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include] ==> [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include]
+        collapse include dir [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include] ==> [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include]
+        implicit include dirs: [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include;/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include]
+      
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerABI.cmake:253 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Parsed C implicit link information:
+        link line regex: [^( *|.*[/\\])(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
+        linker tool regex: [^[ 	]*(->|"|[0-9]+>[ 	-]*Build:[ 	0-9]+ ms[ 	]*)?[ 	]*(([^"]*[/\\])?(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)))("|,| |$)]
+        ignore line: [Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh']
+        ignore line: []
+        ignore line: [Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_e1631/fast]
+        ignore line: [/Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_e1631.dir/build.make CMakeFiles/cmTC_e1631.dir/build]
+        ignore line: [Building C object CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o]
+        ignore line: [/usr/bin/cc   -v -Wl -v -MD -MT CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -MF CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o.d -o CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -c /opt/homebrew/share/cmake/Modules/CMakeCCompilerABI.c]
+        ignore line: [Apple clang version 21.0.0 (clang-2100.4.1.1)]
+        ignore line: [Target: arm64-apple-darwin27.2.0]
+        ignore line: [Thread model: posix]
+        ignore line: [InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin]
+        ignore line: [clang: warning: -Wl -v: 'linker' input unused [-Wunused-command-line-argument]]
+        ignore line: [ "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang" -cc1 -triple arm64-apple-macosx27.2.0 -Wundef-prefix=TARGET_OS_ -Wdeprecated-objc-isa-usage -Werror=deprecated-objc-isa-usage -Werror=implicit-function-declaration -emit-obj -disable-free -clear-ast-before-backend -disable-llvm-verifier -discard-value-names -main-file-name CMakeCCompilerABI.c -mrelocation-model pic -pic-level 2 -mframe-pointer=non-leaf -fno-strict-return -ffp-contract=on -fno-rounding-math -funwind-tables=1 -fobjc-msgsend-selector-stubs -fno-sized-deallocation -target-sdk-version=27.2 -fdepfile-entry=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json -fvisibility-inlines-hidden-static-local-var -fno-modulemap-allow-subdirectory-search -fdefine-target-os-macros -fno-assume-unique-vtables -fno-modulemap-allow-subdirectory-search -enable-tlsdesc -target-cpu apple-m1 -target-feature +v8.5a -target-feature +aes -target-feature +altnzcv -target-feature +ccdp -target-feature +ccpp -target-feature +complxnum -target-feature +crc -target-feature +dotprod -target-feature +flagm -target-feature +fp-armv8 -target-feature +fp16fml -target-feature +fptoint -target-feature +fullfp16 -target-feature +jsconv -target-feature +lse -target-feature +neon -target-feature +pauth -target-feature +perfmon -target-feature +predres -target-feature +ras -target-feature +rcpc -target-feature +rdm -target-feature +sb -target-feature +sha2 -target-feature +sha3 -target-feature +specrestrict -target-feature +ssbs -target-abi darwinpcs -debugger-tuning=lldb -fdebug-compilation-dir=/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh -target-linker-version 27033.1 -v -fcoverage-compilation-dir=/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-3qLmeh -resource-dir /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21 -dependency-file CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o.d -skip-unused-modulemap-deps -MT CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -sys-header-deps -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I/usr/local/include -internal-isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/local/include -internal-isystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include -internal-externc-isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include -internal-externc-isystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/SubFrameworks -internal-iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/Library/Frameworks -Wno-elaborated-enum-base -ferror-limit 19 -stack-protector 1 -fstack-check -mdarwin-stkchk-strong-link -fblocks -fencode-extended-block-signature -fregister-global-dtors-with-atexit -fgnuc-version=4.2.1 -fskip-odr-check-in-gmf -fmax-type-align=16 -fcommon -clang-vendor-feature=+disableNonDependentMemberExprInCurrentInstantiation -fno-odr-hash-protocols -clang-vendor-feature=+enableAggressiveVLAFolding -clang-vendor-feature=+revert09abecef7bbf -clang-vendor-feature=+thisNoAlignAttr -clang-vendor-feature=+thisNoNullAttr -clang-vendor-feature=+disableAtImportPrivateFrameworkInImplementationError -Wno-error=allocator-wrappers -fdwarf2-cfi-asm -o CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -x c /opt/homebrew/share/cmake/Modules/CMakeCCompilerABI.c]
+        ignore line: [clang -cc1 version 21.0.0 (clang-2100.4.1.1) default target arm64-apple-darwin27.2.0]
+        ignore line: [ignoring nonexistent directory "/usr/local/include"]
+        ignore line: [ignoring nonexistent directory "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/local/include"]
+        ignore line: [ignoring nonexistent directory "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/Library/Frameworks"]
+        ignore line: [#include "..." search starts here:]
+        ignore line: [#include <...> search starts here:]
+        ignore line: [ /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/include]
+        ignore line: [ /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include]
+        ignore line: [ /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include]
+        ignore line: [ /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks (framework directory)]
+        ignore line: [ /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/SubFrameworks (framework directory)]
+        ignore line: [End of search list.]
+        ignore line: [Linking C executable cmTC_e1631]
+        ignore line: [/opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_e1631.dir/link.txt --verbose=1]
+        ignore line: [Apple clang version 21.0.0 (clang-2100.4.1.1)]
+        ignore line: [Target: arm64-apple-darwin27.2.0]
+        ignore line: [Thread model: posix]
+        ignore line: [InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin]
+        link line: [ "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld" -demangle -lto_library /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 27.2.0 27.2 -syslibroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -mllvm -enable-linkonceodr-outlining -o cmTC_e1631 -L/usr/local/lib -v CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o -lSystem /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a]
+          arg [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld] ==> ignore
+          arg [-demangle] ==> ignore
+          arg [-lto_library] ==> ignore, skip following value
+          arg [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libLTO.dylib] ==> skip value of -lto_library
+          arg [-dynamic] ==> ignore
+          arg [-arch] ==> ignore
+          arg [arm64] ==> ignore
+          arg [-platform_version] ==> ignore
+          arg [macos] ==> ignore
+          arg [27.2.0] ==> ignore
+          arg [27.2] ==> ignore
+          arg [-syslibroot] ==> ignore
+          arg [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk] ==> ignore
+          arg [-mllvm] ==> ignore
+          arg [-enable-linkonceodr-outlining] ==> ignore
+          arg [-o] ==> ignore
+          arg [cmTC_e1631] ==> ignore
+          arg [-L/usr/local/lib] ==> dir [/usr/local/lib]
+          arg [-v] ==> ignore
+          arg [CMakeFiles/cmTC_e1631.dir/CMakeCCompilerABI.c.o] ==> ignore
+          arg [-lSystem] ==> lib [System]
+          arg [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a] ==> lib [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a]
+        linker tool for 'C': /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld
+        Library search paths: [;/usr/local/lib;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/swift]
+        Framework search paths: [;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks]
+        remove lib [System]
+        remove lib [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a]
+        collapse library dir [/usr/local/lib] ==> [/usr/local/lib]
+        collapse library dir [/usr/local/lib] ==> [/usr/local/lib]
+        collapse library dir [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib] ==> [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib]
+        collapse library dir [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/swift] ==> [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/swift]
+        collapse framework dir [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks] ==> [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks]
+        implicit libs: []
+        implicit objs: []
+        implicit dirs: [/usr/local/lib;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib;/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/swift]
+        implicit fwks: [/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks]
+      
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CMakeDetermineLinkerId.cmake:38 (message)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeDetermineCompilerABI.cmake:299 (cmake_determine_linker_id)"
+      - "/opt/homebrew/share/cmake/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:44 (project)"
+    message: |
+      Running the C compiler's linker: "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld" "-v"
+      @(#)PROGRAM:ld PROJECT:ld-27106.1
+      BUILD 19:06:34 Oct 19 2026
+      configured to support archs: armv6 armv7 armv7s arm64 arm64e arm64_32 i386 x86_64 x86_64h armv6m armv7k armv7m armv7em armv8m.main armv8.1m.main
+      LTO support using: LLVM version 21.0.0 (static support for 30, runtime is 30)
+      TAPI support using: Apple TAPI version 21.0.0 (tapi-2100.3.8.1)
+  -
+    kind: "find-v1"
+    backtrace:
+      - "CMakeLists.txt:74 (find_program)"
+    mode: "program"
+    variable: "DOCBOOK_TO_MAN"
+    description: "Path to a program."
+    settings:
+      SearchFramework: "FIRST"
+      SearchAppBundle: "FIRST"
+      CMAKE_FIND_USE_CMAKE_PATH: true
+      CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+      CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+      CMAKE_FIND_USE_INSTALL_PREFIX: true
+    names:
+      - "docbook2x-man"
+      - "db2x_docbook2man"
+      - "docbook2man"
+      - "docbook-to-man"
+    candidate_directories:
+      - "/Users/lzy/.qoder/entry/"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/"
+      - "/Users/lzy/.dotnet/"
+      - "/Users/lzy/.local/bin/"
+      - "/usr/local/bin/"
+      - "/System/Cryptexes/App/usr/bin/"
+      - "/usr/bin/"
+      - "/bin/"
+      - "/usr/sbin/"
+      - "/sbin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/"
+      - "/pkg/env/global/bin/"
+      - "/Library/Apple/usr/bin/"
+      - "/opt/homebrew/bin/"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/"
+      - "/Users/lzy/.deno/bin/"
+      - "/Users/lzy/.cargo/bin/"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/"
+      - "/Applications/ChatGPT.app/Contents/Resources/"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/bin/"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/sbin/"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/"
+      - "/opt/homebrew/bin/"
+      - "/opt/homebrew/sbin/"
+      - "/opt/homebrew/"
+      - "/usr/local/bin/"
+      - "/usr/local/sbin/"
+      - "/usr/local/"
+      - "/usr/bin/"
+      - "/usr/sbin/"
+      - "/usr/"
+      - "/bin/"
+      - "/sbin/"
+      - "/usr/X11R6/bin/"
+      - "/usr/X11R6/sbin/"
+      - "/usr/X11R6/"
+      - "/usr/pkg/bin/"
+      - "/usr/pkg/sbin/"
+      - "/usr/pkg/"
+      - "/opt/bin/"
+      - "/opt/sbin/"
+      - "/opt/"
+      - "/sw/bin/"
+      - "/sw/sbin/"
+      - "/sw/"
+      - "/opt/local/bin/"
+      - "/opt/local/sbin/"
+      - "/opt/local/"
+      - "/Applications/"
+      - "/Applications/Xcode.app/Contents/Applications/"
+    searched_directories:
+      - "/Users/lzy/.qoder/entry/docbook2x-man"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/docbook2x-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/docbook2x-man"
+      - "/Users/lzy/.dotnet/docbook2x-man"
+      - "/Users/lzy/.local/bin/docbook2x-man"
+      - "/usr/local/bin/docbook2x-man"
+      - "/System/Cryptexes/App/usr/bin/docbook2x-man"
+      - "/usr/bin/docbook2x-man"
+      - "/bin/docbook2x-man"
+      - "/usr/sbin/docbook2x-man"
+      - "/sbin/docbook2x-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/docbook2x-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/docbook2x-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/docbook2x-man"
+      - "/pkg/env/global/bin/docbook2x-man"
+      - "/Library/Apple/usr/bin/docbook2x-man"
+      - "/opt/homebrew/bin/docbook2x-man"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/docbook2x-man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/docbook2x-man"
+      - "/Users/lzy/.deno/bin/docbook2x-man"
+      - "/Users/lzy/.cargo/bin/docbook2x-man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/docbook2x-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/docbook2x-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/docbook2x-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/bin/docbook2x-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/sbin/docbook2x-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/docbook2x-man"
+      - "/opt/homebrew/bin/docbook2x-man"
+      - "/opt/homebrew/sbin/docbook2x-man"
+      - "/opt/homebrew/docbook2x-man"
+      - "/usr/local/bin/docbook2x-man"
+      - "/usr/local/sbin/docbook2x-man"
+      - "/usr/local/docbook2x-man"
+      - "/usr/bin/docbook2x-man"
+      - "/usr/sbin/docbook2x-man"
+      - "/usr/docbook2x-man"
+      - "/bin/docbook2x-man"
+      - "/sbin/docbook2x-man"
+      - "/usr/X11R6/bin/docbook2x-man"
+      - "/usr/X11R6/sbin/docbook2x-man"
+      - "/usr/X11R6/docbook2x-man"
+      - "/usr/pkg/bin/docbook2x-man"
+      - "/usr/pkg/sbin/docbook2x-man"
+      - "/usr/pkg/docbook2x-man"
+      - "/opt/bin/docbook2x-man"
+      - "/opt/sbin/docbook2x-man"
+      - "/opt/docbook2x-man"
+      - "/sw/bin/docbook2x-man"
+      - "/sw/sbin/docbook2x-man"
+      - "/sw/docbook2x-man"
+      - "/opt/local/bin/docbook2x-man"
+      - "/opt/local/sbin/docbook2x-man"
+      - "/opt/local/docbook2x-man"
+      - "/Applications/docbook2x-man"
+      - "/Applications/Xcode.app/Contents/Applications/docbook2x-man"
+      - "/Users/lzy/.qoder/entry/db2x_docbook2man"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/db2x_docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/db2x_docbook2man"
+      - "/Users/lzy/.dotnet/db2x_docbook2man"
+      - "/Users/lzy/.local/bin/db2x_docbook2man"
+      - "/usr/local/bin/db2x_docbook2man"
+      - "/System/Cryptexes/App/usr/bin/db2x_docbook2man"
+      - "/usr/bin/db2x_docbook2man"
+      - "/bin/db2x_docbook2man"
+      - "/usr/sbin/db2x_docbook2man"
+      - "/sbin/db2x_docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/db2x_docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/db2x_docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/db2x_docbook2man"
+      - "/pkg/env/global/bin/db2x_docbook2man"
+      - "/Library/Apple/usr/bin/db2x_docbook2man"
+      - "/opt/homebrew/bin/db2x_docbook2man"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/db2x_docbook2man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/db2x_docbook2man"
+      - "/Users/lzy/.deno/bin/db2x_docbook2man"
+      - "/Users/lzy/.cargo/bin/db2x_docbook2man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/db2x_docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/db2x_docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/db2x_docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/bin/db2x_docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/sbin/db2x_docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/db2x_docbook2man"
+      - "/opt/homebrew/bin/db2x_docbook2man"
+      - "/opt/homebrew/sbin/db2x_docbook2man"
+      - "/opt/homebrew/db2x_docbook2man"
+      - "/usr/local/bin/db2x_docbook2man"
+      - "/usr/local/sbin/db2x_docbook2man"
+      - "/usr/local/db2x_docbook2man"
+      - "/usr/bin/db2x_docbook2man"
+      - "/usr/sbin/db2x_docbook2man"
+      - "/usr/db2x_docbook2man"
+      - "/bin/db2x_docbook2man"
+      - "/sbin/db2x_docbook2man"
+      - "/usr/X11R6/bin/db2x_docbook2man"
+      - "/usr/X11R6/sbin/db2x_docbook2man"
+      - "/usr/X11R6/db2x_docbook2man"
+      - "/usr/pkg/bin/db2x_docbook2man"
+      - "/usr/pkg/sbin/db2x_docbook2man"
+      - "/usr/pkg/db2x_docbook2man"
+      - "/opt/bin/db2x_docbook2man"
+      - "/opt/sbin/db2x_docbook2man"
+      - "/opt/db2x_docbook2man"
+      - "/sw/bin/db2x_docbook2man"
+      - "/sw/sbin/db2x_docbook2man"
+      - "/sw/db2x_docbook2man"
+      - "/opt/local/bin/db2x_docbook2man"
+      - "/opt/local/sbin/db2x_docbook2man"
+      - "/opt/local/db2x_docbook2man"
+      - "/Applications/db2x_docbook2man"
+      - "/Applications/Xcode.app/Contents/Applications/db2x_docbook2man"
+      - "/Users/lzy/.qoder/entry/docbook2man"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/docbook2man"
+      - "/Users/lzy/.dotnet/docbook2man"
+      - "/Users/lzy/.local/bin/docbook2man"
+      - "/usr/local/bin/docbook2man"
+      - "/System/Cryptexes/App/usr/bin/docbook2man"
+      - "/usr/bin/docbook2man"
+      - "/bin/docbook2man"
+      - "/usr/sbin/docbook2man"
+      - "/sbin/docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/docbook2man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/docbook2man"
+      - "/pkg/env/global/bin/docbook2man"
+      - "/Library/Apple/usr/bin/docbook2man"
+      - "/opt/homebrew/bin/docbook2man"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/docbook2man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/docbook2man"
+      - "/Users/lzy/.deno/bin/docbook2man"
+      - "/Users/lzy/.cargo/bin/docbook2man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/docbook2man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/bin/docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/sbin/docbook2man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/docbook2man"
+      - "/opt/homebrew/bin/docbook2man"
+      - "/opt/homebrew/sbin/docbook2man"
+      - "/opt/homebrew/docbook2man"
+      - "/usr/local/bin/docbook2man"
+      - "/usr/local/sbin/docbook2man"
+      - "/usr/local/docbook2man"
+      - "/usr/bin/docbook2man"
+      - "/usr/sbin/docbook2man"
+      - "/usr/docbook2man"
+      - "/bin/docbook2man"
+      - "/sbin/docbook2man"
+      - "/usr/X11R6/bin/docbook2man"
+      - "/usr/X11R6/sbin/docbook2man"
+      - "/usr/X11R6/docbook2man"
+      - "/usr/pkg/bin/docbook2man"
+      - "/usr/pkg/sbin/docbook2man"
+      - "/usr/pkg/docbook2man"
+      - "/opt/bin/docbook2man"
+      - "/opt/sbin/docbook2man"
+      - "/opt/docbook2man"
+      - "/sw/bin/docbook2man"
+      - "/sw/sbin/docbook2man"
+      - "/sw/docbook2man"
+      - "/opt/local/bin/docbook2man"
+      - "/opt/local/sbin/docbook2man"
+      - "/opt/local/docbook2man"
+      - "/Applications/docbook2man"
+      - "/Applications/Xcode.app/Contents/Applications/docbook2man"
+      - "/Users/lzy/.qoder/entry/docbook-to-man"
+      - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/docbook-to-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/docbook-to-man"
+      - "/Users/lzy/.dotnet/docbook-to-man"
+      - "/Users/lzy/.local/bin/docbook-to-man"
+      - "/usr/local/bin/docbook-to-man"
+      - "/System/Cryptexes/App/usr/bin/docbook-to-man"
+      - "/usr/bin/docbook-to-man"
+      - "/bin/docbook-to-man"
+      - "/usr/sbin/docbook-to-man"
+      - "/sbin/docbook-to-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin/docbook-to-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin/docbook-to-man"
+      - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin/docbook-to-man"
+      - "/pkg/env/global/bin/docbook-to-man"
+      - "/Library/Apple/usr/bin/docbook-to-man"
+      - "/opt/homebrew/bin/docbook-to-man"
+      - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6/docbook-to-man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/docbook-to-man"
+      - "/Users/lzy/.deno/bin/docbook-to-man"
+      - "/Users/lzy/.cargo/bin/docbook-to-man"
+      - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/docbook-to-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/docbook-to-man"
+      - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/docbook-to-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/bin/docbook-to-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/sbin/docbook-to-man"
+      - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/docbook-to-man"
+      - "/opt/homebrew/bin/docbook-to-man"
+      - "/opt/homebrew/sbin/docbook-to-man"
+      - "/opt/homebrew/docbook-to-man"
+      - "/usr/local/bin/docbook-to-man"
+      - "/usr/local/sbin/docbook-to-man"
+      - "/usr/local/docbook-to-man"
+      - "/usr/bin/docbook-to-man"
+      - "/usr/sbin/docbook-to-man"
+      - "/usr/docbook-to-man"
+      - "/bin/docbook-to-man"
+      - "/sbin/docbook-to-man"
+      - "/usr/X11R6/bin/docbook-to-man"
+      - "/usr/X11R6/sbin/docbook-to-man"
+      - "/usr/X11R6/docbook-to-man"
+      - "/usr/pkg/bin/docbook-to-man"
+      - "/usr/pkg/sbin/docbook-to-man"
+      - "/usr/pkg/docbook-to-man"
+      - "/opt/bin/docbook-to-man"
+      - "/opt/sbin/docbook-to-man"
+      - "/opt/docbook-to-man"
+      - "/sw/bin/docbook-to-man"
+      - "/sw/sbin/docbook-to-man"
+      - "/sw/docbook-to-man"
+      - "/opt/local/bin/docbook-to-man"
+      - "/opt/local/sbin/docbook-to-man"
+      - "/opt/local/docbook-to-man"
+      - "/Applications/docbook-to-man"
+      - "/Applications/Xcode.app/Contents/Applications/docbook-to-man"
+    found: false
+    search_context:
+      ENV{PATH}:
+        - "/Users/lzy/.qoder/entry"
+        - "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/usr/local/bin"
+        - "/System/Cryptexes/App/usr/bin"
+        - "/usr/bin"
+        - "/bin"
+        - "/usr/sbin"
+        - "/sbin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"
+        - "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin"
+        - "/pkg/env/global/bin"
+        - "/Library/Apple/usr/bin"
+        - "/opt/homebrew/bin"
+        - "/Users/lzy/.codex/tmp/arg0-macos/codex-arg0RkoQu6"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override"
+        - "/Users/lzy/.deno/bin"
+        - "/Users/lzy/.dotnet"
+        - "/Users/lzy/.local/bin"
+        - "/Users/lzy/.cargo/bin"
+        - "/Users/lzy/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback"
+        - "/Applications/ChatGPT.app/Contents/Resources"
+        - "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+      CMAKE_INSTALL_PREFIX: "/usr/local"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr"
+        - "/opt/homebrew"
+        - "/usr/local"
+        - "/usr"
+        - "/"
+        - "/opt/homebrew"
+        - "/usr/local"
+        - "/usr/X11R6"
+        - "/usr/pkg"
+        - "/opt"
+        - "/sw"
+        - "/opt/local"
+      CMAKE_SYSTEM_APPBUNDLE_PATH:
+        - "/Applications"
+        - "/Applications/Xcode.app/Contents/Applications"
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:9 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for dlfcn.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-IWNbgb"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-IWNbgb"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_DLFCN_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-IWNbgb'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_fa158/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_fa158.dir/build.make CMakeFiles/cmTC_fa158.dir/build
+        Building C object CMakeFiles/cmTC_fa158.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_fa158.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_fa158.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_fa158.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-IWNbgb/CheckIncludeFile.c
+        Linking C executable cmTC_fa158
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_fa158.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_fa158.dir/CheckIncludeFile.c.o -o cmTC_fa158
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:10 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for fcntl.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-pPfajc"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-pPfajc"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_FCNTL_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-pPfajc'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_2e296/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_2e296.dir/build.make CMakeFiles/cmTC_2e296.dir/build
+        Building C object CMakeFiles/cmTC_2e296.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_2e296.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_2e296.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_2e296.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-pPfajc/CheckIncludeFile.c
+        Linking C executable cmTC_2e296
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_2e296.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_2e296.dir/CheckIncludeFile.c.o -o cmTC_2e296
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:11 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for inttypes.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-EV5qlC"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-EV5qlC"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_INTTYPES_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-EV5qlC'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_e128e/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_e128e.dir/build.make CMakeFiles/cmTC_e128e.dir/build
+        Building C object CMakeFiles/cmTC_e128e.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_e128e.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_e128e.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_e128e.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-EV5qlC/CheckIncludeFile.c
+        Linking C executable cmTC_e128e
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_e128e.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_e128e.dir/CheckIncludeFile.c.o -o cmTC_e128e
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:12 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for memory.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-yJNjWh"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-yJNjWh"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_MEMORY_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-yJNjWh'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_becc8/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_becc8.dir/build.make CMakeFiles/cmTC_becc8.dir/build
+        Building C object CMakeFiles/cmTC_becc8.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_becc8.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_becc8.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_becc8.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-yJNjWh/CheckIncludeFile.c
+        Linking C executable cmTC_becc8
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_becc8.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_becc8.dir/CheckIncludeFile.c.o -o cmTC_becc8
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:13 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for stdint.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-4qlrlY"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-4qlrlY"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_STDINT_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-4qlrlY'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_c4b93/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_c4b93.dir/build.make CMakeFiles/cmTC_c4b93.dir/build
+        Building C object CMakeFiles/cmTC_c4b93.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_c4b93.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_c4b93.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_c4b93.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-4qlrlY/CheckIncludeFile.c
+        Linking C executable cmTC_c4b93
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c4b93.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_c4b93.dir/CheckIncludeFile.c.o -o cmTC_c4b93
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:14 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for stdlib.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-mvCcjH"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-mvCcjH"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_STDLIB_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-mvCcjH'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_b303e/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_b303e.dir/build.make CMakeFiles/cmTC_b303e.dir/build
+        Building C object CMakeFiles/cmTC_b303e.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_b303e.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_b303e.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_b303e.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-mvCcjH/CheckIncludeFile.c
+        Linking C executable cmTC_b303e
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_b303e.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_b303e.dir/CheckIncludeFile.c.o -o cmTC_b303e
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:15 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for strings.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PVQIny"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PVQIny"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_STRINGS_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PVQIny'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_ba1a1/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_ba1a1.dir/build.make CMakeFiles/cmTC_ba1a1.dir/build
+        Building C object CMakeFiles/cmTC_ba1a1.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_ba1a1.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_ba1a1.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_ba1a1.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PVQIny/CheckIncludeFile.c
+        Linking C executable cmTC_ba1a1
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_ba1a1.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_ba1a1.dir/CheckIncludeFile.c.o -o cmTC_ba1a1
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:16 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for string.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-DKR7PT"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-DKR7PT"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_STRING_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-DKR7PT'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_d2013/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_d2013.dir/build.make CMakeFiles/cmTC_d2013.dir/build
+        Building C object CMakeFiles/cmTC_d2013.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_d2013.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_d2013.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_d2013.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-DKR7PT/CheckIncludeFile.c
+        Linking C executable cmTC_d2013
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_d2013.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_d2013.dir/CheckIncludeFile.c.o -o cmTC_d2013
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:17 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for sys/stat.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1YIMmj"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1YIMmj"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_SYS_STAT_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1YIMmj'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_a6e05/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_a6e05.dir/build.make CMakeFiles/cmTC_a6e05.dir/build
+        Building C object CMakeFiles/cmTC_a6e05.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_a6e05.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_a6e05.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_a6e05.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1YIMmj/CheckIncludeFile.c
+        Linking C executable cmTC_a6e05
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_a6e05.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_a6e05.dir/CheckIncludeFile.c.o -o cmTC_a6e05
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:18 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for sys/types.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RpRZSt"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RpRZSt"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_SYS_TYPES_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RpRZSt'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_ba129/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_ba129.dir/build.make CMakeFiles/cmTC_ba129.dir/build
+        Building C object CMakeFiles/cmTC_ba129.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_ba129.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_ba129.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_ba129.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RpRZSt/CheckIncludeFile.c
+        Linking C executable cmTC_ba129
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_ba129.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_ba129.dir/CheckIncludeFile.c.o -o cmTC_ba129
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFile.cmake:174 (try_compile)"
+      - "ConfigureChecks.cmake:19 (check_include_file)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for unistd.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-YqaRtv"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-YqaRtv"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_UNISTD_H"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-YqaRtv'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_8eb7a/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_8eb7a.dir/build.make CMakeFiles/cmTC_8eb7a.dir/build
+        Building C object CMakeFiles/cmTC_8eb7a.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_8eb7a.dir/CheckIncludeFile.c.o -MF CMakeFiles/cmTC_8eb7a.dir/CheckIncludeFile.c.o.d -o CMakeFiles/cmTC_8eb7a.dir/CheckIncludeFile.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-YqaRtv/CheckIncludeFile.c
+        Linking C executable cmTC_8eb7a
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8eb7a.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_8eb7a.dir/CheckIncludeFile.c.o -o cmTC_8eb7a
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:193 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:98 (__CHECK_SYMBOL_EXISTS_IMPL)"
+      - "ConfigureChecks.cmake:21 (check_symbol_exists)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for getpagesize"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-ckW1kC"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-ckW1kC"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_GETPAGESIZE"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-ckW1kC'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_24c58/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_24c58.dir/build.make CMakeFiles/cmTC_24c58.dir/build
+        Building C object CMakeFiles/cmTC_24c58.dir/CheckSymbolExists.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_24c58.dir/CheckSymbolExists.c.o -MF CMakeFiles/cmTC_24c58.dir/CheckSymbolExists.c.o.d -o CMakeFiles/cmTC_24c58.dir/CheckSymbolExists.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-ckW1kC/CheckSymbolExists.c
+        Linking C executable cmTC_24c58
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_24c58.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_24c58.dir/CheckSymbolExists.c.o -o cmTC_24c58
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:193 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:98 (__CHECK_SYMBOL_EXISTS_IMPL)"
+      - "ConfigureChecks.cmake:22 (check_symbol_exists)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for mmap"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-C7f4d2"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-C7f4d2"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_MMAP"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-C7f4d2'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_b3902/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_b3902.dir/build.make CMakeFiles/cmTC_b3902.dir/build
+        Building C object CMakeFiles/cmTC_b3902.dir/CheckSymbolExists.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_b3902.dir/CheckSymbolExists.c.o -MF CMakeFiles/cmTC_b3902.dir/CheckSymbolExists.c.o.d -o CMakeFiles/cmTC_b3902.dir/CheckSymbolExists.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-C7f4d2/CheckSymbolExists.c
+        Linking C executable cmTC_b3902
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_b3902.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_b3902.dir/CheckSymbolExists.c.o -o cmTC_b3902
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:193 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckSymbolExists.cmake:98 (__CHECK_SYMBOL_EXISTS_IMPL)"
+      - "ConfigureChecks.cmake:23 (check_symbol_exists)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for getrandom"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1xMwEH"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1xMwEH"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_GETRANDOM"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1xMwEH'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_cef62/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_cef62.dir/build.make CMakeFiles/cmTC_cef62.dir/build
+        Building C object CMakeFiles/cmTC_cef62.dir/CheckSymbolExists.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_cef62.dir/CheckSymbolExists.c.o -MF CMakeFiles/cmTC_cef62.dir/CheckSymbolExists.c.o.d -o CMakeFiles/cmTC_cef62.dir/CheckSymbolExists.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1xMwEH/CheckSymbolExists.c
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-1xMwEH/CheckSymbolExists.c:8:19: error: use of undeclared identifier 'getrandom'
+            8 |   return ((int*)(&getrandom))[argc];
+              |                   ^~~~~~~~~
+        1 error generated.
+        make[1]: *** [CMakeFiles/cmTC_cef62.dir/CheckSymbolExists.c.o] Error 1
+        make: *** [cmTC_cef62/fast] Error 2
+        
+      exitCode: 2
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCSourceCompiles.cmake:103 (cmake_check_source_compiles)"
+      - "ConfigureChecks.cmake:25 (check_c_source_compiles)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test HAVE_ARC4RANDOM_BUF"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PrbEVz"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PrbEVz"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_ARC4RANDOM_BUF"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PrbEVz'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_9aa4e/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_9aa4e.dir/build.make CMakeFiles/cmTC_9aa4e.dir/build
+        Building C object CMakeFiles/cmTC_9aa4e.dir/src.c.o
+        /usr/bin/cc -DHAVE_ARC4RANDOM_BUF  -std=c99 -MD -MT CMakeFiles/cmTC_9aa4e.dir/src.c.o -MF CMakeFiles/cmTC_9aa4e.dir/src.c.o.d -o CMakeFiles/cmTC_9aa4e.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-PrbEVz/src.c
+        Linking C executable cmTC_9aa4e
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_9aa4e.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_9aa4e.dir/src.c.o -o cmTC_9aa4e
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCSourceCompiles.cmake:103 (cmake_check_source_compiles)"
+      - "ConfigureChecks.cmake:37 (check_c_source_compiles)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test HAVE_ARC4RANDOM"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-aluytX"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-aluytX"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_ARC4RANDOM"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-aluytX'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_9389c/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_9389c.dir/build.make CMakeFiles/cmTC_9389c.dir/build
+        Building C object CMakeFiles/cmTC_9389c.dir/src.c.o
+        /usr/bin/cc -DHAVE_ARC4RANDOM  -std=c99 -MD -MT CMakeFiles/cmTC_9389c.dir/src.c.o -MF CMakeFiles/cmTC_9389c.dir/src.c.o.d -o CMakeFiles/cmTC_9389c.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-aluytX/src.c
+        Linking C executable cmTC_9389c
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_9389c.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_9389c.dir/src.c.o -o cmTC_9389c
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckIncludeFiles.cmake:201 (try_compile)"
+      - "ConfigureChecks.cmake:51 (check_include_files)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for 4 include files stdlib.h, ..., float.h"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-Gk1jB7"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-Gk1jB7"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "STDC_HEADERS"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-Gk1jB7'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_4aced/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_4aced.dir/build.make CMakeFiles/cmTC_4aced.dir/build
+        Building C object CMakeFiles/cmTC_4aced.dir/STDC_HEADERS.c.o
+        /usr/bin/cc   -std=c99 -MD -MT CMakeFiles/cmTC_4aced.dir/STDC_HEADERS.c.o -MF CMakeFiles/cmTC_4aced.dir/STDC_HEADERS.c.o.d -o CMakeFiles/cmTC_4aced.dir/STDC_HEADERS.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-Gk1jB7/STDC_HEADERS.c
+        Linking C executable cmTC_4aced
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_4aced.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_4aced.dir/STDC_HEADERS.c.o -o cmTC_4aced
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCSourceCompiles.cmake:103 (cmake_check_source_compiles)"
+      - "ConfigureChecks.cmake:62 (check_c_source_compiles)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test HAVE_OFF_T"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-TJ0ryO"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-TJ0ryO"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_OFF_T"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-TJ0ryO'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_bf369/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_bf369.dir/build.make CMakeFiles/cmTC_bf369.dir/build
+        Building C object CMakeFiles/cmTC_bf369.dir/src.c.o
+        /usr/bin/cc -DHAVE_OFF_T  -std=c99 -MD -MT CMakeFiles/cmTC_bf369.dir/src.c.o -MF CMakeFiles/cmTC_bf369.dir/src.c.o.d -o CMakeFiles/cmTC_bf369.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-TJ0ryO/src.c
+        Linking C executable cmTC_bf369
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_bf369.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_bf369.dir/src.c.o -o cmTC_bf369
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCSourceCompiles.cmake:103 (cmake_check_source_compiles)"
+      - "ConfigureChecks.cmake:76 (check_c_source_compiles)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test HAVE_GETENTROPY"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-uy8Hqm"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-uy8Hqm"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_GETENTROPY"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-uy8Hqm'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_32a82/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_32a82.dir/build.make CMakeFiles/cmTC_32a82.dir/build
+        Building C object CMakeFiles/cmTC_32a82.dir/src.c.o
+        /usr/bin/cc -DHAVE_GETENTROPY  -std=c99 -MD -MT CMakeFiles/cmTC_32a82.dir/src.c.o -MF CMakeFiles/cmTC_32a82.dir/src.c.o.d -o CMakeFiles/cmTC_32a82.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-uy8Hqm/src.c
+        Linking C executable cmTC_32a82
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_32a82.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_32a82.dir/src.c.o -o cmTC_32a82
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCSourceCompiles.cmake:103 (cmake_check_source_compiles)"
+      - "ConfigureChecks.cmake:97 (check_c_source_compiles)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test HAVE_SYSCALL_GETRANDOM"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "HAVE_SYSCALL_GETRANDOM"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_5ed3b/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_5ed3b.dir/build.make CMakeFiles/cmTC_5ed3b.dir/build
+        Building C object CMakeFiles/cmTC_5ed3b.dir/src.c.o
+        /usr/bin/cc -DHAVE_SYSCALL_GETRANDOM  -std=c99 -MD -MT CMakeFiles/cmTC_5ed3b.dir/src.c.o -MF CMakeFiles/cmTC_5ed3b.dir/src.c.o.d -o CMakeFiles/cmTC_5ed3b.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe/src.c
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe/src.c:7:13: warning: 'syscall' is deprecated: first deprecated in macOS 10.12 - syscall(2) is unsupported; please switch to a supported interface. For SYS_kdebug_trace use kdebug_signpost(). [-Wdeprecated-declarations]
+            7 |             syscall(SYS_getrandom, NULL, 0, 0);
+              |             ^
+        /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/unistd.h:754:6: note: 'syscall' has been explicitly marked deprecated here
+          754 | int      syscall(int, ...);
+              |          ^
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-RKiUUe/src.c:7:21: error: use of undeclared identifier 'SYS_getrandom'
+            7 |             syscall(SYS_getrandom, NULL, 0, 0);
+              |                     ^~~~~~~~~~~~~
+        1 warning and 1 error generated.
+        make[1]: *** [CMakeFiles/cmTC_5ed3b.dir/src.c.o] Error 1
+        make: *** [cmTC_5ed3b/fast] Error 2
+        
+      exitCode: 2
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCCompilerFlag.cmake:105 (cmake_check_compiler_flag)"
+      - "ConfigureChecks.cmake:113 (check_c_compiler_flag)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test _FLAG_DETECTION_UNUSABLE"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-enVmsV"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-enVmsV"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "_FLAG_DETECTION_UNUSABLE"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-enVmsV'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_56d33/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_56d33.dir/build.make CMakeFiles/cmTC_56d33.dir/build
+        Building C object CMakeFiles/cmTC_56d33.dir/src.c.o
+        /usr/bin/cc -D_FLAG_DETECTION_UNUSABLE  -std=c99   -no-such-thing -MD -MT CMakeFiles/cmTC_56d33.dir/src.c.o -MF CMakeFiles/cmTC_56d33.dir/src.c.o.d -o CMakeFiles/cmTC_56d33.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-enVmsV/src.c
+        clang: error: unknown argument: '-no-such-thing'
+        make[1]: *** [CMakeFiles/cmTC_56d33.dir/src.c.o] Error 1
+        make: *** [cmTC_56d33/fast] Error 2
+        
+      exitCode: 2
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCCompilerFlag.cmake:105 (cmake_check_compiler_flag)"
+      - "ConfigureChecks.cmake:128 (check_c_compiler_flag)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test FLAG_NO_STRICT_ALIASING"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-8X3nyW"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-8X3nyW"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "FLAG_NO_STRICT_ALIASING"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-8X3nyW'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_7aab3/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_7aab3.dir/build.make CMakeFiles/cmTC_7aab3.dir/build
+        Building C object CMakeFiles/cmTC_7aab3.dir/src.c.o
+        /usr/bin/cc -DFLAG_NO_STRICT_ALIASING  -std=c99   -fno-strict-aliasing -MD -MT CMakeFiles/cmTC_7aab3.dir/src.c.o -MF CMakeFiles/cmTC_7aab3.dir/src.c.o.d -o CMakeFiles/cmTC_7aab3.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-8X3nyW/src.c
+        Linking C executable cmTC_7aab3
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_7aab3.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_7aab3.dir/src.c.o -o cmTC_7aab3
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCCompilerFlag.cmake:105 (cmake_check_compiler_flag)"
+      - "ConfigureChecks.cmake:129 (check_c_compiler_flag)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test FLAG_WIMPLICIT_FALLTHROUGH"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-UJa5OF"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-UJa5OF"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "FLAG_WIMPLICIT_FALLTHROUGH"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-UJa5OF'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_5d5df/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_5d5df.dir/build.make CMakeFiles/cmTC_5d5df.dir/build
+        Building C object CMakeFiles/cmTC_5d5df.dir/src.c.o
+        /usr/bin/cc -DFLAG_WIMPLICIT_FALLTHROUGH  -std=c99   -Wimplicit-fallthrough -MD -MT CMakeFiles/cmTC_5d5df.dir/src.c.o -MF CMakeFiles/cmTC_5d5df.dir/src.c.o.d -o CMakeFiles/cmTC_5d5df.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-UJa5OF/src.c
+        Linking C executable cmTC_5d5df
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_5d5df.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_5d5df.dir/src.c.o -o cmTC_5d5df
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckSourceCompiles.cmake:104 (try_compile)"
+      - "/opt/homebrew/share/cmake/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/opt/homebrew/share/cmake/Modules/CheckCCompilerFlag.cmake:105 (cmake_check_compiler_flag)"
+      - "ConfigureChecks.cmake:130 (check_c_compiler_flag)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Performing Test FLAG_VISIBILITY"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-GK4uSi"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-GK4uSi"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "FLAG_VISIBILITY"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-GK4uSi'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_98b4a/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_98b4a.dir/build.make CMakeFiles/cmTC_98b4a.dir/build
+        Building C object CMakeFiles/cmTC_98b4a.dir/src.c.o
+        /usr/bin/cc -DFLAG_VISIBILITY  -std=c99   -fvisibility=hidden -MD -MT CMakeFiles/cmTC_98b4a.dir/src.c.o -MF CMakeFiles/cmTC_98b4a.dir/src.c.o.d -o CMakeFiles/cmTC_98b4a.dir/src.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-GK4uSi/src.c
+        Linking C executable cmTC_98b4a
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_98b4a.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_98b4a.dir/src.c.o -o cmTC_98b4a
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/opt/homebrew/share/cmake/Modules/CheckLibraryExists.cmake:154 (try_compile)"
+      - "ConfigureChecks.cmake:133 (check_library_exists)"
+      - "CMakeLists.txt:293 (include)"
+    checks:
+      - "Looking for cos in m"
+    directories:
+      source: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0"
+      binary: "/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_OSX_ARCHITECTURES: ""
+      CMAKE_OSX_DEPLOYMENT_TARGET: ""
+      CMAKE_OSX_SYSROOT: ""
+    buildResult:
+      variable: "_EXPAT_LIBM_FOUND"
+      cached: true
+      stdout: |
+        Change Dir: '/Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0'
+        
+        Run Build Command(s): /opt/homebrew/bin/cmake -E env VERBOSE=1 /usr/bin/make -f Makefile cmTC_7610b/fast
+        /Applications/Xcode.app/Contents/Developer/usr/bin/make  -f CMakeFiles/cmTC_7610b.dir/build.make CMakeFiles/cmTC_7610b.dir/build
+        Building C object CMakeFiles/cmTC_7610b.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -DCHECK_FUNCTION_EXISTS=cos -std=c99 -MD -MT CMakeFiles/cmTC_7610b.dir/CheckFunctionExists.c.o -MF CMakeFiles/cmTC_7610b.dir/CheckFunctionExists.c.o.d -o CMakeFiles/cmTC_7610b.dir/CheckFunctionExists.c.o -c /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0/CheckFunctionExists.c
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0/CheckFunctionExists.c:7:3: warning: incompatible redeclaration of library function 'cos' [-Wincompatible-library-redeclaration]
+            7 |   CHECK_FUNCTION_EXISTS(void);
+              |   ^
+        <command line>:1:31: note: expanded from macro 'CHECK_FUNCTION_EXISTS'
+            1 | #define CHECK_FUNCTION_EXISTS cos
+              |                               ^
+        /Users/lzy/pro/UserFB/workspace/X3008/attempts/20261205T160105966793Z/repo/.task-build/expat/CMakeFiles/CMakeScratch/TryCompile-WEyik0/CheckFunctionExists.c:7:3: note: 'cos' is a builtin with type 'double (double)'
+        <command line>:1:31: note: expanded from macro 'CHECK_FUNCTION_EXISTS'
+            1 | #define CHECK_FUNCTION_EXISTS cos
+              |                               ^
+        1 warning generated.
+        Linking C executable cmTC_7610b
+        /opt/homebrew/bin/cmake -E cmake_link_script CMakeFiles/cmTC_7610b.dir/link.txt --verbose=1
+        /usr/bin/cc  -DCHECK_FUNCTION_EXISTS=cos CMakeFiles/cmTC_7610b.dir/CheckFunctionExists.c.o -o cmTC_7610b  -lm
+        
+      exitCode: 0
+...

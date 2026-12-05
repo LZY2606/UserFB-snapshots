@@ -139,6 +139,8 @@ enum XML_Error {
   XML_ERROR_AMPLIFICATION_LIMIT_BREACH,
   /* Added in 2.6.4. */
   XML_ERROR_NOT_STARTED,
+  /* Added for the explicit parser-family allocation byte budget. */
+  XML_ERROR_ALLOCATION_BUDGET_EXCEEDED,
 };
 
 /* Added in 2.9.0. */
@@ -1145,6 +1147,103 @@ XMLPARSEAPI(XML_Bool)
 XML_SetAllocTrackerActivationThreshold(
     XML_Parser parser, unsigned long long activationThresholdBytes);
 #  endif
+
+/* === Explicit parser-family allocation byte budget ===
+ *
+ * The allocation amplification tracker above keeps its relative,
+ * input-size-ratio threshold semantics.  The byte budget below adds an
+ * independent, absolute total cap on the memory actually still held by
+ * one parser family (the root parser and every sub-parser created with
+ * XML_ExternalEntityParserCreate).  The ledger is shared: every allocation
+ * of the family is booked against the root ledger exactly once, with a
+ * category so that string pools, the input buffer and other internal
+ * buffers can each explain their contribution.
+ */
+
+/* Category of an allocation as recorded by the byte-budget ledger.
+ * A cap rejection records the category of the allocation that first hit
+ * the limit, so that "XML too large for the budget" can be told apart
+ * from a genuine process allocation failure. */
+enum XML_AllocationBudgetKind {
+  XML_ALLOCATION_BUDGET_KIND_UNKNOWN = 0,
+  /* Generic parser machinery: attribute arrays, hash tables, tag and
+   * binding stacks, DTD structures and similar. */
+  XML_ALLOCATION_BUDGET_KIND_GENERAL = 1,
+  /* STRING_POOL blocks backing the DTD/name pools and temp pools. */
+  XML_ALLOCATION_BUDGET_KIND_STRING_POOL = 2,
+  /* The parser input buffer allocated through XML_GetBuffer/
+   * XML_GetBuffer64 (and used by XML_ParseBuffer). */
+  XML_ALLOCATION_BUDGET_KIND_INPUT_BUFFER = 3,
+  /* The XML_ParserStruct allocation of the root parser or a sub-parser. */
+  XML_ALLOCATION_BUDGET_KIND_PARSER = 4,
+  XML_ALLOCATION_BUDGET_KIND_COUNT = 5
+};
+
+/* Point-in-time snapshot of the shared byte-budget ledger.  All byte
+ * counts use the basis of the bytes handed to the XML_Memory_Handling_Suite
+ * allocator (including Expat's small block header on the tracked path),
+ * i.e. the same total the deterministic allocator surrogate observes. */
+typedef struct XML_AllocationBudgetInfo {
+  /* Caller must set this to sizeof(XML_AllocationBudgetInfo). */
+  uint64_t size;
+  /* Configured hard total cap in bytes; 0 means the budget is disabled. */
+  uint64_t limitBytes;
+  /* Bytes currently held by the whole parser family.  Buffers retained
+   * across XML_ParserReset are still counted here. */
+  uint64_t currentBytes;
+  /* Highest currentBytes reached during the current sampling period. */
+  uint64_t peakBytes;
+  /* currentBytes at the start of the current sampling period; this is the
+   * retained carry-forward baseline after the last XML_ParserReset (or
+   * parser creation). */
+  uint64_t periodStartBytes;
+  /* Current held bytes attributed to each enum XML_AllocationBudgetKind
+   * value.  For every snapshot, the sum of kindCurrentBytes equals
+   * currentBytes. */
+  uint64_t kindCurrentBytes[XML_ALLOCATION_BUDGET_KIND_COUNT];
+  /* Peak bytes attributed to each kind during the current period. */
+  uint64_t kindPeakBytes[XML_ALLOCATION_BUDGET_KIND_COUNT];
+  /* XML_TRUE if at least one proactive cap rejection happened in the
+   * current sampling period. */
+  XML_Bool budgetRejected;
+  /* Kind of the first cap rejection in the current period, or
+   * XML_ALLOCATION_BUDGET_KIND_UNKNOWN if none happened. */
+  enum XML_AllocationBudgetKind firstRejectKind;
+  /* Net byte increase requested by the first rejected allocation. */
+  uint64_t firstRejectRequestedBytes;
+  /* Ledger currentBytes when the first rejection was recorded. */
+  uint64_t firstRejectCurrentBytes;
+  /* Configured limitBytes when the first rejection was recorded. */
+  uint64_t firstRejectLimitBytes;
+  /* Number of proactive cap rejections in the current period. */
+  uint64_t rejectCount;
+} XML_AllocationBudgetInfo;
+
+/* Set the explicit total byte cap for the parser family rooted at
+ * `parser`.  The cap is enforced against the actual currently held total
+ * of the whole family, so memory retained by a previous document or by
+ * XML_ParserReset still counts against it.  Passing 0 disables the cap.
+ * Only a root parser is accepted; setting the cap on a sub-parser (or
+ * passing NULL) returns XML_FALSE and changes nothing.  The existing
+ * allocation amplification tracker thresholds are unaffected. */
+XMLPARSEAPI(XML_Bool)
+XML_SetAllocationBudgetLimit(XML_Parser parser, uint64_t limitBytes);
+
+/* Fill `info` with a snapshot of the family ledger.  Any parser of the
+ * family may be passed; the ledger always lives on the root parser.
+ * Returns XML_FALSE when `parser` or `info` is NULL. */
+XMLPARSEAPI(XML_Bool)
+XML_GetAllocationBudgetInfo(XML_Parser parser,
+                            XML_AllocationBudgetInfo *info);
+
+/* Start a new sampling period on a root parser: peak counters and the
+ * first-rejection diagnostic are reset to the current held total, while
+ * currentBytes and every per-kind contribution (including retained
+ * buffers) stay counted.  XML_ParserReset performs this transition
+ * automatically for a resettable root.  Returns XML_FALSE for NULL or a
+ * non-root parser. */
+XMLPARSEAPI(XML_Bool)
+XML_ResetAllocationBudgetSampling(XML_Parser parser);
 
 /* Added in Expat 2.6.0. */
 XMLPARSEAPI(XML_Bool)

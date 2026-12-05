@@ -101,3 +101,7 @@ EXPORTS
   XML_GetBuffer64 @86
   XML_Parse64 @87
   XML_ParseBuffer64 @88
+; added for the parser-family allocation byte budget contract
+  XML_SetAllocationBudgetLimit @89
+  XML_GetAllocationBudgetInfo @90
+  XML_ResetAllocationBudgetSampling @91
