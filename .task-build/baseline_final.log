@@ -1,0 +1,9 @@
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261129GZ02433/attempts/20261205T160017108732Z/repo/.task-build
+[ 93%] Built target Horde3D
+[100%] Built target motion_baseline
+[h3d] Initializing NULL backend
+[h3d] Loading resource 'synthetic.anim'
+[h3d] Loading resource 'synthetic.geo'
+HORDE_MOTION_BASELINE_OK checks=41

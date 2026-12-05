@@ -1,0 +1,4 @@
+/Users/lzy/pro/UserFB/workspace/RE20261129GZ02433/attempts/20261205T160017108732Z/repo/.task-build/CMakeFiles/Horde3D.dir
+/Users/lzy/pro/UserFB/workspace/RE20261129GZ02433/attempts/20261205T160017108732Z/repo/.task-build/CMakeFiles/motion_baseline.dir
+/Users/lzy/pro/UserFB/workspace/RE20261129GZ02433/attempts/20261205T160017108732Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261129GZ02433/attempts/20261205T160017108732Z/repo/.task-build/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,18 @@
+[h3d] Initializing NULL backend
+[h3d] Loading resource 'example.walk'
+[h3d] Loading resource 'example.run'
+[h3d] Loading resource 'example.geo'
+RootBlend example: dual-action integrated root (w = run weight track)
+  t=0.00  worldRoot x=  0.000 y= 0.00 z=  0.000 yaw=  0.000 rad (0.0 deg)
+  t=0.25  worldRoot x=  1.795 y= 0.00 z= -0.094 yaw=  0.210 rad (12.0 deg)
+  t=0.50  worldRoot x=  3.584 y= 0.00 z= -0.674 yaw=  0.256 rad (14.6 deg)
+  t=0.75  worldRoot x=  5.435 y= 0.00 z= -1.473 yaw=  0.080 rad (4.6 deg)
+  t=1.00  worldRoot x=  7.571 y= 0.00 z= -2.040 yaw= -0.356 rad (-20.4 deg)
+  t=1.25  worldRoot x=  9.960 y= 0.00 z= -1.608 yaw= -1.085 rad (-62.2 deg)
+  t=1.50  worldRoot x= 11.618 y= 0.00 z=  0.509 yaw= -2.089 rad (-119.7 deg)
+  t=1.75  worldRoot x= 10.658 y= 0.00 z=  3.257 yaw= -3.276 rad (-187.7 deg)
+  t=2.00  worldRoot x=  7.509 y= 0.00 z=  3.541 yaw= -4.554 rad (-260.9 deg)
+  t=2.25  worldRoot x=  6.483 y= 0.00 z=  0.433 yaw= -5.829 rad (-334.0 deg)
+  t=2.50  worldRoot x=  9.163 y= 0.00 z= -1.252 yaw= -7.186 rad (-411.7 deg)
+  root joint abs translation from scene graph: (9.163, 0.000, -1.252)
+ROOT_BLEND_EXAMPLE_OK
