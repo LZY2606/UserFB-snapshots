@@ -62,6 +62,7 @@ type ParseError struct {
 
 	err   error
 	input string
+	diag  Diagnostic
 }
 
 // Position of an error.
@@ -98,6 +99,13 @@ func (pe ParseError) Error() string {
 func (pe ParseError) Unwrap() error {
 	return pe.err
 }
+
+// Diagnostic returns the stable public diagnostic recorded for this error.
+// It contains only fixed enumerations and bounded position values; see
+// [DiagnosticOf] for details.
+func (pe ParseError) Diagnostic() Diagnostic { return pe.diag }
+
+func (pe ParseError) tomlDiagnostic() Diagnostic { return pe.diag }
 
 // ErrorWithPosition returns the error with detailed location context.
 //

@@ -148,10 +148,10 @@ func (dec *Decoder) Decode(v any) (MetaData, error) {
 			s = "%v"
 		}
 
-		return MetaData{}, fmt.Errorf("toml: cannot decode to non-pointer "+s, reflect.TypeOf(v))
+		return MetaData{}, decodeDiag(fmt.Errorf("toml: cannot decode to non-pointer "+s, reflect.TypeOf(v)))
 	}
 	if rv.IsNil() {
-		return MetaData{}, fmt.Errorf("toml: cannot decode to nil value of %q", reflect.TypeOf(v))
+		return MetaData{}, decodeDiag(fmt.Errorf("toml: cannot decode to nil value of %q", reflect.TypeOf(v)))
 	}
 
 	// Check if this is a supported type: struct, map, any, or something that
@@ -161,7 +161,7 @@ func (dec *Decoder) Decode(v any) (MetaData, error) {
 	if rv.Kind() != reflect.Struct && rv.Kind() != reflect.Map &&
 		!(rv.Kind() == reflect.Interface && rv.NumMethod() == 0) &&
 		!rt.Implements(unmarshalToml) && !rt.Implements(unmarshalText) {
-		return MetaData{}, fmt.Errorf("toml: cannot decode to type %s", rt)
+		return MetaData{}, decodeDiag(fmt.Errorf("toml: cannot decode to type %s", rt))
 	}
 
 	// TODO: parser should read from io.Reader? Or at the very least, make it
@@ -562,7 +562,10 @@ func (md *MetaData) unifyText(data any, v encoding.TextUnmarshaler) error {
 		return md.badtype("primitive (string-like)", data)
 	}
 	if err := v.UnmarshalText([]byte(s)); err != nil {
-		return md.parseErr(err)
+		// The error is arbitrary third-party text; the public diagnostic
+		// path only records an opaque reason for it and never reads or
+		// re-runs the conversion.
+		return md.parseErrKind(err, DiagOpaque)
 	}
 	return nil
 }
@@ -572,28 +575,58 @@ func (md *MetaData) badtype(dst string, data any) error {
 }
 
 func (md *MetaData) parseErr(err error) error {
+	return md.parseErrKind(err, DiagConversion)
+}
+
+func (md *MetaData) parseErrKind(err error, kind DiagKind) error {
 	k := md.context.String()
 	d := string(md.data)
+	pos := md.keyInfo[k].pos.withCol(d)
 	return ParseError{
 		Message:  err.Error(),
 		err:      err,
 		LastKey:  k,
-		Position: md.keyInfo[k].pos.withCol(d),
+		Position: pos,
 		Line:     md.keyInfo[k].pos.Line,
 		input:    d,
+		diag: Diagnostic{
+			Kind:        kind,
+			Phase:       DiagPhaseDecode,
+			Position:    pos,
+			HasPosition: pos.Line > 0,
+		},
+	}
+}
+
+// decodeDiag attaches a public diagnostic to a decoder error that has no
+// source position.
+func decodeDiag(err error) error {
+	return decodeError{
+		msg:  err.Error(),
+		diag: Diagnostic{Kind: DiagTypeMismatch, Phase: DiagPhaseDecode},
 	}
 }
 
 func (md *MetaData) e(format string, args ...any) error {
 	f := "toml: "
+	var pos Position
 	if len(md.context) > 0 {
 		f = fmt.Sprintf("toml: (last key %q): ", md.context)
 		p := md.keyInfo[md.context.String()].pos
 		if p.Line > 0 {
 			f = fmt.Sprintf("toml: line %d (last key %q): ", p.Line, md.context)
+			pos = p.withCol(string(md.data))
 		}
 	}
-	return fmt.Errorf(f+format, args...)
+	return decodeError{
+		msg: fmt.Sprintf(f+format, args...),
+		diag: Diagnostic{
+			Kind:        DiagTypeMismatch,
+			Phase:       DiagPhaseDecode,
+			Position:    pos,
+			HasPosition: pos.Line > 0,
+		},
+	}
 }
 
 // rvalue returns a reflect.Value of `v`. All pointers are resolved.

@@ -35,6 +35,12 @@ func parse(data string, maxDepth int) (p *parser, err error) {
 		if r := recover(); r != nil {
 			if pErr, ok := r.(ParseError); ok {
 				pErr.input = data
+				pErr.diag = Diagnostic{
+					Kind:        DiagSyntax,
+					Phase:       DiagPhaseParse,
+					Position:    pErr.Position,
+					HasPosition: pErr.Position.Line > 0,
+				}
 				err = pErr
 				return
 			}
@@ -60,6 +66,12 @@ func parse(data string, maxDepth int) (p *parser, err error) {
 			Position: Position{Line: 1, Col: 1, Start: i, Len: 1},
 			Line:     1,
 			input:    data,
+			diag: Diagnostic{
+				Kind:        DiagSyntax,
+				Phase:       DiagPhaseParse,
+				Position:    Position{Line: 1, Col: 1, Start: i, Len: 1},
+				HasPosition: true,
+			},
 		}
 	}
 
