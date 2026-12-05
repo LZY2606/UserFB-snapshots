@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多显示器工作区 · 停靠恢复</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <strong>Workspace Layout</strong>
+    <span class="hint">所有坐标均为逻辑像素（DIP）</span>
+  </div>
+  <div class="toolbar">
+    <label>场景
+      <select id="topology" aria-label="模拟屏幕拓扑">
+        <option value="default">双屏（1x + 2x）</option>
+        <option value="single">拔掉副屏（只剩主屏）</option>
+        <option value="unplug">副屏消失 + 主屏 2x</option>
+        <option value="narrow">窄主屏 900px</option>
+        <option value="small">极小主屏 600px</option>
+      </select>
+    </label>
+    <label>主屏倍率
+      <select id="scale" aria-label="主屏缩放倍率">
+        <option value="1">1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2x</option>
+      </select>
+    </label>
+    <button id="btn-save" title="将当前逻辑坐标写入工作区文件">保存</button>
+    <button id="btn-reset" class="ghost" title="重新载入并演示恢复">恢复 / 重载</button>
+    <button id="btn-triple" class="accent" title="三窗停靠交互测试">三窗停靠演示</button>
+    <div class="spacer"></div>
+    <div class="zoom" role="group" aria-label="桌面显示缩放">
+      <span>画布缩放</span>
+      <button data-zoom="0.5">50%</button>
+      <button data-zoom="0.75">75%</button>
+      <button data-zoom="1" class="active">100%</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <p class="legend">
+    <span class="dot logical"></span>逻辑像素坐标
+    <span class="dot scaled"></span>物理像素预览
+    · 拖拽独立窗口标题栏可移动 · 拖拽组内分隔条可改比例 · 双击窗口标题可拆组
+  </p>
+  <section id="desktop" class="desktop" aria-label="可编辑的显示器桌面">
+    <div id="canvas" class="canvas">
+      <div id="monitors" class="monitors"></div>
+      <div id="windows" class="windows"></div>
+    </div>
+  </section>
+  <aside id="status" class="status" role="status"></aside>
+  <section class="inspector" aria-label="工作区状态">
+    <div class="card">
+      <h3>显示器</h3>
+      <ul id="monitor-list"></ul>
+    </div>
+    <div class="card">
+      <h3>布局结果（Restore）</h3>
+      <pre id="layout-json"></pre>
+    </div>
+    <div class="card">
+      <h3>工作区文件（逻辑像素）</h3>
+      <pre id="doc-json"></pre>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
