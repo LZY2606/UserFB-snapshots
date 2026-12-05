@@ -1,0 +1,1 @@
+{n, plural, other{你有 {n} 条新的 '{release}' 说明}}

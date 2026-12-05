@@ -1,0 +1,1 @@
+{n, plural, other{{who} 带来 {n} 位客人，包括 {host, plural, other{{host} 和他的朋友}}}}

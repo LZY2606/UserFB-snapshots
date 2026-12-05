@@ -1,0 +1,1 @@
+{n, plural, one{You have {n} new '{release}' note} other{You have {n} new '{release}' notes}}

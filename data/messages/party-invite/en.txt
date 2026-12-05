@@ -1,0 +1,1 @@
+{n, plural, one{{who} brings {n} guests} other{{who} brings {n} guests, including {host, plural, one{the host’s own} other{{host} and friends}}}}

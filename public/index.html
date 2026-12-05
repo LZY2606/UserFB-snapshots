@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>离线消息编辑器 · Message Editor</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div>
+        <h1>离线消息编辑器</h1>
+        <p class="subtitle">
+          并排编辑中英文 · 语法感知的变量重命名 · 本地服务，无网络依赖
+        </p>
+      </div>
+      <span class="badge" id="offline-badge">offline</span>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <h2>消息</h2>
+        <ul id="message-list" class="message-list" aria-label="消息列表"></ul>
+        <div class="sidebar-note">
+          <p>规则速览：</p>
+          <code>{name}</code><br />
+          <code>{name, plural, one{...} other{...}}</code>
+          <p>单引号内为字面量；<code>''</code> 表示一个单引号。</p>
+        </div>
+      </aside>
+
+      <section class="workspace" id="workspace" hidden>
+        <div class="toolbar">
+          <div class="toolbar-title">
+            <h2 id="message-name">—</h2>
+            <span class="revision" id="revision-label">revision —</span>
+          </div>
+          <div class="toolbar-actions">
+            <button id="btn-reopen" type="button" class="secondary">重新打开</button>
+            <button id="btn-undo" type="button" class="secondary">撤销上次提交</button>
+            <button id="btn-submit" type="button" class="primary">提交</button>
+          </div>
+        </div>
+
+        <div id="status-banner" class="banner" role="status" hidden></div>
+
+        <section class="rename-panel" aria-labelledby="rename-heading">
+          <h3 id="rename-heading">重命名变量</h3>
+          <div class="rename-controls">
+            <label>
+              原变量
+              <input id="rename-from" list="variable-options" autocomplete="off" placeholder="n" />
+            </label>
+            <datalist id="variable-options"></datalist>
+            <label>
+              新变量
+              <input id="rename-to" autocomplete="off" placeholder="count" />
+            </label>
+            <button id="btn-preview-rename" type="button" class="secondary">检查影响</button>
+            <button id="btn-apply-rename" type="button" class="primary" disabled>执行重命名</button>
+          </div>
+          <p class="hint">
+            只修改语法引用（<code>{name}</code> 与 <code>{name, plural, ...}</code> 中的参数名），
+            翻译文字与 <code>'…'</code> 字面量保持不变。两个原本独立的参数若被合并，操作会被拒绝，
+            两个文件都不会写入。
+          </p>
+          <div id="rename-result" class="rename-result" hidden></div>
+        </section>
+
+        <div class="editors">
+          <article class="pane" data-language="en">
+            <header class="pane-header">
+              <div>
+                <h3>English / 英文</h3>
+                <p class="pane-meta" id="meta-en"></p>
+              </div>
+              <button type="button" class="link-button" data-discard="en">丢弃草稿</button>
+            </header>
+            <div class="editor-wrap">
+              <div class="overlay" id="overlay-en" aria-hidden="true"></div>
+              <textarea
+                id="editor-en"
+                class="editor"
+                spellcheck="false"
+                wrap="off"
+                aria-label="英文消息"
+              ></textarea>
+            </div>
+            <div class="problems" id="problems-en"></div>
+            <div class="preview-block">
+              <div class="preview-header">
+                <h4>预览</h4>
+                <span class="preview-source" id="preview-source-en"></span>
+              </div>
+              <div class="preview" id="preview-en"></div>
+              <div class="samples" id="samples-en"></div>
+            </div>
+          </article>
+
+          <article class="pane" data-language="zh">
+            <header class="pane-header">
+              <div>
+                <h3>中文</h3>
+                <p class="pane-meta" id="meta-zh"></p>
+              </div>
+              <button type="button" class="link-button" data-discard="zh">丢弃草稿</button>
+            </header>
+            <div class="editor-wrap">
+              <div class="overlay" id="overlay-zh" aria-hidden="true"></div>
+              <textarea
+                id="editor-zh"
+                class="editor"
+                spellcheck="false"
+                wrap="off"
+                aria-label="中文消息"
+              ></textarea>
+            </div>
+            <div class="problems" id="problems-zh"></div>
+            <div class="preview-block">
+              <div class="preview-header">
+                <h4>预览</h4>
+                <span class="preview-source" id="preview-source-zh"></span>
+              </div>
+              <div class="preview" id="preview-zh"></div>
+              <div class="samples" id="samples-zh"></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="empty-state" id="empty-state">
+        正在载入消息…
+      </section>
+    </main>
+
+    <script type="module" src="/app.mjs"></script>
+  </body>
+</html>

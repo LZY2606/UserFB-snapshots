@@ -1,0 +1,14 @@
+{
+  "name": "offline-message-editor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline side-by-side message editor with syntax-aware variable renaming",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.mjs",
+    "checks": "node task_support/run-checks.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
