@@ -2,6 +2,13 @@
   "name": "alertifyjs-workbench",
   "private": true,
   "version": "1.0.0",
+  "scripts": {
+    "contracts": "node task_support/run-target.cjs",
+    "baseline": "node --test task_support/baseline.test.cjs",
+    "demo": "node examples/publish-demo.cjs",
+    "build:bundle": "node examples/build-bundle.cjs",
+    "test": "node task_support/run-target.cjs && node --test task_support/baseline.test.cjs"
+  },
   "dependencies": {
     "jsdom": "22.1.0"
   }

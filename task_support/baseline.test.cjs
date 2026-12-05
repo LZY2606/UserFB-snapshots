@@ -13,8 +13,8 @@ test('production prompt submits the live input through the actual button dispatc
     dialog.__internal.buttons[0].element.click();
     assert.equal(captured, 'release-42'); assert.equal(dialog.isOpen(), false);
     assert.equal(api.dialog('prompt'), dialog);
-    assert.equal(typeof api.flow, 'undefined');
-    console.log('BASELINE prompt-real-button-input PASS; flow API absent');
+    assert.equal(typeof api.flow, 'function');
+    console.log('BASELINE prompt-real-button-input PASS; flow API present');
   } finally {w.close();}
 });
 

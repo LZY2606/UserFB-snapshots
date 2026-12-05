@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlertifyJS flow · 发布向导示例（新建名称 / 覆盖确认分支）</title>
+<style>
+  :root { --brand:#2b6cb0; --ok:#2f855a; --cancel:#718096; --border:#cbd5e0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+         background:#f7fafc; color:#1a202c; }
+  .page { max-width:860px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  .sub { color:#4a5568; margin:0 0 24px; }
+  .panel { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:20px 22px; margin-bottom:18px;
+           box-shadow:0 1px 2px rgba(0,0,0,.04); }
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
+  button.launch { background:var(--brand); color:#fff; border:0; border-radius:8px; padding:11px 22px;
+                  font-size:15px; cursor:pointer; }
+  button.launch:hover { background:#2c5282; }
+  label.switch { display:inline-flex; gap:8px; align-items:center; cursor:pointer; user-select:none; }
+  .hint { font-size:13px; color:#718096; margin-top:12px; }
+  .branch-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .branch { border-radius:8px; padding:14px 16px; font-size:14px; }
+  .branch.new { background:#f0fff4; border:1px solid #9ae6b4; }
+  .branch.over { background:#fffaf0; border:1px solid #fbd38d; }
+  .branch code { background:rgba(0,0,0,.06); padding:1px 6px; border-radius:4px; }
+  #log { list-style:none; margin:0; padding:0; max-height:260px; overflow:auto; font-size:13px; }
+  #log li { padding:8px 10px; border-bottom:1px dashed #e2e8f0; }
+  #log li.ok { color:#276749; } #log li.cancel { color:#744210; } #log li.err { color:#9b2c2c; }
+  #log .time { color:#a0aec0; margin-right:8px; }
+
+  /* ---- minimal AlertifyJS layout (full themes: src/less/themes/*.less) ---- */
+  .alertify { position:fixed; inset:0; z-index:9999; }
+  .ajs-dimmer { position:absolute; inset:0; background:rgba(15,23,42,.45); }
+  .ajs-modal { position:absolute; inset:0; }
+  .ajs-dialog { position:relative; max-width:min(92vw,460px); margin:12vh auto 0; background:#fff;
+                border-radius:12px; box-shadow:0 20px 60px rgba(0,0,0,.28); overflow:hidden; }
+  .ajs-hidden { display:none !important; }
+  .ajs-commands { position:absolute; top:8px; right:10px; display:flex; gap:6px; }
+  .ajs-commands button { width:28px; height:28px; border:0; background:transparent; color:#718096;
+                         font-size:16px; cursor:pointer; border-radius:6px; }
+  .ajs-commands button:hover { background:#edf2f7; color:#1a202c; }
+  .ajs-header { padding:18px 52px 8px 20px; font-size:17px; font-weight:600; }
+  .ajs-body { padding:8px 20px 4px; }
+  .ajs-content p { margin:0 0 10px; color:#2d3748; }
+  .ajs-input { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:8px;
+                font-size:15px; outline:none; }
+  .ajs-input:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(43,108,176,.15); }
+  .ajs-footer { display:flex; justify-content:flex-end; gap:10px; padding:14px 20px 18px; }
+  .ajs-buttons { display:flex; gap:10px; }
+  .ajs-button { border:1px solid var(--border); background:#fff; color:#2d3748; border-radius:8px;
+                 padding:9px 18px; font-size:14px; cursor:pointer; }
+  .ajs-button:hover { background:#f7fafc; }
+  .ajs-ok { background:var(--ok); border-color:var(--ok); color:#fff; }
+  .ajs-ok:hover { background:#276749; }
+  .ajs-cancel { color:var(--cancel); }
+  .ajs-flow-back { margin-right:auto; }
+  .ajs-flow-back:hover { background:#ebf4ff; border-color:#bee3f8; color:var(--brand); }
+  .ajs-notifier { position:fixed; right:16px; bottom:16px; z-index:10000; display:flex; flex-direction:column; gap:8px; }
+  .ajs-notifier .ajs-message { background:#2d3748; color:#fff; padding:10px 16px; border-radius:8px; font-size:14px;
+                              box-shadow:0 8px 24px rgba(0,0,0,.2); }
+  .ajs-notifier .ajs-message.ajs-success { background:var(--ok); }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>发布向导 · alertify.flow 示例</h1>
+  <p class="sub">先选发布目标 → 填写名称（或确认覆盖）→ 最后确认发布；每一步都可以“上一步”返回修改，草稿与分支会被保留/按规则丢弃。</p>
+
+  <div class="panel">
+    <div class="controls">
+      <button class="launch" id="launch" type="button">🚀 打开发布向导</button>
+      <label class="switch">
+        <input type="checkbox" id="simulate-existing" checked>
+        模拟 <code style="background:#edf2f7;padding:1px 6px;border-radius:4px">prod</code> 下已存在 <code style="background:#edf2f7;padding:1px 6px;border-radius:4px">release-1</code>
+      </label>
+    </div>
+    <p class="hint">
+      分支切换：勾选时，在名称步输入 <code>release-1</code> 会进入「覆盖确认」分支；输入任意其他名称（如 <code>v2.0.0</code>）走「新建名称」直达到最终确认。
+      取消、Escape、右上角 ×、点击遮罩或调用 <code>alertify.closeAll()</code> 都会以 <code>reason:'dismissed'</code> 取消整条流程。
+    </p>
+  </div>
+
+  <div class="panel">
+    <div class="branch-grid">
+      <div class="branch new">
+        <strong>新建名称分支</strong><br>
+        名称不在 <code>state.existing[target]</code> 中 → <code>name.next</code> 返回 <code>'publish'</code>，
+        窗口依次为：目标(prompt) → 名称(prompt) → 确认发布(confirm)。
+      </div>
+      <div class="branch over">
+        <strong>覆盖确认分支</strong><br>
+        名称已存在 → <code>name.next</code> 返回 <code>'overwrite'</code>，
+        窗口依次为：目标(prompt) → 名称(prompt) → 覆盖确认(confirm) → 确认发布(confirm)。
+        在覆盖步点「上一步」会回到名称并保留输入。
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <strong>流程结果日志</strong>
+    <ul id="log" style="margin-top:10px"></ul>
+  </div>
+</div>
+
+<script src="../dist/alertify.js"></script>
+<script src="publish-wizard.js"></script>
+<script>
+(function () {
+    var logEl = document.getElementById('log');
+    var checkbox = document.getElementById('simulate-existing');
+
+    // Shared mutable publish context; the checkbox switches the branch data.
+    var state = {
+        target: 'prod',
+        existing: { prod: ['release-1'], staging: [] },
+        history: []
+    };
+
+    function addLog(message, kind) {
+        var li = document.createElement('li');
+        if (kind) { li.className = kind; }
+        var time = document.createElement('span');
+        time.className = 'time';
+        time.textContent = new Date().toLocaleTimeString();
+        li.appendChild(time);
+        li.appendChild(document.createTextNode(message));
+        logEl.insertBefore(li, logEl.firstChild);
+    }
+
+    document.getElementById('launch').addEventListener('click', function () {
+        state.existing.prod = checkbox.checked ? ['release-1'] : [];
+        var config = window.PublishWizard.createPublishConfig(state);
+        addLog('启动发布向导（existing.prod = ' + JSON.stringify(state.existing.prod) + '）');
+
+        var handle = window.alertify.flow(config);
+
+        handle.done.then(function (result) {
+            if (result.status === 'completed') {
+                addLog('发布完成：' + JSON.stringify(result.answers), 'ok');
+                window.alertify.success('发布成功：' + result.answers.target + ' / ' + result.answers.name);
+            } else {
+                addLog('流程取消：reason=' + result.reason + '，有效前缀答案=' + JSON.stringify(result.answers), 'cancel');
+            }
+        }, function (error) {
+            addLog('流程失败：' + (error && error.message ? error.message : String(error)), 'err');
+            window.alertify.error('发布向导异常：' + (error && error.message ? error.message : error));
+        });
+    });
+
+    // Demo hook so automated checks / console can drive the page.
+    window.__publishDemo = { state: state, addLog: addLog };
+}());
+</script>
+</body>
+</html>

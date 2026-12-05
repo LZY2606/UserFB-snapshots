@@ -12,7 +12,7 @@ function createWindow(html = '<button id="launch">Launch</button>') {
   return dom.window;
 }
 function load(window) {
-  const files = ["src/js/intro.js", "src/js/event.js", "src/js/dialog/intro.js", "src/js/dialog/commands.js", "src/js/dialog/actions.js", "src/js/dialog/focus.js", "src/js/dialog/transition.js", "src/js/dialog/move.js", "src/js/dialog/resize.js", "src/js/dialog/events.js", "src/js/dialog/dialog.js", "src/js/dialog/outro.js", "src/js/notifier.js", "src/js/alertify.js", "src/js/alert.js", "src/js/confirm.js", "src/js/prompt.js", "src/js/outro.js"];
+  const files = ["src/js/intro.js", "src/js/event.js", "src/js/dialog/intro.js", "src/js/dialog/commands.js", "src/js/dialog/actions.js", "src/js/dialog/focus.js", "src/js/dialog/transition.js", "src/js/dialog/move.js", "src/js/dialog/resize.js", "src/js/dialog/events.js", "src/js/dialog/dialog.js", "src/js/dialog/outro.js", "src/js/notifier.js", "src/js/alertify.js", "src/js/alert.js", "src/js/confirm.js", "src/js/prompt.js", "src/js/flow.js", "src/js/outro.js"];
   window.eval(files.map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
   return window.alertify;
 }
