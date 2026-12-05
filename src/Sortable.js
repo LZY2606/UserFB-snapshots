@@ -137,7 +137,13 @@ let dragEl,
 	ghostRelativeParentInitialScroll = [], // (left, top)
 
 	_silent = false,
-	savedInputChecked = [];
+	savedInputChecked = [],
+
+	// nestedDrop session for the one active drag (shared module state, like dragEl).
+	nestedSession = null,
+	// Event objects already resolved by the nested chain during one bubbling
+	// dispatch, so a single pointer position can only move the node once.
+	nestedHandledEvents = new WeakSet();
 
 	/** @const */
 	const documentExists = typeof document !== 'undefined',
@@ -313,7 +319,7 @@ if (documentExists && !ChromeForAndroid) {
 }
 
 let nearestEmptyInsertDetectEvent = function(evt) {
-	if (dragEl) {
+	if (dragEl && !nestedSession) {
 		evt = evt.touches ? evt.touches[0] : evt;
 		let nearest = _detectNearestEmptySortable(evt.clientX, evt.clientY);
 
@@ -396,7 +402,15 @@ function Sortable(el, options) {
 		fallbackOffset: {x: 0, y: 0},
 		// Disabled on Safari: #1571; Enabled on Safari IOS: #2244
 		supportPointer: Sortable.supportPointer !== false && ('PointerEvent' in window) && (!Safari || IOS),
-		emptyInsertThreshold: 5
+		emptyInsertThreshold: 5,
+
+		// Nested drop mode: a single pointer position resolves to at most one
+		// receiving Sortable along the hit element's ancestor chain (deepest first).
+		nestedDrop: false,
+		// Maximum number of original [data-card] nodes allowed in this container's
+		// whole DOM subtree. Non-negative integer or Infinity. Read live on every
+		// resolution so option('dropCapacity', n) takes effect immediately.
+		dropCapacity: Infinity
 	};
 
 	PluginManager.initializePlugins(this, el, defaults);
@@ -574,6 +588,10 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 
 			Sortable.dragged = dragEl;
 
+			if (options.nestedDrop) {
+				_nestedStartSession(_this, target, el);
+			}
+
 			tapEvt = {
 				target: dragEl,
 				clientX: (touch || evt).clientX,
@@ -627,12 +645,24 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 
 			if (options.supportPointer) {
 				on(ownerDocument, 'pointerup', _this._onDrop);
-				// Native D&D triggers pointercancel
-				!this.nativeDraggable && on(ownerDocument, 'pointercancel', _this._onDrop);
+				if (options.nestedDrop) {
+					// pointercancel always cancels a nested drag (never commits)
+					on(ownerDocument, 'pointercancel', _this._nestedOnCancelEvent);
+					on(ownerDocument, 'keydown', _this._nestedOnKeyDown);
+				} else {
+					// Native D&D triggers pointercancel
+					!this.nativeDraggable && on(ownerDocument, 'pointercancel', _this._onDrop);
+				}
 			} else {
 				on(ownerDocument, 'mouseup', _this._onDrop);
 				on(ownerDocument, 'touchend', _this._onDrop);
-				on(ownerDocument, 'touchcancel', _this._onDrop);
+				if (options.nestedDrop) {
+					// touchcancel always cancels a nested drag (never commits)
+					on(ownerDocument, 'touchcancel', _this._nestedOnCancelEvent);
+					on(ownerDocument, 'keydown', _this._nestedOnKeyDown);
+				} else {
+					on(ownerDocument, 'touchcancel', _this._onDrop);
+				}
 			}
 
 			// Make dragEl draggable (must be before delay for FireFox)
@@ -762,6 +792,11 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 		if (touchEvt) {
 			this._lastX = touchEvt.clientX;
 			this._lastY = touchEvt.clientY;
+
+			if (nestedSession) {
+				_nestedEmulate(this, touchEvt);
+				return;
+			}
 
 			_hideGhostForTarget();
 
@@ -1354,7 +1389,49 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 		off(document, 'selectstart', this);
 	},
 
+	/**
+	 * Release entry point. In nestedDrop mode the final pointer position is
+	 * re-resolved against the live DOM/capacity: a legal container commits
+	 * through the upstream add/remove/update/sort/end flow, otherwise the
+	 * drag is reverted as a cancel. All other modes keep the upstream path.
+	 */
 	_onDrop: function (/**Event*/evt) {
+		if (nestedSession && nestedSession.source === this) {
+			_nestedOnRelease(this, evt);
+			return;
+		}
+
+		this._onDropCommit(evt);
+	},
+
+	/**
+	 * Cancel the current nested drag (source instance API). Re-entrant calls
+	 * from a cancel/end callback are no-ops.
+	 */
+	cancel: function () {
+		if (nestedSession && nestedSession.source === this && !nestedSession.settled) {
+			_nestedCancel(this, null, 'api');
+		}
+	},
+
+	_nestedOnKeyDown: function (/**KeyboardEvent*/evt) {
+		if (evt && (evt.key === 'Escape' || evt.keyCode === 27)) {
+			this.cancel();
+		}
+	},
+
+	_nestedOnCancelEvent: function (/**Event*/evt) {
+		_nestedCancel(this, evt, evt && evt.type);
+	},
+
+	// Native dragover/dragenter bubbling entry: resolve the whole ancestor
+	// chain once per event object so bubbling outer listeners cannot move
+	// the node a second time for the same pointer position.
+	_nestedDragOver: function (/**Event*/evt) {
+		_nestedHandleEvent(evt);
+	},
+
+	_onDropCommit: function (/**Event*/evt) {
 		let el = this.el,
 			options = this.options;
 
@@ -1565,6 +1642,11 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 		savedInputChecked.length =
 		lastDx =
 		lastDy = 0;
+
+		if (nestedSession && nestedSession.source === this) {
+			_nestedRemoveCancelListeners(this);
+			nestedSession = null;
+		}
 	},
 
 	handleEvent: function (/**Event*/evt) {
@@ -1577,8 +1659,13 @@ Sortable.prototype = /** @lends Sortable.prototype */ {
 			case 'dragenter':
 			case 'dragover':
 				if (dragEl) {
-					this._onDragOver(evt);
-					_globalDragOver(evt);
+					if (nestedSession) {
+						this._nestedDragOver(evt);
+						_globalDragOver(evt);
+					} else {
+						this._onDragOver(evt);
+						_globalDragOver(evt);
+					}
 				}
 				break;
 
@@ -1799,6 +1886,519 @@ function onMove(fromEl, toEl, dragEl, dragRect, targetEl, targetRect, originalEv
 	}
 
 	return retVal;
+}
+
+
+/* =========================================================================
+ * nestedDrop mode
+ *
+ * One pointer position resolves to exactly one receiving container: starting
+ * at the actual hit element, nestedDrop Sortable containers still connected
+ * to the document are collected deep -> shallow and each is checked for
+ * disabled state, group pull/put rules, live capacity and the existing
+ * onMove rejection. The first legal container wins the preview; a rejection
+ * on an inner container simply continues the search outward.
+ * ========================================================================= */
+
+function _nestedStartSession(source, item, root) {
+	nestedSession = {
+		source: source,
+		rootEl: root,
+		item: item,
+		startParent: item.parentNode,
+		// Raw sibling anchors captured at drag start (may be text nodes).
+		startNext: item.nextSibling,
+		startPrev: item.previousSibling,
+		settled: false,
+		cancelled: false,
+		lastResolution: null
+	};
+}
+
+function _nestedRemoveCancelListeners(source) {
+	if (!source || !source.el || !source.el.ownerDocument) return;
+	let doc = source.el.ownerDocument;
+	off(doc, 'keydown', source._nestedOnKeyDown);
+	off(doc, 'pointercancel', source._nestedOnCancelEvent);
+	off(doc, 'touchcancel', source._nestedOnCancelEvent);
+}
+
+function _nestedEventPoint(evt) {
+	if (!evt) return null;
+	let touch = (evt.touches && evt.touches[0]) || (evt.changedTouches && evt.changedTouches[0]);
+	let p = touch || evt;
+	if (!p || typeof p.clientX !== 'number' || typeof p.clientY !== 'number') return null;
+	return { clientX: p.clientX, clientY: p.clientY };
+}
+
+function _nestedElementAt(point, source) {
+	let doc = (source && source.el && source.el.ownerDocument) || document;
+	if (point && doc && typeof doc.elementFromPoint === 'function') {
+		return doc.elementFromPoint(point.clientX, point.clientY);
+	}
+	return null;
+}
+
+function _nestedIsConnected(el) {
+	if (!el || el.nodeType !== 1) return false;
+	if (typeof el.isConnected === 'boolean') return el.isConnected;
+	let doc = el.ownerDocument || document;
+	return !!(doc && typeof doc.contains === 'function' && doc.contains(el));
+}
+
+// Sortable containers on the hit element's ancestor chain, deepest first.
+// Containers that are no longer connected are skipped.
+function _nestedCollectChain(hit) {
+	let chain = [];
+	let seen = new Set();
+	let node = hit;
+
+	while (node && node.nodeType === 1 && !seen.has(node)) {
+		seen.add(node);
+
+		let inst = node[expando];
+		if (inst && inst.el === node && inst.options && inst.options.nestedDrop && _nestedIsConnected(node)) {
+			chain.push(inst);
+		}
+
+		if (node.nodeName === 'HTML') break;
+		node = getParentOrHost(node);
+	}
+
+	return chain;
+}
+
+function _nestedCapacityLimit(value) {
+	if (value === Infinity) return Infinity;
+	if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+	return Infinity;
+}
+
+// Count original [data-card] nodes in a container's whole DOM subtree.
+// Clones and drag ghosts are copies and never count.
+function _nestedCountCards(root) {
+	if (!root || typeof root.querySelectorAll !== 'function') return 0;
+	let nodes = root.querySelectorAll('[data-card]');
+	let count = 0;
+
+	for (let i = 0; i < nodes.length; i++) {
+		let card = nodes[i];
+		if (card === ghostEl || card === cloneEl ||
+			card === Sortable.ghost || card === Sortable.clone) {
+			continue;
+		}
+		count++;
+	}
+
+	return count;
+}
+
+// Cards directly managed by a container: direct [data-card] children only.
+// Inner containers' cards are never reported as the outer container's items.
+function _nestedManagedCards(cand) {
+	let cards = [];
+	let children = cand.el.children;
+
+	for (let i = 0; i < children.length; i++) {
+		let child = children[i];
+		if (child.nodeType === 1 &&
+			child.hasAttribute && child.hasAttribute('data-card') &&
+			child !== ghostEl && child !== cloneEl &&
+			child !== Sortable.ghost && child !== Sortable.clone) {
+			cards.push(child);
+		}
+	}
+
+	return cards;
+}
+
+// Every nestedDrop-enabled container on the ancestor chain of startEl.
+function _nestedAddPath(map, startEl) {
+	let seen = new Set();
+	let node = startEl;
+
+	while (node && node.nodeType === 1 && !seen.has(node)) {
+		seen.add(node);
+
+		let inst = node[expando];
+		if (inst && inst.options && inst.options.nestedDrop) {
+			map.set(node, inst);
+		}
+
+		if (node.nodeName === 'HTML') break;
+		node = getParentOrHost(node);
+	}
+}
+
+// Capacity of every enabled container on both the item's current path and
+// the candidate target path, judged by the net count after the relocation.
+// A common ancestor loses and gains the same card (net zero), so a full
+// common ancestor never blocks an internal transfer.
+function _nestedCapacityAllows(session, cand) {
+	let item = session.item;
+	let path = new Map();
+	_nestedAddPath(path, item);
+	_nestedAddPath(path, cand.el);
+
+	for (let [containerEl, inst] of path) {
+		let cap = _nestedCapacityLimit(inst.options.dropCapacity);
+		if (cap === Infinity) continue;
+
+		let now = _nestedCountCards(containerEl);
+		let currentlyInside = containerEl === item || containerEl.contains(item);
+		let targetInside = containerEl === cand.el || containerEl.contains(cand.el);
+		let after = now - (currentlyInside ? 1 : 0) + (targetInside ? 1 : 0);
+
+		if (after > cap) return false;
+	}
+
+	return true;
+}
+
+// Deterministic slot planning along the container's main axis: insert before
+// the first managed card whose midpoint is past the pointer, or append.
+function _nestedPlan(cand, cards, point, evt, item) {
+	let vertical = true;
+	try {
+		let first = cards[0] || cand.el;
+		let direction = cand._getDirection ? cand._getDirection(evt, first) : cand.options.direction;
+		vertical = direction !== 'horizontal';
+	} catch (err) {
+		vertical = true;
+	}
+
+	let x = point && typeof point.clientX === 'number' ? point.clientX : 0;
+	let y = point && typeof point.clientY === 'number' ? point.clientY : 0;
+	let before = null;
+
+	for (let i = 0; i < cards.length; i++) {
+		let card = cards[i];
+		let rect = getRect(card);
+		if (!rect) continue;
+
+		if (vertical) {
+			let mid = rect.top + rect.height / 2;
+			if (y < mid) {
+				before = card;
+				break;
+			}
+		} else {
+			let mid = rect.left + rect.width / 2;
+			if (x < mid) {
+				before = card;
+				break;
+			}
+		}
+	}
+
+	return { before: before, vertical: vertical };
+}
+
+function _nestedEvaluateCandidate(session, cand, point, evt) {
+	let source = session.source;
+	let item = session.item;
+	let el = cand.el;
+
+	if (cand.options.disabled) return null;
+
+	// Containers living inside the dragged card (or equal to it) are never targets.
+	if (item && item !== el && typeof item.contains === 'function' && item.contains(el)) {
+		return null;
+	}
+
+	// Group pull/put rules, using the same prepared groups as the upstream path.
+	let pullMode;
+	try {
+		pullMode = activeGroup.checkPull(cand, source, item, evt);
+	} catch (err) {
+		pullMode = false;
+	}
+	if (!pullMode) {
+		cand.lastPutMode = false;
+		return null;
+	}
+	cand.lastPutMode = pullMode;
+
+	let putAllowed;
+	try {
+		putAllowed = cand.options.group.checkPut(cand, source, item, evt);
+	} catch (err) {
+		putAllowed = false;
+	}
+	if (!putAllowed) return null;
+
+	let cards = _nestedManagedCards(cand);
+	let plan = _nestedPlan(cand, cards, point, evt, item);
+
+	if (!_nestedCapacityAllows(session, cand)) return null;
+
+	// Existing onMove rejection rule (source instance's onMove / 'move' event).
+	let related = plan.before || cards[cards.length - 1] || el;
+	let relatedRect = getRect(related) || getRect(el);
+	let dragRect = getRect(item);
+	let willInsertAfter = !plan.before;
+	let moveResult;
+	try {
+		moveResult = onMove(session.rootEl, el, item, dragRect, related, relatedRect, evt, willInsertAfter);
+	} catch (err) {
+		moveResult = false;
+	}
+	if (moveResult === false) return null;
+
+	return { cand: cand, el: el, cards: cards, plan: plan };
+}
+
+function _nestedEvaluate(session, hit, point, evt) {
+	let chain = _nestedCollectChain(hit);
+
+	for (let i = 0; i < chain.length; i++) {
+		let resolution = _nestedEvaluateCandidate(session, chain[i], point, evt);
+		if (resolution) return resolution;
+	}
+
+	return null;
+}
+
+// Shared entry for both the native bubbling dragover and the forceFallback
+// hit emulation. The WeakSet guard makes a single bubbling event resolve
+// only once, so the winning inner container cannot be moved again by an
+// outer listener on the same event.
+function _nestedHandleEvent(evt) {
+	let session = nestedSession;
+	if (!session || session.settled) return;
+
+	if (evt && nestedHandledEvents.has(evt)) return;
+	if (evt) nestedHandledEvents.add(evt);
+
+	let point = _nestedEventPoint(evt) || { clientX: 0, clientY: 0 };
+	let hit = (evt && evt.target && evt.target.nodeType === 1)
+		? evt.target
+		: _nestedElementAt(point, session.source);
+
+	let resolution = _nestedEvaluate(session, hit, point, evt);
+	if (resolution) {
+		_nestedApply(resolution, evt);
+		session.lastResolution = resolution;
+	} else {
+		// No legal container at this hit: keep the node where the last
+		// preview put it, but never remember this as the final target.
+		session.lastResolution = null;
+	}
+}
+
+// forceFallback path: the 50ms interval (or an explicit drive) asks the same
+// resolver using document.elementFromPoint at the latest pointer position.
+function _nestedEmulate(source, touch) {
+	let point = { clientX: touch.clientX, clientY: touch.clientY };
+	let doc = source.el.ownerDocument || document;
+	let target = null;
+
+	_hideGhostForTarget();
+	if (typeof doc.elementFromPoint === 'function') {
+		target = doc.elementFromPoint(point.clientX, point.clientY);
+	}
+	_unhideGhostForTarget();
+
+	_nestedHandleEvent({ clientX: point.clientX, clientY: point.clientY, target: target });
+}
+
+// Move the original node to the resolved slot and keep the shared drop
+// state consistent so the standard commit tail reports upstream indices.
+function _nestedApply(resolution, evt) {
+	let session = nestedSession;
+	if (!session) return;
+
+	let cand = resolution.cand;
+	let plan = resolution.plan;
+	let item = session.item;
+	let el = cand.el;
+
+	putSortable = (cand === session.source) ? null : cand;
+
+	let changed = false;
+
+	if (plan.before === item) {
+		// The planned anchor is the item itself: it already occupies the slot.
+	} else {
+		let anchor = plan.before || null;
+		if (item.parentNode !== el || item.nextElementSibling !== anchor) {
+			el.insertBefore(item, anchor);
+			changed = true;
+		}
+	}
+
+	parentEl = item.parentNode;
+
+	if (changed) {
+		newIndex = index(item);
+		newDraggableIndex = index(item, cand.options.draggable);
+		_dispatchEvent({
+			sortable: cand,
+			name: 'change',
+			toEl: el,
+			newIndex: newIndex,
+			newDraggableIndex: newDraggableIndex,
+			originalEvent: evt
+		});
+	}
+}
+
+// Release (mouseup/pointerup/touchend/drop/dragend): always re-resolve from
+// the current DOM and live capacity. No legal container means cancel.
+function _nestedOnRelease(source, evt) {
+	let session = nestedSession;
+	if (!session || session.settled) return;
+
+	let point = _nestedEventPoint(evt);
+	let hit = (evt && evt.target && evt.target.nodeType === 1)
+		? evt.target
+		: (point ? _nestedElementAt(point, source) : null);
+
+	let resolution = _nestedEvaluate(session, hit, point || { clientX: 0, clientY: 0 }, evt);
+
+	if (!resolution) {
+		_nestedCancel(source, evt, 'no-target');
+		return;
+	}
+
+	_nestedApply(resolution, evt);
+	session.lastResolution = resolution;
+	session.settled = true;
+
+	// Reuse the upstream commit sequence: unchoose/add/remove/sort/end,
+	// index bookkeeping and store.save().
+	source._onDropCommit(evt);
+}
+
+// Restore the node to the original container using the start-of-drag anchors:
+// surviving successor first, then surviving predecessor, otherwise append.
+// Other nodes' in-drag insert/delete/reorder state is left untouched and the
+// restore itself bypasses capacity (no quota is cached).
+function _nestedRevertItem(session) {
+	let item = session.item;
+	let src = session.rootEl;
+	if (!item || !src) return;
+
+	let next = session.startNext;
+	let prev = session.startPrev;
+
+	if (next && next.parentNode === src) {
+		src.insertBefore(item, next);
+		return;
+	}
+
+	if (prev && prev.parentNode === src) {
+		src.insertBefore(item, prev.nextSibling);
+		return;
+	}
+
+	src.appendChild(item);
+}
+
+function _nestedCleanupArtifacts(source) {
+	let options = source.options;
+
+	clearInterval(source._loopId);
+	clearTimeout(source._dragStartTimer);
+	_cancelNextTick(source.cloneId);
+	_cancelNextTick(source._dragStartId);
+
+	// Also drop any delay-phase listeners/timers (options.delay > 0).
+	source._disableDelayedDragEvents();
+
+	if (source.nativeDraggable) {
+		off(document, 'drop', source);
+		off(source.el, 'dragstart', source._onDragStart);
+		if (nestedSession && nestedSession.item) {
+			off(nestedSession.item, 'dragend', source);
+		}
+	}
+
+	source._offMoveEvents();
+	source._offUpEvents();
+
+	if (ghostEl && ghostEl.parentNode) {
+		ghostEl.parentNode.removeChild(ghostEl);
+	}
+	if (cloneEl && cloneEl.parentNode) {
+		cloneEl.parentNode.removeChild(cloneEl);
+	}
+
+	let item = nestedSession ? nestedSession.item : dragEl;
+	if (item) {
+		css(item, 'transform', '');
+		_disableDraggable(item);
+		item.style['will-change'] = '';
+		toggleClass(item, options.ghostClass, false);
+		toggleClass(item, options.chosenClass, false);
+		toggleClass(item, options.dragClass, false);
+	}
+
+	if (Safari) {
+		css(document.body, 'user-select', '');
+	}
+}
+
+function _nestedDispatchTerminal(source, name, payload) {
+	_dispatchEvent({
+		sortable: source,
+		name: name,
+		targetEl: payload.item,
+		rootEl: payload.from,
+		toEl: payload.to,
+		fromEl: payload.from,
+		originalEvent: payload.originalEvent,
+		extraEventProperties: {
+			cancelled: payload.cancelled,
+			restored: payload.restored
+		}
+	});
+}
+
+// Single cancel implementation used by cancel(), Escape, pointercancel,
+// touchcancel and a failed final release. Exactly one cancel + one end event
+// are emitted; no add/remove/update/sort and no store.set.
+function _nestedCancel(source, evt, reason) {
+	let session = nestedSession;
+	if (!session || session.source !== source || session.settled) return;
+
+	session.cancelled = true;
+	session.settled = true;
+
+	let item = session.item;
+	let srcEl = session.rootEl;
+
+	let restored = false;
+	let toEl = item ? item.parentNode : null;
+
+	if (_nestedIsConnected(srcEl)) {
+		_nestedRevertItem(session);
+		restored = true;
+		toEl = srcEl;
+	} else {
+		// The source container was detached during the drag: keep the node in
+		// the last container it is still connected to; do not resurrect src.
+		toEl = item ? item.parentNode : null;
+	}
+
+	_nestedCleanupArtifacts(source);
+	_nestedRemoveCancelListeners(source);
+
+	let payload = {
+		cancelled: true,
+		restored: restored,
+		item: item,
+		from: srcEl,
+		to: toEl,
+		originalEvent: evt
+	};
+
+	_nestedDispatchTerminal(source, 'cancel', payload);
+	_nestedDispatchTerminal(source, 'end', payload);
+
+	// Resets all shared drag state and clears nestedSession (and removes the
+	// cancel listeners once more, which is idempotent).
+	source._nulling();
 }
 
 function _disableDraggable(el) {

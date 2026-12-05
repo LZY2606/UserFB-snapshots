@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>嵌套看板 · Sortable nestedDrop 示例</title>
+	<style>
+		:root {
+			--bg: #f4f6fb;
+			--panel: #ffffff;
+			--ink: #1f2740;
+			--muted: #6b7390;
+			--line: #dfe4f0;
+			--accent: #4f6ef7;
+			--accent-soft: #e8edff;
+			--ok: #1f9d6b;
+			--warn: #d97706;
+			--danger: #dc2626;
+			--card: #ffffff;
+			--ghost: #c7d2fe;
+		}
+		* { box-sizing: border-box; }
+		body {
+			margin: 0;
+			font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+				"Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+			background: var(--bg);
+			color: var(--ink);
+		}
+		header.toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 12px;
+			padding: 14px 22px;
+			background: var(--panel);
+			border-bottom: 1px solid var(--line);
+			position: sticky;
+			top: 0;
+			z-index: 20;
+		}
+		header.toolbar h1 { font-size: 17px; margin: 0 8px 0 0; white-space: nowrap; }
+		.ctl { display: flex; align-items: center; gap: 6px; }
+		.switch {
+			display: inline-flex; align-items: center; gap: 8px;
+			padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px;
+			background: var(--accent-soft); cursor: pointer; user-select: none;
+			font-weight: 600;
+		}
+		.switch input { width: 16px; height: 16px; accent-color: var(--accent); }
+		button {
+			padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+			background: #fff; color: var(--ink); font-size: 13px; cursor: pointer;
+		}
+		button:hover { border-color: var(--accent); color: var(--accent); }
+		button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.hint { color: var(--muted); font-size: 12px; flex-basis: 100%; margin: 0; }
+
+		main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; padding: 18px 22px; align-items: start; }
+		@media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+
+		.board {
+			background: linear-gradient(180deg, #eef2ff 0%, #e7ecfb 100%);
+			border: 2px dashed #b9c4ef;
+			border-radius: 16px;
+			padding: 14px;
+			min-height: 420px;
+			position: relative;
+		}
+		.board > .board-tag {
+			display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .08em;
+			color: var(--accent); background: #fff; border: 1px solid var(--line);
+			border-radius: 999px; padding: 3px 10px; margin-bottom: 12px;
+		}
+		.board-columns { display: flex; gap: 14px; align-items: stretch; }
+		.col {
+			flex: 1 1 0; min-width: 0;
+			background: rgba(255, 255, 255, .72);
+			border: 1px solid var(--line);
+			border-radius: 12px;
+			padding: 10px;
+			min-height: 200px;
+			transition: box-shadow .15s ease, border-color .15s ease;
+		}
+		.col.rejecting { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, .12); }
+		.col h2 {
+			display: flex; align-items: center; justify-content: space-between;
+			font-size: 13px; margin: 0 2px 10px; color: var(--muted);
+		}
+		.cap {
+			font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+			background: var(--accent-soft); color: var(--accent);
+		}
+		.cap.full { background: #fee2e2; color: var(--danger); }
+		.cap.near { background: #fef3c7; color: var(--warn); }
+
+		.card {
+			background: var(--card);
+			border: 1px solid var(--line);
+			border-radius: 10px;
+			padding: 10px 12px;
+			margin: 0 0 8px;
+			box-shadow: 0 1px 2px rgba(31, 39, 64, .06);
+			cursor: grab;
+			user-select: none;
+			word-break: break-all;
+		}
+		.card:last-child { margin-bottom: 0; }
+		.card .cid { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+		#board > .card { border-left: 4px solid var(--accent); }
+
+		.sortable-ghost { opacity: .35; background: var(--ghost) !important; border-style: dashed; }
+		.sortable-chosen { box-shadow: 0 6px 18px rgba(79, 110, 247, .25); }
+		.sortable-fallback { opacity: .85; transform: rotate(2deg); cursor: grabbing; }
+
+		aside.logpanel {
+			background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+			padding: 12px 14px; max-height: calc(100vh - 120px); overflow: auto;
+		}
+		aside.logpanel h2 { font-size: 14px; margin: 0 0 8px; }
+		#log { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+		#log li {
+			padding: 6px 8px; border-radius: 8px; margin-bottom: 6px;
+			background: #f7f8fc; border: 1px solid var(--line);
+			white-space: pre-wrap; word-break: break-all;
+		}
+		#log li.cancel { background: #fff1f2; border-color: #fecdd3; }
+		#log li.commit { background: #ecfdf5; border-color: #a7f3d0; }
+		#log li.preview { background: var(--accent-soft); border-color: #c7d2fe; }
+		footer.note { color: var(--muted); font-size: 12px; padding: 0 22px 22px; max-width: 1100px; }
+	</style>
+</head>
+<body>
+	<header class="toolbar">
+		<h1>嵌套看板 · nestedDrop</h1>
+		<label class="switch" title="切换内层列 group.put 规则；关闭后内层一律拒收，拖动会落到外层 board">
+			<input type="checkbox" id="innerToggle" checked />
+			内层列接收拖入
+		</label>
+		<button id="addBtn" type="button">给 A 列加卡</button>
+		<button id="cancelBtn" type="button">取消当前拖动（cancel()）</button>
+		<button id="resetBtn" type="button">重置示例</button>
+		<p class="hint">
+			同一次拖动可从外层进入小列表；内层按规则或容量拒收时，搜索会继续向外，由 board 接收。
+			按 Esc、Pointer/Touch cancel 或调用源实例 <code>cancel()</code> 均可撤销；释放时按当前 DOM 与容量重新判定。
+		</p>
+	</header>
+
+	<main>
+		<section id="board" class="board" aria-label="外层 board 容器">
+			<span class="board-tag">BOARD · nestedDrop · dropCapacity 12</span>
+			<div class="board-columns">
+				<section class="col" id="colA" aria-label="A 列（内层小列表，容量 4）">
+					<h2>A 列 <span class="cap" id="capA">0/4</span></h2>
+					<div class="card" data-card="A1"><strong>A1</strong><span class="cid">data-card=A1</span></div>
+					<div class="card" data-card="A2"><strong>A2</strong><span class="cid">data-card=A2</span></div>
+				</section>
+				<section class="col" id="colB" aria-label="B 列（内层小列表，容量 2）">
+					<h2>B 列 <span class="cap" id="capB">0/2</span></h2>
+					<div class="card" data-card="B1"><strong>B1</strong><span class="cid">data-card=B1</span></div>
+				</section>
+				<section class="col" id="colC" aria-label="C 列（内层小列表，容量 4）">
+					<h2>C 列 <span class="cap" id="capC">0/4</span></h2>
+					<div class="card" data-card="C1"><strong>C1</strong><span class="cid">data-card=C1</span></div>
+					<div class="card" data-card="C2"><strong>C2</strong><span class="cid">data-card=C2</span></div>
+				</section>
+			</div>
+		</section>
+
+		<aside class="logpanel">
+			<h2>事件日志</h2>
+			<ul id="log"></ul>
+		</aside>
+	</main>
+
+	<footer class="note">
+		本示例直接使用仓库源码 ESM <code>../src/Sortable.js</code>（含 <code>nestedDrop</code> 与 <code>dropCapacity</code>）。
+		请通过静态服务器打开仓库根目录后访问本页（例如 <code>python3 -m http.server</code>）；
+		使用构建产物时也可将模块导入替换为 UMD 构建的 <code>../Sortable.js</code>。
+	</footer>
+
+	<script type="module">
+		import Sortable from '../src/Sortable.js';
+
+		const logEl = document.getElementById('log');
+		const innerToggle = document.getElementById('innerToggle');
+		let innerAccepts = true;
+		let cardSeq = 3;
+
+		function log(message, kind = '') {
+			const li = document.createElement('li');
+			if (kind) li.className = kind;
+			const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+			li.textContent = `[${time}] ${message}`;
+			logEl.prepend(li);
+			while (logEl.children.length > 40) logEl.lastChild.remove();
+		}
+
+		function countCards(root) {
+			return Array.from(root.querySelectorAll('[data-card]'))
+				.filter((node) => !node.classList.contains('sortable-fallback')).length;
+		}
+
+		function refreshCaps() {
+			const caps = { colA: [4, 'capA'], colB: [2, 'capB'], colC: [4, 'capC'] };
+			for (const [id, [limit, badgeId]] of Object.entries(caps)) {
+				const el = document.getElementById(id);
+				const badge = document.getElementById(badgeId);
+				const n = countCards(el);
+				badge.textContent = `${n}/${limit}`;
+				badge.classList.toggle('full', n >= limit);
+				badge.classList.toggle('near', n >= limit - 1 && n < limit);
+				el.classList.toggle('rejecting', !innerAccepts);
+			}
+			const boardBadge = document.querySelector('.board-tag');
+			boardBadge.textContent = `BOARD · nestedDrop · ${countCards(document.getElementById('board'))}/12`;
+		}
+
+		innerToggle.addEventListener('change', () => {
+			innerAccepts = innerToggle.checked;
+			log(`内层接收规则切换为：${innerAccepts ? '允许 group.put' : '拒绝 group.put（外层 board 兜底）'}`, 'preview');
+			refreshCaps();
+		});
+
+		document.getElementById('addBtn').addEventListener('click', () => {
+			const colA = document.getElementById('colA');
+			const id = 'A' + (++cardSeq) + '-' + Date.now().toString(36).slice(-3);
+			const card = document.createElement('div');
+			card.className = 'card';
+			card.setAttribute('data-card', id);
+			card.innerHTML = `<strong>${id}</strong><span class="cid">运行时新增卡片</span>`;
+			colA.appendChild(card);
+			refreshCaps();
+			log(`外部向 A 列插入卡片 ${id}（容量按当前 DOM 实时计算）`, 'preview');
+		});
+
+		document.getElementById('cancelBtn').addEventListener('click', () => {
+			if (Sortable.active && typeof Sortable.active.cancel === 'function') {
+				Sortable.active.cancel();
+			} else {
+				log('当前没有进行中的拖动', '');
+			}
+		});
+
+		document.getElementById('resetBtn').addEventListener('click', () => location.reload());
+
+		// The inner columns share a group; their put rule is the switchable
+		// reception rule. The outer board uses the same group with default put
+		// (same group is allowed), so a rejected inner chain falls through to it.
+		const innerGroup = {
+			name: 'kanban',
+			put: () => innerAccepts
+		};
+
+		const eventBridge = (label) => ({
+			onChange(evt) {
+				log(`change: ${evt.item.getAttribute('data-card')} -> ${evt.to.id}（draggableIndex ${evt.newDraggableIndex}）`, 'preview');
+				refreshCaps();
+			},
+			onAdd(evt) {
+				log(`add: ${evt.item.getAttribute('data-card')} 进入 ${evt.to.id}，newDraggableIndex=${evt.newDraggableIndex}`, 'commit');
+				refreshCaps();
+			},
+			onRemove(evt) {
+				log(`remove: ${evt.item.getAttribute('data-card')} 离开 ${evt.from.id}`, 'commit');
+			},
+			onEnd(evt) {
+				if (evt.cancelled) {
+					log(`end(cancelled): ${evt.item && evt.item.getAttribute('data-card')} restored=${evt.restored} ${evt.from.id} -> ${evt.to && evt.to.id}`, 'cancel');
+				} else {
+					log(`end: ${evt.item.getAttribute('data-card')} ${evt.oldDraggableIndex} -> ${evt.newDraggableIndex} in ${evt.to.id}`, 'commit');
+				}
+				refreshCaps();
+			},
+			onCancel(evt) {
+				log(`cancel: ${evt.item.getAttribute('data-card')} restored=${evt.restored}（${evt.from.id} -> ${evt.to && evt.to.id}）`, 'cancel');
+				refreshCaps();
+			}
+		});
+
+		const boardEl = document.getElementById('board');
+		const colAEl = document.getElementById('colA');
+		const colBEl = document.getElementById('colB');
+		const colCEl = document.getElementById('colC');
+
+		window.boardSortable = new Sortable(boardEl, {
+			nestedDrop: true,
+			dropCapacity: 12,
+			draggable: '[data-card]',
+			group: { name: 'kanban' },
+			animation: 180,
+			ghostClass: 'sortable-ghost',
+			chosenClass: 'sortable-chosen',
+			...eventBridge('board')
+		});
+
+		for (const [el, capacity] of [[colAEl, 4], [colBEl, 2], [colCEl, 4]]) {
+			new Sortable(el, {
+				nestedDrop: true,
+				dropCapacity: capacity,
+				draggable: '[data-card]',
+				group: innerGroup,
+				animation: 180,
+				ghostClass: 'sortable-ghost',
+				chosenClass: 'sortable-chosen',
+				...eventBridge(el.id)
+			});
+		}
+
+		refreshCaps();
+		log('示例已就绪：拖卡进入 A/B/C 小列表；关闭右上角开关后，内层拒收，卡片会落到外层 board。', 'commit');
+	</script>
+</body>
+</html>
