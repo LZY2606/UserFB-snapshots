@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>离线邮件草稿构建器</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header>
+  <h1>离线邮件草稿构建器</h1>
+  <p class="hint">不发送邮件、不连接账号。所有数据只在本机浏览器内处理。导出的 .eml 可用邮件客户端以草稿打开。</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. 收件人与主题</h2>
+    <label>收件人 To（仅作文本草稿，不做投递）
+      <input id="to" type="text" placeholder="support@example.com" />
+    </label>
+    <label>主题 Subject
+      <input id="subject" type="text" placeholder="产品示意图说明" />
+    </label>
+  </section>
+
+  <section class="card">
+    <h2>2. 本地图片 / 附件</h2>
+    <p class="hint">同名文件会各自获得独立 Content-ID，互不覆盖；身份不是文件名。</p>
+    <input id="file-picker" type="file" multiple
+      accept="image/*,application/pdf,application/octet-stream" />
+    <label class="inline"><input type="checkbox" id="as-attachment" /> 作为普通附件加入（默认内联图片）</label>
+    <table id="resource-table">
+      <thead><tr><th>显示文件名（可改名）</th><th>Content-ID（身份）</th><th>类型</th><th>大小</th><th>用途</th><th>操作</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>3. 正文</h2>
+    <label>纯文本版 text/plain（始终保留）
+      <textarea id="text-body" rows="6" placeholder="纯文本正文"></textarea>
+    </label>
+    <label>受限 HTML 版 text/html（脚本/外链会被清除，图片只接受 cid: 引用）
+      <textarea id="html-body" rows="10"></textarea>
+    </label>
+    <div class="row">
+      <button id="btn-sanitize" type="button">清洗 HTML</button>
+      <button id="btn-insert-img" type="button">在 HTML 末尾插入选中图片引用</button>
+      <select id="insert-target"></select>
+    </div>
+    <details>
+      <summary>HTML 预览</summary>
+      <iframe id="preview" title="HTML 预览" sandbox=""></iframe>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>4. 导入 / 导出</h2>
+    <div class="row">
+      <button id="btn-export" type="button">导出 .eml 草稿</button>
+      <label class="file-btn">导入本工具生成的 .eml
+        <input id="eml-picker" type="file" accept=".eml,message/rfc822" hidden />
+      </label>
+      <button id="btn-save-local" type="button">保存到本机浏览器</button>
+      <button id="btn-load-local" type="button">从本机浏览器读取</button>
+    </div>
+    <pre id="status" class="status"></pre>
+  </section>
+</main>
+
+<!-- 删除确认弹窗：先列出引用位置 -->
+<dialog id="confirm-dialog">
+  <form method="dialog">
+    <h3>该图片仍被正文引用</h3>
+    <p>删除资源将同时移除以下 <b id="ref-count"></b> 处图片元素：</p>
+    <ul id="ref-list"></ul>
+    <menu>
+      <button value="cancel">取消</button>
+      <button id="confirm-ok" value="confirm">确认删除并移除引用</button>
+    </menu>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

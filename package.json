@@ -1,0 +1,15 @@
+{
+  "name": "offline-eml-draft-builder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "离线 .eml 草稿构建器：Node.js 标准库 + 浏览器原生 API，不发送邮件、不接账号",
+  "scripts": {
+    "start": "node server.mjs",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
