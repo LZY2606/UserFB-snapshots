@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FAST DesignToken.setThemeParent · 菜单与浮动属性编辑器主题示例</title>
+    <!--
+      The example consumes the compiler output produced by the offline harness:
+        node task_support/run.mjs baseline   (compiles packages/ into .task-build/)
+      Serve the repository root with any static server, e.g.
+        python3 -m http.server 8000
+      then open http://localhost:8000/examples/menu-theme/
+      The import map only resolves the bare "@microsoft/fast-element" specifier
+      used internally by the compiled DesignToken module.
+    -->
+    <script type="importmap">
+      {
+        "imports": {
+          "@microsoft/fast-element": "../../.task-build/packages/fast-element/src/index.js"
+        }
+      }
+    </script>
+    <style>
+      :root {
+        color-scheme: light;
+        --page-bg: #f1f5f9;
+        --page-ink: #0f172a;
+        --muted: #64748b;
+        --card-border: #cbd5e1;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 32px 20px 64px;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        background: var(--page-bg);
+        color: var(--page-ink);
+      }
+
+      .demo-page {
+        max-width: 980px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+
+      .demo-header h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
+        line-height: 1.3;
+      }
+
+      .demo-header p {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.7;
+        max-width: 760px;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background: #e2e8f0;
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: 0.92em;
+      }
+
+      /* The panel that owns the menu and the theme provider. Token values are
+         written onto this element as CSS custom properties by DesignToken. */
+      .theme-panel {
+        border: 1px solid var(--card-border);
+        border-radius: 16px;
+        padding: 20px 22px 22px;
+        background: var(--menu-panel-bg, #f8fafc);
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+        transition: background-color 160ms ease;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+      }
+
+      .panel-title {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .panel-title-text {
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        font-size: calc(var(--menu-title-size, 32) * 1px);
+        line-height: 1.15;
+        color: var(--menu-accent, #0f172a);
+      }
+
+      .theme-badge {
+        font-size: 12px;
+        font-weight: 700;
+        padding: 3px 10px;
+        border-radius: 999px;
+        color: #fff;
+        background: var(--menu-accent, #334155);
+      }
+
+      .theme-switch {
+        display: inline-flex;
+        border: 1px solid var(--card-border);
+        border-radius: 10px;
+        overflow: hidden;
+        background: #fff;
+      }
+
+      .theme-switch button,
+      .panel-actions button,
+      .portal-editor button {
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+        padding: 8px 14px;
+        background: transparent;
+        color: var(--page-ink);
+      }
+
+      .theme-switch button + button {
+        border-left: 1px solid var(--card-border);
+      }
+
+      .theme-switch button.is-active {
+        background: var(--menu-accent, #334155);
+        color: #fff;
+      }
+
+      .menu {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+
+      .menu-item {
+        text-decoration: none;
+        color: var(--menu-accent, #334155);
+        font-size: calc(var(--menu-size, 16) * 1px);
+        font-weight: 600;
+        padding: 10px 16px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.72);
+        border: 1px solid color-mix(in srgb, var(--menu-accent, #334155) 22%, transparent);
+        transition: transform 120ms ease, background-color 120ms ease;
+      }
+
+      .menu-item:hover {
+        transform: translateY(-1px);
+        background: #fff;
+      }
+
+      .panel-actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .panel-actions button {
+        border-radius: 10px;
+        border: 1px solid var(--card-border);
+        background: #fff;
+        font-weight: 600;
+      }
+
+      .panel-actions button.primary {
+        background: var(--menu-accent, #2563eb);
+        border-color: transparent;
+        color: #fff;
+      }
+
+      .panel-actions button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .panel-hint {
+        margin: 14px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      .readout {
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 14px;
+        padding: 16px 18px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 13px;
+        line-height: 1.8;
+        white-space: pre-wrap;
+      }
+
+      /* Floating property editor. The element is moved to document.body by
+         menu-theme.js (a portal) and gets its own token custom properties so
+         its CSS inherits the panel theme instead of the body theme. */
+      .portal-editor {
+        position: fixed;
+        top: 24px;
+        right: 24px;
+        width: 320px;
+        max-width: calc(100vw - 32px);
+        border-radius: 16px;
+        border: 1px solid var(--card-border);
+        background: #ffffff;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+        overflow: hidden;
+        font-size: calc(var(--menu-size, 16) * 1px);
+      }
+
+      .portal-editor[hidden] {
+        display: none;
+      }
+
+      .editor-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 14px 16px;
+        color: #fff;
+        background: var(--menu-accent, #334155);
+        font-size: calc(var(--menu-title-size, 32) * 0.42px + 13px);
+      }
+
+      .editor-head button {
+        color: #fff;
+        font-size: 20px;
+        line-height: 1;
+        padding: 2px 8px;
+        border-radius: 8px;
+      }
+
+      .editor-head button:hover {
+        background: rgba(255, 255, 255, 0.18);
+      }
+
+      .editor-body {
+        padding: 12px 16px 16px;
+        display: grid;
+        gap: 10px;
+      }
+
+      .prop-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+      }
+
+      .prop-row span {
+        color: var(--muted);
+        font-size: 0.86em;
+      }
+
+      .prop-row code {
+        background: transparent;
+        padding: 0;
+        color: var(--menu-accent, #0f172a);
+        font-weight: 700;
+        text-align: right;
+      }
+
+      .local-row {
+        display: grid;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px dashed var(--menu-accent, #94a3b8);
+        background: color-mix(in srgb, var(--menu-accent, #94a3b8) 7%, #fff);
+      }
+
+      .local-row button {
+        border-radius: 8px;
+        background: var(--menu-accent, #334155);
+        color: #fff;
+        font-weight: 600;
+        padding: 8px 10px;
+      }
+
+      .editor-foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px 14px;
+        color: var(--muted);
+        font-size: 0.78em;
+      }
+
+      .swatch {
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        border: 1px solid rgba(15, 23, 42, 0.2);
+        background: var(--menu-accent, #334155);
+        flex: none;
+      }
+
+      @media (max-width: 720px) {
+        .portal-editor {
+          position: static;
+          width: auto;
+          margin-top: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="demo-page">
+      <header class="demo-header">
+        <h1>菜单主题示例：挂到 body 的浮动属性编辑器仍跟随面板主题</h1>
+        <p>
+          面板里的菜单与浮动属性编辑器在物理 DOM 中被放到
+          <code>&lt;body&gt;</code> 下，但颜色、字号等 DesignToken 主题值继续来自打开它的面板：
+          <code>DesignToken.setThemeParent(editor, panel)</code>。
+          关系切换、局部覆盖增删、provider 更新与撤销来源都在本页实时可见。
+        </p>
+      </header>
+
+      <section id="theme-panel" class="theme-panel" aria-label="主题面板">
+        <div class="panel-head">
+          <div class="panel-title">
+            <span class="panel-title-text">控制面板菜单</span>
+            <span id="panel-theme-label" class="theme-badge">舒适</span>
+          </div>
+          <div class="theme-switch" role="group" aria-label="切换面板主题">
+            <button type="button" data-theme="compact">紧凑 12</button>
+            <button type="button" data-theme="comfortable" class="is-active">舒适 16</button>
+            <button type="button" data-theme="large">大号 20</button>
+          </div>
+        </div>
+
+        <nav class="menu" aria-label="面板菜单">
+          <a class="menu-item" href="#home">🏠 首页</a>
+          <a class="menu-item" href="#products">📦 产品</a>
+          <a class="menu-item" href="#docs">📄 文档</a>
+          <a class="menu-item" href="#settings">⚙️ 设置</a>
+        </nav>
+
+        <div class="panel-actions">
+          <button id="open-editor" class="primary" type="button">打开浮动属性编辑器</button>
+          <button id="revoke-source" type="button">撤销面板来源（恢复 body 主题）</button>
+          <button id="restore-source" type="button" disabled>重新接回面板</button>
+        </div>
+
+        <p class="panel-hint">
+          切换主题会更新面板上的 <code>--menu-size</code> / <code>--menu-accent</code>
+          等自定义属性；浮动编辑器作为 portal 会立即读到新值并把能覆盖 body 的 CSS 属性写到自己身上。
+        </p>
+      </section>
+
+      <section id="readout" class="readout" aria-live="polite"></section>
+    </main>
+
+    <!-- This node is authored here but moved to document.body by menu-theme.js. -->
+    <aside id="portal-editor" class="portal-editor" hidden aria-label="浮动属性编辑器">
+      <header class="editor-head">
+        <strong>浮动属性编辑器</strong>
+        <button id="close-editor" type="button" aria-label="关闭编辑器">×</button>
+      </header>
+      <div class="editor-body">
+        <div class="prop-row">
+          <span>逻辑主题父级</span>
+          <code id="ro-parent">panel</code>
+        </div>
+        <div class="prop-row">
+          <span>基础字号 --menu-size</span>
+          <code id="ro-size">–</code>
+        </div>
+        <div class="prop-row">
+          <span>派生标题 --menu-title-size（×2）</span>
+          <code id="ro-title">–</code>
+        </div>
+        <div class="prop-row">
+          <span>强调色 --menu-accent</span>
+          <code id="ro-accent">–</code>
+        </div>
+        <div id="local-row" class="local-row">
+          <div class="prop-row">
+            <span>本组件局部字号</span>
+            <code id="ro-local-size">未覆盖</code>
+          </div>
+          <div class="prop-row">
+            <span>局部派生标题（×2）</span>
+            <code id="ro-local-title">–</code>
+          </div>
+          <button id="toggle-local" type="button">设置局部字号 10</button>
+        </div>
+      </div>
+      <footer class="editor-foot">
+        <span id="accent-swatch" class="swatch" aria-hidden="true"></span>
+        <span>编辑器外观由实际写入的 CSS 自定义属性驱动</span>
+      </footer>
+    </aside>
+
+    <script type="module" src="./menu-theme.js"></script>
+  </body>
+</html>
