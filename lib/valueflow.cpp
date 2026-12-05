@@ -3727,6 +3727,42 @@ struct SimpleConditionHandler : ConditionHandler {
     }
 };
 
+// Maps "not-null-when" contracts of pure library guard functions onto their
+// pointer arguments: if a call such as `ready(p)` is used as a condition
+// (directly, negated, or in a &&/|| chain), the result edge named by the
+// contract proves the argument is not null (0 is impossible) on that edge.
+// The relation is one-directional, so the opposite edge stays unknown: the
+// value on the unknown edge is given a non-Point bound to keep the generic
+// condition logic from turning it into a known fact.
+struct GuardNullabilityConditionHandler : ConditionHandler {
+    std::vector<Condition> parse(const Token* tok, const Settings& settings) const override {
+        if (!Token::simpleMatch(tok, "("))
+            return {};
+        const Token* const ftok = tok->astOperand1();
+        if (!ftok || !ftok->isName() || !tok->astOperand2())
+            return {};
+        std::vector<Condition> conds;
+        const std::vector<const Token*> args = astFlatten(tok->astOperand2(), ",");
+        for (int argnr = 1; argnr <= static_cast<int>(args.size()); ++argnr) {
+            const int relation = settings.library.notNullWhenResult(ftok, argnr);
+            if (relation == 0)
+                continue;
+            const Token* const vartok = args[argnr - 1];
+            if (!vartok || vartok->exprId() == 0)
+                continue;
+            if (!astIsPointer(vartok))
+                continue;
+            Condition cond;
+            cond.vartok = vartok;
+            cond.inverted = relation < 0;
+            cond.true_values.emplace_back(tok, 0LL);
+            cond.false_values.emplace_back(tok, 0LL, ValueFlow::Value::Bound::Lower);
+            conds.push_back(std::move(cond));
+        }
+        return conds;
+    }
+};
+
 struct SymbolicConditionHandler : SimpleConditionHandler {
 
     static bool isNegatedBool(const Token* tok)
@@ -5455,6 +5491,7 @@ void ValueFlow::setValues(TokenList& tokenlist,
         VFA(valueFlowAfterAssign(tokenlist, symboldatabase, errorLogger, settings, skippedFunctions)),
         VFA_CPP(valueFlowAfterSwap(tokenlist, symboldatabase, errorLogger, settings)),
         VFA(valueFlowCondition(SimpleConditionHandler{}, tokenlist, symboldatabase, errorLogger, settings, skippedFunctions)),
+        VFA(valueFlowCondition(GuardNullabilityConditionHandler{}, tokenlist, symboldatabase, errorLogger, settings, skippedFunctions)),
         VFA(analyzeInferCondition(tokenlist, settings)),
         VFA(analyzeSwitchVariable(tokenlist, symboldatabase, errorLogger, settings)),
         VFA(valueFlowForLoop(tokenlist, symboldatabase, errorLogger, settings)),

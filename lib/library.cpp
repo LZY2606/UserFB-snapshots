@@ -881,6 +881,23 @@ Library::Error Library::loadFunction(const tinyxml2::XMLElement * const node, co
                     ac.notbool = true;
                 else if (argnodename == "not-null")
                     ac.notnull = true;
+                else if (argnodename == "not-null-when") {
+                    const char * const resultStr = argnode->Attribute("result");
+                    if (!resultStr)
+                        return Error(ErrorCode::MISSING_ATTRIBUTE, "result");
+                    int relation = 0;
+                    if (std::strcmp(resultStr, "true") == 0)
+                        relation = 1;
+                    else if (std::strcmp(resultStr, "false") == 0)
+                        relation = -1;
+                    else
+                        return Error(ErrorCode::BAD_ATTRIBUTE_VALUE, resultStr);
+                    if (bAnyArg || bVariadicArg || nr <= 0)
+                        return Error(ErrorCode::BAD_ATTRIBUTE_VALUE, argNrString);
+                    if (ac.notNullWhen != 0)
+                        return Error(ErrorCode::BAD_XML, "duplicate not-null-when for argument " + std::to_string(nr) + " of function '" + name + "'");
+                    ac.notNullWhen = relation;
+                }
                 else if (argnodename == "not-uninit")
                     ac.notuninit = indirect;
                 else if (argnodename == "formatstr")
@@ -1044,6 +1061,13 @@ Library::Error Library::loadFunction(const tinyxml2::XMLElement * const node, co
         } else
             unknown_elements.insert(functionnodename);
     }
+    // not-null-when is only meaningful for functions configured as pure. This is
+    // validated after all child elements have been read so that the order of
+    // <pure/> and <arg/> in the XML does not matter.
+    for (const auto& argCheck : func.argumentChecks) {
+        if (argCheck.second.notNullWhen != 0 && !func.ispure)
+            return Error(ErrorCode::BAD_XML, "not-null-when for argument " + std::to_string(argCheck.first) + " of function '" + name + "' requires the function to be pure");
+    }
     return Error(ErrorCode::OK);
 }
 
@@ -1180,6 +1204,21 @@ bool Library::isnullargbad(const Token *ftok, int argnr) const
             return true;
     }
     return arg && arg->notnull;
+}
+
+int Library::notNullWhenResult(const Token *ftok, int argnr) const
+{
+    if (!ftok || argnr <= 0)
+        return 0;
+    const Function* func = nullptr;
+    if (isNotLibraryFunction(ftok, &func) || !func)
+        return 0;
+    if (!func->ispure)
+        return 0;
+    const std::map<int, ArgumentChecks>::const_iterator it = func->argumentChecks.find(argnr);
+    if (it == func->argumentChecks.cend())
+        return 0;
+    return it->second.notNullWhen;
 }
 
 bool Library::isuninitargbad(const Token *ftok, int argnr, int indirect, bool *hasIndirect) const

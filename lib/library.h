@@ -266,6 +266,11 @@ public:
     struct ArgumentChecks {
         bool notbool{};
         bool notnull{};
+        // For pure guard functions: the function result that guarantees this argument is not null.
+        // 0 = no relation, 1 = not null when the result is true, -1 = not null when the result is false.
+        // This is one-directional (the other result implies nothing) and is stored
+        // separately from the unconditional notnull.
+        int notNullWhen = 0;
         int notuninit = -1;
         bool formatstr{};
         bool strz{};
@@ -332,6 +337,16 @@ public:
 
     bool isnullargbad(const Token *ftok, int argnr) const;
     bool isuninitargbad(const Token *ftok, int argnr, int indirect = 0, bool *hasIndirect=nullptr) const;
+
+    /**
+     * For pure guard functions configured with <not-null-when result="..."/>:
+     * returns 1 if argument argnr is guaranteed not null when the function result
+     * is true, -1 if it is guaranteed not null when the result is false, and 0 if
+     * there is no such relation (or the call cannot be bound to a pure library
+     * function). The relation is one-directional: the opposite result implies
+     * nothing about the argument.
+     */
+    int notNullWhenResult(const Token *ftok, int argnr) const;
 
     bool isargformatstr(const Token *ftok, int argnr) const {
         const ArgumentChecks *arg = getarg(ftok, argnr);
