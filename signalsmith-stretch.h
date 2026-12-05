@@ -10,6 +10,8 @@
 #include <random>
 #include <limits>
 #include <type_traits>
+#include <cmath>
+#include <cstdint>
 
 namespace signalsmith { namespace stretch {
 
@@ -57,6 +59,7 @@ struct SignalsmithStretch {
 		didSeek = false;
 		blockProcess = {};
 		freqEstimateWeighted = freqEstimateWeight = 0;
+		resetAutoTuneState();
 	}
 
 	// Configures using a default preset
@@ -91,6 +94,8 @@ struct SignalsmithStretch {
 
 		tmpProcessBuffer.resize(blockSamples + intervalSamples);
 		tmpPreRollBuffer.resize(outputLatency()*channels);
+		configureAutoTuneTrackers();
+		resetAutoTuneState();
 	}
 	// For querying the existing config
 	int blockSamples() const {
@@ -133,7 +138,67 @@ struct SignalsmithStretch {
 	void setFormantBase(Sample baseFreq=0) {
 		formantBaseFreq = baseFreq;
 	}
-	
+
+	// --- Monophonic auto-tune -------------------------------------------------
+	// Read-only analysis decision, emitted once per analysis window.  `windowCenter`
+	// is the input-sample index at the centre of the analysis window, counted from
+	// the most recent reset()/seek().  When unvoiced, `targetMidi` is -1 and
+	// `multiplier` is 1.
+	struct AutoTuneDecision {
+		long long windowCenter;
+		bool voiced;
+		Sample detectedFreq; // Hz, 0 when unvoiced
+		int targetMidi;      // -1 when unvoiced
+		Sample multiplier;   // frequency multiplier actually applied to this window
+	};
+	using AutoTuneCallback = std::function<void(const AutoTuneDecision&)>;
+
+	// Enables monophonic auto-tune.  `pitchClasses` uses the low 12 bits (C=bit 0);
+	// the high bits must be zero and the set must be non-empty.  Supports 1-2
+	// channels, sample-rate 48000 and concert-A in [400, 480].  Returns false (and
+	// leaves the current configuration untouched) on any invalid argument.
+	//
+	// Auto-tune adds no buffering and no latency beyond the reported
+	// inputLatency()/outputLatency(): the pitch decision for each analysis window
+	// is made from that window's own STFT input, and drives the same window's
+	// frequency map.  Manual transposition stays at 1x while enabled, and no custom
+	// frequency map is used.
+	bool setAutoTune(double sampleRate, unsigned pitchClasses, double concertA=440) {
+		if (!std::isfinite(sampleRate) || sampleRate != 48000) return false;
+		if (channels < 1 || channels > 2) return false;
+		if (pitchClasses == 0 || (pitchClasses & ~0xFFFu) != 0) return false;
+		if (!std::isfinite(concertA) || concertA < 400 || concertA > 480) return false;
+
+		autoTune.enabled = true;
+		autoTune.sampleRate = Sample(sampleRate);
+		autoTune.pitchClasses = pitchClasses;
+		autoTune.concertA = Sample(concertA);
+		buildAutoTuneTargets();
+		configureAutoTuneTrackers();
+		resetAutoTuneState();
+		// Manual controls are held neutral while auto-tune owns the frequency map.
+		freqMultiplier = 1;
+		freqTonalityLimit = 1;
+		customFreqMap = nullptr;
+		return true;
+	}
+	// Disables auto-tune and restores the plain phase-vocoder path (1x, no map).
+	void disableAutoTune() {
+		if (!autoTune.enabled) return;
+		autoTune.enabled = false;
+		resetAutoTuneState();
+		freqMultiplier = 1;
+		freqTonalityLimit = 1;
+		customFreqMap = nullptr;
+	}
+	bool autoTuneEnabled() const {
+		return autoTune.enabled;
+	}
+	// Registers a read-only callback; pass nullptr to clear it.
+	void setAutoTuneCallback(AutoTuneCallback callback) {
+		autoTune.callback = std::move(callback);
+	}
+
 	// Provide previous input ("pre-roll") to smoothly change the input location without interrupting the output.  This doesn't do any calculation, just copies intput to a buffer.
 	// You should ideally feed it `seekLength()` frames of input, unless it's directly after a `.reset()` (in which case `.outputSeek()` might be a better choice)
 	template<class Inputs>
@@ -162,6 +227,9 @@ struct SignalsmithStretch {
 		}
 		didSeek = true;
 		seekTimeFactor = (playbackRate*stft.defaultInterval() > 1) ? 1/playbackRate : stft.defaultInterval();
+		// The pre-roll above stays available to the vocoder, but auto-tune must
+		// rebuild its pitch/target state from the new input segment.
+		resetAutoTuneState();
 	}
 	int seekLength() const {
 		return int(stft.blockSamples() + stft.defaultInterval());
@@ -223,6 +291,7 @@ struct SignalsmithStretch {
 					tmpProcessBuffer[i] = inputBuffer[i + offset];
 				}
 				stft.writeInput(c, length, tmpProcessBuffer.data());
+				pushAutoTuneInput(c, length, tmpProcessBuffer.data());
 			}
 			stft.moveInput(length);
 			prevCopiedInput = toIndex;
@@ -236,6 +305,7 @@ struct SignalsmithStretch {
 				totalEnergy += s*s;
 			}
 		}
+		observeAutoTuneSilence(inputs, inputSamples);
 
 		if (totalEnergy < noiseFloor) {
 			if (silenceCounter >= 2*stft.blockSamples()) {
@@ -298,6 +368,12 @@ struct SignalsmithStretch {
 
 				blockProcess.newSpectrum = didSeek || (inputInterval > 0);
 				blockProcess.mappedFrequencies = customFreqMap || freqMultiplier != 1;
+				// Auto-tune decides the multiplier for this analysis window from the
+				// window's own input, before any frequency mapping runs.
+				if (autoTune.enabled && blockProcess.newSpectrum) {
+					prepareAutoTuneWindow();
+					blockProcess.mappedFrequencies = customFreqMap || freqMultiplier != 1;
+				}
 				if (blockProcess.newSpectrum) {
 					// make sure the previous input is the correct distance in the past (give or take 1 sample)
 					blockProcess.reanalysePrev = didSeek || std::abs(inputInterval - int(stft.defaultInterval())) > 1;
@@ -614,6 +690,316 @@ private:
 		RandomEngine
 	>::type;
 	RandomEngineImpl randomEngine;
+
+	// --- Monophonic auto-tune state ------------------------------------------
+	struct AutoTuneState {
+		bool enabled = false;
+		Sample sampleRate = 48000;
+		Sample concertA = 440;
+		unsigned pitchClasses = 0;
+
+		AutoTuneCallback callback;
+
+		// Allowed target notes (MIDI 45..81), precomputed with their frequencies.
+		struct Target { int midi; Sample freq; };
+		std::vector<Target> targets;
+
+		// Per-channel input ring, so the tracker always sees a full analysis window
+		// centred on the same samples the STFT is analysing.
+		std::vector<std::vector<Sample>> rings;
+		std::vector<size_t> ringPos;
+		long long totalInput = 0;
+		std::vector<Sample> trackerWindow, hannWindow, trackerMag;
+		std::vector<std::complex<Sample>> trackerSpectrum;
+		signalsmith::linear::Pow2RealFFT<Sample> trackerFft;
+		struct TrackerPeak { Sample freq, amp; };
+		std::vector<TrackerPeak> trackerPeaks;
+
+		int heldTarget = -1;       // index into `targets`, -1 when no note is held
+		long long unvoicedSamples = 0;
+		long long silenceSamples = 0;
+	};
+	AutoTuneState autoTune;
+
+	void buildAutoTuneTargets() {
+		autoTune.targets.resize(0);
+		for (int midi = 45; midi <= 81; ++midi) {
+			if (autoTune.pitchClasses & (1u << (midi % 12))) {
+				Sample freq = Sample(autoTune.concertA*std::pow(2.0, (midi - 69)/12.0));
+				autoTune.targets.push_back({midi, freq});
+			}
+		}
+	}
+	void configureAutoTuneTrackers() {
+		if (!autoTune.enabled) return;
+		int fftSize = std::max(1024, int(stft.blockSamples()));
+		autoTune.rings.assign(channels, std::vector<Sample>(fftSize, Sample(0)));
+		autoTune.ringPos.assign(channels, 0);
+		autoTune.totalInput = 0;
+		autoTune.trackerWindow.resize(fftSize);
+		autoTune.trackerMag.resize(fftSize/2 + 1);
+		autoTune.trackerSpectrum.resize(fftSize/2 + 1);
+		autoTune.hannWindow.resize(fftSize);
+		for (int i = 0; i < fftSize; ++i) {
+			autoTune.hannWindow[i] = Sample(0.5 - 0.5*std::cos(2*M_PI*i/(fftSize - 1)));
+		}
+		autoTune.trackerFft.resize(fftSize);
+	}
+	void resetAutoTuneState() {
+		for (auto &ring : autoTune.rings) std::fill(ring.begin(), ring.end(), Sample(0));
+		std::fill(autoTune.ringPos.begin(), autoTune.ringPos.end(), size_t(0));
+		autoTune.totalInput = 0;
+		autoTune.heldTarget = -1;
+		autoTune.unvoicedSamples = 0;
+		autoTune.silenceSamples = 0;
+	}
+	void pushAutoTuneInput(int channel, int length, const Sample *data) {
+		if (!autoTune.enabled) return;
+		auto &ring = autoTune.rings[channel];
+		size_t &pos = autoTune.ringPos[channel];
+		for (int i = 0; i < length; ++i) {
+			ring[pos] = data[i];
+			if (++pos >= ring.size()) pos = 0;
+		}
+		if (channel == channels - 1) autoTune.totalInput += length;
+	}
+
+	// Monophonic fundamental tracker. Returns 0 when the window is unvoiced.
+	// Operates on one channel only (never an L/R average), so a negative-phase
+	// stereo pair is tracked from a single side.
+	Sample autoTuneTrackFundamental(int channel) {
+		const int N = int(autoTune.rings[channel].size());
+		const Sample sr = autoTune.sampleRate;
+		auto const &ring = autoTune.rings[channel];
+		const long long center = autoTune.totalInput - inputLatency();
+		const long long start = center - N/2;
+
+		Sample rms = 0;
+		for (int i = 0; i < N; ++i) {
+			long long idx = start + i;
+			Sample v = 0;
+			if (idx >= 0 && idx < autoTune.totalInput) {
+				// Samples are written to slot (global index % N).
+				v = ring[size_t(idx % N)]*autoTune.hannWindow[i];
+			}
+			autoTune.trackerWindow[i] = v;
+			rms += v*v;
+		}
+		rms = Sample(std::sqrt(double(rms)/N));
+		if (!(rms > Sample(5e-7))) return 0;
+
+		autoTune.trackerFft.fft(autoTune.trackerWindow.data(), autoTune.trackerSpectrum.data());
+		const int B = N/2 + 1;
+		for (int b = 0; b < B; ++b) {
+			autoTune.trackerMag[b] = std::abs(autoTune.trackerSpectrum[b]);
+		}
+		const int bLo = std::max(2, int(0.7*110*N/int(sr)));
+		// High enough to keep the 3rd harmonic of an 880 Hz fundamental in view.
+		const int bHi = std::min(B - 2, int(3.3*880*N/int(sr)) + 1);
+
+		// Spectral crest gate: harmonic tones concentrate energy in a few bins,
+		// wide-band noise stays flat.
+		double meanEnergy = 0, maxEnergy = 0;
+		int count = 0;
+		for (int b = bLo; b <= bHi; ++b) {
+			double e = double(autoTune.trackerMag[b])*autoTune.trackerMag[b];
+			meanEnergy += e;
+			maxEnergy = std::max(maxEnergy, e);
+			++count;
+		}
+		meanEnergy /= std::max(1, count);
+		if (!(maxEnergy > 15.0*meanEnergy)) return 0;
+
+		auto &peaks = autoTune.trackerPeaks;
+		peaks.resize(0);
+		const Sample peakFloor = Sample(1e-5*N);
+		for (int b = bLo; b <= bHi; ++b) {
+			Sample m0 = autoTune.trackerMag[b - 1], m1 = autoTune.trackerMag[b], m2 = autoTune.trackerMag[b + 1];
+			if (m1 > m0 && m1 >= m2 && m1 > peakFloor) {
+				Sample delta = Sample(0.5)*(m0 - m2)/(m0 - Sample(2)*m1 + m2 + Sample(1e-30));
+				peaks.push_back({Sample((b + delta)*sr/N), m1});
+			}
+		}
+		if (peaks.empty()) return 0;
+		std::sort(peaks.begin(), peaks.end(), [](const typename AutoTuneState::TrackerPeak &a, const typename AutoTuneState::TrackerPeak &b){ return a.freq < b.freq; });
+		Sample maxAmp = 0;
+		for (auto &p : peaks) maxAmp = std::max(maxAmp, p.amp);
+		Sample fLow = peaks.front().freq;
+		for (auto &p : peaks) {
+			if (p.amp > Sample(0.25)*maxAmp) { fLow = p.freq; break; }
+		}
+
+		// Candidate fundamentals on a 5-cent grid; the lowest significant peak must
+		// be the 1st/2nd/3rd harmonic, which removes subharmonic/octave ambiguity.
+		const double fMin = 110, fMax = 880;
+		double bestScore = 0, bestF = 0;
+		const int nSteps = int(1200*std::log2(fMax/fMin)/5.0);
+		for (int s = 0; s <= nSteps; ++s) {
+			double f0 = fMin*std::pow(2.0, s*5.0/1200.0);
+			int lowH = int(std::round(double(fLow)/f0));
+			if (lowH < 1 || lowH > 3) continue;
+			if (std::abs(double(fLow) - lowH*f0)/(lowH*f0) > 0.035) continue;
+			double score = 0;
+			int matches = 0;
+			for (int h = 1; h <= 8; ++h) {
+				double hf = f0*h;
+				if (hf > 0.45*sr) break;
+				const typename AutoTuneState::TrackerPeak *best = nullptr;
+				double bestDist = 1e9;
+				for (auto &p : peaks) {
+					double d = std::abs(double(p.freq) - hf)/hf;
+					if (d < bestDist) { bestDist = d; best = &p; }
+				}
+				if (best && bestDist < 0.035) {
+					score += double(best->amp)/std::sqrt(double(h));
+					++matches;
+				}
+			}
+			if (matches >= 1 && score > bestScore) { bestScore = score; bestF = f0; }
+		}
+		if (bestF == 0) return 0;
+
+		// Refine the best-supported low harmonic with a direct local DFT scan, then
+		// divide back to the fundamental (robust even when the fundamental itself
+		// is missing or very weak).
+		int refineH = 1;
+		Sample refineAmp = 0, refineFreq = 0;
+		for (int h = 1; h <= 4; ++h) {
+			double hf = bestF*h;
+			const typename AutoTuneState::TrackerPeak *best = nullptr;
+			double bestDist = 1e9;
+			for (auto &p : peaks) {
+				double d = std::abs(double(p.freq) - hf)/hf;
+				if (d < bestDist) { bestDist = d; best = &p; }
+			}
+			if (best && bestDist < 0.035 && best->amp > refineAmp) {
+				refineAmp = best->amp;
+				refineH = h;
+				refineFreq = best->freq;
+			}
+		}
+		if (!(refineAmp > 0)) return Sample(bestF);
+		const double binStep = double(sr)/N;
+		Sample scanBest = 0, scanBestF = refineFreq;
+		std::array<std::pair<Sample, Sample>, 21> scanPts;
+		for (int k = -10; k <= 10; ++k) {
+			double f = double(refineFreq) + k*0.05*binStep;
+			double re = 0, im = 0, phase = 2*M_PI*f/double(sr);
+			for (int i = 0; i < N; ++i) {
+				double p = phase*i;
+				re += double(autoTune.trackerWindow[i])*std::cos(p);
+				im -= double(autoTune.trackerWindow[i])*std::sin(p);
+			}
+			Sample a = Sample(std::sqrt(re*re + im*im));
+			scanPts[k + 10] = {Sample(f), a};
+			if (a > scanBest) { scanBest = a; scanBestF = Sample(f); }
+		}
+		Sample refined = scanBestF;
+		for (int i = 1; i < 20; ++i) {
+			if (scanPts[i].first == scanBestF) {
+				Sample a0 = scanPts[i - 1].second, a1 = scanPts[i].second, a2 = scanPts[i + 1].second;
+				Sample d = Sample(0.5)*(a0 - a2)/(a0 - Sample(2)*a1 + a2 + Sample(1e-30));
+				refined = scanBestF + d*Sample(0.05*binStep);
+				break;
+			}
+		}
+		return refined/Sample(refineH);
+	}
+
+	// Runs once per analysed window, deciding voicing/target/multiplier and
+	// emitting the read-only decision for that window.
+	void prepareAutoTuneWindow() {
+		if (!autoTune.enabled) return;
+		const long long center = autoTune.totalInput - inputLatency();
+
+		// Until the full tracker window is backed by real input, don't track or
+		// lock a note: zero-padded warm-up/seek windows would only bias the state.
+		const long long windowStart = center - int(autoTune.rings[0].size())/2;
+		if (windowStart < 0) {
+			freqMultiplier = 1;
+			freqTonalityLimit = 1;
+			customFreqMap = nullptr;
+			if (autoTune.callback) {
+				autoTune.callback(AutoTuneDecision{center, false, Sample(0), -1, Sample(1)});
+			}
+			return;
+		}
+
+		// Track from channel 0; fall back to the other side only if channel 0 is
+		// digitally empty (never average the two channels).
+		Sample detected = autoTuneTrackFundamental(0);
+		if (!(detected > 0) && channels > 1) detected = autoTuneTrackFundamental(1);
+		// Refinement can sit a few cents outside the candidate grid's 110..880 Hz
+		// bounds; accept anything within a small tolerance of the valid range.
+		Sample rangeLo = Sample(110*std::pow(2.0, -30.0/1200.0));
+		Sample rangeHi = Sample(880*std::pow(2.0, 30.0/1200.0));
+		bool voiced = detected > 0 && detected >= rangeLo && detected <= rangeHi;
+
+		Sample multiplier = 1;
+		int targetMidi = -1;
+		if (voiced) {
+			autoTune.unvoicedSamples = 0;
+			auto const &targets = autoTune.targets;
+			if (autoTune.heldTarget < 0) {
+				// First voiced note: nearest allowed pitch, ties go to the lower note.
+				int best = 0;
+				for (int i = 1; i < int(targets.size()); ++i) {
+					Sample dBest = std::abs(std::log(double(detected)/double(targets[best].freq)));
+					Sample dI = std::abs(std::log(double(detected)/double(targets[i].freq)));
+					if (dI < dBest) best = i;
+				}
+				autoTune.heldTarget = best;
+			} else {
+				// Note hysteresis: cross the logarithmic midpoint to an adjacent
+				// allowed note, plus another 20 cents, before switching.
+				int k = autoTune.heldTarget;
+				double lf = std::log(double(detected));
+				if (k > 0) {
+					double boundary = 0.5*(std::log(double(targets[k - 1].freq)) + std::log(double(targets[k].freq))) - 20.0/1200.0*std::log(2.0);
+					if (lf < boundary) autoTune.heldTarget = k - 1;
+				}
+				k = autoTune.heldTarget;
+				if (k < int(targets.size()) - 1) {
+					double boundary = 0.5*(std::log(double(targets[k + 1].freq)) + std::log(double(targets[k].freq))) + 20.0/1200.0*std::log(2.0);
+					if (lf > boundary) autoTune.heldTarget = k + 1;
+				}
+			}
+			auto const &target = targets[autoTune.heldTarget];
+			targetMidi = target.midi;
+			multiplier = target.freq/detected;
+		} else {
+			autoTune.unvoicedSamples += int(stft.defaultInterval());
+			if (autoTune.unvoicedSamples >= 4096) autoTune.heldTarget = -1;
+		}
+		freqMultiplier = multiplier;
+		freqTonalityLimit = 1;
+		// Auto-tune always owns the frequency map; a custom map set while enabled
+		// must never reach the synthesis path.
+		customFreqMap = nullptr;
+
+		if (autoTune.callback) {
+			autoTune.callback(AutoTuneDecision{center, voiced, voiced ? detected : Sample(0), targetMidi, multiplier});
+		}
+	}
+	// Sample-level release for silence (covers windows skipped by the silence bypass).
+	template<class Inputs>
+	void observeAutoTuneSilence(Inputs &&inputs, int inputSamples) {
+		if (!autoTune.enabled || inputSamples <= 0) return;
+		Sample peak = 0;
+		for (int c = 0; c < channels; ++c) {
+			auto &&ch = inputs[c];
+			for (int i = 0; i < inputSamples; ++i) peak = std::max(peak, Sample(std::abs(double(ch[i]))));
+		}
+		if (peak < Sample(1e-6)) {
+			autoTune.silenceSamples += inputSamples;
+			if (autoTune.silenceSamples >= 4096) {
+				autoTune.heldTarget = -1;
+				autoTune.unvoicedSamples = std::max(autoTune.unvoicedSamples, (long long)4096);
+			}
+		} else {
+			autoTune.silenceSamples = 0;
+		}
+	}
 
 	size_t processSpectrumSteps = 0;
 	static constexpr size_t splitMainPrediction = 8; // it's just heavy, since we're blending up to 4 different phase predictions

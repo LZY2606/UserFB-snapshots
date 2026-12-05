@@ -122,6 +122,37 @@ stretch.flush(outputBuffers, outputSamples);
 
 Using `.seek()`/`.flush()` like this, you can perform an exact time-stretch on a fixed-length sound, and your result will have `.outputLatency()` of pre-roll.
 
+### Monophonic auto-tune
+
+As well as a manual transposition factor, the stretcher can track a single monophonic voice and snap it to a musical scale, while the existing phase vocoder still produces the sound:
+
+```cpp
+// Low 12 bits: allowed pitch classes, C = bit 0. Here: the chromatic scale.
+if (!stretch.setAutoTune(sampleRate, /*pitchClasses=*/0xFFF, /*concertA=*/440)) {
+    // Invalid arguments (see below); the current configuration is left untouched.
+}
+// ... later ...
+stretch.disableAutoTune(); // back to the plain 1x phase-vocoder path
+```
+
+`setAutoTune(sampleRate, pitchClasses, concertA=440)` accepts 1–2 channels at 48 kHz, a non-empty pitch-class mask whose high bits are all zero, and a finite concert-A between 400 and 480 Hz. Target notes are `concertA * 2^((m-69)/12)` for MIDI 45–81. It returns `false` (without changing anything) on any invalid argument. While enabled, the manual transposition factor is held at 1x and any custom frequency map is ignored; `setTransposeFactor()`/`setFreqMap()` work normally again after `disableAutoTune()`.
+
+The fundamental is tracked per analysis window over a 110–880 Hz monophonic range. Stable pure sines, weak fundamentals and missing-fundamental signals (strong 2nd/3rd harmonics) all resolve to the same fundamental rather than the strongest peak; digital silence and white noise are treated as unvoiced. The first voiced window picks the nearest allowed note (an exact tie picks the lower note), and the held note only changes after the pitch crosses the logarithmic midpoint to an adjacent allowed note plus another 20 cents, so vibrato does not make the target jitter. After 4096 consecutive unvoiced/silent samples the note is released, so one phrase can never control the next. The multiplier (target frequency ÷ tracked fundamental) is computed from, and applied to, the same analysis window — it never updates per host `process()` call.
+
+You can observe the read-only analysis decisions through a callback:
+
+```cpp
+stretch.setAutoTuneCallback([](const auto &d) {
+    // d.windowCenter : input-sample index at the window centre (since the last
+    //                  reset()/seek()), d.voiced, d.detectedFreq (Hz),
+    //                  d.targetMidi (-1 when unvoiced), d.multiplier (1 when unvoiced)
+});
+```
+
+Each real analysis window reports exactly once; with `splitComputation` the decision still belongs to a single window. `reset()`, a new `configure()` and `seek()` clear the note hysteresis and tracking history. A `seek()` keeps feeding its pre-roll to the vocoder as usual, but auto-tune rebuilds its state from the new input segment. For a negative-phase stereo pair the two channels share one multiplier (the fundamental is tracked from a single channel, never an L/R average), and the output keeps its L = −R relationship.
+
+Auto-tune performs no extra buffering and adds **no latency**: `inputLatency()`/`outputLatency()` report the same values with it enabled or disabled, and `splitComputation` still adds exactly one interval of output latency. After `disableAutoTune()` the output is bit-identical to the original path.
+
 ### Formant compensation
 
 ```cpp
