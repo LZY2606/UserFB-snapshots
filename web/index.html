@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>应用模型编辑器 · 安全级联删除</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #222; }
+  header { background: #2d3a4a; color: #fff; padding: 10px 16px; display: flex; gap: 16px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; }
+  header .rev { font-size: 13px; opacity: .85; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
+  section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+  section h2 { font-size: 14px; margin: 0 0 8px; color: #2d3a4a; }
+  button { cursor: pointer; border: 1px solid #9fb0c3; background: #fff; border-radius: 5px; padding: 3px 10px; }
+  button.primary { background: #2d6cdf; border-color: #2d6cdf; color: #fff; }
+  button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  input, select { padding: 3px 6px; border: 1px solid #bbb; border-radius: 4px; }
+  .tree ul { list-style: none; padding-left: 18px; margin: 4px 0; }
+  .tree > ul { padding-left: 0; }
+  .node { padding: 2px 0; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 4px; padding: 0 5px; margin-right: 4px; color: #fff; }
+  .t-page { background: #2d6cdf; } .t-control { background: #1e9e6a; } .t-style { background: #b06fd6; }
+  .refs { font-size: 12px; color: #666; margin-left: 22px; }
+  .refs .dangling-target { color: #c0392b; }
+  .chip { display: inline-block; background: #fdecea; border: 1px solid #e5a29a; border-radius: 10px; padding: 1px 8px; margin: 2px; font-size: 12px; }
+  .dangle-row { border: 1px solid #e5c07a; background: #fffaf0; border-radius: 6px; padding: 6px 8px; margin: 6px 0; font-size: 13px; }
+  .msg { font-size: 13px; margin: 6px 0; padding: 6px 8px; border-radius: 5px; white-space: pre-wrap; }
+  .msg.err { background: #fdecea; color: #a02c1f; }
+  .msg.ok { background: #e8f6ee; color: #1c7a4d; }
+  .msg.warn { background: #fff6e0; color: #8a6100; }
+  table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  td, th { border: 1px solid #ddd; padding: 3px 8px; }
+  form.create { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>应用模型编辑器 · 安全级联删除</h1>
+  <span class="rev" id="rev">版本 ?</span>
+  <button id="btn-refresh">刷新</button>
+  <button id="btn-undo">撤销上次删除</button>
+</header>
+<main>
+  <section>
+    <h2>拥有森林（页面 / 控件 / 共享样式）</h2>
+    <div class="tree" id="tree"></div>
+    <h2 style="margin-top:12px">新建对象</h2>
+    <form class="create" id="create-form">
+      <input name="id" placeholder="id" required size="10">
+      <select name="type">
+        <option value="page">page</option>
+        <option value="control">control</option>
+        <option value="style">style</option>
+      </select>
+      <input name="name" placeholder="名称" size="8">
+      <input name="parent" placeholder="拥有者 id（可空）" size="12">
+      <input name="slot" placeholder="引用槽（可空）" size="10">
+      <input name="target" placeholder="引用目标 id" size="10">
+      <button type="submit">创建</button>
+    </form>
+    <div id="create-msg"></div>
+  </section>
+  <section>
+    <h2>删除协商</h2>
+    <div id="preview"><p style="color:#888;font-size:13px">在左侧树上点「删除」生成预览。预览绑定当前模型版本；确认期间模型若被修改，提交会被拒绝并要求重新计算。</p></div>
+    <h2 style="margin-top:12px">提交结果</h2>
+    <div id="result"><p style="color:#888;font-size:13px">尚无提交。</p></div>
+  </section>
+</main>
+<script>
+let model = null;
+let plan = null;                 // current preview plan from server
+const resolutions = new Map();   // "from\0slot" -> {action, target?}
+
+const $ = s => document.querySelector(s);
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+async function refresh() {
+  const r = await api('GET', '/api/model');
+  model = r.body;
+  $('#rev').textContent = '版本 ' + model.revision;
+  renderTree();
+}
+
+function renderTree() {
+  const byId = new Map(model.objects.map(o => [o.id, o]));
+  const closing = plan ? new Set(plan.closure) : new Set();
+  function nodeHtml(o) {
+    const inClosure = closing.has(o.id);
+    const refs = o.refs.map(r =>
+      `<div>↳ ${esc(r.slot)} → <span class="${r.target && closing.has(r.target) ? 'dangling-target' : ''}">${esc(r.target ?? '（已断开）')}</span> <em>[${esc(r.allowedType)}]</em></div>`
+    ).join('');
+    const kids = o.children.map(id => byId.get(id)).filter(Boolean).map(nodeHtml).join('');
+    return `<li class="node">
+      <span class="badge t-${esc(o.type)}">${esc(o.type)}</span>
+      <strong>${esc(o.id)}</strong> ${esc(o.name ?? '')}
+      ${inClosure ? '<span class="chip">删除闭包</span>' : ''}
+      <button data-del="${esc(o.id)}">删除</button>
+      ${refs ? `<div class="refs">${refs}</div>` : ''}
+      ${kids ? `<ul>${kids}</ul>` : ''}
+    </li>`;
+  }
+  const roots = model.objects.filter(o => !o.parent || !byId.has(o.parent));
+  $('#tree').innerHTML = `<ul>${roots.map(nodeHtml).join('')}</ul>`;
+  document.querySelectorAll('[data-del]').forEach(b =>
+    b.addEventListener('click', () => startPreview(b.dataset.del)));
+}
+
+async function startPreview(id) {
+  const r = await api('POST', '/api/delete/preview', { id });
+  if (r.status !== 200) { showMsg('#preview', 'err', r.body.message); return; }
+  plan = r.body;
+  resolutions.clear();
+  renderPreview();
+  renderTree();
+}
+
+function renderPreview() {
+  if (!plan) return;
+  const closure = plan.closure.map(id => `<span class="chip">${esc(id)}</span>`).join('');
+  let rows = plan.dangling.map(d => {
+    const key = d.from + '\0' + d.slot;
+    const res = resolutions.get(key);
+    const opts = d.candidates.map(c =>
+      `<option value="${esc(c)}" ${res && res.action === 'redirect' && res.target === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    return `<div class="dangle-row" data-key="${esc(key)}">
+      <strong>${esc(d.from)}</strong>.${esc(d.slot)} → <span style="color:#c0392b">${esc(d.target)}</span>
+      （要求类型 ${esc(d.allowedType)}）
+      <label><input type="radio" name="${esc(key)}" value="disconnect" ${res && res.action === 'disconnect' ? 'checked' : ''}> 断开</label>
+      <label><input type="radio" name="${esc(key)}" value="redirect" ${res && res.action === 'redirect' ? 'checked' : ''}> 重定向</label>
+      <select data-target-for="${esc(key)}" ${res && res.action === 'redirect' ? '' : 'disabled'}>
+        <option value="">选择存活对象…</option>${opts}
+      </select>
+    </div>`;
+  }).join('');
+  const allResolved = plan.dangling.every(d => {
+    const r = resolutions.get(d.from + '\0' + d.slot);
+    return r && (r.action === 'disconnect' || (r.action === 'redirect' && r.target));
+  });
+  $('#preview').innerHTML = `
+    <div class="msg warn">计划 ${esc(plan.planId.slice(0, 8))}… 绑定版本 ${plan.revision}；删除根：${esc(plan.root)}</div>
+    <div>删除闭包（含全部拥有后代，不沿引用扩散）：${closure}</div>
+    <h2 style="margin-top:10px">悬空引用（存活对象仍指向删除集合）</h2>
+    ${rows || '<p style="color:#888;font-size:13px">无悬空引用。</p>'}
+    <button class="danger" id="btn-commit" ${allResolved ? '' : 'disabled'}>提交删除</button>
+    <button id="btn-cancel">取消</button>
+    <div id="preview-msg"></div>`;
+
+  document.querySelectorAll('.dangle-row').forEach(row => {
+    const key = row.dataset.key;
+    row.querySelectorAll('input[type=radio]').forEach(radio =>
+      radio.addEventListener('change', () => {
+        const sel = row.querySelector('select');
+        if (radio.value === 'disconnect') {
+          resolutions.set(key, { action: 'disconnect' });
+          sel.disabled = true;
+        } else {
+          resolutions.set(key, { action: 'redirect', target: sel.value || null });
+          sel.disabled = false;
+        }
+        renderPreview();
+      }));
+    row.querySelector('select').addEventListener('change', ev => {
+      const r = resolutions.get(key);
+      if (r && r.action === 'redirect') { r.target = ev.target.value || null; renderPreview(); }
+    });
+  });
+  $('#btn-commit').addEventListener('click', commitPlan);
+  $('#btn-cancel').addEventListener('click', () => { plan = null; refresh(); renderTree();
+    $('#preview').innerHTML = '<p style="color:#888;font-size:13px">已取消。</p>'; });
+}
+
+async function commitPlan() {
+  const resList = plan.dangling.map(d => {
+    const r = resolutions.get(d.from + '\0' + d.slot);
+    return { from: d.from, slot: d.slot, action: r.action, target: r.target ?? null };
+  });
+  const r = await api('POST', '/api/delete/commit', { planId: plan.planId, resolutions: resList });
+  if (r.status === 409 && r.body.error === 'STALE_PLAN') {
+    showMsg('#preview-msg', 'err', '模型已变化（' + r.body.message + '），正在按新版本重新计算…');
+    const root = plan.root;
+    plan = null;
+    await refresh();
+    startPreview(root);   // recompute against the current model, never reuse the old closure
+    return;
+  }
+  if (r.status !== 200) { showMsg('#preview-msg', 'err', r.body.error + ': ' + r.body.message); return; }
+  const rows = r.body.refUpdates.map(u =>
+    `<tr><td>${esc(u.from)}.${esc(u.slot)}</td><td>${esc(u.oldTarget)}</td><td>${esc(u.newTarget ?? '（断开）')}</td></tr>`).join('');
+  $('#result').innerHTML = `
+    <div class="msg ok">提交成功，新版本 ${r.body.revision}</div>
+    <div>已删除闭包：${r.body.deleted.map(id => `<span class="chip">${esc(id)}</span>`).join('')}</div>
+    ${rows ? `<table><tr><th>存活引用</th><th>原目标</th><th>重定向结果</th></tr>${rows}</table>` : '<p style="font-size:13px">无引用变更。</p>'}`;
+  plan = null;
+  resolutions.clear();
+  $('#preview').innerHTML = '<p style="color:#888;font-size:13px">删除已提交。</p>';
+  await refresh();
+}
+
+async function undo() {
+  const r = await api('POST', '/api/undo', {});
+  const el = $('#result');
+  if (r.status !== 200) {
+    el.innerHTML = `<div class="msg err">撤销被拒绝：${esc(r.body.message)}</div>` + el.innerHTML;
+  } else {
+    el.innerHTML = `<div class="msg ok">已撤销，恢复原身份与引用：${r.body.restored.map(esc).join(', ')}（版本 ${r.body.revision}）</div>` + el.innerHTML;
+  }
+  plan = null;
+  await refresh();
+}
+
+function showMsg(sel, kind, text) {
+  const host = $(sel);
+  if (host) host.innerHTML = `<div class="msg ${kind}">${esc(text)}</div>`;
+}
+
+$('#btn-refresh').addEventListener('click', refresh);
+$('#btn-undo').addEventListener('click', undo);
+$('#create-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const body = {
+    id: f.get('id'), type: f.get('type'),
+    name: f.get('name') || undefined,
+    parent: f.get('parent') || null
+  };
+  if (f.get('slot')) body.refs = [{ slot: f.get('slot'), target: f.get('target') || null }];
+  const r = await api('POST', '/api/create', body);
+  showMsg('#create-msg', r.status === 200 ? 'ok' : 'err',
+    r.status === 200 ? '已创建 ' + body.id + '（版本 ' + r.body.revision + '）' : r.body.message);
+  await refresh();
+});
+
+refresh();
+</script>
+</body>
+</html>
