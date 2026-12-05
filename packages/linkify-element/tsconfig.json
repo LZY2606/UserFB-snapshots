@@ -1,0 +1,10 @@
+{
+  "include": ["dist/linkify-element.cjs", "dist/linkify-element.mjs"],
+  "exclude": [],
+  "compilerOptions": {
+    "allowJs": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "maxNodeModuleJsDepth": 2
+  }
+}
