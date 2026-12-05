@@ -10,4 +10,6 @@ export { localize, msg } from "./localize.js";
 
 export { html, svg } from "./template/index.js";
 
+export { default as createTheme } from "./theme.js";
+
 export { dispatch, debug } from "./utils.js";

@@ -1,3 +1,5 @@
+import { isTheme } from "../theme.js";
+
 export function key(id) {
   this.id = id;
   return this;
@@ -5,7 +7,18 @@ export function key(id) {
 
 export function style(...styles) {
   this.styleSheets = this.styleSheets || [];
-  this.styleSheets.push(...styles);
+
+  for (const entry of styles) {
+    if (isTheme(entry)) {
+      /*
+       * Only one theme may drive a template. A theme passed to a later
+       * `.style()` call replaces the previous one; `null` drops it.
+       */
+      this.theme = entry;
+    } else if (entry !== null) {
+      this.styleSheets.push(entry);
+    }
+  }
 
   return this;
 }

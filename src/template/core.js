@@ -1,5 +1,7 @@
 import { stringifyElement } from "../utils.js";
 import { get as getMessage, isLocalizeEnabled } from "../localize.js";
+import { bindTheme } from "../theme.js";
+import { addLifecycleHooks } from "../lifecycle.js";
 
 import * as layout from "./layout.js";
 import {
@@ -185,6 +187,50 @@ function updateStyleElement(target, styles) {
     styleEl.parentNode.removeChild(styleEl);
     styleElementMap.set(target, null);
   }
+}
+
+/*
+ * Live theme bindings attached through `.style(theme, ...)`. A binding lives
+ * on the target itself (not on the template metadata, which is reset whenever
+ * a new template replaces the old one) and survives ordinary re-renders. It
+ * is only replaced when the template switches to another theme (or drops it),
+ * and its resources are detached while the host is disconnected.
+ */
+const themeBindingsMap = new WeakMap();
+
+function updateThemeBinding(host, target, theme) {
+  const entry = themeBindingsMap.get(target);
+
+  if (!theme) {
+    if (entry) {
+      entry.unregister();
+      entry.binding.dispose();
+      themeBindingsMap.delete(target);
+    }
+    return;
+  }
+
+  if (entry) {
+    if (entry.binding.themeFacade === theme) {
+      /* Same template target, same theme: nothing to re-attach. */
+      return;
+    }
+
+    /* The template switched to another live theme - swap in place. */
+    entry.binding.switchTheme(theme);
+    return;
+  }
+
+  const binding = bindTheme(theme, target);
+  const hooks = {
+    connect: () => binding.connect(),
+    disconnect: () => binding.disconnect(),
+  };
+
+  themeBindingsMap.set(target, {
+    binding,
+    unregister: addLifecycleHooks(host, hooks),
+  });
 }
 
 export function compileTemplate(rawParts, isSVG, isMsg, useLayout) {
@@ -463,7 +509,13 @@ export function compileTemplate(rawParts, isSVG, isMsg, useLayout) {
   }
 
   const partsKeys = Object.keys(parts);
-  return function updateTemplateInstance(host, target, args, styleSheets) {
+  return function updateTemplateInstance(
+    host,
+    target,
+    args,
+    styleSheets,
+    theme,
+  ) {
     if (target) {
       if (slotDetected && !host.shadowRoot) {
         throw TypeError(
@@ -548,6 +600,8 @@ export function compileTemplate(rawParts, isSVG, isMsg, useLayout) {
     } else {
       updateStyleElement(target, styleSheets);
     }
+
+    updateThemeBinding(host, target, theme || null);
 
     for (const marker of meta.markers) {
       const value = args[marker.index];

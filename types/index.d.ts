@@ -968,11 +968,16 @@ export interface UpdateFunctionWithMethods<E> extends UpdateFunction<E> {
   key: (id: any) => this;
   /**
    * Attaches styles to the template from CSS text contents or from
-   * `CSSStyleSheet` instances.
+   * `CSSStyleSheet` instances. A live {@link Theme} created with
+   * `createTheme()` may be passed as the first argument (optionally followed
+   * by ordinary styles); its effective CSS custom properties are exposed on
+   * the `:host` scope and update live without re-rendering.
    *
    * @see https://hybrids.js.org/#/component-model/templates?id=style-element
    */
-  style: (...styles: Array<string | CSSStyleSheet>) => this;
+  style: (
+    ...styles: Array<string | CSSStyleSheet | Theme>
+  ) => this;
   /**
    * Attaches styles to the template written as a tagged template literal with
    * support for dynamic expressions.
@@ -1081,3 +1086,65 @@ export function svg<E>(
   parts: TemplateStringsArray,
   ...args: unknown[]
 ): UpdateFunctionWithMethods<E>;
+
+/* Live Theme */
+
+/**
+ * A map of CSS custom property names (`--custom-name`) to their values.
+ * Names must start with `--` followed by a lowercase letter and contain only
+ * lowercase letters, digits and `-`; values are non-empty strings parsed by
+ * the browser exactly like CSS variable declarations.
+ */
+export type ThemeVariables = {
+  [key: `--${string}`]: string;
+};
+
+/**
+ * A patch of local theme overrides. A `null` value removes the local
+ * override for the property, so the inherited parent value (if any) becomes
+ * effective again.
+ */
+export type ThemePatch = {
+  [key: `--${string}`]: string | null;
+};
+
+/**
+ * A live theme of CSS custom properties with an optional parent theme.
+ * Themes are independent of the DOM structure - components bind to them with
+ * the template `.style(theme, ...)` helper, and every change is pushed to the
+ * bound components without re-rendering.
+ */
+export interface Theme {
+  /**
+   * Creates a derived theme with a live parent relation to this theme.
+   * The returned theme inherits all effective values and may add local
+   * overrides on top.
+   */
+  fork(overrides?: ThemePatch): Theme;
+  /**
+   * Changes only the local overrides. `null` removes an override, keys
+   * absent from the patch are kept. An invalid key or value rejects the
+   * whole batch atomically.
+   */
+  update(patch: ThemePatch): this;
+  /**
+   * Replaces the inheritance source while keeping the local overrides.
+   * Pass `null` to detach the theme. All descendants recompute. Rebasing
+   * onto the theme itself or one of its descendants throws and leaves the
+   * current relation untouched.
+   */
+  rebase(parentOrNull: Theme | null): this;
+}
+
+/**
+ * Creates a live theme from an initial map of CSS custom properties.
+ *
+ * ```js
+ * const base = createTheme({ "--accent": "tomato" });
+ * const derived = base.fork({ "--space": "8px" });
+ * ```
+ */
+export function createTheme(
+  initial: ThemeVariables,
+  parent?: Theme | null,
+): Theme;

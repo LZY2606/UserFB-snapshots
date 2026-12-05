@@ -1,6 +1,7 @@
 import * as cache from "./cache.js";
 import * as emitter from "./emitter.js";
 import { deferred, camelToDash, walkInShadow } from "./utils.js";
+import { connectElement, disconnectElement } from "./lifecycle.js";
 
 import render from "./render.js";
 import value from "./value.js";
@@ -52,9 +53,13 @@ function compile(hybrids, HybridsElement) {
         const cb = connectedCallback.bind(HybridsElement, this, set);
         callbacks.set(this, cb);
         emitter.add(cb);
+
+        connectElement(this);
       }
 
       disconnectedCallback() {
+        disconnectElement(this);
+
         emitter.clear(callbacks.get(this));
 
         for (const fn of disconnects.get(this)) {

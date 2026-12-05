@@ -22,10 +22,10 @@ export function compile(parts, args, id, isSVG, isMsg) {
     if (fn.plugins) {
       return fn.plugins.reduce(
         (acc, plugin) => plugin(acc),
-        () => render(host, target, args, fn.styleSheets),
+        () => render(host, target, args, fn.styleSheets, fn.theme),
       )(host, target);
     } else {
-      return render(host, target, args, fn.styleSheets);
+      return render(host, target, args, fn.styleSheets, fn.theme);
     }
   }
 
