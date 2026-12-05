@@ -234,6 +234,7 @@ Create a new instance of `Slideout`.
 - `[options.tolerance]` (Number) - The number of `px` needed for the menu can be opened completely, otherwise it closes. Default: `70`.
 - `[options.touch]` (Boolean) - Set this option to false to disable Slideout touch events. Default: `true`.
 - `[options.side]` (String) - The side to open the slideout (`left` or `right`). Default: `left`.
+- `[options.dockAt]` (Number) - Optional layout viewport width in pixels. When the window reaches this width, Slideout switches to a docked layout instead of the overlay: the menu stays visible on its side and takes up the `padding` width, and the panel shrinks by that width instead of translating off-screen. Below the value the normal slide-out interaction is used. Omit it to keep the original behaviour. Default: unset.
 
 ```js
 var slideout = new Slideout({
@@ -325,8 +326,17 @@ An instance of Slideout emits the following events:
 - `translatestart`
 - `translate`
 - `translateend`
+- `modechange`
 
 The slideout emits `translatestart`, `translate` and `translateend` events only when it is opening/closing via touch events.
+
+When `dockAt` is set, the instance emits `modechange` once each time the layout viewport actually crosses the breakpoint. The listener receives `'docked'` or `'overlay'`. Construction does not emit it, and a mode change never stands in for a toggle event. While docked, `open()`, `close()` and `toggle()` return the instance but do not change the remembered mobile open/close intent, do not emit toggle events, and `isOpen()` is `false`; returning to the overlay restores the last mobile intent.
+
+```js
+slideout.on('modechange', function(mode) {
+  console.log('Layout mode: ' + mode); // 'docked' or 'overlay'
+});
+```
 
 ```js
 slideout.on('translatestart', function() {

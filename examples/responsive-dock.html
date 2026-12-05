@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slideout responsive dock</title>
+    <link rel="stylesheet" href="../index.css">
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      .demo-menu {
+        background: #1d1f20;
+        color: #fff;
+        width: 280px;
+      }
+
+      .demo-menu a {
+        color: #9fd7a5;
+        display: block;
+        padding: 12px 18px;
+        text-decoration: none;
+      }
+
+      .demo-menu a:hover {
+        background: #2c2f31;
+        text-decoration: underline;
+      }
+
+      .demo-menu header {
+        padding: 16px 18px;
+        border-bottom: 1px solid #333;
+      }
+
+      .demo-panel {
+        padding: 16px;
+      }
+
+      .demo-panel header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        position: sticky;
+        top: 0;
+        background: #fff;
+        padding: 8px 0 12px;
+        border-bottom: 1px solid #ddd;
+        z-index: 2;
+      }
+
+      .demo-toggle {
+        border: 1px solid #bbb;
+        border-radius: 4px;
+        background: #f4f4f4;
+        font-size: 20px;
+        line-height: 1;
+        padding: 8px 12px;
+        cursor: pointer;
+      }
+
+      .demo-input {
+        width: 100%;
+        box-sizing: border-box;
+        font-size: 18px;
+        padding: 10px 12px;
+        margin: 12px 0 18px;
+      }
+
+      .demo-article p {
+        line-height: 1.7;
+        margin: 0 0 1.1em;
+      }
+
+      .demo-article h2 {
+        margin-top: 1.6em;
+      }
+
+      .demo-menu-scroll {
+        padding-bottom: 40vh;
+      }
+
+      .demo-status {
+        font-size: 13px;
+        color: #666;
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="menu" class="demo-menu">
+      <header>
+        <strong>目录</strong>
+      </header>
+      <div class="demo-menu-scroll">
+        <a href="#section-1">第 1 节 · 引子</a>
+        <a href="#section-2">第 2 节 · 触摸手势</a>
+        <a href="#section-3">第 3 节 · 停靠模式</a>
+        <a href="#section-4">第 4 节 · 滚动与焦点</a>
+        <a href="#section-5">第 5 节 · 模式切换</a>
+        <a href="#section-6">第 6 节 · 清理</a>
+        <a href="#section-1">第 1 节 · 引子</a>
+        <a href="#section-2">第 2 节 · 触摸手势</a>
+        <a href="#section-3">第 3 节 · 停靠模式</a>
+        <a href="#section-4">第 4 节 · 滚动与焦点</a>
+        <a href="#section-5">第 5 节 · 模式切换</a>
+        <a href="#section-6">第 6 节 · 清理</a>
+        <a href="#section-1">第 1 节 · 引子</a>
+        <a href="#section-2">第 2 节 · 触摸手势</a>
+        <a href="#section-3">第 3 节 · 停靠模式</a>
+        <a href="#section-4">第 4 节 · 滚动与焦点</a>
+        <a href="#section-5">第 5 节 · 模式切换</a>
+        <a href="#section-6">第 6 节 · 清理</a>
+      </div>
+    </nav>
+
+    <main id="panel" class="demo-panel">
+      <header>
+        <button class="demo-toggle" type="button" aria-label="打开或关闭目录">☰</button>
+        <h1 style="margin:0;font-size:20px">移动阅读站</h1>
+      </header>
+
+      <label for="note" style="display:block;font-size:14px;color:#555">阅读笔记（切换宽窄屏时请保持焦点与选择）</label>
+      <input id="note" class="demo-input" value="在宽屏上目录常驻，正文自然变窄。" aria-label="阅读笔记">
+
+      <section class="demo-article">
+        <h2 id="section-1">第 1 节 · 引子</h2>
+        <p>这是一段用来演示长正文的占位文字。窗口较窄时，点击左上角的按钮或从屏幕边缘拖动，目录会滑出覆盖正文；窗口达到 720 像素宽时，目录会停靠在左侧，正文的实际可用宽度随之缩小，而不是被整体平移到屏幕外。</p>
+        <p>在停靠模式下，页面本身不会被锁住滚动。正文区域和目录各自拥有独立的滚动条，可以分别滚动到不同的位置；从停靠切回窄屏时，两边最后看到的滚动位置都会保留下来。</p>
+        <h2 id="section-2">第 2 节 · 触摸手势</h2>
+        <p>窄屏下，从左侧向右滑动可以拉开目录。滑动过半并松手会打开，不到一半则会回弹关闭。如果在滑动半途窗口变宽，当前手势会立即失效，随后的移动与松手不会再改动正文位置，也不会恢复页面滚动锁。</p>
+        <p>已经开始的 open() 或 close() 动画同样会在模式切换时被取消，不会在之后发出过期的 open/close 事件。回到窄屏后，组件会恢复进入宽屏之前最后一次手机端开关意图：之前在窄屏打开着，回来时仍然打开；之前是关闭的，回来时也保持关闭。未松手的拖动不算新的开关意图。</p>
+        <h2 id="section-3">第 3 节 · 停靠模式</h2>
+        <p>停靠布局的宽度取自组件选项里的 padding。左侧栏停靠时正文让出左边的宽度，右侧栏停靠时正文让出右边的宽度。目录仍然固定在原来的 left 或 right 一侧，保持可见且可滚动。</p>
+        <p>停靠期间调用 open()、close() 或 toggle() 不会改变窄屏意图，也不会触发开关事件，isOpen() 返回 false；这些调用只是原样返回实例，方便链式调用。</p>
+        <h2 id="section-4">第 4 节 · 滚动与焦点</h2>
+        <p>当窗口宽度跨越断点时，组件只调整布局，不搬动 DOM 节点，也不重建正文。输入框的焦点和文本选择范围会被保留，因此可以一边在宽屏阅读，一边继续在输入框里编辑笔记。</p>
+        <p id="scroll-spacer-1">下面继续填充文字，让正文足够长，以便验证正文自身的滚动条确实生效。窗口较窄时，点击左上角的按钮或从屏幕边缘拖动，目录会滑出覆盖正文。</p>
+        <p>停靠时正文和目录各自占用整个视口高度，因此两侧可以独立滚动。页面本身不保留 slideout-open 带来的滚动锁，document.documentElement 的 overflow 会恢复为正常值。</p>
+        <h2 id="section-5">第 5 节 · 模式切换</h2>
+        <p>每次实际跨越断点只发出一次 modechange 事件，参数为 'docked' 或 'overlay'。初始化时的布局设置不会发出该事件，模式切换本身也不会冒充 beforeopen/open/beforeclose/close 开关事件。</p>
+        <p id="scroll-spacer-2">快速反复跨越断点后，只有当前手机端操作的完成事件会生效。旧触点和旧动画的定时器都与各自的会话绑定，模式切换后它们都无法再产生组件事件。</p>
+        <p>可以试着在窄屏打开目录，再把窗口拉宽，然后拖动目录或正文的滚动条；接着把窗口拉窄，观察目录是否回到进入宽屏前的开关状态。</p>
+        <h2 id="section-6">第 6 节 · 清理</h2>
+        <p>destroy() 会移除 resize 监听和所有尚未触发的定时器，撤销停靠布局并恢复组件添加前元素上的内联布局属性。之后可以在相同的节点上重新创建实例。</p>
+        <p>请拖动窗口宽度跨越 720 像素，或使用浏览器的响应式设备模拟。窄屏下可使用触摸或鼠标拖拽来体验滑出交互。</p>
+      </section>
+
+      <footer class="demo-status" id="status"></footer>
+    </main>
+
+    <script src="../dist/slideout.js"></script>
+    <script>
+      (function () {
+        var status = document.getElementById('status');
+        var slideout = new Slideout({
+          panel: document.getElementById('panel'),
+          menu: document.getElementById('menu'),
+          padding: 280,
+          tolerance: 70,
+          dockAt: 720,
+          touch: true
+        });
+
+        function describe(mode) {
+          status.textContent = '当前模式：' + mode + '（窗口宽度 ' + document.documentElement.clientWidth + 'px，断点 720px）';
+        }
+
+        describe(document.documentElement.clientWidth >= 720 ? 'docked' : 'overlay');
+        slideout.on('modechange', function (mode) {
+          describe(mode);
+        });
+
+        document.querySelector('.demo-toggle').addEventListener('click', function () {
+          slideout.toggle();
+        });
+
+        document.querySelector('#menu').addEventListener('click', function (event) {
+          if (event.target.nodeName === 'A') {
+            slideout.close();
+          }
+        });
+      }());
+    </script>
+  </body>
+</html>

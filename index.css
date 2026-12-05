@@ -40,3 +40,26 @@ body {
 .slideout-open .slideout-menu {
   display: block;
 }
+
+/**
+ * Docked mode
+ *
+ * The menu stays visible on its side and takes up the padding width while the
+ * panel loses that width, so the article is never pushed off the viewport.
+ * Page scroll is not locked: the panel and the menu scroll independently.
+ */
+.slideout-docked .slideout-menu {
+  display: block;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.slideout-docked .slideout-panel {
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  will-change: auto;
+}
