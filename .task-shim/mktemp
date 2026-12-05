@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Temporary sandbox shim (not part of the deliverable): bare /usr/bin/mktemp
+# tries the sandbox-blocked /var/folders user temp dir. Route under $TMPDIR.
+set -euo pipefail
+real=/usr/bin/mktemp
+base="${TMPDIR:-/tmp}"
+mkdir -p "$base"
+args=()
+template=""
+have_template=0
+while [ $# -gt 0 ]; do
+  a="$1"
+  case "$a" in
+    -d|-q|-u|-p) args+=("$a"); shift ;;
+    -t)
+      args+=("-t"); shift
+      if [ $# -gt 0 ] && [[ "$1" != -* ]]; then args+=("$1"); shift; fi ;;
+    -*) args+=("$a"); shift ;;
+    *) template="$a"; have_template=1; shift ;;
+  esac
+done
+if [ "$have_template" -eq 1 ]; then
+  if [[ "$template" == /* ]]; then exec "$real" "${args[@]}" "$template"; fi
+  exec "$real" "${args[@]}" "$base/$template"
+fi
+if [[ " ${args[*]:-} " == *" -d "* ]]; then
+  exec "$real" -d "$base/tmp.XXXXXXXXXX"
+fi
+exec "$real" "$base/tmp.XXXXXXXXXX"

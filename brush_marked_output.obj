@@ -1,0 +1,16 @@
+# TinyBVH brush sweep regression - brush-marked output mesh
+# Each face is the actual world triangle selected by a brush query;
+# the group name carries the hit instance and input triangle id.
+o brush_marked_mesh
+# mark[0] instance=0 triangle=0 t=0.366667 kind=1 contact=(1,0,0)
+g brush_inst_0_tri_0
+v 0 0 0
+v 2 0 0
+v 0 4 0
+f 1 2 3
+# mark[1] instance=1 triangle=0 t=0.366667 kind=1 contact=(19.5,0,0)
+g brush_inst_1_tri_0
+v 20 0 0
+v 19 0 0
+v 20 1 0
+f 4 5 6
