@@ -1,5 +1,8 @@
 import Gutter from './Gutter'
 import { getOption } from './util'
+import createConstraintGroup from './constraintGroup'
+
+export { createConstraintGroup }
 
 const getTrackOption = (options, track, defaultValue) => {
     if (track in options) {
@@ -90,7 +93,13 @@ class Grid {
         this.options.columnGutters.forEach(gutterOptions => {
             this.columnGutters[gutterOptions.track] = createGutter(
                 'column',
-                this.options,
+                {
+                    ...this.options,
+                    constraintGroup:
+                        gutterOptions.constraintGroup ||
+                        this.options.constraintGroup ||
+                        null,
+                },
             )(gutterOptions)
         })
 
@@ -102,15 +111,23 @@ class Grid {
         })
     }
 
-    addColumnGutter(element, track) {
+    addColumnGutter(element, track, gutterOptions = {}) {
         if (this.columnGutters[track]) {
             this.columnGutters[track].destroy()
         }
 
         this.columnGutters[track] = createGutter(
             'column',
-            this.options,
+            {
+                ...this.options,
+                ...gutterOptions,
+                constraintGroup:
+                    gutterOptions.constraintGroup ||
+                    this.options.constraintGroup ||
+                    null,
+            },
         )({
+            ...gutterOptions,
             element,
             track,
         })
@@ -154,7 +171,10 @@ class Grid {
 
             this.columnGutters[track] = createGutter(
                 'column',
-                this.options,
+                {
+                    ...this.options,
+                    constraintGroup: this.options.constraintGroup || null,
+                },
             )({
                 track,
             })

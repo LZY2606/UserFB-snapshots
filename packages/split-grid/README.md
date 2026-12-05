@@ -94,11 +94,16 @@ Not supported (yet):
 Most of the options can be specified as `option`, `columnOption` and `rowOption`.
 This allows default option values to be set for both, or specified individually for each axis.
 
-##### `columnGutters: [{ element: HTMLElement, track: number }]`
+##### `columnGutters: [{ element: HTMLElement, track: number, constraintGroup?: ConstraintGroup }]`
 
 An array of objects, with `element` and `track` keys. `element` is the element
 in the grid to enable as a draggable gutter. `track` is the grid track the gutter element
 is positioned on. These must match.
+
+An optional `constraintGroup` (see [`createConstraintGroup`](#createconstraintgrouprecords))
+makes that gutter drag every grid in the group together. A group can be set on
+`columnGutters` entries or once at the top level as `constraintGroup`; per-gutter
+values win.
 
 ##### `rowGutters: [{ element: HTMLElement, track: number }]`
 
@@ -283,6 +288,110 @@ it's event handlers are removed immediately.
 Destroy the instance by removing the attached event listeners. If `immediate = false` is passed,
 the instance is destroyed after dragging ends. If a gutter isn't currently being dragged,
 it's destroyed immediately.
+
+### `createConstraintGroup(records)`
+
+Column-only groups for nested grids. A group keeps one or more outer grids and
+their nested inner grids consistent while a single gutter is dragged. It solves
+for the whole group at once instead of clamping adjacent track pairs, so a panel
+that spans several tracks and contains its own split editor can never be pushed
+past a limit that only shows up in the inner grid.
+
+```js
+import Split, {createConstraintGroup} from 'split-grid'
+
+const group = createConstraintGroup([{
+    grid: outerGrid,
+    gutters: [1, 3],
+    constraints: [
+        {start: 0, end: 2, min: 330},
+        {start: 2, end: 4, min: 350},
+    ],
+}, {
+    grid: innerGrid,
+    gutters: [1],
+    constraints: [
+        {start: 0, end: 0, min: 160, max: 180},
+        {start: 2, end: 2, min: 160, max: 180},
+    ],
+    parent: {grid: outerGrid, start: 2, end: 4},
+}])
+
+Split({
+    columnGutters: [
+        {track: 1, element: outerGutterA, constraintGroup: group},
+        {track: 3, element: outerGutterB, constraintGroup: group},
+    ],
+})
+```
+
+#### Record fields
+
+| Field | Description |
+| --- | --- |
+| `grid` | The grid element whose column tracks take part. |
+| `gutters` | Zero based indices of the fixed width gutter tracks. |
+| `constraints` | `[{start, end, min, max}]` ranges. A constraint covers the total pixel width of the contiguous tracks from `start` to `end` inclusive, including gutters. Omitted `min`/`max` mean `0` / `Infinity`. |
+| `parent` | Optional `{grid, start, end}`. Declares that this grid's total width equals the total width of the parent grid's tracks from `start` to `end`. |
+
+Requirements, all checked before any style is written:
+
+- Every record grid must use **zero** `column-gap` and **explicit `px`**
+  `grid-template-columns`. `fr`, `%`, `auto` and non-zero gaps are rejected.
+- Records must form a forest. A `parent` must name another record, the child
+  grid must be physically nested inside the parent grid, and chains may not
+  cycle.
+- Every non-gutter track is non-negative and gutter tracks keep their measured
+  width. For a top level grid the sum of tracks is the width measured when the
+  group was created.
+- Invalid, cyclic, non-nested or infeasible configurations throw a
+  `ConstraintGroupError` before any style changes.
+
+#### Drag semantics
+
+A drag is evaluated against the whole group's track sizes at the moment the
+pointer goes down:
+
+1. The pointer maps to a desired position of the dragged gutter's left edge.
+2. With all range limits, parent/child width equalities and fixed gutters
+   applied, the solver finds the closest feasible position to that target.
+3. With that position pinned, it chooses the layout that minimizes the sum of
+   squared differences between every non-gutter track in the group and its
+   press-time size.
+
+The result is one shared layout: `onDrag` sees every grid already satisfying its
+constraints. Mouse and touch events go through the same path. A drag that goes
+out of bounds and comes back to a coordinate produces the same layout as a drag
+straight to that coordinate, because no clamped state is carried between
+pointer moves.
+
+#### Instance methods
+
+##### `group.startDrag(grid, gutterTrack, pointerPosition)`
+
+Starts a session and returns it. Called for you by a gutter whose
+`constraintGroup` is this group.
+
+##### `group.dragTo(session, pointerPosition, writeStyle?)`
+
+Solves the group for the new pointer position, writes the layout (one
+`grid-template-columns` write per grid) and returns `{styles, activeStyle}`.
+`styles` is `[{element, style}]` in record order. `writeStyle` defaults to
+writing `element.style['grid-template-columns']`.
+
+##### `group.endDrag(session)`
+
+Releases the session state after a drag.
+
+##### `group.destroy()`
+
+Unbinds the group from all gutters that registered it. Gutters fall back to
+their original two-track dragging; each Grid's own `destroy()` keeps working as
+before.
+
+##### `group.destroyed()`
+
+Returns whether `group.destroy()` has been called.
 
 ## Migrating from Split.js
 

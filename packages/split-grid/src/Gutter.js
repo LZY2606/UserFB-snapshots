@@ -69,6 +69,17 @@ class Gutter {
             defaultWriteStyle,
         )
 
+        // Column constraint groups take over the drag entirely: a group owns
+        // the column tracks of several nested grids and keeps them consistent.
+        this.constraintGroup =
+            direction === 'column'
+                ? getOption(
+                      options,
+                      'constraintGroup',
+                      getOption(parentOptions, 'constraintGroup', null),
+                  )
+                : null
+
         this.startDragging = this.startDragging.bind(this)
         this.stopDragging = this.stopDragging.bind(this)
         this.drag = this.drag.bind(this)
@@ -81,6 +92,10 @@ class Gutter {
         if (options.element) {
             this.element.addEventListener('mousedown', this.startDragging)
             this.element.addEventListener('touchstart', this.startDragging)
+        }
+
+        if (this.constraintGroup && typeof this.constraintGroup.register === 'function') {
+            this.constraintGroup.register(this)
         }
     }
 
@@ -196,6 +211,11 @@ class Gutter {
         this.setGap(this.getGap())
         this.setComputedGap(this.getRawComputedGap())
 
+        if (this.constraintGroup && this.constraintGroup.handles(this.grid, this.track)) {
+            this.startConstraintDrag(e)
+            return
+        }
+
         const trackPercentage = this.trackValues.filter(
             track => track.type === '%',
         )
@@ -242,6 +262,44 @@ class Gutter {
         // Set the dragging property of the pair object.
         this.dragging = true
 
+        this.bindDragEvents()
+
+        this.onDragStart(this.direction, this.track)
+    }
+
+    // Column constraint groups take over the drag entirely: one solver run
+    // moves every nested grid in the group together, so mouse and touch share
+    // this path.
+    startConstraintDrag(e) {
+        this.constraintSession = this.constraintGroup.startDrag(
+            this.grid,
+            this.track,
+            this.getMousePosition(e),
+        )
+        this.constraintMode = true
+        this.dragging = true
+        this.bindDragEvents()
+        this.onDragStart(this.direction, this.track)
+    }
+
+    dragConstraint(e) {
+        if (!this.constraintSession || !this.constraintGroup) {
+            // The group may have been destroyed mid drag; stop updating
+            // rather than falling into the pair logic without its state.
+            return
+        }
+
+        const result = this.constraintGroup.dragTo(
+            this.constraintSession,
+            this.getMousePosition(e),
+            this.writeStyle,
+        )
+
+        this.constraintSession.lastStyle = result.activeStyle
+        this.onDrag(this.direction, this.track, result.activeStyle)
+    }
+
+    bindDragEvents() {
         // All the binding. `window` gets the stop events in case we drag out of the elements.
         window.addEventListener('mouseup', this.stopDragging)
         window.addEventListener('touchend', this.stopDragging)
@@ -261,15 +319,19 @@ class Gutter {
         // Set the cursor at multiple levels
         this.grid.style.cursor = this.cursor
         window.document.body.style.cursor = this.cursor
-
-        this.onDragStart(this.direction, this.track)
     }
 
     stopDragging() {
         this.dragging = false
+        this.constraintMode = false
 
         // Remove the stored event listeners. This is why we store them.
         this.cleanup()
+
+        if (this.constraintSession && this.constraintGroup) {
+            this.constraintGroup.endDrag(this.constraintSession)
+            this.constraintSession = null
+        }
 
         this.onDragEnd(this.direction, this.track)
 
@@ -291,6 +353,11 @@ class Gutter {
     }
 
     drag(e) {
+        if (this.constraintMode) {
+            this.dragConstraint(e)
+            return
+        }
+
         let mousePosition = this.getMousePosition(e)
 
         const gutterSize = this.getSizeOfTrack(this.track)
@@ -414,6 +481,11 @@ class Gutter {
     }
 
     destroy(immediate = true, cb) {
+        if (this.constraintGroup) {
+            this.constraintGroup.unregister(this)
+            this.constraintGroup = null
+            this.constraintSession = null
+        }
         if (immediate || this.dragging === false) {
             this.cleanup()
             if (this.element) {

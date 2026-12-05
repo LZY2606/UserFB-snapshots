@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Split Grid — nested constraint group example</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #10131a;
+        color: #d9dee8;
+      }
+
+      .page {
+        padding: 24px;
+      }
+
+      h1 {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: #8ea2c0;
+        margin: 0 0 16px;
+      }
+
+      /*
+       * Both grids use zero column gap and explicit px tracks, which is what
+       * createConstraintGroup requires.
+       *
+       * Outer tracks:  content / gutter / content / gutter / content
+       *                [ 180   ][ 10 ] [ 180   ][ 10 ] [ 180   ]
+       *
+       * The nested editor grid is one outer grid item spanning the parent
+       * range [2, 4] (outer columns 3 through 5). It has its own columns of
+       * 180 / 10 / 180, whose gutter lines up with the outer gutter at track 3.
+       * This is the "panel spanning several column tracks with its own split"
+       * case: the inner grid has no drag handle of its own and still reflows
+       * whenever the outer gutter is dragged.
+       */
+      #outer {
+        display: grid;
+        grid-template-columns: 180px 10px 180px 10px 180px;
+        grid-template-rows: 320px;
+        column-gap: 0;
+        width: 560px;
+        overflow: hidden;
+        border: 1px solid #2b3445;
+        border-radius: 8px;
+      }
+
+      #inner {
+        display: grid;
+        grid-template-columns: 180px 10px 180px;
+        grid-template-rows: 320px;
+        column-gap: 0;
+        /* Span outer tracks [2, 4], i.e. outer grid lines 3 through 6. */
+        grid-column: 3 / 6;
+        grid-row: 1;
+        min-width: 0;
+      }
+
+      #panel-left {
+        grid-column: 1;
+        grid-row: 1;
+        background: #1a2130;
+        padding: 10px;
+        overflow: auto;
+        font-size: 13px;
+      }
+
+      #gutter-1 {
+        grid-column: 2;
+        grid-row: 1;
+        background: #2f3a4e;
+        cursor: col-resize;
+        touch-action: none;
+      }
+
+      #inner-gutter {
+        grid-column: 2;
+        grid-row: 1;
+        background: #2f3a4e;
+      }
+
+      .editor {
+        margin: 6px;
+        border-radius: 4px;
+        padding: 8px;
+        overflow: auto;
+        font-size: 13px;
+        min-width: 0;
+      }
+
+      #editor-a {
+        grid-column: 1;
+        grid-row: 1;
+        background: #16202e;
+      }
+
+      #editor-b {
+        grid-column: 3;
+        grid-row: 1;
+        background: #1d2b3f;
+      }
+
+      .hint {
+        margin-top: 12px;
+        font-size: 12px;
+        color: #6f7f96;
+        max-width: 560px;
+      }
+
+      #status {
+        margin-top: 8px;
+        font-size: 12px;
+        font-family: ui-monospace, monospace;
+        color: #7ea6d8;
+        white-space: pre;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <h1>Nested constraint group — drag the outer gutter</h1>
+
+      <div id="outer">
+        <div id="panel-left">Explorer</div>
+        <div id="gutter-1"></div>
+        <div id="inner">
+          <div class="editor" id="editor-a">Editor A</div>
+          <div id="inner-gutter"></div>
+          <div class="editor" id="editor-b">Editor B</div>
+        </div>
+      </div>
+
+      <p class="hint">
+        The outer panel on the right is one grid item spanning three outer
+        column tracks and contains a nested split editor with no drag handle of
+        its own. Pulling the outer gutter resizes both grids together: the left
+        outer pair needs 330 pixels across tracks 0–2, the right pair needs 350
+        across tracks 2–4, and the two editor columns stay between 160 and 180
+        pixels. Dragging past a limit and back lands on exactly the same layout
+        as dragging straight there.
+      </p>
+      <div id="status"></div>
+    </div>
+
+    <script type="module">
+      // The example imports the real source modules so it runs straight from a
+      // checkout without a build step.
+      import Split, {createConstraintGroup} from '../packages/split-grid/src/index.js'
+
+      const outer = document.querySelector('#outer')
+      const inner = document.querySelector('#inner')
+      const gutter1 = document.querySelector('#gutter-1')
+      const status = document.querySelector('#status')
+
+      // Records form a forest. The inner record declares that its whole width
+      // is the parent range [2, 4]: outer content track 2, the outer gutter at
+      // track 3, and outer content track 4.
+      const group = createConstraintGroup([
+        {
+          grid: outer,
+          gutters: [1, 3],
+          constraints: [
+            {start: 0, end: 2, min: 330},
+            {start: 2, end: 4, min: 350},
+          ],
+        },
+        {
+          grid: inner,
+          gutters: [1],
+          constraints: [
+            {start: 0, end: 0, min: 160, max: 180},
+            {start: 2, end: 2, min: 160, max: 180},
+          ],
+          parent: {grid: outer, start: 2, end: 4},
+        },
+      ])
+
+      // Only the outer gutter gets a drag handle. The inner grid is in the
+      // group but has no handle; it still reflows because one drag solves the
+      // whole group at once.
+      const split = Split({
+        columnGutters: [
+          {track: 1, element: gutter1, constraintGroup: group},
+        ],
+        snapOffset: 0,
+        onDrag() {
+          status.textContent =
+            `outer: ${outer.style['grid-template-columns']}\n` +
+            `inner: ${inner.style['grid-template-columns']}`
+        },
+        onDragEnd() {
+          status.textContent =
+            `outer: ${outer.style['grid-template-columns']}\n` +
+            `inner: ${inner.style['grid-template-columns']}`
+        },
+      })
+
+      status.textContent =
+        `outer: ${outer.style['grid-template-columns']}\n` +
+        `inner: ${inner.style['grid-template-columns']}`
+
+      window.addEventListener('beforeunload', () => {
+        split.destroy()
+        group.destroy()
+      })
+    </script>
+  </body>
+</html>
