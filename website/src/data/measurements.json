@@ -1,0 +1,59 @@
+{
+    "measuredOn": "2026-11-28",
+    "method": "esbuild 0.28, minified, gzip level 9, react external, one styled button. See website/measure.",
+    "size": [
+        {
+            "name": "goober",
+            "version": "2.2.0",
+            "bytes": 1275
+        },
+        {
+            "name": "emotion",
+            "version": "@emotion/styled 11.14.1",
+            "bytes": 11236
+        },
+        {
+            "name": "styled-components",
+            "version": "6.7.0",
+            "bytes": 11092
+        }
+    ],
+    "ssr": [
+        {
+            "name": "goober",
+            "opsPerSec": 209814
+        },
+        {
+            "name": "emotion",
+            "opsPerSec": 93083
+        },
+        {
+            "name": "styled-components",
+            "opsPerSec": 32192
+        }
+    ],
+    "ssrRuns": {
+        "goober": [
+            211858,
+            207755,
+            209814,
+            209315,
+            211567
+        ],
+        "emotion": [
+            94628,
+            59101,
+            95459,
+            93083,
+            73038
+        ],
+        "styled-components": [
+            31581,
+            32192,
+            32478,
+            32175,
+            33054
+        ]
+    },
+    "ssrNote": "opsPerSec is the median of ssrRuns (5 runs, one laptop, 2026-11-28)."
+}

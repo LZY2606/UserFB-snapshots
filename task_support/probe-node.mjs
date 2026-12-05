@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+registerHooks({resolve(specifier,context,next){try{return next(specifier,context);}catch(error){if(specifier.startsWith('.')&&!/\.[a-z]+$/i.test(specifier))return next(specifier+'.js',context);throw error;}}});
+const api=await import('../src/index.js');const {css,styled,setup,keyframes,extractCss}=api;
+const target={data:''};const local=css.bind({target});
+const red=local({color:'red'});assert.match(target.data,new RegExp('\\.'+red+'\\{color:red;\\}'));
+const once=target.data;assert.equal(local({color:'red'}),red);assert.equal(target.data,once);
+local({color:'blue'});assert.ok(target.data.includes('color:blue;'));assert.ok(target.data.includes('color:red;'));
+setup((tag,props)=>({tag,props}),undefined,()=>({color:'purple'}));
+const Box=styled.bind({target})('div')(({theme})=>({color:theme.color}));
+const vnode=Box({title:'normal'});assert.equal(vnode.tag,'div');assert.ok(target.data.includes('color:purple;'));
+const name=keyframes({from:{opacity:0},to:{opacity:1}});const animationCss=extractCss();assert.ok(animationCss.includes('@keyframes '+name));assert.ok(animationCss.includes('opacity:1;'));
+const exported=extractCss(target);assert.ok(exported.includes('color:purple;'));assert.equal(extractCss(target),'');
+console.log(JSON.stringify({ok:true,scope:'supplemental real SSR compilation and styled probe only; browser baseline remains blocked',className:red,animation:name,outputBytes:exported.length}));
