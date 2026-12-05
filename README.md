@@ -407,6 +407,28 @@ or
 {{/if}}
 ```
 
+### _CSP-safe precompile and runtime (no unsafe-eval)_
+
+Pages served with a CSP that forbids `unsafe-eval` cannot use the default
+compile path, which builds a function with the `Function` constructor. The
+repository ships a separate offline-precompile + versioned-bytecode runtime:
+
+- Offline entry: `node csp/precompile.cjs` (or the `precompile` /
+  `compileBundle` API in `csp/jsrender-csp.js`) turns templates into a
+  versioned, JSON-round-trippable artifact.
+- CSP runtime: `require('./csp/index.cjs')` in Node (also attached as
+  `jsrender.csp`), or `<script src="csp/jsrender-csp.js">` after
+  `jsrender.js` in the browser (`window.jsrender.csp`). The runtime validates
+  the artifact and interprets its opcodes without `eval`, `Function` or script
+  insertion, while reusing JsRender's own `if`/`for`/`include`/converter/
+  custom-tag/View machinery.
+
+The supported expression scope, artifact format, validation and security
+model are documented in [`csp/README.md`](csp/README.md); the parity,
+position-error, tamper-resistance and no-codegen regression suite is
+`task_support/feature.test.cjs` (run `npm test`). The legacy compile path is
+unchanged.
+
 ### _Documentation and APIs_
 
 See the [www.jsviews.com](http://www.jsviews.com) site, including the *[JsRender Quickstart](http://www.jsviews.com/#jsr-quickstart)* and [JsRender APIs](http://www.jsviews.com/#jsrapi) topics.

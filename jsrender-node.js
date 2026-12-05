@@ -2964,5 +2964,11 @@ $views.tags("clientTemplate", function(path) { // Custom tag to render a templat
 });
 
 module.exports = $;
+
+// CSP-safe offline precompile + separate bytecode runtime entry.
+// The legacy Function-based compile path above remains fully available.
+// Loaded after module.exports so the csp entry can require this same
+// namespace without a partial-export cycle.
+$.csp = require('./csp/index.cjs');
 // END NODE.JS-SPECIFIC CODE
 }(this));

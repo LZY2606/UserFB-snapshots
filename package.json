@@ -18,7 +18,9 @@
     "url": "https://github.com/borismoore/jsrender/issues"
   },
   "scripts": {
-    "test": "node ./test/unit-tests-node-runner.js"
+    "test": "node task_support/feature.test.cjs",
+    "test:baseline": "node task_support/baseline.cjs",
+    "precompile:csp": "node csp/precompile.cjs"
   },
   "types": "./typescript/jsrender/index.d.ts",
   "keywords": [
