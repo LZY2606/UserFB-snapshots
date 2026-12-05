@@ -211,6 +211,7 @@ declare namespace htmx {
         let allowNestedOobSwaps: boolean;
         let historyRestoreAsHxRequest: boolean;
         let reportValidityOfForms: boolean;
+        let confirmContext: boolean;
     }
     let parseInterval: (str: string) => number | undefined;
     let location: Location;

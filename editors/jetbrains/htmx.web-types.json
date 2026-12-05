@@ -17,6 +17,12 @@
           "doc-url": "https://htmx.org/attributes/hx-boost/"
         },
         {
+          "name": "hx-confirm-context",
+          "description": "The `hx-confirm-context` attribute makes htmx capture an **independent submission context** for\nevery activation that enters the asynchronous [`htmx:confirm`](@/attributes/hx-confirm.md) flow.\n\nIt is an explicit opt-in: forms without the attribute (and with the default\n`htmx.config.confirmContext = false`) keep htmx's historical timing, where request parameters\nand the last clicked button are resolved when the request is actually issued.",
+          "description-sections": {},
+          "doc-url": "https://htmx.org/attributes/hx-confirm-context/"
+        },
+        {
           "name": "hx-confirm",
           "description": "The `hx-confirm` attribute allows you to confirm an action before issuing a request.  This can be useful\nin cases where the action is destructive and you want to ensure that the user really wants to do it.\n\nHere is an example:\n\n```html\n<button hx-delete=\"/account\" hx-confirm=\"Are you sure you wish to delete your account?\">\n  Delete My Account\n</button>\n```",
           "description-sections": {

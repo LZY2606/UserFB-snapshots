@@ -30,3 +30,4 @@ The event triggered by `hx-confirm` contains additional properties in its `detai
 * `hx-confirm` is inherited and can be placed on a parent element
 * `hx-confirm` uses the browser's `window.confirm` by default. You can customize this behavior as shown [in this example](@/examples/confirm.md).
 * a boolean `skipConfirmation` can be passed to the `issueRequest` callback; if true (defaults to false), the `window.confirm` will not be called and the AJAX request is issued directly
+* when one form has multiple submit buttons with different `formaction`/`formmethod`/`name`/`value` and confirmations are resolved asynchronously out of order, enable [`hx-confirm-context`](@/attributes/hx-confirm-context.md) to give each activation its own frozen button and value snapshot; see the [out-of-order confirmation example](@/examples/confirm-context.md)

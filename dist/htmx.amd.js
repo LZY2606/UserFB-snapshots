@@ -286,7 +286,20 @@ var htmx = (function() {
        * @type boolean
        * @default false
        */
-      reportValidityOfForms: false
+      reportValidityOfForms: false,
+      /**
+       * Capture an independent submission context for every activation that enters the
+       * asynchronous `htmx:confirm` flow. When enabled globally or via the
+       * `hx-confirm-context` attribute on the request element (or an ancestor), the
+       * triggering submit button's `formaction`/`formmethod`/`name`/`value` and a
+       * snapshot of the form controls are frozen at trigger time (plain strings are
+       * copied, `File` objects keep their identity). Resuming a confirmation later
+       * then restores that activation's own context instead of borrowing the most
+       * recently clicked button or the current live field values.
+       * @type boolean
+       * @default false
+       */
+      confirmContext: false
     },
     /** @type {typeof parseInterval} */
     parseInterval: null,
@@ -3652,9 +3665,12 @@ var htmx = (function() {
   /**
  * @param {Element|HTMLFormElement} elt
  * @param {HttpVerb} verb
+ * @param {HtmxSubmissionButtonSnapshot|null} [buttonOverride] frozen description of the
+ *   submit button captured for an independent submission context; when omitted the
+ *   current `lastButtonClicked` / element button is resolved at call time
  * @returns {{errors: HtmxElementValidationError[], formData: FormData, values: Object}}
  */
-  function getInputValues(elt, verb) {
+  function getInputValues(elt, verb, buttonOverride) {
     /** @type Element[] */
     const processed = []
     const formData = new FormData()
@@ -3662,14 +3678,16 @@ var htmx = (function() {
     /** @type HtmxElementValidationError[] */
     const errors = []
     const internalData = getInternalData(elt)
-    if (internalData.lastButtonClicked && !bodyContains(internalData.lastButtonClicked)) {
+    if (!buttonOverride && internalData.lastButtonClicked && !bodyContains(internalData.lastButtonClicked)) {
       internalData.lastButtonClicked = null
     }
 
     // only validate when form is directly submitted and novalidate or formnovalidate are not set
     // or if the element has an explicit hx-validate="true" on it
     let validate = (elt instanceof HTMLFormElement && elt.noValidate !== true) || getAttributeValue(elt, 'hx-validate') === 'true'
-    if (internalData.lastButtonClicked) {
+    if (buttonOverride) {
+      validate = validate && buttonOverride.formNoValidate !== true
+    } else if (internalData.lastButtonClicked) {
       validate = validate && internalData.lastButtonClicked.formNoValidate !== true
     }
 
@@ -3682,7 +3700,10 @@ var htmx = (function() {
     processInputValue(processed, formData, errors, elt, validate)
 
     // if a button or submit was clicked last, include its value
-    if (internalData.lastButtonClicked || elt.tagName === 'BUTTON' ||
+    if (buttonOverride) {
+      // use the frozen descriptor so a removed/changed button cannot alter the snapshot
+      addValueToFormData(buttonOverride.name, buttonOverride.value, priorityFormData)
+    } else if (internalData.lastButtonClicked || elt.tagName === 'BUTTON' ||
     (elt.tagName === 'INPUT' && getRawAttribute(elt, 'type') === 'submit')) {
       const button = internalData.lastButtonClicked || (/** @type HTMLInputElement|HTMLButtonElement */(elt))
       const name = getRawAttribute(button, 'name')
@@ -3705,6 +3726,205 @@ var htmx = (function() {
     overrideFormData(formData, priorityFormData)
 
     return { errors, formData, values: formDataProxy(formData) }
+  }
+
+  //= ===================================================================
+  // Independent submission contexts for the asynchronous confirm flow
+  //= ===================================================================
+
+  /**
+   * Plain-string snapshot of the submit button that activated a request. Keeping
+   * primitive strings (rather than a reference to the live button element) means a
+   * button that is edited or removed while a custom confirmation dialog is open can
+   * no longer change the restored request.
+   *
+   * @typedef {Object} HtmxSubmissionButtonSnapshot
+   * @property {string|null} name the button's `name` attribute
+   * @property {string} value the button's current `value` as a string
+   * @property {string|null} formAction the raw `formaction` attribute
+   * @property {string|null} formMethod the raw `formmethod` attribute
+   * @property {boolean} formNoValidate whether the button opts out of validation
+   */
+
+  /**
+   * A frozen, per-activation submission context. Each click/Submit activation that
+   * enters the confirm flow owns one context; resuming its `issueRequest` callback
+   * replays exactly the button overrides and parameter snapshot captured here.
+   *
+   * @typedef {Object} HtmxSubmissionContext
+   * @property {string} id unique id for the context
+   * @property {Element} elt the element htmx is issuing the request for
+   * @property {Event|null} triggeringEvent the event that started the activation
+   * @property {HttpVerb} verb resolved verb including the button override
+   * @property {string} path resolved path including the button formaction
+   * @property {FormData} formData snapshot of all parameter values; strings are copied
+   *   and `File`/`Blob` entries keep the original object references
+   * @property {HtmxElementValidationError[]} errors native validation errors captured at trigger time
+   * @property {HtmxSubmissionButtonSnapshot|null} button the frozen submit button descriptor
+   * @property {boolean} issueCalled whether the context's issueRequest callback was invoked
+   * @property {*} issuePromise the promise returned by the first issueRequest invocation
+   * @property {boolean} sent whether the XHR for this context has been dispatched
+   */
+
+  /**
+   * Attribute names that opt into independent submission contexts. The primary name
+   * follows the `hx-confirm` family (`hx-confirm-context`); the aliases let the same
+   * explicit capability be enabled under the snapshot/submission vocabulary.
+   */
+  const CONTEXT_ATTRIBUTE_NAMES = [
+    'hx-confirm-context',
+    'hx-confirm-snapshot',
+    'hx-submission-context',
+    'hx-submit-context',
+    'hx-snapshot-context'
+  ]
+
+  /** Config keys that act as a global default for the context option. */
+  const CONTEXT_CONFIG_KEYS = ['confirmContext', 'confirmSnapshot', 'submissionContext', 'submitContext']
+
+  let submissionContextCounter = 0
+
+  /**
+   * Interpret an explicit option value.
+   * @param {string|boolean|null|undefined} value
+   * @returns {boolean|null} `null` when the option was not set
+   */
+  function parseContextOptionValue(value) {
+    if (value == null) {
+      return null
+    }
+    if (value === true) {
+      return true
+    }
+    if (value === false) {
+      return false
+    }
+    const normalized = String(value).trim().toLowerCase()
+    if (normalized === '') {
+      return true // a bare attribute is an opt-in
+    }
+    if (['false', '0', 'off', 'no', 'disabled'].indexOf(normalized) >= 0) {
+      return false
+    }
+    if (['true', '1', 'on', 'yes', 'enabled'].indexOf(normalized) >= 0) {
+      return true
+    }
+    return normalized.length > 0
+  }
+
+  /**
+   * Whether independent submission contexts are enabled for `elt`. The closest
+   * attribute (honouring both `hx-*` and `data-hx-*` prefixes and all accepted names)
+   * wins over the global configuration; an explicit `false` disables the feature for
+   * that subtree even when the config default is on.
+   * @param {Element} elt
+   * @returns {boolean}
+   */
+  function submissionContextEnabled(elt) {
+    /** @type {Node|null} */
+    let current = elt
+    while (current instanceof Element) {
+      for (const name of CONTEXT_ATTRIBUTE_NAMES) {
+        const rawValue = getRawAttribute(current, name)
+        if (rawValue != null) {
+          const parsed = parseContextOptionValue(rawValue)
+          if (parsed != null) {
+            return parsed
+          }
+        }
+        const dataValue = getRawAttribute(current, 'data-' + name)
+        if (dataValue != null) {
+          const parsed = parseContextOptionValue(dataValue)
+          if (parsed != null) {
+            return parsed
+          }
+        }
+      }
+      current = parentElt(current)
+    }
+    const config = /** @type {Record<string, any>} */ (htmx.config)
+    for (const key of CONTEXT_CONFIG_KEYS) {
+      const parsed = parseContextOptionValue(config[key])
+      if (parsed != null) {
+        return parsed
+      }
+    }
+    return false
+  }
+
+  /**
+   * Resolve the submit button for the current activation and freeze its override
+   * attributes and value into plain strings. When no tracked button exists but the
+   * request element itself is a submit control (e.g. a button carrying `hx-post`),
+   * that element is used, matching `getInputValues`.
+   * @param {Element} elt
+   * @returns {{ button: HtmxSubmissionButtonSnapshot|null }}
+   */
+  function captureSubmitterSnapshot(elt) {
+    const internalData = getInternalData(elt)
+    let submitter = internalData.lastButtonClicked
+    if (submitter && !bodyContains(submitter)) {
+      submitter = null
+    }
+    if (!submitter && (elt.tagName === 'BUTTON' ||
+      (elt.tagName === 'INPUT' && getRawAttribute(elt, 'type') === 'submit'))) {
+      submitter = /** @type {HTMLButtonElement|HTMLInputElement} */ (elt)
+    }
+    if (!submitter) {
+      return { button: null }
+    }
+    const control = /** @type {HTMLButtonElement|HTMLInputElement} */ (submitter)
+    const button = {
+      name: getRawAttribute(submitter, 'name'),
+      value: control.value == null ? '' : String(control.value),
+      formAction: getRawAttribute(submitter, 'formaction'),
+      formMethod: getRawAttribute(submitter, 'formmethod'),
+      formNoValidate: control.formNoValidate === true
+    }
+    return { button }
+  }
+
+  /**
+   * Freeze one activation into a submission context: resolve the button overrides,
+   * snapshot the parameter FormData at trigger time and run native validation with
+   * the same rules as the regular value resolution.
+   * @param {Element} elt
+   * @param {Event|undefined} event
+   * @param {HttpVerb} verb
+   * @param {string} path
+   * @returns {{ context: HtmxSubmissionContext } | { invalidMethod: true }}
+   */
+  function captureSubmissionContext(elt, event, verb, path) {
+    const { button } = captureSubmitterSnapshot(elt)
+    if (button && button.formMethod != null) {
+      const buttonVerb = button.formMethod.toLowerCase()
+      if (VERBS.indexOf(buttonVerb) < 0) {
+        // Mirror the regular flow: an unsupported formmethod aborts before confirm.
+        return { invalidMethod: true }
+      }
+      verb = /** @type {HttpVerb} */ (button.formMethod)
+    }
+    if (button && button.formAction != null) {
+      path = button.formAction
+    }
+    // getInputValues builds a fresh FormData from the live controls right now:
+    // string entries are copied by value and File entries keep their object reference.
+    const results = getInputValues(elt, verb, button)
+    /** @type {HtmxSubmissionContext} */
+    const context = {
+      id: 'htmx-submission-context-' + (++submissionContextCounter),
+      elt,
+      triggeringEvent: event || null,
+      verb,
+      path,
+      formData: results.formData,
+      errors: results.errors,
+      button,
+      issueCalled: false,
+      issuePromise: null,
+      sent: false
+    }
+    return { context }
   }
 
   /**
@@ -4315,9 +4535,10 @@ var htmx = (function() {
    * @param {Event} event
    * @param {HtmxAjaxEtc} [etc]
    * @param {boolean} [confirmed]
+   * @param {HtmxSubmissionContext} [submissionContext] frozen activation context for the opt-in confirm flow
    * @return {Promise<void>}
    */
-  function issueAjaxRequest(verb, path, elt, event, etc, confirmed) {
+  function issueAjaxRequest(verb, path, elt, event, etc, confirmed, submissionContext) {
     let resolve = null
     let reject = null
     etc = etc != null ? etc : {}
@@ -4345,22 +4566,63 @@ var htmx = (function() {
       return promise
     }
 
+    // A context whose XHR has already been dispatched is a one-shot activation:
+    // a duplicated resume or a replayed queue entry must never send a second request.
+    if (submissionContext && submissionContext.sent) {
+      maybeCall(resolve)
+      return promise
+    }
+
     let eltData = getInternalData(elt)
-    const submitter = eltData.lastButtonClicked
 
-    if (submitter) {
-      const buttonPath = getRawAttribute(submitter, 'formaction')
-      if (buttonPath != null) {
-        path = buttonPath
+    if (submissionContext) {
+      // Resuming a captured activation: its verb/path and parameter snapshot were
+      // frozen at trigger time, so do not consult the mutable lastButtonClicked or
+      // re-read the live form controls here.
+      verb = submissionContext.verb
+      path = submissionContext.path
+    } else if (confirmed === undefined && submissionContextEnabled(elt)) {
+      // Opt-in independent context: freeze the button overrides, value snapshot and
+      // native validation state BEFORE the confirm event is dispatched, so a
+      // validation failure leaves no resumable request behind.
+      const captured = captureSubmissionContext(elt, event, verb, path)
+      if ('invalidMethod' in captured) {
+        maybeCall(resolve)
+        return promise
       }
+      submissionContext = captured.context
+      verb = submissionContext.verb
+      path = submissionContext.path
+      if (submissionContext.errors.length > 0) {
+        triggerEvent(elt, 'htmx:validation:halted', {
+          errors: submissionContext.errors,
+          formData: submissionContext.formData,
+          parameters: formDataProxy(submissionContext.formData),
+          target,
+          verb,
+          path,
+          triggeringEvent: event
+        })
+        maybeCall(resolve)
+        return promise
+      }
+    } else {
+      const submitter = eltData.lastButtonClicked
 
-      const buttonVerb = getRawAttribute(submitter, 'formmethod')
-      if (buttonVerb != null) {
-        if (VERBS.includes(buttonVerb.toLowerCase())) {
-          verb = (/** @type HttpVerb */(buttonVerb))
-        } else {
-          maybeCall(resolve)
-          return promise
+      if (submitter) {
+        const buttonPath = getRawAttribute(submitter, 'formaction')
+        if (buttonPath != null) {
+          path = buttonPath
+        }
+
+        const buttonVerb = getRawAttribute(submitter, 'formmethod')
+        if (buttonVerb != null) {
+          if (VERBS.includes(buttonVerb.toLowerCase())) {
+            verb = (/** @type HttpVerb */(buttonVerb))
+          } else {
+            maybeCall(resolve)
+            return promise
+          }
         }
       }
     }
@@ -4368,10 +4630,28 @@ var htmx = (function() {
     const confirmQuestion = getClosestAttributeValue(elt, 'hx-confirm')
     // allow event-based confirmation w/ a callback
     if (confirmed === undefined) {
+      const activeContext = submissionContext || null
       const issueRequest = function(skipConfirmation) {
-        return issueAjaxRequest(verb, path, elt, event, etc, !!skipConfirmation)
+        // The callback handed to htmx:confirm belongs to one activation. If the same
+        // callback is invoked twice (double-clicking the custom confirm button or a
+        // handler bug) the context's request must only be issued once.
+        if (activeContext && activeContext.issueCalled) {
+          return activeContext.issuePromise
+        }
+        if (activeContext) {
+          activeContext.issueCalled = true
+        }
+        const issuePromise = issueAjaxRequest(verb, path, elt, event, etc, !!skipConfirmation, activeContext)
+        if (activeContext) {
+          activeContext.issuePromise = issuePromise
+        }
+        return issuePromise
       }
       const confirmDetails = { target, elt, path, verb, triggeringEvent: event, etc, issueRequest, question: confirmQuestion }
+      if (activeContext) {
+        confirmDetails.context = activeContext
+        confirmDetails.submissionContext = activeContext
+      }
       if (triggerEvent(elt, 'htmx:confirm', confirmDetails) === false) {
         maybeCall(resolve)
         return promise
@@ -4431,16 +4711,16 @@ var htmx = (function() {
         }
         if (queueStrategy === 'first' && eltData.queuedRequests.length === 0) {
           eltData.queuedRequests.push(function() {
-            issueAjaxRequest(verb, path, elt, event, etc)
+            issueAjaxRequest(verb, path, elt, event, etc, confirmed, submissionContext)
           })
         } else if (queueStrategy === 'all') {
           eltData.queuedRequests.push(function() {
-            issueAjaxRequest(verb, path, elt, event, etc)
+            issueAjaxRequest(verb, path, elt, event, etc, confirmed, submissionContext)
           })
         } else if (queueStrategy === 'last') {
           eltData.queuedRequests = [] // dump existing queue
           eltData.queuedRequests.push(function() {
-            issueAjaxRequest(verb, path, elt, event, etc)
+            issueAjaxRequest(verb, path, elt, event, etc, confirmed, submissionContext)
           })
         }
         maybeCall(resolve)
@@ -4489,7 +4769,11 @@ var htmx = (function() {
     if (etc.headers) {
       headers = mergeObjects(headers, etc.headers)
     }
-    const results = getInputValues(elt, verb)
+    const results = submissionContext
+      // The context captured the parameters (and validation result) at trigger time;
+      // reuse that snapshot instead of resolving live control/button values again.
+      ? { errors: submissionContext.errors, formData: submissionContext.formData }
+      : getInputValues(elt, verb)
     let errors = results.errors
     const rawFormData = results.formData
     if (etc.values) {
@@ -4693,6 +4977,11 @@ var htmx = (function() {
     })
     triggerEvent(elt, 'htmx:beforeSend', responseInfo)
     const params = useUrlParams ? null : encodeParamsForBody(xhr, elt, filteredFormData)
+    if (submissionContext) {
+      // Mark the activation as dispatched so no duplicate resume/queue replay can
+      // send the same context a second time.
+      submissionContext.sent = true
+    }
     xhr.send(params)
     return promise
   }

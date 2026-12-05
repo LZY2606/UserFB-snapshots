@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>hx-confirm-context — 独立提交上下文示例</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="../../node_modules/sinon/pkg/sinon.js"></script>
+  <script src="../../src/htmx.js"></script>
+  <script src="../util/util.js"></script>
+  <style>
+    body { padding: 24px; font-family: -apple-system, "Segoe UI", sans-serif; max-width: 960px; }
+    form { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; margin: 8px 0 4px; font-weight: 600; }
+    input[type=text] { width: 100%; padding: 8px; box-sizing: border-box; font-size: 15px; }
+    .row { display: flex; gap: 12px; margin-top: 16px; }
+    button.action { padding: 10px 18px; font-size: 15px; border-radius: 6px; border: 0; cursor: pointer; }
+    #save-draft { background: #e0e7ff; color: #1e3a8a; }
+    #publish { background: #dcfce7; color: #14532d; }
+    h2 { font-size: 18px; margin: 24px 0 8px; }
+    .queue-item { border: 1px solid #f0ad4e; background: #fff8e1; border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+    .queue-item button { margin-right: 8px; padding: 6px 14px; border-radius: 6px; border: 0; cursor: pointer; }
+    .confirm-btn { background: #28a745; color: #fff; }
+    .cancel-btn { background: #dc3545; color: #fff; }
+    pre.log { background: #111; color: #9fe88f; padding: 12px; border-radius: 8px; overflow:auto; max-height: 260px; font-size: 12px; }
+    #result { border: 1px dashed #999; border-radius: 8px; padding: 12px; min-height: 24px; margin-top: 12px; }
+    .hint { color: #555; font-size: 13px; line-height: 1.6; }
+    code { background: #f2f2f2; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>异步确认流程的独立提交上下文（<code>hx-confirm-context</code>）</h1>
+  <p class="hint">
+    连续点击“保存草稿”和“发布”后，页面接管 <code>htmx:confirm</code> 并把每次激活放入确认队列。
+    你可以<strong>乱序确认</strong>：先点后一次“发布”的“确认”，再确认“保存草稿”。
+    每次恢复都会使用<strong>触发当时</strong>的按钮 <code>formaction</code>/<code>formmethod</code>/<code>name</code>/<code>value</code>
+    与表单快照；确认期间修改标题、移除按钮都不影响已排队的上下文。网络由本地假 XHR（sinon）控制。
+  </p>
+
+  <form id="doc-form" hx-post="/api/document" hx-target="#result" hx-confirm-context="true">
+    <label for="title">文档标题（确认期间可以随意修改，快照不受影响）</label>
+    <input id="title" name="title" type="text" value="我的文档 v1" />
+
+    <div class="row">
+      <button id="save-draft" class="action" type="submit"
+              name="action" value="save-draft"
+              formaction="/api/save-draft" formmethod="post">保存草稿</button>
+      <button id="publish" class="action" type="submit"
+              name="action" value="publish"
+              formaction="/api/publish" formmethod="post">发布</button>
+    </div>
+  </form>
+
+  <div id="result" aria-live="polite">响应会显示在这里。</div>
+
+  <h2>待确认队列（自定义确认弹层的等价物）</h2>
+  <div id="confirm-queue"><p class="hint">暂无待确认的提交。点击上面的两个按钮试试。</p></div>
+
+  <h2>事件 / 请求日志</h2>
+  <pre id="log" class="log"></pre>
+
+  <script>
+    // ---- 本地假 XHR：不访问真实网络，响应可控 ----
+    var server = makeServer()
+    server.autoRespond = true
+    server.respondWith('POST', '/api/save-draft', function (xhr) {
+      var params = getParameters(xhr)
+      xhr.respond(200, { 'Content-Type': 'text/html' },
+        '<p>✅ 草稿已保存（action=' + params.action + '，title=' + encodeURIComponent(params.title) + '）</p>')
+    })
+    server.respondWith('POST', '/api/publish', function (xhr) {
+      var params = getParameters(xhr)
+      xhr.respond(200, { 'Content-Type': 'text/html' },
+        '<p>🚀 文档已发布（action=' + params.action + '，title=' + encodeURIComponent(params.title) + '）</p>')
+    })
+
+    var logEl = document.getElementById('log')
+    function log(message) {
+      var time = new Date().toLocaleTimeString()
+      logEl.textContent += '[' + time + '] ' + message + '\n'
+      logEl.scrollTop = logEl.scrollHeight
+    }
+
+    // ---- 页面自己的确认弹层：接管 htmx:confirm，排队等待用户决定 ----
+    var queueEl = document.getElementById('confirm-queue')
+    var pending = []
+
+    htmx.on('htmx:confirm', function (evt) {
+      var detail = evt.detail
+      if (detail.elt.id !== 'doc-form') return
+      evt.preventDefault() // 阻止 htmx 立即发请求，交给我们的队列
+
+      var ctx = detail.context
+      var item = { detail: detail, ctx: ctx, resolved: false }
+      pending.push(item)
+      log('htmx:confirm 入队 context=' + (ctx && ctx.id) +
+        ' button=' + (ctx && ctx.button ? ctx.button.value : '?') +
+        ' path=' + (ctx && ctx.path))
+      renderQueue()
+    })
+
+    function renderQueue() {
+      if (pending.length === 0) {
+        queueEl.innerHTML = '<p class="hint">暂无待确认的提交。点击上面的两个按钮试试。</p>'
+        return
+      }
+      queueEl.innerHTML = ''
+      pending.forEach(function (item, index) {
+        var ctx = item.ctx
+        var box = document.createElement('div')
+        box.className = 'queue-item'
+        var info = document.createElement('div')
+        info.textContent = '#' + (index + 1) + ' ' + ctx.id +
+          ' → ' + ctx.path + '（按钮 action=' + ctx.button.name + '=' + ctx.button.value +
+          '，快照 title=' + ctx.formData.get('title') + '）'
+        box.appendChild(info)
+
+        var btnRow = document.createElement('div')
+        btnRow.style.marginTop = '8px'
+
+        var confirmBtn = document.createElement('button')
+        confirmBtn.className = 'confirm-btn'
+        confirmBtn.textContent = '确认'
+        confirmBtn.disabled = item.resolved
+        confirmBtn.addEventListener('click', function () {
+          if (item.resolved) return
+          item.resolved = true
+          log('用户确认 ' + ctx.id + '，调用 issueRequest(true)')
+          // 同一个回调即使被误调用两次，htmx 也只会发出一次请求
+          item.detail.issueRequest(true)
+          item.detail.issueRequest(true)
+          confirmBtn.disabled = true
+          cancelBtn.disabled = true
+        })
+
+        var cancelBtn = document.createElement('button')
+        cancelBtn.className = 'cancel-btn'
+        cancelBtn.textContent = '取消'
+        cancelBtn.disabled = item.resolved
+        cancelBtn.addEventListener('click', function () {
+          if (item.resolved) return
+          item.resolved = true
+          log('用户取消 ' + ctx.id + '：不调用 issueRequest，不发请求')
+          pending = pending.filter(function (i) { return i !== item })
+          renderQueue()
+        })
+
+        btnRow.appendChild(confirmBtn)
+        btnRow.appendChild(cancelBtn)
+        box.appendChild(btnRow)
+        queueEl.appendChild(box)
+      })
+    }
+
+    htmx.on('htmx:beforeRequest', function (evt) {
+      if (evt.detail.elt.id !== 'doc-form') return
+      log('→ 发送请求 ' + evt.detail.requestConfig.verb.toUpperCase() + ' ' +
+        evt.detail.pathInfo.finalRequestPath)
+    })
+    htmx.on('htmx:afterRequest', function (evt) {
+      if (evt.detail.elt.id !== 'doc-form') return
+      log('← 响应 ' + (evt.detail.xhr ? evt.detail.xhr.status : '?') + ' ' +
+        evt.detail.pathInfo.requestPath)
+    })
+
+    log('示例已就绪：先点“保存草稿”，再点“发布”，然后在队列里乱序确认。')
+  </script>
+</body>
+</html>
