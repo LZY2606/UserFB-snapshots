@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import * as cache from '../src/cache.js';
+import * as methods from '../src/template/methods.js';
+const host={};let compute=0;const observed=[];
+const base=(_,value)=>value??2;
+const twice=()=>{compute++;return cache.get(host,'base',base)*2;};
+const stop=cache.observe(host,'twice',twice,(_,value)=>observed.push(value));
+assert.deepEqual(observed,[4]);
+cache.assert(host,'base',3);cache.assert(host,'base',5);await Promise.resolve();
+assert.deepEqual(observed,[4,10]);assert.equal(compute,2);
+stop();cache.assert(host,'base',7);await Promise.resolve();assert.deepEqual(observed,[4,10]);
+assert.equal(cache.get(host,'twice',twice),14);
+const template={};methods.css.call(template,['span{color:', ';padding:', 'px}'],'red',0);
+assert.deepEqual(template.styleSheets,['span{color:red;padding:0px}']);
+const sheet={kind:'external-sheet-fixture'};methods.style.call(template,sheet);
+assert.equal(template.styleSheets[1],sheet);
+console.log(JSON.stringify({ok:true,scope:'supplemental Node cache and style-argument probe only; browser baseline remains blocked',observed,compute,css:template.styleSheets[0]}));
