@@ -35,6 +35,161 @@
                                     'video',
                                     '[contenteditable]'].join(',');
 
+  /** @type {?InertManager} The singleton manager, set once it exists. */
+  let _activeManager = null;
+
+  // Native attribute mutators, captured before the interception wrappers are
+  // installed. The polyfill's own mediated writes go through these references
+  // so they are never mistaken for author intent.
+  /** @type {typeof Element.prototype.setAttribute} */
+  const nativeSetAttribute = Element.prototype.setAttribute;
+  /** @type {typeof Element.prototype.removeAttribute} */
+  const nativeRemoveAttribute = Element.prototype.removeAttribute;
+
+  /**
+   * Perform an attribute write on behalf of the polyfill. Bypasses the author
+   * interception wrappers via the saved native mutators, so mediated writes
+   * never update recorded author intent. Test DOMs can bracket the write via
+   * the global hooks for queue introspection.
+   * @param {!Element} element
+   * @param {string} name
+   * @param {?string} value A string sets the attribute; null removes it.
+   */
+  /**
+   * The last value written by the polyfill per element/attribute (null means a
+   * mediated removal). The mutation observer uses this as a fallback to detect
+   * author writes performed through channels that bypass the instance-level
+   * setAttribute interception (e.g. reflected IDL setters such as
+   * `element.tabIndex = x`, setAttributeNS or setAttributeNode). Entries are
+   * retained across observers rather than consumed by the first one.
+   * @type {!WeakMap<!Element, !Map<string, ?string>>}
+   */
+  const _selfWrites = new WeakMap();
+
+  function writeAttribute(element, name, value) {
+    // Idempotent: re-applying the same mediated value must not queue
+    // redundant mutation records or re-trigger observers.
+    const current = element.hasAttribute(name) ?
+        element.getAttribute(name) : null;
+    if (current === value) {
+      return;
+    }
+    let journal = _selfWrites.get(element);
+    if (!journal) {
+      journal = new Map();
+      _selfWrites.set(element, journal);
+    }
+    journal.set(name, value);
+    const begin = window.__inertDomWriteBegin;
+    if (begin) {
+      begin(element, name, value);
+    }
+    try {
+      if (value === null) {
+        nativeRemoveAttribute.call(element, name);
+      } else {
+        nativeSetAttribute.call(element, name, value);
+      }
+    } finally {
+      const end = window.__inertDomWriteEnd;
+      if (end) {
+        end(element, name, value);
+      }
+    }
+  }
+
+  /**
+   * Fallback classification used by the mutation observer when an attribute
+   * record was not already handled by the synchronous interception wrappers.
+   * A record whose current DOM value still matches the polyfill's last mediated
+   * write is self-generated; anything else is an author write that bypassed
+   * the wrappers.
+   * @param {!Element} element
+   * @param {string} name
+   * @return {boolean}
+   */
+  function isMediatedAttributeValue(element, name) {
+    const journal = _selfWrites.get(element);
+    if (!journal || !journal.has(name)) {
+      return false;
+    }
+    const actual = element.hasAttribute(name) ?
+        element.getAttribute(name) : null;
+    return journal.get(name) === actual;
+  }
+
+  /**
+   * Elements currently backed by an InertNode. The interception wrappers use
+   * it to route author tabindex writes to intent capture instead of the DOM.
+   * @type {!WeakMap<!Element, !InertNode>}
+   */
+  const _managedElements = new WeakMap();
+
+  /**
+   * Elements that are themselves inert roots, mapped to their InertRoot, so
+   * author aria-hidden writes can be captured synchronously.
+   * @type {!WeakMap<!Element, !InertRoot>}
+   */
+  const _inertRootElements = new WeakMap();
+
+  /** Elements whose native mutators have already been wrapped. */
+  const _wrappedElements = new WeakSet();
+
+  /**
+   * Wrap an element's attribute mutators once. Author calls are routed to the
+   * active InertNode/InertRoot for synchronous intent capture; the polyfill's
+   * own writes use the saved native mutators via `writeAttribute` and so pass
+   * through untouched. When the element is not managed the wrappers are plain
+   * pass-throughs.
+   * @param {!Element} element
+   */
+  function installAttributeInterceptors(element) {
+    if (_wrappedElements.has(element)) {
+      return;
+    }
+    _wrappedElements.add(element);
+    element.setAttribute = function(name, value) {
+      const attrName = String(name).toLowerCase();
+      const inertNode = _managedElements.get(this);
+      const inertRoot = _inertRootElements.get(this);
+      if (inertNode && attrName === 'tabindex') {
+        inertNode.authorSetTabIndex(String(value));
+        return;
+      }
+      if (inertRoot && attrName === 'aria-hidden') {
+        inertRoot.noteAuthorAriaHidden(String(value));
+        return;
+      }
+      // A tabindex appearing on a wrapped but not-yet-managed element may
+      // make it focusable inside an inert subtree; adopt it synchronously so
+      // it can never be transiently focusable before the mutation observer
+      // runs. Elements that never had interceptors installed are handled by
+      // the observer instead.
+      if (attrName === 'tabindex' && _activeManager) {
+        nativeSetAttribute.call(this, name, value);
+        if (_activeManager.adoptNewlyFocusable(this)) {
+          return;
+        }
+      } else {
+        nativeSetAttribute.call(this, name, value);
+      }
+    };
+    element.removeAttribute = function(name) {
+      const attrName = String(name).toLowerCase();
+      const inertNode = _managedElements.get(this);
+      const inertRoot = _inertRootElements.get(this);
+      if (inertNode && attrName === 'tabindex') {
+        inertNode.authorSetTabIndex(null);
+        return;
+      }
+      if (inertRoot && attrName === 'aria-hidden') {
+        inertRoot.noteAuthorAriaHidden(null);
+        return;
+      }
+      nativeRemoveAttribute.call(this, name);
+    };
+  }
+
   /**
    * `InertRoot` manages a single inert subtree, i.e. a DOM subtree whose root element has an `inert`
    * attribute.
@@ -50,6 +205,10 @@
    * - to notify all managed `InertNode`s when this subtree stops being inert (i.e. when the `inert`
    *   attribute is removed from the root node). This is handled in the destructor, which calls the
    *   `deregister` method on `InertManager` for each managed inert node.
+   *
+   * Attribute values written by the author while the subtree is inert are tracked as the author's
+   * intended state; restoring on destruction reinstates that intent rather than a stale snapshot
+   * taken when the subtree became inert.
    */
   class InertRoot {
     /**
@@ -69,25 +228,66 @@
        */
       this._managedNodes = new Set();
 
-      // Make the subtree hidden from assistive technology
-      if (this._rootElement.hasAttribute('aria-hidden')) {
-        /** @type {?string} */
-        this._savedAriaHidden = this._rootElement.getAttribute('aria-hidden');
-      } else {
-        this._savedAriaHidden = null;
-      }
-      this._rootElement.setAttribute('aria-hidden', 'true');
+      /**
+       * Every node (light root, open shadow roots) observed by `this._observer`.
+       * @type {!Set<!Node>}
+       */
+      this._observedTargets = new Set();
 
-      // Make all focusable elements in the subtree unfocusable and add them to _managedNodes
-      this._makeSubtreeUnfocusable(this._rootElement);
+      /**
+       * The latest assigned-node set seen per slotted element, so slotchange
+       * can reconcile ownership without reviving already-restored state.
+       * @type {!Map<!HTMLSlotElement, !Set<!Node>>}
+       */
+      this._slotAssignments = new Map();
+
+      /**
+       * True while `destructor()` is unwinding this root; distinguishes a real
+       * teardown from a transient childList removal that is re-added in the
+       * same mutation batch.
+       * @type {boolean}
+       */
+      this._destroying = false;
 
       // Watch for:
       // - any additions in the subtree: make them unfocusable too
       // - any removals from the subtree: remove them from this inert root's managed nodes
       // - attribute changes: if `tabindex` is added, or removed from an intrinsically focusable
       //   element, make that node a managed node.
-      this._observer = new MutationObserver(this._onMutation.bind(this));
-      this._observer.observe(this._rootElement, {attributes: true, childList: true, subtree: true});
+      // The observer must exist before the subtree walk, which may adopt open
+      // shadow roots and start observing them immediately.
+      this._onMutation = this._onMutation.bind(this);
+      this._onSlotChange = this._onSlotChange.bind(this);
+      this._observer = new MutationObserver(this._onMutation);
+      this._startObserving(this._rootElement);
+
+      // Capture author aria-hidden writes synchronously; mediated writes use
+      // the native mutators and bypass this interception.
+      installAttributeInterceptors(rootElement);
+      _inertRootElements.set(rootElement, this);
+
+      // Make the subtree hidden from assistive technology, remembering the
+      // author's current aria-hidden value (null means the attribute is absent).
+      /** @type {?string} */
+      this._savedAriaHidden = rootElement.hasAttribute('aria-hidden') ?
+          rootElement.getAttribute('aria-hidden') : null;
+      writeAttribute(rootElement, 'aria-hidden', 'true');
+
+      // Make all focusable elements in the subtree unfocusable and add them to _managedNodes
+      this._makeSubtreeUnfocusable(this._rootElement);
+    }
+
+    /**
+     * Synchronously invoked from the setAttribute/removeAttribute interceptor
+     * when the author changes aria-hidden on this inert root. Records the
+     * author's intent and keeps the subtree hidden while inert.
+     * @param {?string} value The author's new value, or null for removal.
+     */
+    noteAuthorAriaHidden(value) {
+      this._savedAriaHidden = value;
+      if (this._rootElement.getAttribute('aria-hidden') !== 'true') {
+        writeAttribute(this._rootElement, 'aria-hidden', 'true');
+      }
     }
 
     /**
@@ -95,14 +295,20 @@
      * stored in this object and updates the state of all of the managed nodes.
      */
     destructor() {
+      this._destroying = true;
       this._observer.disconnect();
+      this._observedTargets.forEach((target) => {
+        if (target.removeEventListener) {
+          target.removeEventListener('slotchange', this._onSlotChange);
+        }
+      });
 
       if (this._rootElement) {
-        if (this._savedAriaHidden !== null) {
-          this._rootElement.setAttribute('aria-hidden', this._savedAriaHidden);
-        } else {
-          this._rootElement.removeAttribute('aria-hidden');
-        }
+        // Stop intercepting before the mediated restore so the native value is
+        // written back, then restore the author's last-known aria-hidden
+        // intent, which may have changed while the subtree was inert.
+        _inertRootElements.delete(this._rootElement);
+        writeAttribute(this._rootElement, 'aria-hidden', this._savedAriaHidden);
       }
 
       this._managedNodes.forEach(function(inertNode) {
@@ -118,6 +324,8 @@
       this._observer = /** @type {?} */ (null);
       this._rootElement = /** @type {?} */ (null);
       this._managedNodes = /** @type {?} */ (null);
+      this._observedTargets = /** @type {?} */ (null);
+      this._slotAssignments = /** @type {?} */ (null);
       this._inertManager = /** @type {?} */ (null);
     }
 
@@ -141,6 +349,32 @@
     /** @return {?string} */
     get savedAriaHidden() {
       return this._savedAriaHidden;
+    }
+
+    /**
+     * Observe `target` (and its subtree) for mutations and slot reassignment.
+     * @param {!Node} target
+     */
+    _startObserving(target) {
+      if (this._observedTargets.has(target)) {
+        return;
+      }
+      this._observedTargets.add(target);
+      this._observer.observe(target, {attributes: true, childList: true, subtree: true});
+      // Minimal stub DOMs used by the offline baseline may omit EventTarget.
+      if (target.addEventListener) {
+        target.addEventListener('slotchange', this._onSlotChange);
+      }
+    }
+
+    /**
+     * An open shadow root has appeared inside the subtree; its trees are part
+     * of the composed subtree and need the same treatment as the light tree.
+     * @param {!ShadowRoot} shadowRoot
+     */
+    _adoptShadowRoot(shadowRoot) {
+      this._startObserving(shadowRoot);
+      this._makeSubtreeUnfocusable(shadowRoot);
     }
 
     /**
@@ -193,8 +427,21 @@
         this._adoptInertRoot(element);
       }
 
+      // Open shadow roots are part of the composed subtree; observe them so
+      // later moves across the shadow boundary are reconciled.
+      if (element.shadowRoot) {
+        this._adoptShadowRoot(element.shadowRoot);
+      }
+
       if (matches.call(element, _focusableElementsString) || element.hasAttribute('tabindex')) {
         this._manageNode(element);
+      }
+
+      // Remember the nodes currently rendered by each slot so slotchange can
+      // diff against the new assignment later.
+      if (element.localName === 'slot' && element.assignedNodes) {
+        const assigned = slice.call(element.assignedNodes({flatten: true}));
+        this._slotAssignments.set(element, new Set(assigned));
       }
     }
 
@@ -246,42 +493,140 @@
     }
 
     /**
+     * Reconcile managed ownership after a `<slot>` is re-assigned. Nodes that
+     * leave the slot are released by this root first; nodes that enter it are
+     * adopted, so the root that still contains the node keeps enforcing state
+     * and only the final owner performs the restore.
+     * @param {!Event} event
+     */
+    _onSlotChange(event) {
+      const slot = /** @type {!HTMLSlotElement} */ (event.target);
+      if (!slot || slot.localName !== 'slot' || !slot.assignedNodes) {
+        return;
+      }
+      const now = new Set(slice.call(slot.assignedNodes({flatten: true})));
+      const before = this._slotAssignments.get(slot) || new Set();
+      before.forEach((node) => {
+        if (!now.has(node)) {
+          this._unmanageSubtree(node);
+        }
+      });
+      now.forEach((node) => {
+        if (!before.has(node)) {
+          this._makeSubtreeUnfocusable(node);
+        }
+      });
+      this._slotAssignments.set(slot, now);
+    }
+
+    /**
+     * Deliver any mutations queued for this root but not yet dispatched.
+     * Called before destruction so author attribute writes that arrived in
+     * the same batch as the release are captured as intent first, instead of
+     * being discarded with the still-connected observer's pending records.
+     */
+    _flushPendingMutations() {
+      if (!this._observer || !this._observer.takeRecords) {
+        return;
+      }
+      const records = this._observer.takeRecords();
+      if (records.length) {
+        this._onMutation(records, this._observer);
+      }
+    }
+
+    /**
      * Callback used when mutation observer detects subtree additions, removals, or attribute changes.
      * @param {!Array<!MutationRecord>} records
      * @param {!MutationObserver} self
      */
     _onMutation(records, self) {
+      const childListRecords = [];
+      const attributeRecords = [];
       records.forEach(function(record) {
-        const target = /** @type {!HTMLElement} */ (record.target);
-        if (record.type === 'childList') {
-          // Manage added nodes
-          slice.call(record.addedNodes).forEach(function(node) {
-            this._makeSubtreeUnfocusable(node);
-          }, this);
-
-          // Un-manage removed nodes
-          slice.call(record.removedNodes).forEach(function(node) {
-            this._unmanageSubtree(node);
-          }, this);
-        } else if (record.type === 'attributes') {
-          if (record.attributeName === 'tabindex') {
-            // Re-initialise inert node if tabindex changes
-            this._manageNode(target);
-          } else if (target !== this._rootElement &&
-                    record.attributeName === 'inert' &&
-                    target.hasAttribute('inert')) {
-            // If a new inert root is added, adopt its managed nodes and make sure it knows about the
-            // already managed nodes from this inert subroot.
-            this._adoptInertRoot(target);
-            const inertSubroot = this._inertManager.getInertRoot(target);
-            this._managedNodes.forEach(function(managedNode) {
-              if (target.contains(managedNode.node)) {
-                inertSubroot._manageNode(managedNode.node);
-              }
-            });
-          }
+        // Test realms mark records generated by a mediated write. In a real
+        // browser these records are simply no-ops thanks to the idempotent
+        // guards below and the interception wrappers.
+        if (record.__inertMuted) {
+          return;
         }
+        if (record.type === 'childList') {
+          childListRecords.push(record);
+        } else if (record.type === 'attributes') {
+          attributeRecords.push(record);
+        }
+      });
+
+      // Phase 1: adopt everything entering the subtree and process structural
+      // attribute changes, so ownership is gained before it is released.
+      childListRecords.forEach(function(record) {
+        slice.call(record.addedNodes).forEach(function(node) {
+          this._makeSubtreeUnfocusable(node);
+        }, this);
       }, this);
+      attributeRecords.forEach(function(record) {
+        this._onAttributeMutation(record);
+      }, this);
+
+      // Phase 2: release everything that left the subtree. A node moved
+      // straight from one inert root to another is still managed by its new
+      // owner at this point, so it is not restored prematurely.
+      childListRecords.forEach(function(record) {
+        slice.call(record.removedNodes).forEach(function(node) {
+          this._unmanageSubtree(node);
+        }, this);
+      }, this);
+    }
+
+    /**
+     * Handle a single author-driven attribute mutation. Author intent for
+     * tabindex/aria-hidden on managed nodes is normally captured synchronously
+     * by the interception wrappers; the observer is the fallback for writes
+     * that bypass those wrappers (reflected IDL setters, setAttributeNS),
+     * plus structural concerns: an element the author just made focusable and
+     * newly added inert roots.
+     * @param {!MutationRecord} record
+     */
+    _onAttributeMutation(record) {
+      const target = /** @type {!HTMLElement} */ (record.target);
+      if (record.attributeName === 'tabindex') {
+        const inertNode = this._inertManager.getInertNode(target);
+        if (inertNode) {
+          // A value still matching the library's last mediated write is the
+          // library's own record. Anything else is an author bypass write.
+          if (isMediatedAttributeValue(target, 'tabindex')) {
+            return;
+          }
+          const authorValue = target.hasAttribute('tabindex') ?
+              target.getAttribute('tabindex') : null;
+          inertNode.authorSetTabIndex(authorValue);
+          return;
+        }
+        if (target.hasAttribute('tabindex')) {
+          // A previously non-focusable node was made focusable by the author.
+          this._manageNode(target);
+        }
+      } else if (target === this._rootElement &&
+                 record.attributeName === 'aria-hidden') {
+        if (isMediatedAttributeValue(target, 'aria-hidden')) {
+          return;
+        }
+        const authorValue = target.hasAttribute('aria-hidden') ?
+            target.getAttribute('aria-hidden') : null;
+        this.noteAuthorAriaHidden(authorValue);
+      } else if (target !== this._rootElement &&
+                 record.attributeName === 'inert' &&
+                 target.hasAttribute('inert')) {
+        // If a new inert root is added, adopt its managed nodes and make sure it knows about the
+        // already managed nodes from this inert subroot.
+        this._adoptInertRoot(target);
+        const inertSubroot = this._inertManager.getInertRoot(target);
+        this._managedNodes.forEach(function(managedNode) {
+          if (target.contains(managedNode.node)) {
+            inertSubroot._manageNode(managedNode.node);
+          }
+        });
+      }
     }
   }
 
@@ -289,15 +634,18 @@
    * `InertNode` initialises and manages a single inert node.
    * A node is inert if it is a descendant of one or more inert root elements.
    *
-   * On construction, `InertNode` saves the existing `tabindex` value for the node, if any, and
-   * either removes the `tabindex` attribute or sets it to `-1`, depending on whether the element
-   * is intrinsically focusable or not.
+   * On construction, `InertNode` records the author's current `tabindex` value for the node, if any,
+   * and either removes the `tabindex` attribute or sets it to `-1`, depending on whether the
+   * element is intrinsically focusable or not.
+   *
+   * Author edits to `tabindex` while the node is managed update the recorded intent instead of
+   * being clobbered, so destruction restores the author's latest value (or absence), never a stale
+   * snapshot.
    *
    * `InertNode` maintains a set of `InertRoot`s which are descendants of this `InertNode`. When an
    * `InertRoot` is destroyed, and calls `InertManager.deregister()`, the `InertManager` notifies the
    * `InertNode` via `removeInertRoot()`, which in turn destroys the `InertNode` if no `InertRoot`s
-   * remain in the set. On destruction, `InertNode` reinstates the stored `tabindex` if one exists,
-   * or removes the `tabindex` attribute if the element is intrinsically focusable.
+   * remain in the set.
    */
   class InertNode {
     /**
@@ -317,11 +665,19 @@
        */
       this._inertRoots = new Set([inertRoot]);
 
-      /** @type {?number} */
-      this._savedTabIndex = null;
+      /**
+       * The author's latest tabindex intent: null means the attribute is absent.
+       * @type {?string}
+       */
+      this._savedTabIndex = node.hasAttribute('tabindex') ?
+          node.getAttribute('tabindex') : null;
 
       /** @type {boolean} */
       this._destroyed = false;
+
+      // Route every subsequent author attribute call through intent capture.
+      installAttributeInterceptors(node);
+      _managedElements.set(node, this);
 
       // Save any prior tabindex info and make this node untabbable
       this.ensureUntabbable();
@@ -336,11 +692,11 @@
 
       if (this._node && this._node.nodeType === Node.ELEMENT_NODE) {
         const element = /** @type {!HTMLElement} */ (this._node);
-        if (this._savedTabIndex !== null) {
-          element.setAttribute('tabindex', this._savedTabIndex);
-        } else {
-          element.removeAttribute('tabindex');
-        }
+        // Stop intercepting before the mediated restore, then restore the
+        // author's last-known tabindex intent; null removes the attribute
+        // rather than reinstating an obsolete snapshot.
+        _managedElements.delete(element);
+        writeAttribute(element, 'tabindex', this._savedTabIndex);
 
         // Use `delete` to restore native focus method.
         if (this._overrodeFocusMethod) {
@@ -382,41 +738,53 @@
       return this._node;
     }
 
-    /** @param {?number} tabIndex */
+    /** @param {?string} tabIndex */
     set savedTabIndex(tabIndex) {
       this._throwIfDestroyed();
       this._savedTabIndex = tabIndex;
     }
 
-    /** @return {?number} */
+    /** @return {?string} */
     get savedTabIndex() {
       this._throwIfDestroyed();
       return this._savedTabIndex;
     }
 
-    /** Save the existing tabindex value and make the node untabbable and unfocusable */
+    /**
+     * Synchronously invoked from the setAttribute/removeAttribute interceptor
+     * when the author changes tabindex while the node is managed. Records the
+     * author's intent and immediately re-applies the inert state, so no author
+     * value can transiently make the node focusable.
+     * @param {?string} value The author's new value, or null for removal.
+     */
+    authorSetTabIndex(value) {
+      this._throwIfDestroyed();
+      this._savedTabIndex = value;
+      this.ensureUntabbable();
+    }
+
+    /**
+     * Make the node untabbable and unfocusable while keeping the author's
+     * intent recorded. Idempotent: mediated re-application (e.g. ownership
+     * transfer) does not queue redundant mutation records.
+     */
     ensureUntabbable() {
       if (this.node.nodeType !== Node.ELEMENT_NODE) {
         return;
       }
       const element = /** @type {!HTMLElement} */ (this.node);
       if (matches.call(element, _focusableElementsString)) {
-        if (/** @type {!HTMLElement} */ (element).tabIndex === -1 &&
-            this.hasSavedTabIndex) {
-          return;
+        if (element.getAttribute('tabindex') !== '-1') {
+          writeAttribute(element, 'tabindex', '-1');
         }
-
-        if (element.hasAttribute('tabindex')) {
-          this._savedTabIndex = /** @type {!HTMLElement} */ (element).tabIndex;
-        }
-        element.setAttribute('tabindex', '-1');
-        if (element.nodeType === Node.ELEMENT_NODE) {
+        if (element.nodeType === Node.ELEMENT_NODE && !this._overrodeFocusMethod) {
           element.focus = function() {};
           this._overrodeFocusMethod = true;
         }
       } else if (element.hasAttribute('tabindex')) {
-        this._savedTabIndex = /** @type {!HTMLElement} */ (element).tabIndex;
-        element.removeAttribute('tabindex');
+        // A non-intrinsically-focusable element was only focusable because of
+        // the author's tabindex; removing it makes it unfocusable while inert.
+        writeAttribute(element, 'tabindex', null);
       }
     }
 
@@ -450,8 +818,8 @@
    * When an element becomes an inert root by having an `inert` attribute set and/or its `inert`
    * property set to `true`, the `setInert` method creates an `InertRoot` object for the element.
    * The `InertRoot` in turn registers itself as managing all of the element's focusable descendant
-   * nodes via the `register()` method. The `InertManager` ensures that a single `InertNode` instance
-   * is created for each such node, via the `_managedNodes` map.
+   * nodes via the `register()` method. The `InertManager` ensures that a single `InertNode`
+   * instance is created for each such node, via the `_managedNodes` map.
    */
   class InertManager {
     /**
@@ -506,8 +874,8 @@
         }
 
         const inertRoot = new InertRoot(root, this);
-        root.setAttribute('inert', '');
         this._inertRoots.set(root, inertRoot);
+        root.setAttribute('inert', '');
         // If not contained in the document, it must be in a shadowRoot.
         // Ensure inert styles are added there.
         if (!this._document.body.contains(root)) {
@@ -525,8 +893,11 @@
         }
 
         const inertRoot = this._inertRoots.get(root);
-        inertRoot.destructor();
+        // Capture pending author edits before the observer is disconnected;
+        // afterwards they would be dropped and stale snapshots restored.
+        inertRoot._flushPendingMutations();
         this._inertRoots.delete(root);
+        inertRoot.destructor();
         root.removeAttribute('inert');
       }
     }
@@ -541,6 +912,36 @@
     }
 
     /**
+     * Get the InertNode object corresponding to the given managed element, if any.
+     * @param {!Node} element
+     * @return {!InertNode|undefined}
+     */
+    getInertNode(element) {
+      return this._managedNodes.get(element);
+    }
+
+    /**
+     * An element just received a tabindex while inside an inert subtree but is
+     * not yet managed. Adopt it under every inert root whose composed subtree
+     * contains it, so it is immediately made unfocusable.
+     * @param {!Element} element
+     * @return {boolean} Whether the element was adopted by at least one root.
+     */
+    adoptNewlyFocusable(element) {
+      if (this._managedNodes.has(element)) {
+        return true;
+      }
+      let adopted = false;
+      this._inertRoots.forEach(function(inertRoot, rootElement) {
+        if (composedContains(rootElement, element)) {
+          inertRoot._manageNode(element);
+          adopted = true;
+        }
+      });
+      return adopted;
+    }
+
+    /**
      * Register the given InertRoot as managing the given node.
      * In the case where the node has a previously existing inert root, this inert root will
      * be added to its set of inert roots.
@@ -552,6 +953,11 @@
       let inertNode = this._managedNodes.get(node);
       if (inertNode !== undefined) { // node was already in an inert subtree
         inertNode.addInertRoot(inertRoot);
+        // The node may have just been adopted (subtree move, slot change) with
+        // an author value still on the DOM; the new owner enforces the inert
+        // state immediately rather than assuming a previous owner's writes
+        // are still in place.
+        inertNode.ensureUntabbable();
       } else {
         inertNode = new InertNode(node, inertRoot);
       }
@@ -576,12 +982,53 @@
         return null;
       }
 
+      // A childList removal can be transient: the node may have been re-added
+      // somewhere inside the same subtree in the same mutation batch. If this
+      // root is still alive and still contains the node, it keeps ownership.
+      if (!inertRoot._destroying &&
+          inertNode._inertRoots.has(inertRoot) &&
+          composedContains(inertRoot._rootElement, node)) {
+        return inertNode;
+      }
+
+      // The DOM may already have moved this node into another inert subtree
+      // (childList batch, open shadow root or slot reassignment) even if that
+      // root's observer has not run yet. Transfer ownership to every surviving
+      // root whose composed subtree now contains the node, so the old root
+      // never restores attributes the new root is still enforcing.
+      this._inertRoots.forEach(function(otherRoot, otherElement) {
+        if (otherRoot === inertRoot) {
+          return;
+        }
+        if (composedContains(otherElement, node) &&
+            !inertNode._inertRoots.has(otherRoot)) {
+          inertNode.addInertRoot(otherRoot);
+          otherRoot._managedNodes.add(inertNode);
+          // The new owner re-applies the inert state to the transferred node.
+          inertNode.ensureUntabbable();
+        }
+      });
+
       inertNode.removeInertRoot(inertRoot);
       if (inertNode.destroyed) {
         this._managedNodes.delete(node);
       }
 
       return inertNode;
+    }
+
+    /**
+     * An open shadow root was attached to `host`; any inert root whose
+     * composed subtree contains the host must start managing the new tree.
+     * @param {!HTMLElement} host
+     * @param {!ShadowRoot} shadowRoot
+     */
+    shadowRootAttached(host, shadowRoot) {
+      this._inertRoots.forEach(function(inertRoot, rootElement) {
+        if (composedContains(rootElement, host)) {
+          inertRoot._adoptShadowRoot(shadowRoot);
+        }
+      });
     }
 
     /**
@@ -606,6 +1053,9 @@
     _watchForInert(records, self) {
       const _this = this;
       records.forEach(function(record) {
+        if (record.__inertMuted) {
+          return;
+        }
         switch (record.type) {
         case 'childList':
           slice.call(record.addedNodes).forEach(function(node) {
@@ -632,6 +1082,28 @@
         }
       }, this);
     }
+  }
+
+  /**
+   * Whether `ancestor` contains `node` in the composed tree, crossing open
+   * shadow boundaries via the shadow host chain.
+   * @param {!Node} ancestor
+   * @param {!Node} node
+   * @return {boolean}
+   */
+  function composedContains(ancestor, node) {
+    let current = node;
+    while (current) {
+      if (current === ancestor) {
+        return true;
+      }
+      if (current.nodeType === Node.DOCUMENT_FRAGMENT_NODE && current.host) {
+        current = current.host;
+      } else {
+        current = current.parentNode;
+      }
+    }
+    return false;
   }
 
   /**
@@ -724,7 +1196,22 @@
   if (!HTMLElement.prototype.hasOwnProperty('inert')) {
     /** @type {!InertManager} */
     const inertManager = new InertManager(document);
-    
+    _activeManager = inertManager;
+
+    // Open shadow roots attached inside an inert subtree must be observed too.
+    const nativeAttachShadow = Element.prototype.attachShadow;
+    if (nativeAttachShadow) {
+      Element.prototype.attachShadow = function(options) {
+        const shadowRoot = nativeAttachShadow.call(this, options);
+        if (!options || options.mode === 'open') {
+          if (_activeManager) {
+            _activeManager.shadowRootAttached(this, shadowRoot);
+          }
+        }
+        return shadowRoot;
+      };
+    }
+
     Object.defineProperty(HTMLElement.prototype, 'inert', {
       enumerable: true,
       /** @this {!HTMLElement} */
