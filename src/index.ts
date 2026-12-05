@@ -35,6 +35,12 @@ import {
 } from "./utils/dates";
 
 import { tokenRegex, monthToStr } from "./utils/formatting";
+import {
+  resolveDisplayCalendar,
+  formatDisplayDate as formatDisplayDateWithAdapter,
+  gregorianCalendar,
+  type DisplayDateParts,
+} from "./utils/calendars";
 
 import "./utils/polyfills";
 
@@ -52,6 +58,13 @@ function FlatpickrInstance(
     l10n: English,
   } as Instance;
   self.parseDate = createDateParser({ config: self.config, l10n: self.l10n });
+
+  // The display-calendar adapter only translates presentation/input interpretation;
+  // all date state stays local Gregorian civil days. Defaults to Gregorian so
+  // behaviour is identical unless `displayCalendar` opts into another calendar.
+  self.displayCalendar = gregorianCalendar;
+  self.formatDisplayDate = (dateObj: Date, frmt: string): string =>
+    formatDisplayDateWithAdapter(self.displayCalendar, dateObj, frmt);
 
   self._handlers = [];
   self.pluginElements = [];
@@ -81,12 +94,122 @@ function FlatpickrInstance(
   function setupHelperFunctions() {
     self.utils = {
       getDaysInMonth(month = self.currentMonth, yr = self.currentYear) {
-        if (month === 1 && ((yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0))
-          return 29;
-
-        return self.l10n.daysInMonth[month];
+        // `currentYear/currentMonth` hold DISPLAY-calendar coordinates once a
+        // non-Gregorian adapter is active; the adapter owns month lengths
+        // (12/13 months, real Adar I/II ordering).
+        return self.displayCalendar.daysInMonth(yr, month);
       },
     };
+  }
+
+  /**
+   * Resolves the configured `displayCalendar` option to an adapter instance.
+   * Called once during init and again from the `displayCalendar` `set()`
+   * callback when the calendar is switched at runtime.
+   */
+  function setupDisplayCalendar() {
+    self.displayCalendar = resolveDisplayCalendar(self.config.displayCalendar);
+  }
+
+  /** Display coordinates of the primary (first) panel currently shown. */
+  function currentViewParts(): DisplayDateParts {
+    return {
+      year: self.currentYear,
+      month: self.currentMonth,
+      day: 1,
+    };
+  }
+
+  /** Absolute Gregorian midnight Date of the primary panel's first day. */
+  function viewFirstDate(parts: DisplayDateParts = currentViewParts()): Date {
+    return self.displayCalendar.toGregorian({ ...parts, day: 1 });
+  }
+
+  /**
+   * Points the view state at the display-calendar month containing an absolute
+   * Gregorian Date. `currentYear/currentMonth` are display coordinates from
+   * here on (they coincide with Gregorian coordinates for the default adapter).
+   */
+  function syncViewFromDate(date: Date) {
+    const parts = self.displayCalendar.fromGregorian(date);
+    self.currentYear = parts.year;
+    self.currentMonth = parts.month;
+  }
+
+  /** Inclusive absolute Gregorian day range covered by a display month. */
+  function displayMonthRange(year: number, month: number) {
+    const info = self.displayCalendar.monthInfo(year, month);
+    const start = new Date(
+      info.firstDay.getFullYear(),
+      info.firstDay.getMonth(),
+      info.firstDay.getDate()
+    );
+    const end = new Date(
+      info.firstDay.getFullYear(),
+      info.firstDay.getMonth(),
+      info.firstDay.getDate() + info.daysInMonth - 1
+    );
+    return { start, end };
+  }
+
+  /** Human-readable month label for a display month (l10n for Gregorian). */
+  function monthLabel(year: number, month: number, shorthand = false): string {
+    if (self.displayCalendar.id !== "gregorian") {
+      const info = self.displayCalendar.monthInfo(year, month);
+      return shorthand ? info.nameShort : info.nameLong;
+    }
+    return monthToStr(month, shorthand, self.l10n);
+  }
+
+  /**
+   * Commits text typed into the visible input. With a non-Gregorian display
+   * calendar the text is interpreted as that calendar's numeric
+   * `YYYY-M-D` (1-based month ordinal in canonical order). Illegal calendar
+   * dates are rejected loudly and the input is restored to the last valid
+   * value instead of being normalised through Date overflow.
+   */
+  function commitVisibleInput(triggerChange: boolean) {
+    const text = (self._input.value || "").trim();
+
+    if (text === "") {
+      self.clear(triggerChange);
+      return;
+    }
+
+    if (self.displayCalendar.id !== "gregorian") {
+      const parts = self.displayCalendar.parseNumericText(text);
+
+      if (!parts || !self.displayCalendar.isValid(parts)) {
+        self.config.errorHandler(
+          new Error(
+            `Invalid ${self.displayCalendar.label} calendar date: ${text} ` +
+              "(expected numeric Y-M-D with a real month/day)"
+          )
+        );
+        updateValue(false); // revert to the current valid display value
+        return;
+      }
+
+      const absoluteDate = self.displayCalendar.toGregorian(parts);
+
+      if (!self.isEnabled(absoluteDate, true)) {
+        self.config.errorHandler(
+          new Error(`Date is disabled or outside min/max: ${text}`)
+        );
+        updateValue(false);
+        return;
+      }
+
+      // Hand the absolute Gregorian day to the regular pipeline; the submit
+      // input keeps `dateFormat` (YYYY-MM-DD) regardless of display calendar.
+      self.setDate(absoluteDate, triggerChange, self.config.dateFormat);
+      return;
+    }
+
+    const format = self.config.altInput
+      ? self.config.altFormat
+      : self.config.dateFormat;
+    self.setDate(self._input.value, triggerChange, format);
   }
 
   function init() {
@@ -94,6 +217,7 @@ function FlatpickrInstance(
     self.isOpen = false;
 
     parseConfig();
+    setupDisplayCalendar();
     setupLocale();
     setupInputs();
     setupDates();
@@ -514,8 +638,9 @@ function FlatpickrInstance(
 
     try {
       if (jumpTo !== undefined) {
-        self.currentYear = jumpTo.getFullYear();
-        self.currentMonth = jumpTo.getMonth();
+        // jumpTo is an absolute Gregorian day; express the view in the active
+        // display calendar (never feed display numbers into the Date ctor).
+        syncViewFromDate(jumpTo);
       }
     } catch (e) {
       /* istanbul ignore next */
@@ -578,6 +703,10 @@ function FlatpickrInstance(
       "flatpickr-calendar"
     );
     self.calendarContainer.tabIndex = -1;
+    self.calendarContainer.dataset.displayCalendar = self.displayCalendar.id;
+    self.calendarContainer.classList.add(
+      `display-calendar-${self.displayCalendar.id}`
+    );
 
     if (!self.config.noCalendar) {
       fragment.appendChild(buildMonthNav());
@@ -680,20 +809,26 @@ function FlatpickrInstance(
     className: string,
     date: Date,
     _dayNumber: number,
-    i: number
+    i: number,
+    panelIndex = 0
   ) {
     const dateIsEnabled = isEnabled(date, true),
       dayElement = createElement<DayElement>(
         "span",
         className,
-        date.getDate().toString()
+        // The visible numeral belongs to the display calendar; `date` stays
+        // the absolute local Gregorian day used for every comparison.
+        self.displayCalendar.fromGregorian(date).day.toString()
       );
 
     dayElement.dateObj = date;
     dayElement.$i = i;
+    dayElement.$panel = panelIndex;
     dayElement.setAttribute(
       "aria-label",
-      self.formatDate(date, self.config.ariaDateFormat)
+      self.displayCalendar.id === "gregorian"
+        ? self.formatDate(date, self.config.ariaDateFormat)
+        : self.formatDisplayDate(date, self.config.ariaDateFormat)
     );
 
     if (
@@ -779,21 +914,20 @@ function FlatpickrInstance(
   }
 
   function getNextAvailableDay(current: DayElement, delta: number) {
-    const givenMonth =
-      current.className.indexOf("Month") === -1
-        ? current.dateObj.getMonth()
-        : self.currentMonth;
+    // The cell's panel index is assigned at build time and is calendar-safe;
+    // `dateObj.getMonth()` is Gregorian and cannot locate Hebrew panels.
+    const currentPanel = current.$panel ?? 0;
     const endMonth = delta > 0 ? self.config.showMonths : -1;
     const loopDelta = delta > 0 ? 1 : -1;
 
     for (
-      let m = givenMonth - self.currentMonth;
+      let m = currentPanel;
       m != endMonth;
       m += loopDelta
     ) {
       const month = (self.daysContainer as HTMLDivElement).children[m];
       const startIndex =
-        givenMonth - self.currentMonth === m
+        currentPanel === m
           ? current.$i + delta
           : delta < 0
           ? month.children.length - 1
@@ -844,66 +978,69 @@ function FlatpickrInstance(
     }
   }
 
-  function buildMonthDays(year: number, month: number) {
+  function buildMonthDays(year: number, month: number, panelIndex = 0) {
+    const adapter = self.displayCalendar;
+    const current = adapter.monthInfo(year, month);
+
+    // Weekday offset of the display month's first day, relative to the
+    // locale's first day of week (0 = Sunday for the default/ Hebrew locale).
     const firstOfMonth =
-      (new Date(year, month, 1).getDay() - self.l10n.firstDayOfWeek + 7) % 7;
+      (current.firstDay.getDay() - self.l10n.firstDayOfWeek + 7) % 7;
 
-    const prevMonthDays = self.utils.getDaysInMonth(
-      (month - 1 + 12) % 12,
-      year
-    );
-
-    const daysInMonth = self.utils.getDaysInMonth(month, year),
-      days = window.document.createDocumentFragment(),
+    const daysInMonth = current.daysInMonth;
+    const days = window.document.createDocumentFragment(),
       isMultiMonth = self.config.showMonths > 1,
       prevMonthDayClass = isMultiMonth ? "prevMonthDay hidden" : "prevMonthDay",
       nextMonthDayClass = isMultiMonth ? "nextMonthDay hidden" : "nextMonthDay";
 
-    let dayNumber = prevMonthDays + 1 - firstOfMonth,
-      dayIndex = 0;
+    let dayIndex = 0;
 
-    // prepend days from the ending of previous month
-    for (; dayNumber <= prevMonthDays; dayNumber++, dayIndex++) {
+    // Every cell carries its ABSOLUTE Gregorian date; the adapter only decides
+    // which display month/day label it gets and where it sits in the grid.
+    const appendCell = (date: Date, className: string) => {
       days.appendChild(
         createDay(
-          `flatpickr-day ${prevMonthDayClass}`,
-          new Date(year, month - 1, dayNumber),
-          dayNumber,
-          dayIndex
+          className,
+          date,
+          adapter.fromGregorian(date).day,
+          dayIndex,
+          panelIndex
         )
       );
+      dayIndex++;
+    };
+
+    const monthFirst = current.firstDay;
+    const at = (offsetDays: number) =>
+      new Date(
+        monthFirst.getFullYear(),
+        monthFirst.getMonth(),
+        monthFirst.getDate() + offsetDays
+      );
+
+    // prepend days from the ending of the previous DISPLAY month (real month
+    // order: e.g. Adar II's tail before Nisan, or Elul's tail before Tishri)
+    for (let lead = firstOfMonth; lead > 0; lead--) {
+      appendCell(at(-lead), `flatpickr-day ${prevMonthDayClass}`);
     }
 
-    // Start at 1 since there is no 0th day
-    for (dayNumber = 1; dayNumber <= daysInMonth; dayNumber++, dayIndex++) {
-      days.appendChild(
-        createDay(
-          "flatpickr-day",
-          new Date(year, month, dayNumber),
-          dayNumber,
-          dayIndex
-        )
+    // current display month, day 1..daysInMonth
+    for (let dayNumber = 0; dayNumber < daysInMonth; dayNumber++) {
+      appendCell(at(dayNumber), "flatpickr-day");
+    }
+
+    // append days from the next display month. Single-panel grids always fill
+    // 42 cells (6 rows); multi-panel panels stop at the end of the week.
+    const trailingCount = isMultiMonth
+      ? (7 - ((firstOfMonth + daysInMonth) % 7)) % 7
+      : 42 - firstOfMonth - daysInMonth;
+
+    for (let trail = 0; trail < trailingCount; trail++) {
+      appendCell(
+        at(daysInMonth + trail),
+        `flatpickr-day ${nextMonthDayClass}`
       );
     }
-
-    // append days from the next month
-    for (
-      let dayNum = daysInMonth + 1;
-      dayNum <= 42 - firstOfMonth &&
-      (self.config.showMonths === 1 || dayIndex % 7 !== 0);
-      dayNum++, dayIndex++
-    ) {
-      days.appendChild(
-        createDay(
-          `flatpickr-day ${nextMonthDayClass}`,
-          new Date(year, month + 1, dayNum % daysInMonth),
-          dayNum,
-          dayIndex
-        )
-      );
-    }
-
-    //updateNavigationCurrentMonth();
 
     const dayContainer = createElement<HTMLDivElement>("div", "dayContainer");
     dayContainer.appendChild(days);
@@ -923,11 +1060,14 @@ function FlatpickrInstance(
 
     const frag = document.createDocumentFragment();
 
+    // The right-side panels expand CONTINUOUSLY in the active display
+    // calendar: each panel is the next adapter month after the primary view,
+    // so a Hebrew strip walks Adar I -> Adar II -> Nisan (and crosses the
+    // Hebrew year boundary) instead of adding Gregorian months.
     for (let i = 0; i < self.config.showMonths; i++) {
-      const d = new Date(self.currentYear, self.currentMonth, 1);
-      d.setMonth(self.currentMonth + i);
+      const target = self.displayCalendar.addMonths(currentViewParts(), i);
 
-      frag.appendChild(buildMonthDays(d.getFullYear(), d.getMonth()));
+      frag.appendChild(buildMonthDays(target.year, target.month, i));
     }
 
     self.daysContainer.appendChild(frag);
@@ -946,18 +1086,20 @@ function FlatpickrInstance(
       return;
 
     const shouldBuildMonth = function (month: number): boolean {
+      const range = displayMonthRange(self.currentYear, month);
+
+      // Keep only display months that actually intersect the configured
+      // Gregorian min/max day bounds.
       if (
         self.config.minDate !== undefined &&
-        self.currentYear === self.config.minDate.getFullYear() &&
-        month < self.config.minDate.getMonth()
+        compareDates(range.end, self.config.minDate, true) < 0
       ) {
         return false;
       }
 
       return !(
         self.config.maxDate !== undefined &&
-        self.currentYear === self.config.maxDate.getFullYear() &&
-        month > self.config.maxDate.getMonth()
+        compareDates(range.start, self.config.maxDate, true) > 0
       );
     };
 
@@ -965,7 +1107,9 @@ function FlatpickrInstance(
 
     self.monthsDropdownContainer.innerHTML = "";
 
-    for (let i = 0; i < 12; i++) {
+    const monthCount = self.displayCalendar.monthsInYear(self.currentYear);
+
+    for (let i = 0; i < monthCount; i++) {
       if (!shouldBuildMonth(i)) continue;
 
       const month = createElement<HTMLOptionElement>(
@@ -973,11 +1117,13 @@ function FlatpickrInstance(
         "flatpickr-monthDropdown-month"
       );
 
-      month.value = new Date(self.currentYear, i).getMonth().toString();
-      month.textContent = monthToStr(
+      // Option value is the zero-based display month ordinal used by
+      // changeMonth()/the adapter (Adar I=5, Adar II=6 in Hebrew leap years).
+      month.value = i.toString();
+      month.textContent = monthLabel(
+        self.currentYear,
         i,
-        self.config.shorthandCurrentMonth,
-        self.l10n
+        self.config.shorthandCurrentMonth
       );
       month.tabIndex = -1;
 
@@ -1035,19 +1181,20 @@ function FlatpickrInstance(
     if (self.config.minDate) {
       yearElement.setAttribute(
         "min",
-        self.config.minDate.getFullYear().toString()
+        self.displayCalendar.fromGregorian(self.config.minDate).year.toString()
       );
     }
 
     if (self.config.maxDate) {
       yearElement.setAttribute(
         "max",
-        self.config.maxDate.getFullYear().toString()
+        self.displayCalendar.fromGregorian(self.config.maxDate).year.toString()
       );
 
       yearElement.disabled =
         !!self.config.minDate &&
-        self.config.minDate.getFullYear() === self.config.maxDate.getFullYear();
+        self.displayCalendar.fromGregorian(self.config.minDate).year ===
+          self.displayCalendar.fromGregorian(self.config.maxDate).year;
     }
 
     const currentMonth = createElement<HTMLDivElement>(
@@ -1314,12 +1461,15 @@ function FlatpickrInstance(
     )
       return;
 
-    self.currentMonth += delta;
+    // Advance through the display calendar's real month sequence (12 or 13
+    // months; Hebrew leap years cross Adar I -> Adar II and the year boundary).
+    const next = self.displayCalendar.addMonths(currentViewParts(), delta);
+    const yearChanged = next.year !== self.currentYear;
 
-    if (self.currentMonth < 0 || self.currentMonth > 11) {
-      self.currentYear += self.currentMonth > 11 ? 1 : -1;
-      self.currentMonth = (self.currentMonth + 12) % 12;
+    self.currentYear = next.year;
+    self.currentMonth = next.month;
 
+    if (yearChanged) {
       triggerEvent("onYearChange");
       buildMonthSwitch();
     }
@@ -1340,8 +1490,7 @@ function FlatpickrInstance(
     self.selectedDates = [];
     self.latestSelectedDateObj = undefined;
     if (toInitial === true) {
-      self.currentYear = self._initialDate.getFullYear();
-      self.currentMonth = self._initialDate.getMonth();
+      syncViewFromDate(self._initialDate);
     }
 
     if (self.config.enableTime === true) {
@@ -1478,13 +1627,7 @@ function FlatpickrInstance(
 
       if (lostFocus && isIgnored) {
         if (self.config.allowInput) {
-          self.setDate(
-            self._input.value,
-            false,
-            self.config.altInput
-              ? self.config.altFormat
-              : self.config.dateFormat
-          );
+          commitVisibleInput(false);
         }
 
         if (
@@ -1510,34 +1653,58 @@ function FlatpickrInstance(
   }
 
   function changeYear(newYear: number) {
+    if (!newYear || !Number.isFinite(newYear)) return;
+
+    const targetYear = Math.trunc(newYear);
+    const monthCount = self.displayCalendar.monthsInYear(targetYear);
+
+    // Year-level bounds expressed as the absolute Gregorian extent of the
+    // display year (for Hebrew: Tishri 1 through the end of Elul, which may
+    // straddle two Gregorian years).
+    const yearStart = viewFirstDate({ year: targetYear, month: 0, day: 1 });
+    const yearEnd = displayMonthRange(targetYear, monthCount - 1).end;
+
     if (
-      !newYear ||
-      (self.config.minDate && newYear < self.config.minDate.getFullYear()) ||
-      (self.config.maxDate && newYear > self.config.maxDate.getFullYear())
+      (self.config.minDate &&
+        compareDates(yearEnd, self.config.minDate, true) < 0) ||
+      (self.config.maxDate &&
+        compareDates(yearStart, self.config.maxDate, true) > 0)
     )
       return;
 
-    const newYearNum = newYear,
-      isNewYear = self.currentYear !== newYearNum;
+    const isNewYear = self.currentYear !== targetYear;
 
-    self.currentYear = newYearNum || self.currentYear;
+    self.currentYear = targetYear;
 
-    if (
-      self.config.maxDate &&
-      self.currentYear === self.config.maxDate.getFullYear()
-    ) {
-      self.currentMonth = Math.min(
-        self.config.maxDate.getMonth(),
-        self.currentMonth
-      );
-    } else if (
-      self.config.minDate &&
-      self.currentYear === self.config.minDate.getFullYear()
-    ) {
-      self.currentMonth = Math.max(
-        self.config.minDate.getMonth(),
-        self.currentMonth
-      );
+    // Preserve the month ordinal when the target year contains it; a common
+    // Hebrew year has only 12 months (no Adar II at index 6..12 shifts).
+    self.currentMonth = Math.min(self.currentMonth, monthCount - 1);
+
+    // Clamp the view into the min/max boundary months via absolute day ranges.
+    if (self.config.maxDate) {
+      while (
+        self.currentMonth > 0 &&
+        compareDates(
+          displayMonthRange(self.currentYear, self.currentMonth).start,
+          self.config.maxDate,
+          true
+        ) > 0
+      ) {
+        self.currentMonth--;
+      }
+    }
+
+    if (self.config.minDate) {
+      while (
+        self.currentMonth < monthCount - 1 &&
+        compareDates(
+          displayMonthRange(self.currentYear, self.currentMonth).end,
+          self.config.minDate,
+          true
+        ) < 0
+      ) {
+        self.currentMonth++;
+      }
     }
 
     if (isNewYear) {
@@ -1629,13 +1796,7 @@ function FlatpickrInstance(
       valueChanged &&
       !(e.relatedTarget && isCalendarElem(e.relatedTarget as HTMLElement))
     ) {
-      self.setDate(
-        self._input.value,
-        true,
-        e.target === self.altInput
-          ? self.config.altFormat
-          : self.config.dateFormat
-      );
+      commitVisibleInput(true);
     }
   }
 
@@ -1661,13 +1822,7 @@ function FlatpickrInstance(
 
     if (e.keyCode === 13 && isInput) {
       if (allowInput) {
-        self.setDate(
-          self._input.value,
-          true,
-          eventTarget === self.altInput
-            ? self.config.altFormat
-            : self.config.dateFormat
-        );
+        commitVisibleInput(true);
         self.close();
         return (eventTarget as HTMLElement).blur();
       } else {
@@ -1979,13 +2134,15 @@ function FlatpickrInstance(
         redraw();
 
         if (dateObj !== undefined)
-          self.currentYearElement[type] = dateObj.getFullYear().toString();
+          self.currentYearElement[type] =
+            self.displayCalendar.fromGregorian(dateObj).year.toString();
         else self.currentYearElement.removeAttribute(type);
 
         self.currentYearElement.disabled =
           !!inverseDateObj &&
           dateObj !== undefined &&
-          inverseDateObj.getFullYear() === dateObj.getFullYear();
+          self.displayCalendar.fromGregorian(inverseDateObj).year ===
+            self.displayCalendar.fromGregorian(dateObj).year;
       }
     };
   }
@@ -2336,11 +2493,21 @@ function FlatpickrInstance(
       target.dateObj.getTime()
     ));
 
+    // Decide whether the clicked cell belongs to a display month outside the
+    // currently rendered strip (e.g. an overflow day from an adjacent Hebrew
+    // month). Coordinates are display-calendar parts, never Gregorian months.
+    const selectedParts = self.displayCalendar.fromGregorian(selectedDate);
+    let isInRenderedStrip = false;
+    for (let i = 0; i < self.config.showMonths; i++) {
+      const panel = self.displayCalendar.addMonths(currentViewParts(), i);
+      if (panel.year === selectedParts.year && panel.month === selectedParts.month) {
+        isInRenderedStrip = true;
+        break;
+      }
+    }
+
     const shouldChangeMonth =
-      (selectedDate.getMonth() < self.currentMonth ||
-        selectedDate.getMonth() >
-          self.currentMonth + self.config.showMonths - 1) &&
-      self.config.mode !== "range";
+      !isInRenderedStrip && self.config.mode !== "range";
 
     self.selectedDateElem = target;
 
@@ -2365,9 +2532,9 @@ function FlatpickrInstance(
     setHoursFromInputs();
 
     if (shouldChangeMonth) {
-      const isNewYear = self.currentYear !== selectedDate.getFullYear();
-      self.currentYear = selectedDate.getFullYear();
-      self.currentMonth = selectedDate.getMonth();
+      const isNewYear = self.currentYear !== selectedParts.year;
+      self.currentYear = selectedParts.year;
+      self.currentMonth = selectedParts.month;
 
       if (isNewYear) {
         triggerEvent("onYearChange");
@@ -2413,8 +2580,40 @@ function FlatpickrInstance(
     triggerChange();
   }
 
+  /**
+   * Runtime `displayCalendar` switch.
+   *
+   * Switching only changes the adapter used for presentation and manual input
+   * interpretation. The already-selected absolute Dates in `selectedDates` are
+   * never touched, and this callback never fires `onChange` (the surrounding
+   * `set()` only redraws and refreshes values / `onValueUpdate`).
+   *
+   * The view is re-anchored to the SAME absolute Gregorian month start that was
+   * displayed under the previous adapter, so the strip shows the same days in
+   * the new calendar (e.g. the Gregorian days of Kislev flip to their
+   * Gregorian-month expression without any date moving).
+   */
+  function switchDisplayCalendar() {
+    // Anchor to the absolute month start currently shown under the old adapter.
+    const anchor = viewFirstDate();
+
+    self.displayCalendar = resolveDisplayCalendar(self.config.displayCalendar);
+
+    // Re-express the same absolute month in the new calendar coordinates.
+    syncViewFromDate(anchor);
+
+    // Keep the calendar root identifiable for styling and tests.
+    if (self.calendarContainer !== undefined) {
+      self.calendarContainer.dataset.displayCalendar = self.displayCalendar.id;
+      self.calendarContainer.classList.add(
+        `display-calendar-${self.displayCalendar.id}`
+      );
+    }
+  }
+
   const CALLBACKS: { [k in keyof Options]: Function[] } = {
     locale: [setupLocale, updateWeekdays],
+    displayCalendar: [switchDisplayCalendar],
     showMonths: [buildMonths, setCalendarWidth, buildWeekdays],
     minDate: [jumpToDate],
     maxDate: [jumpToDate],
@@ -2587,8 +2786,9 @@ function FlatpickrInstance(
         ? self.config.maxDate
         : self.now;
 
-    self.currentYear = self._initialDate.getFullYear();
-    self.currentMonth = self._initialDate.getMonth();
+    // View coordinates are expressed in the active display calendar; the
+    // initial absolute day comes from the selected date / minDate / now.
+    syncViewFromDate(self._initialDate);
 
     if (self.selectedDates.length > 0)
       self.latestSelectedDateObj = self.selectedDates[0];
@@ -2777,46 +2977,63 @@ function FlatpickrInstance(
     if (self.config.noCalendar || self.isMobile || !self.monthNav) return;
 
     self.yearElements.forEach((yearElement, i) => {
-      const d = new Date(self.currentYear, self.currentMonth, 1);
-      d.setMonth(self.currentMonth + i);
+      // Each nav header corresponds to panel i in the continuous display strip.
+      const target = self.displayCalendar.addMonths(currentViewParts(), i);
 
       if (
         self.config.showMonths > 1 ||
         self.config.monthSelectorType === "static"
       ) {
         self.monthElements[i].textContent =
-          monthToStr(
-            d.getMonth(),
-            self.config.shorthandCurrentMonth,
-            self.l10n
+          monthLabel(
+            target.year,
+            target.month,
+            self.config.shorthandCurrentMonth
           ) + " ";
       } else {
-        self.monthsDropdownContainer.value = d.getMonth().toString();
+        self.monthsDropdownContainer.value = target.month.toString();
       }
 
-      yearElement.value = d.getFullYear().toString();
+      yearElement.value = target.year.toString();
     });
+
+    // Arrow availability comes from the absolute Gregorian ranges of the
+    // neighbouring DISPLAY months. This stays exact when a Hebrew month
+    // straddles two Gregorian months or the Hebrew year boundary.
+    const prevView = self.displayCalendar.addMonths(currentViewParts(), -1);
+    const nextView = self.displayCalendar.addMonths(currentViewParts(), 1);
+    const prevRange = displayMonthRange(prevView.year, prevView.month);
+    const nextRange = displayMonthRange(nextView.year, nextView.month);
 
     self._hidePrevMonthArrow =
       self.config.minDate !== undefined &&
-      (self.currentYear === self.config.minDate.getFullYear()
-        ? self.currentMonth <= self.config.minDate.getMonth()
-        : self.currentYear < self.config.minDate.getFullYear());
+      compareDates(prevRange.end, self.config.minDate, true) < 0;
 
     self._hideNextMonthArrow =
       self.config.maxDate !== undefined &&
-      (self.currentYear === self.config.maxDate.getFullYear()
-        ? self.currentMonth + 1 > self.config.maxDate.getMonth()
-        : self.currentYear > self.config.maxDate.getFullYear());
+      compareDates(nextRange.start, self.config.maxDate, true) > 0;
   }
 
-  function getDateStr(specificFormat?: string) {
+  function getDateStr(specificFormat?: string, useAdapterFormatter?: boolean) {
+    const isAltField = self.config.altInput && self.altInput !== undefined;
     const format =
       specificFormat ||
-      (self.config.altInput ? self.config.altFormat : self.config.dateFormat);
+      (isAltField ? self.config.altFormat : self.config.dateFormat);
+
+    // The adapter formatter is only used for the visible (alt) field while a
+    // non-Gregorian calendar is active. The submit input always formats with
+    // the native Gregorian token formatter (YYYY-MM-DD).
+    const useAdapter =
+      useAdapterFormatter ??
+      (isAltField && self.displayCalendar.id !== "gregorian");
+
+    const formatOne = (dObj: Date) =>
+      useAdapter
+        ? self.formatDisplayDate(dObj, format)
+        : self.formatDate(dObj, format);
 
     return self.selectedDates
-      .map((dObj) => self.formatDate(dObj, format))
+      .map((dObj) => formatOne(dObj))
       .filter(
         (d, i, arr) =>
           self.config.mode !== "range" ||
@@ -2841,10 +3058,15 @@ function FlatpickrInstance(
           : "";
     }
 
-    self.input.value = getDateStr(self.config.dateFormat);
+    // Original/submit input: always Gregorian `dateFormat` (default Y-m-d).
+    self.input.value = getDateStr(self.config.dateFormat, false);
 
     if (self.altInput !== undefined) {
-      self.altInput.value = getDateStr(self.config.altFormat);
+      // Visible alt input: display-calendar formatting when Hebrew is active.
+      self.altInput.value = getDateStr(
+        self.config.altFormat,
+        self.displayCalendar.id !== "gregorian"
+      );
     }
 
     if (triggerChange !== false) triggerEvent("onValueUpdate");

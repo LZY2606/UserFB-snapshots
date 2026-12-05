@@ -2,6 +2,7 @@ import { DateOption, Options, ParsedOptions } from "./options";
 import { Locale, CustomLocale, key as LocaleKey } from "./locale";
 
 import { RevFormat, Formats, TokenRegex } from "../utils/formatting";
+import type { DisplayCalendarAdapter } from "../utils/calendars";
 
 export interface Elements {
   element: HTMLElement;
@@ -74,6 +75,9 @@ export type Instance = Elements &
     loadedPlugins: string[];
     l10n: Locale;
 
+    /** Resolved display-calendar adapter (Gregorian by default, Hebrew opt-in). */
+    displayCalendar: DisplayCalendarAdapter;
+
     currentYear: number;
     currentMonth: number;
 
@@ -117,6 +121,8 @@ export type Instance = Elements &
       timeless?: boolean
     ) => Date | undefined;
     formatDate: (dateObj: Date, frmt: string) => string;
+    /** Formats an absolute Gregorian Date through the active displayCalendar adapter. */
+    formatDisplayDate: (dateObj: Date, frmt: string) => string;
 
     // Internals
 
@@ -169,4 +175,9 @@ export interface FlatpickrFn {
   compareDates: (date1: Date, date2: Date, timeless?: boolean) => number;
 }
 
-export type DayElement = HTMLSpanElement & { dateObj: Date; $i: number };
+export type DayElement = HTMLSpanElement & {
+  dateObj: Date;
+  $i: number;
+  /** Index of the multi-month panel (0-based) this cell belongs to. */
+  $panel?: number;
+};

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>flatpickr displayCalendar · Gregorian submit / Hebrew display</title>
+  <link rel="stylesheet" href="./flatpickr.css" />
+  <style>
+    :root { --ink:#1f2937; --muted:#6b7280; --accent:#2563eb; --ok:#047857; --bad:#b91c1c; --line:#e5e7eb; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; color:var(--ink); background:#f8fafc; }
+    header { padding:28px 24px 16px; max-width:1080px; margin:0 auto; }
+    h1 { font-size:22px; margin:0 0 6px; }
+    .sub { color:var(--muted); margin:0; max-width:860px; }
+    main { max-width:1080px; margin:0 auto; padding:0 24px 64px; display:grid; gap:20px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px 22px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+    .card h2 { font-size:16px; margin:0 0 4px; }
+    .card p.hint { color:var(--muted); margin:0 0 14px; font-size:13px; }
+    .row { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
+    .field { display:flex; flex-direction:column; gap:6px; }
+    .field label { font-size:12px; color:var(--muted); font-weight:600; letter-spacing:.02em; }
+    .field input[type=text] { padding:9px 12px; border:1px solid #d1d5db; border-radius:8px; font-size:15px; min-width:240px; }
+    .switch { display:inline-flex; border:1px solid #d1d5db; border-radius:10px; overflow:hidden; }
+    .switch button { appearance:none; border:0; background:#fff; padding:9px 16px; font-size:14px; cursor:pointer; color:var(--ink); }
+    .switch button + button { border-left:1px solid #d1d5db; }
+    .switch button[aria-pressed="true"] { background:var(--accent); color:#fff; }
+    .readouts { margin-top:16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:10px; }
+    .readout { border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:#fbfdff; }
+    .readout .k { font-size:12px; color:var(--muted); font-weight:600; }
+    .readout .v { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:14px; word-break:break-all; }
+    .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+    .badge.hebrew { background:#fef3c7; color:#92400e; }
+    .badge.gregorian { background:#dbeafe; color:#1e40af; }
+    #result { margin-top:18px; padding:10px 14px; border-radius:8px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; background:#ecfdf5; color:var(--ok); border:1px solid #a7f3d0; white-space:pre-wrap; }
+    #result.fail { background:#fef2f2; color:var(--bad); border-color:#fecaca; }
+    details { margin-top:14px; }
+    summary { cursor:pointer; font-weight:600; font-size:13px; color:var(--accent); }
+    .note { font-size:12px; color:var(--muted); margin-top:8px; }
+    .fp-demo { min-height: 60px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>flatpickr <code>displayCalendar</code> 适配层 · Hebrew 显示 / Gregorian 提交</h1>
+    <p class="sub">
+      同一日期控件按 Hebrew 历法（本机 Intl 转换，含闰年 Adar I / Adar II 真实顺序）展示月份与数字日；
+      原输入框的提交值始终是本地公历民用日 <code>YYYY-MM-DD</code>。
+      切换历法只改变展示与手工输入解释，已选绝对日期不会移动，也不会额外触发 onChange。
+    </p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Range 两端跨历法切换（双面板连续展开）</h2>
+      <p class="hint">默认已选 2026-12-01 → 2026-12-15（公历），Hebrew 视图为 Kislev 21 → Tevet 5（5787 闰年）。点击右侧按钮切换历法，核对提交值与日期保持不变。</p>
+      <div class="row">
+        <div class="field fp-demo">
+          <label for="range-picker">可见输入（altInput，当前历法数字 Y-M-D）</label>
+          <input id="range-picker" name="range_dates" type="text" placeholder="当前历法 年-月-日" />
+        </div>
+        <div class="field">
+          <label>显示历法</label>
+          <div class="switch" role="group" aria-label="displayCalendar switch">
+            <button type="button" id="cal-hebrew" data-cal="hebrew" aria-pressed="true">Hebrew · עברי</button>
+            <button type="button" id="cal-gregorian" data-cal="gregorian" aria-pressed="false">Gregorian · 公历</button>
+          </div>
+        </div>
+      </div>
+      <div class="readouts">
+        <div class="readout">
+          <div class="k">公历提交值（原 input，name=range_dates，YYYY-MM-DD）</div>
+          <div class="v" id="submit-value">—</div>
+        </div>
+        <div class="readout">
+          <div class="k">可见 altInput 值（当前显示历法）</div>
+          <div class="v" id="alt-value">—</div>
+        </div>
+        <div class="readout">
+          <div class="k">当前历法标签</div>
+          <div class="v"><span id="calendar-label" class="badge hebrew">Hebrew</span></div>
+        </div>
+        <div class="readout">
+          <div class="k">已选绝对日期（Date 时间戳排序，不受切换影响）</div>
+          <div class="v" id="selected-value">—</div>
+        </div>
+      </div>
+      <div id="result" role="status">PENDING</div>
+    </section>
+
+    <section class="card">
+      <h2>单日期控件 · 手工输入当前历法数字</h2>
+      <p class="hint">allowInput：输入 <code>5787-07-06</code>（Adar II 第 6 日）回车应提交公历 <code>2027-03-15</code>；输入非法日期（如 <code>5787-06-31</code>，Adar I 只有 30 天）会被明确拒绝并还原，不会按 Date 溢出变成另一天。</p>
+      <div class="row">
+        <div class="field fp-demo">
+          <label for="single-picker">Single · Hebrew numeric input</label>
+          <input id="single-picker" name="single_date" type="text" />
+        </div>
+        <div class="field">
+          <label>公历提交值</label>
+          <div class="v" id="single-submit" style="font-family:ui-monospace,Menlo,monospace;">—</div>
+        </div>
+        <div class="field">
+          <label>onChange 次数</label>
+          <div class="v" id="single-changes" style="font-family:ui-monospace,Menlo,monospace;">0</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>公历禁选 / minDate / maxDate 映射核对</h2>
+      <p class="hint">禁用规则与边界均按公历民用日配置；Hebrew 面板上对应的日期单元格会带上 <code>flatpickr-disabled</code>。</p>
+      <div class="row">
+        <div class="field fp-demo">
+          <label for="disable-picker">Disable mapping demo</label>
+          <input id="disable-picker" name="disable_date" type="text" />
+        </div>
+        <div class="field">
+          <label>Mar 15 2027（= Adar II 6, 5787）状态</label>
+          <div class="v" id="disable-status" style="font-family:ui-monospace,Menlo,monospace;">—</div>
+        </div>
+      </div>
+      <details>
+        <summary>页面自检说明（browser.mjs / jsdom 会执行同一份断言脚本）</summary>
+        <p class="note">
+          本页加载 <code>./flatpickr.bundle.js</code>（由 src/ 经 task_support/fixtures/build-bundle.mjs 生成）
+          与 <code>./hebrew-page.js</code>。断言全部通过时 <code>#result</code> 输出
+          <code>HEBREW_PAGE_OK:&lt;断言数&gt;</code>；可用
+          <code>node task_support/browser.mjs task_support/fixtures/hebrew-calendar.html HEBREW_PAGE_OK</code>
+          在安装了 Chrome/Chromium 的宿主上运行真实 DOM 校验。
+        </p>
+      </details>
+    </section>
+  </main>
+
+  <script src="./flatpickr.bundle.js"></script>
+  <script src="./hebrew-page.js"></script>
+</body>
+</html>

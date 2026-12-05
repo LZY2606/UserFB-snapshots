@@ -1,5 +1,9 @@
 import { Instance } from "./instance";
 import { CustomLocale, key as LocaleKey, Locale } from "./locale";
+import type {
+  DisplayCalendarAdapter,
+  DisplayCalendarId,
+} from "../utils/calendars";
 
 export type DateOption = Date | string | number;
 export type DateRangeLimit<D = DateOption> = { from: D; to: D };
@@ -98,6 +102,26 @@ export interface BaseOptions {
     See https://chmln.github.io/flatpickr/formatting
   */
   dateFormat: string;
+
+  /*
+    Explicit display-calendar adapter layer.
+
+    - "gregorian" (default): the native Gregorian civil calendar, identical to
+      upstream flatpickr behaviour.
+    - "hebrew": month names, month counts (12 or 13 with Adar I/Adar II in
+      leap years), year and day numbers are rendered through the local Intl
+      Hebrew calendar. Navigation follows the real Hebrew month order and the
+      multi-month strip expands month-by-month in that calendar.
+    - A custom object implementing `DisplayCalendarAdapter` may be supplied for
+      additional calendars.
+
+    This option only changes presentation and the interpretation of manual
+    numeric input. Every stored/selected date, comparison, disable/enable rule,
+    minDate/maxDate and the value submitted by the original input continue to
+    use local Gregorian civil days (`dateFormat`, default `YYYY-MM-DD`).
+    Display year/month numbers are never passed to the `Date` constructor.
+  */
+  displayCalendar: DisplayCalendarId | DisplayCalendarAdapter;
 
   /* The initial selected date(s). */
   defaultDate: DateOption | DateOption[];
@@ -290,6 +314,8 @@ export interface ParsedOptions {
   closeOnSelect: boolean;
   conjunction: string;
   dateFormat: string;
+  /** Resolved display-calendar adapter (see `BaseOptions.displayCalendar`). */
+  displayCalendar: DisplayCalendarId | DisplayCalendarAdapter;
   defaultDate?: Date | Date[];
   defaultHour: number;
   defaultMinute: number;
@@ -357,6 +383,7 @@ export const defaults: ParsedOptions = {
   closeOnSelect: true,
   conjunction: ", ",
   dateFormat: "Y-m-d",
+  displayCalendar: "gregorian",
   defaultHour: 12,
   defaultMinute: 0,
   defaultSeconds: 0,
