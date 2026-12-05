@@ -1,0 +1,72 @@
+{
+  "records": [
+    {
+      "ref": "REC-01",
+      "purl": "pkg:generic/acme/libnet@1.4.2?channel=apt&arch=amd64"
+    },
+    {
+      "ref": "REC-02",
+      "purl": "pkg:generic/acme/libnet@1.4.2?arch=x86_64&channel=yum"
+    },
+    {
+      "ref": "REC-03",
+      "purl": "pkg:generic/acme/librange@0.9.0"
+    },
+    {
+      "ref": "REC-04",
+      "purl": "pkg:generic/acme/librange@1.0.0"
+    },
+    {
+      "ref": "REC-05",
+      "purl": "pkg:generic/acme/librange@1.9.9"
+    },
+    {
+      "ref": "REC-06",
+      "purl": "pkg:generic/acme/librange@2.0.0"
+    },
+    {
+      "ref": "REC-07",
+      "purl": "pkg:generic/acme/librange@2.0.1"
+    },
+    {
+      "ref": "REC-08",
+      "purl": "pkg:generic/acme/libfix@1.4.9?channel=apt"
+    },
+    {
+      "ref": "REC-09",
+      "purl": "pkg:generic/acme/libfix@1.5.0?channel=apt"
+    },
+    {
+      "ref": "REC-10",
+      "purl": "pkg:generic/acme/libfix@1.6.0?channel=apt"
+    },
+    {
+      "ref": "REC-11",
+      "purl": "pkg:generic/acme/libmixed@3.0.0?channel=apt"
+    },
+    {
+      "ref": "REC-12",
+      "purl": "pkg:generic/acme/libmixed@3.0.0?channel=yum"
+    },
+    {
+      "ref": "REC-13",
+      "purl": "pkg:generic/acme/libnoversion?channel=apt"
+    },
+    {
+      "ref": "REC-14",
+      "purl": "pkg:generic/acme/libveronly"
+    },
+    {
+      "ref": "REC-15",
+      "purl": "pkg:generic/ghost/nothing@9.9.9"
+    },
+    {
+      "ref": "REC-16",
+      "purl": "pkg:generic/acme/libcmp@1.10"
+    },
+    {
+      "ref": "REC-17",
+      "purl": "pkg:generic/acme/libdup@1.2.0?channel=apt&arch=amd64"
+    }
+  ]
+}

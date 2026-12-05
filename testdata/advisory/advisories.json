@@ -1,0 +1,211 @@
+{
+  "advisories": [
+    {
+      "id": "ADV-2026-009",
+      "purl": "pkg:generic/acme/libdup?arch=amd64&channel=apt",
+      "rules": [
+        {
+          "number": "R-DUP",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "qualifiers": [
+            { "key": "channel", "value": "apt" },
+            { "key": "arch", "value": "amd64" }
+          ],
+          "note": "duplicated feed row, qualifier order variant A"
+        },
+        {
+          "number": "R-SOLO",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "fixed_from": "1.3.0",
+          "note": "per-rule fix point"
+        },
+        {
+          "number": "R-DUP",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "qualifiers": [
+            { "key": "arch", "value": "amd64" },
+            { "key": "channel", "value": "apt" }
+          ],
+          "note": "duplicated feed row, qualifier order variant A"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-005",
+      "purl": "pkg:generic/acme/libmixed",
+      "rules": [
+        {
+          "number": "R-AND-FOLD",
+          "strategy": "ghost",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "qualifiers": [
+            { "key": "channel", "value": "apt" },
+            { "key": "arch", "value": "arm64" }
+          ],
+          "note": "AND fold: mismatch must win over missing data"
+        },
+        {
+          "number": "R-HIT-Q",
+          "qualifiers": [
+            { "key": "channel", "value": "apt" }
+          ],
+          "note": "qualifier-only rule that hits without any version comparison"
+        },
+        {
+          "number": "R-UNK-QUAL",
+          "qualifiers": [
+            { "key": "arch", "value": "arm64" }
+          ],
+          "note": "required qualifier absent from the installation purl"
+        },
+        {
+          "number": "R-UNK-STRAT",
+          "strategy": "ghost",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "note": "references a comparator strategy the caller never registers"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-001",
+      "purl": "pkg:generic/acme/libnet?Arch=amd64&Channel=apt",
+      "rules": [
+        {
+          "number": "R-APT",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "qualifiers": [
+            { "key": "channel", "value": "apt" },
+            { "key": "arch", "value": "amd64" }
+          ],
+          "note": "same package name on the apt/amd64 channel"
+        },
+        {
+          "number": "R-YUM",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "qualifiers": [
+            { "key": "channel", "value": "yum" },
+            { "key": "arch", "value": "x86_64" }
+          ],
+          "note": "same package name on the yum/x86_64 channel"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-008",
+      "purl": "pkg:generic/acme/libcmp",
+      "rules": [
+        {
+          "number": "R-LEX",
+          "strategy": "seg-lex",
+          "lower": { "version": "1.9", "inclusive": true },
+          "upper": { "version": "2.0", "inclusive": false },
+          "note": "caller strategy comparing dot segments as text"
+        },
+        {
+          "number": "R-NUM",
+          "strategy": "numeric",
+          "lower": { "version": "1.9", "inclusive": true },
+          "upper": { "version": "2.0", "inclusive": false },
+          "note": "caller strategy comparing dot segments numerically"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-003",
+      "purl": "pkg:generic/acme/librange",
+      "rules": [
+        {
+          "number": "R-WIN-INCL",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "note": "window [1.0.0, 2.0.0)"
+        },
+        {
+          "number": "R-WIN-STRICT",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": false },
+          "upper": { "version": "2.0.0", "inclusive": true },
+          "note": "window (1.0.0, 2.0.0]"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-002",
+      "purl": "pkg:generic/acme/libnet?channel=yum&arch=x86_64",
+      "rules": [
+        {
+          "number": "R-EXTRA",
+          "strategy": "numeric",
+          "lower": { "version": "3.0.0", "inclusive": true },
+          "upper": { "version": "4.0.0", "inclusive": false },
+          "qualifiers": [
+            { "key": "channel", "value": "apt" }
+          ],
+          "note": "second notice for the same identity, different window and channel gate"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-004",
+      "purl": "pkg:generic/acme/libfix",
+      "rules": [
+        {
+          "number": "R-FIX-AT-15",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "fixed_from": "1.5.0",
+          "note": "fixed starting exactly at 1.5.0; scoped to this rule only"
+        },
+        {
+          "number": "R-FIX-AT-16",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "fixed_from": "1.6.0",
+          "note": "independent fix point for the same advisory"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-006",
+      "purl": "pkg:generic/acme/libnoversion",
+      "rules": [
+        {
+          "number": "R-Q-ONLY",
+          "qualifiers": [
+            { "key": "channel", "value": "apt" }
+          ],
+          "note": "qualifier-only rule must still evaluate for a versionless record"
+        },
+        {
+          "number": "R-VER-WIN",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "upper": { "version": "2.0.0", "inclusive": false },
+          "note": "version-gated rule on a record without a version"
+        }
+      ]
+    },
+    {
+      "id": "ADV-2026-007",
+      "purl": "pkg:generic/acme/libveronly",
+      "rules": [
+        {
+          "number": "R-V1",
+          "strategy": "numeric",
+          "lower": { "version": "1.0.0", "inclusive": true },
+          "note": "single lower endpoint, version missing on the record"
+        }
+      ]
+    }
+  ]
+}
