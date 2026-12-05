@@ -1,0 +1,9 @@
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Configuring done (0.8s)
+-- Generating done (0.3s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/.task-build/cmake-build

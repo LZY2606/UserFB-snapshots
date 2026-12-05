@@ -1,0 +1,23 @@
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+CASE syntax dc_precision_0_1_2_3_byte_exact checks=1560
+CASE syntax per_axis_fcode_hand_computed_motion checks=8
+CASE syntax escape12_alt_scan_asymmetric_matrix_mismatch checks=5
+CASE syntax adjacent_pictures_extension_contrast checks=392
+GROUP syntax cases=4 checks=1965 COMPLETE
+CASE pixels progressive_64x48_10_frames checks=37
+CASE pixels intra_default_64x48_4_frames checks=19
+CASE pixels alternate_16x16_escape_scan checks=10
+GROUP pixels cases=3 checks=66 COMPLETE
+CASE stream full_input_progressive checks=37
+CASE stream byte_at_a_time_progressive checks=36
+CASE stream alternating_1_3_7_chunks checks=36
+CASE stream reset_then_mpeg1_small_baseline checks=30
+CASE stream two_independent_instances checks=84
+CASE stream unsupported_field_picture_rejected_pre_publish checks=6
+CASE stream truncated_picture_extension_rejected checks=3
+CASE stream illegal_mpeg2_escape_level_rejected checks=6
+GROUP stream cases=8 checks=238 COMPLETE
+TARGET_COMPLETE cases=15
+test_decode_iframe: OK (10 frames, tolerance <= 2/sample)
+test_decode_pframe: OK (10 frames, tolerance <= 4/sample)
+test_decode_bframe: OK (10 frames, tolerance <= 4/sample)

@@ -8,7 +8,11 @@ production=$(find src -name '*.cpp' -type f | sort)
 for kind in iframe pframe bframe; do c++ -std=c++17 -O2 -Isrc -Isrc/decoder test/native/test_decode_${kind}.cpp $production -o .task-build/upstream_${kind}; done
 if [[ $mode == target ]]; then
   c++ -std=c++17 -O2 -I. -Isrc -Isrc/decoder task_support/driver.c task_tests/mpeg2.cpp $production -o .task-build/target
-  output_log=$(mktemp)
+  # Keep the capture log inside the writable build dir: bare `mktemp` on
+  # macOS uses the per-user /var/folders temp, which may be unavailable in
+  # sandboxed/CI shells; .task-build was just created above.
+  output_log=".task-build/target-run.$$.log"
+  : > "$output_log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

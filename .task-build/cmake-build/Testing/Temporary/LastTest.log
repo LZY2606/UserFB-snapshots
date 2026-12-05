@@ -1,0 +1,51 @@
+Start testing: Dec 06 02:08 JST
+----------------------------------------------------------
+4/12 Testing: test_decode_iframe
+4/12 Test: test_decode_iframe
+Command: "/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/.task-build/cmake-build/test/native/test_decode_iframe"
+Directory: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/test/native
+"test_decode_iframe" start time: Dec 06 02:08 JST
+Output:
+----------------------------------------------------------
+test_decode_iframe: OK (10 frames, tolerance <= 2/sample)
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_iframe" end time: Dec 06 02:08 JST
+"test_decode_iframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/.task-build/cmake-build/test/native/test_decode_pframe
+5/12 Testing: test_decode_pframe
+5/12 Test: test_decode_pframe
+Command: ""
+Directory: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/test/native
+"test_decode_pframe" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_pframe" end time: Dec 06 02:08 JST
+"test_decode_pframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/12 Testing: test_decode_bframe
+8/12 Test: test_decode_bframe
+Command: "/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/.task-build/cmake-build/test/native/test_decode_bframe"
+Directory: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/test/native
+"test_decode_bframe" start time: Dec 06 02:08 JST
+Output:
+----------------------------------------------------------
+test_decode_bframe: OK (10 frames, tolerance <= 4/sample)
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"test_decode_bframe" end time: Dec 06 02:08 JST
+"test_decode_bframe" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 06 02:08 JST

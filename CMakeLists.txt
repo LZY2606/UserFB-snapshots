@@ -10,6 +10,7 @@
 # generic CMake code if special IDF-specific logic is required."
 if(ESP_PLATFORM)
     idf_component_register(
+        SRCS "src/decoder/mpg_mpeg2.cpp"
         INCLUDE_DIRS "src" "src/common" "src/decoder" "src/encoder"
     )
     return()
@@ -52,6 +53,17 @@ target_include_directories(TinyMPG INTERFACE
 # C++17 enabled should fail to configure rather than fail with confusing
 # compiler errors deep inside a header.
 target_compile_features(TinyMPG INTERFACE cxx_std_17)
+
+# Most of the decoder is header-only inline/template code, but the MPEG-2
+# extension parsing and H.262 block reconstruction core lives in
+# src/decoder/mpg_mpeg2.cpp (the task build's task_support/run.sh globs every
+# src/*.cpp explicitly). Attach it as an INTERFACE source so every consumer
+# of TinyMPG - the desktop native tests, bench and external
+# add_subdirectory() projects - compiles and links it without each target
+# having to name the file itself.
+target_sources(TinyMPG INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/decoder/mpg_mpeg2.cpp
+)
 
 # Only build the test suite when this is the top-level CMake project (i.e.
 # not when some other project add_subdirectory()s this one just to get the

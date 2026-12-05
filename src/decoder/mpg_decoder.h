@@ -9,6 +9,7 @@
 #include "mpg_headers.h"
 #include "mpg_macroblock.h"
 #include "mpg_motion.h"
+#include "mpg_mpeg2.h"
 
 /*
  * Header-only. Top-level decoder: start-code demux -> sequence_header /
@@ -541,6 +542,14 @@ class Decoder {
         skipPicture_ = false;
         pictureInProgress_ = true;
         sliceSeen_ = false;
+        /*
+         * A new picture never inherits the previous picture's
+         * picture_coding_extension parameters: the extension unit for THIS
+         * picture must arrive before its first slice (enforced in the slice
+         * dispatch below when mpeg2Mode_ is active).
+         */
+        haveMpeg2PicExt_ = false;
+        mpeg2PicExt_ = Mpeg2PictureExtension{};
         if (pic.codingType == 2) {
           curMvP_[0] = curMvP_[1] = 0;
         } else if (pic.codingType == 3) {
@@ -552,25 +561,100 @@ class Decoder {
         continue;
       }
 
+      if (u.type == detail::kStartCodeExtension) {
+        /*
+         * extension_start_code (0xB5): the first 4 payload bits are
+         * extension_start_code_identifier. id=1 is sequence_extension
+         * (switches this decoder instance into MPEG-2 mode), id=8 is the
+         * per-picture picture_coding_extension (its fields drive the MPEG-2
+         * slice reconstruction); id=3 is quant_matrix_extension, which
+         * this build deliberately does not support - reject explicitly
+         * instead of skipping it and mis-decoding with the sequence-header
+         * matrices. id=2 (sequence_display_extension), id=7 (picture_display
+         * extension) and any other extension are metadata we can skip; the
+         * unit is already frame-bounded by StartCodeReader.
+         */
+        BitReader extBr(u.data, u.size);
+        uint32_t extId = extBr.u(4);
+        if (extBr.error()) return DecodeStatus::kError;  // truncated extension header
+        if (extId == 1) {
+          Mpeg2SequenceExtension se;
+          if (!mpeg2ParseSequenceExtension(extBr, &se)) return DecodeStatus::kError;
+          if (!se.progressiveSequence || se.chromaFormat != 1) {
+            // Only progressive_sequence=1, 8-bit 4:2:0 frame content is
+            // in scope (the task's fixed-size fixtures are exactly this).
+            return DecodeStatus::kUnsupported;
+          }
+          mpeg2SeqExt_ = se;
+          mpeg2Mode_ = true;
+        } else if (extId == 8) {
+          Mpeg2PictureExtension pe;
+          if (!mpeg2ParsePictureExtension(extBr, &pe)) return DecodeStatus::kError;
+          /*
+           * Reject out-of-scope actual encodings BEFORE this picture's first
+           * slice is decoded (the extension unit always precedes the slice
+           * units in a picture). Field pictures, non-frame structure,
+           * non-progressive frames, frame DCT disabled, concealment MVs,
+           * repeat-first-field and composite-display metadata are not
+           * implemented; accepting them would only produce a wrong image.
+           */
+          if (pe.pictureStructure != 3 || !pe.progressiveFrame || !pe.framePredFrameDct ||
+              pe.concealmentMotionVectors || pe.repeatFirstField || pe.compositeDisplayFlag) {
+            return DecodeStatus::kUnsupported;
+          }
+          mpeg2PicExt_ = pe;
+          haveMpeg2PicExt_ = true;
+        } else if (extId == 3) {
+          return DecodeStatus::kUnsupported;  // quant_matrix_extension not supported
+        }
+        continue;
+      }
+
       if (u.type >= detail::kStartCodeSliceMin && u.type <= detail::kStartCodeSliceMax) {
         if (skipPicture_) continue;  // ignore slices belonging to an unsupported picture
         if (!pictureInProgress_) return DecodeStatus::kError;
         int mbY = u.type - detail::kStartCodeSliceMin;
         if (mbY >= (int)seq_.mbHeight) return DecodeStatus::kError;
         bool ok;
-        switch (pic_.codingType) {
-          case 1: ok = decodeSliceIntra(u.data, u.size, mbY); break;
-          case 2: ok = decodeSliceP(u.data, u.size, mbY); break;
-          default: ok = decodeSliceB(u.data, u.size, mbY); break;
+        if (mpeg2Mode_) {
+          /*
+           * MPEG-2: the complete picture_coding_extension must already have
+           * been parsed for THIS picture (the picture-header reset above
+           * clears the previous picture's extension). Its fields - four
+           * independent per-axis f_codes, DC precision, quant/scan/VLC
+           * selects - drive the MPEG-2 block/slice path.
+           */
+          if (!haveMpeg2PicExt_) return DecodeStatus::kError;
+          switch (pic_.codingType) {
+            case 1:
+              ok = mpeg2DecodeSliceI(u.data, u.size, mbY, seq_, mpeg2PicExt_, curFrame_);
+              break;
+            case 2:
+              ok = mpeg2DecodeSliceP(u.data, u.size, mbY, seq_, mpeg2PicExt_, curFrame_,
+                                      refFuture_, curMvP_);
+              break;
+            default:
+              ok = mpeg2DecodeSliceB(u.data, u.size, mbY, seq_, mpeg2PicExt_, curFrame_,
+                                      refPast_, refFuture_, curMvBFwd_, curMvBBack_,
+                                      &curHasForwardB_, &curHasBackwardB_, &prevWasIntraB_);
+              break;
+          }
+        } else {
+          switch (pic_.codingType) {
+            case 1: ok = decodeSliceIntra(u.data, u.size, mbY); break;
+            case 2: ok = decodeSliceP(u.data, u.size, mbY); break;
+            default: ok = decodeSliceB(u.data, u.size, mbY); break;
+          }
         }
         if (!ok) return DecodeStatus::kError;
         sliceSeen_ = true;
         continue;
       }
 
-      // extension_start_code, user_data_start_code, sequence_end_code (when
-      // no picture was in progress to terminate), and any reserved/system
-      // start code: nothing this decoder needs, skip and keep going.
+      // user_data_start_code, sequence_end_code (when no picture was in
+      // progress to terminate), and any reserved/system start code: nothing
+      // this decoder needs, skip and keep going. extension_start_code is
+      // handled above (sequence/picture/quant extensions).
     }
   }
 
@@ -616,6 +700,18 @@ class Decoder {
     carry_.clear();
     isLastChunk_ = true;
     pendingAllocationError_ = false;
+    /* Clear all MPEG-2 residue so the next stream (e.g. an MPEG-1 clip
+       after an MPEG-2 one) starts with the MPEG-1 path and no stale
+       scan/DC-precision/quant/ffcode parameters. */
+    mpeg2Mode_ = false;
+    mpeg2SeqExt_ = Mpeg2SequenceExtension{};
+    mpeg2PicExt_ = Mpeg2PictureExtension{};
+    haveMpeg2PicExt_ = false;
+    curMvP_[0] = curMvP_[1] = 0;
+    curMvBFwd_[0] = curMvBFwd_[1] = 0;
+    curMvBBack_[0] = curMvBBack_[1] = 0;
+    curHasForwardB_ = curHasBackwardB_ = false;
+    prevWasIntraB_ = false;
   }
 
  private:
@@ -872,6 +968,19 @@ class Decoder {
   SequenceInfo seq_;
   bool haveSeq_ = false;
   PictureInfo pic_;  ///< the in-progress picture's header fields (coding type, f_codes, ...)
+
+  /*
+   * MPEG-2 state. mpeg2Mode_ flips on the first sequence_extension(id=1)
+   * and stays for the life of the Decoder (end() clears it so a later
+   * stream starting with MPEG-1 has no residue). mpeg2PicExt_/
+   * haveMpeg2PicExt_ are per-picture and cleared when a picture header is
+   * processed (see next()) so an extension can never be inherited from the
+   * previous picture.
+   */
+  bool mpeg2Mode_ = false;
+  Mpeg2SequenceExtension mpeg2SeqExt_;
+  Mpeg2PictureExtension mpeg2PicExt_;
+  bool haveMpeg2PicExt_ = false;
   bool pictureInProgress_ = false;
   bool skipPicture_ = false;  ///< true while draining slices that belong to an already-reported-unsupported picture
   bool sliceSeen_ = false;    ///< true once at least one slice has been decoded for the in-progress picture

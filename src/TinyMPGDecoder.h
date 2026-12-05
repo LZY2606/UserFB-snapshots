@@ -139,6 +139,17 @@ class TinyMPGDecoder {
   }
 
   /**
+   * Alias for end(): releases the picture buffers and resets every stream
+   * state (cached sequence/picture extensions - including all MPEG-2
+   * scan/DC-precision/quantizer/f_code parameters - reference management
+   * and the input carry) to that of a freshly constructed decoder. Call
+   * this between unrelated streams, e.g. after an MPEG-2 clip before
+   * feeding an MPEG-1 one; the next write() starts from the MPEG-1 path
+   * with no residue. begin()/write() work again afterward.
+   */
+  void reset() { end(); }
+
+  /**
    * Feeds one buffer of MPEG-1 video elementary stream data
    * (picture_start_code / slice_start_code / etc. delimited) and
    * immediately decodes everything it can from it, invoking the frame

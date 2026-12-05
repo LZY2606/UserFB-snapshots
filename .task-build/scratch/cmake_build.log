@@ -1,0 +1,8 @@
+[ 66%] Building CXX object test/native/CMakeFiles/test_decode_bframe.dir/__/__/src/decoder/mpg_mpeg2.cpp.o
+[ 66%] Building CXX object test/native/CMakeFiles/test_decode_bframe.dir/test_decode_bframe.cpp.o
+[100%] Linking CXX executable test_decode_bframe
+[100%] Built target test_decode_bframe
+[ 66%] Building CXX object test/native/CMakeFiles/test_decode_iframe.dir/test_decode_iframe.cpp.o
+[ 66%] Building CXX object test/native/CMakeFiles/test_decode_iframe.dir/__/__/src/decoder/mpg_mpeg2.cpp.o
+[100%] Linking CXX executable test_decode_iframe
+[100%] Built target test_decode_iframe

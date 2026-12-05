@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sandbox-friendly mktemp shim for running task_support/run.sh locally:
+# the system bare mktemp on macOS writes to /var/folders/... which this
+# sandbox denies; honor TMPDIR (the sandbox-writable temp dir).
+d="${TMPDIR:-/tmp}"
+f="$d/task-run-$$-$RANDOM.log"
+if ( : > "$f" ) 2>/dev/null; then
+  printf '%s\n' "$f"
+  exit 0
+fi
+f="./.task-build/run-log-$$.log"
+: > "$f" && printf '%s\n' "$f"

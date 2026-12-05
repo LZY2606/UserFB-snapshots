@@ -1,0 +1,668 @@
+ffmpeg version 8.1.2 Copyright (c) 2000-2026 the FFmpeg developers
+  built with Apple clang version 21.0.0 (clang-2100.0.123.102)
+  configuration: --prefix=/opt/homebrew/Cellar/ffmpeg/8.1.2 --enable-shared --enable-pthreads --enable-version3 --cc=clang --host-cflags= --host-ldflags= --enable-ffplay --enable-gpl --enable-libsvtav1 --enable-libopus --enable-libx264 --enable-libmp3lame --enable-libdav1d --enable-libvmaf --enable-libvpx --enable-libx265 --enable-openssl --enable-videotoolbox --enable-audiotoolbox --enable-neon
+  libavutil      60. 26.102 / 60. 26.102
+  libavcodec     62. 28.102 / 62. 28.102
+  libavformat    62. 12.102 / 62. 12.102
+  libavdevice    62.  3.102 / 62.  3.102
+  libavfilter    11. 14.102 / 11. 14.102
+  libswscale      9.  5.102 /  9.  5.102
+  libswresample   6.  3.102 /  6.  3.102
+Splitting the commandline.
+Reading option '-v' ... matched as option 'v' (set logging level) with argument 'debug'.
+Reading option '-debug' ... matched as AVOption 'debug' with argument '64'.
+Reading option '-i' ... matched as input url with argument '/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v'.
+Reading option '-f' ... matched as option 'f' (force container format (auto-detected otherwise)) with argument 'null'.
+Reading option '-' ... matched as output url.
+Finished splitting the commandline.
+Parsing a group of options: global .
+Applying option v (set logging level) with argument debug.
+Successfully parsed a group of options.
+Parsing a group of options: input url /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v.
+Successfully parsed a group of options.
+Opening an input file: /Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v.
+[in#0 @ 0x76e6c24000] Opening '/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v' for reading
+[file @ 0x76e7014000] Setting default whitelist 'file,crypto,data'
+[in#0 @ 0x76e6c24000] Format mpegvideo probed with size=2048 and score=51
+[in#0/mpegvideo @ 0x76e6c24000] Before avformat_find_stream_info() pos: 0 bytes read:5030 seeks:0 nb_streams:1
+[mpeg1video @ 0x76e6c68380] Format yuv420p chosen by get_format().
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 20.750000 0.019267
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 20.833333 0.018519
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 20.916667 0.017785
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.000000 0.017067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.083333 0.016363
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.166667 0.015674
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.250000 0.015000
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.333333 0.014341
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.416667 0.013696
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.500000 0.013067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.583333 0.012452
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.666667 0.011852
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.750000 0.011267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.833333 0.010696
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 21.916667 0.010141
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.000000 0.009600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.083333 0.009074
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.166667 0.008563
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.250000 0.008067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.333333 0.007585
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.416667 0.007119
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.500000 0.006667
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.583333 0.006230
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.666667 0.005807
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.750000 0.005400
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.833333 0.005007
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 22.916667 0.004630
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.000000 0.004267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.083333 0.003919
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.166667 0.003585
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.250000 0.003267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.333333 0.002963
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.416667 0.002674
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.500000 0.002400
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.583333 0.002141
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.666667 0.001896
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.750000 0.001667
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.833333 0.001452
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.916667 0.001252
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.000000 0.001067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.083333 0.000896
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.166667 0.000741
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.250000 0.000600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.333333 0.000474
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.416667 0.000363
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.500000 0.000267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.583333 0.000185
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.666667 0.000119
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.750000 0.000067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.833333 0.000030
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 24.916667 0.000007
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.000000 0.000000
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.083333 0.000007
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.166667 0.000030
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.250000 0.000067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.333333 0.000119
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.416667 0.000185
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.500000 0.000267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.583333 0.000363
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.666667 0.000474
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.750000 0.000600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.833333 0.000741
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 25.916667 0.000896
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.000000 0.001067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.083333 0.001252
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.166667 0.001452
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.250000 0.001667
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.333333 0.001896
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.416667 0.002141
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.500000 0.002400
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.583333 0.002674
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.666667 0.002963
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.750000 0.003267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.833333 0.003585
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 26.916667 0.003919
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.000000 0.004267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.083333 0.004630
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.166667 0.005007
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.250000 0.005400
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.333333 0.005807
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.416667 0.006230
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.500000 0.006667
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.583333 0.007119
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.666667 0.007585
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.750000 0.008067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.833333 0.008563
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 27.916667 0.009074
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.000000 0.009600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.083333 0.010141
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.166667 0.010696
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.250000 0.011267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.333333 0.011852
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.416667 0.012452
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.500000 0.013067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.583333 0.013696
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.666667 0.014341
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.750000 0.015000
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.833333 0.015674
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 28.916667 0.016363
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 29.000000 0.017067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 29.083333 0.017785
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 29.166667 0.018519
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 29.250000 0.019267
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 46.000000 0.017067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 47.000000 0.009600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 48.000000 0.004267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 49.000000 0.001067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 50.000000 0.000000
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 51.000000 0.001067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 52.000000 0.004267
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 53.000000 0.009600
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 54.000000 0.017067
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 23.976024 0.001118
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] rfps: 47.952048 0.004474
+    Last message repeated 1 times
+[in#0/mpegvideo @ 0x76e6c24000] After avformat_find_stream_info() pos: 5030 bytes read:5030 seeks:0 frames:4
+Input #0, mpegvideo, from '/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v':
+  Duration: N/A, bitrate: N/A
+  Stream #0:0, 4, 1/1200000: Video: mpeg2video (mpeg1video) (Main), 1 reference frame, yuv420p(tv, progressive, left), 64x48 [SAR 1:1 DAR 4:3], 0/1, 25 fps, 25 tbr, 1200k tbn
+    Side data:
+      CPB properties: bitrate max/min/avg: 0/0/0 buffer size: 49152 vbv_delay: N/A
+Successfully opened the file.
+Parsing a group of options: output url -.
+Applying option f (force container format (auto-detected otherwise)) with argument null.
+Successfully parsed a group of options.
+Opening an output file: -.
+[out#0/null @ 0x76e7018300] No explicit maps, mapping streams automatically...
+[vost#0:0/wrapped_avframe @ 0x76e7044000] Created video stream from input stream 0:0
+detected 18 logical cores
+Successfully opened the file.
+Stream mapping:
+  Stream #0:0 -> #0:0 (mpeg2video (native) -> wrapped_avframe (native))
+[vost#0:0/wrapped_avframe @ 0x76e7044000] Starting thread...
+[vf#0:0 @ 0x76e6c78000] Starting thread...
+[vist#0:0/mpeg2video @ 0x76e6c18180] [dec:mpeg2video @ 0x76e7010280] Starting thread...
+[in#0/mpegvideo @ 0x76e7010000] Starting thread...
+Press [q] to stop, [?] for help
+[in#0/mpegvideo @ 0x76e7010000] EOF while reading input
+[in#0/mpegvideo @ 0x76e7010000] Terminating thread with return code 0 (success)
+[mpeg2video @ 0x76e6c68e00] Format yuv420p chosen by get_format().
+[mpeg2video @ 0x76e6c68e00] too many threads/slices (4), reducing to 3
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 0x0:
+[mpeg2video @ 0x76e6c68e00]   456   20   83   41DCT coeffs of MB at 0x2:
+[mpeg2video @ 0x76e6c68e00]   424   90   71  -32    0  -36  -21DCT coeffs of MB at 0x1:
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41   27    0  -16  -18  -21  -90   40   27   15    0    0    0    0   71  -27  -16    0  -33  -36   10   50  -55  -30   33  -18   21    0  -21    0  118  -82    0    0    0    0    0    0  -27   13    0    0    0    0    0    0    0    0    0    0    0    0   16  -36   21    0    0    0   13    0  -33   36  -21    0    0    0    0  -16   36  -20    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16   36  -40   21    0    0    0  -48   33  -18   21  -23    0    0    0    0  -18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   464 -100    0   27    0  -16    0   21    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   576  -90   47   27  -48  -16  -18   21   50  -70  -55 -190   50    0    0    0    0    0  -15    0   18    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   320  -60    0   13    0  -16   15   67    0   21    0  225  -27   32   16  -72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   13  -27   16   16   54    0    0    0    0    0  -50    0  -60    0   25    0  -16   16   72    0   43    0  -30    0  -97   16    0    0  130  -41    0   16    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -54    0  -23    0   35    0   48  -16    0    0   18   43    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -48   16    0    0    0    0    0    0   33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   648    0    0    0    0  608  -70    0    0    0    0    0    0    0    0    0    0    0  206    0 -151   36    0    0    0    0   10   20  -82   45   50  -90   42    0  -23    0   48  -33  -36   85  -42    0  -27   68  -97    0    0    0    0   84  -36    0    0    0    0    0    0    0    0    0    0    0    0   16  -36   20    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41    0  -33  -36  -21    0    0    0    0    0    0    0    0    0  -33   18    0    0    0    0    0    0    0    0    0    0    0  -21    0    0    0   16    0    0  -21   47  -28    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -28   35    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   800  -30 -178    0    0    0    0    0    0    0    0  126    0    0    0   30    0 -151    0    0    0    0   84   18   85    0  -47    0   81    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -85    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   904 -230    0   82    0  -50    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   -55  -13 -178  -16  -72    0    0    0    0    0    0    0    0   50    0   60    0  -25    0   32    0   36    0  -21    0   30    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0   18    0  320  -60    0   13    0  -16    0    0    0    0    0    0   95    0    0    0    0    0    0    0  -57    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   744   50    0
+[mpeg2video @ 0x76e6c68e00]   888  200    0    0   35    0   48    0  -18  -42  -59   13  -16  -16   18  -21  110  -40    0  -30  -16    0  200  140    0    0    0   72   42    0   47   41  -32  -33  -36   21    0    0  -55   13  -48  -50   36  -42  -46  -25    0    0  -13   48    0    0  -40    0    0    0   16   50    0  -21    0    0    0    0    0    0    0   35  -13   16    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -27    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   904  -20  -47  -27  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0   16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0  -23    0    0    0   16  -18  -43  -23 1400  420 -225  165   32    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   57    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1296  120  -59  123   16   16    0    0    0    0    0    0    0    0    0    0    0   72    0 -110   10  -96   15    0  -72    0  -23  -11   41  -48   33   18  -42   21  -23   55  -67    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232  250   11  137  126  -63   81   33   90    0    0    0    0    0    0    0    0    0    0    0 -120 -120  165  -15   33   27  -32   72  -21   46  -47    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50  -54   21   23    0   27   16  -33    0   20  -21    0    0    0    0  -36    0    0  -25    0    0    0    0  -18    0    0    0    0    0    0   23  -28    0    0    0    0  -41   65    0   18   21    0   23   13   13  -16    0    0    0    0    0   27   32  -50    0    0  -21    0    0    0    0  -16   36    0   23  -57    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0   16   16    0    0  -18    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x1:
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0    0    0  -16  -16   18    0    0    0    0    0  -16  -18   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x2:
+[mpeg2video @ 0x76e6c68e00]     0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0DCT coeffs of MB at 1x0:
+[mpeg2video @ 0x76e6c68e00]   680  -20   71  -27  632  -70  -16    0  -36    0  220 -110    0    0   33   36    0    0  249   13   32   47  -27    0   16  -18   21 -280   40  -27   15    0    0    0    0    0    0    0    0    0    0    0  -33  -36  -21  -21    0   68  -27   16   16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16  -36    0    0    0    0    0  201  -27   16    0    0    0    0    0  -96   13    0  -20    0    0    0  -48   33   18   40   21    0    0    0  -97  -16  -36  -21    0    0    0    0  -33   18    0   23    0    0    0    1    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   848  -50   11    0  -16   16    0    0  320    0    0    0    0    0    0   65    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0   60  -13  -15   33  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  308  -41   16   16  -18   21    0    0  110   13    0  -16   18    0    0    0    0    0  -16   18  -20    0    0    0  -81  -16   18  -20   21    0    0    0 -130   16  -18   21    0    0    0    0  -67  -18   21    0    0    0    0    0  -81   16    0    0    0    0    0    0   50    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   808    0    0    0    0    0    0    0 -370    0    0    0    0    0    0    0  273    0    0    0    0    0    0    0 -123    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   680   70    0 -206   32   84   72    0   20  -30  -68  -45   50   72   42    0    0  -27   65    0  -18  -85  -21    0    0    0    0  -96  -48 -101    0    0    0    0    0  -21   23    0  -13   32    0   54    0   21  -25    0   16   16   18    0    0    0    0    0    0   16    0   21   23   28    0    0  -16   18    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   736    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -80  -11  165    0    0    0    0    0    0    0    0    0    0    0    0   81    0    0    0    0    0    0    0 -113    0   32  -50   72   21   20   20  -55   45   33  -54   42    0    0   27   65    0    0   63  -21    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18   82  -32   84    0   21   23    0  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0  -16    0  -21   23  -28    0    0  -16  -18    0    0  -28    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   672   40  -23    0    0    0   54    0  -40   20   27    0  -16    0  -42    0  -71   13   16    0  -18    0  -21    0  -96   13    0    0   18    0   46    0  -82   16    0    0  -20    0    0    0  -48    0    0    0    0    0    0    0    0    0   67    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   832    0    0   30   11    0    0    0    0    0    0    0  -32    0  -18    0    0    0    0    0  -16    0   43    0   28    0   43    1
+[mpeg2video @ 0x76e6c68e00]  1072 -100   11   27   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -90  -21    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1288 -170  118  -55    0   33  -54   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -100  -60  -55    0   16   18   42    0  -59  -55  -32    0   36    0   21    0    0  -41  -16    0    0    0  -36    0    0    0    0    0    0    0    0  -69    0    0  -32    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976  -90  -35   13   32    0  -18  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1680    0    0    0    0   40    0    0    0  -16  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16  -16   18    0   23    0    0    0  -16  -18  -65    0  -28    0  -43    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x0:
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  336    0   59    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -65    1
+[mpeg2video @ 0x76e6c68e00]   464   90   35  -13  -32    0   18   21    0  -18    0 -110    0  -68    0   84    0   21    0  142    0   32    0  -72    0    0    0  -41    0   16    0   72    0    0  240  -40  -13    0   16    0    0    0   95  -13    0    0    0    0    0    0    0  -50    0  -60    0   25    0   16    0   72    0   43    0  -30    0  -65    0  -72    0  -23    0   35    0   16    0   43    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   392  -30   23   27  -32  -50  -18   21   30 -140  -27   30   33   18    0    0  -27    0    0    0    0    0    0    0    0    0    0    0   21    0  130   13   16  -16  -36  -42    0    0   13  -41    0   33   36    0    0    0    0    0  -33  -36  -20    0    0    0    0   50   36   40   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x1:
+[mpeg2video @ 0x76e6c68e00]     0  -48  -16  -36  -42  -23    0    0    0    0   36   21    0    0    0  -68   16    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   736    0 -201    0  176    0    0    0    0    0  145    0    0    0    0    0    0    0    0    0    0    0    0   30    0    0    0 -178    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0  101    0  106    0  -59    0    0    0   32    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   888 -270 -106   41   81   16  -36  -42    0   97    0  -90    0   60  120   41  -15  -33  -18   21   23   23   41   16    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13  -13    0    0    0    0    0    0  -13  -32  -16    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -106    0  -68    0 -211    0  -90    0    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0   50    0   60    0  -25    0   48    0   54    0  -43    0   30    0   16    0    0   16   18    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x2:
+[mpeg2video @ 0x76e6c68e00]   216    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   18    0   95    0    0    0    0    0    0    0    0   35    0    0    0    0  -57    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    1    0    0
+[mpeg2video @ 0x76e6c68e00]   576   80  -35 -220   48   67  108  -21   20  -40  -82  -60   50   90   63    0    0  -41   81    0  -18 -106  -42  -23    0 -110  -48 -135    0    0    0    0    0    0    0    0   16    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0  -21   23    0  -27   48    0   72    0   21  -25    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   32   16   36    0    0  -25    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0   42   47   57    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16   18    0    0    0    0  -28    0    0    1    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1080  -40   11    0   48   33  -36   21  260   60    0    0  -27    0  -33  -36   42  -23  166   27  -16    0  -36  -21   21  -23   41    0    0   16  108   42  -23   25   55    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   328 -100    0   27    0  -16    0   21 -110   60    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -15    0   18  -60  -21    0    0    0    0   48    0    0    0    0    0    0    0   48    0    0    0    0    0    0    0    0    0    0    0    0    0  -21  -47  -28    0   83  -41    0   16    0    0   50   36  -43   47   86   35  -43    0
+[mpeg2video @ 0x76e6c68e00]  1200  -40    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232   20  -11   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   35  -27  -32    0    0    0  -90  -70   41  -15   33   36  -42   23  -35  -55   32  -16   18   21  -21   23   41  -27   16  -16  -72  -21   23    0   27  -16   16    0   40   21  -25    0    0  -16    0    0    0    0    0    0    0    0    0    0   23    0    0    0  -16  -36   21  -23  -57    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x0:
+[mpeg2video @ 0x76e6c68e00]   544 -120    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   71  -13  -16   33  -18    0  140   30    0  -30   33  -18    0    0  190  -68   32   16  -36   21    0    0   41    0   16  -33   18    0    0    0    0    0  -16   36  -20    0    0    0  -32  -16   18  -20   21    0    0    0  -81   33  -36   21    0    0    0  -41    0    0  -33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   760    0   35    0  -48    0  -18    0  180    0  -55    0   67    0   21    0  296    0   16    0    0    0    0    0    0    0   13    0    0    0    0    0    0    0    0  -54    0    0    0   55    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0   54    0    0    0    0    0    0    0  -33    0  -40    0   25    0  -32    0   54    0   43    0  -30    0 -130    0  -54    0 1048  -70   47  -27    0   16  -23    0   35    0  -33    0   21    0    0   16  -16    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   624 -140    0  206   48  -67  -18   21    0    0   90   21   30   30  -68    0  -32   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   328   60   50  -72   42    0    0   41    0    0   81    0    0   85  -21    0   13   96  -32  118    0   21   23    0  -27  -48  -16  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0    0    0    0    0    0    0  -16    0    0    0  -21   23    0    0    0    0    0    0  -28    0    0  -16  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -154    0    0    0  108    0    0    0   20    0 -137    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]    84    0   85    0  -35    0    0    0    0    0    0    0    0    0    0DCT coeffs of MB at 3x1:
+[mpeg2video @ 0x76e6c68e00]   336  -40   23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   592 -230    0   82    0  -50    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   81    0  -72    0  -85    0  -55    0 -146    0  -54    0    0    0    0    0   33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   40    0  -25    0   32    0   36    0  -21    0   30    0   16    0   18    0   71    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   976   90   47    0   32  -50  -36  -21  180  -20    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13    0  -33   36    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   42   23  106    0    0    0  -36    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21   21   23    0   13    0  -16   72  -42  -23  -25   13   16    0    0  -60    0    0    0   32   16   18    0    0    0    0    0   16   16   18   21  -23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1616   70  -47   27    0    0    0  -16    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   18  -21 -260    0    0    0   33  -36  -21  -23   57  -35  -30   13  -15    0    0    0    0  -95  -13    0    0    0    0    0    0   41    0    0    0    0    0    0    0   68    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -32    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1104  140   59  -13  -97   16   54   42 -150  150   55  -30    0  -36    0   23  -83    0    0  110   32  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    0    0    0    0    0    0    0  -21    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1120   30   11    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080 -200  142  -68    0   50  -54   42  -20    0    0   90  -68   30    0  -18   21  -23  -11   27  -16   16    0    0    0    0    0  -13    0    0    0   23    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0    0    0   55   32   16 -108   21   23   25    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   65   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -18   40  -21    0    0  -16   50   18    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   952  170   59  -27  -48  -16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   33    0  -21    0    0   23  -28    0    0  -50   36   43   23  -86   35    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]    16    0    0    0    0    0    0    0   18    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x2:
+[mpeg2video @ 0x76e6c68e00]   496  -70   47  -27    0   16  -18   21 -200   40  -27   15    0    0    0    0  142  -27   16    0    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0   48    0    0    0    0    0    0    0  -65   16    0    0    0    0    0    0   33    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   664    0    0    0    0    0    0    0 -300    0    0    0    0    0    0    0  213    0    0    0    0    0    0    0  -96    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   65    0    0    0    0    0    0    0  -81    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976 -160  118  -55    0   33  -54   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1360    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1320   90   35  -13  -16    0   18   21 -130  -40  -13    0   16    0    0    0  -47  -13    0    0    0    0    0    0   13    0    0    0    0    0    0    0   41   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   824  490  190  -68 -146  -50   72  106   90 -220  -82   30   67   18  -42  -46   35  -82  -32   16   18    0  -21  -23  -13   27   16    0    0    0    0    0  -27   65   16    0  -20    0    0    0    0   16    0    0    0    0    0    0   16  -33  -18    0    0    0    0    0   16  -36  -21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 0x0:
+[mpeg2video @ 0x76e6c68e00]   456   20   83   41  -32    0  -36  -21   10   50  -55  -30   33DCT coeffs of MB at 0x1:
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41    0  -33  -36  -21    0    0    0    0    0  -18   21    0  118  -82    0   16  -36   21    0    0    0   13    0  -33   36DCT coeffs of MB at 0x2:
+[mpeg2video @ 0x76e6c68e00]   424   90   71   27    0  -16  -18  -21  -90   40   27   15    0    0    0    0   71  -27  -16    0    0    0    0    0  -27   13    0    0    0    0    0    0    0  -21    0    0    0    0    0    0  -16   36  -20    0    0    0    0  -16   36  -40   21    0    0    0  -48   33  -18   21  -23    0    0    0    0  -18   21    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   576  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0   47   27  -48  -16  -18   21   50  -70  -55   15   67    0   21    0  225  -27   32   16  -72    0    0    0   13  -27   16   16    0    0    0    0    0  -32   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   54    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -50    0  -60    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   320  -60    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   25    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   352    0    0  120   83   41    0  -33  -36  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16   72    0    0    0    0    0    0    0    0    0    0    0    0    0   43    0  -30    0  -97   16  -54    0  -23    0   35    0    0   18   43    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   608  -70    0  206    0 -151   36    0   10   20  -82   45   50  -90   42    0  -23
+[mpeg2video @ 0x76e6c68e00]   464 -100    0    0    0   27    0  -16    0   48  -33  -36   85  -42    0  -27    0   21 -190   50    0  -15    0   68  -97   84  -36    0    0    0    0    0    0    0    0    0    0    0   16  -36   20    0    0    0   16  -33   18    0  -21    0    0    0   16    0    0  -21   18    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   320  -60  130  -41    0   16    0    0    0    0  -68   13    0    0   47  -28    0    0    0    0    0    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -28   35    0    1
+[mpeg2video @ 0x76e6c68e00]   800  -30 -178    0    0    0  126    0   30    0 -151    0   84   18   85    0  -47    0   81    0  -72    0  -85    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   904  -20  -47  -27  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   48  -16    0    0    0    0    0    0    0    0    0    0    0  -55  -13 -178    0    0    0    0    0  -48   16    0    0    0    0    0    0   33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   648    0    0    0    0    0    0    0    0    0    0    0  -16  -72    0    0    0    0    0    0    0   50    0   60    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -25    0   32    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   36    0  -21    0   30    0   16    0    0    0    0    0    0    0    0    0   18    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232  250   11  137   81   33   90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   95    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   904 -230    0   82    0  -50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -57    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   888  200   35    0   48    0  -18  -42  200  140    0    0    0   72   42    0    0    0    0    0   42    0   47   41    0    0  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -36   21    0    0    0    0    0    0    0    0    0  -55   13  -48  -50   36  -42  -46  -25  -13   48    0    0  -40    0    0    0   16   50    0    0    0    0    0    0    0   16    0    0  -23    0    0    0   16  -18  -43  -23   57    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1296  120  -59  123   16   16   72    0 -110    0    0    0    0    0    0    0    0    0   10  -96   15    0  -72    0  -23  -11   41  -48   33    0    0   18  -42   21  -23   55   27  -32   50  -54   21    0    0    0    0   23    0   27   16  -33    0   20  -21    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x1:
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -36    0    0  -25    0    0    0    0  -18    0   23  -28    0    0  -16    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   744   50  -59   13  -16  -16   18  -21  110  -40    0  -30  -16    0  -21    0   35  -13    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512   36    0   23  -57    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x0:
+[mpeg2video @ 0x76e6c68e00]   680  -20   71  -27  -16    0  -36    0  220 -110    0    0   33   36    0    0    0    0    0    0    0    0    0    0  249   13   32  -33  -36  -21  -21    0   68  -27   16   16   18   21    0    0    0    0    0    0    0    0    0    0    0    0  -16  -36  -20    0    0    0  -27   16    0    0    0    0    0    0  -16    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0  -48   33   18   40   21    0    0   16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1400  420 -225  165   32  -67  126  -63 -120 -120  165  -15   33   72  -21   46  -47  -41   65    0   18   21    0   23   13   13  -16    0    0    0    0    0   27   32  -50    0    0  -21    0    0   16   16  -18    0    0    0    0    0  -16    0    0    0  -97  -16  -36  -21    0    0    0    0  -33   18    0   23    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848  -50   11    0  -16   16    0    0  320    0    0    0    0    0    0    0    0    0    0    0    0    0   60  -13    0    0    0    0    0    0    0    0  -15   33  -18  -16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0  -16  -18   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x2:
+[mpeg2video @ 0x76e6c68e00]   632  -70   47  -27    0   16  -18   21 -280    0    0  308  -41   16   40  -27   15    0    0    0    0  201  -27   16    0    0    0    0   16  -18   21    0    0  110   13    0    0    0    0    0    0    0  -16   18    0    0    0    0    0  -16   18  -20    0    0    0  -81  -16   18  -20   21    0    0    0 -130   16  -18    0    0    0    0    0    0   21    0    0    0    0    0    0  -96   13    0    0    0    0    0  -67  -18   21    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   680   70    0 -206   32   84   72    0   20    0    0  -30  -68  -45   50   72   42    0    0    0    0    0    0    0    0    0    0    0  -27   65    0  -18  -85  -21    0    0    0    0    0    0    0    0    0    0    0   65    0    0  -96  -48 -101    0    0    0    0    0    0    0    0    0    0    0    0  -21   23    0  -13   32    0   54    0   21  -25    0   16   16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -81   16    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0   21   23   28    0    0    0    0    0    0    0    0    0    0  -16   18    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0    0    0    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   736  -80  -11  165   32  -50   72   21   20   20  -55    0    1
+[mpeg2video @ 0x76e6c68e00]   808    0    0    0    0    0   45   33  -54    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   832   42    0    0   27   30   11    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -370    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   65    0    0   63  -21    0    0   82  -32   84    0   21   23    0  -13  -32    0  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0  -16    0  -21   23  -28    0    0    0  273    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -123    0    0    0    0  -16  -18    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   672   40  -23    0    0    0   54    0  -40   20   27    0  -16    0  -42    0  -71   13   16    0  -18    0  -21    0  -96   13    0    0   18    0   46    0  -82   16    0    0
+[mpeg2video @ 0x76e6c68e00]   976  -90  -35   13   32    0    0  -20    0    0    0    0    0    0    0    0    0    0  -18  -48    0    0    0    0    0    0    0    0    0    0    0  -32    0  -18    0    0    0    0    0  -16    0   43    0   28    0    0   81    0  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -113    0    0    0    0   43    1
+[mpeg2video @ 0x76e6c68e00]  1072 -100    0    0    0    0    0    0    0    0   11   27   16    0  -90  -21 -100  -60  -55    0   16   18   42    0  -59  -55  -32    0   36    0   21    0    0  -41  -16    0  -36    0  -69    0    0  -32    0    0   40    0    0    0  -16  -16    0    0    0    0    0    0  -16  -16   18    0   23    0    0    0  -16  -18  -65    0  -28    0  -43    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0DCT coeffs of MB at 2x0:
+[mpeg2video @ 0x76e6c68e00]   336    0   59    0  -65    0  -18    0 -110    0    0    0  -68    0   84    0   21    0  142    0   32    0  -72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0  -41    0   16    0   72    0    0   67    0    0    0    0    0    0  -50    0  -60    0   25    0    0    0   16    0   72    0   43    0  -30    0  -65    0  -72    0  -23    0   35    0   16    0   43    0    0
+[mpeg2video @ 0x76e6c68e00]  1288 -170  118  -55    0   33  -54   21    0    0    0    0    0    0DCT coeffs of MB at 2x1:
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   392  -30   23   27    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32  -50  -18   21   30 -140  -27   30   33   18   21    0  130   13   16  -16  -36  -42    0    0   13  -41    0   33   36    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -33  -36  -20    0    0    0    0    0    0    0    0   50    0    0    0   36   40   21    0    0    0  -48  -16  -36  -42  -23    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1680    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   36   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   736    0 -201    0    0    0  145    0   30    0 -178    0  101    0  106    0  -59    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0    0    0    0    0   13    0  -16    0    0    0   97    0    0    0  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -106    0  -68    0 -211    0  -90    0    0    0    0    0   50    0   60    0  -25    0   48    0   54    0  -43    0   30    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   464   90   35  -13  -32    0   18   21  240  -40  -13    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   95  -13    0    0    0    0    0    0  -27    0    0    0   18    0   95    0    0    0    0    0    0    0  -57    0    0    1    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   576   80    0    0    0    0    0  -68   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -35 -220   48   67  108  -21   20  -40  -82  -60   50   90   63    0    0  -41   81    0  -18 -106  -42    0    0
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0    0    0    0    0  -23    0 -110  -48 -135    0  -21   23    0  -27   48    0    0    0    0    0  -16    0    0    0    0    0   72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21  -25    0   32   16   36    0    0  -25    0    0    0   16    0    0    0    0    0    0    0    0    0   42    0    0   47   57    0    0  -16   18    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0   32    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50    0    0 1080  -40   11    0   48   33  -36   21  260    0    0   60  -27    0  -33  -36   42  -23  166    0    0   27  -16    0  -36  -21   21  -23   41    0    0   16  108   42    0    0    0
+[mpeg2video @ 0x76e6c68e00]   888 -270 -106   41   81   16  -36  -42   60  120   41  -15  -33  -18   21   23   23   41   16    0  -18    0    0    0  -13  -13    0    0    0    0  -23   25   55    0    0    0  -60    0    0    0    0    0  -21    0    0   48    0    0    0    0  -13  -32  -16    0    0    0    0    0    0  -16    0    0    0    0    0    0    0   16    0    0    0   48    0    0  -21  -47  -28    0    0   50   36  -43   47    0    0    0    0    0    0   16   18    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x2:
+[mpeg2video @ 0x76e6c68e00]    86   35  216    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -43    0
+[mpeg2video @ 0x76e6c68e00]  1200  -40   35  -27  -32    0    0    0  -90  -70   41  -15   33    0  -50    0    0    0    0  -60    0    0    0    0   35    0   36  -42   23  -35  -55   32  -16   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0   18   21  -21   23   41  -27   16  -16    0    0    0    0    0    0    0    0  -72  -21   23    0   27  -16   16    0   40    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0   21  -25    0    0  -16    0    0    0    0    0    0    0    0    0    0   23    0    0    0  -16  -36   21  -23  -57    0    0    0    1    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] 
+[mpeg2video @ 0x76e6c68e00]   328 -100    0   27    0  -16    0    0    0DCT coeffs of MB at 3x0:
+[mpeg2video @ 0x76e6c68e00]   544 -120    0   21 -110   60    0  -15    0   18    0   71  -13  -16   33  -18    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232   20  -11   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   83  -41    0   16    0    0    0    0  -41   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0  -16    0    0    0    0    0    0  -32   16    0    0    0    0    0    0   16    0    0    0  140   30    0  -30   33  -18    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   328    0    0    0    0    0    0    0  190    0    0    0    0    0    0    0    0  -68   32   16  -36   21    0    0   41    0   16  -33   18    0    0    0    0    0  -16   36  -20    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1048  -70   47  -27    0   16  -18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32  -16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -20   21    0    0    0    0    0    0    0  -81   33  -36   21    0    0    0    0  -33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   760    0   35    0  -48    0    0    0    0    0    0    0    0    0  -18    0  180    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -55    0   67    0   21    0  296    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -54    0    0    0   55    0   16    0   54    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0  592 -230    0   82    0    0    0  -50    0   42    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x1:
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -33    0  -40    0   25    0  -32    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1616   70  -47   27    0  -16   18    0   54    0    0    0   43    0  -30    0 -130    0  -54    0  -23    0   35    0  -33    0   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   -21 -260  -30   13  -15    0    0    0    0  -95  -13    0    0    0    0  624 -140    0  206   48  -67   90   21   30    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   41    0   30  -68   60   50  -72   42    0    0   41   81    0    0   85  -21    0   13   96  -32  118    0   21   23    0  -27  -48  -16  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   68    0    0    0    0    0    0    0    0  -16    0  -21   23  -28    0    0  -16  -18    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848    0 -154    0   16    0    0    0    0    0    0    0  -32    0    0    0  108    0   20    0 -137    0   84    0   85    0  -35    0   81    0  -72    0  -85    0  -55    0 -146    0  -54    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080 -200  142  -68    0   50  -54    0    0    0    0    0   33    0   40    0  -25   42  -20   90    0   32    0   36    0  -21    0  -68   30    0  -18   21  -23  -11    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0    0   27   30    0  -16   16   16    0   18    0   71    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0  -32   16    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   976   90   47    0   32  -50  -36  -21  180  -20  -13    0  -33   36   42   23    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1  106    0    0    0  -36   21   21   23    0   13    0  -16   72  -42  -23  -25   13   16    0    0  -60    0    0    0   32   16
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0   18    0    0    0    0    0    0    0    0    0    0   18    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x2:
+[mpeg2video @ 0x76e6c68e00]   496  -70   47  -27    0   16  -18   21 -200   40  -27    0   16   16    0    0    0    0    0    0    0    0    0    0   18   21  -23    0    0    0   33  -36  -21  -23   57  -35    0   15    0    0    0    0  142  -27   16    0    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   48    0    0    0    0    0    0    0  -65   16    0    0    0    0    0    0   33    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   664    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1120   30   11    0    0    0    0    0    0    0    0    0    0    0 1104  140   59  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -97   16   54   42 -150  150   55  -30    0  -36    0    0    0    0    0   23  -83  110   32  -16    0    0 -300    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -21    0    0    0    0    0    0    0    0    0   23    0   55   32  213    0    0    0    0    0    0    0  -96   16 -108    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21   23   25    0   65    0
+[mpeg2video @ 0x76e6c68e00]   952  170   16  -18   40  -21    0   65    0    0    0    0    0    0    0  -81    0    0  -16   50   18    0    0    0    0    0    0   33    0  -21   23  -28    0    0  -50   36   43   23  -86   35    0    1
+[mpeg2video @ 0x76e6c68e00]    59  -27  -48  -16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976 -160  118  -55    0   33  -54   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1360    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1320   90   35  -13  -16    0   18   21 -130  -40  -13    0   16    0    0    0  -47  -13    0    0    0    0    0    0   13    0    0    0    0    0    0    0   41   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   824  490  190  -68 -146  -50   72  106   90 -220  -82   30   67   18  -42  -46   35  -82  -32   16   18    0  -21  -23  -13   27   16    0    0    0    0    0  -27   65   16    0  -20    0    0    0    0   16    0    0    0    0    0    0   16  -33  -18    0    0    0    0    0   16  -36  -21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 0x0:
+[mpeg2video @ 0x76e6c68e00]   456   20   83   41  -32    0  -36  -21   10   50  -55  -30   33  -18   21    0  118  -82    0   16  -36   21    0    0    0   13    0  -33DCT coeffs of MB at 0x1:
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41    0  -33DCT coeffs of MB at 0x2:
+[mpeg2video @ 0x76e6c68e00]   424   90   71   27   36  -21    0    0    0  -36  -21    0  -16   36    0    0    0    0  -20    0    0    0    0  -16   36  -40   21    0    0    0  -48   33  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16w:64 h:48 pixfmt:yuv420p tb:1/1200000 fr:25/1 sar:1/1 csp:unknown range:tv alpha:unspecified
+[mpeg2video @ 0x76e6c68e00]    21  -23    0    0    0    0  -18  -18  -21  -90   40   27   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   576  -90   47   27  -48  -16  -18   21   50  -70Filter 'Parsed_null_0' formats:
+  in[0] 'default':
+[mpeg2video @ 0x76e6c68e00]   -55    Pixel formats: yuv420p yuyv422 rgb24 bgr24 yuv422p yuv444p yuv410p yuv411p gray monow monob pal8 yuvj420p yuvj422p yuvj444p uyvy422 uyyvyy411 bgr8 bgr4 bgr4_byte rgb8 rgb4 rgb4_byte nv12 nv21 argb rgba abgr bgra gray16be gray16le yuv440p yuvj440p yuva420p rgb48be rgb48le rgb565be rgb565le rgb555be rgb555le bgr565be bgr565le bgr555be bgr555le vaapi yuv420p16le yuv420p16be yuv422p16le yuv422p16be yuv444p16le yuv444p16be dxva2_vld rgb444le rgb444be bgr444le bgr444be ya8 bgr48be bgr48le yuv420p9be yuv420p9le yuv420p10be yuv420p10le yuv422p10be yuv422p10le yuv444p9be yuv444p9le yuv444p10be yuv444p10le yuv422p9be yuv422p9le gbrp gbrp9be gbrp9le gbrp10be gbrp10le gbrp16be gbrp16le yuva422p yuva444p yuva420p9be yuva420p9le yuva422p9be yuva422p9le yuva444p9be yuva444p9le yuva420p10be yuva420p10le yuva422p10be yuva422p10le yuva444p10be yuva444p10le yuva420p16be yuva420p16le yuva422p16be yuva422p16le yuva444p16be yuva444p16le vdpau xyz12le xyz12be nv16 nv20le nv20be rgba64be rgba64le bgra64be bgra64le yvyu422 ya16be ya16le gbrap gbrap16be gbrap16le qsv mmal d3d11va_vld cuda 0rgb rgb0 0bgr bgr0 yuv420p12be yuv420p12le yuv420p14be yuv420p14le yuv422p12be yuv422p12le yuv422p14be yuv422p14le yuv444p12be yuv444p12le yuv444p14be yuv444p14le gbrp12be gbrp12le gbrp14be gbrp14le yuvj411p bayer_bggr8 bayer_rggb8 bayer_gbrg8 bayer_grbg8 bayer_bggr16le bayer_bggr16be bayer_rggb16le bayer_rggb16be bayer_gbrg16le bayer_gbrg16be bayer_grbg16le bayer_grbg16be yuv440p10le yuv440p10be yuv440p12le yuv440p12be ayuv64le ayuv64be videotoolbox_vld p010le p010be gbrap12be gbrap12le gbrap10be gbrap10le mediacodec gray12be gray12le gray10be gray10le p016le p016be d3d11 gray9be gray9le gbrpf32be gbrpf32le gbrapf32be gbrapf32le drm_prime opencl gray14be gray14le grayf32be grayf32le yuva422p12be yuva422p12le yuva444p12be yuva444p12le nv24 nv42 vulkan y210be y210le x2rgb10le x2rgb10be x2bgr10le x2bgr10be p210be p210le p410be p410le p216be p216le p416be p416le vuya rgbaf16be rgbaf16le vuyx p012le p012be y212be y212le xv30be xv30le xv36be xv36le rgbf32be rgbf32le rgbaf32be rgbaf32le p212be p212le p412be p412le gbrap14be gbrap14le d3d12 ayuv uyva vyu444 v30xbe v30xle rgbf16be rgbf16le rgba128be rgba128le rgb96be rgb96le y216be y216le xv48be xv48le gbrpf16be gbrpf16le gbrapf16be gbrapf16le grayf16be grayf16le amf gray32be gray32le yaf32be yaf32le yaf16be yaf16le gbrap32be gbrap32le yuv444p10msbbe yuv444p10msble yuv444p12msbbe yuv444p12msble gbrp10msbbe gbrp10msble gbrp12msbbe gbrp12msble ohcodec
+    Color spaces: unknown gbr bt709 fcc bt470bg smpte170m smpte240m ycgco bt2020nc bt2020c smpte2085 chroma-derived-nc chroma-derived-c ictcp ipt-c2 ycgco-re ycgco-ro
+    Color ranges: unknown tv pc
+    Alpha modes: unspecified premultiplied straight
+  out[0] 'default':
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   15   67    0   21    0  225  -27   32   16  -72    0    0    0   13  -27   16   16   54    0    0    0    0    0  -50    0   15    Pixel formats: yuv420p yuyv422 rgb24 bgr24 yuv422p yuv444p yuv410p yuv411p gray monow monob pal8 yuvj420p yuvj422p yuvj444p uyvy422 uyyvyy411 bgr8 bgr4 bgr4_byte rgb8 rgb4 rgb4_byte nv12 nv21 argb rgba abgr bgra gray16be gray16le yuv440p yuvj440p yuva420p rgb48be rgb48le rgb565be rgb565le rgb555be rgb555le bgr565be bgr565le bgr555be bgr555le vaapi yuv420p16le yuv420p16be yuv422p16le yuv422p16be yuv444p16le yuv444p16be dxva2_vld rgb444le rgb444be bgr444le bgr444be ya8 bgr48be bgr48le yuv420p9be yuv420p9le yuv420p10be yuv420p10le yuv422p10be yuv422p10le yuv444p9be yuv444p9le yuv444p10be yuv444p10le yuv422p9be yuv422p9le gbrp gbrp9be gbrp9le gbrp10be gbrp10le gbrp16be gbrp16le yuva422p yuva444p yuva420p9be yuva420p9le yuva422p9be yuva422p9le yuva444p9be yuva444p9le yuva420p10be yuva420p10le yuva422p10be yuva422p10le yuva444p10be yuva444p10le yuva420p16be yuva420p16le yuva422p16be yuva422p16le yuva444p16be yuva444p16le vdpau xyz12le xyz12be nv16 nv20le nv20be rgba64be rgba64le bgra64be bgra64le yvyu422 ya16be ya16le gbrap gbrap16be gbrap16le qsv mmal d3d11va_vld cuda 0rgb rgb0 0bgr bgr0 yuv420p12be yuv420p12le yuv420p14be yuv420p14le yuv422p12be yuv422p12le yuv422p14be yuv422p14le yuv444p12be yuv444p12le yuv444p14be yuv444p14le gbrp12be gbrp12le gbrp14be gbrp14le yuvj411p bayer_bggr8 bayer_rggb8 bayer_gbrg8 bayer_grbg8 bayer_bggr16le bayer_bggr16be bayer_rggb16le bayer_rggb16be bayer_gbrg16le bayer_gbrg16be bayer_grbg16le bayer_grbg16be yuv440p10le yuv440p10be yuv440p12le yuv440p12be ayuv64le ayuv64be videotoolbox_vld p010le p010be gbrap12be gbrap12le gbrap10be gbrap10le mediacodec gray12be gray12le gray10be gray10le p016le p016be d3d11 gray9be gray9le gbrpf32be gbrpf32le gbrapf32be gbrapf32le drm_prime opencl gray14be gray14le grayf32be grayf32le yuva422p12be yuva422p12le yuva444p12be yuva444p12le nv24 nv42 vulkan y210be y210le x2rgb10le x2rgb10be x2bgr10le x2bgr10be p210be p210le p410be p410le p216be p216le p416be p416le vuya rgbaf16be rgbaf16le vuyx p012le p012be y212be y212le xv30be xv30le xv36be xv36le rgbf32be rgbf32le rgbaf32be rgbaf32le p212be p212le p412be p412le gbrap14be gbrap14le d3d12 ayuv uyva vyu444 v30xbe v30xle rgbf16be rgbf16le rgba128be rgba128le rgb96be rgb96le y216be y216le xv48be xv48le gbrpf16be gbrpf16le gbrapf16be gbrapf16le grayf16be grayf16le amf gray32be gray32le yaf32be yaf32le yaf16be yaf16le gbrap32be gbrap32le yuv444p10msbbe yuv444p10msble yuv444p12msbbe yuv444p12msble gbrp10msbbe gbrp10msble gbrp12msbbe gbrp12msble ohcodec
+    Color spaces: unknown gbr bt709 fcc bt470bg smpte170m smpte240m ycgco bt2020nc bt2020c smpte2085 chroma-derived-nc chroma-derived-c ictcp ipt-c2 ycgco-re ycgco-ro
+    Color ranges: unknown tv pc
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0   71  -27  -16    0    0    0    Alpha modes: unspecified premultiplied straight
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   320  -60    0   13    0  -16    0    0    0Filter 'graph -1 input from stream 0:0' formats:
+  out[0] 'default':
+    Pixel formats: yuv420p
+[mpeg2video @ 0x76e6c68e00]   -60    0   25    0  -16   16   72    0   43    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    Color spaces: unknown
+[mpeg2video @ 0x76e6c68e00]     0    0  -27   13    Color ranges: tv
+    Alpha modes: unspecified premultiplied straight
+[mpeg2video @ 0x76e6c68e00]   -30Filter 'out_#0:0' formats:
+  in[0] 'default':
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    Pixel formats: yuv420p yuyv422 rgb24 bgr24 yuv422p yuv444p yuv410p yuv411p gray monow monob pal8 yuvj420p yuvj422p yuvj444p uyvy422 uyyvyy411 bgr8 bgr4 bgr4_byte rgb8 rgb4 rgb4_byte nv12 nv21 argb rgba abgr bgra gray16be gray16le yuv440p yuvj440p yuva420p rgb48be rgb48le rgb565be rgb565le rgb555be rgb555le bgr565be bgr565le bgr555be bgr555le vaapi yuv420p16le yuv420p16be yuv422p16le yuv422p16be yuv444p16le yuv444p16be dxva2_vld rgb444le rgb444be bgr444le bgr444be ya8 bgr48be bgr48le yuv420p9be yuv420p9le yuv420p10be yuv420p10le yuv422p10be yuv422p10le yuv444p9be yuv444p9le yuv444p10be yuv444p10le yuv422p9be yuv422p9le gbrp gbrp9be gbrp9le gbrp10be gbrp10le gbrp16be gbrp16le yuva422p yuva444p yuva420p9be yuva420p9le yuva422p9be yuva422p9le yuva444p9be yuva444p9le yuva420p10be yuva420p10le yuva422p10be yuva422p10le yuva444p10be yuva444p10le yuva420p16be yuva420p16le yuva422p16be yuva422p16le yuva444p16be yuva444p16le vdpau xyz12le xyz12be nv16 nv20le nv20be rgba64be rgba64le bgra64be bgra64le yvyu422 ya16be ya16le gbrap gbrap16be gbrap16le qsv mmal d3d11va_vld cuda 0rgb rgb0 0bgr bgr0 yuv420p12be yuv420p12le yuv420p14be yuv420p14le yuv422p12be yuv422p12le yuv422p14be yuv422p14le yuv444p12be yuv444p12le yuv444p14be yuv444p14le gbrp12be gbrp12le gbrp14be gbrp14le yuvj411p bayer_bggr8 bayer_rggb8 bayer_gbrg8 bayer_grbg8 bayer_bggr16le bayer_bggr16be bayer_rggb16le bayer_rggb16be bayer_gbrg16le bayer_gbrg16be bayer_grbg16le bayer_grbg16be yuv440p10le yuv440p10be yuv440p12le yuv440p12be ayuv64le ayuv64be videotoolbox_vld p010le p010be gbrap12be gbrap12le gbrap10be gbrap10le mediacodec gray12be gray12le gray10be gray10le p016le p016be d3d11 gray9be gray9le gbrpf32be gbrpf32le gbrapf32be gbrapf32le drm_prime opencl gray14be gray14le grayf32be grayf32le yuva422p12be yuva422p12le yuva444p12be yuva444p12le nv24 nv42 vulkan y210be y210le x2rgb10le x2rgb10be x2bgr10le x2bgr10be p210be p210le p410be p410le p216be p216le p416be p416le vuya rgbaf16be rgbaf16le vuyx p012le p012be y212be y212le xv30be xv30le xv36be xv36le rgbf32be rgbf32le rgbaf32be rgbaf32le p212be p212le p412be p412le gbrap14be gbrap14le d3d12 ayuv uyva vyu444 v30xbe v30xle rgbf16be rgbf16le rgba128be rgba128le rgb96be rgb96le y216be y216le xv48be xv48le gbrpf16be gbrpf16le gbrapf16be gbrapf16le grayf16be grayf16le amf gray32be gray32le yaf32be yaf32le yaf16be yaf16le gbrap32be gbrap32le yuv444p10msbbe yuv444p10msble yuv444p12msbbe yuv444p12msble gbrp10msbbe gbrp10msble gbrp12msbbe gbrp12msble ohcodec
+    Color spaces: unknown gbr bt709 fcc bt470bg smpte170m smpte240m ycgco bt2020nc bt2020c smpte2085 chroma-derived-nc chroma-derived-c ictcp ipt-c2 ycgco-re ycgco-ro
+    Color ranges: unknown tv pc
+    Alpha modes: unspecified premultiplied straight
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0query_formats: 3 queried, 8 merged, 0 already done, 0 delayed
+[graph -1 input from stream 0:0 @ 0x76e7018cc0] video frame properties congruent with link at pts_time: 0
+Output #0, null, to 'pipe:':
+  Metadata:
+    encoder         :     0  -97   16Lavf62.12.102
+[mpeg2video @ 0x76e6c68e00]   -54    0  -23    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0   16    0    0    0    0  Stream #0:0, 0, 1/25: Video: wrapped_avframe, 1 reference frame, yuv420p(tv, progressive, left), 64x48 [SAR 1:1 DAR 4:3], 0/1, q=2-31, 200 kb/s    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41    0  -33  -36  -21    0    0    0   35    0    0   18    0    0    0    0, 25 fps, 25 tbn
+    Metadata:
+[mpeg2video @ 0x76e6c68e00]    43    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   464 -100    0   27    0  -16    0   21 -190   50    0  -15    0    0    0    0    0    0
+      encoder         : Lavc62.28.102 wrapped_avframe  608    0    0    0    0    0    0    0    0    0    0   18    0    0  130  -41  -70    0  206    0 -151   36    0   10   20  -82    0    0   45   50  -90   42    0  -23    0    0    0   16    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0   48  -33  -36   85  -42    0  -27
+[out#0/null @ 0x76e7018300] Starting thread...
+[mpeg2video @ 0x76e6c68e00]    68  -97   84  -36    0    0    0    0    0   16  -36   20    0    0    0   16  -33   18    0  -21    0    0    0   16    0    0  -21   47  -28    0    0    0    0    0    0  -28   35    0    1
+[mpeg2video @ 0x76e6c68e00]   800  -30    0    0    0    0    0    0    0    0 -178    0    0    0   48  -16    0    0    0    0    0    0  -48   16    0  126    0   30    0 -151    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   648    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   84   18   85    0    0    0    0    0  -47    0   81    0  -72    0  -85    0  -55  -13 -178  -16  -72    0    0    0    0    0   50    0   60    0    0    0    0    0  -25    0   32    0   36    0  -21    0    0    0    0    0    0    0    0    0   30    0   16    0   18    0   95    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1  -57    0
+[mpeg2video @ 0x76e6c68e00]   320  -60    0    0    0
+[mpeg2video @ 0x76e6c68e00]   888  200    0    0    0    0    0    0   35    0   48   13    0  -16    0    0    0    0    0    0    0    0    0  -18  -42  200  140    0    0    0   72   42    0   47   41  -32  -33  -36   21    0    0  -55   13  -48  -50   36  -42  -46  -25  -13   48    0    0  -40    0    0    0   16   50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   904  -20  -47    0    0    0    0    0  904 -230    0   82    0  -50    0   42  -27  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0  -23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16  -18  -43  -23   57    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   744   50  -59   13  -16  -16   18  -21  110  -40    0  -30  -16    0  -21    0   35  -13    0    0    0    0    0    0    0    0    0 1296  120  -59  123   16  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16   72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232  250   11  137   81   33   90    0    0 -110   10  -96   15    0  -72    0  -23  -11   41  -48  -27   16    0    0    0    0    0    0  -16    0    0    0    0    0    0   33   18  -42   21  -23   55   27  -32   50  -54   21   23    0   27   16  -33    0    0   16    0    0    0    0    0    0    0   16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1400  420 -225  165   20  -21   32  -67  126  -63 -120 -120  165  -15   33    0    0    0    0    0    0    0    0    0    0    0    0  -36    0    0  -25    0    0    0    0  -18    0   23  -28    0    0  -16   36    0   23  -57    0    0    1    0    0
+[mpeg2video @ 0x76e6c68e00]    72  -21   46  -47DCT coeffs of MB at 1x0:
+[mpeg2video @ 0x76e6c68e00]   680  -20   71  -27    0    0    0  -41   65    0   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   -16    0  -36   23   13   13  -16    0  220 -110    0    0DCT coeffs of MB at 1x1:
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0    0    0  -18    0    0    0    0    0    0    0    0    0    0   27   32  -50    0    0  -21    0    0    0    0    0    0   16   16    0    0    0   33   36    0    0  249   13   32  -33  -36  -21    0    0    0    0  -21    0   68  -27   16   16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -18    0    0    0    0    0  -16  -16   18    0    0    0    0    0    0    0    0    0  -16  -18   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x2:
+[mpeg2video @ 0x76e6c68e00]   632  -70   47  -27    0   16  -18   21 -280   40    0    0  -27   15    0    0    0    0  201  -27   16    0    0    0  -16  -36  -20    0    0    0    0    0  -48   33   18   40   21    0    0    0  -97  -16    0    0    0    0  -36  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -33   18    0   23    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848  -50   11    0  -16   16    0    0  320   60  -13  -15   33  -18    0    0  308  -41   16   16  -18    0    0  -96   13    0    0    0    0    0    0    0   21    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   65    0    0    0    0    0    0    0  -81   16    0    0    0    0    0    0   50    0    0    0    0    0  110   13    0  -16   18    0    0    0    0    0  -16   18  -20    0    0    0  -81    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   808    0    0    0    0    0    0    0 -370    0    0    0    0    0    0    0  273    0    0    0    0    0    0    0 -123    0    0    0    0    0    0    0  -16   18  -20   21    0    0    0 -130   16  -18   21    0    0    0    0  -67  -18   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   680   70    0 -206   32   84   72    0   20  -30  -68  -45   50    0    0    0    0    0    0    0    0   72   42    0    0  -27    0    0    0    0    0    0   65    0  -18  -85  -21    0    0    0    0   81    0    0    0    0    0    0  -96  -48 -101    0    0 -113    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18    0    0    0    0    0   67    0    0    0    0    0    0  -21   23    0  -13   32    0   54    0   21  -25    0   16   16   18    0    0    0    0    0    0   16    0   21    0    0    0    0    0    0   23   28    0    0  -16   18    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   736    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -80  -11  165   32  -50   72   21   20   20  -55   45   33  -54   42    0    0   27   65    0    0   63  -21    0
+[mpeg2video @ 0x76e6c68e00]  1288 -170  118  -55    0   33  -54   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   82    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32   84    0   21   23    0  -13  -32    0  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0  -16    0    0    0  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1680    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -28    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -18    0    0    0    0    0    0  -28    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   672   40  -23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   464   90   54    0  -40   20   27    0  -16    0  -42    0    0    0    0    0   35  -13  -32    0   18   21    0  240    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   832   30   11    0    0    0    0    0  -71   13   16    0  -18    0  -21    0  -96   13    0    0   18    0   46    0  -40  -13    0   16    0    0    0   95    0    0    0    0    0    0    0    0    0    0    0  -13    0    0    0  -82   16    0    0  -20    0    0    0    0  -27    0    0    0    0    0    0    0  -48    0    0    0    0    0    0    0  -68   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976  -90    0  -16    0  -32    0  -18    0    0    0    0    0  -16    0   43    0   28    0   43    1
+[mpeg2video @ 0x76e6c68e00]  1072 -100   11   27   16    0  -90  -21 -100  -60  -55    0   16   18   42    0  -35   13   32    0  -18  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   32    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   888 -270 -106  -59  -55   41   81   16  -36  -42   60  120   41  -15  -33  -18   21   23   23   41   16  -32    0   36    0    0  -18    0    0    0  -13  -13    0    0    0    0    0    0    0    0    0   21    0    0    0    0    0    0  -13    0    0  -32  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0  -41  -16    0  -36    0  -69    0    0  -32    0    0DCT coeffs of MB at 2x1:
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0   40    0    0    0    0    0    0  -16    0    0    0  -16  -16    0    0    0    0    0    0  -16  -16   18    0   23    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0   16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -18  -65    0  -28    0  -43    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0DCT coeffs of MB at 2x2:
+[mpeg2video @ 0x76e6c68e00]   216    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    0   35    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0DCT coeffs of MB at 2x0:
+[mpeg2video @ 0x76e6c68e00]   336    0   59    0  -65    0  -18    0 -110    0  -68    0   84    0   21    0  142    0   32    0  -72    0    0    0  -41    0   16    0    0   16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   328 -100    0   27    0  -16    0   21 -110   60    0  -15    0   18    0    0   83  -41    0   16    0    0    0    0  -41   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   328    0    0    0    0   72    0    0    0    0    0    0    0  -50    0  -60    0   25    0    0    0    0    0    0    0    0    0    0    0   16    0   72    0   43    0  -30    0  -65    0  -72    0  -23    0   35    0   16    0   43    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   392  -30   23   27  -32  -50  -18   21   30 -140  -27   30   33   18   21    0  130   13   16  -16  -36  -42    0    0   13    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0  -41    0   33   36    0    0    0    0    0    0    0  -33  -36  -20    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50   36   40   21    0    0    0  -48  -16  -36  -42  -23    0    0    0    0   36   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   736    0 -201    0    0    0  145    0   30    0 -178    0  101    0  106    0  -59    0   97    0  -90    0 -106    0  -68    0 -211    0  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50    0   60    0  -25    0   48    0   54    0  -43    0   30    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   18    0   95    0    0    0    0    0    0    0  -57    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   592 -230    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   576   80  -35    0   82    0  -50    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0    0    0   13    0  -16    0    0    0    0 -220   48   67  108  -21   20  -40  -82  -60   50   90   63    0    0  -41   81    0    0    0  -18 -106  -42  -23    0 -110  -48 -135    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -27   48    0   72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232   20  -11   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21  -25    0   32   16   36    0    0  -25    0    0    0   16    0   42   47    0    0    0    0    0    0    0    0    0    0   57    0    0  -16   18    0    0    0    0    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080  -40   11    0   48   33  -36   21  260   60  -27    0  -33  -36   42  -23  166   27  -16    0  -36  -21   21  -23   41    0    0   16  108   42  -23   25   55    0    0    0  -60  -21    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1616   70  -47   27    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1048    0    0   48    0    0    0    0    0    0  -70   47  -27    0   16  -18   21    0    0    0    0    0    0    0    0    0    0  -16   18  -21 -260  -30   13  -15    0    0    0    0    0   48    0    0    0    0  -95  -13    0    0    0    0    0    0    0    0    0  -21  -47  -28    0    0    0    0    0    0   50   36  -43   47   86   35  -43    0
+[mpeg2video @ 0x76e6c68e00]  1200  -40   35  -27  -32    0    0    0  -90  -70   41  -15   33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   41    0    0    0    0    0    0    0   68    0    0    0    0    0    0    0   16    0    0    0    0   36  -42   23  -35  -55   32  -16   18    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0  -32    0    0    0    0    0    0    0  -50    0    0DCT coeffs of MB at 3x1:
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080 -200  142   21  -21   23   41  -27   16  -16  -72  -21    0  -68    0   50  -54   42  -20   90  -68   30    0  -18   21  -23  -11   27  -16   16    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23    0   27  -16   16    0   40   21  -25    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0   23    0    0    0  -16  -36   21  -23  -57    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0DCT coeffs of MB at 3x0:
+[mpeg2video @ 0x76e6c68e00]   544 -120   71  -13  -16   33  -18    0  140   30    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0   18    0    0    0    0    0    0    0    0  -30   33  -18    0    0  190  -68   32   16  -36   21    0    0   41    0   16  -33   18    0    0    0    0    0  -16   36  -20    0    0    0  -32  -16   18  -20   21    0    0    0  -81   33  -36   21    0    0    0    0  -33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0  760    0   35    0  -48    0  -18    0  180
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -55    0   67    0DCT coeffs of MB at 3x2:
+[mpeg2video @ 0x76e6c68e00]   496  -70    0    0    0    0    0    0    0    0    0    0   21    0  296   47  -27    0   16  -18   21 -200   40  -27   15    0   16    0  -54    0    0    0   55    0   16    0   54    0    0    0    0    0  -33    0  -40    0   25    0  -32    0   54    0   43    0  -30    0 -130    0  -54    0  -23    0   35    0  -33    0    0    0    0    0  142  -27    0    0   16    0    0    0    0    0  -68   13    0    0    0    0   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   624 -140    0  206    0    0    0    0    0    0    0    0    0    0    0    0    0    0   48  -67   90   21   30   30    0   48    0    0    0    0    0    0    0  -65   16    0  -68   60   50  -72   42    0    1
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0   33    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0  664    0    0    0    0    0    0    0 -300    0    0    0    0    0    0    0    0    0    0   41    0    0  213    0    0    0    0    0    0    0   81    0    0   85  -21    0    0    0   13   96    0    0    0    0    0    0    0    0  -32  118    0   21   23    0  -27  -48    0    0  -16  -54    0  -21    0    0    0    0  -96    0    0    0    0    0    0    0    0    0    0  -25    0   16  -16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   65    0    0    0    0    0    0    0  -16    0  -21   23  -28    0    0  -16  -18    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848    0 -154    0    0    0  108    0   20    0 -137    0   84    0   85    0  -35    0   81    0  -72    0  -85    0  -55    0 -146    0  -54    0    0    0    0    0   33    0   40    0  -25    0   32    0   36    0  -21    0   30    0   16    0   18    0   71    0    0    0    0    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   976   90   47    0   32  -50  -36  -21  180  -20    0    0    0    0    0    0    0    0    0    0    0    0    0  -81    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976 -160  118  -55    0   33  -54   21    0    0  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -33   36   42   23  106    0    0    0    0    0  -36   21   21   23    0   13    0  -16   72    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -42  -23  -25   13   16    0    0  -60    0    0    0   32   16   18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16   16   18   21  -23    0    0    0   33  -36  -21  -23    0    1
+[mpeg2video @ 0x76e6c68e00]  1120   30   11    0    0    0    0    0    0    0    0    0    0   57  -35    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1104  140   59  -13  -97   16   54   42 -150  150   55  -30    0  -36    0   23  -83  110   32    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -16    0  -21    0   23    0   55    0    0    0    0    0    0    0    0    0   32   16 -108    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1360    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21   23   25    0   65   16  -18   40  -21    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   952  -16   50   18    0    0    0    0    0    0   33    0  170   59  -27    0    0    0    0    0    0  -48  -16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -21   23  -28    0    0  -50   36   43   23  -86   35    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1320   90   35  -13  -16    0   18   21 -130  -40  -13    0   16    0    0    0  -47  -13    0    0    0    0    0    0   13    0    0    0    0    0    0    0   41   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   824  490  190  -68 -146  -50   72  106   90 -220  -82   30   67   18  -42  -46   35  -82  -32   16   18    0  -21  -23  -13   27   16    0    0    0    0    0  -27   65   16    0  -20    0    0    0    0   16    0    0    0    0    0    0   16  -33  -18    0    0    0    0    0   16  -36  -21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 0x0:
+[mpeg2video @ 0x76e6c68e00]   480   30   95   41  -32    0  -36  -21   20   40  -55  -30   33  -18   21    0  118  -82    0   16DCT coeffs of MB at 0x1:
+[mpeg2video @ 0x76e6c68e00]   352  120   83   41    0  -33  -36  -36   21    0    0    0DCT coeffs of MB at 0x2:
+[mpeg2video @ 0x76e6c68e00]   424   90   71   27    0  -16  -18  -21  -90   40   27   15  -21    0    0    0    0    0    0    0    0    0  -33   36    0    0    0    0    0    0    0   71  -27  -16    0    0    0    0    0    0    0    0    0  -16    0  -27   13    0    0    0    0    0    0    0   36  -20    0    0    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -32   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   464 -100    0   27    0  -16    0   21  -16   36  -40   21    0    0    0  -48   50  -18   21  -23    0    0    0    0  -18   21    0    0    0    0    0    0 -190   50    0  -15    0   18    0    0  130  -41    0   16    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   568  -90   47   27  -48  -16  -18   21   50    0    0    0    0  -70  -55   15   67    0   21    0    0    0    0    0    0    0    0    0   48  -16    0    0    0    0    0    0  -48   16    0    0    0    0  237  -27   32   16  -72  -21    0    0   13  -27   16   16   54    0    0    0    0   33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   648    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   320  -60    0   13    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   352  120    0    0    0    0    0    0   83   41    0    0  -50    0  -60    0   25    0  -16   16   72    0    0    0    0    0    0    0    0    0    0   43    0    0    0  -33  -36    0    0    0    0    0    0    0    0    0  -30    0  -97   16  -54    0  -23    0   35    0    0   18   43    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   904 -230    0    1
+[mpeg2video @ 0x76e6c68e00]   608  -70    0  206    0    0   82    0  -50    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0 -151   36    0   10   20  -82   45   50  -90    0    0    0  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   42    0  -23    0   48  -33  -36   85    0    0  -42    0  -27   68  -97   84  -36    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16  -36   20    0    0    0    0    0    0    0   16  -33   18    0  -21    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   744   50  -59   13  -16  -16   18  -21  110  -40    0  -30  -16    0  -21    0   35  -13    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0   16    0    0  -21   47  -28    0  -27   16    0    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0  -28    0    0   16    0    0    0    0    0    0    0    0    0   16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1400  420 -225  165   32  -67  126  -63 -120 -120  165   35    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   -15   33   72  -21   46  -47  -41   65    0   18   21    0   23   13   13  320  -60    0   13    0  -16    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   27   32  -50    0    0  -21    0    0   16   16  -18    0    0    0    0    0    0    0  -16  -16   18    0    0    0    0    0  -16  -18   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 1x2:
+[mpeg2video @ 0x76e6c68e00]   632  -70   47  -27    0   16  -18   21 -280   40  -27   15    0    0    0    0  201  -27   16    1
+[mpeg2video @ 0x76e6c68e00]   800  -30 -178    0    0    0  126    0   30    0 -151    0   84    0    0    0    0    0    0    0    0  -96   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   18   85    0  -47    0   81    0    0    0    0    0  -72    0  -85    0  -55    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -13 -178  -16  -72    0    0    0    0    0   50    0   60    0  -25    0   32    0   36    0  -21    0    0    0    0    0   30    0   16    0   18    0   95    0    0    0    0    0    0   65    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   904  -20  -47  -27  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -81   16    0    0    0    0    0    0   50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   808    0    0    0    0    0    0    0 -370    0    0    0    0    0    0    0  273    0    0    0    0    0    0    0 -123    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   81    0    0    0    0    0    0    0 -113    0    0    0    0    0    0    0   67    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1288 -170  118  -55    0   33  -54   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -57    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   792   70    0    0
+[mpeg2video @ 0x76e6c68e00]  1232  250   11  137    0    0    0    0    0    0    0    0    0    0   81   33   90    0    0    0    0    0    0    0    0    0    0  -47  -27    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1680    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -67  -54  -21   70    0  -41  -15  -33    0   21   23    0    0    0    0    0    0    0    0    0    0  -35  -13    0   16  -18   21   42    0  -82   13   16   16   72  -21  -23    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   464   90   35  -13  -32    0   18   21  240  -40  -13    0   16    0    0    0   95  -13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -27    0    0    0    0    0    0    0  -68   16    0    0    0    0    0    0  -16  -25  -55   16    0    0    0    0    0    0    0    0    0    0   32    0    0    0    0    0    0   16   18  -40    0    0    0  -48    0   18    0    0    0    0    0  -32    0    0    0    0    0    0    0    0    0    0   21  -23    0    0    0   33    0    0    0    0    0   50    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   -21    0   57    0  -43    0
+[mpeg2video @ 0x76e6c68e00]   888 -270 1344  190  -11  151   48   67 -106    0    0    0    0    0    0    0    0   90    0  -40   90  -55   15   16  -54    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]    21  -46DCT coeffs of MB at 1x1:
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23   68  -65    0    0    0    0  -42    0   41   81   16    0  -23   82   41  -65   16  -72    0    0    0   55   32  -50  -18   20  -36  -42   60  120   41  -15  -33    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0  -21    0    0  -18   21   23   23   41   16    0  -18    0    0    0  -13  -13    0    0    0   48   33  -54    0    0    0    0    0    0    0    0    0    0  -13  -32  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -25    0    0    0    0   32   16  -18    0   23    0    0    0    0    0    0    0  -28    0    0  -16   36  -16    0    0    0    0    0    0    0   16    0    0    0   23  -57    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0DCT coeffs of MB at 1x0:
+[mpeg2video @ 0x76e6c68e00]   680  -20   71  -27  -16    0  -36    0    0   16   18    0    0    0    0  220 -110    0    0   33   36    0    0  249    0    0    1
+[mpeg2video @ 0x76e6c68e00]   416  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   512    0    0    0    0    0    0    0    0    0   13   32  -33  -36  -21  -21    0   68  -27   16   16   18   21    0    0    0    0  -16  -36    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x2:
+[mpeg2video @ 0x76e6c68e00]   216    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    0   35    0    0    0    0    0    0    0  -13    0    0    0    0    0    0    0    0    0    0    0  -20    0    0    0  -48    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   33   18   40    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21    0    0    0    0    0    0    0   16    0  -97  -16  -36    0    0    0    0  -21    0    0    0    0    0    0    0    0    0    0    0  -33   18    0   23    0    1
+[mpeg2video @ 0x76e6c68e00]   832   30   11    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848  -50   11    0  -16   16    0    0    0    0    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0  320   60    0    0    0    0  -13  -15   33  -18    0    0    1
+[mpeg2video @ 0x76e6c68e00]   328 -100    0   27    0  -16    0   21 -110   60    0  -15    0   18    0    0   83  -41    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  308  -41    0    0    0    0    0    0   16   16  -18    0    0    0  -41   13    0    0    0    0    0   21    0    0  110    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   13    0    0    0   16  -16    0    0    0    0    0    0  -32   16    0
+[mpeg2video @ 0x76e6c68e00]   976  -90    0  -16   18    0    0    0  -35   13   32    0  -18    0    0    0    0  -21    0    0    0    0    0    0   16    0    0    0    0    0  -16   18    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   328    0    0    0    0  -20    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -81  -16   18  -20   21    0    0    0 -130   16  -18   21    0    0    0    0  -67  -18   21    0    0    0    0    1    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   680   70    0    0    0    0    0 -206   32   84   72    0   20  -30  -68  -45    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   72   42    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0  -27   65DCT coeffs of MB at 2x1:
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -18  -85  -21    0    0  -96  -48 -101    0  -21   23    0  -13   32    0   54    0   21  -25    0   16   16   18    0    0    0    0    0    0   16    0   21   23   28    0    0  -16   18    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   736  -80  -11  165   32  -50   72   21   20   20  -55   45   33  -54   42    0    0   27   65    0    0   63  -21    0    0   82  -32   84    0   21   23    0  -13  -32    0  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0    0    0    0    0    0    0  -16    0  -21   23  -28    0    0    0    0    0    0    0    0  -16  -18    0    0  -28    0    0    0
+[mpeg2video @ 0x76e6c68e00]   672   40  -23    0    0    0   54    0  -40   20   27    0  -16    0  -42    0  -71   13   16    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -21    0  -96   13    0    0   18    0   46    0  -82   16    0    0  -20    0    0    0  -48    0    0    0    0    0    0    0  -32    0  -18    0    0    0    0    0  -16    0   43    0   28    0   43    1
+[mpeg2video @ 0x76e6c68e00]  1072 -100   11   27   16    0  -90  -21 -100  -60  -55    0   16   18   42    0  -59  -55  -32    0   36    0   21    0    0  -41  -16    0  -36    0  -69    0    0  -32    0    0   40    0    0    0  -16  -16    0    0    0    0    0    0  -16  -16   18    0   23    0    0    0  -16  -18  -65    0  -28    0    0    0    0    0    0    0    0    0  -43    1    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 2x0:
+[mpeg2video @ 0x76e6c68e00]   336    0   59    0  -65    0  -18    0 -110    0  -68    0   84    0   21    0  142    0   32    0  -72    0    0    0  -41    0   16    0   72    0    0    0    0    0  -50    0  -60    0   25    0   16    0   72    0   43    0  -30    0  -65    0  -72    0  -23    0   35    0   16    0   43    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   392  -30   23   27  -32  -50  -18   21   30 -140  -27   30   33   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   240  -60    0   13    0  -16    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   592 -230    0   82    0  -50    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  130   13   16  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1616   70  -47   27    0  -16   18  -36  -42    0    0   13  -41    0   33   36    0    0    0    0    0  -33  -36  -20    0    0    0    0   50   36   40   21    0    0    0    0    0    0    0    0    0    0    0    0    0  -48  -16  -36  -42  -23    0    0    0    0   36   21    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   736    0 -201    0    0    0  145    0   30    0 -178    0  101    0  106    0  -59    0   97    0  -90    0 -106    0  -68    0 -211    0  -90    0    0    0    0    0   50    0   60    0  -25    0   48    0   54    0  -43  -21 -260  -30   13  -15    0    0    0    0  -95  -13    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   176    0    0    0    0    0   41    0   30    0   16    0   18    0   95    0    0    0    0    0    0    0  -57    0    0    1    0    0
+[mpeg2video @ 0x76e6c68e00]   576   80    0    0  -35 -220   48   67  108  -21   20  -40  -82  -60   50   90   63    0    0  -41   81    0  -18 -106  -42  -23    0    0    0    0    0 -110  -48 -135    0  -21    0    0    0    0   68    0    0    0    0    0    0    0   16    0    0    0    0    0    0    0  -32    0    0   23    0  -27   48    0   72    0   21  -25    0   32   16   36    0    0  -25    0    0    0   16    0   42    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   47   57    0    0  -16   18    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080  -40   11    0   48   33  -36   21  260   60  -27    0  -33  -36   42  -23  166   27  -16    0  -36  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -50    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1080 -200  142  -68   21  -23   41    0    0   16  108   42  -23   25   55    0    0    0   50  -54   42  -20    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   90  -68   30    0  -18   21  -23  -11   27  -16   16    0    0    0    0    0    0    0  -13    0    0    1    0    0    0    0    0    0  -32   16    0    0    0    0    0    0    0    0    0  -60  -21
+[mpeg2video @ 0x76e6c68e00]   240  -60    0   13    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0  -16    0    0   18    0    0    0    0    0    0    0    0    0    0   48    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x2:
+[mpeg2video @ 0x76e6c68e00]   496  -70   47  -27    0   48    0    0  -21  -47  -28    0    0   50   36  -43   47   86   35   16  -18   21 -200   40  -27   15    0    0    0    0  142  -27   16    0    0    0    0    0  -68   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0   48    0    0    0    0    0    0    0  -65   16    0    0    0    0    0    0   33    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   664    0    0    0    0    0    0    0 -300    0    0    0    0    0    0    0  213    0    0    0    0    0    0    0  -96    0    0    0    0    0  -43    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1200  -40   35  -27  -32    0    0    0  -90    0    0    0    0   65    0    0    0    0    0    0    0  -81    0    0    0    0    0    0    0   50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   976 -160  118  -55  -70   41  -15   33    0   33  -54   21    0    0    0   36  -42   23  -35  -55   32  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   18   21  -21   23    0    0    0    0    0    0   41  -27    0    0    0    0    0    0    0    0    0    0   16  -16  -72    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1232   20  -11   13    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -21   23    0   27  -16   16    0   40   21    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]  1360    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -25    0    0    0    0  -16    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23    0    0    0  -16  -36   21  -23  -57    1
+[mpeg2video @ 0x76e6c68e00]  1048  -70   47  -27    0   16  -18   21    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0DCT coeffs of MB at 3x0:
+[mpeg2video @ 0x76e6c68e00]   544    0    1
+[mpeg2video @ 0x76e6c68e00]  1320   90   35  -13  -16    0   18   21 -130  -40    0    0    0    0    0 -120   71  -13  -16   33  -13    0   16    0    0  -18    0  140   30    0  -30   33  -18    0  -47  -13    0    0    0    0    0  190  -68   32   16    0    0  -36   21    0    0   41    0   16  -33   18    0    0    0   13    0    0    0    0    0    0    0   41   16    0    0    0    0    0    0   16    0    0    0    0    0    0    0    0    0    0    0  -16   36  -20    0    0    0    0  -16    0    0    0    0  -32  -16   18  -20    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   21    0    0    0  -81   33  -36   21    0    0    0    0  -33    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   760    0    0    0    0  -16    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   824  490  190  -68 -146  -50   72  106   90 -220    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00] DCT coeffs of MB at 3x1:
+[mpeg2video @ 0x76e6c68e00]   336  -82   30   67   18  -42   35    0  -48    0  -18    0  180    0  -55    0   67    0  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0   21    0  296    0   16    0  -54    0    0    0   55    0   16    0   54    0    0    0    0    0  -33    0  -40    0   25    0  -32    0   54    0   43    0  -30    0 -130    0  -54    0  -23    0   35    0    0    0    0    0    0    0    0    0    0    0    0  -46   35  -82  -32   16   18    0  -21  -23  -13   27   16    0    0    0    0    0  -27   65   16    0  -20    0    0    0    0   16    0    0    0    0    0    0   16  -33  -33    0   21    0  -18    0    0    0    0    0   16  -36  -21    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   624 -140    0  206   48  -67   90   21   30   30  -68   60   50  -72    0    0    1   42    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]     0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   336  -40   23  -13    0    0  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]   432    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    1
+[mpeg2video @ 0x76e6c68e00]  1120   30   11    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]   952  170   59  -27  -48  -16   18   21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+[mpeg2video @ 0x76e6c68e00]    41   81    0    0   85  -21    0   13   96  -32  118    0   21   23    0  -27  -48  -16  -54    0  -21  -25    0   16  -16   18    0    0    0    0    0    0  -16    0  -21   23  -28    0    0  -16  -18    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   848    0 -154    0    0    0  108    0   20    0 -137    0   84    0   85    0  -35    0   81    0  -72    0  -85    0  -55    0 -146    0  -54    0    0    0    0    0   33    0   40    0  -25    0   32    0   36    0  -21    0   30    0   16    0   18    0   71    0    0    0    0    0    0    0  -28    0    0    1
+[mpeg2video @ 0x76e6c68e00]   976   90   47    0   32  -50  -36  -21  180  -20  -13    0  -33   36   42   23  106    0    0    0  -36   21   21   23    0   13    0  -16   72  -42  -23  -25   13   16    0    0  -60    0    0    0   32   16   18    0    0    0    0    0   16   16   18   21  -23    0    0    0   33  -36  -21  -23   57  -35    0    0
+[mpeg2video @ 0x76e6c68e00]  1104  140   59  -13  -97   16   54   42 -150  150   55  -30    0  -36    0   23  -83  110   32  -16    0  -21    0   23    0   55   32   16 -108   21   23   25    0   65   16  -18   40  -21    0    0  -16   50   18    0    0    0    0    0    0   33    0  -21   23  -28    0    0  -50   36   43   23  -86   35    0    1
+[vist#0:0/mpeg2video @ 0x76e6c18180] [dec:mpeg2video @ 0x76e7010280] Decoder thread received EOF packet
+[vist#0:0/mpeg2video @ 0x76e6c18180] [dec:mpeg2video @ 0x76e7010280] Decoder returned EOF, finishing
+[out_#0:0 @ 0x76e7018e40] EOF on sink link out_#0:0:default.
+[vf#0:0 @ 0x76e6c78000] Filtergraph returned EOF, finishing
+[vf#0:0 @ 0x76e6c78000] All consumers returned EOF
+[vist#0:0/mpeg2video @ 0x76e6c18180] [dec:mpeg2video @ 0x76e7010280] Terminating thread with return code 0 (success)
+[vost#0:0/wrapped_avframe @ 0x76e7044000] [enc:wrapped_avframe @ 0x76e6c20230] Encoder thread received EOF
+[vost#0:0/wrapped_avframe @ 0x76e7044000] Terminating thread with return code 0 (success)
+[out#0/null @ 0x76e7018300] All streams finished
+[out#0/null @ 0x76e7018300] Terminating thread with return code 0 (success)
+[vf#0:0 @ 0x76e6c78000] Terminating thread with return code 0 (success)
+[out#0/null @ 0x76e7018300] Output file #0 (pipe:):
+[out#0/null @ 0x76e7018300]   Output stream #0:0 (video): 4 frames encoded; 4 packets muxed (1696 bytes); 
+[out#0/null @ 0x76e7018300]   Total: 4 packets (1696 bytes) muxed
+[out#0/null @ 0x76e7018300] video:2KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: unknown
+frame=    4 fps=0.0 q=-0.0 Lsize=N/A time=00:00:00.16 bitrate=N/A speed=1.72x elapsed=0:00:00.09    
+[in#0/mpegvideo @ 0x76e7010000] Input file #0 (/Users/lzy/pro/UserFB/workspace/V3034/attempts/20261205T160025330185Z/repo/task_support/fixtures/intra-default.m2v):
+[in#0/mpegvideo @ 0x76e7010000]   Input stream #0:0 (video): 4 packets read (5030 bytes); 4 frames decoded; 0 decode errors; 
+[in#0/mpegvideo @ 0x76e7010000]   Total: 4 packets (5030 bytes) demuxed
+[AVIOContext @ 0x76e7010140] Statistics: 5030 bytes read, 0 seeks
+
+Exiting with exit code 0
