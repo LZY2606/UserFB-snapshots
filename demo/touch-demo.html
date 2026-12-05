@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>body-scroll-lock stacked drawer touch demo</title>
+<style>
+  body { margin: 0; font-family: -apple-system, system-ui, sans-serif; }
+  #page { min-height: 1200px; padding: 12px; background: #eef2f7; }
+
+  /* Outer drawer */
+  #outerScroller { height: 420px; overflow-y: auto; border: 1px solid #94a3b8; }
+  .outer-pad { height: 900px; padding: 12px; box-sizing: border-box; }
+
+  /* Inner drawer, layered on top of the outer one */
+  #innerDrawer { margin: 12px; border: 2px solid #2563eb; max-height: 260px; overflow-y: auto; }
+  .inner-pad { height: 700px; padding: 12px; box-sizing: border-box; }
+
+  /* Nested scroll area inside the inner drawer */
+  #nestedArea { height: 120px; overflow-y: auto; border: 1px solid #16a34a; margin: 12px; }
+  .nested-pad { height: 400px; padding: 8px; box-sizing: border-box; }
+
+  #allowBox { margin: 12px; padding: 8px; border: 1px dashed #f97316; height: 80px; overflow-y: auto; }
+  .allow-pad { height: 220px; }
+
+  #result { position: fixed; bottom: 0; left: 0; right: 0; padding: 6px; background: #111; color: #fff; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="page">
+  <p>Page content behind the drawers. It must never move while a drawer is locked.</p>
+  <div id="outerScroller">
+    <div class="outer-pad">
+      <div id="innerDrawer">
+        <div class="inner-pad">
+          <p>Inner drawer content</p>
+          <div id="nestedArea">
+            <div class="nested-pad">Nested scroll area content</div>
+          </div>
+          <div id="allowBox">
+            <div class="allow-pad">Explicitly allowed touch area</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="result">PENDING</div>
+
+<script type="module">
+import { disableBodyScroll, enableBodyScroll, clearAllBodyScrollLocks } from '../lib/bodyScrollLock.esm.js';
+
+const page = document.querySelector('#page');
+const outerScroller = document.querySelector('#outerScroller');
+const innerDrawer = document.querySelector('#innerDrawer');
+const nestedArea = document.querySelector('#nestedArea');
+const allowBox = document.querySelector('#allowBox');
+const innerPad = document.querySelector('.inner-pad');
+const nestedPad = document.querySelector('.nested-pad');
+
+let assertions = 0;
+const check = (condition, message) => {
+  assertions += 1;
+  if (!condition) throw new Error('DEMO_FAIL: ' + message);
+};
+const eq = (actual, expected, message) => check(actual === expected, `${message} (got ${actual}, expected ${expected})`);
+
+// Synthetic touch events that record preventDefault calls, mirroring the
+// sequences driven by task_support/contracts.mjs. Untrusted events do not
+// trigger native scrolling, so the test controls scrollTop explicitly.
+function touchEvent(type, target, touches, changedTouches = touches) {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  const list = touches.map(([identifier, clientY]) => ({ identifier, clientY, clientX: 0, pageY: clientY, pageX: 0 }));
+  const changed = changedTouches.map(([identifier, clientY]) => ({ identifier, clientY, clientX: 0, pageY: clientY, pageX: 0 }));
+  Object.defineProperty(e, 'touches', { value: list });
+  Object.defineProperty(e, 'changedTouches', { value: changed });
+  Object.defineProperty(e, 'targetTouches', { value: list });
+  let calls = 0;
+  const original = e.preventDefault.bind(e);
+  e.preventDefault = () => { calls += 1; original(); };
+  Object.defineProperty(e, 'preventCount', { get: () => calls });
+  return e;
+}
+
+// Dispatch to the touch target; the library's target handler runs, then the
+// event would bubble to document. Simulate that with an explicit document
+// dispatch of the same event (the library deduplicates it).
+function dispatch(type, target, eventObj) {
+  if (!eventObj.target) Object.defineProperty(eventObj, 'target', { value: target });
+  target.dispatchEvent(eventObj);
+  document.dispatchEvent(eventObj);
+  return eventObj;
+}
+
+const out = document.querySelector('#result');
+
+async function run() {
+  const initialOverflow = document.body.style.overflow;
+  const initialPadding = document.body.style.paddingRight;
+  const allow = el => el === allowBox;
+
+  // --- A: nested handoff, ancestor selection, direction and lock boundary ---
+  disableBodyScroll(outerScroller);
+  disableBodyScroll(innerDrawer, { allowTouchMove: allow });
+  nestedArea.scrollTop = 0;
+  innerDrawer.scrollTop = 0;
+
+  let e = dispatch('touchstart', nestedPad, touchEvent('touchstart', nestedPad, [[1, 300]]));
+  eq(e.preventCount, 0, 'touchstart is not prevented');
+
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[1, 340]]));
+  eq(e.preventCount, 1, 'inner drawer lock boundary stops the page');
+
+  innerDrawer.scrollTop = 50;
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[1, 380]]));
+  eq(e.preventCount, 0, 'ancestor drawer scroll consumes after the nested area is exhausted');
+
+  nestedArea.scrollTop = 100;
+  innerDrawer.scrollTop = 50;
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[1, 420]]));
+  eq(e.preventCount, 0, 'nearest scroll box consumes first');
+
+  // Reverse the finger: nested area and inner drawer are at their tops, so the
+  // downward movement immediately hits the lock boundary again...
+  nestedArea.scrollTop = 0;
+  innerDrawer.scrollTop = 0;
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[1, 460]]));
+  eq(e.preventCount, 1, 'reversal at the top hits the boundary immediately');
+
+  // ...and reversing back lets the nested area consume immediately.
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[1, 420]]));
+  eq(e.preventCount, 0, 'reversing back restores scrolling immediately');
+
+  dispatch('touchend', nestedPad, touchEvent('touchend', nestedPad, [], [[1, 420]]));
+
+  // --- B: pinch is never blocked, and a finger leaving gets a fresh origin ---
+  nestedArea.scrollTop = 0;
+  innerDrawer.scrollTop = 0;
+  dispatch('touchstart', nestedPad, touchEvent('touchstart', nestedPad, [[2, 300], [3, 300]]));
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[2, 200], [3, 220]]));
+  eq(e.preventCount, 0, 'pinch is never blocked by the single-finger lock');
+
+  dispatch('touchend', nestedPad, touchEvent('touchend', nestedPad, [[3, 220]], [[2, 200]]));
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[3, 230]]));
+  eq(e.preventCount, 1, 'remaining finger must not reuse the old pinch origin');
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[3, 220]]));
+  eq(e.preventCount, 0, 'remaining finger scrolls again after re-anchoring');
+  dispatch('touchend', nestedPad, touchEvent('touchend', nestedPad, [], [[3, 220]]));
+
+  // --- C: allowTouchMove is scoped to the matched node and gesture ---
+  dispatch('touchstart', allowBox, touchEvent('touchstart', allowBox, [[4, 300]]));
+  e = dispatch('touchmove', allowBox, touchEvent('touchmove', allowBox, [[4, 340]]));
+  eq(e.preventCount, 0, 'allowTouchMove node keeps native scrolling');
+  dispatch('touchend', allowBox, touchEvent('touchend', allowBox, [], [[4, 340]]));
+
+  dispatch('touchstart', nestedPad, touchEvent('touchstart', nestedPad, [[5, 300]]));
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[5, 340]]));
+  eq(e.preventCount, 1, 'exception does not leak into another gesture');
+
+  // --- D: closing the inner drawer mid-gesture leaves the outer lock valid ---
+  enableBodyScroll(innerDrawer);
+  eq(document.body.style.overflow, 'hidden', 'outer lock keeps the body hidden');
+  eq(document.body.style.paddingRight, initialPadding, 'padding untouched while a lock remains');
+
+  nestedArea.scrollTop = 100;
+  innerDrawer.scrollTop = 100;
+  outerScroller.scrollTop = 100;
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[5, 380]]));
+  eq(e.preventCount, 0, 'remaining lock still lets scroll areas consume');
+
+  nestedArea.scrollTop = 0;
+  innerDrawer.scrollTop = 0;
+  outerScroller.scrollTop = 0;
+  e = dispatch('touchmove', nestedPad, touchEvent('touchmove', nestedPad, [[5, 420]]));
+  eq(e.preventCount, 1, 'remaining outer lock boundary still stops the page');
+
+  enableBodyScroll(innerDrawer);
+  eq(document.body.style.overflow, 'hidden', 'repeated unlock cannot clear the outer lock');
+
+  // --- E: the final release and clearAll restore the page ---
+  enableBodyScroll(outerScroller);
+  eq(document.body.style.overflow, initialOverflow, 'page overflow restored after the last unlock');
+  eq(document.body.style.paddingRight, initialPadding, 'page padding restored after the last unlock');
+
+  clearAllBodyScrollLocks();
+  eq(document.body.style.overflow, initialOverflow, 'clearAll keeps the restored overflow');
+  eq(document.body.style.position, '', 'clearAll keeps the page position static');
+  check(innerDrawer.ontouchstart === null, 'inner drawer handlers detached');
+  check(outerScroller.ontouchmove === null, 'outer drawer handlers detached');
+  eq(page.getBoundingClientRect().top, 0, 'page was never scrolled');
+
+  out.textContent = `TOUCH_DEMO_OK:${assertions}`;
+}
+
+run().catch(error => {
+  out.textContent = 'TOUCH_DEMO_FAIL:' + (error && error.message ? error.message : String(error));
+});
+</script>
+</body>
+</html>
