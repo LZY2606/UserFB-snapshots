@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "source": "A1=SEQ(2,2,1)",
+        "values": {
+          "B2": 9
+        }
+      },
+      "expected": "A1显示阻挡B2；A2/B1无残留数组值，B2仍为9"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "source": "A1=SEQ(2,2,1)",
+        "actions": [
+          "set:A1=SEQ(1,1,7)"
+        ]
+      },
+      "expected": "A1为7，B1/A2/B2释放且可手工编辑"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "source": "A1=SEQ(2,2,1)",
+        "edit": "B2=5"
+      },
+      "expected": "拒绝结果格编辑并定位A1；撤销栈不添加伪修改"
+    }
+  ]
+}
