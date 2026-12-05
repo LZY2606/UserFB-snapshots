@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inputmask · groupMode: "record" 三组编码录入</title>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --card: #ffffff;
+      --ink: #1f2430;
+      --muted: #6b7280;
+      --line: #d9dde5;
+      --accent: #2f6fed;
+      --ok: #15803d;
+      --ok-bg: #e7f6ec;
+      --partial: #b45309;
+      --partial-bg: #fdf1e1;
+      --invalid: #b91c1c;
+      --invalid-bg: #fdeaea;
+      --empty: #6b7280;
+      --empty-bg: #eef0f3;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 64px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 2px rgba(20, 30, 50, 0.04);
+    }
+    label.field-label {
+      display: block;
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+    .mask-input {
+      width: 100%;
+      max-width: 460px;
+      font-family: var(--mono);
+      font-size: 22px;
+      letter-spacing: 1px;
+      padding: 12px 14px;
+      border: 2px solid var(--line);
+      border-radius: 10px;
+      outline: none;
+      background: #fbfcfe;
+      color: var(--ink);
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .mask-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.15);
+      background: #fff;
+    }
+    .mask-input.invalid {
+      border-color: var(--invalid);
+      box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12);
+    }
+    .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    button {
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { filter: brightness(1.06); color: #fff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    td.mono, .mono { font-family: var(--mono); }
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+    .badge.empty   { color: var(--empty);   background: var(--empty-bg); }
+    .badge.partial { color: var(--partial); background: var(--partial-bg); }
+    .badge.valid   { color: var(--ok);      background: var(--ok-bg); }
+    .badge.invalid { color: var(--invalid); background: var(--invalid-bg); }
+    .status-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .pill {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--empty-bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      word-break: break-all;
+    }
+    .pill.complete-yes { background: var(--ok-bg); color: var(--ok); border-color: #bfe3cb; }
+    .pill.complete-no  { background: var(--partial-bg); color: var(--partial); border-color: #f0d9b8; }
+    #log {
+      margin: 0;
+      max-height: 168px;
+      overflow: auto;
+      background: #10151f;
+      color: #cdd6e4;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.7;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .compare-grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    @media (min-width: 760px) { .compare-grid.two { grid-template-columns: 1fr 1fr; } }
+    .compare-box h3 { margin: 0 0 8px; font-size: 14px; }
+    .compare-box .mask-input { font-size: 18px; max-width: 100%; }
+    .note {
+      font-size: 13px;
+      color: var(--muted);
+      border-left: 3px solid var(--accent);
+      padding: 4px 0 4px 12px;
+      margin: 14px 0 0;
+    }
+    code {
+      font-family: var(--mono);
+      background: #eef1f6;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 12.5px;
+    }
+    .footer { color: var(--muted); font-size: 12.5px; margin-top: 28px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>重复记录录入 · <code>groupMode: "record"</code></h1>
+    <p class="sub">
+      掩码 <code>(99-99;){1,3}</code>：每个括号组是一条独立记录（固定宽度 <code>99-99;</code>，最多 3 组，最少 1 组）。
+      可手动编辑三组编码，删除/插入/选区都不会跨记录借位。
+    </p>
+
+    <section class="card">
+      <label class="field-label" for="records-input">三组编码（record 模式）</label>
+      <input
+        id="records-input"
+        class="mask-input"
+        type="text"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        inputmode="text"
+        aria-describedby="records-hint"
+      />
+      <p class="hint" id="records-hint">
+        试试：把光标放到第一组开头按 Delete（或选中首字符后删除），第一组只会在本组内向左收拢；
+        跨组选中后输入新字符，会写入选区起点所属的记录。非法字符与溢出会被整次拒绝。
+      </p>
+      <div class="buttons">
+        <button class="primary" id="btn-full" type="button">填入三组 12-34 / 56-78 / 90-12</button>
+        <button id="btn-hole" type="button">填入中间空组示例</button>
+        <button id="btn-invalid" type="button">填入语义无效示例（00 开头）</button>
+        <button id="btn-clear" type="button">清空</button>
+      </div>
+      <div class="status-row">
+        <span class="pill" id="pill-display">显示值：—</span>
+        <span class="pill" id="pill-unmasked">unmaskedValue：—</span>
+        <span class="pill" id="pill-complete">isComplete：—</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <label class="field-label">getGroups() 逐组快照（每次返回独立数组）</label>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:70px">index</th>
+            <th style="width:170px">组显示位置</th>
+            <th>unmaskedValue</th>
+            <th style="width:110px">state</th>
+          </tr>
+        </thead>
+        <tbody id="groups-tbody"></tbody>
+      </table>
+      <p class="note">
+        本页配置了同步 <code>groupValidator({index, unmaskedValue})</code>：满组且以 <code>00</code> 开头时返回 false，
+        该组保留在输入框中供修改，但状态为 <code>invalid</code> 且 <code>isComplete</code> 为 false。
+        空组不调用校验器；<code>empty / partial / valid / invalid</code> 四种状态实时更新。
+      </p>
+    </section>
+
+    <section class="card">
+      <label class="field-label">变更与通知日志（adapter payload / complete / incomplete）</label>
+      <pre id="log">等待编辑…</pre>
+    </section>
+
+    <section class="card">
+      <label class="field-label">默认模式对照（同一个掩码，不带 groupMode）</label>
+      <div class="compare-grid two">
+        <div class="compare-box">
+          <h3>默认模式：删除第一组会把后面各组逐位拉过来</h3>
+          <input id="default-input" class="mask-input" type="text" autocomplete="off" spellcheck="false" />
+          <p class="hint">
+            初始化为 <code>123456789012</code> 后，选中第一个字符按 Delete，会得到
+            <code>23-45;67-89;01-2_;</code>（字符跨组流动）。
+          </p>
+        </div>
+        <div class="compare-box">
+          <h3>普通固定掩码对照 <code>99-99-99</code></h3>
+          <input id="plain-input" class="mask-input" type="text" autocomplete="off" spellcheck="false" />
+          <p class="hint">经典日期/编码样式掩码，行为与本次新增的 record 模式互不影响。</p>
+        </div>
+      </div>
+    </section>
+
+    <p class="footer">
+      本页面直接加载仓库 ESM 源码 <code>../lib/index.js</code>（相对导入已带显式 <code>.js</code> 后缀）。
+      若通过 <code>file://</code> 直接打开被浏览器拦截模块，请在仓库根目录运行
+      <code>python3 -m http.server</code> 后访问 <code>http://localhost:8000/examples/records.html</code>。
+      自动化断言见 <code>task_support/feature.test.mjs</code>，运行 <code>node task_support/verify.mjs</code>。
+    </p>
+  </div>
+
+  <script type="module">
+    import { createInputmaskAdapter } from "../lib/index.js";
+
+    const MASK = "(99-99;){1,3}";
+    const stateLabels = {
+      empty: "empty",
+      partial: "partial",
+      valid: "valid",
+      invalid: "invalid"
+    };
+
+    const mainEl = document.getElementById("records-input");
+    const tbody = document.getElementById("groups-tbody");
+    const logEl = document.getElementById("log");
+    const pillDisplay = document.getElementById("pill-display");
+    const pillUnmasked = document.getElementById("pill-unmasked");
+    const pillComplete = document.getElementById("pill-complete");
+
+    let logLines = [];
+    function log(line) {
+      const time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      logLines.push(`[${time}] ${line}`);
+      if (logLines.length > 60) logLines.shift();
+      logEl.textContent = logLines.join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function groupDisplay(groups, index) {
+      // Reconstruct the fixed display slice for a group from the live input.
+      const value = mainAdapter.getInstance().getValue();
+      const start = index * 6; // groupLength of "(99-99;)" is 6 display chars
+      return value.slice(start, start + 6);
+    }
+
+    function renderGroups(groups) {
+      tbody.innerHTML = "";
+      for (const g of groups) {
+        const tr = document.createElement("tr");
+        const display = groupDisplay(groups, g.index);
+        tr.innerHTML =
+          `<td class="mono">${g.index}</td>` +
+          `<td class="mono">${display}</td>` +
+          `<td class="mono">${g.unmaskedValue === "" ? "（空）" : g.unmaskedValue}</td>` +
+          `<td><span class="badge ${g.state}">${stateLabels[g.state] || g.state}</span></td>`;
+        tbody.appendChild(tr);
+      }
+      mainEl.classList.toggle("invalid", groups.some((g) => g.state === "invalid"));
+    }
+
+    function renderStatus(payload) {
+      const instance = mainAdapter.getInstance();
+      const display = instance ? instance.getValue() : mainEl.value;
+      pillDisplay.textContent = "显示值：" + display;
+      pillUnmasked.textContent =
+        "unmaskedValue：" + (mainAdapter.getUnmaskedValue() || "（空）");
+      const complete = payload ? payload.isComplete : mainAdapter.isComplete();
+      pillComplete.textContent = "isComplete：" + complete;
+      pillComplete.classList.toggle("complete-yes", complete === true);
+      pillComplete.classList.toggle("complete-no", complete !== true);
+    }
+
+    function refresh(payload) {
+      const groups = mainAdapter.getGroups() || [];
+      renderGroups(groups);
+      renderStatus(payload);
+    }
+
+    const mainAdapter = createInputmaskAdapter(mainEl, {
+      mask: MASK,
+      groupMode: "record",
+      clearMaskOnLostFocus: false,
+      groupValidator: ({ unmaskedValue }) => /^(?!00)\d{4}$/.test(unmaskedValue),
+      oncomplete: () => log("DOM 事件 complete（全部非空记录 valid 且达到下限）"),
+      onincomplete: () => log("DOM 事件 incomplete（失焦时仍不满足完整性）")
+    });
+    mainAdapter.mount();
+    mainAdapter.on((payload) => {
+      log(
+        `change masked=${JSON.stringify(payload.maskedValue)} ` +
+          `complete=${payload.isComplete} groups=${JSON.stringify(payload.groups)}`
+      );
+      refresh(payload);
+    });
+    mainEl.addEventListener("complete", () => {});
+    mainEl.addEventListener("incomplete", () => {});
+
+    document.getElementById("btn-full").addEventListener("click", () => {
+      mainAdapter.setValue("123456789012");
+      log('setValue("123456789012") 纯原始字符按组宽填满');
+      refresh();
+      mainEl.focus();
+    });
+    document.getElementById("btn-hole").addEventListener("click", () => {
+      mainAdapter.setValue("12-34;__-__;90-12;");
+      log('setValue("12-34;__-__;90-12;") 带字面符/占位符按显示位置还原（中间空组往返）');
+      refresh();
+      mainEl.focus();
+    });
+    document.getElementById("btn-invalid").addEventListener("click", () => {
+      mainAdapter.setValue("00-12;56-78;90-12;");
+      log('setValue("00-12;56-78;90-12;") 第一组语义无效（groupValidator 返回 false）');
+      refresh();
+      mainEl.focus();
+    });
+    document.getElementById("btn-clear").addEventListener("click", () => {
+      mainAdapter.setValue("");
+      log('setValue("") 清空');
+      refresh();
+      mainEl.focus();
+    });
+
+    // Default-mode comparison field (classic cross-group shifting).
+    const defaultEl = document.getElementById("default-input");
+    const defaultAdapter = createInputmaskAdapter(defaultEl, {
+      mask: MASK,
+      clearMaskOnLostFocus: false
+    });
+    defaultAdapter.mount();
+    defaultAdapter.setValue("123456789012");
+
+    // Plain fixed mask control.
+    const plainEl = document.getElementById("plain-input");
+    const plainAdapter = createInputmaskAdapter(plainEl, {
+      mask: "99-99-99",
+      clearMaskOnLostFocus: false
+    });
+    plainAdapter.mount();
+    plainAdapter.setValue("123456");
+
+    // Expose for manual console inspection.
+    window.recordsDemo = { mainAdapter, defaultAdapter, plainAdapter };
+
+    refresh();
+    log("record 模式已挂载：mask=" + MASK + "，可用 getGroups() 查看逐组快照");
+  </script>
+</body>
+</html>
