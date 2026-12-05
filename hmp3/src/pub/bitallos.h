@@ -52,6 +52,7 @@
 #include "balow.h"      // low level routines
 #include "hxtypes.h"
 #include "bitallo.h"    // ba control structure
+#include "mixed_layout.h"
 
 #define g_offset 8
 // caution g_offset also defined in L3math!!!
@@ -81,6 +82,17 @@ class CBitAlloShort
                   SCALEFACT sf_out[], GR gr_data[],
                   int ix_arg[][576],
                   unsigned char signx_arg[][576], int ms_flag_arg, int MNR );
+
+    // MPEG-1 mixed block allocation: long window in the first two
+    // subbands (36 natural lines), short windows above. Same bit pool
+    // and gain machinery as BitAllo(), one shared global gain.
+    int BitAlloMixed ( float xr_nat[][576], SIG_MASK sm_long[][36],
+                       int nchan_arg,
+                       int min_bits_arg, int target_bits_arg,
+                       int max_bits_arg, int bit_pool_arg,
+                       SCALEFACT sf_out[], GR gr_data[],
+                       int ix_arg[][576],
+                       unsigned char signx_arg[][576], int MNR );
 
     int BitAlloInit ( BA_CONTROL & bac );
 
@@ -217,7 +229,7 @@ class CBitAlloShort
 // bit counter functions
     int subdivide2 ( int ixmax[][16], int ix[][192], int ncb, int ch );
     void output_subdivide2 ( GR * gr_data, int ch );
-    int ix_reorder[576];        // 
+    int ix_reorder[576];        //
     struct
     {
         int ntable_out[4];
@@ -227,6 +239,56 @@ class CBitAlloShort
         int bits;
     }
     save[2];
+
+// mixed block support
+    int mix_nsfl;       // number of long scale factor bands (8)
+    int mix_nsfs;       // number of short scale factor bands (9, sfbs 3..11)
+    int mix_nBand_l_full[22];
+    int mix_nBand_l[8];
+    int mix_start_l[9];
+    int mix_nBand_s[9];
+    int mix_start_s[10];
+    float *mix_xr;                     /* natural order mixed spectrum */
+    float mix_mag[2][576];            /* magnitude spectrum for fpow34 */
+    float mix_view[2][3][192];        /* unpacked short view */
+    float mix_magview[2][3][192];     /* magnitude short view */
+    float mix_x34l[2][MIXED_LONG_LINES];
+    int mix_ixl[2][MIXED_LONG_LINES];
+    unsigned char mix_signl[2][MIXED_LONG_LINES];
+    float mix_x34maxf_l[2][8];
+    int mix_ixmaxl[2][8];
+    int mix_gsfl[2][8];
+    int mix_sfl[2][8];
+    int mix_active_l[2][8];
+    int mix_active_s[2][3][12];
+    int mix_gzero_l[2][8];
+    int mix_gmin_l[2][8];
+    int mix_x34max_l[2][8];
+    int mix_NT_l[2][8];
+    int mix_Noise0_l[2][8];
+    int ix_reorder_mix[576];
+    struct
+    {
+        int ntable_out[4];
+        int cbreg[3];
+        int nbig;
+        int nquads;
+        int bits;
+    }
+    mix_save[2];
+
+    void mix_startup ( float xr_nat[][576], SIG_MASK sm[][36] );
+    void mix_noise_seek (  );
+    void mix_scale_factors (  );
+    void mix_quant (  );
+    int mix_count_bits (  );
+    int mix_subdivide ( int ch );
+    int mix_limit_bits ( int bits0 );
+    int mix_increase_bits ( int bits0 );
+    int mix_decrease_bits ( int bits0 );
+    void mix_build_tx ( int ch, int tx[576], unsigned char txs[576] );
+    void mix_output ( SCALEFACT sf_out[], GR gr_data[],
+                      int ix_arg[][576], unsigned char signx_arg[][576] );
 
 };
 

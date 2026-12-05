@@ -41,6 +41,8 @@
 #include <float.h>
 #include <math.h>
 
+#include "mixed_layout.h"
+
 //extern int band_limit_nsb;
 
 typedef float ARRAY36[36];
@@ -319,6 +321,104 @@ antialias ( float x[], int n )
         x[17 - i] = x[17 - i] * csa[0][i];
     }
 
+}
+
+/*====================================================================*/
+void
+hybridMixed ( float x1[], float x2[], float yout[], int ntot )
+{
+    int i, j, w, k;
+    float y[18];
+    float tmp[18];
+
+/* MPEG-1 mixed block: the first MIXED_LONG_SUBBANDS polyphase bands use
+ * the normal type-0 long window, the remaining bands use short windows.
+ * The long coefficients land in natural frequency order at yout[0..35],
+ * the short coefficients at the natural frequency index
+ *   36 + 6*window + (6*(subband-2) + k)
+ * so the whole 576 line granule stays in natural frequency order. The
+ * two parts are computed from the same subband inputs as the pure
+ * long/pure short transforms, they are never cut or averaged out of an
+ * all-short spectrum. */
+
+    memset ( yout, 0, sizeof ( float ) * 576 );
+
+/*-- long portion, two type-0 long subbands --*/
+    for ( i = 0; i < MIXED_LONG_SUBBANDS; i++ )
+    {
+        for ( j = 0; j < 9; j++ )
+        {
+            y[j] =
+                win[0][26 - j] * x2[8 - j] + win[0][27 + j] * x2[9 + j];
+            y[9 + j] =
+                win[0][j] * x1[j] + win[0][17 - j] * x1[17 - j];
+        }
+        mdct18 ( y, yout );
+        x1 += 18;
+        x2 += 18;
+        yout += 18;
+    }
+    yout -= 18 * MIXED_LONG_SUBBANDS;     /* back to granule base */
+
+/*-- short portion, scattered to natural frequency indices --*/
+    for ( i = MIXED_LONG_SUBBANDS; i < ntot; i++ )
+    {
+        y[0] = win[2][8] * x1[12 + 2] + win[2][9] * x1[12 + 3];
+        y[1] = win[2][7] * x1[12 + 1] + win[2][10] * x1[12 + 4];
+        y[2] = win[2][6] * x1[12 + 0] + win[2][11] * x1[12 + 5];
+        y[3] = win[2][0] * x1[6 + 0] + win[2][5] * x1[6 + 5];
+        y[4] = win[2][1] * x1[6 + 1] + win[2][4] * x1[6 + 4];
+        y[5] = win[2][2] * x1[6 + 2] + win[2][3] * x1[6 + 3];
+
+        y[6 + 0] = win[2][8] * x2[2] + win[2][9] * x2[3];
+        y[6 + 1] = win[2][7] * x2[1] + win[2][10] * x2[4];
+        y[6 + 2] = win[2][6] * x2[0] + win[2][11] * x2[5];
+        y[6 + 3] = win[2][0] * x1[12 + 0] + win[2][5] * x1[12 + 5];
+        y[6 + 4] = win[2][1] * x1[12 + 1] + win[2][4] * x1[12 + 4];
+        y[6 + 5] = win[2][2] * x1[12 + 2] + win[2][3] * x1[12 + 3];
+
+        y[12 + 0] = win[2][8] * x2[6 + 2] + win[2][9] * x2[6 + 3];
+        y[12 + 1] = win[2][7] * x2[6 + 1] + win[2][10] * x2[6 + 4];
+        y[12 + 2] = win[2][6] * x2[6 + 0] + win[2][11] * x2[6 + 5];
+        y[12 + 3] = win[2][0] * x2[0] + win[2][5] * x2[5];
+        y[12 + 4] = win[2][1] * x2[1] + win[2][4] * x2[4];
+        y[12 + 5] = win[2][2] * x2[2] + win[2][3] * x2[3];
+
+        mdct6_3 ( y, tmp );      /* 3 windows x 6 coefficients */
+        for ( w = 0; w < 3; w++ )
+        {
+            for ( k = 0; k < 6; k++ )
+            {
+                int jshort = 6 * ( i - MIXED_LONG_SUBBANDS ) + k + 12;
+                /* window coord j maps to natural index 3*j + window;
+                 * j=12 already lands on natural line 36 */
+                yout[mixed_short_natural_index ( w, jshort )]
+                    = tmp[w * 6 + k];
+            }
+        }
+
+        x1 += 18;
+        x2 += 18;
+    }
+}
+
+/*====================================================================*/
+void
+antialiasMixed ( float x[] )
+{
+    int i;
+    float a, b;
+
+/* mixed blocks keep long windows in the first two subbands only, so the
+ * alias reduction runs once, between subbands 0 and 1. It must not cross
+ * the line 36 boundary and no butterfly is applied in the short region. */
+    for ( i = 0; i < 8; i++ )
+    {
+        a = x[17 - i];
+        b = x[18 + i];
+        x[17 - i] = a * csa[0][i] + b * csa[1][i];
+        x[18 + i] = b * csa[0][i] - a * csa[1][i];
+    }
 }
 
 /*===============================================================*/

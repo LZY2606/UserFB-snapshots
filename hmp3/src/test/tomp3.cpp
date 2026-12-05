@@ -217,6 +217,7 @@ static const fn_char pipe_file[] = _FN("-");
 // mpeg_select:   0 = track, 1 = mpeg1,  2 = mpeg2  x=output_freq
 static int mpeg_select = 0;
 static int mono_convert = 0;
+static int mixed_blocks_cli = 0;
 static int XingHeadFlag = 0;
 static int display_flag = 1;
 static int ignore_length = 0;
@@ -396,6 +397,18 @@ main ( int argc, char *argv_real[] )
 			if (k == 1)
 				fileout = fn_argv[i];
 			k++;
+			continue;
+		}
+
+		if ( !strncmp ( argv[i], "-MIXED", 6 ) )
+		{
+			int v = atoi ( argv[i] + 6 );
+			if ( v != 0 && v != 1 )
+			{
+				con_printf ( stderr, "\n MIXED: argument must be 0 or 1" );
+				return 1;
+			}
+			mixed_blocks_cli = v;
 			continue;
 		}
 
@@ -815,13 +828,22 @@ ff_encode ( const fn_char *filename, const fn_char *fileout, E_CONTROL *ec0 )
 			ec.mode = 1;
 	ec.samprate = fi.rate;
 
+	if ( !Encode.set_mixed_blocks ( mixed_blocks_cli ) && mixed_blocks_cli )
+	{
+		fn_fprintf (stderr, _FN("\n MIXED BLOCK OPTION REJECTED (must be set before init)") );
+		goto abort;
+	}
+
 	bytes_in_init =
 		Encode.MP3_audio_encode_init ( &ec, fi.bits, fi.type == 3, mpeg_select,
 			mono_convert );
 
 	if ( !bytes_in_init )
 	{
-		fprintf (stderr, "\n ENCODER INIT FAIL" );
+		if ( mixed_blocks_cli )
+			fprintf (stderr, "\n ENCODER INIT FAIL: mixed blocks require MPEG-1, 44.1 kHz, stereo, CBR 64 kbps/channel, generic CPU, no resampling" );
+		else
+			fprintf (stderr, "\n ENCODER INIT FAIL" );
 		goto abort;
 	}
 
@@ -1157,6 +1179,11 @@ out_usage (  )
 	"\nSBT[short_block_threshold]"
 	"\n          short_block_threshold, default = 700"
 	"\n          Lower values mean increased sensitivity to transients."
+	"\nMIXED0/MIXED1"
+	"\n          MIXED1 enables MPEG-1 mixed blocks: short granules keep"
+	"\n          long windows in the two lowest subbands. Supported only for"
+	"\n          MPEG-1, 44.1 kHz, stereo, CBR 64 kbps per channel, generic"
+	"\n          CPU path without input resampling. MIXED0 (default) disables."
 	"\nEC        Display Encoder Setting\n" );
 
 	return 0;

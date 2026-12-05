@@ -1,0 +1,32 @@
+
+ hmp3 MPEG Layer III audio encoder 5.2.4, 2024-05-31
+ Utilizing the Helix MP3 encoder, Copyright 1995-2005 RealNetworks, Inc.
+
+ With contributions from HydrogenAudio members.
+
+ Usage:  hmp3 <input> <output> [options]
+          <input> and/or <output> can be "-", which means stdin/stdout.
+
+ Example:
+         hmp3 input.wav output.mp3
+
+ Options:
+           -Nnsbstereo -Sfilter_select -Aalgor_select
+           -C -X -O
+           -D -IL -Qquick -Ffreq_limit -Ucpu_select -TXtest1
+           -SBTshort_block_threshold -EC
+           -h (detailed help)
+
+
+  <press CTRL+c to stop encoder> 
+
+  PCM input file: .task-build/input.wav
+MPEG output file: .task-build/baseline.mp3
+ pcm file:  channels = 2  bits = 16,  rate = 44100  type = 1
+ Layer III   mode 0 STEREO   44100Hz   128kbps 
+
+-------------------------------------------------------------------------------
+      Frames  |     Bytes In  /  Bytes Out | Progress | Current/Average Bitrate
+       None   |       None    /    None    |   None   | None          43  |        176400 /      17554 |   100%   |  35.90 / 128.00 Kbps
+-------------------------------------------------------------------------------
+ Compress Ratio 9.951247%

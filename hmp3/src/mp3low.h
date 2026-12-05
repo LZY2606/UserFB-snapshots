@@ -121,7 +121,10 @@ extern "C"
     void hybridLong ( float *sample, float *sample_prev, float *xr,
                       int btype, int nlong, int clear_flag );
     void hybridShort ( float *sample, float *sample_prev, float *xr, int n );
+    void hybridMixed ( float *sample, float *sample_prev, float *xr,
+                       int ntot );
     void antialias ( float x[], int n );
+    void antialiasMixed ( float x[] );
     void xantialias ( float x[], int n );
 
     float *align16 ( float * );
@@ -130,12 +133,15 @@ extern "C"
 //int ms_correlation2(float x[2][576]);
 
     int L3_pack_sf_MPEG1 ( SCALEFACT * sf, int block_type );
+    int L3_pack_sf_mixed_MPEG1 ( SCALEFACT * sf );
     int L3_pack_sf_MPEG1B ( SCALEFACT * sf, int ch, int igr, int *pscfsi );
     int L3_pack_sf_MPEG1B2 ( SCALEFACT * sf, int ch, int igr,
                              int *pscfsi, int not_null );
     int L3_pack_sf_MPEG2 ( SCALEFACT * sf, int is_chan, int nsf_stereo,
                            int nsf_stereo_short, int block_type );
     int L3_pack_huff ( GR * gr_data, int *ix, unsigned char *ixsign );
+    int L3_pack_huff_mixed ( GR * gr_data, int *ix,
+                             unsigned char *ixsign );
 
     void L3_pack_side_MPEG1 ( unsigned char *bs_out,
                               SIDE_INFO * side_info, int nchan );

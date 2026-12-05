@@ -159,8 +159,9 @@ CMp3Enc::CMp3Enc (  ):
     BitAllo ( NULL ),
     iL3_audio_encode_function ( 0 ),
     iencode_function ( 0 ),
-    cpu_select ( 0 ), short_block_threshold ( 700 ), 
-    src_encode ( 0 ), src ( NULL ), src_pcmbuf ( NULL ), int_dummy ( 0 )
+    cpu_select ( 0 ), short_block_threshold ( 700 ),
+    src_encode ( 0 ), src ( NULL ), src_pcmbuf ( NULL ), int_dummy ( 0 ),
+    mixed_blocks_enable ( 0 ), mixed_blocks_active ( 0 ), init_done ( 0 )
 {
     head[0] = 0xFF;
     head[1] = 0xFd;
@@ -170,6 +171,8 @@ CMp3Enc::CMp3Enc (  ):
     memset ( vbr_framebytes, 0, sizeof ( vbr_framebytes ) );
     nsb_limitMS[0] = 0;
     nsb_limitMS[1] = 0;
+    mixed_granule[0][0] = mixed_granule[0][1] = 0;
+    mixed_granule[1][0] = mixed_granule[1][1] = 0;
 
 //---- acoustic model
 // amod center points
@@ -216,6 +219,18 @@ CMp3Enc::~CMp3Enc (  )
 }
 
 //=====================================================================
+int
+CMp3Enc::set_mixed_blocks ( int enabled )
+{
+    if ( enabled != 0 && enabled != 1 )
+        return 0;
+    if ( init_done )
+        return 0;       /* only allowed before initialization */
+    mixed_blocks_enable = enabled;
+    return 1;
+}
+
+/*--------------------------------------------------------------------*/
 int
 CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 {
@@ -270,6 +285,8 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 
         BitAllo = NULL;
     }
+
+    init_done = 0;
 
     igr = 0;
     igr_prev = igr ^ 1;
@@ -387,6 +404,25 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 
     if ( h.option != 1 )
         return 0;       // fail init if not Layer III
+
+/* mixed blocks are only supported in a narrow, fully tested range:
+ * MPEG-1, 44.1 kHz, two channel plain stereo/joint without intensity,
+ * generic CPU path, CBR 64 kbps per channel, no input resampling. */
+    mixed_blocks_active = 0;
+    if ( mixed_blocks_enable )
+    {
+        int mixed_supported =
+            ( h.id == 1 )
+            && ( ec.samprate == 44100 )
+            && ( h.sr_index == 0 )
+            && ( h.mode == 0 )
+            && ( ec.vbr_flag == 0 )
+            && ( ec.bitrate == 64 )
+            && ( ec.cpu_select == 0 );
+        if ( !mixed_supported )
+            return 0;
+        mixed_blocks_active = 1;
+    }
 
     pack_head_local ( &h, head );
 
@@ -866,6 +902,8 @@ CMp3Enc::L3_audio_encode_init ( E_CONTROL * ec_arg )
 //ec_global.npred =         npred;
     ec_global.layer = 4 - h.option;
 
+    init_done = 1;
+
     return bytes_in;    /* 0 = error */
 }
 
@@ -1062,7 +1100,7 @@ CMp3Enc::transform_igr ( int igr )
 
     if ( cpu_select != 2 )
     {
-        // fpu transform 
+        // fpu transform
         for ( ch = 0; ch < nchan; ch++ )
         {
             FreqInvert ( sample[ch][igrx], nsb_limitMS[0] );
@@ -1074,12 +1112,26 @@ CMp3Enc::transform_igr ( int igr )
                              xr_clear_flag[igr][ch] );
                 xr_clear_flag[igr][ch] = 0;
                 antialias ( xr[igr][ch], nsb_limitMS[0] );
+                mixed_granule[igr][ch] = 0;
+                side_info.gr[igr][ch].mixed_block_flag = 0;
+            }
+            else if ( mixed_blocks_active )
+            {   // mixed block: long windows in first two subbands,
+                // short windows above
+                hybridMixed ( sample[ch][igrx_prev], sample[ch][igrx],
+                              xr[igr][ch], nsb_limitMS[0] );
+                antialiasMixed ( xr[igr][ch] );
+                xr_clear_flag[igr][ch] = 1;
+                mixed_granule[igr][ch] = 1;
+                side_info.gr[igr][ch].mixed_block_flag = 1;
             }
             else
             {   // short block
                 hybridShort ( sample[ch][igrx_prev], sample[ch][igrx],
                               xr[igr][ch], nsb_limitMS[0] );
                 xr_clear_flag[igr][ch] = 1;     // xr to be cleared of short data
+                mixed_granule[igr][ch] = 0;
+                side_info.gr[igr][ch].mixed_block_flag = 0;
             }
             sbt_L3 ( audio_buf[ch][igr], sample[ch][igrx_ahead] );      // do sbt ahead of time
         }
@@ -1534,6 +1586,7 @@ CMp3Enc::encode_jointB (  )
     shortblock_frame = ( side_info.gr[0][0].block_type == 2 ) |
         ( side_info.gr[1][0].block_type == 2 );
 
+
     ms_allocate = 0;
     if ( ms_flag )
     {   // decide ms or stereo encoding, block_type from ch=0 
@@ -1547,24 +1600,35 @@ CMp3Enc::encode_jointB (  )
 
     for ( igr = 0; igr < 2; igr++ )
     {
-        acoustic_model ( igr, side_info.gr[igr][0].block_type,
-                         side_info.gr[igr][0].block_type_prev );
+
+        if ( mixed_blocks_active && mixed_granule[igr][0] )
+            acoustic_model_mixed ( igr );
+        else
+            acoustic_model ( igr, side_info.gr[igr][0].block_type,
+                             side_info.gr[igr][0].block_type_prev );
+
         BitAllo->BitAllo ( xr[igr], sig_mask, 0, 2,     // nchan=2
                            ba_min, TargetBits, ba_max, bit_pool,
                            &sf[igr][0], &side_info.gr[igr][0], ix, signx,
                            ms_allocate );
+
         for ( ch = 0; ch < nchan; ch++ )
         {
             bits = 0;
             side_info.gr[igr][ch].scalefac_compress = 0;	// Added 2005-12-20 as bugfix
+
             if ( shortblock_frame )
             {   // have a short, scfsi = 0
                 side_info.scfsi[ch] = 0;
                 if ( side_info.gr[igr][ch].aux_not_null )
                 {
-                    side_info.gr[igr][ch].scalefac_compress =
-                        L3_pack_sf_MPEG1 ( &sf[igr][ch],
-                                           side_info.gr[igr][ch].block_type );
+                    if ( side_info.gr[igr][ch].mixed_block_flag )
+                        side_info.gr[igr][ch].scalefac_compress =
+                            L3_pack_sf_mixed_MPEG1 ( &sf[igr][ch] );
+                    else
+                        side_info.gr[igr][ch].scalefac_compress =
+                            L3_pack_sf_MPEG1 ( &sf[igr][ch],
+                                               side_info.gr[igr][ch].block_type );
                 }
             }
             else
@@ -1577,9 +1641,14 @@ CMp3Enc::encode_jointB (  )
             }
             if ( side_info.gr[igr][ch].aux_not_null )
             {   /* pack main data */
-                bits =
-                    L3_pack_huff ( &side_info.gr[igr][ch], ix[ch],
-                                   signx[ch] );
+                if ( side_info.gr[igr][ch].mixed_block_flag )
+                    bits =
+                        L3_pack_huff_mixed ( &side_info.gr[igr][ch], ix[ch],
+                                             signx[ch] );
+                else
+                    bits =
+                        L3_pack_huff ( &side_info.gr[igr][ch], ix[ch],
+                                       signx[ch] );
             }
             ba_min -= bits;
             ba_max -= bits;
@@ -2617,6 +2686,40 @@ CMp3Enc::L3acousticQuick ( int ch, int igr,
 }
 
 /*====================================================================*/
+void
+CMp3Enc::acoustic_model_mixed ( int igr )
+{
+    int ch;
+    float el[64];
+    float es[3][64];
+    SIG_MASK sml[21];
+    SIG_MASK sms[3][12];
+
+/* mixed granule: the 36 long lines use the long acoustic path while
+ * the short region (sfbs 3..11) uses the short acoustic path. The
+ * combined mask handed to the allocator uses one index per coder scale
+ * factor band: entries 0..7 are the long bands, entries 8..16 the
+ * short bands 3..11. */
+
+    for ( ch = 0; ch < nchan; ch++ )
+    {
+        emapLong ( xr[igr][ch], el, nsum );
+        spd_smrLongEcho ( el, ecsave[ch][1],
+                          spd_cntl, w_spd, sml, 0 );
+
+        emapShort ( xr[igr][ch], es, nsumShort );
+        spd_smrShort ( es, ecsave[ch][0],
+                       spd_cntlShort, w_spdShort, sms[0],
+                       side_info.gr[igr][ch].block_type_prev );
+
+        memcpy ( sig_mask[ch], sml, 8 * sizeof ( SIG_MASK ) );
+        memcpy ( sig_mask[ch] + 8, sms[0] + 3,
+                 9 * sizeof ( SIG_MASK ) );
+    }
+
+}
+
+/*====================================================================*/
 
 /*==================================================================*/
 
@@ -2805,9 +2908,7 @@ CMp3Enc::MP3_audio_encode_init ( E_CONTROL * ec_arg, int source_bits, int source
     memset ( src_pcmbuf, 0, 2304 * sizeof (float) );
 
     return min_input_bytes;
-}
-
-/*------------------------------------------------------------------*/
+}/*------------------------------------------------------------------*/
 IN_OUT
 CMp3Enc::MP3_audio_encode ( unsigned char *pcm, unsigned char *bs_out )
 {

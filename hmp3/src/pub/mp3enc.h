@@ -62,6 +62,7 @@
 #include "filter2.h"
 
 #include "srcc.h"       // sample rate converstion
+#include "mixed_layout.h"
 
 typedef struct
 {
@@ -80,10 +81,17 @@ class CMp3Enc
     //~CMp3Enc() {}
     ~CMp3Enc (  );
 
+    // Enable (1) or disable (0) MPEG-1 mixed blocks: granules that
+    // the transient detector selects as short blocks are encoded with
+    // long windows in the two lowest subbands and short windows above.
+    // Must be called before L3_audio_encode_init(); returns 1 for a
+    // valid argument (0/1), 0 otherwise (the setting is left unchanged).
+    int set_mixed_blocks ( int enabled );
+
     //============================
     // basic encode, 16 bit input, no rate conversion
     //
-    // initialize encoder, return is zero for failure 
+    // initialize encoder, return is zero for failure
     // see encapp.h for E_CONTROL structure
     int L3_audio_encode_init ( E_CONTROL * ec_arg );
 
@@ -302,8 +310,15 @@ class CMp3Enc
 
     int int_dummy;
 
-// short_block_threshold 
+// short_block_threshold
     int short_block_threshold;
+
+// mixed block support (set before init)
+    int mixed_blocks_enable;     // user requested mixed blocks
+    int mixed_blocks_active;     // mixed blocks allowed for this init
+
+    int mixed_granule[2][2];     // [gr][ch] this granule is a mixed block
+    int init_done;               // set after a successful init
 
 //-functions------------------------------------------------
   private:
@@ -357,6 +372,7 @@ class CMp3Enc
 
     void acoustic_model ( int igr, int block_type = 0, int block_type_prev =
                           0 );
+    void acoustic_model_mixed ( int igr );
 //void L3acoustic(float *pcm, int ch, int igr, 
 //                int block_type, int block_type_prev);
 //void xL3acoustic(float *pcm, int ch, int igr, 

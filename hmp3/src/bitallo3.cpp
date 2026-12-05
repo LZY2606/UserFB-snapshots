@@ -525,6 +525,7 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
 
     if ( block_type == 2 )
     {
+
         MNR0 = MNR;
         if ( vbr_flag == 0 )
         {
@@ -538,13 +539,29 @@ CBitAllo3::BitAllo ( float xr_arg[][576], SIG_MASK sm_arg[][36],
         {
             MNR0 = initialMNR + 400;
         }
-        FeedbackBits =
-            BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
-                                   ( SIG_MASK ( * )[3][12] ) sm_arg, ch_arg,
-                                   nchan_arg, min_bits_arg, target_bits_arg,
-                                   max_bits_arg, bit_pool_arg, sf_out,
-                                   gr_data, ix_arg, signx_arg, ms_flag_arg,
-                                   MNR0 );
+        if ( gr_data[0].mixed_block_flag )
+        {
+
+            FeedbackBits =
+                BitAlloShort.BitAlloMixed ( xr_arg, sm_arg, nchan_arg,
+                                            min_bits_arg, target_bits_arg,
+                                            max_bits_arg, bit_pool_arg,
+                                            sf_out, gr_data, ix_arg,
+                                            signx_arg, MNR0 );
+        }
+        else
+        {
+            FeedbackBits =
+                BitAlloShort.BitAllo ( ( float ( * )[3][192] ) xr_arg,
+                                       ( SIG_MASK ( * )[3][12] ) sm_arg,
+                                       ch_arg,
+                                       nchan_arg, min_bits_arg,
+                                       target_bits_arg,
+                                       max_bits_arg, bit_pool_arg, sf_out,
+                                       gr_data, ix_arg, signx_arg,
+                                       ms_flag_arg,
+                                       MNR0 );
+        }
         if ( vbr_flag == 0 )
         {
             mnr_feedback ( nchan * startBand_l[nsf[0]], FeedbackBits,

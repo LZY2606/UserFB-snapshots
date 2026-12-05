@@ -43,6 +43,7 @@
 
 #include "l3e.h"
 #include "hxtypes.h"
+#include "mixed_layout.h"
 
 extern int iframe;      // for testing
 
@@ -281,6 +282,79 @@ L3_pack_sf_short_MPEG1 ( SCALEFACT * sf )
 }
 
 /*====================================================================*/
+int
+L3_pack_sf_mixed_MPEG1 ( SCALEFACT * sf )
+{
+    int i, w, n;
+    int scalefac_compress;
+    int sfmax1, sfmax2;
+    int slen1, slen2;
+
+/* mixed block, block_type = 2, mixed_block_flag = 1
+ *
+ * part 2 layout (MPEG-1, 44.1 kHz):
+ *   long sfbs 0..7 (8 values)                -> slen1
+ *   short sfbs 3..5 for windows 0,1,2 (9)    -> slen1
+ *   short sfbs 6..11 for windows 0,1,2 (18)  -> slen2
+ * total = 17*slen1 + 18*slen2.
+ * The short values are sent scale-factor-band then window order. */
+
+/* save pos for part2_3_len returned by huff */
+    bit_pos_start = ( ( buf - buf0 ) << 3 ) + ( 32 - room );
+
+/* determine slen1 slen2, scalefact_compress */
+    sfmax2 = sfmax1 = 0;
+    for ( i = 0; i < MIXED_LONG_SFB; i++ )
+        sfmax1 = HX_MAX ( sfmax1, sf->l[i] );
+    for ( i = MIXED_SHORT_SFB_LO; i < 6; i++ )
+    {
+        sfmax1 = HX_MAX ( sfmax1, sf->s[0][i] );
+        sfmax1 = HX_MAX ( sfmax1, sf->s[1][i] );
+        sfmax1 = HX_MAX ( sfmax1, sf->s[2][i] );
+    }
+    for ( i = 6; i < MIXED_SHORT_SFB_HI; i++ )
+    {
+        sfmax2 = HX_MAX ( sfmax2, sf->s[0][i] );
+        sfmax2 = HX_MAX ( sfmax2, sf->s[1][i] );
+        sfmax2 = HX_MAX ( sfmax2, sf->s[2][i] );
+    }
+
+    n = 1;
+    sfmax1++;
+    for ( slen1 = 0; slen1 < 4; slen1++ )
+    {
+        if ( sfmax1 <= n )
+            break;
+        n += n;
+    }   /* if fall through slen1 = 4 */
+
+    n = 1;
+    sfmax2++;
+    for ( slen2 = 0; slen2 < 3; slen2++ )
+    {
+        if ( sfmax2 <= n )
+            break;
+        n += n;
+    }   /* if fall through slen2 = 3 */
+
+    scalefac_compress = look_sf_compress[slen1][slen2];
+    slen1 = slen_table[scalefac_compress][0];
+    slen2 = slen_table[scalefac_compress][1];
+
+/* long portion */
+    for ( i = 0; i < MIXED_LONG_SFB; i++ )
+        outbits ( sf->l[i], slen1 );
+
+/* short portion, sfb then window order */
+    for ( i = MIXED_SHORT_SFB_LO; i < 6; i++ )
+        for ( w = 0; w < 3; w++ )
+            outbits ( sf->s[w][i], slen1 );
+    for ( i = 6; i < MIXED_SHORT_SFB_HI; i++ )
+        for ( w = 0; w < 3; w++ )
+            outbits ( sf->s[w][i], slen2 );
+
+    return scalefac_compress;
+}
 
 /*====================================================================*/
 int
@@ -1115,6 +1189,172 @@ L3_pack_huff ( GR * gr_data, int ix[][2], unsigned char ixsign[][2] )
              gr_data->aux_bits );
 #endif
 
+    return bits;
+}
+
+/*====================================================================*/
+int
+L3_pack_huff_mixed ( GR * gr_data, int ix[][2], unsigned char ixsign[][2] )
+{
+    int i, j, n;
+    int x, y;
+    int linbits, icase;
+    void *table;
+    int bits;
+
+/* mixed blocks transmit only two big-value huffman regions
+ * (table_select[0] for the long region plus short sfb 3,
+ *  table_select[1] for the remaining short sfbs) followed by the
+ * count1 quad region. aux_nreg[2] is always zero. */
+
+    bit_pos_start = ( ( buf - buf0 ) << 3 ) + ( 32 - room );
+
+    for ( i = 0; i < 2; i++ )
+    {
+        n = gr_data->aux_nreg[i];
+        int k = gr_data->table_select[i];
+        icase = huff_case_table[k].icase;
+        linbits = huff_case_table[k].linbits;
+        table = huff_case_table[k].table;
+        switch ( icase )
+        {
+        case 0:
+            ix += n;
+            ixsign += n;
+            break;
+        case 1:
+            for ( j = 0; j < n; j++ )
+            {
+                x = ix[j][0];
+                y = ix[j][1];
+                outbits ( ( ( BHUFF2 * ) table )[x][y].code,
+                          ( ( BHUFF2 * ) table )[x][y].len );
+                if ( x )
+                    outbits ( ixsign[j][0], 1 );
+                if ( y )
+                    outbits ( ixsign[j][1], 1 );
+            }
+            ix += n;
+            ixsign += n;
+            break;
+        case 2:
+            for ( j = 0; j < n; j++ )
+            {
+                x = ix[j][0];
+                y = ix[j][1];
+                outbits ( ( ( BHUFF4 * ) table )[x][y].code,
+                          ( ( BHUFF4 * ) table )[x][y].len );
+                if ( x )
+                    outbits ( ixsign[j][0], 1 );
+                if ( y )
+                    outbits ( ixsign[j][1], 1 );
+            }
+            ix += n;
+            ixsign += n;
+            break;
+        case 3:
+            for ( j = 0; j < n; j++ )
+            {
+                x = ix[j][0];
+                y = ix[j][1];
+                outbits ( ( ( BHUFF8 * ) table )[x][y].code,
+                          ( ( BHUFF8 * ) table )[x][y].len );
+                if ( x )
+                    outbits ( ixsign[j][0], 1 );
+                if ( y )
+                    outbits ( ixsign[j][1], 1 );
+            }
+            ix += n;
+            ixsign += n;
+            break;
+        case 4:
+            for ( j = 0; j < n; j++ )
+            {
+                x = ix[j][0];
+                y = ix[j][1];
+                outbits ( ( ( BHUFF16 * ) table )[x][y].code,
+                          ( ( BHUFF16 * ) table )[x][y].len );
+                if ( x )
+                    outbits ( ixsign[j][0], 1 );
+                if ( y )
+                    outbits ( ixsign[j][1], 1 );
+            }
+            ix += n;
+            ixsign += n;
+            break;
+        case 5: /* have linbits */
+            for ( j = 0; j < n; j++ )
+            {
+                x = ix[j][0];
+                y = ix[j][1];
+                if ( x > 15 )
+                    x = 15;
+                if ( y > 15 )
+                    y = 15;
+                outbits ( ( ( HUFF16 * ) table )[x][y].code,
+                          ( ( HUFF16 * ) table )[x][y].len );
+                if ( x >= 15 )
+                    outbits ( ix[j][0] - 15, linbits );
+                if ( x )
+                    outbits ( ixsign[j][0], 1 );
+                if ( y >= 15 )
+                    outbits ( ix[j][1] - 15, linbits );
+                if ( y )
+                    outbits ( ixsign[j][1], 1 );
+            }
+            ix += n;
+            ixsign += n;
+            break;
+        }
+    }
+
+/*--------- quads ------*/
+    {
+        int ( *qix )[2] = ( void * ) ix;
+        unsigned char ( *qixsign )[2] = ( void * ) ixsign;
+        n = gr_data->aux_nquads;
+        if ( gr_data->count1table_select == 1 )
+        {
+            for ( j = 0; j < n; j++ )
+            {
+                x = ( ( qix[j * 4 + 0][0] << 3 )
+                      + ( qix[j * 4 + 1][0] << 2 )
+                      + ( qix[j * 4 + 2][0] << 1 )
+                      + qix[j * 4 + 3][0] ) ^ 15;
+                outbits ( x, 4 );
+                if ( ( x & 8 ) == 0 )
+                    outbits ( qixsign[j * 4 + 0][0], 1 );
+                if ( ( x & 4 ) == 0 )
+                    outbits ( qixsign[j * 4 + 1][0], 1 );
+                if ( ( x & 2 ) == 0 )
+                    outbits ( qixsign[j * 4 + 2][0], 1 );
+                if ( ( x & 1 ) == 0 )
+                    outbits ( qixsign[j * 4 + 3][0], 1 );
+            }
+        }
+        else
+        {
+            for ( j = 0; j < n; j++ )
+            {
+                int v0 = qix[j * 4 + 0][0] ? 1 : 0;
+                int v1 = qix[j * 4 + 1][0] ? 1 : 0;
+                int v2 = qix[j * 4 + 2][0] ? 1 : 0;
+                int v3 = qix[j * 4 + 3][0] ? 1 : 0;
+                x = ( v0 << 3 ) + ( v1 << 2 ) + ( v2 << 1 ) + v3;
+                outbits ( huff_quada[x].code, huff_quada[x].len );
+                if ( ( x & 8 ) )
+                    outbits ( qixsign[j * 4 + 0][0], 1 );
+                if ( ( x & 4 ) )
+                    outbits ( qixsign[j * 4 + 1][0], 1 );
+                if ( ( x & 2 ) )
+                    outbits ( qixsign[j * 4 + 2][0], 1 );
+                if ( ( x & 1 ) )
+                    outbits ( qixsign[j * 4 + 3][0], 1 );
+            }
+        }
+    }
+
+    bits = ( ( ( buf - buf0 ) << 3 ) + ( 32 - room ) ) - bit_pos_start;
     return bits;
 }
 
