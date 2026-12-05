@@ -328,6 +328,7 @@ asmjit_define_sources(ASMJIT_SRC
   asmjit/x86/x86_builder_test.cpp
   asmjit/x86/x86_compiler.cpp
   asmjit/x86/x86_compiler.h
+  asmjit/x86/x86_compiler_cet_test.cpp
   asmjit/x86/x86_compiler_test.cpp
   asmjit/x86/x86_emit_helper.cpp
   asmjit/x86/x86_emit_helper_p.h

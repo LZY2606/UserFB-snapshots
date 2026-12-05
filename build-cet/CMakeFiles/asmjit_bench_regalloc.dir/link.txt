@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names "CMakeFiles/asmjit_bench_regalloc.dir/asmjit-testing/commons/zero_lib.cpp.o" "CMakeFiles/asmjit_bench_regalloc.dir/asmjit-testing/commons/zero_bench.cpp.o" "CMakeFiles/asmjit_bench_regalloc.dir/asmjit-testing/bench/asmjit_bench_regalloc.cpp.o" -o asmjit_bench_regalloc  libasmjit.a -lc

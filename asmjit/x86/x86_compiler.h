@@ -501,6 +501,40 @@ ASMJIT_BEGIN_SUB_NAMESPACE(x86)
 //!   cc.embed_label_delta(L_Div, L_Table, 4);
 //! }
 //! ```
+//!
+//! ### CET-IBT Protection of Jump-Table Entries
+//!
+//! Enabling \ref FuncAttributes::kIndirectBranchProtection on the function
+//! (`func_node->add_attributes(FuncAttributes::kIndirectBranchProtection)`)
+//! already inserts `ENDBR32`/`ENDBR64` at the function entry through the
+//! prolog. The Compiler additionally makes every internal label referenced by
+//! a \ref JumpAnnotation of an annotated jump a valid CET-IBT landing pad:
+//! a single `ENDBR32` (32-bit target) or `ENDBR64` (64-bit target) instruction
+//! is inserted at the label entry before register allocation, so the guard is
+//! part of the Compiler node stream, the control-flow graph, and the final
+//! machine code with the same label identity.
+//!
+//! The entry identity is deduplicated:
+//!
+//!   - Several consecutive labels bound at the same position (for example
+//!     aliases `L_Case`, `L_CaseAlias1`, `L_CaseAlias2`) share one `ENDBR`;
+//!     every one of those label offsets points at the guard.
+//!   - Several jumps sharing one \ref JumpAnnotation, or several annotations
+//!     referencing the same label, produce only one guard per entry.
+//!   - A label that is also a direct jump target is reached through the same
+//!     guard by the direct path as well (`ENDBR` is a NOP on hardware without
+//!     CET-IBT).
+//!   - An `ENDBR32`/`ENDBR64` instruction already emitted explicitly at the
+//!     entry is detected and not duplicated.
+//!   - When the function attribute is disabled, no internal guard is inserted
+//!     and the generated encoding is unchanged.
+//!
+//! Before machine code is produced, the Compiler validates every annotation
+//! reference and fails `finalize()` with a locatable error (identifying the
+//! annotated jump/annotation and the offending label) if a target label is
+//! never bound, belongs to another function, or is bound to embedded data
+//! rather than code. Forward references, loop back-edges, shared labels, and
+//! multiple functions in one \ref CodeHolder are all supported.
 class ASMJIT_VIRTAPI Compiler final
   : public BaseCompiler,
     public EmitterExplicitT<Compiler> {

@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names "CMakeFiles/asmjit_bench_codegen.dir/asmjit-testing/bench/asmjit_bench_codegen.cpp.o" "CMakeFiles/asmjit_bench_codegen.dir/asmjit-testing/bench/asmjit_bench_codegen_a64.cpp.o" "CMakeFiles/asmjit_bench_codegen.dir/asmjit-testing/bench/asmjit_bench_codegen_x86.cpp.o" -o asmjit_bench_codegen  libasmjit.a -lc

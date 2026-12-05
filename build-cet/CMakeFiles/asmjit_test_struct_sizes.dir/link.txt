@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names "CMakeFiles/asmjit_test_struct_sizes.dir/asmjit-testing/tests/asmjit_test_struct_sizes.cpp.o" -o asmjit_test_struct_sizes  libasmjit.a -lc

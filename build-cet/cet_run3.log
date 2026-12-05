@@ -1,0 +1,16 @@
+AsmJit Test Runner v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+- x86_compiler_cet_jump_table_x64 
+- x86_compiler_cet_jump_table_x86 
+- x86_compiler_cet_entry_aliases 
+- x86_compiler_cet_direct_and_indirect_shared_target 
+- x86_compiler_cet_shared_annotation_two_jumps 
+- x86_compiler_cet_explicit_endbr_not_duplicated 
+- x86_compiler_cet_disabled_keeps_original_encoding 
+- x86_compiler_cet_spill_jump_table 
+- x86_compiler_cet_multiple_functions_one_codeholder 
+- x86_compiler_cet_error_unbound_label 
+- x86_compiler_cet_error_foreign_function_label 
+- x86_compiler_cet_error_data_entry 
+
+PASSED [12 tests, 295 skipped]

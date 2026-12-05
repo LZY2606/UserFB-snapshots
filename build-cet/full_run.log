@@ -1,0 +1,310 @@
+AsmJit Test Runner v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+- axl_algorithm_lower_bound 
+- axl_algorithm_sort 
+- axl_arena_bit_set 
+- axl_arena_hash 
+- axl_arena_list 
+- axl_arena_oneshot 
+- axl_arena_reusable_slots_check 
+- axl_arena_tree 
+- axl_arena_vector 
+- axl_bit_set_ops 
+- axl_bit_set_range_iterator 
+- axl_commons_bit_size_of<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_bit_ones 
+- axl_commons_neg 
+- axl_commons_bool_as<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_bool_as_mask<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_is_between<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_test 
+- axl_commons_bit_test<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_shl 
+- axl_commons_shr 
+- axl_commons_sar 
+- axl_commons_rol 
+- axl_commons_ror 
+- axl_commons_clz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_ctz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_popcnt<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bits_run<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_trailing_bits_run<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bits_run_nz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_trailing_bits_run_nz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_bit_mask<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bit_mask 
+- axl_commons_extract_trailing_bit 
+- axl_commons_fill_trailing_bits 
+- axl_commons_is_leading_mask 
+- axl_commons_is_trailing_mask 
+- axl_commons_is_consecutive_mask 
+- axl_commons_is_power_of_2 
+- axl_commons_is_power_of_2_up_to 
+- axl_commons_is_zero_or_power_of_2 
+- axl_commons_is_zero_or_power_of_2_up_to 
+- axl_commons_has_at_least_2_bits_set 
+- axl_commons_pair_bits<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_is_aligned 
+- axl_commons_align_up 
+- axl_commons_align_diff 
+- axl_commons_align_up_power_of_2 
+- axl_commons_byteswap 
+- axl_commons_bit_reverse 
+- axl_commons_is_int_n 
+- axl_commons_csa 
+- axl_commons_add_overflow<generic, regular> 
+- axl_commons_sub_overflow<generic, regular> 
+- axl_commons_mul_overflow<generic, regular> 
+- axl_commons_add_saturate 
+- axl_commons_sub_saturate 
+- axl_commons_mul_saturate 
+- axl_commons_clamp 
+- axl_commons_offset_ptr 
+- axl_commons_deoffset_ptr 
+- axl_commons_ptr_byte_diff 
+- axl_commons_ptrs_are_aligned 
+- axl_commons_ptrs_share_alignment 
+- axl_inplace_string 
+- axl_mem_ops_load_store_aligned 
+- axl_mem_ops_load_store_unaligned 
+- axl_mem_ops_fill 
+- axl_mem_ops_copy 
+- axl_string_index 
+- axl_string_utils 
+- core_string_empty 
+- core_string_basics<String, StringOnHeap, StringTmp<64>> 
+- core_string_assign_append<String, StringOnHeap, StringTmp<64>> 
+- core_string_sso_boundary 
+- core_string_external_boundary 
+- core_string_assign_empty<String, StringOnHeap, StringTmp<64>> 
+- core_string_assign_aliased<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_empty<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased_growth<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased_external_growth 
+- core_string_clear_reset<String, StringOnHeap, StringTmp<64>> 
+- core_string_prepare<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_uninitialized_at_capacity<String, StringOnHeap, StringTmp<64>> 
+- core_string_size_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_pad_truncate<String, StringOnHeap, StringTmp<64>> 
+- core_string_binary_equality_accessors<String, StringOnHeap, StringTmp<64>> 
+- core_string_move<String, StringOnHeap, StringTmp<64>> 
+- core_string_swap<String, StringOnHeap, StringTmp<64>> 
+- core_string_growth_threshold 
+- core_string_growth_transition_alignment 
+- core_string_format_number<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_number_width_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_number_invalid_base<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_hex_data<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_hex_size_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_format<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_empty 
+- core_string_format_assign_capacity 
+- core_string_format_append_capacity 
+- core_string_assign_format_stack_boundary<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_format_stack_boundary<String, StringOnHeap, StringTmp<64>> 
+- core_code_holder_constructors 
+- core_code_holder_labels 
+- core_code_holder_sections 
+- core_const_pool 
+- core_environment_arch 
+- core_environment_platform 
+- core_func_signature 
+- core_jit_allocator_constructors 
+- core_jit_allocator_alloc_relese 
+- core_jit_allocator_query 
+- core_jit_allocator_incremental_release 
+- core_jit_allocator_address_range 
+- core_jit_runtime_unbound_label 
+- core_operand_sizeof 
+- core_operand_none 
+- core_operand_reg 
+- core_operand_mem 
+- core_operand_imm 
+- core_operand_label 
+- core_virt_mem 
+- core_virt_mem_address_range 
+- a64_arch_traits 
+- a64_assembler_emit_base 
+- a64_assembler_emit_rel 
+- a64_assembler_emit_simd 
+- a64_assembler_emit_extra 
+- a64_assembler_adr_label_offset 
+- a64_assembler_adr_invalid_address 
+- a64_builder_basics 
+- a64_compiler_func_no_code 
+- a64_compiler_func_no_align 
+- a64_compiler_const_pool 
+- a64_compiler_func_alignment 
+- a64_compiler_simd_1 
+- a64_compiler_simd_preserve_dst 
+- a64_compiler_many_regs 
+- a64_compiler_adr 
+- a64_compiler_load_address_of_label_offset 
+- a64_compiler_branch1 
+- a64_compiler_invoke1 
+- a64_compiler_invoke2 
+- a64_compiler_invoke3 
+- a64_compiler_invoke4 
+- a64_compiler_invoke5 
+- a64_compiler_jump_table 
+- a64_compiler_consecutive_out_allocation 
+- a64_compiler_load_lane 
+- a64_formatter_cpu_features 
+- a64_formatter_operands 
+- a64_inst_api_text 
+- a64_operand_gp 
+- a64_operand_vec 
+- a64_operand_mem 
+- a64_operand_shift 
+- x86_formatter_instructions 
+- x86_arch_traits 
+- x86_assembler_enc32_base 
+- x86_assembler_enc32_ext 
+- x86_assembler_enc32_fpu 
+- x86_assembler_enc32_mmx_sse 
+- x86_assembler_enc32_avx 
+- x86_assembler_enc32_avx_ne_convert 
+- x86_assembler_enc32_avx_vnni 
+- x86_assembler_enc32_avx_vnni_int8 
+- x86_assembler_enc32_avx_vnni_int16 
+- x86_assembler_enc32_avx_sha512 
+- x86_assembler_enc32_avx_sm3 
+- x86_assembler_enc32_avx_sm4 
+- x86_assembler_enc32_fma 
+- x86_assembler_enc32_fma4 
+- x86_assembler_enc32_xop 
+- x86_assembler_enc32_avx512 
+- x86_assembler_enc32_avx512_fp16 
+- x86_assembler_enc64_base 
+- x86_assembler_enc64_ext 
+- x86_assembler_enc64_fpu 
+- x86_assembler_enc64_mmx_sse 
+- x86_assembler_enc64_avx 
+- x86_assembler_enc64_avx_ne_convert 
+- x86_assembler_enc64_avx_vnni 
+- x86_assembler_enc64_avx_vnni_int8 
+- x86_assembler_enc64_avx_vnni_int16 
+- x86_assembler_enc64_avx_sha512 
+- x86_assembler_enc64_avx_sm3 
+- x86_assembler_enc64_avx_sm4 
+- x86_assembler_enc64_fma 
+- x86_assembler_enc64_fma4 
+- x86_assembler_enc64_xop 
+- x86_assembler_enc64_avx512 
+- x86_assembler_enc64_avx512_fp16 
+- x86_assembler_enc64_amx 
+- x86_assembler_enc64_avx512_llvm_tests_1 
+- x86_assembler_enc64_avx512_llvm_tests_2 
+- x86_assembler_enc64_avx512_llvm_tests_3 
+- x86_assembler_enc64_avx512_llvm_tests_4 
+- x86_assembler_enc64_mem_abs_32 
+- x86_assembler_enc64_cross_section_fixup_out_of_range 
+- x86_builder_basics 
+- x86_compiler_cet_jump_table_x64 
+- x86_compiler_cet_jump_table_x86 
+- x86_compiler_cet_entry_aliases 
+- x86_compiler_cet_direct_and_indirect_shared_target 
+- x86_compiler_cet_explicit_endbr_not_duplicated 
+- x86_compiler_cet_disabled_keeps_original_encoding 
+- x86_compiler_cet_spill_jump_table 
+- x86_compiler_cet_multiple_functions_one_codeholder 
+- x86_compiler_cet_error_unbound_label 
+- x86_compiler_cet_error_foreign_function_label 
+- x86_compiler_cet_error_data_entry 
+- x86_compiler_func_no_code 
+- x86_compiler_func_no_align 
+- x86_compiler_const_pool 
+- x86_compiler_func_alignment 
+- x86_compiler_indirect_branch_protection 
+- x86_compiler_jump_merge 
+- x86_compiler_jump_cross 
+- x86_compiler_jump_many 
+- x86_compiler_jump_unreachable_1 
+- x86_compiler_jump_unreachable_2 
+- x86_compiler_jump_table_1 
+- x86_compiler_jump_table_2 
+- x86_compiler_jump_table_3 
+- x86_compiler_jump_table_4 
+- x86_compiler_ra_basics 
+- x86_compiler_ra_many_1 
+- x86_compiler_ra_many_2 
+- x86_compiler_ra_int8 
+- x86_compiler_ra_unhandled_arg 
+- x86_compiler_ra_args_int_ptr 
+- x86_compiler_ra_args_float 
+- x86_compiler_ra_args_double 
+- x86_compiler_ra_ret_float1 
+- x86_compiler_ra_ret_float2 
+- x86_compiler_ra_ret_double1 
+- x86_compiler_ra_ret_double2 
+- x86_compiler_ra_stack 
+- x86_compiler_imul1 
+- x86_compiler_imul2 
+- x86_compiler_idiv1 
+- x86_compiler_setz 
+- x86_compiler_shl_ror 
+- x86_compiler_gpb_lo1 
+- x86_compiler_gpb_lo2 
+- x86_compiler_rep_movsb 
+- x86_compiler_if_else1 
+- x86_compiler_if_else2 
+- x86_compiler_if_else3 
+- x86_compiler_if_else4 
+- x86_compiler_memcpy 
+- x86_compiler_extra_block 
+- x86_compiler_alpha_blend 
+- x86_compiler_avx512_kk 
+- x86_compiler_avx512_tern_log 
+- x86_compiler_func_arg_int8 
+- x86_compiler_func_call_base1 
+- x86_compiler_func_call_base2 
+- x86_compiler_func_call_std 
+- x86_compiler_func_call_fast 
+- x86_compiler_func_call_light 
+- x86_compiler_func_call_many_args 
+- x86_compiler_func_call_duplicate_args 
+- x86_compiler_func_call_imm_args 
+- x86_compiler_func_call_ptr_args 
+- x86_compiler_func_call_ref_args 
+- x86_compiler_func_call_float_as_xmm_ret 
+- x86_compiler_func_call_double_as_xmm_ret 
+- x86_compiler_func_call_conditional 
+- x86_compiler_func_call_multiple 
+- x86_compiler_func_call_recursive 
+- x86_compiler_func_call_var_arg1 
+- x86_compiler_func_call_var_arg2 
+- x86_compiler_func_call_int64_arg 
+- x86_compiler_func_call_misc1 
+- x86_compiler_func_call_misc2 
+- x86_compiler_func_call_misc3 
+- x86_compiler_func_call_misc4 
+- x86_compiler_func_call_misc5 
+- x86_compiler_func_call_misc6 
+- x86_compiler_func_call_avx_clobber 
+- x86_compiler_vec_to_scalar 
+- x86_compiler_misc_local_const_pool 
+- x86_compiler_misc_global_const_pool 
+- x86_compiler_misc_multi_ret 
+- x86_compiler_misc_multi_func 
+- x86_compiler_misc_unfollow 
+- x86_formatter_cpu_features 
+- x86_formatter_operands 
+- x86_formatter_instructions 
+- x86_inst_db 
+- x86_inst_api_text 
+- x86_inst_api_cpu_features 
+- x86_inst_api_rm_features 
+- x86_operand_gp 
+- x86_operand_vec 
+- x86_operand_mm 
+- x86_operand_k 
+- x86_operand_st 
+- x86_operand_tmm 
+- x86_operand_other_regs 
+- x86_operand_mem 
+- uni_compiler_condition_building 
+- uni_compiler_a64_gp 
+- uni_compiler_a64_simd 
+
+PASSED [306 tests]

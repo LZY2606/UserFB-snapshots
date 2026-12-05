@@ -1,0 +1,53 @@
+AsmJit CPU Information Test v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+CPU Info:
+  Vendor                  : APPLE
+  Brand                   : Apple M5 Max
+  Model ID                : 0x00000000 (0)
+  Brand ID                : 0x00000000 (0)
+  Family ID               : 0xF76C5B1A (4151073562)
+  Stepping                : 0
+  Processor Type          : 0
+  Max logical Processors  : 18
+  Cache-Line Size         : 0
+  HW-Thread Count         : 18
+
+CPU Features:
+  ARMv6
+  ARMv7
+  ARMv8a
+  AES
+  ASIMD
+  BF16
+  BTI
+  CRC32
+  DOTPROD
+  DPB
+  DPB2
+  ECV
+  FCMA
+  FHM
+  FLAGM
+  FLAGM2
+  FP
+  FP16
+  FP16CONV
+  FRINTTS
+  I8MM
+  IDIVA
+  JSCVT
+  LRCPC
+  LRCPC2
+  LSE
+  LSE2
+  PMULL
+  RDM
+  SB
+  SHA1
+  SHA256
+  SHA3
+  SHA512
+
+CPU Hints:
+  VecFastIntMul32
+

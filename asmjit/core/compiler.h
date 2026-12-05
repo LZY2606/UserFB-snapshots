@@ -348,6 +348,11 @@ public:
 //! trivially inspected, so instead of doing heuristics AsmJit allows to annotate such jumps with possible targets.
 //! Register allocator then uses the annotation to construct control-flow, which is then used by liveness analysis and
 //! other tools to prepare ground for register allocation.
+//!
+//! On X86/X86_64, when the owning function has
+//! \ref FuncAttributes::kIndirectBranchProtection enabled, the Compiler inserts
+//! an `ENDBR32`/`ENDBR64` landing pad at each distinct annotated label entry
+//! (see \ref x86::Compiler for the detailed semantics and validation rules).
 class JumpAnnotation {
 public:
   ASMJIT_NONCOPYABLE(JumpAnnotation)

@@ -1,0 +1,4 @@
+AsmJit Test Runner v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+- x86_compiler_cet_entry_aliases_and_shared_annotation[asmjit] Assertion failed at /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/asmjit/core/ra_local.cpp (line 377):
+[asmjit] dst.equals(cur)

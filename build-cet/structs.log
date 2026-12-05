@@ -1,0 +1,94 @@
+AsmJit Test Struct Sizes v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+Size of C++ types:
+  int8_t                    : 1
+  int16_t                   : 2
+  int32_t                   : 4
+  int64_t                   : 8
+  int                       : 4
+  long                      : 8
+  size_t                    : 8
+  intptr_t                  : 8
+  float                     : 4
+  double                    : 8
+  void*                     : 8
+
+Size of arena classes:
+  axl::Arena                : 112
+  axl::ArenaHashNode        : 16
+  axl::ArenaHash<axl::ArenaHashNode>: 40
+  axl::ArenaList<int>       : 16
+  axl::ArenaVector<int>     : 16
+  axl::ArenaString<16>      : 16
+
+Size of base classes:
+  BaseAssembler             : 184
+  BaseEmitter               : 152
+  CodeBuffer                : 32
+  CodeHolder                : 440
+  ConstPool                 : 264
+  Fixup                     : 40
+  LabelEntry                : 16
+  LabelEntry::ExtraData     : 16
+  RelocEntry                : 40
+  Section                   : 104
+  String                    : 32
+  Target                    : 56
+
+Size of operand classes:
+  Operand                   : 16
+  Reg                       : 16
+  BaseMem                   : 16
+  Imm                       : 16
+  Label                     : 16
+
+Size of function classes:
+  CallConv                  : 116
+  FuncFrame                 : 116
+  FuncValue                 : 4
+  FuncDetail                : 668
+  FuncSignature             : 40
+  FuncArgsAssignment        : 528
+
+Size of builder classes:
+  BaseBuilder               : 456
+  BaseNode                  : 48
+  InstNode                  : 64
+  InstNodeWithOperands<kBaseOpCapacity>: 112
+  InstNodeWithOperands<kFullOpCapacity>: 160
+  AlignNode                 : 56
+  LabelNode                 : 56
+  EmbedDataNode             : 64
+  EmbedLabelNode            : 56
+  ConstPoolNode             : 320
+  CommentNode               : 48
+  SentinelNode              : 48
+
+Size of compiler classes:
+  BaseCompiler              : 512
+  FuncNode                  : 864
+  FuncRetNode               : 112
+  InvokeNode                : 872
+  VirtReg                   : 48
+
+Size of compiler classes (RA):
+  BaseRAPass                : 1232
+  RABlock                   : 144
+  RAInst                    : 112
+  RATiedReg                 : 40
+  RAWorkReg                 : 160
+
+Size of x86-specific classes:
+  x86::Assembler            : 184
+  x86::Builder              : 456
+  x86::Compiler             : 512
+  x86::InstDB::InstInfo     : 8
+  x86::InstDB::CommonInfo   : 8
+  x86::InstDB::OpSignature  : 8
+  x86::InstDB::InstSignature: 8
+
+Size of aarch64-specific classes:
+  a64::Assembler            : 184
+  a64::Builder              : 456
+  a64::Compiler             : 512
+

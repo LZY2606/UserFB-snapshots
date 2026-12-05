@@ -1,0 +1,10 @@
+AsmJit RLimit Test v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+This application can be used to verify AsmJit functionality when it comes to
+resource limits. It's only useful on platforms that provide rlimit syscall
+and support dual-mapping that can only be backed by a file.
+
+Trying to read resource limits
+The current 'RLIMIT_FSIZE' limit is: [cur=9223372036854775807 max=9223372036854775807]
+
+** WARNING: Cannot continue as dual-mapping is not supported on this platform **

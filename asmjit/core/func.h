@@ -845,6 +845,14 @@ enum class FuncAttributes : uint32_t {
   //!
   //! - `ENDBR32/ENDBR64` instruction is inserted at the beginning of the function (X86|X86_64).
   //! - `BTI` instruction is inserted at the beginning of the function (AArch64).
+  //!
+  //! On X86/X86_64 the \ref x86::Compiler additionally inserts a single
+  //! `ENDBR32/ENDBR64` landing pad at every internal entry declared through a
+  //! \ref JumpAnnotation (for example jump-table case labels). Consecutive
+  //! labels aliasing the same entry and annotations shared by several jumps
+  //! share one guard, and all such label offsets point at it. An explicit
+  //! `ENDBR` already present at the entry is not duplicated. When the attribute
+  //! is not set, the generated encoding is left unchanged.
   kIndirectBranchProtection = 0x00000080u,
   //! FuncFrame is finalized and can be used by prolog/epilog inserter (PEI).
   kIsFinalized = 0x00000800u,

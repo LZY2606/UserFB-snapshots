@@ -1,0 +1,998 @@
+Start testing: Dec 06 02:17 JST
+----------------------------------------------------------
+1/11 Testing: asmjit_test_runner
+1/11 Test: asmjit_test_runner
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_runner"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_runner" start time: Dec 06 02:17 JST
+Output:
+----------------------------------------------------------
+AsmJit Test Runner v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+- axl_algorithm_lower_bound 
+- axl_algorithm_sort 
+- axl_arena_bit_set 
+- axl_arena_hash 
+- axl_arena_list 
+- axl_arena_oneshot 
+- axl_arena_reusable_slots_check 
+- axl_arena_tree 
+- axl_arena_vector 
+- axl_bit_set_ops 
+- axl_bit_set_range_iterator 
+- axl_commons_bit_size_of<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_bit_ones 
+- axl_commons_neg 
+- axl_commons_bool_as<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_bool_as_mask<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_is_between<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, Enum> 
+- axl_commons_test 
+- axl_commons_bit_test<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_shl 
+- axl_commons_shr 
+- axl_commons_sar 
+- axl_commons_rol 
+- axl_commons_ror 
+- axl_commons_clz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_ctz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_popcnt<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bits_run<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_trailing_bits_run<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bits_run_nz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_trailing_bits_run_nz<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_bit_mask<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_leading_bit_mask 
+- axl_commons_extract_trailing_bit 
+- axl_commons_fill_trailing_bits 
+- axl_commons_is_leading_mask 
+- axl_commons_is_trailing_mask 
+- axl_commons_is_consecutive_mask 
+- axl_commons_is_power_of_2 
+- axl_commons_is_power_of_2_up_to 
+- axl_commons_is_zero_or_power_of_2 
+- axl_commons_is_zero_or_power_of_2_up_to 
+- axl_commons_has_at_least_2_bits_set 
+- axl_commons_pair_bits<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t> 
+- axl_commons_is_aligned 
+- axl_commons_align_up 
+- axl_commons_align_diff 
+- axl_commons_align_up_power_of_2 
+- axl_commons_byteswap 
+- axl_commons_bit_reverse 
+- axl_commons_is_int_n 
+- axl_commons_csa 
+- axl_commons_add_overflow<generic, regular> 
+- axl_commons_sub_overflow<generic, regular> 
+- axl_commons_mul_overflow<generic, regular> 
+- axl_commons_add_saturate 
+- axl_commons_sub_saturate 
+- axl_commons_mul_saturate 
+- axl_commons_clamp 
+- axl_commons_offset_ptr 
+- axl_commons_deoffset_ptr 
+- axl_commons_ptr_byte_diff 
+- axl_commons_ptrs_are_aligned 
+- axl_commons_ptrs_share_alignment 
+- axl_inplace_string 
+- axl_mem_ops_load_store_aligned 
+- axl_mem_ops_load_store_unaligned 
+- axl_mem_ops_fill 
+- axl_mem_ops_copy 
+- axl_string_index 
+- axl_string_utils 
+- core_string_empty 
+- core_string_basics<String, StringOnHeap, StringTmp<64>> 
+- core_string_assign_append<String, StringOnHeap, StringTmp<64>> 
+- core_string_sso_boundary 
+- core_string_external_boundary 
+- core_string_assign_empty<String, StringOnHeap, StringTmp<64>> 
+- core_string_assign_aliased<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_empty<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased_growth<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_aliased_external_growth 
+- core_string_clear_reset<String, StringOnHeap, StringTmp<64>> 
+- core_string_prepare<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_uninitialized_at_capacity<String, StringOnHeap, StringTmp<64>> 
+- core_string_size_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_pad_truncate<String, StringOnHeap, StringTmp<64>> 
+- core_string_binary_equality_accessors<String, StringOnHeap, StringTmp<64>> 
+- core_string_move<String, StringOnHeap, StringTmp<64>> 
+- core_string_swap<String, StringOnHeap, StringTmp<64>> 
+- core_string_growth_threshold 
+- core_string_growth_transition_alignment 
+- core_string_format_number<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_number_width_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_number_invalid_base<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_hex_data<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_hex_size_overflow<String, StringOnHeap, StringTmp<64>> 
+- core_string_format<String, StringOnHeap, StringTmp<64>> 
+- core_string_format_empty 
+- core_string_format_assign_capacity 
+- core_string_format_append_capacity 
+- core_string_assign_format_stack_boundary<String, StringOnHeap, StringTmp<64>> 
+- core_string_append_format_stack_boundary<String, StringOnHeap, StringTmp<64>> 
+- core_code_holder_constructors 
+- core_code_holder_labels 
+- core_code_holder_sections 
+- core_const_pool 
+- core_environment_arch 
+- core_environment_platform 
+- core_func_signature 
+- core_jit_allocator_constructors 
+- core_jit_allocator_alloc_relese 
+- core_jit_allocator_query 
+- core_jit_allocator_incremental_release 
+- core_jit_allocator_address_range 
+- core_jit_runtime_unbound_label 
+- core_operand_sizeof 
+- core_operand_none 
+- core_operand_reg 
+- core_operand_mem 
+- core_operand_imm 
+- core_operand_label 
+- core_virt_mem 
+- core_virt_mem_address_range 
+- a64_arch_traits 
+- a64_assembler_emit_base 
+- a64_assembler_emit_rel 
+- a64_assembler_emit_simd 
+- a64_assembler_emit_extra 
+- a64_assembler_adr_label_offset 
+- a64_assembler_adr_invalid_address 
+- a64_builder_basics 
+- a64_compiler_func_no_code 
+- a64_compiler_func_no_align 
+- a64_compiler_const_pool 
+- a64_compiler_func_alignment 
+- a64_compiler_simd_1 
+- a64_compiler_simd_preserve_dst 
+- a64_compiler_many_regs 
+- a64_compiler_adr 
+- a64_compiler_load_address_of_label_offset 
+- a64_compiler_branch1 
+- a64_compiler_invoke1 
+- a64_compiler_invoke2 
+- a64_compiler_invoke3 
+- a64_compiler_invoke4 
+- a64_compiler_invoke5 
+- a64_compiler_jump_table 
+- a64_compiler_consecutive_out_allocation 
+- a64_compiler_load_lane 
+- a64_formatter_cpu_features 
+- a64_formatter_operands 
+- a64_inst_api_text 
+- a64_operand_gp 
+- a64_operand_vec 
+- a64_operand_mem 
+- a64_operand_shift 
+- x86_formatter_instructions 
+- x86_arch_traits 
+- x86_assembler_enc32_base 
+- x86_assembler_enc32_ext 
+- x86_assembler_enc32_fpu 
+- x86_assembler_enc32_mmx_sse 
+- x86_assembler_enc32_avx 
+- x86_assembler_enc32_avx_ne_convert 
+- x86_assembler_enc32_avx_vnni 
+- x86_assembler_enc32_avx_vnni_int8 
+- x86_assembler_enc32_avx_vnni_int16 
+- x86_assembler_enc32_avx_sha512 
+- x86_assembler_enc32_avx_sm3 
+- x86_assembler_enc32_avx_sm4 
+- x86_assembler_enc32_fma 
+- x86_assembler_enc32_fma4 
+- x86_assembler_enc32_xop 
+- x86_assembler_enc32_avx512 
+- x86_assembler_enc32_avx512_fp16 
+- x86_assembler_enc64_base 
+- x86_assembler_enc64_ext 
+- x86_assembler_enc64_fpu 
+- x86_assembler_enc64_mmx_sse 
+- x86_assembler_enc64_avx 
+- x86_assembler_enc64_avx_ne_convert 
+- x86_assembler_enc64_avx_vnni 
+- x86_assembler_enc64_avx_vnni_int8 
+- x86_assembler_enc64_avx_vnni_int16 
+- x86_assembler_enc64_avx_sha512 
+- x86_assembler_enc64_avx_sm3 
+- x86_assembler_enc64_avx_sm4 
+- x86_assembler_enc64_fma 
+- x86_assembler_enc64_fma4 
+- x86_assembler_enc64_xop 
+- x86_assembler_enc64_avx512 
+- x86_assembler_enc64_avx512_fp16 
+- x86_assembler_enc64_amx 
+- x86_assembler_enc64_avx512_llvm_tests_1 
+- x86_assembler_enc64_avx512_llvm_tests_2 
+- x86_assembler_enc64_avx512_llvm_tests_3 
+- x86_assembler_enc64_avx512_llvm_tests_4 
+- x86_assembler_enc64_mem_abs_32 
+- x86_assembler_enc64_cross_section_fixup_out_of_range 
+- x86_builder_basics 
+- x86_compiler_cet_jump_table_x64 
+- x86_compiler_cet_jump_table_x86 
+- x86_compiler_cet_entry_aliases 
+- x86_compiler_cet_direct_and_indirect_shared_target 
+- x86_compiler_cet_explicit_endbr_not_duplicated 
+- x86_compiler_cet_disabled_keeps_original_encoding 
+- x86_compiler_cet_spill_jump_table 
+- x86_compiler_cet_multiple_functions_one_codeholder 
+- x86_compiler_cet_error_unbound_label 
+- x86_compiler_cet_error_foreign_function_label 
+- x86_compiler_cet_error_data_entry 
+- x86_compiler_func_no_code 
+- x86_compiler_func_no_align 
+- x86_compiler_const_pool 
+- x86_compiler_func_alignment 
+- x86_compiler_indirect_branch_protection 
+- x86_compiler_jump_merge 
+- x86_compiler_jump_cross 
+- x86_compiler_jump_many 
+- x86_compiler_jump_unreachable_1 
+- x86_compiler_jump_unreachable_2 
+- x86_compiler_jump_table_1 
+- x86_compiler_jump_table_2 
+- x86_compiler_jump_table_3 
+- x86_compiler_jump_table_4 
+- x86_compiler_ra_basics 
+- x86_compiler_ra_many_1 
+- x86_compiler_ra_many_2 
+- x86_compiler_ra_int8 
+- x86_compiler_ra_unhandled_arg 
+- x86_compiler_ra_args_int_ptr 
+- x86_compiler_ra_args_float 
+- x86_compiler_ra_args_double 
+- x86_compiler_ra_ret_float1 
+- x86_compiler_ra_ret_float2 
+- x86_compiler_ra_ret_double1 
+- x86_compiler_ra_ret_double2 
+- x86_compiler_ra_stack 
+- x86_compiler_imul1 
+- x86_compiler_imul2 
+- x86_compiler_idiv1 
+- x86_compiler_setz 
+- x86_compiler_shl_ror 
+- x86_compiler_gpb_lo1 
+- x86_compiler_gpb_lo2 
+- x86_compiler_rep_movsb 
+- x86_compiler_if_else1 
+- x86_compiler_if_else2 
+- x86_compiler_if_else3 
+- x86_compiler_if_else4 
+- x86_compiler_memcpy 
+- x86_compiler_extra_block 
+- x86_compiler_alpha_blend 
+- x86_compiler_avx512_kk 
+- x86_compiler_avx512_tern_log 
+- x86_compiler_func_arg_int8 
+- x86_compiler_func_call_base1 
+- x86_compiler_func_call_base2 
+- x86_compiler_func_call_std 
+- x86_compiler_func_call_fast 
+- x86_compiler_func_call_light 
+- x86_compiler_func_call_many_args 
+- x86_compiler_func_call_duplicate_args 
+- x86_compiler_func_call_imm_args 
+- x86_compiler_func_call_ptr_args 
+- x86_compiler_func_call_ref_args 
+- x86_compiler_func_call_float_as_xmm_ret 
+- x86_compiler_func_call_double_as_xmm_ret 
+- x86_compiler_func_call_conditional 
+- x86_compiler_func_call_multiple 
+- x86_compiler_func_call_recursive 
+- x86_compiler_func_call_var_arg1 
+- x86_compiler_func_call_var_arg2 
+- x86_compiler_func_call_int64_arg 
+- x86_compiler_func_call_misc1 
+- x86_compiler_func_call_misc2 
+- x86_compiler_func_call_misc3 
+- x86_compiler_func_call_misc4 
+- x86_compiler_func_call_misc5 
+- x86_compiler_func_call_misc6 
+- x86_compiler_func_call_avx_clobber 
+- x86_compiler_vec_to_scalar 
+- x86_compiler_misc_local_const_pool 
+- x86_compiler_misc_global_const_pool 
+- x86_compiler_misc_multi_ret 
+- x86_compiler_misc_multi_func 
+- x86_compiler_misc_unfollow 
+- x86_formatter_cpu_features 
+- x86_formatter_operands 
+- x86_formatter_instructions 
+- x86_inst_db 
+- x86_inst_api_text 
+- x86_inst_api_cpu_features 
+- x86_inst_api_rm_features 
+- x86_operand_gp 
+- x86_operand_vec 
+- x86_operand_mm 
+- x86_operand_k 
+- x86_operand_st 
+- x86_operand_tmm 
+- x86_operand_other_regs 
+- x86_operand_mem 
+- uni_compiler_condition_building 
+- uni_compiler_a64_gp 
+- uni_compiler_a64_simd 
+
+PASSED [306 tests]
+<end of output>
+Test time =  32.30 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_runner" end time: Dec 06 02:18 JST
+"asmjit_test_runner" time elapsed: 00:00:32
+----------------------------------------------------------
+
+2/11 Testing: asmjit_test_cpu_info
+2/11 Test: asmjit_test_cpu_info
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_cpu_info"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_cpu_info" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit CPU Information Test v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+CPU Info:
+  Vendor                  : APPLE
+  Brand                   : Apple M5 Max
+  Model ID                : 0x00000000 (0)
+  Brand ID                : 0x00000000 (0)
+  Family ID               : 0xF76C5B1A (4151073562)
+  Stepping                : 0
+  Processor Type          : 0
+  Max logical Processors  : 18
+  Cache-Line Size         : 0
+  HW-Thread Count         : 18
+
+CPU Features:
+  ARMv6
+  ARMv7
+  ARMv8a
+  AES
+  ASIMD
+  BF16
+  BTI
+  CRC32
+  DOTPROD
+  DPB
+  DPB2
+  ECV
+  FCMA
+  FHM
+  FLAGM
+  FLAGM2
+  FP
+  FP16
+  FP16CONV
+  FRINTTS
+  I8MM
+  IDIVA
+  JSCVT
+  LRCPC
+  LRCPC2
+  LSE
+  LSE2
+  PMULL
+  RDM
+  SB
+  SHA1
+  SHA256
+  SHA3
+  SHA512
+
+CPU Hints:
+  VecFastIntMul32
+
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_cpu_info" end time: Dec 06 02:18 JST
+"asmjit_test_cpu_info" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/11 Testing: asmjit_test_environment
+3/11 Test: asmjit_test_environment
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_environment"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_environment" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Environment Test v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+This application can be used to verify AsmJit build options and to verify the
+environment where it runs. For example to check CPU extensions available, system
+hardening (RWX restrictions), large page support, and virtual memory allocations.
+
+Build Options:
+  BUILD_TYPE             : Debug
+  ASMJIT_NO_ABI_NAMESPACE: (not defined)
+  ASMJIT_NO_SHM_OPEN     : (not defined)
+
+Build Backends:
+  ASMJIT_NO_X86          : (not defined)
+  ASMJIT_NO_AARCH64      : (not defined)
+  ASMJIT_NO_FOREIGN      : (not defined)
+
+Build Features:
+  ASMJIT_NO_JIT          : (not defined)
+  ASMJIT_NO_TEXT         : (not defined)
+  ASMJIT_NO_LOGGING      : (not defined)
+  ASMJIT_NO_INTROSPECTION: (not defined)
+  ASMJIT_NO_BUILDER      : (not defined)
+  ASMJIT_NO_COMPILER     : (not defined)
+  ASMJIT_NO_UJIT         : (not defined)
+
+CPU Info:
+  Vendor                  : APPLE
+  Brand                   : Apple M5 Max
+  Model ID                : 0x00000000 (0)
+  Brand ID                : 0x00000000 (0)
+  Family ID               : 0xF76C5B1A (4151073562)
+  Stepping                : 0
+  Processor Type          : 0
+  Max logical Processors  : 18
+  Cache-Line Size         : 0
+  HW-Thread Count         : 18
+
+CPU Features:
+  ARMv6
+  ARMv7
+  ARMv8a
+  AES
+  ASIMD
+  BF16
+  BTI
+  CRC32
+  DOTPROD
+  DPB
+  DPB2
+  ECV
+  FCMA
+  FHM
+  FLAGM
+  FLAGM2
+  FP
+  FP16
+  FP16CONV
+  FRINTTS
+  I8MM
+  IDIVA
+  JSCVT
+  LRCPC
+  LRCPC2
+  LSE
+  LSE2
+  PMULL
+  RDM
+  SB
+  SHA1
+  SHA256
+  SHA3
+  SHA512
+
+CPU Hints:
+  VecFastIntMul32
+
+Page/LargePage Info:
+  Page size               : 16 KiB
+  Large page size         : 0 (N/A)
+
+Virtual Memory Limits:
+  Physical memory size    : 36 GiB
+  Address space limit     : 18446744073709551615 (MAX)
+  File size limit         : 18446744073709551615 (MAX)
+  Dual-mapping size limit : 0 GiB
+
+Hardened Environment Info:
+  Hardening was detected  : true
+  MAP_JIT is available    : true
+  DualMapping is available: false
+  Pointer authentication  : false
+
+Virtual Memory Allocation (Flipping Permissions RW<->RX):
+  Alloc virt memory (RW)  : success (alloc_size=65536 bytes, flags=kAccessRW|kMMapMaxAccessRWX)
+  Write JIT code at addr  : 0x1003e8080
+  Protect virt memory (RX): success
+  Flush JIT code at addr  : 0x1003e8080 [size=4]
+  Invoke JIT code at addr : 0x1003e8080
+  Protect virt memory (RW): success
+  Release virt memory (RW): success
+
+Virtual Memory Allocation (MAP_JIT):
+  Alloc virt mem (RWX)    : success (allocation uses kMMapEnableMapJit)
+  Protect JIT Memory (RW) : (per-thread protection)
+  Write JIT code at addr  : 0x1003e8080
+  Protect JIT Memory (RX) : (per-thread protection)
+  Flush JIT code at addr  : 0x1003e8080 [size=4]
+  Invoke JIT code at addr : 0x1003e8080
+  Release virt memory     : success
+
+JitRuntime (Default):
+  CodeHolder init result  : success
+  Runtime.add() result    : success
+  Invoke JIT code at addr : 0x1003e8040
+  Runtime.release() result: success
+
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_environment" end time: Dec 06 02:18 JST
+"asmjit_test_environment" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/11 Testing: asmjit_test_emitters
+4/11 Test: asmjit_test_emitters
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_emitters"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_emitters" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Emitters Test-Suite v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+Using a64::Assembler:
+  ld1 v0.16b, [x1]
+  ld1 v1.16b, [x2]
+  add v2.4s, v0.4s, v1.4s
+  st1 v2.16b, [x0]
+  ret x30
+Result = { 5 8 4 9 }
+
+Using a64::Builder:
+.section .text {#0}
+  ld1 v0.16b, [x1]
+  ld1 v1.16b, [x2]
+  add v2.4s, v0.4s, v1.4s
+  st1 v2.16b, [x0]
+  ret x30
+Result = { 5 8 4 9 }
+
+Using a64::Compiler:
+.section .text {#0}
+L1:
+  ld1 v1.16b, [x1]
+  ld1 v0.16b, [x2]
+  add v0.4s, v1.4s, v0.4s
+  st1 v0.16b, [x0]
+L0:
+  ret x30
+Result = { 5 8 4 9 }
+
+** SUCCESS **
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_emitters" end time: Dec 06 02:18 JST
+"asmjit_test_emitters" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/11 Testing: asmjit_test_rlimit
+5/11 Test: asmjit_test_rlimit
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_rlimit"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_rlimit" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit RLimit Test v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+This application can be used to verify AsmJit functionality when it comes to
+resource limits. It's only useful on platforms that provide rlimit syscall
+and support dual-mapping that can only be backed by a file.
+
+Trying to read resource limits
+The current 'RLIMIT_FSIZE' limit is: [cur=9223372036854775807 max=9223372036854775807]
+
+** WARNING: Cannot continue as dual-mapping is not supported on this platform **
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_rlimit" end time: Dec 06 02:18 JST
+"asmjit_test_rlimit" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/11 Testing: asmjit_test_x86_sections
+6/11 Test: asmjit_test_x86_sections
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_x86_sections"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_x86_sections" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+!! This test is disabled: ASMJIT_NO_JIT or unsuitable target architecture !!
+
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_x86_sections" end time: Dec 06 02:18 JST
+"asmjit_test_x86_sections" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/11 Testing: asmjit_test_struct_sizes
+7/11 Test: asmjit_test_struct_sizes
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_struct_sizes"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_struct_sizes" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Test Struct Sizes v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+Size of C++ types:
+  int8_t                    : 1
+  int16_t                   : 2
+  int32_t                   : 4
+  int64_t                   : 8
+  int                       : 4
+  long                      : 8
+  size_t                    : 8
+  intptr_t                  : 8
+  float                     : 4
+  double                    : 8
+  void*                     : 8
+
+Size of arena classes:
+  axl::Arena                : 112
+  axl::ArenaHashNode        : 16
+  axl::ArenaHash<axl::ArenaHashNode>: 40
+  axl::ArenaList<int>       : 16
+  axl::ArenaVector<int>     : 16
+  axl::ArenaString<16>      : 16
+
+Size of base classes:
+  BaseAssembler             : 184
+  BaseEmitter               : 152
+  CodeBuffer                : 32
+  CodeHolder                : 440
+  ConstPool                 : 264
+  Fixup                     : 40
+  LabelEntry                : 16
+  LabelEntry::ExtraData     : 16
+  RelocEntry                : 40
+  Section                   : 104
+  String                    : 32
+  Target                    : 56
+
+Size of operand classes:
+  Operand                   : 16
+  Reg                       : 16
+  BaseMem                   : 16
+  Imm                       : 16
+  Label                     : 16
+
+Size of function classes:
+  CallConv                  : 116
+  FuncFrame                 : 116
+  FuncValue                 : 4
+  FuncDetail                : 668
+  FuncSignature             : 40
+  FuncArgsAssignment        : 528
+
+Size of builder classes:
+  BaseBuilder               : 456
+  BaseNode                  : 48
+  InstNode                  : 64
+  InstNodeWithOperands<kBaseOpCapacity>: 112
+  InstNodeWithOperands<kFullOpCapacity>: 160
+  AlignNode                 : 56
+  LabelNode                 : 56
+  EmbedDataNode             : 64
+  EmbedLabelNode            : 56
+  ConstPoolNode             : 320
+  CommentNode               : 48
+  SentinelNode              : 48
+
+Size of compiler classes:
+  BaseCompiler              : 512
+  FuncNode                  : 864
+  FuncRetNode               : 112
+  InvokeNode                : 872
+  VirtReg                   : 48
+
+Size of compiler classes (RA):
+  BaseRAPass                : 1232
+  RABlock                   : 144
+  RAInst                    : 112
+  RATiedReg                 : 40
+  RAWorkReg                 : 160
+
+Size of x86-specific classes:
+  x86::Assembler            : 184
+  x86::Builder              : 456
+  x86::Compiler             : 512
+  x86::InstDB::InstInfo     : 8
+  x86::InstDB::CommonInfo   : 8
+  x86::InstDB::OpSignature  : 8
+  x86::InstDB::InstSignature: 8
+
+Size of aarch64-specific classes:
+  a64::Assembler            : 184
+  a64::Builder              : 456
+  a64::Compiler             : 512
+
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_struct_sizes" end time: Dec 06 02:18 JST
+"asmjit_test_struct_sizes" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/11 Testing: asmjit_test_inst_info
+8/11 Test: asmjit_test_inst_info
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_test_inst_info"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_test_inst_info" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Instruction Info Test Suite v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+add eax, ebx
+  Operands:
+    [0] Op=X Read=000000000000000F Write=000000000000000F Extend=00000000000000F0
+    [1] Op=R Read=000000000000000F Write=0000000000000000 Extend=0000000000000000
+  Flags: 
+    CF=W OF=W SF=W ZF=W AF=W PF=W 
+
+xor eax, eax
+  Operands:
+    [0] Op=X Read=000000000000000F Write=000000000000000F Extend=00000000000000F0
+    [1] Op=R Read=000000000000000F Write=0000000000000000 Extend=0000000000000000
+  Flags: 
+    CF=W OF=W SF=W ZF=W AF=W PF=W 
+
+lods eax, dword ptr [rsi]
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=000000000000000F Extend=00000000000000F0
+    [1] Op=R Read=000000000000000F Write=0000000000000000 Extend=0000000000000000 Base=X <POST>
+  Flags: 
+    DF=R 
+
+pshufd xmm0, xmm1, 0
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    SSE2
+
+pabsb mm1, mm2
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=00000000000000FF Extend=0000000000000000
+    [1] Op=R Read=00000000000000FF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    SSSE3
+
+pabsb xmm1, xmm2
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    SSSE3
+
+pextrw eax, mm1, 0
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=0000000000000003 Extend=00000000000000FC
+    [1] Op=R Read=00000000000000FF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    MMX2
+
+pextrw eax, xmm1, 0
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=0000000000000003 Extend=00000000000000FC
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    SSE2
+
+pextrw [rax], xmm1, 0
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=0000000000000003 Extend=0000000000000000 Base=R
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    SSE4_1
+
+vpdpbusd xmm0, xmm1, xmm2
+  Operands:
+    [0] Op=X Read=000000000000FFFF Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_VL & AVX512_VNNI
+
+{vex} vpdpbusd xmm0, xmm1, xmm2
+  Operands:
+    [0] Op=X Read=000000000000FFFF Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX_VNNI
+
+vaddpd ymm0, ymm1, ymm2
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=00000000FFFFFFFF Extend=FFFFFFFF00000000
+    [1] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX
+
+vaddpd ymm0, ymm30, ymm31
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=00000000FFFFFFFF Extend=FFFFFFFF00000000
+    [1] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F & AVX512_VL
+
+vaddpd zmm0, zmm1, zmm2
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vpternlogd zmm0, zmm0, zmm0, 255
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [3] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vpternlogq zmm0, zmm1, zmm2, 51
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [3] Op=_ Read=0000000000000000 Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vaddpd zmm0 {k1}, zmm1, zmm2
+  Operands:
+    [0] Op=X Read=FFFFFFFFFFFFFFFF Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vaddpd zmm0 {k1}{z}, zmm1, zmm2
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+    [2] Op=R Read=FFFFFFFFFFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vcvtdq2pd xmm0, xmm1
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=00000000000000FF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX
+
+vcvtdq2pd ymm0, xmm1
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=00000000FFFFFFFF Extend=FFFFFFFF00000000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX
+
+vcvtdq2pd zmm0, ymm1
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000
+  Features:
+    AVX512_F
+
+vcvtdq2pd xmm0, [rsi]
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=000000000000FFFF Extend=FFFFFFFFFFFF0000
+    [1] Op=R Read=00000000000000FF Write=0000000000000000 Extend=0000000000000000 Base=R Index=R
+  Features:
+    AVX
+
+vcvtdq2pd ymm0, [rsi]
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=00000000FFFFFFFF Extend=FFFFFFFF00000000
+    [1] Op=R Read=000000000000FFFF Write=0000000000000000 Extend=0000000000000000 Base=R Index=R
+  Features:
+    AVX
+
+vcvtdq2pd zmm0, [rsi]
+  Operands:
+    [0] Op=W Read=0000000000000000 Write=FFFFFFFFFFFFFFFF Extend=0000000000000000
+    [1] Op=R Read=00000000FFFFFFFF Write=0000000000000000 Extend=0000000000000000 Base=R Index=R
+  Features:
+    AVX512_F
+
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_test_inst_info" end time: Dec 06 02:18 JST
+"asmjit_test_inst_info" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/11 Testing: asmjit_bench_calls
+9/11 Test: asmjit_bench_calls
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_bench_calls"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_bench_calls" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Benchmark Calls v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+!! This Benchmark is only available on X86_64 with JIT support !!
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_bench_calls" end time: Dec 06 02:18 JST
+"asmjit_bench_calls" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/11 Testing: asmjit_bench_overhead
+10/11 Test: asmjit_bench_overhead
+Command: "/Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet/asmjit_bench_overhead"
+Directory: /Users/lzy/pro/UserFB/workspace/A3545/attempts/20261205T160041736960Z/repo/build-cet
+"asmjit_bench_overhead" start time: Dec 06 02:18 JST
+Output:
+----------------------------------------------------------
+AsmJit Overhead Benchmark v1.25.0 [Arch=AArch64] [Mode=Debug]
+
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| Benchmark  | Init Strategy | Variation  |    T. Min |    T. Med |    T. Max |   Std Dev |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| CodeHolder | Init/Reset    | None       |   0.083us |   0.166us |   0.025ms |   0.067us |
+| Assembler  | Init/Reset    | None       |   0.125us |   0.209us |   0.284ms |   0.371us |
+| Assembler  | Init/Reset    | Emit       |   0.208us |   0.334us |   0.024ms |   0.129us |
+| Assembler  | Init/Reset    | Executable |   0.500us |   0.750us |   0.052ms |   0.305us |
+| Builder    | Init/Reset    | None       |   0.208us |   0.375us |   0.039ms |   0.242us |
+| Builder    | Init/Reset    | Emit       |   0.333us |   0.542us |   0.107ms |   0.283us |
+| Builder    | Init/Reset    | Finalize   |   0.541us |   0.792us |   0.025ms |   0.154us |
+| Builder    | Init/Reset    | Executable |   0.834us |   1.125us |   0.059ms |   0.435us |
+| Compiler   | Init/Reset    | None       |   0.375us |   0.583us |   0.027ms |   0.141us |
+| Compiler   | Init/Reset    | Emit       |   1.083us |   1.500us |   0.044ms |   0.381us |
+| Compiler   | Init/Reset    | RA         |   5.833us |   6.750us |   0.059ms |   0.844us |
+| Compiler   | Init/Reset    | Finalize   |   6.083us |   7.417us |   0.058ms |   0.877us |
+| Compiler   | Init/Reset    | Executable |   6.500us |   7.875us |   0.079ms |   1.181us |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| Total      |               |            |   0.023ms |   0.028ms |   0.882ms |       N/A |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| Benchmark  | Init Strategy | Variation  |    T. Min |    T. Med |    T. Max |   Std Dev |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| CodeHolder | Reinit        | None       |   0.041us |   0.125us |   0.031ms |   0.079us |
+| Assembler  | Reinit        | None       |   0.041us |   0.125us |   0.025ms |   0.058us |
+| Assembler  | Reinit        | Emit       |   0.125us |   0.250us |   0.032ms |   0.116us |
+| Assembler  | Reinit        | Executable |   0.458us |   0.625us |   0.024ms |   0.348us |
+| Builder    | Reinit        | None       |   0.166us |   0.250us |   0.027ms |   0.182us |
+| Builder    | Reinit        | Emit       |   0.291us |   0.417us |   0.021ms |   0.115us |
+| Builder    | Reinit        | Finalize   |   0.458us |   0.708us |   0.027ms |   0.169us |
+| Builder    | Reinit        | Executable |   0.750us |   1.042us |   0.083ms |   0.349us |
+| Compiler   | Reinit        | None       |   0.333us |   0.542us |   0.020ms |   0.131us |
+| Compiler   | Reinit        | Emit       |   1.041us |   1.583us |   0.062ms |   0.360us |
+| Compiler   | Reinit        | RA         |   5.750us |   7.875us |   0.657ms |   4.621us |
+| Compiler   | Reinit        | Finalize   |   6.041us |   8.208us |   0.047ms |   1.074us |
+| Compiler   | Reinit        | Executable |   6.375us |   8.625us |   0.076ms |   1.423us |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+| Total      |               |            |   0.022ms |   0.030ms |   1.131ms |       N/A |
++------------+---------------+------------+-----------+-----------+-----------+-----------+
+
+<end of output>
+Test time =   6.22 sec
+----------------------------------------------------------
+Test Passed.
+"asmjit_bench_overhead" end time: Dec 06 02:18 JST
+"asmjit_bench_overhead" time elapsed: 00:00:06
+----------------------------------------------------------
+

@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names "CMakeFiles/asmjit_test_environment.dir/asmjit-testing/tests/asmjit_test_environment.cpp.o" -o asmjit_test_environment  libasmjit.a -lc

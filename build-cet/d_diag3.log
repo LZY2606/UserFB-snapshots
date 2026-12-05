@@ -1,0 +1,5 @@
+AsmJit Test Runner v1.25.0 [Arch=AArch64] [Mode=Debug]
+
+- x86_compiler_cet_direct_and_indirect_shared_target 
+
+PASSED [1 test, 305 skipped]
