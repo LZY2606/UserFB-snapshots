@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuantityInput 真实浏览器冒烟</title>
+  <link rel="stylesheet" href="../../src/web/styles.css">
+  <style>
+    body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 24px; background: #f4f6fa; }
+    #results { background: #101826; color: #9fe6b8; padding: 12px 16px; border-radius: 8px;
+               font: 13px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+    .lab { background: #fff; border: 1px solid #d8dee9; border-radius: 10px; padding: 16px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>QuantityInput real-browser smoke</h1>
+  <p>本页面由 <code>test/browser-smoke.mjs</code> 以真实 Chrome 加载，导入的是仓库中的真实组件。</p>
+  <div id="cases"></div>
+  <div class="lab">
+    <h2>编辑行为实验室（选中替换 / 撤销 / 失焦格式化）</h2>
+    <div id="editing-lab"></div>
+  </div>
+  <pre id="results">RUNNING</pre>
+  <script type="module" src="./smoke.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "quant-length-input",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "精确数量输入组件（JavaScript 原生 DOM）+ JDK-only Java 校验服务；毫米值以整数分子/分母保存，支持 mm/cm/inch（1 inch = 25.4 mm）",
+  "scripts": {
+    "test": "node task_support/run-checks.mjs",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "java:build": "bash scripts/build-java.sh",
+    "java:test": "bash scripts/test-java.sh",
+    "serve": "bash scripts/run-server.sh",
+    "smoke:dom": "node test/dom-smoke.mjs",
+    "smoke:demo": "node test/demo-smoke.mjs",
+    "smoke:browser": "node test/browser-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18",
+    "java": ">=17"
+  },
+  "license": "MIT"
+}

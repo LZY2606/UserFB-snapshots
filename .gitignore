@@ -1,0 +1,13 @@
+# Build output (test/checks.mjs recompiles into build/classes on demand)
+build/
+
+# Local browser profiles / smoke artifacts
+.chrome-tmp/
+.chrome-profile/
+
+# Dependencies (the project has zero runtime dependencies)
+node_modules/
+
+# OS/editor noise
+.DS_Store
+*.log

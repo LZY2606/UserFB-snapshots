@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工程设置 · 精确数量输入组件</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="page">
+  <header class="page-header">
+    <h1>工程设置 · 长度输入</h1>
+    <p>
+      可复用数量输入组件 + Java 校验服务。内部以整数分子/分母保存毫米精确值；
+      显示单位支持 <code>mm</code>、<code>cm</code>、<code>inch</code>，
+      其中 <strong>1 inch 明确定义为 25.4 mm = 127/5 mm</strong>。
+      输入中的负号、小数点、未完成指数是草稿，不会被立即格式化或变成 0。
+    </p>
+  </header>
+
+  <div class="banner">
+    打字过程中输入框内容<strong>不会被改写</strong>（光标、选中替换、粘贴、撤销均保持浏览器原生行为）；
+    只有<strong>提交 / 失焦 / 切换单位</strong>时才按指定小数位做“中点远离零”的四舍五入显示。
+    下方每个组件都同时展示三层信息：<strong>输入文本</strong>、<strong>单位</strong>、<strong>标准值（mm 精确分数）</strong>。
+  </div>
+
+  <section class="card">
+    <h2>工程参数</h2>
+    <p class="sub">通用表单中的两个可复用组件，分别绑定到各自的精确毫米状态与服务端校验。</p>
+    <div class="grid">
+      <div id="mount-rail"></div>
+      <div id="mount-hole"></div>
+    </div>
+    <div class="panel-actions">
+      <button type="button" class="btn primary" id="btn-save">保存工程设置（收集精确 mm 值）</button>
+      <label class="check"><input type="checkbox" id="chk-lag"> 模拟服务端响应延迟 1.2s（观察旧版本响应被版本守卫丢弃）</label>
+    </div>
+    <div class="save-output">
+      <div class="title">保存载荷（标准值，整数分子/分母，单位 mm）：</div>
+      <pre class="json" id="save-json">（尚未保存）</pre>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>材料用例演练（materials/cases.json）</h2>
+    <p class="case-hint">
+      ① <code>normal</code>：在 inch 下输入 <code>1</code>，把单位切到 mm —— 精确值应为 <code>127/5 mm</code>，显示 <code>25.4</code>。<br>
+      ② <code>counterexample</code>：输入 <code>1e-</code> 后尝试切换到 cm —— 草稿与原单位 mm 必须保留，并解释指数未完成。<br>
+      ③ <code>recovery</code>：标准值初始为 <code>1/3 mm</code>，依次切换 cm → inch → mm —— 内部始终是 <code>1/3 mm</code>，不从舍入显示反算。
+    </p>
+    <div class="grid">
+      <div id="mount-case-normal"></div>
+      <div id="mount-case-counter"></div>
+    </div>
+    <div id="mount-case-recovery" style="margin-top:18px"></div>
+  </section>
+
+  <section class="card">
+    <h2>Java 校验服务（/api）</h2>
+    <p class="sub">
+      服务端返回最大文本长度与毫米上下限约束；约束按精确有理数比较。
+      每次提交带递增版本号，旧版本的迟到响应不会覆盖新值（见版本日志中的 stale-ignored）。
+    </p>
+    <div id="constraints" class="constraints"><span class="chip offline">正在读取 /api/config …</span></div>
+    <div class="panel-actions">
+      <button type="button" class="btn" id="btn-clear-log">清空日志</button>
+      <button type="button" class="btn" id="btn-reconfig">重新读取约束</button>
+    </div>
+    <pre class="log" id="server-log" aria-live="polite">（等待组件提交……启动 scripts/run-server.sh 后，失焦或点击“确认”会调用 /api/validate）</pre>
+    <div class="save-output">
+      <div class="title">最近一次服务端响应：</div>
+      <pre class="json" id="last-response">（无）</pre>
+    </div>
+  </section>
+
+  <footer class="doc">
+    启动：<code>bash scripts/run-server.sh</code> 然后打开 <code>http://127.0.0.1:8080/settings.html</code>。
+    不启动服务时，组件核心与全部交互仍可通过 <code>file://</code> 直接打开本页使用（服务面板显示离线）。<br>
+    自动化检查：<code>node task_support/check-inputs.mjs</code> 与 <code>node task_support/run-checks.mjs</code>；
+    Java 自测：<code>bash scripts/test-java.sh</code>；真实浏览器 CDP 冒烟：<code>node test/browser-smoke.mjs</code>。
+  </footer>
+</div>
+
+<script type="module" src="settings-demo.js"></script>
+</body>
+</html>
