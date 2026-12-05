@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CodeMirror 折叠改动审阅示例 · foldReview</title>
+  <!-- 实际编辑器核心（由 examples/build-bundle.cjs 从 src/codemirror.js 打包，可离线打开） -->
+  <link rel="stylesheet" href="../lib/codemirror.css">
+  <!-- foldCode 占位符与 foldReview 计数徽标样式 -->
+  <link rel="stylesheet" href="../addon/fold/foldreview.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, "PingFang SC", "Microsoft YaHei", Segoe UI, Arial, sans-serif;
+      background: #f4f5f7;
+      color: #222;
+    }
+    header {
+      padding: 14px 20px;
+      background: #1f2d3d;
+      color: #fff;
+    }
+    header h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+    header p { margin: 0; font-size: 12.5px; color: #b8c2cc; line-height: 1.6; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      padding: 10px 20px; background: #fff; border-bottom: 1px solid #e2e5e9;
+    }
+    button {
+      font: inherit; font-size: 13px; padding: 6px 12px;
+      border: 1px solid #c4ccd4; border-radius: 5px; background: #fafbfc;
+      cursor: pointer; color: #1f2d3d;
+    }
+    button:hover { background: #eef2f6; border-color: #9aa7b4; }
+    button.primary { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+    button.primary:hover { background: #245a94; }
+    label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-left: 6px; }
+    .layout { display: flex; gap: 16px; padding: 16px 20px; align-items: flex-start; }
+    .editor-pane { flex: 1 1 auto; min-width: 0; }
+    .editor-pane .CodeMirror {
+      height: 560px; border: 1px solid #c4ccd4; border-radius: 6px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08); font-size: 13.5px;
+    }
+    .panel {
+      flex: 0 0 320px; width: 320px; background: #fff; border: 1px solid #e2e5e9;
+      border-radius: 6px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+    }
+    .panel h2 { margin: 0 0 4px; font-size: 14px; }
+    .panel .hint { font-size: 12px; color: #7a8694; line-height: 1.6; margin: 0 0 10px; }
+    ul.changes { list-style: none; margin: 0; padding: 0; }
+    ul.changes li {
+      border: 1px solid #e6e9ed; border-radius: 6px; padding: 9px 10px; margin-bottom: 8px;
+      background: #fbfcfd;
+    }
+    .change-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .change-id { font-weight: 600; font-size: 13px; }
+    .change-pos { font-size: 12px; color: #66727f; font-family: Menlo, Consolas, monospace; }
+    .change-actions { margin-top: 8px; display: flex; gap: 6px; }
+    .change-actions button { padding: 3px 10px; font-size: 12.5px; }
+    .empty { font-size: 12.5px; color: #98a2ae; padding: 8px 2px; }
+    .status { margin-top: 10px; font-size: 12px; color: #5a6675; }
+    .legend { margin-top: 12px; font-size: 12px; color: #5a6675; line-height: 1.7; border-top: 1px dashed #e2e5e9; padding-top: 10px; }
+    .legend code { background: #f0f2f5; padding: 1px 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CodeMirror 折叠改动审阅（addon/fold/foldreview.js）</h1>
+    <p>折叠外层函数与两个子函数后，在子函数里替换一段代码，再在整个函数前插入两行：记录会跟随移动且 id 不变，外层折叠占位符上的红色徽标显示被遮住的未审阅记录数。</p>
+  </header>
+
+  <div class="toolbar">
+    <button class="primary" id="inject">注入示例隐藏改动</button>
+    <button id="reset">重置场景</button>
+    <button id="foldAll">折叠全部</button>
+    <button id="unfoldAll">展开全部</button>
+    <label class="toggle">
+      <input type="checkbox" id="enableReview" checked>
+      启用 foldReview 选项
+    </label>
+  </div>
+
+  <div class="layout">
+    <div class="editor-pane">
+      <div id="editor"></div>
+    </div>
+    <aside class="panel">
+      <h2>待审阅改动 <span id="count"></span></h2>
+      <p class="hint">列表来自 <code>cm.getFoldChanges()</code>，只含当前仍有效且未审阅的记录。「定位」调用 <code>cm.revealFoldChange(id)</code>，只展开遮挡它的折叠；「已阅」调用 <code>cm.reviewFoldChange(id)</code>。</p>
+      <ul class="changes" id="changes"></ul>
+      <div class="status" id="status"></div>
+      <div class="legend">
+        徽标 <code>span.CodeMirror-foldreview-count</code> 的文字与 <code>data-count</code>
+        都是该折叠遮住的未审阅记录数；零条时移除。<br>
+        可直接在编辑器里继续输入或用 Ctrl/Cmd+Z 撤销，观察记录与徽标随历史一起往返。
+      </div>
+    </aside>
+  </div>
+
+  <!-- 实际 CodeMirror 编辑器核心（本地打包，离线可用） -->
+  <script src="vendor/codemirror.bundle.js"></script>
+  <!-- 现有折叠 addon 与新增审阅 addon（浏览器全局分支） -->
+  <script src="../addon/fold/foldcode.js"></script>
+  <script src="../addon/fold/foldreview.js"></script>
+  <script>
+  (function () {
+    "use strict";
+    var CodeMirror = window.CodeMirror;
+    var Pos = CodeMirror.Pos;
+
+    var SAMPLE = [
+      "function outer() {",
+      "  function alpha() {",
+      "    alphaCall();",
+      "  }",
+      "  function beta() {",
+      "    betaCall();",
+      "  }",
+      "}",
+      "tail();"
+    ].join("\n");
+
+    // 与示例文本对应的折叠范围（foldCode 的实际 range）。
+    var FOLDS = [
+      { from: Pos(1, 20), to: Pos(3, 3) },  // alpha 子函数
+      { from: Pos(4, 19), to: Pos(6, 3) },  // beta 子函数
+      { from: Pos(0, 18), to: Pos(7, 1) }   // 外层 outer
+    ];
+
+    var cm = CodeMirror(document.getElementById("editor"), {
+      value: SAMPLE,
+      lineNumbers: true,
+      foldReview: true,
+      lineWrapping: false
+    });
+
+    function foldAll() {
+      FOLDS.forEach(function (range) {
+        cm.foldCode(Pos(range.from.line, 0), {
+          rangeFinder: function () { return { from: range.from, to: range.to }; },
+          clearOnEnter: false
+        }, "fold");
+      });
+    }
+
+    var listEl = document.getElementById("changes");
+    var countEl = document.getElementById("count");
+    var statusEl = document.getElementById("status");
+
+    function renderList() {
+      var changes = cm.getFoldChanges();
+      countEl.textContent = changes.length ? "(" + changes.length + ")" : "";
+      listEl.innerHTML = "";
+      if (!changes.length) {
+        var empty = document.createElement("li");
+        empty.className = "empty";
+        empty.textContent = cm.options.foldReview
+          ? "暂无待审阅记录。点击「注入示例隐藏改动」，或在折叠区域内编辑。"
+          : "foldReview 已关闭，记录与徽标已清除。";
+        listEl.appendChild(empty);
+      }
+      changes.forEach(function (c) {
+        var li = document.createElement("li");
+
+        var head = document.createElement("div");
+        head.className = "change-head";
+        var id = document.createElement("span");
+        id.className = "change-id";
+        id.textContent = "#" + c.id;
+        var pos = document.createElement("span");
+        pos.className = "change-pos";
+        // 人类可见的 1-based 行列。
+        pos.textContent = "行 " + (c.from.line + 1) + ":" + (c.from.ch + 1) +
+          " – " + (c.to.line + 1) + ":" + (c.to.ch + 1);
+        head.appendChild(id);
+        head.appendChild(pos);
+
+        var actions = document.createElement("div");
+        actions.className = "change-actions";
+        var revealBtn = document.createElement("button");
+        revealBtn.textContent = "定位";
+        revealBtn.addEventListener("click", function () {
+          var ok = cm.revealFoldChange(c.id);
+          statusEl.textContent = ok ? "已展开相关折叠并定位到记录 #" + c.id : "记录 #" + c.id + " 不可定位（未知/已撤销/已审阅）";
+          renderList();
+        });
+        var reviewBtn = document.createElement("button");
+        reviewBtn.textContent = "标为已阅";
+        reviewBtn.addEventListener("click", function () {
+          var ok = cm.reviewFoldChange(c.id);
+          statusEl.textContent = ok ? "记录 #" + c.id + " 已标记为已看过" : "记录 #" + c.id + " 不是当前待审阅记录";
+          renderList();
+        });
+        actions.appendChild(revealBtn);
+        actions.appendChild(reviewBtn);
+
+        li.appendChild(head);
+        li.appendChild(actions);
+        listEl.appendChild(li);
+      });
+    }
+
+    // 编辑器文本/折叠变化后刷新面板（徽标由 addon 自行更新）。
+    cm.on("changes", renderList);
+    cm.on("fold", renderList);
+    cm.on("unfold", renderList);
+
+    document.getElementById("inject").addEventListener("click", function () {
+      if (!cm.options.foldReview) {
+        document.getElementById("enableReview").checked = true;
+        cm.setOption("foldReview", true);
+      }
+      var doc = cm.getDoc();
+      // 1) 在 alpha 子函数中把 alphaCall 替换为 reviewedCall（产生记录）。
+      doc.replaceRange("reviewedCall", Pos(2, 4), Pos(2, 13), "demo-review-edit");
+      // 2) 在整个 outer 函数前插入两行（不产生新记录，只平移既有记录）。
+      doc.replaceRange("// 顶部新增的两行说明\n// 第二行注释\n", Pos(0, 0), Pos(0, 0), "demo-header");
+      statusEl.textContent = "已注入改动：记录 #1 随插入移动，外层徽标计数仍为 1。";
+      renderList();
+    });
+
+    document.getElementById("reset").addEventListener("click", function () {
+      // 关闭再开启以清空审阅状态，然后恢复示例文本与折叠。
+      document.getElementById("enableReview").checked = false;
+      cm.setOption("foldReview", false);
+      cm.setValue(SAMPLE);
+      document.getElementById("enableReview").checked = true;
+      cm.setOption("foldReview", true);
+      foldAll();
+      statusEl.textContent = "场景已重置：外层与两个子函数均已折叠，审阅记录为空。";
+      renderList();
+    });
+
+    document.getElementById("foldAll").addEventListener("click", function () {
+      foldAll();
+      renderList();
+    });
+    document.getElementById("unfoldAll").addEventListener("click", function () {
+      cm.execCommand("unfoldAll");
+      renderList();
+    });
+    document.getElementById("enableReview").addEventListener("change", function (e) {
+      cm.setOption("foldReview", e.target.checked);
+      statusEl.textContent = e.target.checked ? "foldReview 已开启（从空记录开始）" : "foldReview 已关闭：记录、徽标与监听已清除";
+      renderList();
+    });
+
+    // 初始准备：折叠三层结构并渲染列表面板。
+    foldAll();
+    renderList();
+    cm.focus();
+  })();
+  </script>
+</body>
+</html>
