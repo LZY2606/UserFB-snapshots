@@ -91,37 +91,21 @@ func openFileImpl(directory, file string, flag int, perm os.FileMode, resolveHow
 	return os.NewFile(uintptr(fd), filepath.Join(directory, file)), nil
 }
 
-func openFileImplBeneathFirst(dfd int, file string, flag int, perm os.FileMode, resolveHow uint64) (int, error) {
-	if forceLegacyMode {
-		return openFileImplLegacy(dfd, file, flag, perm)
-	}
-
-	fd, supported, err := openFileImplBeneath(dfd, file, flag, perm, resolveHow)
-	if !supported {
-		return openFileImplLegacy(dfd, file, flag, perm)
-	}
-	return fd, err
-}
-
-func openFileImplBeneath(dfd int, file string, flag int, perm os.FileMode, resolveHow uint64) (int, bool, error) {
+func openFileImplBeneath(dfd int, file string, flag int, perm os.FileMode, resolveHow uint64) (int, error) {
 	fd, err := unix.Openat2(dfd, file, &unix.OpenHow{
 		Flags:   uint64(flag),
 		Mode:    uint64(syscallMode(perm)),
 		Resolve: unix.RESOLVE_BENEATH | resolveHow,
 	})
-	supported := true
 	if err != nil {
 		// If openat2 is not available at all, ENOSYS is returned.
 		// According to the docs, if RESOLVE_BENEATH is not supported, EINVAL is returned.
-		// errors.ErrUnsupported seems to be in go1.21 only, which is not yet available for bazel
-		// (safeopen_linux.go:116:61: undefined: errors.ErrUnsupported)
-		if errs, ok := err.(syscall.Errno); ok && (errs == syscall.ENOSYS || errs == syscall.ENOTSUP || errs == syscall.EOPNOTSUPP || errs == syscall.EINVAL) {
-			// Falling back to legacy impl.
-			supported = false
-		}
-		return 0, supported, err
+		// The routing layer in safeopen_linux_seam.go distinguishes an unavailable
+		// backend (fall back to the legacy implementation) from a working backend
+		// explicitly refusing this resolution (propagate the error).
+		return 0, err
 	}
-	return fd, supported, nil
+	return fd, nil
 }
 
 func openFileImplLegacy(dfd int, file string, flag int, perm os.FileMode) (int, error) {
@@ -138,12 +122,13 @@ func openFileImplLegacy(dfd int, file string, flag int, perm os.FileMode) (int, 
 
 			odfd := adfd
 
-			adfd, err = unix.Openat(adfd, seg, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_DIRECTORY, 0)
+			adfd, err = unixOpenatFn(adfd, seg, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_DIRECTORY, 0)
 
 			// odfd (the previous adfd) is not needed any longer. Closing it right now.
 			if odfd != dfd {
-				if cerr := unix.Close(odfd); cerr != nil {
-					return 0, cerr
+				if cerr := unixCloseFn(odfd); cerr != nil && err == nil {
+					// Preserve the first failure instead of letting cleanup overwrite it.
+					err = cerr
 				}
 			}
 
@@ -154,25 +139,22 @@ func openFileImplLegacy(dfd int, file string, flag int, perm os.FileMode) (int, 
 		}
 	}
 
-	fd, err := unix.Openat(adfd, segs[len(segs)-1], flag|syscall.O_NOFOLLOW, syscallMode(perm))
+	fd, err := unixOpenatFn(adfd, segs[len(segs)-1], flag|syscall.O_NOFOLLOW, syscallMode(perm))
 	if adfd != dfd {
-		err = unix.Close(adfd)
+		if cerr := unixCloseFn(adfd); cerr != nil && err == nil {
+			err = cerr
+		}
 	}
-	return fd, err
+	if err != nil {
+		return 0, err
+	}
+	return fd, nil
 }
 
 // isOpenat2WithResolveBeneathSupported is a helper function for unit tests only.
+// The capability is probed inside a temporary root created by this package,
+// never against a host-supplied directory tree.
 func isOpenat2WithResolveBeneathSupported() bool {
-	dfd, err := unix.Open("/etc", os.O_RDONLY|unix.O_DIRECTORY, 0)
-	if err != nil {
-		return false
-	}
-	defer unix.Close(dfd)
-
-	fd, supported, err := openFileImplBeneath(dfd, "passwd", os.O_RDONLY, 0, 0)
-	if err != nil {
-		return false
-	}
-	unix.Close(fd)
-	return supported
+	ok, _ := probeOpenat2InTempRoot()
+	return ok
 }

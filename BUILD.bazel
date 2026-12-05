@@ -22,6 +22,7 @@ go_library(
         "safeopen.go",
         "safeopen_nix_common.go",
         "safeopen_linux.go",
+        "safeopen_linux_seam.go",
         "safeopen_nix.go",
         "safeopen_win.go",
     ],
@@ -47,6 +48,7 @@ go_test(
       "safeopen_linux_test.go",
       "safeopen_nix_test.go",
       "safeopen_win_test.go",
+      "restricted_open_sequences_test.go",
     ],
     embed = [":safeopen"],
 )
