@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Eyevinn/mp4ff/avc"
+	"github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc/opproject"
 	"github.com/Eyevinn/mp4ff/hevc"
 	"github.com/Eyevinn/mp4ff/internal"
 	"github.com/Eyevinn/mp4ff/mp4"
@@ -354,6 +355,8 @@ type addOptions struct {
 	hfov     uint
 	hero     string
 	reversed bool
+	olsSet   bool
+	ols      uint
 }
 
 func parseAddOptions(fs *flag.FlagSet, args []string) (*addOptions, error) {
@@ -368,8 +371,18 @@ func parseAddOptions(fs *flag.FlagSet, args []string) (*addOptions, error) {
 	fs.UintVar(&opts.hfov, "hfov", 63500, "horizontal field of view in 1/1000 degrees")
 	fs.StringVar(&opts.hero, "hero", "left", "hero eye: left, right, or none")
 	fs.BoolVar(&opts.reversed, "reversed", false, "eye views are reversed (right eye is base layer)")
+	olsFlag := fs.Uint("ols", 0, "select a source VPS output layer set (OLS) number and project the stream onto its necessary layer closure; without this flag all layers are muxed")
 	err := fs.Parse(args[1:])
-	return &opts, err
+	if err != nil {
+		return &opts, err
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "ols" {
+			opts.olsSet = true
+			opts.ols = *olsFlag
+		}
+	})
+	return &opts, nil
 }
 
 func runAdd(args []string, w io.Writer) error {
@@ -388,7 +401,9 @@ func runAdd(args []string, w io.Writer) error {
 	inPath, outPath := fs.Arg(0), fs.Arg(1)
 
 	var inp *mvhevcInput
-	if isMp4Input(inPath) {
+	if opts.olsSet {
+		inp, err = parseSelectedInput(inPath, opts, w)
+	} else if isMp4Input(inPath) {
 		inp, err = parseMp4Input(inPath, w)
 	} else {
 		if opts.fps <= 0 {
@@ -427,12 +442,25 @@ func runAdd(args []string, w io.Writer) error {
 // mvhevcInput holds parsed MV-HEVC data from either Annex B or MP4 input.
 type mvhevcInput struct {
 	baseVPS, baseSPS, basePPS, baseSEI [][]byte
-	enhSPS, enhPPS                     [][]byte
+	enhSPS, enhPPS, enhSEI             [][]byte
 	vps                                *hevc.VPS
 	width, height                      uint16
 	timeScale                          uint32
 	sampleDur                          uint32
 	samples                            []mvhevcSample
+	nalLengthSize                      int // length field size of MP4 sample NAL framing
+
+	// opPlan is non-nil in -ols selection mode and carries the projected
+	// oinf/linf entries and retained layer set. nil means the original
+	// all-layers behavior with oinf/linf built from the full VPS.
+	opPlan *opproject.Plan
+
+	// Scope metadata from an MP4 source, used by the -ols path to reject
+	// inputs outside the supported single-track/fixed-duration scope.
+	stbl              *mp4.StblBox
+	videoTrackCount   int
+	hevcSampleEntries int
+	fragmented        bool
 
 	addSpatial  bool
 	stereoFlags byte
@@ -626,10 +654,13 @@ func parseMp4Input(inPath string, w io.Writer) (*mvhevcInput, error) {
 	}
 
 	var trak *mp4.TrakBox
+	videoTrackCount := 0
 	for _, t := range parsedMp4.Moov.Traks {
 		if t.Mdia != nil && t.Mdia.Hdlr != nil && t.Mdia.Hdlr.HandlerType == "vide" {
-			trak = t
-			break
+			videoTrackCount++
+			if trak == nil {
+				trak = t
+			}
 		}
 	}
 	if trak == nil {
@@ -644,10 +675,13 @@ func parseMp4Input(inPath string, w io.Writer) (*mvhevcInput, error) {
 	}
 
 	var vse *mp4.VisualSampleEntryBox
+	hevcSampleEntries := 0
 	for _, child := range stbl.Stsd.Children {
 		if v, ok := child.(*mp4.VisualSampleEntryBox); ok && v.HvcC != nil {
-			vse = v
-			break
+			hevcSampleEntries++
+			if vse == nil {
+				vse = v
+			}
 		}
 	}
 	if vse == nil {
@@ -737,12 +771,17 @@ func parseMp4Input(inPath string, w io.Writer) (*mvhevcInput, error) {
 	inp := &mvhevcInput{
 		baseVPS: baseVPS, baseSPS: baseSPS, basePPS: basePPS, baseSEI: baseSEI,
 		enhSPS: enhSPS, enhPPS: enhPPS,
-		vps:       vps,
-		width:     vse.Width,
-		height:    vse.Height,
-		timeScale: timeScale,
-		sampleDur: sampleDur,
-		samples:   samples,
+		vps:               vps,
+		width:             vse.Width,
+		height:            vse.Height,
+		timeScale:         timeScale,
+		sampleDur:         sampleDur,
+		samples:           samples,
+		nalLengthSize:     int(hdcr.LengthSizeMinusOne) + 1,
+		stbl:              stbl,
+		videoTrackCount:   videoTrackCount,
+		hevcSampleEntries: hevcSampleEntries,
+		fragmented:        parsedMp4.IsFragmented(),
 	}
 
 	// Carry over any existing spatial metadata from the input sample entry.
@@ -780,8 +819,11 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	}
 
 	var lhvC *mp4.LhvCBox
-	if len(inp.enhSPS) > 0 || len(inp.enhPPS) > 0 {
+	if len(inp.enhSPS) > 0 || len(inp.enhPPS) > 0 || len(inp.enhSEI) > 0 {
 		lhvC = mp4.CreateLhvCFromNalus(inp.enhSPS, inp.enhPPS)
+		if len(inp.enhSEI) > 0 {
+			lhvC.AddNaluArrays([]hevc.NaluArray{hevc.NewNaluArray(true, hevc.NALU_SEI_PREFIX, inp.enhSEI)})
+		}
 	}
 
 	outFile := mp4.NewFile()
@@ -821,7 +863,17 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	if lhvC != nil {
 		vse.AddChild(lhvC)
 	}
-	if inp.addSpatial {
+	// In OLS selection mode the spatial markers may only claim a stereo/multi
+	// view when the selected OUTPUT layers cover at least two distinct view
+	// order indices. A single-display-layer selection (even if its decoding
+	// closure carries dependency layers) must not keep vexu/stri/hero.
+	spatialWanted := inp.addSpatial
+	if inp.opPlan != nil && inp.opPlan.OutputViewCount < 2 && spatialWanted {
+		fmt.Fprintf(w, "Selected OLS %d has %d output view(s); omitting vexu/stri/hero spatial markers\n",
+			inp.opPlan.OLSIndex, inp.opPlan.OutputViewCount)
+		spatialWanted = false
+	}
+	if spatialWanted {
 		vse.AddChild(mp4.CreateVexuBox(inp.stereoFlags, inp.heroEye, inp.baseline, inp.projType))
 		vse.AddChild(&mp4.HfovBox{FieldOfView: inp.hfov})
 	}
@@ -864,8 +916,14 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	stco.ChunkOffset = append(stco.ChunkOffset, 0) // placeholder, fixed up after layout
 	stbl.AddChild(stco)
 
-	// oinf and linf sample groups for the layered stream.
-	if inp.vps.IsMultiLayer() {
+	// oinf and linf sample groups. In -ols selection mode the projected
+	// entries describe only the selected source OLS (its original OLS number
+	// is kept as OutputLayerSetIdx) and the retained decoding layers. In the
+	// default all-layers mode the entries are built from the full VPS.
+	if inp.opPlan != nil {
+		addSampleGroup(stbl, "oinf", inp.opPlan.Oinf, len(inp.samples))
+		addSampleGroup(stbl, "linf", inp.opPlan.Linf, len(inp.samples))
+	} else if inp.vps.IsMultiLayer() {
 		oinf, err := mp4.BuildOinfFromVPS(inp.vps)
 		if err != nil {
 			return fmt.Errorf("build oinf: %w", err)
@@ -929,8 +987,14 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 		return fmt.Errorf("write error: %w", err)
 	}
 
-	fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, %d layers)\n",
-		outPath, inp.width, inp.height, len(inp.samples), inp.vps.GetNumLayers())
+	if inp.opPlan != nil {
+		fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, OLS %d, %d retained layers %v)\n",
+			outPath, inp.width, inp.height, len(inp.samples),
+			inp.opPlan.OLSIndex, len(inp.opPlan.KeepOrdered), inp.opPlan.KeepOrdered)
+	} else {
+		fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, %d layers)\n",
+			outPath, inp.width, inp.height, len(inp.samples), inp.vps.GetNumLayers())
+	}
 	return nil
 }
 

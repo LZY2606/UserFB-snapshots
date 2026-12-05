@@ -1,0 +1,19 @@
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+ok  	github.com/Eyevinn/mp4ff/aac	0.053s
+ok  	github.com/Eyevinn/mp4ff/av1	0.051s
+ok  	github.com/Eyevinn/mp4ff/avc	0.054s
+ok  	github.com/Eyevinn/mp4ff/bits	0.055s
+ok  	github.com/Eyevinn/mp4ff/boxtree	0.164s
+ok  	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc	0.080s
+?   	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc/example_op	[no test files]
+?   	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc/opproject	[no test files]
+ok  	github.com/Eyevinn/mp4ff/hevc	0.091s
+ok  	github.com/Eyevinn/mp4ff/iamf	0.045s
+ok  	github.com/Eyevinn/mp4ff/internal	0.044s
+ok  	github.com/Eyevinn/mp4ff/ivf	0.050s
+ok  	github.com/Eyevinn/mp4ff/mp4	0.365s
+ok  	github.com/Eyevinn/mp4ff/sei	0.077s
+?   	github.com/Eyevinn/mp4ff/task_support/baseline	[no test files]
+?   	github.com/Eyevinn/mp4ff/task_support/taskcheck	[no test files]
+ok  	github.com/Eyevinn/mp4ff/vp9	0.075s
+ok  	github.com/Eyevinn/mp4ff/vvc	0.076s

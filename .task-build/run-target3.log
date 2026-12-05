@@ -1,0 +1,68 @@
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+=== RUN   TestOperatingPointMapping
+    check.go:29: TASK_GROUP_DONE TestOperatingPointMapping checks=103
+--- PASS: TestOperatingPointMapping (0.00s)
+=== RUN   TestOperatingPointPayload
+    operating_point_test.go:611: before selection raw Annex B NAL counts by layer: map[0:14 2:6 5:6 7:6]
+    operating_point_test.go:722: OLS3 per-sample NAL sequences: AU1=35/0,39/0,19/0,19/0,39/2,21/2,39/7,1/7,40/0
+    operating_point_test.go:723: OLS3 per-sample NAL sequences: AU2=35/0,39/0,1/0,39/2,1/2,39/7,1/7,40/0
+    operating_point_test.go:903: default mode per-layer payload NAL counts: map[0:3 2:2 5:2 7:2]
+invalid value "abc" for flag -ols: parse error
+mp4ff-mvhevc add [options] <input.hevc|mp4> <output.mp4>
+
+options:
+  -baseline uint
+    	camera baseline in micrometers (default 63500)
+  -fps float
+    	frame rate, required for .hevc input (e.g. 23.976, 24, 30, 60)
+  -hero string
+    	hero eye: left, right, or none (default "left")
+  -hfov uint
+    	horizontal field of view in 1/1000 degrees (default 63500)
+  -ols uint
+    	select a source VPS output layer set (OLS) number and project the stream onto its necessary layer closure; without this flag all layers are muxed
+  -reversed
+    	eye views are reversed (right eye is base layer)
+  -spatial
+    	add Apple spatial video metadata (vexu/hfov)
+invalid value "-1" for flag -ols: parse error
+mp4ff-mvhevc add [options] <input.hevc|mp4> <output.mp4>
+
+options:
+  -baseline uint
+    	camera baseline in micrometers (default 63500)
+  -fps float
+    	frame rate, required for .hevc input (e.g. 23.976, 24, 30, 60)
+  -hero string
+    	hero eye: left, right, or none (default "left")
+  -hfov uint
+    	horizontal field of view in 1/1000 degrees (default 63500)
+  -ols uint
+    	select a source VPS output layer set (OLS) number and project the stream onto its necessary layer closure; without this flag all layers are muxed
+  -reversed
+    	eye views are reversed (right eye is base layer)
+  -spatial
+    	add Apple spatial video metadata (vexu/hfov)
+    check.go:29: TASK_GROUP_DONE TestOperatingPointPayload checks=136
+--- PASS: TestOperatingPointPayload (0.00s)
+=== RUN   TestOperatingPointRoundTrip
+    operating_point_test.go:1042: round-trip payload identical for 2 samples; bytes per sample: [192 181] / [192 181]
+    check.go:29: TASK_GROUP_DONE TestOperatingPointRoundTrip checks=48
+--- PASS: TestOperatingPointRoundTrip (0.00s)
+PASS
+ok  	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc	0.056s
+Input MP4: hvc1 (160x120)
+Base VPS: 1, SPS: 1, PPS: 1, SEI: 1
+Enhancement SPS: 1, PPS: 1
+VPS: layers=2 views=2 multiLayer=true
+Timescale: 600, SampleDur: 20
+Reading 10 samples...
+Parsed 10 samples
+Wrote .task-build/remux.mp4 (160x120, 10 samples, 2 layers)
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+MVHEVC_BASELINE samples=10 layers=2 views=2 operating_points=2 width=160 height=120 payload_bytes=3719 layer0_nalus=12 layer1_nalus=10 sha256=8e75c4e7de3a9a0100333804b7c514fb90241b2f19aea182080d57c4dca3e660
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+ok  	github.com/Eyevinn/mp4ff/hevc	0.213s
+ok  	github.com/Eyevinn/mp4ff/mp4	0.254s
+ok  	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc	0.057s

@@ -81,11 +81,37 @@ type VPSExtension struct {
 	NumLayersInIdList   [maxLayers]int
 	LayerSetLayerIdList [maxLayers][maxLayers]byte
 
+	// OLSs retains, for every output layer set in encoded order, the layer-set
+	// it references and its per-layer output/necessary/PTL state. It is the
+	// authoritative OLS-to-layer-set mapping; the fixed arrays above are only
+	// the first maxLayers OLSs kept for the existing oinf/linf builders.
+	OLSs []OLSInfo
+
 	NumRepFormats int
 	RepFormats    []RepFormat
 	RepFormatIdx  [maxLayers]byte
 
 	SubLayersVpsMaxMinus1 [maxLayers]byte
+}
+
+// OLSLayerInfo is the parsed state of one layer entry inside an output layer
+// set (OLS). The layer is identified by its nuh_layer_id; the slice position
+// within the referenced layer-set id list is a different index.
+type OLSLayerInfo struct {
+	LayerID       byte // nuh_layer_id (NAL header layer id) of the layer
+	OutputFlag    bool // output_layer_flag[ols][j]
+	NecessaryFlag bool // derived necessary_layer_flag[ols][j]
+	PtlIdx        byte // profile_tier_level_idx[ols][j] (valid for necessary layers)
+}
+
+// OLSInfo retains the actual layer-set reference and per-layer state of one
+// output layer set, indexed by the OLS number (the order of OLSs in
+// vps_extension()). The OLS number, the layer-set index it references, the
+// VPS layer position and the nuh_layer_id are four distinct index spaces and
+// must not be interchanged.
+type OLSInfo struct {
+	LayerSetIdx int // layer-set index referenced by this OLS
+	Layers      []OLSLayerInfo
 }
 
 // RepFormat holds resolution and format info for a layer (rep_format() in
@@ -491,14 +517,17 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 	for i := 0; i < ext.NumOutputLayerSets && r.AccError() == nil; i++ {
 		olsIdxToLsIdx := i
 		if i >= numLayerSets {
-			// layer_set_idx_for_ols_minus1[i] is only signalled when NumLayerSets > 2,
-			// otherwise it is inferred to be 0 (F-11).
-			if numLayerSets > 2 {
-				nbBits := ceilLog2(numLayerSets - 1)
-				olsIdxToLsIdx = int(r.Read(nbBits)) + 1
-			} else {
-				olsIdxToLsIdx = 1
-			}
+			// layer_set_idx_for_ols_minus1[i] is coded with
+			// ceil(Log2(vps_num_layer_sets_minus1)) bits and its value is the
+			// referenced layer-set index minus 1. When vps_num_layer_sets_minus1
+			// == 1 (numLayerSets == 2) the bit width is 0, so the field is
+			// omitted and the inferred value is 0 -> layer set 1.
+			nbBits := ceilLog2(int(vps.NumLayerSetsMinus1))
+			olsIdxToLsIdx = int(r.Read(nbBits)) + 1
+		}
+		if olsIdxToLsIdx < 0 || olsIdxToLsIdx >= numLayerSets {
+			return fmt.Errorf("OLS %d references layer set index %d out of range [0,%d)",
+				i, olsIdxToLsIdx, numLayerSets)
 		}
 		if olsIdxToLsIdx >= maxLayers {
 			return fmt.Errorf("VPS extension layer set index %d exceeds supported maximum %d",
@@ -507,6 +536,7 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 		numLayersInOls := ext.NumLayersInIdList[olsIdxToLsIdx]
 
 		var outputLayerFlag [maxLayers]bool
+		var ptlIdxInOls [maxLayers]byte
 
 		// output_layer_flag[i][j] is signalled only for i >= 1 when
 		// i > vps_num_layer_sets_minus1 or defaultOutputLayerIdc == 2.
@@ -537,9 +567,20 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 			ext.OutputLayerFlag[0][0] = true
 			ext.NecessaryLayersFlag[0][0] = true
 			ext.NumNecessaryLayers[0] = 1
+			ptlIdx0 := byte(0)
 			if vps.BaseLayerInternalFlag && vps.MaxLayersMinus1 > 0 {
 				ext.ProfileTierLevelIdx[0][0] = 1
+				ptlIdx0 = 1
 			}
+			ext.OLSs = append(ext.OLSs, OLSInfo{
+				LayerSetIdx: 0,
+				Layers: []OLSLayerInfo{{
+					LayerID:       ext.LayerSetLayerIdList[0][0],
+					OutputFlag:    true,
+					NecessaryFlag: true,
+					PtlIdx:        ptlIdx0,
+				}},
+			})
 			continue
 		}
 
@@ -574,6 +615,7 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 			for j := 0; j < numLayersInOls && j < maxLayers; j++ {
 				if necessaryLayerFlag[j] {
 					val := byte(r.Read(nbBits))
+					ptlIdxInOls[j] = val
 					if i < maxLayers {
 						ext.ProfileTierLevelIdx[i][j] = val
 					}
@@ -598,6 +640,19 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 			}
 			ext.NumNecessaryLayers[i] = numNecessary
 		}
+
+		// Retain the resolved OLS -> layer-set mapping and per-layer state for
+		// every OLS, including additional OLSs that reuse an earlier layer set.
+		olsInfo := OLSInfo{LayerSetIdx: olsIdxToLsIdx}
+		for j := 0; j < numLayersInOls && j < maxLayers; j++ {
+			olsInfo.Layers = append(olsInfo.Layers, OLSLayerInfo{
+				LayerID:       ext.LayerSetLayerIdList[olsIdxToLsIdx][j],
+				OutputFlag:    outputLayerFlag[j],
+				NecessaryFlag: necessaryLayerFlag[j],
+				PtlIdx:        ptlIdxInOls[j],
+			})
+		}
+		ext.OLSs = append(ext.OLSs, olsInfo)
 	}
 
 	// Rep formats

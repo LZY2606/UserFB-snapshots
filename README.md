@@ -34,7 +34,10 @@ The [cmd](cmd) directory has command line tools built with the library:
 * [mp4ff-crop](cmd/mp4ff-crop) crops a progressive mp4 file
 * [mp4ff-encrypt](cmd/mp4ff-encrypt) and [mp4ff-decrypt](cmd/mp4ff-decrypt) encrypt and decrypt
   fragmented files with Common Encryption
-* [mp4ff-mvhevc](cmd/mp4ff-mvhevc) inspects and muxes MV-HEVC files
+* [mp4ff-mvhevc](cmd/mp4ff-mvhevc) inspects and muxes MV-HEVC files; `add -ols N` projects onto a
+  source VPS output layer set (output layers plus their dependency closure), and
+  [cmd/mp4ff-mvhevc/example_op](cmd/mp4ff-mvhevc/example_op) generates a four-layer non-contiguous
+  ID stream and prints per-layer NAL counts before/after selection
 * [mp4ff-defragment](cmd/mp4ff-defragment) converts a fragmented mp4 file into a progressive one
 
 Install them with `brew install mp4ff`, with `go install`, or from the Linux packages and archives on the

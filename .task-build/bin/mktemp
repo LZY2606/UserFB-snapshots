@@ -1,0 +1,10 @@
+#!/bin/sh
+# Sandbox-only mktemp shim: the macOS /usr/bin/mktemp resolves the per-user
+# temp dir under /var/folders/... which this session's Seatbelt profile does
+# not permit writing. task_support/run.sh calls bare `mktemp` for its test
+# log, so redirect that one call into the writable build directory.
+d="${OP_MKTEMP_DIR:-$PWD/.task-build/tmp}"
+mkdir -p "$d" 2>/dev/null || d="$TMPDIR"
+f="$d/runlog.$$.$(date +%s).$RANDOM"
+: > "$f"
+echo "$f"
