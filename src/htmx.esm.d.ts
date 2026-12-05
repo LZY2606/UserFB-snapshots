@@ -209,6 +209,7 @@ declare namespace htmx {
         let disableInheritance: boolean;
         let responseHandling: HtmxResponseHandlingConfig[];
         let allowNestedOobSwaps: boolean;
+        let atomicOob: boolean;
         let historyRestoreAsHxRequest: boolean;
         let reportValidityOfForms: boolean;
     }

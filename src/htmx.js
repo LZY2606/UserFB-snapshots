@@ -273,6 +273,15 @@ var htmx = (function() {
        */
       allowNestedOobSwaps: true,
       /**
+       * If set to true, out-of-band responses are applied as a single atomic batch: the
+       * whole response is parsed and every target resolved before the page is touched, and
+       * any invalid target, invalid selector, unsupported swap style or ancestor conflict
+       * rejects the batch without changing the DOM, focus or selection.
+       * @type boolean
+       * @default false
+       */
+      atomicOob: false,
+      /**
        * Whether to treat history cache miss full page reload requests as a "HX-Request" by returning this response header
        * This should always be disabled when using HX-Request header to optionally return partial responses
        * @type boolean
@@ -1509,6 +1518,544 @@ var htmx = (function() {
     return oobValue
   }
 
+  //= ===================================================================
+  // Atomic out-of-band swaps
+  //= ===================================================================
+
+  /** @type {string[]} */
+  const ATOMIC_OOB_SWAP_STYLES = ['innerHTML', 'outerHTML']
+
+  /**
+   * Builds the ordered list of OOB operations for a response without touching the page.
+   * Each operation can target several elements; the source node used for the swap is a
+   * clone with the `hx-swap-oob` marker removed.
+   * @param {ParentNode} fragment
+   * @param {Node|Document} rootNode
+   * @param {boolean} allowNested
+   * @returns {{operations: Object[], error?: {reason: string, op: Object}}}
+   */
+  function planAtomicOob(fragment, rootNode, allowNested) {
+    /** @type {Object[]} */
+    const operations = []
+
+    /**
+     * Escapes an id for use in a selector, tolerating environments without CSS.escape.
+     * @param {string} value
+     * @returns {string}
+     */
+    function escapeId(value) {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        return CSS.escape(value)
+      }
+      return value.replace(/[^a-zA-Z0-9_-]/g, function(ch) {
+        return '\\' + ch
+      })
+    }
+
+    /**
+     * @param {Element} oobElement
+     * @returns {{reason: string, op: Object}|null} an error when this operation makes the batch invalid
+     */
+    function collectElement(oobElement) {
+      if (!allowNested && oobElement.parentElement !== null) {
+        oobElement.removeAttribute('hx-swap-oob')
+        oobElement.removeAttribute('data-hx-swap-oob')
+        return null
+      }
+      const oobValue = getAttributeValue(oobElement, 'hx-swap-oob')
+      if (oobValue == null) return null
+
+      let selector = '#' + escapeId(getRawAttribute(oobElement, 'id') || '')
+      let swapStyle = 'outerHTML'
+      if (oobValue === 'true') {
+        // implicit id target, outerHTML swap
+      } else if (oobValue.indexOf(':') > 0) {
+        swapStyle = oobValue.substring(0, oobValue.indexOf(':'))
+        selector = oobValue.substring(oobValue.indexOf(':') + 1)
+      } else {
+        swapStyle = oobValue
+      }
+      swapStyle = swapStyle.trim()
+      selector = selector.trim()
+
+      /** @type {Element} */
+      const source = /** @type {Element} */ (oobElement.cloneNode(true))
+      source.removeAttribute('hx-swap-oob')
+      source.removeAttribute('data-hx-swap-oob')
+      const op = { oobElement, source, swapStyle, selector, targets: [] }
+
+      if (ATOMIC_OOB_SWAP_STYLES.indexOf(swapStyle) < 0) {
+        return { reason: 'unsupported swap style: ' + swapStyle, op }
+      }
+
+      /** @type {Element[]} */
+      let targets
+      try {
+        // querySelectorAllExt throws an opaque DOMException for malformed selectors, so a
+        // direct probe makes the reason unambiguous and keeps the planner side-effect free
+        getDocument().querySelectorAll(selector)
+        targets = /** @type {Element[]} */ (toArray(querySelectorAllExt(rootNode, selector, false)))
+      } catch (e) {
+        return { reason: 'invalid selector: ' + selector, op }
+      }
+      if (targets.length === 0) {
+        return { reason: 'target not found: ' + selector, op }
+      }
+
+      op.targets = targets
+      operations.push(op)
+      return null
+    }
+
+    let planError = null
+    forEach(findAll(fragment, '[hx-swap-oob], [data-hx-swap-oob]'), function(oobElement) {
+      const error = collectElement(oobElement)
+      if (error && !planError) planError = error
+    })
+    forEach(findAll(fragment, 'template'), /** @param {HTMLTemplateElement} template */function(template) {
+      if (template.content) {
+        forEach(findAll(template.content, '[hx-swap-oob], [data-hx-swap-oob]'), function(oobElement) {
+          const error = collectElement(oobElement)
+          if (error && !planError) planError = error
+        })
+      }
+    })
+    if (planError) {
+      return { operations, error: planError }
+    }
+    return { operations }
+  }
+
+  /**
+   * @param {Node} ancestor
+   * @param {Node} node
+   * @returns {boolean}
+   */
+  function isAncestorOf(ancestor, node) {
+    if (!ancestor || !node || ancestor === node) return false
+    return ancestor.contains ? ancestor.contains(node) : false
+  }
+
+  /**
+   * Replaces the children of `target` with the children of `source`. Since `source` is a
+   * clone that is not part of the document, appending its children moves them; the source
+   * itself keeps nothing.
+   *
+   * The original children are detached but never destroyed, so the caller can roll back
+   * the exact node objects (and their listeners) if a later operation fails.
+   * @param {Element} target
+   * @param {Element} source
+   * @returns {{removed: Node[], inserted: Node[]}}
+   */
+  function atomicInnerHTMLSwap(target, source) {
+    const oldChildren = toArray(target.childNodes)
+    const inserted = toArray(source.childNodes)
+    for (let i = 0; i < oldChildren.length; i++) {
+      const child = oldChildren[i]
+      if (child.parentNode === target) {
+        target.removeChild(child)
+      }
+    }
+    while (source.childNodes.length > 0) {
+      target.appendChild(source.firstChild)
+    }
+    return { removed: oldChildren, inserted }
+  }
+
+  /**
+   * Replaces `target` in place with `source`. `source` is detached, so inserting it moves
+   * the element itself, preserving any listeners that arrived on it. Returns the original
+   * node so the caller can restore it if a later operation fails.
+   * @param {Element} target
+   * @param {Element} source
+   * @returns {{removed: Node[], inserted: Node[]}}
+   */
+  function atomicOuterHTMLSwap(target, source) {
+    const parent = target.parentNode
+    if (!parent) {
+      throw new Error('atomic OOB target has no parent: ' + target)
+    }
+    parent.insertBefore(source, target)
+    parent.removeChild(target)
+    return { removed: [target], inserted: [source] }
+  }
+
+  /**
+   * Removes JavaScript script elements from a batch source and returns them in document
+   * order so they can run only after the whole batch is committed.
+   * @param {Element} source
+   * @returns {Element[]}
+   */
+  function extractAtomicOobScripts(source) {
+    /** @type {Element[]} */
+    const scripts = []
+    const visit = function(container) {
+      forEach(toArray(container.querySelectorAll('script')), function(script) {
+        if (isJavaScriptScriptNode(script)) {
+          scripts.push(script)
+        }
+      })
+    }
+    if (isJavaScriptScriptNode(/** @type {HTMLScriptElement} */ (source))) {
+      scripts.push(source)
+    }
+    visit(source)
+    forEach(source.querySelectorAll('template'), /** @param {HTMLTemplateElement} template */function(template) {
+      if (template.content) {
+        visit(template.content)
+      }
+    })
+    for (let i = 0; i < scripts.length; i++) {
+      if (scripts[i].parentNode) {
+        scripts[i].parentNode.removeChild(scripts[i])
+      }
+    }
+    return scripts
+  }
+
+  /**
+   * Evaluates the collected scripts in order, stopping at the first error. Inline scripts
+   * run through `window.eval` so a thrown error is observable and reported by the batch.
+   * @param {Element[]} scripts
+   * @returns {any|null}
+   */
+  function executeAtomicOobScripts(scripts) {
+    if (!htmx.config.allowScriptTags) {
+      return null
+    }
+    for (let i = 0; i < scripts.length; i++) {
+      const script = /** @type {HTMLScriptElement} */ (scripts[i])
+      if (script.src) {
+        getDocument().body.appendChild(duplicateScript(script))
+        continue
+      }
+      try {
+        getWindow().eval(script.textContent)
+      } catch (e) {
+        return e
+      }
+    }
+    return null
+  }
+
+  /**
+   * Runs the settle phase for the batch's elements once everything has committed.
+   * @param {HtmxSettleInfo} settleInfo
+   * @param {*} [eventInfo]
+   */
+  function settleAtomicOob(settleInfo, eventInfo) {
+    forEach(settleInfo.tasks, function(task) {
+      task.call()
+    })
+    forEach(settleInfo.elts, function(elt) {
+      if (elt.classList) {
+        removeClassFromElement(elt, htmx.config.settlingClass)
+      }
+      triggerEvent(elt, 'htmx:afterSettle', eventInfo)
+    })
+  }
+
+  /**
+   * @param {{elt: Element|null, start: number|null, end: number|null}} selectionInfo
+   */
+  function restoreFocusAndSelection(selectionInfo) {
+    if (!selectionInfo.elt || !bodyContains(selectionInfo.elt)) {
+      return
+    }
+    const elt = /** @type {HTMLInputElement} */ (selectionInfo.elt)
+    if (selectionInfo.start != null && elt.setSelectionRange) {
+      try {
+        elt.setSelectionRange(selectionInfo.start, selectionInfo.end)
+      } catch (e) {
+        // fields without selection support can safely ignore this
+      }
+    }
+    try {
+      elt.focus({ preventScroll: true })
+    } catch (e) {
+      logError(e)
+    }
+  }
+
+  /**
+   * Parses the whole response, resolves every target, validates swap styles and ancestor
+   * conflicts, negotiates all cancellable beforeSwap hooks, then commits the batch. On a
+   * validation failure nothing is touched. On a commit error the original node objects are
+   * put back. Scripts and afterSwap fire only after every DOM operation succeeded.
+   * @param {ParentNode} fragment
+   * @param {HtmxSettleInfo} settleInfo
+   * @param {Node|Document} rootNode
+   * @param {boolean} allowNested
+   * @param {Element} mainTarget
+   * @param {*} [eventInfo]
+   * @returns {'none'|'committed'|'rejected'}
+   */
+  function atomicOobSwap(fragment, settleInfo, rootNode, allowNested, mainTarget, eventInfo) {
+    const plan = planAtomicOob(fragment, rootNode, allowNested)
+    const operations = plan.operations
+
+    /**
+     * @param {string} reason
+     * @param {Object} [op]
+     */
+    function reject(reason, op) {
+      triggerErrorEvent(getDocument().body, 'htmx:oobAtomicRejected', {
+        reason,
+        target: op ? op.selector : null,
+        content: op ? op.oobElement : null,
+        operations
+      })
+    }
+
+    if (plan.error) {
+      reject(plan.error.reason, plan.error.op)
+      return 'rejected'
+    }
+    if (operations.length === 0) {
+      return 'none'
+    }
+
+    // targets of two operations must not be the same element or ancestors of each other
+    for (let i = 0; i < operations.length; i++) {
+      for (let j = i + 1; j < operations.length; j++) {
+        const a = operations[i]
+        const b = operations[j]
+        for (let ai = 0; ai < a.targets.length; ai++) {
+          for (let bi = 0; bi < b.targets.length; bi++) {
+            const ta = a.targets[ai]
+            const tb = b.targets[bi]
+            if (ta === tb || isAncestorOf(ta, tb) || isAncestorOf(tb, ta)) {
+              reject('conflicting ancestor targets: ' + a.selector + ' and ' + b.selector, a)
+              return 'rejected'
+            }
+          }
+        }
+      }
+    }
+
+    // ---- phase 1: cancellable beforeSwap negotiation for the whole batch ----
+    /** @type {Object[]} */
+    const swaps = []
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i]
+      for (let t = 0; t < op.targets.length; t++) {
+        // each target gets its own copy of the source so multi-target operations stay independent
+        /** @type {Element} */
+        const source = op.source.cloneNode(true)
+        const initialTarget = op.targets[t]
+        const beforeSwapDetails = { shouldSwap: true, target: initialTarget, fragment: source, swapStyle: op.swapStyle }
+        const allowed = triggerEvent(initialTarget, 'htmx:oobBeforeSwap', beforeSwapDetails)
+        if (!allowed || beforeSwapDetails.shouldSwap === false) {
+          // one cancellation aborts the whole batch; nothing has been touched yet
+          reject('beforeSwap cancelled for ' + op.selector, op)
+          return 'rejected'
+        }
+        const newTarget = asElement(resolveTarget(beforeSwapDetails.target))
+        if (newTarget == null) {
+          reject('beforeSwap re-target failed for ' + op.selector, op)
+          return 'rejected'
+        }
+        swaps.push({ op, target: newTarget, source })
+      }
+    }
+
+    // ---- phase 2: lift scripts out of the sources and snapshot the original objects ----
+    // Each swap carries its own scripts so the post-commit phase can honor response order.
+    /** @type {Object[]} */
+    const snapshots = []
+    for (let i = 0; i < swaps.length; i++) {
+      const swap = swaps[i]
+      swap.scripts = extractAtomicOobScripts(swap.source)
+      const target = swap.target
+      if (swap.op.swapStyle === 'outerHTML') {
+        snapshots.push({ swap, parent: target.parentNode, node: target, previousSibling: target.previousSibling, children: null })
+      } else {
+        snapshots.push({ swap, parent: target, node: null, previousSibling: null, children: toArray(target.childNodes) })
+      }
+    }
+
+    const activeElt = getDocument().activeElement
+    const selectionInfo = {
+      elt: activeElt,
+      // @ts-ignore
+      start: activeElt ? activeElt.selectionStart : null,
+      // @ts-ignore
+      end: activeElt ? activeElt.selectionEnd : null
+    }
+
+    /// ---- phase 3: commit every DOM operation, rolling back on the first error ----
+    /** @type {Node[]} */
+    const insertedNodes = []
+    /** @type {Node[]} */
+    const removedNodes = []
+    /** @type {Object[]} */
+    const applied = []
+    let commitError = null
+    try {
+      for (let i = 0; i < swaps.length; i++) {
+        const swap = swaps[i]
+        const snapshot = snapshots[i]
+        // Predict the inserted nodes before mutating so a failure part-way through an
+        // operation can still detach whatever actually landed.
+        snapshot.inserted = swap.op.swapStyle === 'outerHTML'
+          ? [swap.source]
+          : toArray(swap.source.childNodes)
+        applied.push(snapshot)
+        const result = swap.op.swapStyle === 'outerHTML'
+          ? atomicOuterHTMLSwap(swap.target, swap.source)
+          : atomicInnerHTMLSwap(swap.target, swap.source)
+        for (let n = 0; n < result.inserted.length; n++) {
+          insertedNodes.push(result.inserted[n])
+        }
+        for (let r = 0; r < result.removed.length; r++) {
+          removedNodes.push(result.removed[r])
+        }
+      }
+    } catch (e) {
+      commitError = e
+    }
+
+    if (commitError) {
+      // undo only the operations that actually landed, newest first, restoring the very nodes
+      for (let i = applied.length - 1; i >= 0; i--) {
+        const snap = applied[i]
+        try {
+          // detach the newly inserted nodes first; the original object goes back untouched
+          if (snap.inserted) {
+            for (let n = 0; n < snap.inserted.length; n++) {
+              const node = snap.inserted[n]
+              if (node.parentNode) {
+                node.parentNode.removeChild(node)
+              }
+            }
+          }
+          if (snap.node) {
+            if (snap.previousSibling && snap.previousSibling.parentNode === snap.parent) {
+              snap.parent.insertBefore(snap.node, snap.previousSibling.nextSibling)
+            } else if (snap.parent) {
+              snap.parent.appendChild(snap.node)
+            }
+          } else if (snap.parent) {
+            while (snap.parent.firstChild) {
+              snap.parent.removeChild(snap.parent.firstChild)
+            }
+            for (let c = 0; c < snap.children.length; c++) {
+              snap.parent.appendChild(snap.children[c])
+            }
+          }
+        } catch (rollbackError) {
+          logError(rollbackError)
+        }
+      }
+      restoreFocusAndSelection(selectionInfo)
+      triggerErrorEvent(getDocument().body, 'htmx:oobAtomicCommitError', { error: commitError, operations })
+      return 'rejected'
+    }
+
+    // discard the OOB carriers that never entered the page
+    for (let i = 0; i < operations.length; i++) {
+      if (operations[i].oobElement.parentNode) {
+        operations[i].oobElement.parentNode.removeChild(operations[i].oobElement)
+      }
+    }
+
+    // settle the batch's own elements, not the untouched main target
+    /** @type {Element[]} */
+    const batchElts = []
+    for (let i = 0; i < swaps.length; i++) {
+      const swap = swaps[i]
+      swap.elts = []
+      if (swap.op.swapStyle === 'outerHTML') {
+        if (swap.source.parentNode) {
+          swap.elts.push(swap.source)
+          batchElts.push(swap.source)
+        }
+      } else {
+        swap.elts.push(swap.target)
+        batchElts.push(swap.target)
+      }
+      for (let t = 0; t < swap.op.targets.length; t++) {
+        // additional elements touched by a multi-target operation still settle
+        if (swap.op.targets[t] !== swap.target) {
+          swap.elts.push(swap.op.targets[t])
+          batchElts.push(swap.op.targets[t])
+        }
+      }
+    }
+    for (let i = 0; i < insertedNodes.length; i++) {
+      const node = asElement(insertedNodes[i])
+      if (node) {
+        batchElts.push(node)
+        settleInfo.tasks.push(makeAjaxLoadTask(node))
+      }
+    }
+    settleInfo.elts = batchElts.length ? batchElts : [mainTarget]
+
+    for (let i = 0; i < removedNodes.length; i++) {
+      cleanUpElement(removedNodes[i])
+    }
+
+    restoreFocusAfterCommit(selectionInfo)
+    forEach(settleInfo.elts, function(elt) {
+      if (elt.classList) {
+        addClassToElement(elt, htmx.config.settlingClass)
+      }
+    })
+
+    // ---- phase 4: scripts, then afterSwap, then settle — all in response order ----
+    // Every response script runs (in response order) before any event fires, so a later
+    // script failure halts the remaining scripts and withholds afterSwap entirely.
+    for (let i = 0; i < swaps.length; i++) {
+      const scriptError = executeAtomicOobScripts(swaps[i].scripts)
+      if (scriptError) {
+        // the commit is already visible: report it, but never roll the DOM back
+        triggerErrorEvent(getDocument().body, 'htmx:oobAtomicScriptError', { error: scriptError, operations })
+        return 'committed'
+      }
+    }
+    for (let i = 0; i < swaps.length; i++) {
+      const swap = swaps[i]
+      const detail = { shouldSwap: true, target: swap.target, fragment: swap.source, swapStyle: swap.op.swapStyle }
+      forEach(swap.elts, function(elt) {
+        triggerEvent(elt, 'htmx:oobAfterSwap', detail)
+      })
+    }
+    settleAtomicOob(settleInfo, eventInfo)
+    return 'committed'
+  }
+
+  /**
+   * Restores focus/selection after a successful commit. If the focused element was itself
+   * displaced, fall back to an element with the same id so typing continues.
+   * @param {{elt: Element|null, start: number|null, end: number|null}} selectionInfo
+   */
+  function restoreFocusAfterCommit(selectionInfo) {
+    const elt = selectionInfo.elt
+    if (!elt) return
+    if (bodyContains(elt)) {
+      restoreFocusAndSelection(selectionInfo)
+      return
+    }
+    const id = getRawAttribute(elt, 'id')
+    if (!id) return
+    const replacement = getDocument().getElementById(id)
+    if (replacement) {
+      const input = /** @type {HTMLInputElement} */ (replacement)
+      if (selectionInfo.start != null && input.setSelectionRange) {
+        try {
+          input.setSelectionRange(selectionInfo.start, selectionInfo.end)
+        } catch (e) {
+          // ignore
+        }
+      }
+      try {
+        input.focus({ preventScroll: true })
+      } catch (e) {
+        logError(e)
+      }
+    }
+  }
+
   function restorePreservedElements() {
     const pantry = find('#--htmx-preserve-pantry--')
     if (pantry) {
@@ -1963,6 +2510,23 @@ var htmx = (function() {
         if (swapOptions.historyRequest) {
           // @ts-ignore fragment can be a parentNode Element
           fragment = fragment.querySelector('[hx-history-elt],[data-hx-history-elt]') || fragment
+        }
+
+        // atomic OOB mode validates and commits the whole OOB batch before the main swap.
+        // The classic select-oob handling below remains the default path.
+        if (swapOptions.atomicOob) {
+          const atomicResult = atomicOobSwap(fragment, settleInfo, rootNode, htmx.config.allowNestedOobSwaps, asElement(target), swapOptions.eventInfo)
+          if (atomicResult === 'committed') {
+            // the batch committed: release the swapping class the caller put on the main target
+            removeClassFromElement(target, htmx.config.swappingClass)
+            return
+          }
+          if (atomicResult === 'rejected') {
+            // refused before the page was touched: nothing else in this swap runs. Restore
+            // focus/selection on the original objects and drop the request's swapping class.
+            removeClassFromElement(target, htmx.config.swappingClass)
+            return
+          }
         }
 
         // select-oob swaps
@@ -4977,9 +5541,14 @@ var htmx = (function() {
       const selectOOB = etc.selectOOB || getClosestAttributeValue(elt, 'hx-select-oob')
       const select = getClosestAttributeValue(elt, 'hx-select')
 
+      // atomic OOB mode: enabled per response via HX-Atomic-Oob, or globally via htmx.config.atomicOob
+      const atomicOobHeader = hasHeader(xhr, 'HX-Atomic-Oob') ? xhr.getResponseHeader('HX-Atomic-Oob') : null
+      const atomicOob = (atomicOobHeader != null && atomicOobHeader.trim().toLowerCase() !== 'false') || htmx.config.atomicOob
+
       swap(target, serverResponse, swapSpec, {
         select: selectOverride === 'unset' ? null : selectOverride || select,
         selectOOB,
+        atomicOob,
         eventInfo: responseInfo,
         anchor: responseInfo.pathInfo.anchor,
         contextElement: elt,
@@ -5212,6 +5781,7 @@ var htmx = (function() {
  * @typedef {Object} SwapOptions
  * @property {string} [select]
  * @property {string} [selectOOB]
+ * @property {boolean} [atomicOob]
  * @property {*} [eventInfo]
  * @property {string} [anchor]
  * @property {Element} [contextElement]

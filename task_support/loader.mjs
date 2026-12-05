@@ -24,7 +24,7 @@ registerHooks({
   return nextResolve(specifier,context);
  },
  load(url,context,nextLoad) {
-  if(url.startsWith('file:')&&/\.(?:ts|js)$/.test(url)&&!url.includes('/vendor/')) {
+  if(url.startsWith('file:')&&/\.(?:ts|js)$/.test(url)&&!url.endsWith('.mjs')&&!url.includes('/vendor/')&&!url.includes('/node_modules/')) {
    const p=fileURLToPath(url);const text=readFileSync(p,'utf8');
    return {format:'module',source:ts.transpileModule(text,{fileName:p.replace(/\.js$/,'.ts'),compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true,allowJs:true}}).outputText,shortCircuit:true};
   }
