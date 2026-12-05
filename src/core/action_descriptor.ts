@@ -32,13 +32,19 @@ export const defaultActionDescriptorFilters: ActionDescriptorFilters = {
   },
 }
 
+export interface ActionEventOptions extends AddEventListenerOptions {
+  await?: boolean
+}
+
 export interface ActionDescriptor {
   eventTarget: EventTarget
-  eventOptions: AddEventListenerOptions
+  eventOptions: ActionEventOptions
   eventName: string
   identifier: string
   methodName: string
   keyFilter: string
+  await: boolean
+  once: boolean
 }
 
 export const keyboardEventNames = ["keydown", "keyup", "keypress"]
@@ -57,13 +63,25 @@ export function parseActionDescriptorString(descriptorString: string): Partial<A
     keyFilter = ""
   }
 
+  const eventOptions: ActionEventOptions = matches[7] ? parseEventOptions(matches[7]) : {}
+  const waitForResult = !!eventOptions.await
+  delete eventOptions.await
+
+  // When an awaited action is also :once, consumption has to wait for the
+  // returned promise to settle, so the binding tracks it instead of the
+  // browser's native { once: true } handling.
+  const consumeOnSuccess = waitForResult && !!eventOptions.once
+  if (consumeOnSuccess) delete eventOptions.once
+
   return {
     eventTarget: parseEventTarget(matches[4]),
     eventName,
-    eventOptions: matches[7] ? parseEventOptions(matches[7]) : {},
+    eventOptions,
     identifier: matches[5],
     methodName: matches[6],
     keyFilter: matches[1] || keyFilter,
+    await: waitForResult,
+    once: consumeOnSuccess,
   }
 }
 
@@ -75,7 +93,7 @@ function parseEventTarget(eventTargetName: string): EventTarget | undefined {
   }
 }
 
-function parseEventOptions(eventOptions: string): AddEventListenerOptions {
+function parseEventOptions(eventOptions: string): ActionEventOptions {
   return eventOptions
     .split(":")
     .reduce((options, token) => Object.assign(options, { [token.replace(/^!/, "")]: !/^!/.test(token) }), {})

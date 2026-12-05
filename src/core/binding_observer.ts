@@ -67,6 +67,7 @@ export class BindingObserver implements ValueListObserverDelegate<Action> {
     const binding = this.bindingsByAction.get(action)
     if (binding) {
       this.bindingsByAction.delete(action)
+      binding.disconnect()
       // Clear the dispatcher's cached event listener when the action's element
       // has left the document. Keeping the cache for connected elements
       // preserves { once: true } firing history across action attribute
@@ -77,7 +78,10 @@ export class BindingObserver implements ValueListObserverDelegate<Action> {
   }
 
   private disconnectAllActions() {
-    this.bindings.forEach((binding) => this.delegate.bindingDisconnected(binding, true))
+    this.bindings.forEach((binding) => {
+      binding.disconnect()
+      this.delegate.bindingDisconnected(binding, true)
+    })
     this.bindingsByAction.clear()
   }
 

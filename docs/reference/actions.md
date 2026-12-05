@@ -179,6 +179,17 @@ Custom action option | Description
 `:stop`              | calls `.stopPropagation()` on the event before invoking the method
 `:prevent`           | calls `.preventDefault()` on the event before invoking the method
 `:self`              | only invokes the method if the event was fired by the element itself
+`:await`             | allows the method to return a promise; rejections are routed to the application's `handleError`, and combined with `:once` the binding is only consumed after the promise resolves
+
+`:await` does not pause the browser's native event dispatch: the method is
+invoked immediately and other actions on the same event keep running while its
+promise is pending. When combined with `:once`, repeated triggers are ignored
+while the promise is pending and the binding is consumed once the promise
+resolves; a rejection leaves the binding armed so the action can be retried.
+
+```html
+<button data-action="click->gallery#upload:await:once">Upload</button>
+```
 
 You can register your own action options with the `Application.registerActionOption` method.
 

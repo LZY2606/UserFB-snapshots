@@ -1,4 +1,9 @@
-import { ActionDescriptor, parseActionDescriptorString, stringifyEventTarget } from "./action_descriptor"
+import {
+  ActionDescriptor,
+  ActionEventOptions,
+  parseActionDescriptorString,
+  stringifyEventTarget,
+} from "./action_descriptor"
 import { Token } from "../mutation-observers"
 import { Schema } from "./schema"
 import { camelize } from "./string_helpers"
@@ -11,11 +16,13 @@ export class Action {
   readonly index: number
   readonly eventTarget: EventTarget
   readonly eventName: string
-  readonly eventOptions: AddEventListenerOptions
+  readonly eventOptions: ActionEventOptions
   readonly identifier: string
   readonly methodName: string
   readonly keyFilter: string
   readonly schema: Schema
+  readonly await: boolean
+  readonly once: boolean
 
   static forToken(token: Token, schema: Schema) {
     return new this(token.element, token.index, parseActionDescriptorString(token.content), schema)
@@ -31,6 +38,8 @@ export class Action {
     this.methodName = descriptor.methodName || error("missing method name")
     this.keyFilter = descriptor.keyFilter || ""
     this.schema = schema
+    this.await = descriptor.await || false
+    this.once = descriptor.once || false
   }
 
   toString() {
