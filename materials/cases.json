@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "formats": [
+          "text/plain",
+          "application/x-fragment"
+        ],
+        "target_supports": [
+          "text/plain",
+          "application/x-fragment"
+        ]
+      },
+      "expected": "选择application/x-fragment"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "actions": [
+          "begin:s1",
+          "cancel:s1",
+          "begin:s2",
+          "complete:s1"
+        ]
+      },
+      "expected": "s1内容不进入s2落点"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "session": "confirmed",
+        "actions": [
+          "close-source",
+          "complete"
+        ]
+      },
+      "expected": "已确认生成允许完成且只导入一次"
+    }
+  ]
+}
