@@ -1,3 +1,4 @@
+import { noteStoreChange } from '../action/index.js'
 import { atom } from '../atom/index.js'
 import { warn } from '../warn/index.js'
 import { getPath, setPath } from './path.js'
@@ -18,6 +19,7 @@ export const deepMap = (initial = {}) => {
     if (getPath($deepMap.value, key) !== value) {
       let oldValue = $deepMap.value
       $deepMap.value = setPath($deepMap.value, key, value)
+      noteStoreChange($deepMap, oldValue)
       $deepMap.notify(oldValue, key)
     }
   }

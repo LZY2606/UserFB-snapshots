@@ -3,6 +3,13 @@
 // @nanostores/query, full list:
 // https://github.com/nanostores/nanostores#smart-stores
 export {
+  ActionChange,
+  ActionObserverOptions,
+  ActionRecord,
+  onAction,
+  runAction
+} from './action/index.js'
+export {
   atom,
   Atom,
   batch,
