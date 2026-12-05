@@ -1,0 +1,22 @@
+{
+  "format": "line-patch/1",
+  "description": "两个相邻补丁块：块1 改监听地址与端口（基线 2-3 行），块2 改超时（基线第 4 行）。工作副本顶部有两行无关插入，映射后目标区间为工作 4-5 与 6，首尾相接但不重叠。",
+  "hunks": [
+    [
+      [2, 3],
+      [
+        "listen_addr: 0.0.0.0",
+        "listen_port: 8080"
+      ],
+      [
+        "listen_addr: 127.0.0.1",
+        "listen_port: 9090"
+      ]
+    ],
+    [
+      4,
+      "request_timeout_seconds: 30",
+      "request_timeout_seconds: 60"
+    ]
+  ]
+}

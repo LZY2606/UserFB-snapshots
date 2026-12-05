@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>补丁审阅器 · 基线 / 补丁 / 工作副本</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">补</span>
+    <div>
+      <h1>本地补丁审阅器</h1>
+      <p class="sub">简化行补丁 · LCS 基线映射 · 歧义人工选位 · 批量重叠拒绝 · 原子写盘与撤销</p>
+    </div>
+  </div>
+  <div class="status-pills">
+    <span id="health-pill" class="pill pill-muted">连接中…</span>
+    <span class="pill pill-offline">离线运行 · Go 标准库</span>
+  </div>
+</header>
+
+<main>
+  <section class="toolbar card" aria-label="会话输入">
+    <div class="path-grid">
+      <label class="path-field">
+        <span class="path-label">① 基线文件（旧分支）</span>
+        <input id="base-path" type="text" list="file-list" placeholder="examples/.../base.conf" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="path-field">
+        <span class="path-label">② 补丁文件（简化行补丁）</span>
+        <input id="patch-path" type="text" list="file-list" placeholder="examples/.../patch.json" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="path-field">
+        <span class="path-label">③ 工作副本（待改配置）</span>
+        <input id="work-path" type="text" list="file-list" placeholder="examples/.../work.conf" autocomplete="off" spellcheck="false">
+      </label>
+      <datalist id="file-list"></datalist>
+    </div>
+    <div class="toolbar-actions">
+      <div class="example-row" role="group" aria-label="内置示例">
+        <span class="example-label">载入示例：</span>
+        <button type="button" class="btn btn-ghost" data-example="duplicate-paragraph">重复段落（歧义选位）</button>
+        <button type="button" class="btn btn-ghost" data-example="adjacent-hunks">相邻块（批量应用）</button>
+        <button type="button" class="btn btn-ghost" data-example="mixed-eol">混合行尾（CRLF/LF）</button>
+        <button type="button" class="btn btn-ghost" data-example="overlap-reject">重叠拒绝</button>
+      </div>
+      <div class="main-actions">
+        <button type="button" id="analyze-btn" class="btn btn-primary">分析并生成预览</button>
+        <button type="button" id="apply-btn" class="btn btn-success" disabled>确认写入（原子）</button>
+        <button type="button" id="undo-btn" class="btn btn-warn" disabled>撤销上次写入</button>
+      </div>
+    </div>
+    <div id="message" class="message" role="status" aria-live="polite"></div>
+  </section>
+
+  <section id="summary-bar" class="summary-bar" hidden></section>
+
+  <section class="columns" aria-label="三栏审阅视图">
+    <article class="pane card" id="base-pane">
+      <header class="pane-head">
+        <h2>基线 <span class="pane-tag">BASE</span></h2>
+        <p id="base-meta" class="pane-meta"></p>
+      </header>
+      <div class="line-scroll" id="base-view"></div>
+    </article>
+
+    <article class="pane card pane-patch" id="patch-pane">
+      <header class="pane-head">
+        <h2>补丁 <span class="pane-tag">PATCH</span></h2>
+        <p id="patch-meta" class="pane-meta"></p>
+      </header>
+      <div class="patch-scroll" id="patch-view"></div>
+    </article>
+
+    <article class="pane card" id="work-pane">
+      <header class="pane-head">
+        <div class="work-head-row">
+          <h2>工作副本 <span class="pane-tag">WORK</span></h2>
+          <div class="tabs" role="tablist">
+            <button type="button" id="tab-current" class="tab tab-active" role="tab" aria-selected="true">当前文件</button>
+            <button type="button" id="tab-preview" class="tab" role="tab" aria-selected="false">应用预览</button>
+          </div>
+        </div>
+        <p id="work-meta" class="pane-meta"></p>
+      </header>
+      <div class="line-scroll" id="work-view"></div>
+    </article>
+  </section>
+
+  <section id="receipt-panel" class="card receipt" hidden></section>
+
+  <section class="card help">
+    <h2>审阅规则（与 materials/requirements.md 一致）</h2>
+    <ul>
+      <li>基线与工作副本按<strong>不含行尾分隔字节的原始行内容</strong>建立最长公共子序列（LCS）映射；前面插入无关行造成的偏移由映射吸收，不会按原行号误替换。</li>
+      <li>补丁块的候选位置必须能嵌入某个<strong>最优 LCS 映射</strong>；若所有最优映射不能给出同一个目标区间，判定为歧义，由你在补丁栏或工作副本中选择位置，系统不静默取第一个。</li>
+      <li>多个补丁块先在<strong>同一个初始工作副本</strong>上求区间；任意两个区间共享行（含端点）即重叠，整批拒绝，不写任何字节。首尾相接（如 2–3 与 4–5）不算重叠。</li>
+      <li>确认后先把原工作副本逐字节备份到状态目录，再用同目录临时文件 + rename <strong>原子写入</strong>；未改动行的 CRLF/LF 与文件末尾有无换行原样保留，新行继承被替换行的行尾风格。</li>
+      <li>预览行号、确认后磁盘行号与撤销恢复结果互相对应；撤销把备份逐字节写回。整个应用只使用 Go 标准库与浏览器原生 API，离线运行。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>patchreview · 本地补丁审阅应用</span>
+  <span>启动：<code>go run ./cmd/patchreview serve</code>（或 <code>./scripts/demo.sh</code>）</span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>

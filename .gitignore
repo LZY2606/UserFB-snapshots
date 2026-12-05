@@ -1,0 +1,15 @@
+# 构建产物
+.build/
+/patchreview
+/patchreview.exe
+
+# 服务器默认的撤销备份与清单目录
+.patchreview-state/
+
+# 临时与备份文件
+*.tmp
+*.orig
+.DS_Store
+
+# 前端依赖（本应用不需要）
+node_modules/
