@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "bytes": "12",
+        "actions": [
+          "hex:A",
+          "move:right",
+          "save"
+        ]
+      },
+      "expected": "保存仍为12，A只是已取消预览"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "bytes": "12",
+        "caret": 1,
+        "mode": "overwrite",
+        "keys": [
+          "A",
+          "B"
+        ]
+      },
+      "expected": "结果12AB；一次撤销还原12"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "bytes": "00112233",
+        "selection": [
+          1,
+          3
+        ],
+        "action": "delete"
+      },
+      "expected": "结果0033，选区折叠1；撤销恢复四字节与原选区"
+    }
+  ]
+}
