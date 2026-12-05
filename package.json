@@ -1,0 +1,16 @@
+{
+  "name": "pairdoc-dual-pane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "培训手册原文/改写版双窗格对照阅读：Go 提供本地文档与人工块对应表，原生浏览器按组比例投影",
+  "scripts": {
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "serve": "go run . -addr 127.0.0.1:8080",
+    "test:go": "go test ./..."
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

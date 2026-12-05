@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>双文档对照阅读 · 培训手册原文 / 改写版</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">⇄</span>
+      <div class="brand-text">
+        <h1>培训手册双窗格对照</h1>
+        <p>Go 本地服务提供文档与人工块对应表 · 原生浏览器 · 按组比例投影，不做翻译 / 相似度匹配</p>
+      </div>
+    </div>
+    <div class="toolbar" role="toolbar" aria-label="对照控制">
+      <button id="btn-link" class="btn btn-primary" aria-pressed="true" data-testid="link-toggle">
+        <span class="btn-dot"></span><span id="link-label">联动：开</span>
+      </button>
+      <div class="source-picker" role="group" aria-label="当前选定主窗格">
+        <span class="toolbar-label">主窗格</span>
+        <button id="btn-source-left" class="btn btn-seg is-active" data-pane="left" data-testid="source-left">原文 · 左</button>
+        <button id="btn-source-right" class="btn btn-seg" data-pane="right" data-testid="source-right">改写 · 右</button>
+      </div>
+      <label class="mapping-picker">
+        <span class="toolbar-label">对应表</span>
+        <select id="mapping-version" data-testid="mapping-version">
+          <option value="v1">manual-v1（初版 · 12 组）</option>
+          <option value="alt">manual-v2（更新版 · 13 组）</option>
+          <option value="custom">自定义（编辑器应用）</option>
+        </select>
+      </label>
+      <button id="btn-mapping-drawer" class="btn" data-testid="open-mapping">块对应表</button>
+      <button id="btn-replay-dock" class="btn" data-testid="open-replay">回放控制台</button>
+      <button id="btn-reset-view" class="btn btn-ghost" data-testid="reset-view">重置演示</button>
+    </div>
+  </header>
+
+  <div id="statusbar" class="statusbar" data-testid="statusbar" aria-live="polite">
+    <span class="stat" id="stat-link" data-testid="stat-link">联动开</span>
+    <span class="stat stat-seq" id="stat-driver" data-testid="driver-seq">输入序号 #0 · 主导：—</span>
+    <span class="stat" id="stat-version" data-testid="mapping-version-stat">表 manual-v1</span>
+    <span class="stat stat-grow" id="stat-projection" data-testid="projection-readout">等待输入：在任一窗格滚动（滚轮 / 触摸 / 键盘），或运行回放脚本。</span>
+    <span class="stat stat-notice" id="stat-notice" data-testid="notice"></span>
+  </div>
+
+  <main id="workspace" class="workspace" style="--split:50%;">
+    <section class="pane pane-left" id="pane-left" data-pane="left" aria-label="原文窗格">
+      <header class="pane-head" data-pane-select="left">
+        <div class="pane-title">
+          <h2 id="title-left">原文</h2>
+          <p id="subtitle-left">由 Go /api/documents/original 提供</p>
+        </div>
+        <div class="pane-meta">
+          <span class="pane-badge" id="count-left">— 块</span>
+          <span class="pane-active-tag" id="active-tag-left">主窗格</span>
+        </div>
+      </header>
+      <div class="pane-scroll" id="scroll-left" tabindex="0" role="region" aria-label="培训手册原文滚动区" data-testid="scroll-left">
+        <div class="pane-content" id="content-left"></div>
+      </div>
+    </section>
+
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical"
+         aria-label="拖动调整两栏宽度" tabindex="0" data-testid="resizer"></div>
+
+    <section class="pane pane-right" id="pane-right" data-pane="right" aria-label="改写版窗格">
+      <header class="pane-head" data-pane-select="right">
+        <div class="pane-title">
+          <h2 id="title-right">改写版</h2>
+          <p id="subtitle-right">由 Go /api/documents/rewrite 提供</p>
+        </div>
+        <div class="pane-meta">
+          <span class="pane-badge" id="count-right">— 块</span>
+          <span class="pane-active-tag" id="active-tag-right">选定</span>
+        </div>
+      </header>
+      <div class="pane-scroll" id="scroll-right" tabindex="0" role="region" aria-label="培训手册改写版滚动区" data-testid="scroll-right">
+        <div class="pane-content" id="content-right"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 人工块对应表抽屉 -->
+  <aside id="mapping-drawer" class="drawer" aria-hidden="true" aria-label="人工块对应表">
+    <div class="drawer-mask" data-close-drawer></div>
+    <div class="drawer-panel" role="dialog" aria-modal="false">
+      <div class="drawer-head">
+        <h3>人工块对应表</h3>
+        <button class="icon-btn" data-close-drawer aria-label="关闭对应表">✕</button>
+      </div>
+      <div class="drawer-body">
+        <p class="drawer-hint">
+          每组可含多块，块 ID 为稳定标识；组顺序按文档递增、不得交叉，块不跨组共享。
+          点击任一组可把两栏定位到该组。编辑 JSON 后可先由 Go 校验，再应用到页面。
+        </p>
+        <div id="mapping-list" class="mapping-list" data-testid="mapping-list"></div>
+        <details class="editor-box">
+          <summary>编辑对应表 JSON（提交到 Go 校验 / 更新）</summary>
+          <textarea id="mapping-json" class="json-editor" spellcheck="false" data-testid="mapping-json"></textarea>
+          <div class="editor-actions">
+            <button id="btn-validate-json" class="btn" data-testid="validate-json">Go 校验</button>
+            <button id="btn-apply-json" class="btn btn-primary" data-testid="apply-json">校验并应用</button>
+            <button id="btn-reload-json" class="btn btn-ghost">重新载入当前表</button>
+          </div>
+          <div id="mapping-msg" class="mapping-msg" data-testid="mapping-msg"></div>
+        </details>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 可重放输入控制台 -->
+  <section id="replay-dock" class="replay-dock" aria-label="可重放输入控制" data-testid="replay-dock">
+    <div class="replay-bar">
+      <button id="btn-replay-toggle" class="btn btn-dock" aria-expanded="false" data-testid="replay-toggle">▶ 回放控制台</button>
+      <div class="replay-controls" id="replay-controls" hidden>
+        <label class="replay-field">脚本
+          <select id="scenario-select" data-testid="scenario-select"></select>
+        </label>
+        <button id="btn-play" class="btn btn-primary" data-testid="btn-play">播放</button>
+        <button id="btn-pause" class="btn" data-testid="btn-pause" disabled>暂停</button>
+        <button id="btn-stop" class="btn" data-testid="btn-stop">停止</button>
+        <label class="replay-field">速度
+          <select id="speed-select" data-testid="speed-select">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+        </label>
+        <button id="btn-record" class="btn btn-record" data-testid="btn-record">● 录制我的操作</button>
+        <button id="btn-replay-record" class="btn" data-testid="btn-replay-record" disabled>回放录制</button>
+        <span id="replay-state" class="replay-state" data-testid="replay-state">就绪</span>
+      </div>
+    </div>
+    <div class="replay-body" id="replay-body" hidden>
+      <div class="replay-col">
+        <h4>演示脚本（经同一输入仲裁管线，序号后者为准）</h4>
+        <ul id="scenario-desc" class="scenario-desc"></ul>
+      </div>
+      <div class="replay-col replay-log-col">
+        <h4>输入序号 / 投影 / 回声抑制轨迹 <span class="log-clear"><button id="btn-clear-log" class="link-btn">清空</button></span></h4>
+        <ol id="trace-list" class="trace-list" data-testid="trace-list"></ol>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" data-testid="toast"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

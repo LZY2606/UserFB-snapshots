@@ -1,0 +1,7 @@
+# 构建/测试产物
+/pairdoc-server
+/pairdoc
+/node_modules/
+/package-lock.json
+*.log
+.DS_Store
