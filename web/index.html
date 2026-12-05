@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>财务培训电子表格 · 动态数组</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>财务培训电子表格</h1>
+    <span class="sub">本地样例 · Go 计算引擎 · 原生 JS 界面</span>
+  </div>
+  <div class="toolbar">
+    <button id="undo" title="撤销 (Ctrl+Z)">撤销</button>
+    <button id="redo" title="重做 (Ctrl+Y)">重做</button>
+    <button id="reload" title="重新载入样例工作簿">载入样例</button>
+  </div>
+</header>
+
+<main>
+  <section class="sheetwrap" aria-label="工作表">
+    <div id="formulaBar" class="formulabar" role="group" aria-label="编辑栏">
+      <span id="boxName" class="boxname">A1</span>
+      <span class="fx">fx</span>
+      <input id="formulaInput" type="text" autocomplete="off" spellcheck="false" aria-label="单元格内容" placeholder="输入整数常量，或 =SEQ(2,3,1) 这样的公式">
+      <button id="commit" class="commit">输入</button>
+      <button id="cancel" class="cancel" title="取消编辑">×</button>
+    </div>
+    <div id="sheet" class="sheet" tabindex="0"></div>
+    <div id="hint" class="hint" role="status" aria-live="polite"></div>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>操作提示</h2>
+      <ul>
+        <li>方向键移动选区，直接键入整数或 <code>=公式</code> 即可覆盖。</li>
+        <li>数组源格显示 <code>SEQ(r,c,start)</code>；它的矩形整体成功或整体失败。</li>
+        <li>源格被占用时显示 <code>阻挡B2</code>；删除阻挡物后自动恢复。</li>
+        <li>选中结果格会定位到源格；结果格不能直接编辑。</li>
+        <li>拖动源格可移动，引用文本保持原 A1 坐标不重写。</li>
+        <li>Delete 清空，Ctrl+Z 撤销，Ctrl+Y 重做。</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>数组状态</h2>
+      <div id="arrays" class="arrays"></div>
+    </section>
+    <section class="card">
+      <h2>检查 / 演示</h2>
+      <p class="demo">三个演示按钮覆盖 normal、counterexample、recovery 场景；完整的浏览器步骤与移动演示见 README。</p>
+      <div class="row">
+        <button data-demo="normal">阻挡演示</button>
+        <button data-demo="counterexample">缩小数组</button>
+        <button data-demo="recovery">结果格保护</button>
+      </div>
+    </section>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
