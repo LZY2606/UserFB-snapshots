@@ -72,6 +72,8 @@ export class TableReorderService {
 	 */
 	move(table, band, targetCut, isRow) {
 		if (!table || !band) return false;
+		// row/column drags are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return false;
 		if (!this.getDropTargets(table, band, isRow).includes(targetCut)) return false;
 
 		const moved = isRow ? this.#moveRows(table, band, targetCut) : this.#moveColumns(table, band, targetCut);

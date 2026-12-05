@@ -220,6 +220,9 @@ export class TableGridService {
 	 * @param {?"up"|"down"|"left"|"right"} option The action to perform: `up`, `down`, `left`, `right`, or `null` for removing.
 	 */
 	editTable(type, option) {
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
+
 		const table = this.#main._element;
 		const isRow = type === 'row';
 
@@ -692,6 +695,9 @@ export class TableGridService {
 	 * @param {string} command The selected menu command
 	 */
 	#runColumnCommand(command) {
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
+
 		if (this.#OnCellContextEdit(command)) return;
 
 		if (command === 'move-left' || command === 'move-right') {
@@ -735,6 +741,9 @@ export class TableGridService {
 	 * @param {string} command The selected menu command
 	 */
 	#runRowCommand(command) {
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
+
 		if (this.#OnCellContextEdit(command)) return;
 
 		if (command === 'move-up' || command === 'move-down') {

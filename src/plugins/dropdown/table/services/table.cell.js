@@ -62,6 +62,9 @@ export class TableCellService {
 	 * @param {boolean} [skipPostProcess=false] - If `true`, skips table cloning, cell re-selection, history stack push, and rendering.
 	 */
 	mergeCells(selectedCells, skipPostProcess = false) {
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
+
 		const originTable = selectedCells[0].closest('table');
 		InvalidateTableCache(originTable);
 		const { clonedTable, clonedSelectedCells } = skipPostProcess
@@ -164,6 +167,8 @@ export class TableCellService {
 	 */
 	unmergeCells(selectedCells, skipPostProcess = false) {
 		if (!selectedCells?.length) return;
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
 
 		const originTable = selectedCells[0].closest('table');
 		InvalidateTableCache(originTable);
@@ -293,6 +298,9 @@ export class TableCellService {
 	 * @param {"vertical"|"horizontal"} direction The direction to split the cell.
 	 */
 	_OnSplitCells(direction) {
+		// structural edits are blocked while a composition fill is unconfirmed
+		if (this.#main.compositionFillService?.isActive()) return;
+
 		InvalidateTableCache(this.#main._element);
 
 		const vertical = direction === 'vertical';

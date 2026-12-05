@@ -15,6 +15,7 @@ import { CreateHTML, CreateHTML_controller_table, CreateHTML_controller_cell } f
 
 import TableCellService from './services/table.cell';
 import TableClipboardService from './services/table.clipboard';
+import TableCompositionFillService from './services/table.compositionFill';
 import TableDotService from './services/table.dot';
 import TableGridService from './services/table.grid';
 import TableHandleService from './services/table.handle';
@@ -40,6 +41,11 @@ const { _w, ON_OVER_COMPONENT } = env;
  * ```js
  * { colorList: ['#bbf7d0', '#fde68a', '#fecaca', '#e9d5ff'] }
  * ```
+ * @property {boolean} [compositionFill=false] - Multi-cell composition fill.
+ * - When `true`, starting an IME composition with two or more different cells selected freezes that
+ * selection: the candidate previews only in the active-end cell, and one confirmation fills every
+ * frozen cell with the same plain text as a single undoable history entry. Escape, an empty commit,
+ * or blur cancels and restores the active cell. Single-cell input keeps the native behavior.
  */
 
 /**
@@ -153,7 +159,8 @@ class Table extends PluginDropdownFree {
 		this._element = null;
 
 		// member - state
-		this.state = Constants.INITIAL_STATE;
+		// own copy per instance — sharing `INITIAL_STATE` would leak selection state across editors
+		this.state = { ...Constants.INITIAL_STATE };
 
 		// ------------------------------------------------ INIT ------------------------------------------------
 		// members - private
@@ -176,6 +183,12 @@ class Table extends PluginDropdownFree {
 		this.selectionService = new TableSelectionService(this);
 		this.styleService = new TableStyleService(this, { pluginOptions, controller_table });
 
+		/**
+		 * @description Multi-cell composition fill service — `null` unless the `table.compositionFill` option is on.
+		 * @type {?TableCompositionFillService}
+		 */
+		this.compositionFillService = pluginOptions.compositionFill === true ? new TableCompositionFillService(this) : null;
+
 		// init
 		this.$.menu.initDropdownTarget(Table, menu);
 		this.$.eventManager.addEvent(commandArea, 'mousemove', this.#OnMouseMoveTablePicker.bind(this));
@@ -193,6 +206,23 @@ class Table extends PluginDropdownFree {
 
 	#initState() {
 		Object.assign(this.state, Constants.INITIAL_STATE);
+	}
+
+	/**
+	 * @override
+	 * @description Called once after the editor finishes initializing.
+	 */
+	init() {
+		this.compositionFillService?.init();
+	}
+
+	/**
+	 * @override
+	 * @description Releases the composition fill session before teardown.
+	 */
+	_destroy() {
+		this.compositionFillService?.destroy();
+		this.compositionFillService = null;
 	}
 
 	/**
@@ -485,6 +515,9 @@ class Table extends PluginDropdownFree {
 	 * @type {SunEditor.Hook.Event.OnMouseDown}
 	 */
 	onMouseDown({ event }) {
+		// a live composition fill freezes the current selection — drag/shift re-selection must not move it
+		if (this.compositionFillService?.isActive()) return;
+
 		this.setState('ref', null);
 		this.setState('selectedCell', null);
 		this.handleService.hide();
@@ -539,6 +572,10 @@ class Table extends PluginDropdownFree {
 	 * @type {SunEditor.Hook.Event.OnKeyDown}
 	 */
 	onKeyDown({ event, range, line }) {
+		// during a composition fill, keys (incl. Shift) must not alter the frozen selection —
+		// Escape is handled by the fill service's own listener.
+		if (this.compositionFillService?.isActive()) return;
+
 		this.setState('ref', null);
 
 		const keyCode = event.code;
@@ -661,6 +698,9 @@ class Table extends PluginDropdownFree {
 	 * @type {SunEditor.Hook.Controller.Action}
 	 */
 	controllerAction(target) {
+		// no merge/split/row/column/reorder commands while a composition fill is unconfirmed
+		if (this.compositionFillService?.isActive()) return;
+
 		const command = target.getAttribute('data-command');
 		if (!command) return;
 

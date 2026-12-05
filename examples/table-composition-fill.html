@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>SunEditor — 表格多格同文填充 (table.compositionFill)</title>
+	<link rel="stylesheet" href="../src/assets/suneditor.css" />
+	<link rel="stylesheet" href="../src/assets/suneditor-contents.css" />
+	<style>
+		body { font-family: sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; }
+		.panel { margin: 12px 0; }
+		button { padding: 6px 14px; margin-right: 8px; cursor: pointer; }
+		.hint { color: #666; font-size: 14px; line-height: 1.7; }
+		.hint code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; }
+		#log { background: #fafafa; border: 1px solid #ddd; padding: 8px 12px; min-height: 1.4em; font-size: 14px; }
+	</style>
+</head>
+<body>
+	<h1>表格多格同文填充 <code>table.compositionFill</code></h1>
+	<p class="hint">
+		用法：在表格里<strong>拖选（或 Shift 点选）至少两个单元格</strong>，然后直接用中文输入法输入。
+		预编辑只出现在选区的活动端格子里，确认一次（空格/回车上屏）就把同一段文字填进所有选中的格子，
+		并作为<strong>一步</strong>进入撤销历史。Esc、失焦或空提交都会取消并还原活动格。
+	</p>
+	<p class="hint">
+		没有中文输入法也可以点「模拟输入法填充」：它会向编辑器派发真实的
+		<code>compositionstart/update/end</code> 事件，走同一条代码路径。
+	</p>
+	<div class="panel">
+		<button id="fill">模拟输入法填充「你好世界」</button>
+		<button id="undo">撤销 (undo)</button>
+		<button id="redo">重做 (redo)</button>
+	</div>
+	<div id="log">—</div>
+	<textarea id="editor">
+		<table>
+			<tbody>
+				<tr><td><div>甲</div></td><td><div>乙</div></td><td><div>丙</div></td></tr>
+				<tr><td><div>子</div></td><td><div>丑</div></td><td><div>寅</div></td></tr>
+				<tr><td><div>一</div></td><td><div>二</div></td><td><div>三</div></td></tr>
+			</tbody>
+		</table>
+		<p>表格外的普通段落。</p>
+	</textarea>
+	<p class="hint">
+		注意：本页直接引用 <code>../src/suneditor.js</code>（ES 模块源码），需要通过能够解析
+		无扩展名导入的开发服务器打开（例如上游项目的 webpack dev server）；直接用
+		<code>file://</code> 打开会因浏览器模块解析限制而无法加载。
+	</p>
+
+	<script type="module">
+		import suneditor, { plugins } from '../src/suneditor.js';
+
+		const log = (msg) => { document.getElementById('log').textContent = msg; };
+
+		const editor = suneditor.create(document.getElementById('editor'), {
+			plugins: [plugins.table],
+			buttonList: [['undo', 'redo', 'table']],
+			height: '260px',
+			table: { compositionFill: true },
+		});
+
+		const $ = editor.$;
+		const ww = () => $.frameContext.get('wysiwyg');
+		const table = () => $.plugins.table;
+
+		// 选中前两行的前两个格子（2x2 矩形），演示多格填充
+		function selectRectangle() {
+			const tds = ww().querySelectorAll('td');
+			const fixed = tds[0];
+			const active = tds[4];
+			table().selectionService.initCellSelection(fixed);
+			table().setState('selectedCell', active);
+			table().selectionService.setMultiCells(fixed, active);
+			table().setState('selectedCells', [...ww().querySelectorAll('.se-selected-table-cell')]);
+			$.selection.setRange(fixed.firstElementChild, 0, fixed.firstElementChild, 0);
+		}
+
+		function compEvent(type, data) {
+			const e = new CompositionEvent(type, { bubbles: true, data });
+			return e;
+		}
+
+		document.getElementById('fill').addEventListener('click', () => {
+			selectRectangle();
+			const text = '你好世界';
+			ww().dispatchEvent(compEvent('compositionstart', ''));
+			ww().dispatchEvent(compEvent('compositionupdate', text.slice(0, 2)));
+			ww().dispatchEvent(compEvent('compositionupdate', text));
+			ww().dispatchEvent(compEvent('compositionend', text));
+			log('已填充 4 个格子 —— 点「撤销」可以一步还原全部格子和选区。');
+		});
+
+		document.getElementById('undo').addEventListener('click', () => {
+			$.history.undo();
+			log('undo：所有格子的原内容和开始时的选区一起恢复。');
+		});
+		document.getElementById('redo').addEventListener('click', () => {
+			$.history.redo();
+			log('redo：填充结果和选区一起恢复。');
+		});
+	</script>
+</body>
+</html>
