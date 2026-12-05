@@ -10,10 +10,15 @@
 
 #include <math.h>
 #include <istream>
+#include <stdexcept>
 
 #include "Random.hpp"
 #include "RayTracer.hpp"
 #include "Image.hpp"
+
+#ifdef MINILIGHT_DIFFUSION_PRODUCTION
+#include "SurfaceDiffusion.hpp"
+#endif
 
 #include "Camera.hpp"
 
@@ -120,6 +125,56 @@ void Camera::getFrame
             viewPosition_m, sampleDirection, random ) );
 
          // add radiance to image
+         image_o.addToPixel( static_cast<int32>(x), static_cast<int32>(y),
+            radiance );
+      }
+   }
+}
+
+
+void Camera::getFrame
+(
+   const Scene&            scene,
+   const Random&           random,
+   Image&                  image_o,
+   const SurfaceDiffusion& diffusion,
+   const int               maxDepth
+) const
+{
+#ifdef MINILIGHT_DIFFUSION_PRODUCTION
+   if( !diffusion.isBoundTo( scene ) )
+   {
+      throw std::invalid_argument(
+         "Camera::getFrame diffusion is bound to another scene" );
+   }
+#endif
+
+   const RayTracer rayTracer( scene, diffusion, maxDepth );
+
+   const real64 width  = static_cast<real64>(image_o.getWidth());
+   const real64 height = static_cast<real64>(image_o.getHeight());
+
+   // step through image pixels, sampling them
+   for( real64 y = height;  y-- > 0.0; )
+   {
+      for( real64 x = width;  x-- > 0.0; )
+      {
+         // make sample ray direction, stratified by pixels
+         Vector3f sampleDirection;
+         {
+            const real64 xF = ((x + random.getReal64()) * 2.0 / width ) - 1.0;
+            const real64 yF = ((y + random.getReal64()) * 2.0 / height) - 1.0;
+
+            const Vector3f offset( (right_m * xF) +
+               (up_m * yF * (height / width)) );
+
+            sampleDirection = (viewDirection_m +
+               (offset * ::tan(viewAngle_m * 0.5))).unitize();
+         }
+
+         const Vector3f radiance( rayTracer.getRadiance(
+            viewPosition_m, sampleDirection, random ) );
+
          image_o.addToPixel( static_cast<int32>(x), static_cast<int32>(y),
             radiance );
       }

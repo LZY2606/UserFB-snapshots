@@ -67,6 +67,14 @@ public:
            int32 getWidth()                                               const;
            int32 getHeight()                                              const;
 
+           /**
+            * Accumulated linear radiance divided by iterations.
+            * Throws out_of_range for bad coordinates or iterations < 1.
+            */
+           Vector3f getLinearPixel( int32 x,
+                                    int32 y,
+                                    int32 iterations )                   const;
+
            void  getFormatted( std::ostream& out,
                                int32         iteration )                  const;
 

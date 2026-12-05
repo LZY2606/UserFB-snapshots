@@ -12,6 +12,7 @@
 #define Scene_h
 
 
+#include <cstddef>
 #include <iosfwd>
 #include <vector>
 
@@ -68,6 +69,9 @@ public:
                                 Vector3f&        position_o,
                                 const Triangle*& id_o )                   const;
            int32    getEmittersCount()                                    const;
+
+           const Triangle& getTriangle( std::size_t index )               const;
+           std::size_t     getTriangleCount()                             const;
 
            Vector3f getDefaultEmission( const Vector3f& backDirection )   const;
 

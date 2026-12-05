@@ -60,6 +60,74 @@ See the translation-specific readmes for installation and build information.
 * Octree spatial index
 * Pin-hole 'lens'
 * Ward linear tone-mapping
+* Non-local surface-diffusion materials (see below)
+
+
+
+
+### Non-local surface diffusion ###
+
+The optional `SurfaceDiffusion` / `DiffusionOperator` refinement adds a
+non-local diffuse material in which light spreads along the connectivity of a
+triangle mesh, not through image-space blurring or a Euclidean-distance kernel.
+
+Model and scope:
+
+* A `DiffusionConfig` names a group of Scene triangles (original face numbers,
+  input order), a finite non-negative `length`, an `albedo` in [0,1] per
+  channel, and a `rowCapacity` >= 1. Groups are disjoint; each is built once
+  and copies its inputs, so the configuration vectors may be released
+  afterwards. The bound `Scene` must outlive the `SurfaceDiffusion`.
+* Faces couple only through a complete shared edge: the two triangles must
+  contain exactly the same two vertices (exact coordinates, with -0.0 equal to
+  +0.0) and must traverse that undirected edge in opposite directions. The
+  conductance of a shared edge is `w = edgeLength / |centerI - centerJ|`.
+  Spatially adjacent but unconnected faces never couple; partially overlapping
+  edges do not couple; a shared edge traversed the same way, or shared by three
+  or more faces, is rejected at construction. Open boundary edges carry zero
+  flux, so light never leaks across them.
+* With `A_i` the world area of face `i`, `M` the diagonal area mass matrix, `L`
+  the shared-edge conductance Laplacian, and `B = M + length^2 L`, the transport
+  operator is `F = B^-1 M`. Its rows hold the exit-face probabilities, and the
+  area kernel `K(i,j) = F(i,j)/A_j` satisfies `K(i,j) = K(j,i)` and
+  `sum_j K(i,j) A_j = 1`. `length = 0` collapses to `F = I`. Responses are
+  solved sparsely (preconditioned conjugate gradients) with at most
+  `rowCapacity` cached rows per group; a full dense inverse is never formed.
+* In rendering, a ray that reaches a group face selects an exit face by the
+  row probabilities, samples an area-uniform point on it, then continues with a
+  cosine-weighted direction on the same topological side of the exit. One
+  non-local move plus that exit continuation is one material event. The exit's
+  own direct emitter sample and its continuation together estimate the exit's
+  diffuse radiance; the group albedo is applied once (the original per-face
+  reflectivity is not multiplied again). The camera's first hit keeps its full
+  local emission, an exit never adds local emission, sky is never suppressed,
+  and occlusion uses the original `SpatialIndex` (the exit's own face is
+  ignored for its outward shadow ray, but other faces, the entry face and
+  folded geometry can occlude). Position moves inside a group do not by
+  themselves trace an occlusion line.
+
+API range:
+
+* `RayTracer(const Scene&, const SurfaceDiffusion&, int maxDepth)` and
+  `Camera::getFrame(const Scene&, const Random&, Image&, const SurfaceDiffusion&,
+  int maxDepth)` are the finite-scattering entry points. `maxDepth` is 0..12 and
+  counts remaining material scattering events; 0 keeps only the current
+  emission or sky and scatters nothing. These modes are finite depth (no
+  Russian roulette) and require the `SurfaceDiffusion` and `Scene` to be bound
+  to the same object.
+* `SurfaceDiffusion::row`, `sample`, `kernel`, `albedo` and `stats` report the
+  copied configuration, exit sampling, area kernel, group albedo, and sparse
+  counts. `sample(entry,select,u,v)` uses fixed samples and never consumes
+  `Random`; it returns an exit entry index, an area-uniform point, and the full
+  area density `probability(exit)/area(exit)` (equal to `kernel`).
+* The original `Scene` spatial index, emitter sampling, `RayTracer` and
+  `Camera` interfaces are unchanged. Without a diffusion object they behave
+  exactly as before (unbounded roulette path tracing); the default random
+  stream, model format, and tone mapping are unchanged.
+
+`examples/diffusion_preview.cpp` renders a folded connected ribbon through
+`Camera::getFrame` with the diffusion overload and writes `diffusion.ppm` into
+the directory given as its first argument.
 
 
 

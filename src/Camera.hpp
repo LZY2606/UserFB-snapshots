@@ -60,6 +60,17 @@ public:
                            const Random&,
                            Image& )                                       const;
 
+           /**
+            * Render with a bound SurfaceDiffusion and a finite scattering
+            * depth (0..12). Throws invalid_argument for illegal depth or a
+            * diffusion object bound to another Scene.
+            */
+           void  getFrame( const Scene&,
+                           const Random&,
+                           Image&,
+                           const SurfaceDiffusion&,
+                           int maxDepth )                                 const;
+
 
 /// constants ------------------------------------------------------------------
    static  real64 VIEW_ANGLE_MIN();

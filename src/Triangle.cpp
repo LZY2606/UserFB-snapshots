@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <istream>
+#include <stdexcept>
 
 #include "Random.hpp"
 
@@ -176,6 +177,20 @@ real64 Triangle::getArea() const
    const Vector3f pa2( (vertexs_m[1] - vertexs_m[0]).cross(
       vertexs_m[2] - vertexs_m[1] ) );
    return ::sqrt( pa2.dot(pa2) ) * 0.5;
+}
+
+
+Vector3f Triangle::getVertex
+(
+   const std::size_t index
+) const
+{
+   if( index >= 3 )
+   {
+      throw std::out_of_range( "Triangle::getVertex index" );
+   }
+
+   return vertexs_m[ index ];
 }
 
 

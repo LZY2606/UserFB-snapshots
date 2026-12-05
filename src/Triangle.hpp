@@ -12,6 +12,7 @@
 #define Triangle_h
 
 
+#include <cstddef>
 #include <iosfwd>
 
 #include "Vector3f.hpp"
@@ -67,6 +68,9 @@ public:
            Vector3f getNormal()                                           const;
            Vector3f getTangent()                                          const;
            real64   getArea()                                             const;
+
+           // original vertex access, throws std::out_of_range for index > 2
+           Vector3f getVertex( std::size_t )                              const;
 
            Vector3f getReflectivity()                                     const;
            Vector3f getEmitivity()                                        const;
