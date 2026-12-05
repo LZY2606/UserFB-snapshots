@@ -20,6 +20,6 @@ export async function run({model,check}){
  check(slice.openStart,1,'original slice immutable');
  const cut=doc.slice(1,2,true);check(cut.openStart,1,'real extraction records open parent');
  check(cut.content.textBetween(0,cut.content.size),'甲','source text retained');
- check(typeof doc.planPaste,'undefined','no integrated planning or provenance API');
+ check(typeof doc.planPaste,'function','integrated planning API is available while strict replace stays unchanged');
  console.log('BASELINE_PASTE_OK assertions=12; existing local fill is not target planning');
 }

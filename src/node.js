@@ -3,6 +3,7 @@ import {Mark} from "./mark"
 import {Slice, replace} from "./replace"
 import {ResolvedPos} from "./resolvedpos"
 import {compareDeep} from "./comparedeep"
+import {planPaste} from "./pasteplan"
 
 const emptyAttrs = Object.create(null)
 
@@ -180,6 +181,20 @@ export class Node {
   // [`ReplaceError`](#model.ReplaceError) is thrown.
   replace(from, to, slice) {
     return replace(this.resolve(from), this.resolve(to), slice)
+  }
+
+  // :: (number, number, Slice) → Object
+  // Plan a repairing paste of `slice` over the range `from`..`to`.
+  // Unlike [`replace`](#model.Node.replace), this is allowed to close
+  // open shells with schema default nodes, wrap contiguous top-level
+  // nodes, split textblocks and their ancestors, and join matching open
+  // shells onto host ancestors. It never mutates this document or the
+  // slice. On success it returns
+  // `{status: "ready", doc, inserted, map, repairs, replacement}`; when
+  // the schema cannot express the result it returns
+  // `{status: "unplaceable", reason}`.
+  planPaste(from, to, slice) {
+    return planPaste(this, from, to, slice)
   }
 
   // :: (number) → ?Node

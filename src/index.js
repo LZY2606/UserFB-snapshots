@@ -3,6 +3,7 @@ export {ResolvedPos, NodeRange} from "./resolvedpos"
 export {Fragment} from "./fragment"
 export {Slice, ReplaceError} from "./replace"
 export {Mark} from "./mark"
+export {planPaste} from "./pasteplan"
 
 export {Schema, NodeType, MarkType} from "./schema"
 export {ContentMatch} from "./content"
