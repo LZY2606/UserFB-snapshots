@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>linkify-element · 跨内联节点链接模式演示</title>
+	<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+	<header class="page-header">
+		<h1>linkify-element：跨内联节点识别链接</h1>
+		<p class="subtitle">
+			富文本里的网址可能被 <code>&lt;strong&gt;</code>、拼写检查标记等拆成多个文本节点，
+			例如 <code>https://exa&lt;strong&gt;mple&lt;/strong&gt;.org/path</code>。
+			新的<strong>跨内联节点模式</strong>会先拼接普通内联节点的文本再识别 token，
+			把整个范围变成一个可点击链接，同时保留 <code>strong</code> 等原元素对象及其事件监听，
+			全程不使用 <code>innerHTML</code> 整体重写。
+		</p>
+	</header>
+
+	<section class="controls" aria-label="模式切换">
+		<div class="button-group" role="group" aria-label="选择模式">
+			<button id="btn-node" type="button" class="btn btn-mode" aria-pressed="false">
+				模式一：逐文本节点（原有）
+			</button>
+			<button id="btn-cross" type="button" class="btn btn-mode btn-primary" aria-pressed="true">
+				模式二：跨内联节点（新增）
+			</button>
+		</div>
+		<div class="button-group">
+			<button id="btn-undo" type="button" class="btn btn-undo" disabled>撤销 Cross（undo）</button>
+			<button id="btn-reset" type="button" class="btn btn-ghost">重置示例</button>
+		</div>
+	</section>
+
+	<p id="status" class="status" role="status" aria-live="polite">正在初始化…</p>
+
+	<main class="layout">
+		<section class="panel sample-panel">
+			<h2>同一段富文本</h2>
+			<p class="panel-hint">两种模式都从同一份原始 HTML 模板运行；切换模式会先重置示例。</p>
+
+			<!-- 原始富文本模板：每次重置都克隆它，保证两种模式输入完全一致 -->
+			<template id="sample-template">
+				<div class="rich-doc">
+					<p class="rich-line">
+						请访问 <span class="url-prefix">演示地址：</span>https://exa<strong
+							id="demo-strong"
+							class="format-strong"
+							title="我是原来的 strong 元素，我的 click 监听在链接化后仍然有效"
+						>mple</strong>.org/path 查看完整示例，
+						也可以试试 https://exa<em class="format-em">mple</em>.com/search?q=linkify&amp;lang=zh ，参数会完整拼接。
+					</p>
+					<p class="rich-line boundary-line">
+						边界对照：完整网址 https://example.org/standalone 不受影响；
+						<code class="inline-code">https://code.example</code> 是 code 边界，
+						不会与外侧文本拼接。<br>
+						第二行由 &lt;br&gt; 分隔：https://example.net/after-br
+					</p>
+					<p class="rich-line">
+						点击高亮的 <strong id="demo-strong-2" class="format-strong">mple</strong>
+						（它是第二个被拆分网址里的 strong 同类元素）计数：
+						<span id="strong-hits" class="hit-count">0</span> 次
+					</p>
+				</div>
+			</template>
+
+			<div id="sample-host" class="sample-host" data-mode="cross"></div>
+
+			<div class="snapshot-bar">
+				<button id="btn-dom-snapshot" type="button" class="btn btn-ghost btn-small">刷新 DOM 快照</button>
+				<span class="panel-hint">快照仅用于展示结构（以文本转义输出，不是库的渲染方式）。</span>
+			</div>
+			<pre id="dom-view" class="dom-view" aria-label="sample-host HTML snapshot"></pre>
+		</section>
+
+		<aside class="panel info-panel">
+			<h2>本次识别到的链接</h2>
+			<ol id="link-list" class="link-list">
+				<li class="link-empty">尚未运行</li>
+			</ol>
+
+			<h2>拼接中断规则</h2>
+			<ul class="rule-list">
+				<li>块边界（<code>p / div / h1–h6 / li / table …</code> 及计算为 block 的元素）</li>
+				<li><code>&lt;br&gt;</code> 等换行/分隔节点</li>
+				<li>已有 <code>&lt;a&gt;</code>（不嵌套、不改动）</li>
+				<li><code>&lt;code&gt;</code>、<code>&lt;script&gt;</code></li>
+				<li><code>contenteditable="false"</code></li>
+				<li>配置项 <code>ignoreTags</code> / <code>ignoreClasses</code> 命中的节点</li>
+			</ul>
+
+			<h2>撤销</h2>
+			<p class="panel-hint">
+				跨节点模式返回句柄 <code>{ links, undo() }</code>。
+				<kbd>undo()</kbd> 只移除本次创建的锚点、把原始文本节点与内联元素按原次序放回；
+				句柄存活期间外部新增的节点或属性不会被覆盖。重复运行不会产生嵌套链接。
+			</p>
+		</aside>
+	</main>
+
+	<footer class="page-footer">
+		<p>
+			实现：<code>packages/linkify-element/src/linkify-element.mjs</code>
+			（<code>linkifyElementCross</code> / <code>opts.mode = 'cross-inline'</code>）。
+			本页使用由源码打包的 <code>demo/vendor/linkify-element.bundle.js</code>，可直接以 file:// 打开。
+		</p>
+	</footer>
+
+	<script src="./vendor/linkify-element.bundle.js"></script>
+	<script src="./app.js"></script>
+</body>
+</html>
