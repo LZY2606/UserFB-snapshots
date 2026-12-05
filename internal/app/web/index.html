@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离线发布包 · 编辑与导出</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --panel:#fff; --line:#d9dee7; --ink:#18202c; --muted:#64748b; --accent:#2563eb; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --paused:#7c3aed; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1520; --panel:#161e2b; --line:#2a3546; --ink:#e6edf7; --muted:#93a4bb; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --paused:#c4b5fd; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:16px; align-items:baseline; }
+  header h1 { font-size:17px; margin:0; }
+  header .sub { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns: 250px minmax(420px,1fr) 380px; gap:0; min-height:calc(100vh - 55px); }
+  aside { border-right:1px solid var(--line); padding:14px; overflow:auto; }
+  .editor { padding:16px 20px; overflow:auto; }
+  .tasks { border-left:1px solid var(--line); padding:14px; overflow:auto; background:var(--panel); }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  .doc-item { padding:8px 10px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
+  .doc-item:hover { background:var(--bg); }
+  .doc-item.active { background:var(--bg); border-color:var(--line); }
+  .doc-item .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .doc-item .meta { color:var(--muted); font-size:11px; }
+  input, textarea, button, select { font:inherit; }
+  input[type=text], textarea { width:100%; border:1px solid var(--line); border-radius:6px; padding:7px 9px; background:var(--panel); color:var(--ink); }
+  textarea { min-height:120px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
+  button { border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; min-width:0; }
+  .card { border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:12px; margin-bottom:12px; }
+  .page { border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:12px; background:var(--panel); }
+  .page .head { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .page .pid { font-family:ui-monospace,monospace; color:var(--muted); font-size:11px; }
+  .att { display:flex; align-items:center; gap:8px; padding:5px 0; border-top:1px dashed var(--line); font-size:12.5px; }
+  .att .fn { font-family:ui-monospace,monospace; color:var(--muted); font-size:11px; }
+  .muted { color:var(--muted); }
+  .small { font-size:12px; }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:4px; }
+  .badge.running { color:var(--accent); border-color:var(--accent); }
+  .badge.done { color:var(--ok); border-color:var(--ok); }
+  .badge.paused { color:var(--paused); border-color:var(--paused); }
+  .badge.canceled,.badge.interrupted,.badge.failed { color:var(--bad); border-color:var(--bad); }
+  .badge.pending { color:var(--muted); }
+  .task { border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:10px; background:var(--bg); }
+  .task.blocked { border-color:var(--paused); }
+  .task.done { border-color:var(--ok); }
+  .phase-track { display:flex; gap:4px; margin:8px 0; }
+  .phase { flex:1; border:1px solid var(--line); border-radius:6px; padding:3px 4px; font-size:10.5px; text-align:center; color:var(--muted); overflow:hidden; }
+  .phase.running { border-color:var(--accent); color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  .phase.done { border-color:var(--ok); color:var(--ok); }
+  .phase.paused { border-color:var(--paused); color:var(--paused); background:color-mix(in srgb, var(--paused) 12%, transparent); }
+  .phase.canceled,.phase.interrupted,.phase.failed { border-color:var(--bad); color:var(--bad); }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; word-break:break-all; }
+  .toast { position:fixed; right:18px; bottom:18px; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--accent); padding:10px 14px; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.12); max-width:420px; font-size:12.5px; display:none; white-space:pre-wrap; }
+  .toast.show { display:block; }
+  .pause-opts { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .empty { color:var(--muted); font-size:12px; padding:8px 0; }
+  .spacer { height:6px; }
+  label.chk { display:flex; gap:6px; align-items:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>离线发布包</h1>
+  <span class="sub">编辑文档 → 快照 → 收集 / 打包 / 发布（原子改名提交）</span>
+  <span class="grow"></span>
+  <span id="conn" class="muted small">连接中…</span>
+</header>
+<main>
+  <aside>
+    <h2>文档</h2>
+    <div id="docList"></div>
+    <div class="spacer"></div>
+    <div class="row">
+      <input id="newDocName" type="text" placeholder="新文档名称" class="grow">
+      <button id="newDocBtn">新建</button>
+    </div>
+    <div class="spacer"></div>
+    <div id="taskHint" class="small muted">导出任务在右侧实时显示；刷新页面会自动接回。</div>
+  </aside>
+
+  <section class="editor" id="editor">
+    <div class="empty">选择或新建一个文档。</div>
+  </section>
+
+  <aside class="tasks">
+    <h2>导出任务</h2>
+    <div id="taskList"></div>
+    <div id="taskDetail"></div>
+  </aside>
+</main>
+<div id="toast" class="toast"></div>
+
+<script src="/app.js" defer></script>
+</body>
+</html>
