@@ -1,0 +1,15 @@
+CASE syntax sp_slice_types_3_and_8 checks=6
+CASE syntax sp_poc_type0 checks=3
+CASE syntax sp_unsupported_rejected checks=10
+GROUP syntax cases=3 checks=19 COMPLETE
+CASE switching all_partitions_residuals checks=3
+CASE switching skip_intra_pcm_in_slice checks=3
+CASE switching deblock_multislice_state checks=3
+CASE switching fractional_motion_halfpel checks=3
+GROUP switching cases=4 checks=12 COMPLETE
+CASE reference primary_secondary_converge checks=13
+CASE reference multi_ref_reorder checks=5
+CASE reference two_instances_interleaved checks=15
+CASE reference baseline_starter_compat checks=1546
+GROUP reference cases=4 checks=1579 COMPLETE
+TARGET_COMPLETE cases=11

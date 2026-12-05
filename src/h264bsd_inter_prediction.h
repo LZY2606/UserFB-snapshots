@@ -53,5 +53,11 @@
 u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
     dpbStorage_t *dpb, u32 mbNum, image_t *image, u8 *data);
 
+/* Motion compensation only: fills the 384-byte MB prediction buffer
+ * (256 luma + 64 Cb + 64 Cr) without writing anything to the image.
+ * Used by the SP clause 8.6 synthesis path. */
+u32 h264bsdInterPredictSamples(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
+    dpbStorage_t *dpb, u32 mbNum, image_t *image, u8 *data);
+
 #endif /* #ifdef H264SWDEC_INTER_PREDICTION_H */
 

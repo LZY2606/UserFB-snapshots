@@ -131,12 +131,25 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
     if (tmp != HANTRO_OK)
         return(tmp);
     pSliceHeader->sliceType = value;
-    /* slice type has to be either I or P slice. P slice is not allowed when
-     * current NAL unit is an IDR NAL unit or num_ref_frames is 0 */
-    if ( !IS_I_SLICE(pSliceHeader->sliceType) &&
-         ( !IS_P_SLICE(pSliceHeader->sliceType) ||
-           IS_IDR_NAL_UNIT(pNalUnit) ||
-           !pSeqParamSet->numRefFrames ) )
+    /* Supported slice types are I (2/7), P (0/5) and SP (3/8). B (1/6),
+     * SI (4/9) and any other value are rejected: the decoder has no B/SI
+     * or weighted prediction path. P/SP slices are not allowed in IDR
+     * NAL units and require at least one reference frame. */
+    if (IS_I_SLICE(pSliceHeader->sliceType))
+    {
+        /* I slices (2/7) are legal in both IDR and non-IDR NAL units */
+    }
+    else if (IS_P_SLICE(pSliceHeader->sliceType) ||
+             IS_SP_SLICE(pSliceHeader->sliceType))
+    {
+        if (IS_IDR_NAL_UNIT(pNalUnit) ||
+            !pSeqParamSet->numRefFrames)
+        {
+            EPRINT("slice_type");
+            return(HANTRO_NOK);
+        }
+    }
+    else
     {
         EPRINT("slice_type");
         return(HANTRO_NOK);
@@ -256,7 +269,8 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         }
     }
 
-    if (IS_P_SLICE(pSliceHeader->sliceType))
+    if (IS_P_SLICE(pSliceHeader->sliceType) ||
+        IS_SP_SLICE(pSliceHeader->sliceType))
     {
         tmp = h264bsdGetBits(pStrmData, 1);
         if (tmp == END_OF_STREAM)
@@ -289,7 +303,8 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         }
     }
 
-    if (IS_P_SLICE(pSliceHeader->sliceType))
+    if (IS_P_SLICE(pSliceHeader->sliceType) ||
+        IS_SP_SLICE(pSliceHeader->sliceType))
     {
         tmp = RefPicListReordering(pStrmData,
             &pSliceHeader->refPicListReordering,
@@ -318,6 +333,31 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
     {
         EPRINT("slice_qp_delta");
         return(HANTRO_NOK);
+    }
+
+    /* SP slices carry the switching flag and the switching quantization
+     * parameter Qs (H.264 7.3.3). Qs is independent of the normal slice
+     * QP used for deblocking and the branch-B residual dequantization.
+     * The state is part of this freshly memset slice header, so it can
+     * never leak across slices. */
+    if (IS_SP_SLICE(pSliceHeader->sliceType))
+    {
+        tmp = h264bsdGetBits(pStrmData, 1);
+        if (tmp == END_OF_STREAM)
+            return(HANTRO_NOK);
+        pSliceHeader->spForSwitchFlag = tmp;
+
+        tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);
+        if (tmp != HANTRO_OK)
+            return(tmp);
+        pSliceHeader->sliceQsDelta = itmp;
+        itmp += (i32)pPicParamSet->picInitQs;
+        if ( (itmp < 0) || (itmp > 51) )
+        {
+            EPRINT("slice_qs_delta");
+            return(HANTRO_NOK);
+        }
+        pSliceHeader->qsY = (u32)itmp;
     }
 
     if (pPicParamSet->deblockingFilterControlPresentFlag)

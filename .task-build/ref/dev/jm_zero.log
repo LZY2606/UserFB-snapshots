@@ -1,0 +1,45 @@
+Setting Default Parameters...
+Parsing Configfile decoder.cfg
+
+******************************************************
+*               Decoder Parameters                   *
+******************************************************
+Parameter InputFile = dev_zero.264
+Parameter OutputFile = jm_zero.yuv
+Parameter RefFile = test_rec.yuv
+Parameter WriteUV = 1
+Parameter FileFormat = 0
+Parameter RefOffset = 0
+Parameter POCScale = 2
+Parameter DisplayDecParams = 1
+Parameter ConcealMode = 0
+Parameter RefPOCGap = 2
+Parameter POCGap = 2
+Parameter Silent = 0
+Parameter IntraProfileDeblocking = 1
+Parameter DecFrmNum = 0
+Parameter DecodeAllLayers = 0
+Parameter DPBPLUS0 = 1
+Parameter DPBPLUS1 = 0
+******************************************************
+----------------------------- JM 19.0 (FRExt) -----------------------------
+ Input reference file                   : test_rec.yuv does not exist 
+                                          SNR values are not available
+Warning: zero_byte shall exist
+Warning: zero_byte shall exist
+POC must = frame# or field# for SNRs to be correct
+--------------------------------------------------------------------------
+  Frame          POC  Pic#   QP    SnrY     SnrU     SnrV   Y:U:V Time(ms)
+--------------------------------------------------------------------------
+warning: zero_byte shall exist
+00000(IDR)        0     0    26                             4:2:0       2
+00001(SP )        2     1    26                             4:2:0       0
+-------------------- Average SNR all frames ------------------------------
+ SNR Y(dB)           :  0.00
+ SNR U(dB)           :  0.00
+ SNR V(dB)           :  0.00
+ Total decoding time : 0.002 sec (1000.000 fps)[2 frm/2 ms]
+--------------------------------------------------------------------------
+ Exit JM 19 (FRExt) decoder, ver 19.0 
+ Output status file                     : log.dec 
+2 frames are decoded.

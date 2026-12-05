@@ -46,7 +46,10 @@
 
 enum {
     P_SLICE = 0,
-    I_SLICE = 2
+    B_SLICE = 1,
+    I_SLICE = 2,
+    SP_SLICE = 3,
+    SI_SLICE = 4
 };
 
 enum {NO_LONG_TERM_FRAME_INDICES = 0xFFFF};
@@ -55,7 +58,11 @@ enum {NO_LONG_TERM_FRAME_INDICES = 0xFFFF};
 #define IS_P_SLICE(sliceType) (((sliceType) == P_SLICE) || \
     ((sliceType) == P_SLICE + 5))
 
-/* macro to determine if slice is an intra slice, sliceTypes 2 and 7 */
+/* macro to determine if slice is an SP (switching P) slice, types 3 and 8 */
+#define IS_SP_SLICE(sliceType) (((sliceType) == SP_SLICE) || \
+    ((sliceType) == SP_SLICE + 5))
+
+/* macro to determine if slice is an I slice, sliceTypes 2 and 7 */
 #define IS_I_SLICE(sliceType) (((sliceType) == I_SLICE) || \
     ((sliceType) == I_SLICE + 5))
 
@@ -120,6 +127,10 @@ typedef struct
     u32 numRefIdxActiveOverrideFlag;
     u32 numRefIdxL0Active;
     i32 sliceQpDelta;
+    /* SP slice switching state, reset per slice header */
+    u32 spForSwitchFlag;
+    i32 sliceQsDelta;
+    u32 qsY;
     u32 disableDeblockingFilterIdc;
     i32 sliceAlphaC0Offset;
     i32 sliceBetaOffset;

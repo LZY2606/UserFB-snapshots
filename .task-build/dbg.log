@@ -1,0 +1,19 @@
+ERROR: entropy_coding_mode_flag
+ERROR: PIC_PARAM_SET
+ERROR: slice_type
+ERROR: SLICE_HEADER
+ERROR: slice_type
+ERROR: SLICE_HEADER
+ERROR: ACCESS UNIT BOUNDARY CHECK
+ERROR: slice_qs_delta
+ERROR: SLICE_HEADER
+ERROR: Reordering
+FAIL /Users/lzy/pro/UserFB/workspace/Z20057/attempts/20261205T160017898482Z/repo/tests/sp_switch_cases.c:2158 decode_stream(sbB.d, sbB.n, 0, 0, &flB) == 0
+CASE syntax sp_slice_types_3_and_8 checks=6
+CASE syntax sp_poc_type0 checks=3
+CASE syntax sp_unsupported_rejected checks=10
+GROUP syntax cases=3 checks=19 COMPLETE
+CASE switching all_partitions_residuals checks=3
+CASE switching skip_intra_pcm_in_slice checks=3
+CASE switching deblock_multislice_state checks=3
+GROUP switching cases=3 checks=9 COMPLETE

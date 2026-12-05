@@ -37,6 +37,7 @@
 #include "h264bsd_slice_data.h"
 #include "h264bsd_util.h"
 #include "h264bsd_vlc.h"
+#include <stdio.h>
 
 /*------------------------------------------------------------------------------
     2. External compiler flags
@@ -184,7 +185,9 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
 
         tmp = h264bsdDecodeMacroblock(pStorage->mb + currMbAddr, mbLayer,
             currImage, pStorage->dpb, &qpY, currMbAddr,
-            pStorage->activePps->constrainedIntraPredFlag, data);
+            pStorage->activePps->constrainedIntraPredFlag, data,
+            IS_SP_SLICE(pSliceHeader->sliceType) ? HANTRO_TRUE : HANTRO_FALSE,
+            pSliceHeader->qsY, pSliceHeader->spForSwitchFlag);
         if (tmp != HANTRO_OK)
         {
             EPRINT("MACRO_BLOCK");
@@ -269,6 +272,8 @@ void SetMbParams(mbStorage_t *pMb, sliceHeader_t *pSlice, u32 sliceId,
     pMb->filterOffsetA = tmp2;
     pMb->filterOffsetB = tmp3;
     pMb->chromaQpIndexOffset = chromaQpIndexOffset;
+    /* SP state is slice local and is re-asserted for every MB of the slice */
+    pMb->spSlice = IS_SP_SLICE(pSlice->sliceType) ? HANTRO_TRUE : HANTRO_FALSE;
 
 }
 

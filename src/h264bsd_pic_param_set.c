@@ -298,6 +298,7 @@ u32 h264bsdDecodePicParamSet(strmData_t *pStrmData, picParamSet_t *pPicParamSet)
         EPRINT("pic_init_qs_minus26");
         return(HANTRO_NOK);
     }
+    pPicParamSet->picInitQs = (u32)(itmp + 26);
 
     tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);
     if (tmp != HANTRO_OK)

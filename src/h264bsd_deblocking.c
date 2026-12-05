@@ -1374,6 +1374,36 @@ u32 GetBoundaryStrengths(mbStorage_t *mb, bS_t *bS, u32 flags)
             nonZeroBs = HANTRO_TRUE;
     }
 
+    /* Progressive SP pictures use a fixed boundary strength rule for the
+     * macroblocks covered by the SP slice: macroblock-grid outer edges
+     * get bS=4 and the internal 4x4 edges get bS=3. The slice filter
+     * disable rules (GetMbFilteringFlags / FILTER_* flags) still gate
+     * which edges exist, and the thresholds below keep using the normal
+     * per-MB QP rather than Qs. Ordinary I/P strength derivation above
+     * is unchanged. */
+    if (mb->spSlice)
+    {
+        if (flags & FILTER_TOP_EDGE)
+        {
+            bS[0].top = bS[1].top = bS[2].top = bS[3].top = 4;
+            nonZeroBs = HANTRO_TRUE;
+        }
+        if (flags & FILTER_LEFT_EDGE)
+        {
+            bS[0].left = bS[4].left = bS[8].left = bS[12].left = 4;
+            nonZeroBs = HANTRO_TRUE;
+        }
+        bS[4].top  = bS[5].top  = bS[6].top  = bS[7].top  =
+        bS[8].top  = bS[9].top  = bS[10].top = bS[11].top =
+        bS[12].top = bS[13].top = bS[14].top = bS[15].top = 3;
+
+        bS[1].left  = bS[2].left  = bS[3].left  =
+        bS[5].left  = bS[6].left  = bS[7].left  =
+        bS[9].left  = bS[10].left = bS[11].left =
+        bS[13].left = bS[14].left = bS[15].left = 3;
+        nonZeroBs = HANTRO_TRUE;
+    }
+
     return(nonZeroBs);
 
 }

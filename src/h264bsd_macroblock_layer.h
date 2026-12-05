@@ -182,6 +182,9 @@ typedef struct mbStorage
     struct mbStorage *mbB;
     struct mbStorage *mbC;
     struct mbStorage *mbD;
+    /* non-zero when the macroblock belongs to an SP slice; drives the
+     * SP-specific deblocking boundary strength rule */
+    u32 spSlice;
 } mbStorage_t;
 
 /*------------------------------------------------------------------------------
@@ -199,7 +202,8 @@ subMbPartMode_e h264bsdSubMbPartMode(subMbType_e subMbType);
 
 u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
     image_t *currImage, dpbStorage_t *dpb, i32 *qpY, u32 mbNum,
-    u32 constrainedIntraPredFlag, u8* data);
+    u32 constrainedIntraPredFlag, u8* data,
+    u32 spSlice, u32 qsY, u32 spForSwitchFlag);
 
 u32 h264bsdPredModeIntra16x16(mbType_e mbType);
 

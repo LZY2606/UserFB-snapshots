@@ -54,6 +54,7 @@
 #include "h264bsd_transform.h"
 #include "h264bsd_intra_prediction.h"
 #include "h264bsd_inter_prediction.h"
+#include "h264bsd_sp.h"
 
 #ifdef H264DEC_OMXDL
 #include "omxtypes.h"
@@ -964,7 +965,8 @@ u32 h264bsdPredModeIntra16x16(mbType_e mbType)
 
 u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
     image_t *currImage, dpbStorage_t *dpb, i32 *qpY, u32 mbNum,
-    u32 constrainedIntraPredFlag, u8* data)
+    u32 constrainedIntraPredFlag, u8* data,
+    u32 spSlice, u32 qsY, u32 spForSwitchFlag)
 {
 
 /* Variables */
@@ -1093,8 +1095,16 @@ u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             tmp = ProcessChromaResidual(pMb, data, &pSrc);
 
 #else
-            tmp = ProcessResidual(pMb, pMbLayer->residual.level,
-                pMbLayer->residual.coeffMap);
+            /* SP inter macroblocks keep the raw CAVLC levels for the
+             * clause 8.6 switching synthesis in h264bsd_sp.c; running the
+             * normal QP dequant/transform here would overwrite them. */
+            tmp = HANTRO_OK;
+            if (!(spSlice &&
+                  h264bsdMbPartPredMode(mbType) == PRED_MODE_INTER))
+            {
+                tmp = ProcessResidual(pMb, pMbLayer->residual.level,
+                    pMbLayer->residual.coeffMap);
+            }
 #endif
             if (tmp != HANTRO_OK)
                 return (tmp);
@@ -1112,6 +1122,32 @@ u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
 
         h264bsdWriteMacroblock(currImage, data);
 #else
+        /* SP slice inter MBs (including P_Skip and every partition /
+         * sub-partition): motion compensation produces the prediction
+         * first, then h264bsd_sp.c performs the clause 8.6 switching
+         * synthesis in the transform/quantization domain with Qs. The
+         * reconstructed MB is written straight into the current image and
+         * the MB then enters the DPB through the normal picture path. */
+        if (spSlice &&
+            h264bsdMbPartPredMode(mbType) == PRED_MODE_INTER)
+        {
+            if (pMb->decoded > 1)
+                return HANTRO_OK;
+
+            tmp = h264bsdInterPredictSamples(pMb, pMbLayer, dpb, mbNum,
+                currImage, data);
+            if (tmp != HANTRO_OK)
+                return (tmp);
+
+            tmp = h264bsdSpReconstructInterMb(pMb, pMbLayer,
+                pMb->qpY, qsY, spForSwitchFlag, data);
+            if (tmp != HANTRO_OK)
+                return (tmp);
+
+            h264bsdWriteMacroblock(currImage, data);
+            return HANTRO_OK;
+        }
+
         if (h264bsdMbPartPredMode(mbType) != PRED_MODE_INTER)
         {
             tmp = h264bsdIntraPrediction(pMb, pMbLayer, currImage, mbNum,

@@ -61,6 +61,8 @@ typedef struct
     u32 *sliceGroupId;
     u32 numRefIdxL0Active;
     u32 picInitQp;
+    /* pic_init_qs_minus26, used by SP/SI slice switching quantization */
+    u32 picInitQs;
     i32 chromaQpIndexOffset;
     u32 deblockingFilterControlPresentFlag;
     u32 constrainedIntraPredFlag;

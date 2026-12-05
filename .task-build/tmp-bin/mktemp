@@ -1,0 +1,10 @@
+#!/bin/bash
+if [ "$#" -eq 0 ]; then
+  d="/Users/lzy/pro/UserFB/workspace/Z20057/attempts/20261205T160017898482Z/repo/.task-build/tmp"
+  mkdir -p "$d"
+  f="$d/log.$$.$RANDOM"
+  : > "$f"
+  printf '%s\n' "$f"
+else
+  exec /usr/bin/mktemp "$@"
+fi
