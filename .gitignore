@@ -1,0 +1,10 @@
+# 构建产物
+/lrlab
+/lrlab-server
+/bin/
+*.test
+*.out
+
+# 本地缓存与编辑器
+.cache/
+.DS_Store

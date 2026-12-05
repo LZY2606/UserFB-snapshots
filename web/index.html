@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LR 状态合并实验室 · 规范 LR(1) → LALR</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">LR</span>
+    <div>
+      <h1>LR 状态合并实验室</h1>
+      <p class="subtitle">看清「文法本身有歧义（LR(1) 原表冲突）」与「LR(0) 核合并造出冲突（LALR 新增）」的区别</p>
+    </div>
+  </div>
+  <div class="topbar-meta">
+    <span class="pill">Go 本地服务</span>
+    <span class="pill">原生 JS · 无解析生成器</span>
+    <span class="pill" id="serverPill">API 就绪</span>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ============ 输入区 ============ -->
+  <section class="panel input-panel" id="inputPanel">
+    <div class="input-head">
+      <label for="exampleSelect" class="field-label">内置文法 / 材料样例</label>
+      <select id="exampleSelect"></select>
+      <button id="buildBtn" class="btn btn-primary">构建 LR(1) 与 LALR 表</button>
+    </div>
+    <p class="example-desc" id="exampleDesc"></p>
+    <div class="grid-2">
+      <div>
+        <label class="field-label" for="grammarInput">文法 JSON（terminals / nonterminals 显式互斥声明；空 rhs <code>[]</code> 表示 ε；EOF <code>$</code> 系统保留）</label>
+        <textarea id="grammarInput" spellcheck="false" autocapitalize="off"></textarea>
+      </div>
+      <div>
+        <label class="field-label" for="tokensInput">token 序列（JSON 数组，如 <code>["a","c","d"]</code>；留空为 <code>[]</code>）</label>
+        <input id="tokensInput" type="text" spellcheck="false" placeholder='["a","c","d"]'>
+        <div class="input-actions">
+          <button id="formatBtn" class="btn btn-ghost" type="button">格式化 JSON</button>
+          <span id="buildStatus" class="build-status"></span>
+        </div>
+        <div id="formError" class="error-box hidden"></div>
+        <div id="tokenWarn" class="warn-box hidden"></div>
+        <div class="identity-note">
+          <strong>身份规则：</strong>项目身份 = 产生式 ID + 点位置 + 前瞻；状态身份 = 排序后的项目集合；
+          LALR 核只取「点不在最左」的项目并额外保留增强开始项目。页面所有选择都按<strong>身份键</strong>恢复，
+          绝不按旧状态编号绑定。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 摘要条 ============ -->
+  <section id="summaryBar" class="summary-bar hidden"></section>
+  <div id="incompleteBanner" class="banner banner-danger hidden"></div>
+
+  <!-- ============ 标签页 ============ -->
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="conflicts">冲突总览（三类清单）</button>
+    <button class="tab" data-tab="lr1">规范 LR(1) 项目集 / 表</button>
+    <button class="tab" data-tab="lalr">LALR 合并溯源 / 表</button>
+    <button class="tab" data-tab="parse">逐步解析回放</button>
+  </nav>
+
+  <!-- ============ 冲突总览 ============ -->
+  <section class="tab-panel" id="tab-conflicts">
+    <div class="conflict-columns">
+      <article class="conflict-group" id="group-lr1-sr">
+        <header class="group-head kind-sr">
+          <h2>① LR(1) 原有 · 移进/归约</h2>
+          <span class="count-badge" id="cnt-lr1-sr">0</span>
+        </header>
+        <p class="group-note">规范表同一格中候选动作本来就共存：文法不是 LR(1)（通常意味着二义或需要更多前瞻）。</p>
+        <div class="conflict-list" id="list-lr1-sr"></div>
+      </article>
+      <article class="conflict-group" id="group-lr1-rr">
+        <header class="group-head kind-rr">
+          <h2>② LR(1) 原有 · 归约/归约</h2>
+          <span class="count-badge" id="cnt-lr1-rr">0</span>
+        </header>
+        <p class="group-note">两个不同产生式在同一 LR(1) 格都可归约，属于文法/规范表层面的冲突。</p>
+        <div class="conflict-list" id="list-lr1-rr"></div>
+      </article>
+      <article class="conflict-group group-new" id="group-merge-new">
+        <header class="group-head kind-new">
+          <h2>③ 仅 LALR 合并后出现</h2>
+          <span class="count-badge" id="cnt-merge-new">0</span>
+        </header>
+        <p class="group-note">动作对从未在任何一个贡献原 LR(1) 状态的同一格共存，是 LR(0) 核合并把前瞻并到一起后新引入的。</p>
+        <div class="conflict-list" id="list-merge-new"></div>
+      </article>
+    </div>
+    <div class="panel guide-panel">
+      <h3>怎样用两张表 + 回放核对「合并陷阱」结论</h3>
+      <ol class="guide-steps">
+        <li>选择内置示例 <strong>① 合并陷阱</strong>（即 <code>materials/grammar.json</code>）并构建：摘要显示 LR(1) 冲突为 0，LALR 多出 2 个新增归约/归约（d、e 格）。</li>
+        <li>打开 <strong>规范 LR(1)</strong> 页：两个含 <code>A→c·</code> / <code>B→c·</code> 的状态各自只在一个前瞻格有归约——例如一个状态的 d 格只有 <code>A→c</code>，另一个状态的 d 格只有 <code>B→c</code>。</li>
+        <li>打开 <strong>LALR 合并</strong> 页：合并组 <code>L6 ← I6 + I9</code> 的核同为 <code>{A→c·, B→c·}</code>；合并后 d 格同时有 <code>A→c</code> 与 <code>B→c</code> 两个候选。点格可看到每个合并前瞻的来源原状态与产生式。</li>
+        <li>到 <strong>逐步解析回放</strong>，选 LALR 表、token <code>["a","c","d"]</code> 开始：解析停在 d 格，必须人工选候选；选 <code>A→c</code>（对应 a A d）可接受，选 <code>B→c</code> 会在后续 d 格报错。切到 LR(1) 表同一输入则无冲突、一路接受。</li>
+      </ol>
+      <p class="hint">系统不实现任何默认优先级（不按产生式顺序、不按移进优先）；冲突格永远列出全部候选并暂停。</p>
+    </div>
+  </section>
+
+  <!-- ============ LR1 ============ -->
+  <section class="tab-panel hidden" id="tab-lr1">
+    <div class="state-browser">
+      <aside class="state-list" id="lr1StateList"></aside>
+      <div class="state-detail" id="lr1StateDetail"></div>
+    </div>
+    <div class="panel table-panel">
+      <div class="table-head">
+        <h3>规范 LR(1) ACTION 表（每格保留候选集合）</h3>
+        <div class="legend">
+          <span class="chip act-shift">移进</span>
+          <span class="chip act-reduce">归约</span>
+          <span class="chip act-accept">接受</span>
+          <span class="cell-legend cell-sr">移进/归约</span>
+          <span class="cell-legend cell-rr">归约/归约</span>
+        </div>
+      </div>
+      <div class="table-wrap" id="lr1ActionTable"></div>
+      <div class="cell-inspector" id="lr1CellInspector"></div>
+    </div>
+    <div class="panel table-panel">
+      <h3>规范 LR(1) GOTO 表</h3>
+      <div class="table-wrap" id="lr1GotoTable"></div>
+    </div>
+  </section>
+
+  <!-- ============ LALR ============ -->
+  <section class="tab-panel hidden" id="tab-lalr">
+    <div class="panel merge-map-panel">
+      <h3>LR(0) 核合并映射（LALR 状态 → 贡献的 LR(1) 原状态）</h3>
+      <div class="merge-map" id="mergeMap"></div>
+    </div>
+    <div class="state-browser">
+      <aside class="state-list" id="lalrStateList"></aside>
+      <div class="state-detail" id="lalrStateDetail"></div>
+    </div>
+    <div class="panel table-panel">
+      <div class="table-head">
+        <h3>LALR ACTION 表（合并后前瞻；冲突按动作对标注 原有/新增）</h3>
+        <div class="legend">
+          <span class="chip act-shift">移进</span>
+          <span class="chip act-reduce">归约</span>
+          <span class="badge-tag tag-original">原有对</span>
+          <span class="badge-tag tag-new">合并新增对</span>
+        </div>
+      </div>
+      <div class="table-wrap" id="lalrActionTable"></div>
+      <div class="cell-inspector" id="lalrCellInspector"></div>
+    </div>
+    <div class="panel table-panel">
+      <h3>LALR GOTO 表（移进目标已先映射到合并后状态）</h3>
+      <div class="table-wrap" id="lalrGotoTable"></div>
+    </div>
+  </section>
+
+  <!-- ============ 解析 ============ -->
+  <section class="tab-panel hidden" id="tab-parse">
+    <div class="panel parse-controls">
+      <div class="control-row">
+        <label class="field-label" for="parseMode">解析使用的表</label>
+        <select id="parseMode">
+          <option value="lalr">LALR（LR(0) 核合并后）</option>
+          <option value="lr1">规范 LR(1)</option>
+        </select>
+        <button id="parseStartBtn" class="btn btn-primary">开始解析</button>
+        <button id="parseStepBtn" class="btn" disabled>下一步 ▶</button>
+        <button id="parseAutoBtn" class="btn" disabled>自动步进</button>
+        <button id="parseResetBtn" class="btn btn-ghost" disabled>重置会话</button>
+        <label class="speed-label">间隔 <input id="speedInput" type="number" min="80" step="80" value="650"> ms</label>
+        <span id="parseStatus" class="parse-status"></span>
+      </div>
+      <p class="hint">「下一步」每次只执行一个动作；遇到多候选格会停下，在下方候选卡中显式选择后继续。已记忆的选择按格身份键恢复并预选中，但仍需你点击应用——不会替你偷偷选第一个。</p>
+    </div>
+
+    <div class="parse-board">
+      <div class="panel stack-panel">
+        <h4>解析栈（底 → 顶：状态 / 符号）</h4>
+        <div id="stackView" class="stack-view">
+          <span class="muted">尚未开始解析</span>
+        </div>
+      </div>
+      <div class="panel io-panel">
+        <h4>剩余 token</h4>
+        <div id="remainingView" class="token-row"></div>
+        <h4>当前前瞻</h4>
+        <div id="lookaheadView" class="lookahead"></div>
+        <h4>实际动作</h4>
+        <div id="lastActionView" class="last-action"><span class="muted">—</span></div>
+      </div>
+    </div>
+
+    <div id="conflictPanel" class="conflict-panel hidden"></div>
+
+    <div class="panel table-panel">
+      <h4>解析回放记录</h4>
+      <div class="table-wrap log-wrap">
+        <table class="log-table" id="stepLogTable">
+          <thead><tr><th>#</th><th>动作类型</th><th>说明</th><th>栈顶状态</th><th>剩余</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel choice-memory-panel">
+      <span id="choiceMemoryText">已记忆 0 个冲突格的候选选择（按项目集身份保存在浏览器 localStorage）。</span>
+      <button id="clearChoicesBtn" class="btn btn-ghost btn-small" type="button">清除记忆的选择</button>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>lrlab · Go 标准库实现构表与解析，原生 JS 渲染 · 不调用任何解析生成器</span>
+  <span>启动：<code>go run .</code> 后打开 <code>http://127.0.0.1:8787</code></span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
