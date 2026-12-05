@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+name=${0##*/}
+case "$name" in
+ cc|clang|gcc) real=$TASK_REVIEW_CC ;;
+ *) real=$TASK_REVIEW_CXX ;;
+esac
+attach=false
+for arg in "$@"; do
+  if [[ "$arg" == "$TASK_REVIEW_TARGET" || "$arg" == "$TASK_REVIEW_ROOT/$TASK_REVIEW_TARGET" ]]; then attach=true; fi
+done
+if "$attach"; then
+  exec "$real" "$@" -I"$TASK_REVIEW_ROOT" "$TASK_REVIEW_ROOT/task_review/driver.c"
+fi
+exec "$real" "$@"
