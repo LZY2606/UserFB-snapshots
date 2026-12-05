@@ -90,6 +90,7 @@ private:
     void OutputStruct(int indent, HLSLStruct* structure);
     void OutputBuffer(int indent, HLSLBuffer* buffer);
     void OutputFunction(int indent, HLSLFunction* function);
+    void OutputOutArgumentEntryWrapper(HLSLFunction* entryFunction, const char* shaderClassName);
     void OutputExpression(HLSLExpression* expression, HLSLExpression* parentExpression);
     void OutputTypedExpression(const HLSLType& type, HLSLExpression* expression, HLSLExpression* parentExpression);
     bool NeedsCast(const HLSLType & target, const HLSLType & source);
@@ -126,8 +127,10 @@ private:
 
     ClassArgument * m_firstClassArgument;
     ClassArgument * m_lastClassArgument;
-    
+
     HLSLFunction *  m_currentFunction;
+
+    SampleMaskInfo  m_sampleMask;
 };
 
 } // M4

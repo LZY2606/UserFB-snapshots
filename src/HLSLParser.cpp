@@ -2576,9 +2576,6 @@ bool HLSLParser::ParseExpressionList(int endToken, bool allowEmptyEnd, HLSLExpre
 
 bool HLSLParser::ParseArgumentList(HLSLArgument*& firstArgument, int& numArguments, int& numOutputArguments)
 {
-    const char* fileName = GetFileName();
-    int         line     = GetLineNumber();
-        
     HLSLArgument* lastArgument = NULL;
     numArguments = 0;
 
@@ -2593,7 +2590,13 @@ bool HLSLParser::ParseArgumentList(HLSLArgument*& firstArgument, int& numArgumen
             return false;
         }
 
-        HLSLArgument* argument = m_tree->AddNode<HLSLArgument>(fileName, line);
+        // Capture the location of this specific parameter so semantic
+        // diagnostics (e.g. duplicate sample mask declarations) point at
+        // the offending argument rather than the start of the list.
+        const char* argumentFileName = GetFileName();
+        int         argumentLine     = GetLineNumber();
+
+        HLSLArgument* argument = m_tree->AddNode<HLSLArgument>(argumentFileName, argumentLine);
 
         if (Accept(HLSLToken_Uniform))     { argument->modifier = HLSLArgumentModifier_Uniform; }
         else if (Accept(HLSLToken_In))     { argument->modifier = HLSLArgumentModifier_In;      }

@@ -747,6 +747,18 @@ namespace M4
             return false;
         }
 
+        // Validate the sample coverage mask chain (SV_Coverage / SAMPLE_MASK)
+        // before the prepass mutates/translates the semantic annotations.
+        AnalyzeEntrySampleMask(tree, entryFunction, m_target == Target_FragmentShader, &m_sampleMask);
+        if (m_sampleMask.hasDiagnostic)
+        {
+            Error("%s(%d) : %s\n",
+                  m_sampleMask.diagnosticFile != NULL ? m_sampleMask.diagnosticFile : entryName,
+                  m_sampleMask.diagnosticLine,
+                  m_sampleMask.diagnosticMessage);
+            return false;
+        }
+
         Prepass(tree, target, entryFunction);
 
         PrependDeclarations();
@@ -796,6 +808,19 @@ namespace M4
 
         // Generate real entry point, the one called by Metal
         m_writer.WriteLine(0, "");
+
+        // Entries with out/inout parameters are lowered inside the class to a
+        // tuple-returning method. Emit a dedicated attributed Metal output
+        // struct for the fragment entry so out semantics (SV_Coverage,
+        // SV_Depth, SV_Target) keep their attributes.
+        if (entryFunction->numOutputArguments > 0)
+        {
+            OutputOutArgumentEntryWrapper(entryFunction, shaderClassName);
+
+            CleanPrepass();
+            m_tree = NULL;
+            return !m_error;
+        }
 
         // If function return value has a non-color output semantic, declare a temporary struct for the output.
         bool wrapReturnType = false;
@@ -964,6 +989,188 @@ namespace M4
     const char* MSLGenerator::GetResult() const
     {
         return m_writer.GetResult();
+    }
+
+    void MSLGenerator::OutputOutArgumentEntryWrapper(HLSLFunction* entryFunction, const char* shaderClassName)
+    {
+        // OutputFunction lowers an entry with out/inout arguments into a tuple
+        // struct named "<entry>_out<line>" and a renamed method
+        // "<entry>_<line>" that returns it. The tuple fields carry no Metal
+        // attributes, so declare the real fragment output struct here with the
+        // translated semantics and copy the tuple into it.
+        const char* tupleTypeName   = m_tree->AddStringFormat("%s_out%d", entryFunction->name, entryFunction->line);
+        const char* tupleMethod    = m_tree->AddStringFormat("%s_%d", entryFunction->name, entryFunction->line);
+        const char* outputTypeName = m_tree->AddStringFormat("%s_output", m_entryName);
+
+        m_writer.WriteLine(0, "struct %s {", outputTypeName);
+
+        if (entryFunction->returnType.baseType != HLSLBaseType_Void)
+        {
+            m_writer.BeginLine(1, entryFunction->fileName, entryFunction->line);
+            m_writer.Write("%s result", GetTypeName(entryFunction->returnType, /*exactType=*/true));
+            if (entryFunction->sv_semantic != NULL)
+            {
+                m_writer.Write(" [[%s]]", entryFunction->sv_semantic);
+            }
+            m_writer.Write(";");
+            m_writer.EndLine();
+        }
+
+        HLSLArgument* outArgument = entryFunction->argument;
+        while (outArgument != NULL)
+        {
+            if (!outArgument->hidden &&
+                (outArgument->modifier == HLSLArgumentModifier_Out ||
+                 outArgument->modifier == HLSLArgumentModifier_Inout))
+            {
+                m_writer.BeginLine(1, outArgument->fileName, outArgument->line);
+                if (outArgument->type.baseType == HLSLBaseType_UserDefined)
+                {
+                    m_writer.Write("%s::", shaderClassName);
+                }
+                m_writer.Write("%s %s", GetTypeName(outArgument->type, /*exactType=*/true), outArgument->name);
+                if (outArgument->sv_semantic != NULL)
+                {
+                    m_writer.Write(" [[%s]]", outArgument->sv_semantic);
+                }
+                m_writer.Write(";");
+                m_writer.EndLine();
+            }
+            outArgument = outArgument->nextArgument;
+        }
+
+        m_writer.WriteLine(0, "};");
+        m_writer.WriteLine(0, "");
+
+        m_writer.BeginLine(0);
+        m_writer.Write("fragment %s %s(", outputTypeName, m_entryName);
+
+        int argumentCount = 0;
+        HLSLArgument* argument = entryFunction->argument;
+        while (argument != NULL)
+        {
+            // Out arguments are represented by fields of the output struct,
+            // not by parameters of the Metal entry.
+            if (!argument->hidden && argument->modifier != HLSLArgumentModifier_Out)
+            {
+                if (argumentCount > 0)
+                {
+                    m_writer.Write(", ");
+                }
+
+                if (argument->type.baseType == HLSLBaseType_UserDefined)
+                {
+                    m_writer.Write("%s::", shaderClassName);
+                }
+                m_writer.Write("%s %s", GetTypeName(argument->type, /*exactType=*/true), argument->name);
+
+                // @@ IC: We are assuming that the first argument is the 'stage_in'.
+                if (argument->type.baseType == HLSLBaseType_UserDefined && argument == entryFunction->argument)
+                {
+                    m_writer.Write(" [[stage_in]]");
+                }
+                else if (argument->sv_semantic != NULL)
+                {
+                    m_writer.Write(" [[%s]]", argument->sv_semantic);
+                }
+                argumentCount++;
+            }
+            argument = argument->nextArgument;
+        }
+
+        const ClassArgument* currentArg = m_firstClassArgument;
+        if (argumentCount && currentArg != NULL)
+        {
+            m_writer.Write(", ");
+        }
+        while (currentArg != NULL)
+        {
+            if (currentArg->type.addressSpace == HLSLAddressSpace_Constant)
+            {
+                m_writer.Write("constant %s::%s & %s [[%s]]", shaderClassName, currentArg->type.typeName, currentArg->name, currentArg->registerName);
+            }
+            else if (currentArg->type.baseType == HLSLBaseType_UserDefined)
+            {
+                m_writer.Write("%s::%s %s [[%s]]", shaderClassName, currentArg->type.typeName, currentArg->name, currentArg->registerName);
+            }
+            else
+            {
+                m_writer.Write("%s %s [[%s]]", GetTypeName(currentArg->type, /*exactType=*/true), currentArg->name, currentArg->registerName);
+            }
+
+            currentArg = currentArg->nextArg;
+            if (currentArg != NULL)
+            {
+                m_writer.Write(", ");
+            }
+        }
+        m_writer.EndLine(") {");
+
+        // Construct the helper class instance with its texture/buffer arguments.
+        m_writer.BeginLine(1);
+        m_writer.Write("%s %s", shaderClassName, m_entryName);
+
+        currentArg = m_firstClassArgument;
+        if (currentArg != NULL)
+        {
+            m_writer.Write("(");
+            while (currentArg != NULL)
+            {
+                m_writer.Write("%s", currentArg->name);
+                currentArg = currentArg->nextArg;
+                if (currentArg != NULL)
+                {
+                    m_writer.Write(", ");
+                }
+            }
+            m_writer.Write(")");
+        }
+        m_writer.EndLine(";");
+
+        // Call the tuple-returning lowered entry method with the input arguments.
+        m_writer.BeginLine(1);
+        m_writer.Write("%s::%s %s_tuple = %s.%s(",
+                       shaderClassName, tupleTypeName, m_entryName, m_entryName, tupleMethod);
+
+        int numCallArgs = 0;
+        argument = entryFunction->argument;
+        while (argument != NULL)
+        {
+            if (!argument->hidden && argument->modifier != HLSLArgumentModifier_Out)
+            {
+                if (numCallArgs > 0)
+                {
+                    m_writer.Write(", ");
+                }
+                m_writer.Write("%s", argument->name);
+                numCallArgs++;
+            }
+            argument = argument->nextArgument;
+        }
+        m_writer.EndLine(");");
+
+        m_writer.WriteLine(1, "%s output;", outputTypeName);
+
+        if (entryFunction->returnType.baseType != HLSLBaseType_Void)
+        {
+            m_writer.WriteLine(1, "output.result = %s_tuple.__result;", m_entryName);
+        }
+
+        outArgument = entryFunction->argument;
+        while (outArgument != NULL)
+        {
+            if (!outArgument->hidden &&
+                (outArgument->modifier == HLSLArgumentModifier_Out ||
+                 outArgument->modifier == HLSLArgumentModifier_Inout))
+            {
+                m_writer.WriteLine(1, "output.%s = %s_tuple.%s;",
+                                   outArgument->name, m_entryName, outArgument->name);
+            }
+            outArgument = outArgument->nextArgument;
+        }
+
+        m_writer.WriteLine(1, "return output;");
+        m_writer.WriteLine(0, "}");
     }
 
     void MSLGenerator::OutputStaticDeclarations(int indent, HLSLStatement* statement)
@@ -2284,8 +2491,11 @@ namespace M4
             if (String_Equal(semantic, "TARGET_INDEX")) return "render_target_array_index";
             if (String_Equal(semantic, "DST_COLOR")) return "color(0)";
             if (String_Equal(semantic, "SAMPLE_ID")) return "sample_id";
-            //if (String_Equal(semantic, "SAMPLE_MASK")) return "sample_mask";
-            //if (String_Equal(semantic, "SAMPLE_MASK")) return "sample_mask,post_depth_coverage";
+            // Fragment sample coverage mask input (geometry coverage). The
+            // legacy SAMPLE_MASK alias is accepted on the read side too; the
+            // write-side alias below keeps the previously working usage.
+            if (String_Equal(semantic, "SV_Coverage")) return "sample_mask";
+            if (String_Equal(semantic, "SAMPLE_MASK")) return "sample_mask";
         }
 
         return NULL;
@@ -2332,6 +2542,13 @@ namespace M4
             if (String_Equal(semantic, "DEPTH")) return "depth(any)";
             if (String_Equal(semantic, "DEPTH_GT")) return "depth(greater)";
             if (String_Equal(semantic, "DEPTH_LT")) return "depth(less)";
+            // Canonical HLSL10 depth semantics.
+            if (String_Equal(semantic, "SV_Depth")) return "depth(any)";
+            if (String_Equal(semantic, "SV_DepthGreaterEqual")) return "depth(greater)";
+            if (String_Equal(semantic, "SV_DepthLessEqual")) return "depth(less)";
+            // Sample coverage mask output (narrowed by the material alpha).
+            if (String_Equal(semantic, "SV_Coverage")) return "sample_mask";
+            // Legacy alias kept working for existing shaders.
             if (String_Equal(semantic, "SAMPLE_MASK")) return "sample_mask";
         }
 

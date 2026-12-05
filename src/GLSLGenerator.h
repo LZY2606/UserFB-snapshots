@@ -31,6 +31,7 @@ public:
         Version_110, // OpenGL 2.0
         Version_140, // OpenGL 3.1
         Version_150, // OpenGL 3.2
+        Version_400, // OpenGL 4.0 (gl_SampleMaskIn / gl_SampleMask)
         Version_100_ES, // OpenGL ES 2.0
         Version_300_ES, // OpenGL ES 3.0
     };
@@ -130,6 +131,8 @@ private:
     Version             m_version;
     bool                m_versionLegacy;
     Options             m_options;
+
+    SampleMaskInfo      m_sampleMask;
 
     bool                m_outputPosition;
     int                 m_outputTargets;

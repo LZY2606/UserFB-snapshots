@@ -26,6 +26,20 @@ static const HLSLType kUintType(HLSLBaseType_Uint);
 static const HLSLType kIntType(HLSLBaseType_Int);
 static const HLSLType kBoolType(HLSLBaseType_Bool);
 
+static const char* GetGLSLVersionName(GLSLGenerator::Version version)
+{
+    switch (version)
+    {
+    case GLSLGenerator::Version_110:     return "110";
+    case GLSLGenerator::Version_140:     return "140";
+    case GLSLGenerator::Version_150:     return "150";
+    case GLSLGenerator::Version_400:     return "400";
+    case GLSLGenerator::Version_100_ES:  return "100 es";
+    case GLSLGenerator::Version_300_ES:   return "300 es";
+    }
+    return "unknown";
+}
+
 // These are reserved words in GLSL that aren't reserved in HLSL.
 const char* GLSLGenerator::s_reservedWord[] =
     {
@@ -187,6 +201,33 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
         return false;
     }
 
+    // Validate the sample coverage mask chain (SV_Coverage / SAMPLE_MASK):
+    // fragment-only, scalar uint32 and at most one declaration per direction.
+    AnalyzeEntrySampleMask(m_tree, entryFunction, m_target == Target_FragmentShader, &m_sampleMask);
+    if (m_sampleMask.hasDiagnostic)
+    {
+        Error("%s(%d) : %s\n",
+              m_sampleMask.diagnosticFile != NULL ? m_sampleMask.diagnosticFile : m_entryName,
+              m_sampleMask.diagnosticLine,
+              m_sampleMask.diagnosticMessage);
+        return false;
+    }
+
+    // gl_SampleMaskIn/gl_SampleMask are only available in GLSL 4.00+
+    // (desktop). Emit a located diagnostic for older targets instead of
+    // generating code that cannot compile.
+    if (m_sampleMask.present && m_version != Version_400)
+    {
+        const SampleMaskBinding& binding = (m_sampleMask.readCount > 0)
+            ? m_sampleMask.read : m_sampleMask.write;
+        Error("%s(%d) : sample coverage mask (SV_Coverage/SAMPLE_MASK) requires GLSL version 400 or newer "
+              "(current target: #version %s); select it with -glsl-version 400\n",
+              binding.fileName != NULL ? binding.fileName : m_entryName,
+              binding.line,
+              GetGLSLVersionName(m_version));
+        return false;
+    }
+
     if (m_version == Version_110)
     {
         m_writer.WriteLine(0, "#version 110");
@@ -206,6 +247,12 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
     else if (m_version == Version_150)
     {
         m_writer.WriteLine(0, "#version 150");
+    }
+    else if (m_version == Version_400)
+    {
+        // GLSL 4.00 provides gl_SampleMaskIn[]/gl_SampleMask[] for the
+        // sample-level coverage chain.
+        m_writer.WriteLine(0, "#version 400");
     }
     else if (m_version == Version_100_ES)
     {
@@ -1594,6 +1641,17 @@ void GLSLGenerator::OutputAttributes(HLSLFunction* entryFunction)
 void GLSLGenerator::OutputSetOutAttribute(const char* semantic, const char* resultName)
 {
     int outputIndex = -1;
+
+    // The sample mask built-in is a signed int array while the HLSL mask is a
+    // scalar uint. The explicit int() conversion reinterprets the bit pattern,
+    // preserving the top bit (a coverage bit 31 set arrives as a negative int
+    // on the read side and is restored by uint()).
+    if (m_target == Target_FragmentShader && semantic != NULL && IsSampleMaskSemanticName(semantic))
+    {
+        m_writer.WriteLine(1, "gl_SampleMask[0] = int(%s);", resultName);
+        return;
+    }
+
     const char* builtInSemantic = GetBuiltInSemantic(semantic, AttributeModifier_Out, &outputIndex);
     if (builtInSemantic != NULL)
     {
@@ -1670,14 +1728,25 @@ void GLSLGenerator::OutputEntryCaller(HLSLFunction* entryFunction)
                 {
                     if (field->semantic != NULL)
                     {
-                        const char* builtInSemantic = GetBuiltInSemantic(field->semantic, AttributeModifier_In);
-                        if (builtInSemantic)
+                        if (m_target == Target_FragmentShader && IsSampleMaskSemanticName(field->semantic))
                         {
-                            m_writer.WriteLine(1, "%s.%s = %s;", GetSafeIdentifierName(argument->name), GetSafeIdentifierName(field->name), builtInSemantic);
+                            // Explicit signed->unsigned conversion preserves the
+                            // high coverage bit of gl_SampleMaskIn[0].
+                            m_writer.WriteLine(1, "%s.%s = uint(gl_SampleMaskIn[0]);",
+                                               GetSafeIdentifierName(argument->name),
+                                               GetSafeIdentifierName(field->name));
                         }
                         else
                         {
-                            m_writer.WriteLine(1, "%s.%s = %s%s;", GetSafeIdentifierName(argument->name), GetSafeIdentifierName(field->name), m_inAttribPrefix, field->semantic);
+                            const char* builtInSemantic = GetBuiltInSemantic(field->semantic, AttributeModifier_In);
+                            if (builtInSemantic)
+                            {
+                                m_writer.WriteLine(1, "%s.%s = %s;", GetSafeIdentifierName(argument->name), GetSafeIdentifierName(field->name), builtInSemantic);
+                            }
+                            else
+                            {
+                                m_writer.WriteLine(1, "%s.%s = %s%s;", GetSafeIdentifierName(argument->name), GetSafeIdentifierName(field->name), m_inAttribPrefix, field->semantic);
+                            }
                         }
                     }
                     field = field->nextField;
@@ -1685,14 +1754,22 @@ void GLSLGenerator::OutputEntryCaller(HLSLFunction* entryFunction)
             }
             else if (argument->semantic != NULL)
             {
-                const char* builtInSemantic = GetBuiltInSemantic(argument->semantic, AttributeModifier_In);
-                if (builtInSemantic)
+                if (m_target == Target_FragmentShader && IsSampleMaskSemanticName(argument->semantic))
                 {
-                    m_writer.WriteLine(1, "%s = %s;", GetSafeIdentifierName(argument->name), builtInSemantic);
+                    m_writer.WriteLine(1, "%s = uint(gl_SampleMaskIn[0]);",
+                                       GetSafeIdentifierName(argument->name));
                 }
                 else
                 {
-                    m_writer.WriteLine(1, "%s = %s%s;", GetSafeIdentifierName(argument->name), m_inAttribPrefix, argument->semantic);
+                    const char* builtInSemantic = GetBuiltInSemantic(argument->semantic, AttributeModifier_In);
+                    if (builtInSemantic)
+                    {
+                        m_writer.WriteLine(1, "%s = %s;", GetSafeIdentifierName(argument->name), builtInSemantic);
+                    }
+                    else
+                    {
+                        m_writer.WriteLine(1, "%s = %s%s;", GetSafeIdentifierName(argument->name), m_inAttribPrefix, argument->semantic);
+                    }
                 }
             }
         }
@@ -1892,6 +1969,18 @@ const char* GLSLGenerator::GetBuiltInSemantic(const char* semantic, AttributeMod
 
     if (m_target == Target_FragmentShader && modifier == AttributeModifier_In && String_Equal(semantic, "SV_Position"))
         return "gl_FragCoord";
+
+    // Sample coverage mask. These are integer arrays indexed at [0]; the
+    // wrapper emits explicit uint<->int conversions at the use sites so the
+    // unsigned 32-bit mask keeps its top bit. Returning the built-in name
+    // here also suppresses the emission of a plain user varying.
+    if (m_target == Target_FragmentShader && modifier == AttributeModifier_In &&
+        IsSampleMaskSemanticName(semantic))
+        return "gl_SampleMaskIn";
+
+    if (m_target == Target_FragmentShader && modifier == AttributeModifier_Out &&
+        IsSampleMaskSemanticName(semantic))
+        return "gl_SampleMask";
 
     if (m_target == Target_FragmentShader && modifier == AttributeModifier_Out)
     {

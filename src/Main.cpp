@@ -47,7 +47,10 @@ void PrintUsage()
 		<< " -glsl       generate GLSL (default)\n"
 		<< " -hlsl       generate HLSL\n"
 		<< " -legacyhlsl generate legacy HLSL\n"
-		<< " -metal      generate MSL\n";
+		<< " -metal      generate MSL\n"
+		<< " -glsl-version VERSION\n"
+		<< "             GLSL target version: 110, 140 (default), 150, 400,\n"
+		<< "             100es, 300es (400 required for SV_Coverage sample mask)\n";
 }
 
 int main( int argc, char* argv[] )
@@ -60,6 +63,7 @@ int main( int argc, char* argv[] )
 
 	Target target = Target_FragmentShader;
 	Language language = Language_GLSL;
+	GLSLGenerator::Version glslVersion = GLSLGenerator::Version_140;
 
 	for( int argn = 1; argn < argc; ++argn )
 	{
@@ -69,6 +73,28 @@ int main( int argc, char* argv[] )
 		{
 			PrintUsage();
 			return 0;
+		}
+		else if( String_Equal( arg, "-glsl-version" ) )
+		{
+			if( argn + 1 >= argc )
+			{
+				Log_Error( "Missing value for -glsl-version\n" );
+				PrintUsage();
+				return 1;
+			}
+			const char* version = argv[ ++argn ];
+			if( String_Equal( version, "110" ) )            glslVersion = GLSLGenerator::Version_110;
+			else if( String_Equal( version, "140" ) )       glslVersion = GLSLGenerator::Version_140;
+			else if( String_Equal( version, "150" ) )       glslVersion = GLSLGenerator::Version_150;
+			else if( String_Equal( version, "400" ) )       glslVersion = GLSLGenerator::Version_400;
+			else if( String_Equal( version, "100" ) ||
+			         String_Equal( version, "100es" ) )    glslVersion = GLSLGenerator::Version_100_ES;
+			else if( String_Equal( version, "300es" ) )     glslVersion = GLSLGenerator::Version_300_ES;
+			else
+			{
+				Log_Error( "Unsupported GLSL version '%s' (expected 110, 140, 150, 400, 100es, 300es)\n", version );
+				return 1;
+			}
 		}
 		else if( String_Equal( arg, "-fs" ) )
 		{
@@ -134,7 +160,7 @@ int main( int argc, char* argv[] )
 	if (language == Language_GLSL)
 	{
 		GLSLGenerator generator;
-		if (!generator.Generate( &tree, GLSLGenerator::Target(target), GLSLGenerator::Version_140, entryName ))
+		if (!generator.Generate( &tree, GLSLGenerator::Target(target), glslVersion, entryName ))
 		{
 			Log_Error( "Translation failed, aborting\n" );
 			return 1;

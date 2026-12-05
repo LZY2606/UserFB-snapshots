@@ -3,6 +3,9 @@
 
 #include "HLSLTree.h"
 
+#include <stdio.h>
+#include <string.h>
+
 namespace M4
 {
 
@@ -1957,6 +1960,244 @@ struct StatementList {
 void FlattenExpressions(HLSLTree* tree) {
     ExpressionFlattener flattener;
     flattener.FlattenExpressions(tree);
+}
+
+// ===========================================================================
+// Sample coverage mask analysis (SV_Coverage / SAMPLE_MASK)
+// ===========================================================================
+
+SampleMaskInfo::SampleMaskInfo()
+{
+    present             = false;
+    readCount           = 0;
+    writeCount          = 0;
+    hasDiagnostic       = false;
+    diagnosticFile      = NULL;
+    diagnosticLine      = 0;
+    diagnosticMessage[0] = '\0';
+
+    read.direction       = SampleMaskDirection_Read;
+    read.semantic        = NULL;
+    read.ownerName       = NULL;
+    read.fileName        = NULL;
+    read.line            = 0;
+    read.baseType        = HLSLBaseType_Unknown;
+    read.isArray         = false;
+
+    write.direction      = SampleMaskDirection_Write;
+    write.semantic       = NULL;
+    write.ownerName      = NULL;
+    write.fileName       = NULL;
+    write.line           = 0;
+    write.baseType       = HLSLBaseType_Unknown;
+    write.isArray        = false;
+
+    readDuplicate        = read;
+    writeDuplicate       = write;
+}
+
+static const char* SampleMaskTypeName(HLSLBaseType baseType)
+{
+    switch (baseType)
+    {
+    case HLSLBaseType_Void:         return "void";
+    case HLSLBaseType_Float:        return "float";
+    case HLSLBaseType_Float2:       return "float2";
+    case HLSLBaseType_Float3:       return "float3";
+    case HLSLBaseType_Float4:       return "float4";
+    case HLSLBaseType_Half:         return "half";
+    case HLSLBaseType_Half2:        return "half2";
+    case HLSLBaseType_Half3:        return "half3";
+    case HLSLBaseType_Half4:        return "half4";
+    case HLSLBaseType_Bool:         return "bool";
+    case HLSLBaseType_Bool2:        return "bool2";
+    case HLSLBaseType_Bool3:        return "bool3";
+    case HLSLBaseType_Bool4:        return "bool4";
+    case HLSLBaseType_Int:          return "int";
+    case HLSLBaseType_Int2:         return "int2";
+    case HLSLBaseType_Int3:         return "int3";
+    case HLSLBaseType_Int4:         return "int4";
+    case HLSLBaseType_Uint:         return "uint";
+    case HLSLBaseType_Uint2:        return "uint2";
+    case HLSLBaseType_Uint3:        return "uint3";
+    case HLSLBaseType_Uint4:        return "uint4";
+    case HLSLBaseType_UserDefined:  return "struct";
+    default:                        return "unknown";
+    }
+}
+
+static void SetSampleMaskDiagnostic(SampleMaskInfo* info, const SampleMaskBinding& binding, const char* format, ...)
+{
+    if (info->hasDiagnostic)
+        return;
+
+    info->hasDiagnostic  = true;
+    info->diagnosticFile = binding.fileName;
+    info->diagnosticLine = binding.line;
+
+    va_list args;
+    va_start(args, format);
+    vsnprintf(info->diagnosticMessage, sizeof(info->diagnosticMessage), format, args);
+    va_end(args);
+}
+
+static void RegisterSampleMaskBinding(SampleMaskInfo* info, const SampleMaskBinding& binding)
+{
+    info->present = true;
+
+    if (binding.direction == SampleMaskDirection_Read)
+    {
+        if (info->readCount == 0)
+            info->read = binding;
+        else if (info->readCount == 1)
+            info->readDuplicate = binding;
+        ++info->readCount;
+    }
+    else
+    {
+        if (info->writeCount == 0)
+            info->write = binding;
+        else if (info->writeCount == 1)
+            info->writeDuplicate = binding;
+        ++info->writeCount;
+    }
+}
+
+static void CollectSampleMaskStructFields(HLSLTree* tree, const HLSLStruct* structure, SampleMaskDirection direction, SampleMaskInfo* info)
+{
+    if (structure == NULL)
+        return;
+
+    HLSLStructField* field = structure->field;
+    while (field != NULL)
+    {
+        if (field->semantic != NULL && IsSampleMaskSemanticName(field->semantic))
+        {
+            SampleMaskBinding binding;
+            binding.direction = direction;
+            binding.semantic  = field->semantic;
+            binding.ownerName = field->name;
+            binding.fileName  = field->fileName;
+            binding.line      = field->line;
+            binding.baseType  = field->type.baseType;
+            binding.isArray   = field->type.array;
+            RegisterSampleMaskBinding(info, binding);
+        }
+        field = field->nextField;
+    }
+}
+
+void AnalyzeEntrySampleMask(HLSLTree* tree, HLSLFunction* entry, bool fragmentTarget, SampleMaskInfo* info)
+{
+    *info = SampleMaskInfo();
+
+    if (entry == NULL || tree == NULL)
+        return;
+
+    // Parameters: a struct parameter contributes the mask fields of its type;
+    // a scalar parameter carries the semantic directly. Out/inout parameters
+    // are write directions, everything else is a read direction.
+    HLSLArgument* argument = entry->argument;
+    while (argument != NULL)
+    {
+        const bool isWrite = (argument->modifier == HLSLArgumentModifier_Out ||
+                              argument->modifier == HLSLArgumentModifier_Inout);
+        const SampleMaskDirection direction = isWrite ? SampleMaskDirection_Write
+                                                       : SampleMaskDirection_Read;
+
+        if (argument->type.baseType == HLSLBaseType_UserDefined && argument->type.typeName != NULL)
+        {
+            CollectSampleMaskStructFields(tree, tree->FindGlobalStruct(argument->type.typeName), direction, info);
+        }
+        else if (argument->semantic != NULL && IsSampleMaskSemanticName(argument->semantic))
+        {
+            SampleMaskBinding binding;
+            binding.direction = direction;
+            binding.semantic  = argument->semantic;
+            binding.ownerName = argument->name;
+            binding.fileName  = argument->fileName;
+            binding.line      = argument->line;
+            binding.baseType  = argument->type.baseType;
+            binding.isArray   = argument->type.array;
+            RegisterSampleMaskBinding(info, binding);
+        }
+
+        argument = argument->nextArgument;
+    }
+
+    // Return value: a returned struct contributes its fields; a scalar return
+    // semantic is itself a write binding.
+    if (entry->returnType.baseType == HLSLBaseType_UserDefined && entry->returnType.typeName != NULL)
+    {
+        CollectSampleMaskStructFields(tree, tree->FindGlobalStruct(entry->returnType.typeName),
+                                      SampleMaskDirection_Write, info);
+    }
+    else if (entry->semantic != NULL && IsSampleMaskSemanticName(entry->semantic))
+    {
+        SampleMaskBinding binding;
+        binding.direction = SampleMaskDirection_Write;
+        binding.semantic  = entry->semantic;
+        binding.ownerName = entry->name;
+        binding.fileName  = entry->fileName;
+        binding.line      = entry->line;
+        binding.baseType  = entry->returnType.baseType;
+        binding.isArray   = entry->returnType.array;
+        RegisterSampleMaskBinding(info, binding);
+    }
+
+    if (!info->present)
+        return;
+
+    // The sample coverage mask only exists for fragment shaders.
+    if (!fragmentTarget)
+    {
+        const SampleMaskBinding& binding = (info->readCount > 0) ? info->read : info->write;
+        SetSampleMaskDiagnostic(info, binding,
+            "sample coverage mask semantic '%s' is only supported on a fragment shader entry point",
+            binding.semantic);
+        return;
+    }
+
+    // Both masks must be scalar unsigned 32-bit values so the bit pattern of
+    // the built-in mask arrays is preserved through the signed/unsigned casts.
+    const SampleMaskBinding* bindings[2] = { &info->read, &info->write };
+    const int counts[2] = { info->readCount, info->writeCount };
+    for (int i = 0; i < 2; ++i)
+    {
+        if (counts[i] == 0)
+            continue;
+
+        const SampleMaskBinding& binding = *bindings[i];
+        if (binding.baseType != HLSLBaseType_Uint || binding.isArray)
+        {
+            char typeName[64];
+            String_Printf(typeName, sizeof(typeName), "%s%s", SampleMaskTypeName(binding.baseType),
+                          binding.isArray ? "[]" : "");
+            SetSampleMaskDiagnostic(info, binding,
+                "sample mask '%s' with semantic '%s' must be a scalar 32-bit unsigned integer (uint), got '%s'",
+                binding.ownerName != NULL ? binding.ownerName : "?", binding.semantic, typeName);
+            return;
+        }
+    }
+
+    // At most one declaration per direction; point at the duplicate site.
+    if (info->readCount > 1)
+    {
+        SetSampleMaskDiagnostic(info, info->readDuplicate,
+            "duplicate sample mask read declaration '%s' (%s): SV_Coverage input may be declared at most once per entry function",
+            info->readDuplicate.ownerName != NULL ? info->readDuplicate.ownerName : "?",
+            info->readDuplicate.semantic);
+        return;
+    }
+
+    if (info->writeCount > 1)
+    {
+        SetSampleMaskDiagnostic(info, info->writeDuplicate,
+            "duplicate sample mask write declaration '%s' (%s): sample mask output may be declared at most once per entry function",
+            info->writeDuplicate.ownerName != NULL ? info->writeDuplicate.ownerName : "?",
+            info->writeDuplicate.semantic);
+        return;
+    }
 }
 
 } // M4

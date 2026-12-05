@@ -963,7 +963,70 @@ extern void GroupParameters(HLSLTree* tree);
 extern void HideUnusedArguments(HLSLFunction * function);
 extern bool EmulateAlphaTest(HLSLTree* tree, const char* entryName, float alphaRef = 0.5f);
 extern void FlattenExpressions(HLSLTree* tree);
-    
+
+// ===========================================================================
+// Sample coverage mask (SV_Coverage / legacy SAMPLE_MASK) support.
+//
+// The grass-blade fragment chain reads the geometric coverage mask through
+// SV_Coverage, narrows it with the material alpha and writes the resulting
+// mask back through the same semantic (the legacy SAMPLE_MASK alias is kept
+// for the write side). The mask is always a scalar 32-bit unsigned value;
+// the GLSL built-in arrays are signed int, so the generators emit explicit
+// uint<->int conversions that preserve the top bit.
+// ===========================================================================
+
+/** Semantics that refer to the fragment sample coverage mask. */
+inline bool IsSampleMaskSemanticName(const char* semantic)
+{
+    return String_Equal(semantic, "SV_Coverage") ||
+           String_Equal(semantic, "SAMPLE_MASK");
+}
+
+enum SampleMaskDirection
+{
+    SampleMaskDirection_Read  = 0,   // Fragment input: gl_SampleMaskIn / [[sample_mask]] input
+    SampleMaskDirection_Write = 1    // Fragment output: gl_SampleMask / [[sample_mask]] output
+};
+
+/** One declared mask binding on the entry point interface. */
+struct SampleMaskBinding
+{
+    SampleMaskDirection direction;
+    const char*         semantic;    // Semantic text as written in the source.
+    const char*         ownerName;   // Parameter name or struct field name.
+    const char*         fileName;
+    int                 line;
+    HLSLBaseType        baseType;    // Declared type of the scalar/field.
+    bool                isArray;
+};
+
+/** Result of analysing the sample mask declarations of one entry function. */
+struct SampleMaskInfo
+{
+    bool                present;          // At least one mask semantic was found.
+    int                 readCount;       // Declared read-direction bindings.
+    int                 writeCount;       // Declared write-direction bindings.
+    SampleMaskBinding   read;            // First read binding (valid when readCount > 0).
+    SampleMaskBinding   write;           // First write binding (valid when writeCount > 0).
+    SampleMaskBinding   readDuplicate;    // Second read binding (valid when readCount > 1).
+    SampleMaskBinding   writeDuplicate;   // Second write binding (valid when writeCount > 1).
+    bool                hasDiagnostic;
+    const char*         diagnosticFile;
+    int                 diagnosticLine;
+    char                diagnosticMessage[384];
+
+    SampleMaskInfo();
+};
+
+/**
+ * Scans the entry function's parameters and return value (including fields of
+ * referenced input/output structs) for sample mask declarations and validates
+ * the fragment-only target, the uint32 scalar type and the one-declaration
+ * per direction rule. On failure hasDiagnostic is set and the message carries
+ * the source location of the offending declaration.
+ */
+void AnalyzeEntrySampleMask(HLSLTree* tree, HLSLFunction* entry, bool fragmentTarget, SampleMaskInfo* info);
+
 } // M4
 
 #endif
