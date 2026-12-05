@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>固件二进制编辑训练台 · 本地工作副本</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b1220'/%3E%3Cpath d='M8 2.5 13 5v6l-5 2.5L3 11V5z' fill='none' stroke='%2322d3ee' stroke-width='1.2'/%3E%3Ctext x='8' y='10.6' font-size='5.4' text-anchor='middle' fill='%2322d3ee' font-family='monospace'%3EHE%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <path d="M12 2 21 7v10l-9 5-9-5V7z" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M7.5 10.5h9M7.5 14h6" stroke="#67e8f9" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>固件二进制编辑训练台</h1>
+        <p class="tagline">Go 保存用户选入的工作副本 · 十六进制 / ASCII 同步视图 · 仅本地，不连接设备</p>
+      </div>
+    </div>
+    <div class="safety-badge" title="服务只读写会话工作目录，没有任何设备访问代码">
+      <span class="shield-dot"></span> 安全边界：副本隔离 · 无设备访问
+    </div>
+  </header>
+
+  <section class="toolbar" aria-label="编辑工具栏">
+    <div class="tool-group">
+      <button id="btn-open" class="btn primary" type="button">选择文件…</button>
+      <input id="file-input" type="file" hidden>
+      <button id="btn-sample" class="btn" type="button">载入演示样本</button>
+      <button id="btn-large" class="btn ghost" type="button" title="在 Go 端生成恰好 16 MiB 的确定性样本，验证虚拟滚动">16 MiB 压测样本</button>
+    </div>
+    <div class="tool-group">
+      <div class="segmented" role="group" aria-label="编辑模式">
+        <button id="mode-overwrite" class="seg active" type="button" aria-pressed="true">覆盖 Overwrite</button>
+        <button id="mode-insert" class="seg" type="button" aria-pressed="false">插入 Insert</button>
+      </div>
+      <div class="segmented" role="group" aria-label="视图布局">
+        <button id="layout-dual" class="seg active" type="button" aria-pressed="true">双视图</button>
+        <button id="layout-hex" class="seg" type="button" aria-pressed="false">仅 Hex</button>
+        <button id="layout-ascii" class="seg" type="button" aria-pressed="false">仅 ASCII</button>
+      </div>
+    </div>
+    <div class="tool-group">
+      <button id="btn-delete" class="btn danger" type="button" disabled>删除选区 <kbd>Del</kbd></button>
+      <button id="btn-undo" class="btn" type="button" disabled>撤销 <span id="undo-depth" class="badge">0</span> <kbd>Ctrl+Z</kbd></button>
+      <div class="jump">
+        <input id="jump-input" type="text" inputmode="hex" autocomplete="off" spellcheck="false"
+               placeholder="跳转偏移 hex，如 20" aria-label="跳转到十六进制偏移">
+        <button id="btn-jump" class="btn" type="button">跳转</button>
+      </div>
+      <button id="btn-download" class="btn" type="button" disabled>下载工作副本</button>
+      <button id="btn-close" class="btn ghost" type="button" disabled>关闭会话</button>
+    </div>
+  </section>
+
+  <section class="statusbar" aria-live="polite">
+    <span id="session-info" class="status-item">未打开文件</span>
+    <span id="cursor-info" class="status-item mono">光标 —</span>
+    <span id="selection-info" class="status-item mono">选区 —</span>
+    <span id="pending-info" class="status-item pending idle">
+      <span class="pending-dot" aria-hidden="true"></span><span id="pending-text">就绪：载入样本或选择文件后开始</span>
+    </span>
+    <span id="save-info" class="status-item save">Go 工作副本未创建</span>
+  </section>
+
+  <main class="main-area">
+    <section id="landing" class="landing">
+      <div class="landing-card">
+        <h2>安全的固件二进制训练环境</h2>
+        <p>选择你自己的固件副本（不超过 16&nbsp;MiB）。浏览器只展示并编辑这份副本，每次提交都由本机 Go 服务写入独立会话目录的 <code>work.bin</code>；页面与服务均不访问真实设备，也不发起外部网络请求。</p>
+        <div class="landing-actions">
+          <button id="landing-open" class="btn primary big" type="button">选择二进制文件</button>
+          <button id="landing-sample" class="btn big" type="button">载入演示样本</button>
+          <button id="landing-large" class="btn ghost big" type="button">16 MiB 性能样本</button>
+        </div>
+        <ul class="landing-notes">
+          <li>演示样本包含 <code>00</code>、<code>7F</code>、<code>80</code>、<code>FF</code> 以及一个只有 4 字节的不完整末行（<code>0.0\n</code>）。</li>
+          <li>Hex 输入采用半字节事务：第一个数字只显示预览，第二个数字到来才提交一个字节；移动光标、切换视图或模式都会取消未完成半字节，不自动补零。</li>
+          <li>覆盖模式在文件末尾输入完整字节视为追加；支持插入、区间删除与撤销，撤销同时恢复操作前选区。</li>
+          <li>ASCII 视图中不可打印字节显示为点，但每个点都是可点击的真实字节定位格。</li>
+          <li>16&nbsp;MiB 文件按行虚拟渲染，DOM 中只保留视口附近的几十行。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="workspace" class="workspace layout-dual" hidden aria-label="二进制编辑器">
+      <div class="pane hex-pane active-pane" id="hex-pane" data-view="hex">
+        <div class="pane-head">
+          <span class="pane-title">十六进制视图</span>
+          <span class="pane-hint">点击字节定位 · 键入 0–9 / A–F，两位提交一个字节</span>
+        </div>
+        <div class="scroll" id="hex-scroll" tabindex="0" aria-label="十六进制字节视图">
+          <div class="spacer" id="hex-spacer">
+            <div class="rows" id="hex-rows"></div>
+          </div>
+        </div>
+      </div>
+      <div class="pane ascii-pane" id="ascii-pane" data-view="ascii">
+        <div class="pane-head">
+          <span class="pane-title">ASCII 视图</span>
+          <span class="pane-hint">可打印字符直接写入 · 点 = 不可打印，点击点定位原字节</span>
+        </div>
+        <div class="scroll" id="ascii-scroll" tabindex="0" aria-label="ASCII 字符视图">
+          <div class="spacer" id="ascii-spacer">
+            <div class="rows" id="ascii-rows"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="assertive" hidden></div>
+
+  <footer class="footer">
+    <span>安全边界：文件由浏览器显式选入并上传到本机 Go 进程；工作副本保存在 <code>.hexedit-data/sessions/&lt;id&gt;/work.bin</code>（每次提交原子替换）。服务不访问设备、不联网、不执行用户文件。</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

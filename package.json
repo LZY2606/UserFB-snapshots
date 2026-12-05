@@ -1,0 +1,25 @@
+{
+  "name": "firmware-hex-trainer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "固件培训用安全二进制编辑页面：Go 保存工作副本，浏览器提供虚拟滚动的 Hex/ASCII 同步视图",
+  "scripts": {
+    "start": "go run .",
+    "build": "go build -o bin/hexedit .",
+    "test:go": "go test ./...",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check:dom": "node scripts/check-dom-ids.mjs",
+    "check": "node task_support/check-inputs.mjs && node task_support/run-checks.mjs",
+    "checks": "node task_support/run-checks.mjs",
+    "sample": "go run ./cmd/mksample",
+    "demo:api": "bash scripts/demo.sh",
+    "browser-demo": "node test/browser-demo.mjs",
+    "cdp-smoke": "node scripts/cdp-smoke.mjs",
+    "checks:mock": "node scripts/mock-checks-selftest.mjs",
+    "checks:dom-shim": "node scripts/app-shim-selftest.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

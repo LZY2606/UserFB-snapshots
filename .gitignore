@@ -1,0 +1,16 @@
+# Go build artifacts
+/bin/
+/hexedit
+*.test
+
+# Local Go working-copy data (sessions created while running the app)
+/.hexedit-data/
+/data/
+
+# Node / browser automation
+/node_modules/
+/.pw-browsers/
+
+# OS / editor
+.DS_Store
+*.swp
