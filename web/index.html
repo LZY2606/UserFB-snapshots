@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>借用图路径敏感检查器 · Borrow Graph Lab</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="34" height="34">
+          <circle cx="9" cy="16" r="6" class="bm-owner"/>
+          <circle cx="24" cy="9" r="4.5" class="bm-mut"/>
+          <circle cx="24" cy="23" r="4.5" class="bm-shared"/>
+          <path d="M14 13 L20 10 M14 19 L20 22" class="bm-edge"/>
+        </svg>
+      </div>
+      <div>
+        <h1>借用图路径敏感检查器</h1>
+        <p class="subtitle">内存安全课程演示 · 对象明明还活着，为什么某条访问也可能不合法</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <label class="picker">课堂示例
+        <select id="exampleSelect" aria-label="选择示例"></select>
+      </label>
+      <button id="checkBtn" class="btn primary" type="button">
+        <span class="btn-icon">▶</span> 运行检查
+      </button>
+      <a class="btn ghost" id="healthLink" href="/healthz" target="_blank" rel="noopener">服务健康</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ================= Editor ================= -->
+    <section class="panel editor-panel" aria-label="指令编辑">
+      <div class="panel-head">
+        <h2>① 指令编辑</h2>
+        <span id="parseStatus" class="parse-status" role="status"></span>
+      </div>
+
+      <div class="editor-wrap">
+        <div class="gutter" id="gutter" aria-hidden="true"></div>
+        <textarea id="dslInput" spellcheck="false" autocapitalize="off" autocomplete="off"
+          aria-label="借用图指令 DSL 编辑器"></textarea>
+      </div>
+      <div id="parseErrors" class="parse-errors" hidden></div>
+
+      <div class="editor-toolbar">
+        <button id="formatBtn" class="btn small" type="button">规范化缩进</button>
+        <button id="resetExampleBtn" class="btn small" type="button">还原当前示例</button>
+        <span class="hint">DSL 在浏览器内解析为材料 JSON AST，再交给 Go 检查服务；不解析 C/Rust，不执行本机代码。</span>
+      </div>
+
+      <details class="grammar">
+        <summary>语言语法与规则（材料定义的小型借用图语言）</summary>
+        <div class="grammar-body">
+          <table class="grammar-table">
+            <thead><tr><th>指令</th><th>含义</th></tr></thead>
+            <tbody>
+              <tr><td><code>own A</code></td><td>建立独立资源与同名所有者 A</td></tr>
+              <tr><td><code>shared A as r</code></td><td>从所有者或引用 A 取得共享引用 r（可多个共存）</td></tr>
+              <tr><td><code>mut A as p</code></td><td>取得独占引用 p；排斥其他根借用</td></tr>
+              <tr><td><code>shared p as c</code> / <code>mut p as c</code></td><td>重借用：从引用产生子引用，形成借用链</td></tr>
+              <tr><td><code>read r</code> / <code>write r</code></td><td>通过名称访问；共享引用只读</td></tr>
+              <tr><td><code>end r</code></td><td>结束引用；有活跃子引用时禁止</td></tr>
+              <tr><td><code>move A as B</code></td><td>转移所有权到未绑定目标名 B；有借用时禁止</td></tr>
+              <tr><td><code>if b</code> … <code>else</code> … <code>end</code></td><td>条件为只读布尔开关表达式，支持 <code>not</code> <code>and</code> <code>or</code> 与括号；同一开关多次判断保持关联</td></tr>
+            </tbody>
+          </table>
+          <ul class="rule-list">
+            <li>最多 8 个 flag、150 条指令；只有顺序与 if/not/and/or，无循环无函数。</li>
+            <li>从独占引用产生子引用时父引用冻结；所有子引用结束后恢复。独占引用有任何子引用时，其自身 read/write 都禁止。</li>
+            <li>所有者 read 允许共享借用、不允许活跃独占根借用；所有者 write / move 要求无借用。</li>
+            <li>if 不建立词法作用域：选中分支建立的绑定可用于后续指令；同名活跃绑定不得覆盖，结束后的引用名可重新绑定。</li>
+            <li>非法指令记录诊断后不改变状态，继续该路径。检查全部 flag 取值；诊断给出 <code>false&lt;true</code>、flagID 排序下的最小见证与借用链，并由独立重放器核对。</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <!-- ================= Results ================= -->
+    <section class="panel results-panel" aria-label="检查结果">
+      <div id="staleBanner" class="stale-banner" hidden>
+        <div class="stale-text">
+          <strong>程序已编辑：旧见证已失效。</strong>
+          下方卡片是上一个版本的诊断快照，其见证不能再作用于新指令；请重新运行检查。
+          <button id="verifyStaleBtn" class="btn small warn" type="button">用旧见证重放当前编辑（应被服务端拒绝）</button>
+          <span id="staleVerdict" class="stale-verdict"></span>
+        </div>
+      </div>
+
+      <div id="summaryBar" class="summary-bar">
+        <div class="summary-empty">选择课堂示例或输入指令后点击「运行检查」。检查由 Go 服务 <code>/api/check</code> 完成。</div>
+      </div>
+
+      <div id="diagnostics" class="diagnostics"></div>
+
+      <div class="subpanel">
+        <div class="panel-head">
+          <h2>② 开关取值矩阵</h2>
+          <span id="matrixInfo" class="muted"></span>
+        </div>
+        <div id="flagMatrix" class="flag-matrix"></div>
+      </div>
+
+      <div class="subpanel stepper-panel">
+        <div class="panel-head stepper-head">
+          <h2>③ 单步看冻结与恢复</h2>
+          <div class="step-controls" role="group" aria-label="单步控制">
+            <button id="stepFirst" class="btn small" type="button" title="第一步">⏮</button>
+            <button id="stepPrev" class="btn small" type="button" title="上一步">◀</button>
+            <button id="stepPlay" class="btn small" type="button" title="播放/暂停">▶</button>
+            <button id="stepNext" class="btn small" type="button" title="下一步">▶|</button>
+            <button id="stepLast" class="btn small" type="button" title="最后一步">⏭</button>
+          </div>
+        </div>
+        <input type="range" id="stepRange" min="0" max="0" value="0" aria-label="步骤滑块">
+        <div id="stepInfo" class="step-info">尚未加载轨迹。点击诊断卡片的「单步查看」或上方矩阵中的某个取值。</div>
+        <div id="stepFrame" class="step-frame"></div>
+        <div id="stepNarrative" class="step-narrative"></div>
+        <div id="stepGraph" class="graph"></div>
+        <div id="stepBindings" class="bindings-table-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Go 标准库检查服务 + 原生浏览器页面 · 路径敏感枚举（≤8 flags × 150 指令）· 最小见证按 false&lt;true、flagID 排序生成，独立 replay 包重放核对 · 无在线服务、无第三方依赖</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

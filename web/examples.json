@@ -1,0 +1,103 @@
+[
+  {
+    "id": "normal",
+    "title": "正常共享",
+    "tag": "多共享共存 · 所有者可读",
+    "description": "两个共享引用 r、s 并存；通过 r 和所有者 A 只读都合法；结束 r 后 s 仍可用。对应 materials/cases.json 的 normal。",
+    "dsl": "# 正常共享：多个共享引用可共存，所有者仍可只读\nown A\nshared A as r\nshared A as s\nread r\nread A\nend r\nread s\n",
+    "input": {
+      "program": [
+        "own A",
+        "shared A as r",
+        "shared A as s",
+        "read r",
+        "read A",
+        "end r",
+        "read s"
+      ]
+    }
+  },
+  {
+    "id": "freeze",
+    "title": "重借用冻结与恢复",
+    "tag": "独占父引用被孩子冻结",
+    "description": "mut A as p 后再 mut p as c 产生子引用，p 暂时冻结：第 4 条 write p 违规；end c 后 p 恢复，第 6 条合法。对应 materials/cases.json 的 counterexample。",
+    "dsl": "# 重借用冻结：p 有活跃子引用 c 时，p 的 read/write 都被禁止\nown A\nmut A as p\nmut p as c\nwrite p\nend c\nwrite p\n",
+    "input": {
+      "program": [
+        "own A",
+        "mut A as p",
+        "mut p as c",
+        "write p",
+        "end c",
+        "write p"
+      ]
+    }
+  },
+  {
+    "id": "branches",
+    "title": "相关分支（同一开关关联）",
+    "tag": "路径敏感 · 不拼假冲突",
+    "description": "同一个开关 b 在两个 if 中多次判断保持关联：b=true 时 r 借 A、随后 write B；b=false 时 r 借 B、随后 write A。两条互斥路径各自合法，不能把 r 的可能指向拼成假冲突。对应 materials/cases.json 的 recovery。",
+    "dsl": "# 同一开关 b 的两次判断保持关联；if 不建立词法作用域\nown A\nown B\nif b\n  mut A as r\nelse\n  mut B as r\nend\nif b\n  write B\nelse\n  write A\nend\n",
+    "input": {
+      "flags": ["b"],
+      "program": [
+        "own A",
+        "own B",
+        {
+          "if": "b",
+          "then": ["mut A as r"],
+          "else": ["mut B as r"]
+        },
+        {
+          "if": "b",
+          "then": ["write B"],
+          "else": ["write A"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "witness",
+    "title": "分支最小见证",
+    "tag": "false<true · flagID 排序",
+    "description": "materials/borrow-program.json：无论 b 取何值，shared r as s 都会冻结独占引用 r，使随后的 write r 违规。按 false<true、flagID 排序，最小见证是 b=false（此时链根为 B）；end s 后 write r 恢复。",
+    "dsl": "# 材料公开样例 borrow-program.json\nown A\nown B\nif b\n  mut A as r\nelse\n  mut B as r\nend\nshared r as s\nwrite r\nend s\nwrite r\nend r\n",
+    "input": {
+      "flags": ["b"],
+      "program": [
+        "own A",
+        "own B",
+        {
+          "if": "b",
+          "then": ["mut A as r"],
+          "else": ["mut B as r"]
+        },
+        "shared r as s",
+        "write r",
+        "end s",
+        "write r",
+        "end r"
+      ]
+    }
+  },
+  {
+    "id": "move",
+    "title": "所有权转移",
+    "tag": "有借用不可 move · 目标名须未绑定",
+    "description": "存在共享借用 r 时 move A as B 被拒绝且状态不变；end r 后移动成功，新所有者 B 可读写。演示 move 语法与“非法指令不改变状态、继续路径”。",
+    "dsl": "# 转移所有权：存在借用时拒绝；结束借用后成功\nown A\nshared A as r\nmove A as B\nend r\nmove A as B\nread B\nwrite B\n",
+    "input": {
+      "program": [
+        "own A",
+        "shared A as r",
+        "move A as B",
+        "end r",
+        "move A as B",
+        "read B",
+        "write B"
+      ]
+    }
+  }
+]

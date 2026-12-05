@@ -1,0 +1,11 @@
+# Build artifacts
+/borrowcheck
+/borrowcheck-*
+*.test
+*.out
+
+# Go / editor caches
+/vendor/
+
+# OS
+.DS_Store

@@ -1,0 +1,16 @@
+{
+  "name": "borrow-graph-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Path-sensitive borrow-graph checker for the memory-safety course: Go service + native browser editor",
+  "scripts": {
+    "materials": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "serve": "go run ./cmd/borrowcheck -addr 127.0.0.1:8765 -web web",
+    "test:go": "go test ./..."
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
