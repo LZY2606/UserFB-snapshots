@@ -1,0 +1,24 @@
+{
+  "name": "prosemirror-model",
+  "version": "1.14.3",
+  "description": "ProseMirror's document model",
+  "main": "dist/index.js",
+  "module": "dist/index.es.js",
+  "license": "MIT",
+  "maintainers": [
+    {
+      "name": "Marijn Haverbeke",
+      "email": "marijnh@gmail.com",
+      "web": "http://marijnhaverbeke.nl"
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git://github.com/prosemirror/prosemirror-model.git"
+  },
+  "dependencies": {
+    "orderedmap": "^1.1.0"
+  },
+  "scripts": {},
+  "type": "module"
+}
