@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>对象检查器 · 惰性属性求值教学面板</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title">
+      <h1>对象检查器</h1>
+      <p class="subtitle">展开只列描述符；求值必须手动触发，且每次只调用一次 getter。</p>
+    </div>
+    <div class="session">
+      <div class="badge" id="pause-badge">未暂停</div>
+      <div class="gen" id="generation">代次 —</div>
+      <div class="controls">
+        <button id="btn-pause" class="primary" type="button">暂停并检查</button>
+        <button id="btn-resume" type="button" disabled>恢复运行</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel tree-panel" aria-labelledby="tree-title">
+      <div class="panel-head">
+        <h2 id="tree-title">对象树</h2>
+        <div class="tree-head-actions">
+          <label class="toggle">
+            <input type="checkbox" id="opt-inherited">
+            展开时同时读取继承属性
+          </label>
+          <button id="btn-new-generation" type="button" disabled title="恢复运行后再次暂停，建立新代次">再次暂停（新代次）</button>
+        </div>
+      </div>
+      <div id="roots" class="roots"></div>
+      <div id="tree" class="tree" role="tree" aria-label="对象属性树">
+        <p class="empty">点击“暂停并检查”开始。树中的节点属于当前暂停代次；恢复运行后全部失效。</p>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel replies-panel" aria-labelledby="replies-title">
+        <div class="panel-head">
+          <h2 id="replies-title">求值回复</h2>
+          <button id="btn-refresh-replies" type="button">刷新</button>
+        </div>
+        <p class="panel-note">求值回复先进入这里，应用前不会改动树。可以手动释放（丢弃）任意一条回复。</p>
+        <ul id="replies" class="replies"></ul>
+      </section>
+
+      <section class="panel metrics-panel" aria-labelledby="metrics-title">
+        <div class="panel-head">
+          <h2 id="metrics-title">getter 调用计数</h2>
+          <button id="btn-baseline" type="button">记录基线</button>
+        </div>
+        <p class="panel-note">“展开”绝不会增加计数；“求值”每次最多 +1。</p>
+        <div class="metrics-total"><span id="metric-total">0</span> 次累计调用</div>
+        <div id="metric-baseline" class="metric-baseline"></div>
+        <ul id="metrics" class="metrics"></ul>
+      </section>
+
+      <section class="panel log-panel" aria-labelledby="log-title">
+        <div class="panel-head">
+          <h2 id="log-title">操作记录</h2>
+          <button id="btn-clear-log" type="button">清空</button>
+        </div>
+        <ul id="log" class="log"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <p>对象由 Node.js 宿主内置；原生浏览器只负责树形渲染。无 Proxy，不执行上传代码，不发外部请求。</p>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
