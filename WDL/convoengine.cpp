@@ -1066,3 +1066,411 @@ void WDL_ImpulseBuffer::SetNumChannels(int usench, bool duplicateExisting)
     impulses.list.Delete(impulses.list.GetSize()-1,true);
   }
 }
+
+
+/****************************************************************
+**  Sparse partitioned convolution preparation mode
+**
+**  Compact counterpart of WDL_ConvolutionEngine: the same fixed FFT
+**  partition rule (one fft_size/2-tap raw partition per spectrum slot)
+**  and the same overlap-add reduction/synthesis, but only the selected
+**  partitions carry persistent spectra and are visited per block.
+*/
+
+WDL_SparseConvolutionEngine::WDL_SparseConvolutionEngine()
+{
+  WDL_fft_init();
+  m_fft_size=0;
+  m_cs=0;
+  m_nblocks=0;
+  m_proc_nch=0;
+  m_K=m_H=m_nch=0;
+  m_E=0.0;
+  m_ready=false;
+  m_applyCount=0;
+  m_binCount=0;
+  m_blockCount=0;
+}
+
+WDL_SparseConvolutionEngine::~WDL_SparseConvolutionEngine()
+{
+  m_imp.Empty(true);
+  m_proc.Empty(true);
+}
+
+int WDL_SparseConvolutionEngine::Prepare(WDL_ImpulseBuffer *impulse, int K, int H,
+                                         int fft_size, int impulse_sample_offset,
+                                         int max_imp_size)
+{
+  if (!impulse || K<1 || H<0 || impulse_sample_offset<0) return 0;
+
+  const int nch=impulse->GetNumChannels();
+  if (nch<1 || nch>2) return 0; // mono or two independent stereo channels only
+
+  int len_c[2];
+  int lenmax=0;
+  for (int c=0;c<nch;c++)
+  {
+    int l=impulse->impulses[c].GetSize()-impulse_sample_offset;
+    if (max_imp_size && l>max_imp_size) l=max_imp_size;
+    if (l<0) l=0;
+    len_c[c]=l;
+    if (lenmax<l) lenmax=l;
+  }
+  if (lenmax<1) return 0;
+
+  if (fft_size<=0)
+  {
+    int msz=fft_size<=-16 ? -fft_size*2 : 32768;
+    fft_size=32;
+    while (fft_size < lenmax*2 && fft_size < msz) fft_size*=2;
+  }
+  if (fft_size<4 || (fft_size&(fft_size-1))) return 0; // WDL FFT sizes are powers of two
+  const int cs=fft_size/2;
+  const int nblocks=(lenmax+cs-1)/cs;
+
+  // ---- selection plan (pure computation; no engine state touched) ----
+  struct SparsePlan
+  {
+    WDL_TypedBuf<int> ids;
+    double E;
+    int nraw;
+  };
+  SparsePlan plans[2];
+
+  for (int c=0;c<nch;c++)
+  {
+    const int len=len_c[c];
+    const int nraw=(len+cs-1)/cs;
+    plans[c].nraw=nraw;
+
+    WDL_TypedBuf<double> score;
+    score.Resize(nraw);
+    memset(score.Get(),0,nraw*sizeof(double));
+
+    const WDL_FFT_REAL *tap0=impulse->impulses[c].Get()+impulse_sample_offset;
+    for (int t=0;t<len;t++)
+      score.Get()[t/cs] += (double)fabs((double)tap0[t]);
+
+    const int head=H<nraw ? H : nraw; // the first H partitions that actually exist
+    if (head>K) return 0;             // K cannot fit the forced head
+
+    WDL_TypedBuf<char> keep;
+    keep.Resize(nraw);
+    memset(keep.Get(),0,nraw);
+    for (int p=0;p<head;p++) keep.Get()[p]=1;
+
+    int take=K-head;
+    if (take>nraw-head) take=nraw-head;
+    for (int s=0;s<take;s++)
+    {
+      int best=-1;
+      for (int p=head;p<nraw;p++)
+      {
+        if (keep.Get()[p]) continue;
+        // strict greater while scanning ascending: exact ties keep the earlier partition
+        if (best<0 || score.Get()[p]>score.Get()[best]) best=p;
+      }
+      if (best>=0) keep.Get()[best]=1;
+    }
+
+    int nret=0;
+    for (int p=0;p<nraw;p++) if (keep.Get()[p]) nret++;
+    int *ids=plans[c].ids.Resize(nret);
+    int w=0;
+    double E=0.0;
+    for (int t=0;t<len;t++)
+      if (!keep.Get()[t/cs]) E += fabs((double)tap0[t]);
+    for (int p=0;p<nraw;p++)
+      if (keep.Get()[p]) ids[w++]=p;
+    plans[c].E=E;
+  }
+
+  // ---- build compact spectra into temporary channel objects ----
+  WDL_PtrList<SparseImpChannel> tmp;
+  for (int c=0;c<nch;c++)
+  {
+    SparseImpChannel *ic=new SparseImpChannel;
+    if (!ic) { tmp.Empty(true); return 0; }
+    tmp.Add(ic);
+
+    const int nret=plans[c].ids.GetSize();
+    ic->nraw=plans[c].nraw;
+    ic->nret=nret;
+    ic->discardedE=plans[c].E;
+    ic->ids.Set(plans[c].ids.Get(),nret);
+    if (!ic->ids.Get() || !ic->spec.Resize(nret*fft_size*2) || !ic->nonzero.Resize(nret))
+    {
+      tmp.Empty(true);
+      return 0;
+    }
+
+    const WDL_FFT_REAL *imp=impulse->impulses[c].Get()+impulse_sample_offset;
+    const WDL_FFT_REAL scale=(WDL_FFT_REAL)(1.0/fft_size);
+
+    for (int j=0;j<nret;j++)
+    {
+      const int pid=plans[c].ids.Get()[j];
+      const int base=pid*cs;
+      int thissz=len_c[c]-base;
+      if (thissz>cs) thissz=cs;
+
+      WDL_FFT_REAL *imptmp=(WDL_FFT_REAL *)(ic->spec.Get()+j*fft_size*2);
+      const WDL_FFT_REAL *src=imp+base;
+      WDL_FFT_REAL mv=0.0;
+      int i=0;
+      for (;i<thissz;i++)
+      {
+        WDL_FFT_REAL v=*src++;
+        WDL_FFT_REAL av=(WDL_FFT_REAL)fabs(v);
+        if (av>mv) mv=av;
+        imptmp[i*2]  = denormal_filter_aggressive(v*scale);
+        imptmp[i*2+1]=0.0;
+      }
+      for (;i<fft_size;i++)
+      {
+        imptmp[i*2]=0.0;
+        imptmp[i*2+1]=0.0;
+      }
+      const char nz=(mv>CONVOENGINE_IMPULSE_SILENCE_THRESH)?1:0;
+      ic->nonzero.Get()[j]=nz;
+      if (nz) WDL_fft((WDL_FFT_COMPLEX*)imptmp,fft_size,0);
+    }
+  }
+
+  // ---- commit: only now replace the previous response ----
+  m_imp.Empty(true);
+  while (tmp.GetSize()>0)
+  {
+    SparseImpChannel *ic=tmp.Get(0);
+    tmp.Delete(0,false); // transfer ownership to m_imp
+    m_imp.Add(ic);
+  }
+
+  m_proc.Empty(true);
+  m_proc_nch=0;
+
+  m_fft_size=fft_size;
+  m_cs=cs;
+  m_nblocks=nblocks;
+  m_nch=nch;
+  m_K=K;
+  m_H=H;
+  m_E=plans[0].E;
+  if (nch>1) m_E+=plans[1].E;
+  m_ready=true;
+  m_applyCount=0;
+  m_binCount=0;
+  m_blockCount=0;
+
+  return cs;
+}
+
+int WDL_SparseConvolutionEngine::GetRawPartitionCount(int ch) const
+{
+  return (ch>=0 && ch<m_imp.GetSize()) ? m_imp.Get(ch)->nraw : 0;
+}
+
+int WDL_SparseConvolutionEngine::GetRetainedCount(int ch) const
+{
+  return (ch>=0 && ch<m_imp.GetSize()) ? m_imp.Get(ch)->nret : 0;
+}
+
+const int *WDL_SparseConvolutionEngine::GetRetainedIndices(int ch) const
+{
+  return (ch>=0 && ch<m_imp.GetSize()) ? m_imp.Get(ch)->ids.Get() : NULL;
+}
+
+double WDL_SparseConvolutionEngine::GetDiscardedAbsSumChannel(int ch) const
+{
+  return (ch>=0 && ch<m_imp.GetSize()) ? m_imp.Get(ch)->discardedE : 0.0;
+}
+
+int WDL_SparseConvolutionEngine::GetStoredSpectrumPartitions() const
+{
+  int n=0;
+  for (int c=0;c<m_imp.GetSize();c++) n+=m_imp.Get(c)->nret;
+  return n;
+}
+
+int WDL_SparseConvolutionEngine::GetStoredSpectrumFloats() const
+{
+  int n=0;
+  for (int c=0;c<m_imp.GetSize();c++) n+=m_imp.Get(c)->spec.GetSize();
+  return n;
+}
+
+long long WDL_SparseConvolutionEngine::GetPartitionApplyCount() const { return m_applyCount; }
+long long WDL_SparseConvolutionEngine::GetComplexBinMultiplyCount() const { return m_binCount; }
+int WDL_SparseConvolutionEngine::GetProcessedBlockCount() const { return m_blockCount; }
+
+void WDL_SparseConvolutionEngine::Reset()
+{
+  for (int ch=0;ch<m_proc.GetSize();ch++)
+  {
+    ProcChannel *pinf=m_proc.Get(ch);
+    pinf->samplesin.Clear();
+    pinf->samplesout.Clear();
+    pinf->hist_pos=0;
+    if (pinf->hist_zflag.GetSize())
+      memset(pinf->hist_zflag.Get(),0,pinf->hist_zflag.GetSize());
+    if (pinf->samplehist.GetSize())
+      memset(pinf->samplehist.Get(),0,pinf->samplehist.GetSize()*sizeof(WDL_FFT_REAL));
+    if (pinf->overlaphist.GetSize())
+      memset(pinf->overlaphist.Get(),0,pinf->overlaphist.GetSize()*sizeof(WDL_FFT_REAL));
+  }
+}
+
+void WDL_SparseConvolutionEngine::Add(WDL_FFT_REAL **bufs, int len, int nch)
+{
+  if (!m_ready || len<0 || nch<1) return;
+
+  while (m_proc.GetSize()<nch) m_proc.Add(new ProcChannel);
+  while (m_proc.GetSize()>nch) m_proc.Delete(m_proc.GetSize()-1,true);
+
+  if (m_proc_nch!=nch)
+  {
+    m_proc_nch=nch;
+    for (int ch=0;ch<nch;ch++)
+    {
+      ProcChannel *pinf=m_proc.Get(ch);
+      pinf->samplesin.Clear();
+      pinf->samplesout.Clear();
+      pinf->hist_pos=0;
+      pinf->hist_zflag.Resize(m_nblocks);
+      memset(pinf->hist_zflag.Get(),0,m_nblocks);
+      pinf->samplehist.Resize(m_nblocks*m_fft_size*2);
+      memset(pinf->samplehist.Get(),0,pinf->samplehist.GetSize()*sizeof(WDL_FFT_REAL));
+      pinf->overlaphist.Resize(m_cs);
+      memset(pinf->overlaphist.Get(),0,m_cs*sizeof(WDL_FFT_REAL));
+    }
+  }
+
+  for (int ch=0;ch<nch;ch++)
+  {
+    ProcChannel *pinf=m_proc.Get(ch);
+    pinf->samplesin.Add(bufs ? bufs[ch] : NULL, len*sizeof(WDL_FFT_REAL));
+  }
+}
+
+int WDL_SparseConvolutionEngine::Avail(int want)
+{
+  if (!m_ready || m_fft_size<1 || m_proc_nch<1) return 0;
+
+  const int sz=m_cs;
+  WDL_FFT_REAL *workbuf2=m_combinebuf.Resize(m_fft_size*2);
+  if (!workbuf2) return 0;
+
+  for (int ch=0;ch<m_proc_nch;ch++)
+  {
+    ProcChannel *pinf=m_proc.Get(ch);
+    SparseImpChannel *impc=m_imp.Get(ch);
+    if (!pinf || !impc || !pinf->samplehist.GetSize() || !pinf->overlaphist.GetSize()) continue;
+
+    char *useSilentList=pinf->hist_zflag.GetSize()==m_nblocks ? pinf->hist_zflag.Get() : NULL;
+
+    while (pinf->samplesin.Available()/(int)sizeof(WDL_FFT_REAL) >= sz &&
+           pinf->samplesout.Available() < want*(int)sizeof(WDL_FFT_REAL))
+    {
+      int histpos;
+      if ((histpos=++pinf->hist_pos) >= m_nblocks) histpos=pinf->hist_pos=0;
+
+      // stage the new sz input samples into the second half of the FFT slot,
+      // then unpack them as the real parts of the first sz complex bins
+      WDL_FFT_REAL *optr=pinf->samplehist.Get()+(long long)histpos*m_fft_size*2;
+      pinf->samplesin.GetToBuf(0,optr+sz,sz*sizeof(WDL_FFT_REAL));
+      pinf->samplesin.Advance(sz*sizeof(WDL_FFT_REAL));
+
+      bool nonzflag=false;
+      for (int i=0;i<sz;i++)
+      {
+        WDL_FFT_REAL f=denormal_filter_aggressive(optr[sz+i]);
+        optr[i*2]=f;
+        optr[i*2+1]=0.0;
+        if (!nonzflag && (f<-CONVOENGINE_SILENCE_THRESH || f>CONVOENGINE_SILENCE_THRESH)) nonzflag=true;
+      }
+      if (nonzflag) memset(optr+sz*2,0,sz*2*sizeof(WDL_FFT_REAL));
+
+      if (nonzflag) WDL_fft((WDL_FFT_COMPLEX*)optr,m_fft_size,0);
+      if (useSilentList) useSilentList[histpos]=nonzflag ? 2 : 0;
+
+      // compact partition reduction: slot j stores original partition ids[j],
+      // and the history ring is addressed by that ORIGINAL offset so retained
+      // partitions keep their exact delay alignment.
+      int applycnt=0;
+      WDL_CONVO_IMPULSEBUFf *impulseptr=impc->spec.Get();
+      const int *ids=impc->ids.Get();
+      for (int j=0;j<impc->nret;j++,impulseptr+=m_fft_size*2)
+      {
+        const int pid=ids[j];
+        int srchistpos=histpos-pid;
+        if (srchistpos<0) srchistpos+=m_nblocks;
+
+        if (impc->nonzero.Get()[j]==0) continue;
+        if (useSilentList && !useSilentList[srchistpos]) continue;
+
+        WDL_FFT_REAL *samplehist=pinf->samplehist.Get()+(long long)m_fft_size*srchistpos*2;
+
+        if (applycnt++)
+          WDL_CONVO_CplxMul3((WDL_FFT_COMPLEX*)workbuf2,(WDL_FFT_COMPLEX*)samplehist,
+                             (WDL_CONVO_IMPULSEBUFCPLXf*)impulseptr,m_fft_size);
+        else
+          WDL_CONVO_CplxMul2((WDL_FFT_COMPLEX*)workbuf2,(WDL_FFT_COMPLEX*)samplehist,
+                             (WDL_CONVO_IMPULSEBUFCPLXf*)impulseptr,m_fft_size);
+        ++m_applyCount;
+        m_binCount+=m_fft_size;
+      }
+
+      if (!applycnt) memset(workbuf2,0,m_fft_size*2*sizeof(WDL_FFT_REAL));
+      else WDL_fft((WDL_FFT_COMPLEX*)workbuf2,m_fft_size,1);
+
+      // overlap-add synthesis, identical framing to WDL_ConvolutionEngine
+      WDL_FFT_REAL *olhist=pinf->overlaphist.Get();
+      WDL_FFT_REAL *p1=workbuf2,*p3=workbuf2+m_fft_size,*p1o=workbuf2;
+      int s=sz/2;
+      while (s--)
+      {
+        p1o[0]=p1[0]+olhist[0];
+        p1o[1]=p1[2]+olhist[1];
+        p1o+=2;
+        p1+=4;
+
+        olhist[0]=p3[0];
+        olhist[1]=p3[2];
+        p3+=4;
+
+        olhist+=2;
+      }
+      pinf->samplesout.Add(workbuf2,sz*sizeof(WDL_FFT_REAL));
+      ++m_blockCount;
+    }
+  }
+
+  int mv=want;
+  for (int ch=0;ch<m_proc_nch;ch++)
+  {
+    ProcChannel *pinf=m_proc.Get(ch);
+    int v=pinf ? pinf->samplesout.Available()/sizeof(WDL_FFT_REAL) : 0;
+    if (!ch || v<mv) mv=v;
+  }
+  return mv;
+}
+
+WDL_FFT_REAL **WDL_SparseConvolutionEngine::Get()
+{
+  WDL_FFT_REAL **ret=m_get_tmpptrs.ResizeOK(m_proc.GetSize(),false);
+  if (WDL_NORMALLY(ret))
+    for (int x=0;x<m_proc.GetSize();x++)
+      ret[x]=(WDL_FFT_REAL *)m_proc.Get(x)->samplesout.Get();
+  return ret;
+}
+
+void WDL_SparseConvolutionEngine::Advance(int len)
+{
+  for (int ch=0;ch<m_proc.GetSize();ch++)
+  {
+    ProcChannel *pinf=m_proc.Get(ch);
+    pinf->samplesout.Advance(len*sizeof(WDL_FFT_REAL));
+    pinf->samplesout.Compact();
+  }
+}

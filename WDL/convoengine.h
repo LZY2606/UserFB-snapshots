@@ -176,4 +176,113 @@ private:
 } WDL_FIXALIGN;
 
 
+// Sparse partitioned-convolution preparation mode with a quantified error bound.
+//
+// WDL_SparseConvolutionEngine runs the same fixed-FFT overlap-add partition
+// scheme as WDL_ConvolutionEngine (FFT size fft_size, one raw impulse partition
+// per fft_size/2 taps, Add/Avail/Get/Advance streaming) but keeps persistent
+// impulse-spectrum storage and per-block reduction work only for a selected
+// subset of the raw partitions.
+//
+// Selection is done independently per IR channel with the same K (maximum number
+// of retained raw partitions) and H (number of leading raw partitions that are
+// always kept): the first min(H, nraw) partitions are forced, then the remaining
+// partitions are chosen by descending sum of absolute time-domain taps, ties
+// going to the earlier partition. Every retained partition keeps its ORIGINAL
+// partition id as its delay offset, so skipping middle partitions never moves a
+// late echo earlier. The dropped-tap absolute sum E bounds the approximation
+// error: for any input with |x| <= A, each output sample differs from the full
+// response convolution by at most A*E plus the ordinary FFT numerical error.
+//
+// Only mono and two independent (non cross-mixed) stereo responses are supported.
+// The source WDL_ImpulseBuffer is never modified.
+class WDL_SparseConvolutionEngine
+{
+public:
+  WDL_SparseConvolutionEngine();
+  ~WDL_SparseConvolutionEngine();
+
+  // Prepares the sparse response. Returns the partition size (= GetLatency(),
+  // fft_size/2) on success, 0 on failure. Failure reasons: null impulse,
+  // unsupported channel count (only 1 or 2), K<1, H<0, empty effective impulse,
+  // or the forced head of some channel not fitting K (min(H,nraw) > K).
+  // A failed Prepare leaves the previously prepared response (and its runtime
+  // state) unchanged. fft_size<=0 uses the same automatic sizing rule as
+  // WDL_ConvolutionEngine::SetImpulse().
+  int Prepare(WDL_ImpulseBuffer *impulse, int K, int H,
+              int fft_size=-1, int impulse_sample_offset=0, int max_imp_size=0);
+
+  int GetFFTSize() const { return m_fft_size; }
+  int GetLatency() const { return m_cs; } // fft_size/2, same meaning as WDL_ConvolutionEngine
+  int GetChannelCount() const { return m_nch; }
+  int GetMaxRawPartitionCount() const { return m_nblocks; }
+  int GetK() const { return m_K; }
+  int GetH() const { return m_H; }
+
+  // Selection result for channel ch (valid after a successful Prepare).
+  int GetRawPartitionCount(int ch) const;
+  int GetRetainedCount(int ch) const;
+  const int *GetRetainedIndices(int ch) const; // ascending original partition ids
+  double GetDiscardedAbsSumChannel(int ch) const;
+  double GetDiscardedAbsSum() const { return m_E; } // E: all discarded taps, all channels
+
+  // Real resource accounting for the compact (non-zero-padded-hole) path.
+  int GetStoredSpectrumPartitions() const; // retained spectrum slots actually allocated (all ch)
+  int GetStoredSpectrumFloats() const;     // persistent impulse scalar storage in WDL_CONVO_IMPULSEBUFf units
+  long long GetPartitionApplyCount() const;     // retained-partition reductions actually executed
+  long long GetComplexBinMultiplyCount() const; // ... times fft_size frequency bins per reduction
+  int GetProcessedBlockCount() const;
+
+  // Clears latent input/output/history samples but keeps the prepared response.
+  void Reset();
+
+  void Add(WDL_FFT_REAL **bufs, int len, int nch);
+  int Avail(int wantSamples);
+  WDL_FFT_REAL **Get(); // returns length valid (see Avail)
+  void Advance(int len);
+
+private:
+  struct SparseImpChannel
+  {
+    WDL_TypedBuf<WDL_CONVO_IMPULSEBUFf> spec; // compact: nret*fft_size*2 scalars
+    WDL_TypedBuf<int> ids;                    // original raw partition ids, ascending
+    WDL_TypedBuf<char> nonzero;               // per compact slot: spectrum has content
+    int nraw;                                 // raw partitions actually present
+    int nret;                                 // retained slots
+    double discardedE;                        // sum of |taps| over dropped partitions
+  };
+
+  struct ProcChannel
+  {
+    WDL_Queue samplesout;
+    WDL_FastQueue samplesin;
+
+    WDL_TypedBuf<WDL_FFT_REAL> samplehist; // nblocks*fft_size*2
+    WDL_TypedBuf<char> hist_zflag;         // nblocks
+    WDL_TypedBuf<WDL_FFT_REAL> overlaphist; // fft_size/2
+
+    int hist_pos;
+  };
+
+  WDL_PtrList<SparseImpChannel> m_imp;
+  WDL_PtrList<ProcChannel> m_proc;
+
+  WDL_TypedBuf<WDL_FFT_REAL> m_combinebuf;
+  WDL_TypedBuf<WDL_FFT_REAL *> m_get_tmpptrs;
+
+  int m_fft_size;
+  int m_cs;          // partition size = fft_size/2
+  int m_nblocks;     // history ring depth = max raw partition count across channels
+  int m_proc_nch;
+  int m_K;
+  int m_H;
+  int m_nch;
+  double m_E;
+  bool m_ready;
+
+  long long m_applyCount;
+  long long m_binCount;
+  int m_blockCount;
+};
+
 #endif
