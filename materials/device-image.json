@@ -1,0 +1,44 @@
+{
+  "banks": [
+    {
+      "data": 0,
+      "parity": 0,
+      "commit": 0
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    },
+    {
+      "data": 65535,
+      "parity": 15,
+      "commit": 1
+    }
+  ]
+}

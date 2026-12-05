@@ -1,0 +1,14 @@
+[
+  {
+    "path": "materials/cases.json",
+    "sha256": "b9fa0e16dd8be6626d0199c6b3dffc678406bddf62c5753a2aaa3ab8e264fba6"
+  },
+  {
+    "path": "materials/device-image.json",
+    "sha256": "5b37bde8c35804d96a6da1db24f5f4f0bda4793baf0e0786df9956f199f348d7"
+  },
+  {
+    "path": "materials/requirements.md",
+    "sha256": "3bdd642ce950e11b0a1ea271df95556fb6fcc320999030ef4e8bba2a68f0c916"
+  }
+]

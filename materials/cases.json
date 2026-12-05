@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "active": 0,
+        "bank1": {
+          "data": 65535,
+          "parity": 15,
+          "commit": 1
+        },
+        "target": 1
+      },
+      "expected": "选bank1，数据0001、奇偶0001验证后提交位才从1到0"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "active": 0,
+        "bank1": {
+          "data": 65533,
+          "parity": 15,
+          "commit": 1
+        },
+        "bank2": "blank",
+        "target": 2
+      },
+      "expected": "bank1的位1已为0不能变回1，跳过选bank2"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "active": 0,
+        "bank1": {
+          "data": 1,
+          "parity": 1,
+          "commit": 1
+        },
+        "interruption": "before-commit",
+        "retry_target": 1
+      },
+      "expected": "旧active仍0；重试可复用兼容bank1，校验后提交，不伪造撤销已烧位"
+    }
+  ]
+}
