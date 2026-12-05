@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>素材编辑窗 · 跨窗拖放</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="source-window">
+<header>
+  <h1>素材编辑窗</h1>
+  <p class="sub">拖动时只公布轻量元数据；导出内容要等排版窗确认接收后才生成。</p>
+</header>
+
+<main>
+  <section class="panel">
+    <label class="field">
+      <span>片段标题</span>
+      <input id="fragment-title" value="大型片段 · 封面图组">
+    </label>
+    <label class="field">
+      <span>可提供格式</span>
+      <select id="fragment-formats">
+        <option value="both" selected>application/x-fragment（优先）+ text/plain</option>
+        <option value="both-reversed">text/plain + application/x-fragment（同优先级集合）</option>
+        <option value="plain">仅 text/plain</option>
+        <option value="fragment">仅 application/x-fragment</option>
+      </select>
+    </label>
+
+    <div id="drag-card" class="drag-card" tabindex="0" role="button"
+         aria-label="按住并拖到排版窗">
+      <div class="card-thumb">▓▓▓<br>▓▓▓</div>
+      <div class="card-body">
+        <strong id="card-title">大型片段 · 封面图组</strong>
+        <span id="card-meta" class="muted">元数据尚未公布</span>
+      </div>
+      <span class="grip" aria-hidden="true">⠿</span>
+    </div>
+
+    <div class="row">
+      <button id="btn-close-source" class="danger">关闭源窗口</button>
+      <button id="btn-reset">清空会话</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>当前会话</h2>
+    <div id="session-panel" class="session-panel muted">还没有拖动会话。按住上面卡片拖向排版窗。</div>
+  </section>
+
+  <section class="panel wide">
+    <h2>生成完成顺序控制</h2>
+    <p class="muted">生成是异步的。可以按住某个会话的完成，让它晚于后一个会话完成，验证结果不会串位。</p>
+    <div id="order-controls" class="order-controls muted">没有处于生成中的会话。</div>
+  </section>
+</main>
+
+<footer class="hint">
+  演示：两个窗口分别是 <code>/source.html</code> 与 <code>/layout.html</code>。也可打开
+  <code>/bridge.html</code> 用模拟跨窗拖放面板完成同样流程。
+</footer>
+
+<script src="/common.js"></script>
+<script src="/undoModel.js"></script>
+<script src="/source.js"></script>
+</body>
+</html>

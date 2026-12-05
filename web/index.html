@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>跨窗口拖放 · 延迟生成</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>跨窗口拖放的延迟数据交付</h1>
+  <p class="sub">Go 本地服务管理拖放会话；拖动刚开始时只公布轻量元数据，目标确认接收后才生成导出内容。</p>
+</header>
+<main>
+  <section class="panel">
+    <h2>两个窗口演示</h2>
+    <p class="muted">这两个窗口通过同源 BroadcastChannel 传递拖动意图（不依赖操作系统拖放 API，不传内容）。</p>
+    <div class="row">
+      <a href="/source.html" target="dnd-source"><button>打开素材编辑窗</button></a>
+      <a href="/layout.html" target="dnd-layout"><button>打开排版窗</button></a>
+    </div>
+    <p class="muted" style="margin-top:12px">建议把两个窗口并排摆放，然后从素材窗按住卡片拖到排版窗落点。</p>
+  </section>
+  <section class="panel">
+    <h2>单页模拟跨窗面板</h2>
+    <p class="muted">一个页面内用指针事件模拟跨窗拖动，带生成完成顺序控制与关闭窗口按钮。</p>
+    <div class="row"><a href="/bridge.html"><button>打开模拟面板</button></a></div>
+  </section>
+  <section class="panel wide">
+    <h2>协议要点</h2>
+    <ul class="muted">
+      <li>拖动开始：<code>POST /api/sessions</code> 只登记元数据（标题、可提供格式、字节估计）。</li>
+      <li>目标选择：<code>application/x-fragment</code> 优先，<code>text/plain</code> 兜底，且必须是源真实提供的格式。</li>
+      <li>目标确认：<code>POST /api/sessions/{id}/accept</code> 返回选定格式，服务端此时才开始异步生成。</li>
+      <li>取消：<code>POST /api/sessions/{id}/cancel</code>；生成中取消会释放等待者，若无目标则终止生成。</li>
+      <li>导入：<code>POST /api/sessions/{id}/complete</code>，每次会话最多一次，且只能落在确认时的落点。</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>模拟跨窗拖放面板 · 延迟生成</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="bridge">
+<header>
+  <h1>模拟跨窗拖放面板</h1>
+  <p class="sub">
+    一个页面同时扮演源窗与目标窗，用指针事件模拟跨窗拖动。整个手势不调用任何操作系统拖放 API，
+    拖动期间只存在元数据；落到目标并确认后才开始生成。
+  </p>
+</header>
+
+<main class="bridge-main">
+  <section class="panel bridge-pane">
+    <h2>源：素材片段</h2>
+    <div id="drag-card" class="drag-card bridge-source-card" tabindex="0">
+      <div class="card-thumb">▓▓▓<br>▓▓▓</div>
+      <div class="card-body">
+        <strong>大型片段 · 封面图组</strong>
+        <span id="card-meta" class="muted">元数据尚未公布</span>
+      </div>
+      <span class="grip">⠿</span>
+    </div>
+    <div class="kv"><span>可提供格式</span><b>application/x-fragment → text/plain</b></div>
+    <div class="kv"><span>拖动中</span><b id="live-session">无</b></div>
+    <div class="row">
+      <button id="btn-cancel-drag">取消这次拖动</button>
+      <button id="btn-close-source" class="danger">关闭源窗</button>
+    </div>
+    <div class="bridge-ack" id="source-ack"></div>
+  </section>
+
+  <section class="bridge-wire" aria-hidden="true">
+    <span>模拟跨窗通道</span>
+    <span class="arrow">⟶</span>
+    <span class="dot" id="wire-dot"></span>
+    <span>仅传 id 与落点</span>
+    <span>不传导出内容</span>
+  </section>
+
+  <section class="panel bridge-pane">
+    <h2>目标：排版窗落点</h2>
+    <div class="bridge-stage">
+      <div id="drop-zone" class="drop-zone bridge-drop" data-state="idle">
+        <div class="drop-placeholder" id="drop-placeholder">把片段拖到这块落点</div>
+        <div id="document" class="document bridge-doc" contenteditable="true" spellcheck="false">
+          <p>目标编辑文档。导入的片段作为整体插入。</p>
+        </div>
+      </div>
+    </div>
+    <div id="drop-hint" class="drop-hint muted">等待拖动</div>
+    <div class="bridge-toolbar">
+      <button id="btn-undo" disabled>撤销导入</button>
+      <span id="undo-label" class="muted">无导入记录</span>
+      <button id="btn-close-target" class="danger">关闭目标窗</button>
+      <button id="btn-clear-doc">清空文档</button>
+    </div>
+    <div class="bridge-ack" id="target-ack"></div>
+  </section>
+
+  <section class="panel wide">
+    <h2>生成完成顺序</h2>
+    <p class="muted">每个会话的生成可以单独暂停与放行。让后开始的会话先完成，验证结果按会话落点导入，不会串位。</p>
+    <div id="order-controls" class="order-controls muted">还没有会话。</div>
+    <div class="row" style="margin-top:10px">
+      <button id="btn-refresh-orders">刷新</button>
+      <button id="btn-close-source-later">关闭源窗（保留已确认生成）</button>
+      <button id="btn-reset">清空全部会话</button>
+    </div>
+  </section>
+</main>
+
+<footer class="hint">
+  同一套协议也可用两个真实浏览器窗口演示：<code>/source.html</code> 与 <code>/layout.html</code>。
+</footer>
+
+<script src="/common.js"></script>
+<script src="/undoModel.js"></script>
+<script src="/dndTarget.js"></script>
+<script src="/bridge.js"></script>
+</body>
+</html>

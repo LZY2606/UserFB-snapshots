@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>排版窗 · 跨窗拖放</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="layout-window">
+<header>
+  <h1>排版窗</h1>
+  <p class="sub">拖到这里才确认接收，随后请求生成。一次导入 = 一次撤销。</p>
+</header>
+
+<main class="layout-main">
+  <section class="panel doc-panel">
+    <div class="doc-toolbar">
+      <span class="doc-name">编辑文档</span>
+      <button id="btn-undo" disabled>撤销 (Ctrl/⌘+Z)</button>
+      <span id="undo-label" class="muted">无导入记录</span>
+    </div>
+    <div id="drop-zone" class="drop-zone" data-state="idle">
+      <div class="drop-placeholder" id="drop-placeholder">把素材片段拖到这里</div>
+      <div id="document" class="document" contenteditable="true" spellcheck="false">
+        <p>文档正文。导入的片段会作为一个整体插入到落点。</p>
+      </div>
+      <div class="drop-caret" id="drop-caret" hidden></div>
+    </div>
+    <div id="drop-hint" class="drop-hint muted">等待拖动</div>
+  </section>
+
+  <section class="panel">
+    <h2>目标支持格式</h2>
+    <label class="check"><input type="checkbox" id="supports-fragment" checked> application/x-fragment</label>
+    <label class="check"><input type="checkbox" id="supports-plain" checked> text/plain</label>
+    <p class="muted">选择顺序固定：application/x-fragment 优先，text/plain 兜底。</p>
+  </section>
+
+  <section class="panel">
+    <h2>会话日志</h2>
+    <div id="session-log" class="session-log muted">本次窗口无会话。</div>
+  </section>
+
+  <section class="panel wide">
+    <h2>窗口控制</h2>
+    <div class="row">
+      <button id="btn-close-target" class="danger">关闭排版窗（模拟目标消失）</button>
+      <button id="btn-clear-doc">清空文档</button>
+    </div>
+  </section>
+</main>
+
+<footer class="hint">收起或关闭本窗口即目标消失；已确认的生成会继续完成且只导入一次。</footer>
+
+<script src="/common.js"></script>
+<script src="/undoModel.js"></script>
+<script src="/layout.js"></script>
+</body>
+</html>
