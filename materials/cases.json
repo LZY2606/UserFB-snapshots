@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "owns": [
+          "p->a"
+        ],
+        "refs": [
+          "b->a"
+        ],
+        "delete": "p"
+      },
+      "expected": "闭包为p,a，b存活且其引用待处理"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "redirect_type": [
+          "style",
+          "page"
+        ]
+      },
+      "expected": "类型不兼容，不能提交"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "preview_revision": 1,
+        "model_revision": 2
+      },
+      "expected": "拒绝旧计划，重新计算删除集合"
+    }
+  ]
+}
