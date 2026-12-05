@@ -1,0 +1,176 @@
+<!--
+  Copyright (c) 2006-2017, JGraph Ltd
+
+  Boundary wires example for mxGraph. This example demonstrates how a
+  cross-container logical edge is displayed as a chain of real boundary
+  interfaces (relay ports) and container-local segment edges using
+  mxBoundaryWires, how re-attaching a logical port to another container
+  updates the chain, how invalid routes are rejected, and how add and
+  transfer participate in the model undo/redo history.
+-->
+<html>
+<head>
+	<title>Boundary Wires Example</title>
+
+	<!-- Sets the basepath for the library if not in same directory -->
+	<script type="text/javascript">
+		mxBasePath = '../src';
+	</script>
+
+	<!-- Loads and initializes the library -->
+	<script type="text/javascript" src="../src/js/mxClient.js"></script>
+
+	<!-- Example code -->
+	<script type="text/javascript">
+		function main(container)
+		{
+			var graph = new mxGraph(container);
+			graph.isPort = function(cell)
+			{
+				return cell != null && cell.vertex && cell.geometry != null &&
+					cell.geometry.relative;
+			};
+			new mxRubberband(graph);
+
+			var model = graph.getModel();
+			var parent = graph.getDefaultParent();
+
+			// Undo support: model edits produced by mxBoundaryWires.add and
+			// mxBoundaryWires.transfer are single undoable edits
+			var undo = new mxUndoManager();
+			model.addListener(mxEvent.UNDO, function(sender, evt)
+			{
+				undo.undoableEditHappened(evt.getProperty('edit'));
+			});
+
+			var O, A, B, p, q, edge;
+
+			model.beginUpdate();
+			try
+			{
+				O = graph.insertVertex(parent, 'O', 'O', 40, 40, 620, 420,
+					'fillColor=#f5f5f5;');
+				A = graph.insertVertex(O, 'A', 'A', 20, 20, 200, 380,
+					'fillColor=#dae8fc;');
+				B = graph.insertVertex(O, 'B', 'B', 400, 20, 200, 380,
+					'fillColor=#d5e8d4;');
+				graph.insertVertex(O, 'U', 'U', 260, 260, 60, 60,
+					'fillColor=#f8cecc;');
+
+				p = graph.insertVertex(A, 'p', '', 0.5, 0.5, 10, 10);
+				var pg = p.geometry.clone();
+				pg.relative = true;
+				pg.offset = new mxPoint(-5, -5);
+				model.setGeometry(p, pg);
+
+				q = graph.insertVertex(B, 'q', '', 0.5, 0.5, 10, 10);
+				var qg = q.geometry.clone();
+				qg.relative = true;
+				qg.offset = new mxPoint(-5, -5);
+				model.setGeometry(q, qg);
+
+				edge = graph.insertEdge(parent, 'edge', 'logical p->q', A, B);
+				graph.connectCell(edge, p, true);
+				graph.connectCell(edge, q, false);
+			}
+			finally
+			{
+				model.endUpdate();
+			}
+
+			undo.clear();
+
+			var wires = new mxBoundaryWires(graph);
+
+			// The logical route in world coordinates, including the centers
+			// of the first (160,250) and last (540,250) port
+			var route = [new mxPoint(160, 250), new mxPoint(160, 150),
+				new mxPoint(500, 150), new mxPoint(500, 250), new mxPoint(540, 250)];
+
+			// Enables boundary segmentation: hides the logical edge and shows
+			// relay ports on the A and B borders plus segments in A, O and B
+			wires.add(edge, route);
+			log('add: crossings=' + describe(wires.inspect(edge)) +
+				' (one undo record)');
+
+			// Re-attaches p to O and re-routes: only B:in remains, the B relay
+			// and the B inner segment are reused, the A relay is removed
+			var reattachRoute = [new mxPoint(380, 420), new mxPoint(380, 150),
+				new mxPoint(500, 150), new mxPoint(500, 250), new mxPoint(540, 250)];
+
+			function describe(info)
+			{
+				var parts = [];
+				for (var i = 0; i < info.crossings.length; i++)
+				{
+					var c = info.crossings[i];
+					parts.push(c.container.id + ':' + c.direction + '@' + c.x + ',' + c.y);
+				}
+				return parts.join(' ');
+			}
+
+			function log(text)
+			{
+				var elt = document.getElementById('log');
+				var div = document.createElement('div');
+				mxUtils.write(div, text);
+				elt.appendChild(div);
+			}
+
+			window.doTransfer = function()
+			{
+				var ok = wires.transfer(
+					[{port: p, parent: O, x: (380 - 40) / 620, y: (420 - 40) / 420}],
+					[{edge: edge, points: reattachRoute}]);
+				log('transfer p to O: changed=' + ok + ' crossings=' +
+					describe(wires.inspect(edge)));
+			};
+
+			window.doBadRoute = function()
+			{
+				// Builds an orthogonal route between the current port centers
+				// that illegally passes through the unrelated container U
+				var c0 = wires.getPortCenter(p);
+				var c1 = wires.getPortCenter(q);
+				var bad = [c0, new mxPoint(c0.x, 330), new mxPoint(330, 330),
+					new mxPoint(330, 250), c1];
+				try
+				{
+					wires.transfer([], [{edge: edge, points: bad}]);
+					log('ERROR: invalid route was accepted');
+				}
+				catch (e)
+				{
+					log('rejected (' + e.constructor.name + '): ' + e.message);
+				}
+			};
+
+			window.doUndo = function()
+			{
+				undo.undo();
+				log('undo: crossings=' + (wires.inspect(edge) != null ?
+					describe(wires.inspect(edge)) : '(edge not enabled)'));
+			};
+
+			window.doRedo = function()
+			{
+				undo.redo();
+				log('redo: crossings=' + (wires.inspect(edge) != null ?
+					describe(wires.inspect(edge)) : '(edge not enabled)'));
+			};
+		};
+	</script>
+</head>
+<body onload="main(document.getElementById('graphContainer'))">
+	<div>
+		<button onclick="doTransfer()">Re-attach p to O</button>
+		<button onclick="doBadRoute()">Try invalid route</button>
+		<button onclick="doUndo()">Undo</button>
+		<button onclick="doRedo()">Redo</button>
+	</div>
+	<div id="graphContainer"
+		style="overflow:hidden;position:relative;width:720px;height:500px;background:url('editors/images/grid.gif');cursor:default;">
+	</div>
+	<div id="log" style="font-family:monospace;font-size:12px;"></div>
+</body>
+</html>
