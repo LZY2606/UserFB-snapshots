@@ -1106,6 +1106,59 @@ panzoom.zoomToPoint(1.2, pointerEvent)
 
 ---
 
+### zoomToRegion
+
+> **zoomToRegion**: (`region`, `zoomOptions?`) => `[ZoomToRegionResult](#ZoomToRegionResult)`
+
+Defined in: [types.ts](https://github.com/timmywil/panzoom/blob/main/src/types.ts)
+
+Frame a rectangle of the element's own, untransformed content
+as large as possible, centered in what the user currently sees.
+
+The region is expressed in the same coordinate space the element's
+content is laid out in, before the Panzoom transform is applied.
+Padding, limits (`minScale`, `maxScale`, `contain`), and any CSS
+scale on ancestors are all measured in what the user actually sees.
+
+Invalid regions (negative width/height or zero area) are rejected
+with a `RangeError` and the current view is left untouched.
+
+The returned object always reflects the final state of this
+operation. When `clipped` is true, `visibleRegion` is the part of
+the requested region that is actually visible and `clipReasons`
+explains why (for example `minScale` or `contain`).
+
+Animations can be cancelled with `cancel()` or by any newer pan,
+zoom, or framing operation. Only the latest operation emits its
+end event.
+
+```js
+panzoom.zoomToRegion({ x: 100, y: 50, width: 400, height: 300 })
+panzoom.zoomToRegion(
+  { x: 0, y: 0, width: 800, height: 600 },
+  {
+    padding: 20,
+    animate: true
+  }
+)
+```
+
+#### Parameters
+
+##### region
+
+`[Region](#Region)`
+
+##### zoomOptions?
+
+`[ZoomToRegionOptions](#ZoomToRegionOptions)`
+
+#### Returns
+
+`[ZoomToRegionResult](#ZoomToRegionResult)`
+
+---
+
 ### zoomWithWheel
 
 > **zoomWithWheel**: (`event`, `zoomOptions?`) => `[CurrentValues](#CurrentValues)`
@@ -1233,3 +1286,59 @@ Fired when the user finishes a move or finishes a pinch zoom gesture on mobile.
 ### `"panzoomreset"`
 
 Fired whenever reset is called.
+
+### `"panzoomregionstart"`
+
+Fired when `zoomToRegion` starts framing a region. The event detail includes
+`region` (the requested rectangle) and the initial view.
+
+### `"panzoomregionend"`
+
+Fired when `zoomToRegion` finishes framing. The event detail includes
+`visibleRegion`, `clipped`, `clipReasons`, and `reason` so callers can tell
+whether the whole region was shown or only a part of it.
+
+### `"panzoomregioncancel"`
+
+Fired when a running `zoomToRegion` animation is ended early by another
+`zoomToRegion` call, an ordinary `pan`/`zoom`, or a user drag. The cancelled
+operation does not emit its own end event; only the operation that takes
+over emits the single ending event.
+
+## Region
+
+A rectangle in the Panzoom element's own, untransformed coordinate space.
+The origin is the top-left corner of the element's border box, the same
+box CSS transforms operate on. `zoomToRegion` accepts regions in this space,
+and returns `visibleRegion` in the same space.
+
+## ZoomToRegionOptions
+
+Accepts all `PanzoomOptions` (so `minScale`, `maxScale`, `contain`, axes,
+`force`, `animate`, and `duration` all work) plus:
+
+### padding?
+
+`RegionPaddingInput`
+
+Space to leave around the framed region, in CSS pixels as the user sees
+them. Accepts a number, `[vertical, horizontal]`,
+`[top, right, bottom, left]`, or an object with `top`, `right`, `bottom`,
+and `left`. `inset` and `margin` are accepted as aliases. Because it is
+screen space, ancestor CSS scale does not shrink or grow it.
+
+## ZoomToRegionResult
+
+Extends `CurrentValues` (`x`, `y`, `scale`) with:
+
+- `region`: the requested region, echoed back
+- `visibleRegion`: the part of the region actually visible in the parent
+- `clipped`: true when `visibleRegion` does not cover the whole region
+- `clipReasons`: why the region could not be shown in full. One or more of
+  `minScale`, `contain`, `axis`, `disabled`, `bounds`
+- `reason`: the primary clipping reason
+- `complete`: whether framing has finished
+- `cancel()`: stop a running framing operation
+
+Note that `maxScale` is not a clipping reason: capping an upward zoom
+leaves the region smaller on screen but still fully visible.

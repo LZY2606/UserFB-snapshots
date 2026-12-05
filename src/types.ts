@@ -7,6 +7,9 @@ export type PanzoomEvent =
   | 'panzoomzoom'
   | 'panzoomreset'
   | 'panzoomend'
+  | 'panzoomregionstart'
+  | 'panzoomregionend'
+  | 'panzoomregioncancel'
 
 export interface PanzoomEventDetail {
   x: number
@@ -14,6 +17,97 @@ export interface PanzoomEventDetail {
   scale: number
   isSVG: boolean
   originalEvent: PointerEvent | TouchEvent | MouseEvent
+  /** The region passed to `zoomToRegion`, in untransformed content coordinates */
+  region?: Region
+  /** The part of `region` that is actually visible after the transform is applied */
+  visibleRegion?: Region
+  /** Whether the requested region could not be shown in full */
+  clipped?: boolean
+  /** The reasons the requested region could not be shown in full */
+  clipReasons?: ZoomToRegionClipReason[]
+  /** The primary clipping reason, if any */
+  reason?: ZoomToRegionClipReason
+}
+
+/**
+ * A rectangle in the Panzoom element's own, untransformed
+ * coordinate space. The origin is the top-left corner of the
+ * element's border box (the same box CSS transforms operate on).
+ */
+export interface Region {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Space to leave around a region when framing it.
+ * Values are in CSS pixels as the user sees them, so they are
+ * not affected by CSS scaling on the parent.
+ */
+export interface RegionPadding {
+  top?: number
+  right?: number
+  bottom?: number
+  left?: number
+}
+
+/**
+ * Padding accepted by `zoomToRegion`:
+ * - a single number for all sides
+ * - `[vertical, horizontal]`
+ * - `[top, right, bottom, left]`
+ * - an object with `top`, `right`, `bottom`, and `left`
+ */
+export type RegionPaddingInput =
+  | number
+  | string
+  | [number, number]
+  | [number, number, number, number]
+  | RegionPadding
+
+/**
+ * Why a requested region could not be shown in full.
+ *
+ * - `minScale`: `minScale` prevented zooming out far enough
+ * - `contain`: containment clamped the scale or the translation
+ * - `axis`: a disabled axis prevented centering
+ * - `disabled`: zooming was disabled
+ * - `bounds`: the region did not fit for another reason
+ *
+ * Note that hitting `maxScale` is not a clipping reason: it only makes
+ * the region smaller on screen, which cannot hide any part of it.
+ */
+export type ZoomToRegionClipReason = 'minScale' | 'contain' | 'axis' | 'disabled' | 'bounds'
+
+export type ZoomToRegionOptions = PanzoomOptions & {
+  /**
+   * Space to leave around the framed region. In CSS pixels as seen by
+   * the user (screen space), not content space.
+   */
+  padding?: RegionPaddingInput
+  /** Alias for `padding` */
+  inset?: RegionPaddingInput
+  /** Alias for `padding` */
+  margin?: RegionPaddingInput
+}
+
+export interface ZoomToRegionResult extends CurrentValues {
+  /** The requested region, echoed back in content coordinates */
+  region: Region
+  /** The part of the region actually visible in the parent */
+  visibleRegion: Region
+  /** True when `visibleRegion` does not cover the whole requested region */
+  clipped: boolean
+  /** Reasons the requested region could not be shown in full */
+  clipReasons: ZoomToRegionClipReason[]
+  /** The primary clipping reason, when `clipped` is true */
+  reason?: ZoomToRegionClipReason
+  /** Whether the framing operation has finished */
+  complete: boolean
+  /** Cancel this framing operation, if it is still running */
+  cancel: () => void
 }
 
 export interface MiscOptions {
@@ -369,6 +463,36 @@ export interface PanzoomObject {
     point: { clientX: number; clientY: number },
     zoomOptions?: ZoomOptions
   ) => CurrentValues
+  /**
+   * Frame a rectangle of the element's own, untransformed content
+   * as large as possible, centered in what the user currently sees.
+   *
+   * The region is expressed in the same coordinate space the element's
+   * content is laid out in, before the Panzoom transform is applied.
+   * Padding, limits (`minScale`, `maxScale`, `contain`), and any CSS
+   * scale on ancestors are all measured in what the user actually sees.
+   *
+   * Invalid regions (negative width/height or zero area) are rejected
+   * with an `RangeError` and the current view is left untouched.
+   *
+   * The returned object always reflects the final state of this
+   * operation. When `clipped` is true, `visibleRegion` is the part of
+   * the requested region that is actually visible and `clipReasons`
+   * explains why (for example `minScale` or `contain`).
+   *
+   * Animations can be cancelled with `cancel()` or by any newer pan,
+   * zoom, or framing operation. Only the latest operation emits its
+   * end event.
+   *
+   * ```js
+   * panzoom.zoomToRegion({ x: 100, y: 50, width: 400, height: 300 })
+   * panzoom.zoomToRegion({ x: 0, y: 0, width: 800, height: 600 }, {
+   *   padding: 20,
+   *   animate: true
+   * })
+   * ```
+   */
+  zoomToRegion: (region: Region, zoomOptions?: ZoomToRegionOptions) => ZoomToRegionResult
   /**
    * Zoom the Panzoom element to a focal point using the given WheelEvent
    *
