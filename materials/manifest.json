@@ -1,0 +1,14 @@
+[
+  {
+    "path": "materials/borrow-program.json",
+    "sha256": "e9b8a67f3cef5666d40c7965e144f45fa407ec51affa3d346613e71b5f1a3416"
+  },
+  {
+    "path": "materials/cases.json",
+    "sha256": "fe133926fa2df950c17ef313bb129c2a749fda290df1ec134951d4a81e23b473"
+  },
+  {
+    "path": "materials/requirements.md",
+    "sha256": "d9793e3bf8d62b2742b34956e3f1a8b8f5ddcbd558e233c85fd4211833178742"
+  }
+]
