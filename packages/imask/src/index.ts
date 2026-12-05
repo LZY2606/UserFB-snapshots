@@ -3,6 +3,17 @@ export { default as HTMLContenteditableMaskElement } from './controls/html-conte
 export { default as HTMLInputMaskElement, type InputElement } from './controls/html-input-mask-element';
 export { default as HTMLMaskElement } from './controls/html-mask-element';
 export { default as InputMask, type InputMaskElement } from './controls/input';
+export {
+  default as InputMaskGroup,
+  createInputMaskGroup,
+  type GroupTokenSelection,
+  type InputMaskGroupElement,
+  type InputMaskGroupEventListener,
+  type InputMaskGroupHistoryState,
+  type InputMaskGroupOptions,
+  type MaskGroupSegmentId,
+  type MaskGroupSegmentOptions,
+} from './controls/input-mask-group';
 export { default as MaskElement } from './controls/mask-element';
 export { default as ChangeDetails, type ChangeDetailsOptions } from './core/change-details';
 export { type AppendTail, type TailDetails } from './core/tail-details';

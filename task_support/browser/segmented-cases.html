@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>InputMaskGroup browser contract</title>
+  <style>
+    body { font: 14px/1.4 monospace; padding: 16px; }
+    .box { width: 90px; height: 40px; font-size: 18px; text-align: center; margin: 4px; }
+    #result { margin-top: 16px; font-weight: bold; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h2>InputMaskGroup real-DOM regression</h2>
+  <div id="row">
+    <input class="box" id="b1" type="text" autocomplete="off" />
+    <span>-</span>
+    <input class="box" id="b2" type="text" autocomplete="off" />
+    <span>-</span>
+    <input class="box" id="b3" type="text" autocomplete="off" />
+  </div>
+  <label><input type="checkbox" id="toggle" /> optional suffix</label>
+  <div id="result">PENDING</div>
+
+  <script src="../../packages/imask/segmented-input.bundle.js"></script>
+  <script>
+    (function () {
+      var result = document.getElementById('result');
+      var count = 0;
+      function assert (cond, msg) {
+        if (!cond) throw new Error('ASSERT_FAILED: ' + msg);
+        count += 1;
+      }
+      function eq (actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error('ASSERT_FAILED: ' + msg + ' | actual=' + JSON.stringify(actual) + ' expected=' + JSON.stringify(expected));
+        }
+        count += 1;
+      }
+
+      var BASE = '######-######-######';
+      var OPT = '######-######-######[-##]';
+      var LICENSE = 'A1B2C3-D4E5F6-G7H8I9';
+      var SEGMENTS = [
+        { id: 'part1', start: 0, end: 6 },
+        { id: 'part2', start: 6, end: 12 },
+        { id: 'part3', start: 12, end: 20 }
+      ];
+
+      var b1 = document.getElementById('b1');
+      var b2 = document.getElementById('b2');
+      var b3 = document.getElementById('b3');
+      var toggle = document.getElementById('toggle');
+      var currentGroup = null;
+
+      function makeGroup (mask) {
+        if (currentGroup) currentGroup.destroy();
+        [b1, b2, b3].forEach(function (b) { b.value = ''; });
+        currentGroup = window.IMask.InputMaskGroup.create({
+          mask: { mask: mask || BASE, definitions: { '#': /[A-Z0-9]/ } },
+          segments: SEGMENTS,
+          views: { part1: b1, part2: b2, part3: b3 }
+        });
+        return currentGroup;
+      }
+
+      function dispatchKey (el, init) {
+        var ev = new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true, isComposing: false }, init));
+        if (init && init.keyCode != null) {
+          Object.defineProperty(ev, 'keyCode', { get: function () { return init.keyCode; } });
+        }
+        el.dispatchEvent(ev);
+        return ev;
+      }
+      function insertText (el, text) {
+        var start = el.selectionStart;
+        var end = el.selectionEnd;
+        el.value = el.value.slice(0, start) + text + el.value.slice(end);
+        el.setSelectionRange(start + text.length, start + text.length);
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      }
+      function paste (el, text) {
+        var dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        var ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', { value: dt });
+        el.dispatchEvent(ev);
+        return ev;
+      }
+
+      try {
+        assert(window.IMask && typeof window.IMask.InputMaskGroup === 'function', 'IMask.InputMaskGroup exposed by bundle');
+
+        // ---- Section 1: whole-string paste + group undo/redo ----
+        var group = makeGroup();
+        var accepts = 0, completes = 0;
+        group.on('accept', function () { accepts += 1; });
+        group.on('complete', function () { completes += 1; });
+
+        b1.focus();
+        var pasteEv = paste(b1, LICENSE);
+        assert(pasteEv.defaultPrevented, 'paste default prevented');
+        eq(group.masked.value, LICENSE, 'model display with separators');
+        eq(group.masked.unmaskedValue, 'A1B2C3D4E5F6G7H8I9', 'model unmasked');
+        eq(b1.value, 'A1B2C3', 'box1 text');
+        eq(b2.value, 'D4E5F6', 'box2 text');
+        eq(b3.value, 'G7H8I9', 'box3 text');
+        eq(document.activeElement, b1, 'focus stays on paste box');
+        eq(b1.selectionStart, 6, 'box1 caret start');
+        eq(b1.selectionEnd, 6, 'box1 caret end');
+        eq(accepts, 1, 'single accept');
+        eq(completes, 1, 'single complete');
+        eq(group.history.states.length, 2, 'one paste history step');
+
+        dispatchKey(b1, { key: 'z', keyCode: 90, ctrlKey: true });
+        eq(group.history.currentIndex, 0, 'Ctrl+Z one step back');
+        eq(b1.value, '', 'Ctrl+Z clears box1');
+        eq(b2.value, '', 'Ctrl+Z clears box2');
+        eq(b3.value, '', 'Ctrl+Z clears box3');
+        dispatchKey(b1, { key: 'y', keyCode: 89, ctrlKey: true });
+        eq(group.history.currentIndex, 1, 'Ctrl+Y one step forward');
+        eq(b1.value, 'A1B2C3', 'Ctrl+Y restores box1');
+        eq(b2.value, 'D4E5F6', 'Ctrl+Y restores box2');
+        eq(b3.value, 'G7H8I9', 'Ctrl+Y restores box3');
+        eq(b1.selectionStart, 6, 'redo selection restored');
+
+        // ---- Section 2: single-cell local replacement + undo ----
+        group = makeGroup();
+        group.pasteText(LICENSE, 'part1');
+        b2.focus();
+        b2.setSelectionRange(1, 2);
+        insertText(b2, 'K');
+        eq(b2.value, 'DKE5F6', 'cell replacement text');
+        eq(b1.value, 'A1B2C3', 'box1 unchanged');
+        eq(b3.value, 'G7H8I9', 'box3 unchanged');
+        eq(group.masked.unmaskedValue, 'A1B2C3DKE5F6G7H8I9', 'model gets local edit');
+        eq(b2.selectionStart, 2, 'replacement caret');
+        group.undo();
+        eq(b2.value, 'D4E5F6', 'undo cell');
+        eq(b2.selectionStart, 2, 'undo cell selection');
+        group.redo();
+        eq(b2.value, 'DKE5F6', 'redo cell');
+
+        // ---- Section 3: boundary arrows + boundary backspace ----
+        group = makeGroup();
+        group.pasteText(LICENSE, 'part1');
+        var navHistory = group.history.states.length;
+
+        b2.focus();
+        b2.setSelectionRange(0, 0);
+        var left = dispatchKey(b2, { key: 'ArrowLeft', keyCode: 37 });
+        assert(left.defaultPrevented, 'ArrowLeft prevented at boundary');
+        eq(document.activeElement, b1, 'ArrowLeft focus previous');
+        eq(b1.selectionStart, 6, 'previous caret end');
+        dispatchKey(b1, { key: 'ArrowRight', keyCode: 39 });
+        eq(document.activeElement, b2, 'ArrowRight focus next');
+        eq(b2.selectionStart, 0, 'next caret start');
+        b2.setSelectionRange(6, 6);
+        dispatchKey(b2, { key: 'ArrowRight', keyCode: 39 });
+        eq(document.activeElement, b3, 'chain to box3');
+        eq(b3.selectionStart, 0, 'box3 caret start');
+        dispatchKey(b3, { key: 'ArrowLeft', keyCode: 37 });
+        eq(document.activeElement, b2, 'back to box2');
+        eq(b2.selectionStart, 6, 'box2 caret end');
+        eq(group.history.states.length, navHistory, 'navigation no history');
+
+        b2.focus();
+        b2.setSelectionRange(0, 0);
+        var bs = dispatchKey(b2, { key: 'Backspace', keyCode: 8 });
+        assert(bs.defaultPrevented, 'boundary backspace handled');
+        eq(document.activeElement, b1, 'boundary delete focus previous');
+        eq(b1.value, 'A1B2C', 'previous last token deleted');
+        eq(b2.value, 'D4E5F6', 'current box intact');
+        eq(b3.value, 'G7H8I9', 'later box intact');
+        eq(b1.selectionStart, 5, 'caret at new end');
+        eq(group.history.states.length, navHistory + 1, 'boundary delete one step');
+        group.undo();
+        eq(b1.value, 'A1B2C3', 'undo boundary delete');
+        eq(b1.selectionStart, 6, 'boundary undo selection');
+
+        // ---- Section 4: optional block toggle anchor + optional entry ----
+        group = makeGroup(OPT);
+        group.pasteText(LICENSE, 'part1'); // model is already OPT; required 18 chars fill required slots
+        eq(b3.value, 'G7H8I9', 'box3 required text with optional mask');
+
+        b3.focus();
+        b3.setSelectionRange(5, 6);
+        b3.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event('change', { bubbles: true }));
+        // the page checkbox handler is not wired in this fixture; drive the group directly
+        group.updateOptions({ mask: BASE });
+        eq(b3.value, 'G7H8I9', 'box3 text after optional off');
+        eq(b3.selectionStart, 5, 'anchor start follows token');
+        eq(b3.selectionEnd, 6, 'anchor end follows token');
+        eq(b3.value.slice(b3.selectionStart, b3.selectionEnd), '9', 'same token selected');
+        group.updateOptions({ mask: OPT });
+        eq(b3.selectionStart, 5, 'anchor stable on reappear');
+        eq(b3.selectionEnd, 6, 'anchor end stable on reappear');
+
+        b3.focus();
+        b3.setSelectionRange(6, 6);
+        b3.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        insertText(b3, 'X');
+        insertText(b3, 'Y');
+        eq(b3.value, 'G7H8I9XY', 'optional chars in box3');
+        eq(group.masked.value, 'A1B2C3-D4E5F6-G7H8I9-XY', 'model optional display');
+        group.undo();
+        eq(b3.value, 'G7H8I9X', 'undo optional char');
+        group.redo();
+        eq(b3.value, 'G7H8I9XY', 'redo optional char');
+
+        // ---- Section 5: remount a box without history growth ----
+        group = makeGroup();
+        group.pasteText(LICENSE, 'part1');
+        var historyBefore = group.history.states.length;
+        group.removeView('part2');
+        var fresh = document.createElement('input');
+        fresh.className = 'box';
+        fresh.id = 'b2-new';
+        document.getElementById('row').appendChild(fresh);
+        group.addView('part2', fresh);
+        eq(fresh.value, 'D4E5F6', 'remounted box synced');
+        eq(group.history.states.length, historyBefore, 'remount no history');
+
+        // ---- Section 6: external typedValue refresh ----
+        group.typedValue = 'A1B2C3D4E5F6G7H8I9';
+        eq(b1.value, 'A1B2C3', 'external typedValue box1');
+        eq(fresh.value, 'D4E5F6', 'external typedValue box2 (remounted)');
+        eq(b3.value, 'G7H8I9', 'external typedValue box3');
+
+        currentGroup.destroy();
+        result.textContent = 'SEGMENTED_BROWSER_OK:' + count;
+        window.__SEGMENTED_BROWSER_RESULT__ = { ok: true, count: count };
+      } catch (error) {
+        result.textContent = 'SEGMENTED_BROWSER_FAIL:' + (error && error.message ? error.message : String(error));
+        window.__SEGMENTED_BROWSER_RESULT__ = { ok: false, error: String(error && error.stack || error) };
+        setTimeout(function () { throw error; }, 0);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IMask InputMaskGroup — three-box product key</title>
+  <style>
+    :root {
+      --border: #c9ced6;
+      --border-focus: #2f6fed;
+      --bg: #f6f7f9;
+      --text: #1c2430;
+      --muted: #667085;
+      --ok: #127d4b;
+      --warn: #b54708;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      padding: 48px 20px;
+    }
+    .card {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #fff;
+      border: 1px solid #e4e7ec;
+      border-radius: 14px;
+      padding: 28px 28px 24px;
+      box-shadow: 0 12px 32px rgba(16, 24, 40, .08);
+    }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p.lead { margin: 0 0 22px; color: var(--muted); }
+    .key-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .key-box {
+      width: 92px;
+      height: 56px;
+      text-align: center;
+      font: 600 22px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      letter-spacing: 2px;
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      background: #fbfcfe;
+      outline: none;
+      transition: border-color .12s, box-shadow .12s, background .12s;
+    }
+    .key-box:focus {
+      border-color: var(--border-focus);
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(47, 111, 237, .16);
+    }
+    .sep {
+      font: 700 24px/1 ui-monospace, Menlo, Consolas, monospace;
+      color: var(--muted);
+      user-select: none;
+    }
+    .options {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      margin: 20px 0 8px;
+      flex-wrap: wrap;
+    }
+    .options label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+    button {
+      font: inherit;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+    }
+    button:hover { border-color: #98a2b3; background: #f9fafb; }
+    button:disabled { opacity: .45; cursor: default; }
+    .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+    .readout {
+      margin-top: 22px;
+      border-top: 1px solid #eef0f3;
+      padding-top: 16px;
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 6px 16px;
+      font-size: 13px;
+    }
+    .readout dt { color: var(--muted); }
+    .readout dd { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+    #complete { color: var(--ok); font-weight: 600; }
+    #complete.incomplete { color: var(--warn); }
+    code { background: #f2f4f7; padding: 1px 5px; border-radius: 5px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Product license key — three boxes, one mask model</h1>
+    <p class="lead">
+      Each box edits its own token range of a single shared <code>IMask.MaskedPattern</code>.
+      The <code>-</code> separators are owned by the model and never stored in the box values.
+      Try pasting a full key such as <code>A1B2C3-D4E5F6-G7H8I9</code> into any box.
+    </p>
+
+    <div class="key-row" role="group" aria-label="License key segments">
+      <input class="key-box" id="segment-1" type="text" autocomplete="off" spellcheck="false"
+             autocapitalize="characters" aria-label="License segment 1, six characters" maxlength="8" />
+      <span class="sep" aria-hidden="true">-</span>
+      <input class="key-box" id="segment-2" type="text" autocomplete="off" spellcheck="false"
+             autocapitalize="characters" aria-label="License segment 2, six characters" maxlength="8" />
+      <span class="sep" aria-hidden="true">-</span>
+      <input class="key-box" id="segment-3" type="text" autocomplete="off" spellcheck="false"
+             autocapitalize="characters" aria-label="License segment 3, six required and two optional characters" maxlength="8" />
+    </div>
+
+    <div class="options">
+      <label>
+        <input type="checkbox" id="optional-toggle" />
+        Include optional suffix <code>[XX]</code> in segment 3
+      </label>
+      <button type="button" id="undo-btn">Undo group</button>
+      <button type="button" id="redo-btn">Redo group</button>
+    </div>
+    <p class="hint">
+      Arrow keys cross box boundaries in token order; Backspace at the left edge of a box
+      deletes the previous segment&rsquo;s last token and moves the caret there.
+      Ctrl/Cmd+Z and Ctrl+Y undo/redo the whole group in one step.
+    </p>
+
+    <dl class="readout">
+      <dt>model value</dt><dd id="out-value">&nbsp;</dd>
+      <dt>unmasked</dt><dd id="out-unmasked">&nbsp;</dd>
+      <dt>typedValue</dt><dd id="out-typed">&nbsp;</dd>
+      <dt>box texts</dt><dd id="out-boxes">&nbsp;</dd>
+      <dt>status</dt><dd id="complete" class="incomplete">incomplete</dd>
+    </dl>
+  </main>
+
+  <!-- Self-contained bundle generated from packages/imask/src via task_support/build-browser-bundle.mjs -->
+  <script src="./segmented-input.bundle.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var BASE_MASK = '######-######-######';
+      var OPTIONAL_MASK = '######-######-######[-##]';
+      var DEFINITIONS = { '#': /[A-Z0-9]/ };
+
+      // Caller defines views by STABLE segment ids and MODEL TOKEN ranges.
+      // Segment 3 reserves room for the two optional tokens (end is clamped
+      // to the current token count while the optional block is absent).
+      var group = IMask.InputMaskGroup.create({
+        mask: { mask: BASE_MASK, definitions: DEFINITIONS },
+        segments: [
+          { id: 'part1', start: 0, end: 6 },
+          { id: 'part2', start: 6, end: 12 },
+          { id: 'part3', start: 12, end: 20 }
+        ],
+        views: {
+          part1: document.getElementById('segment-1'),
+          part2: document.getElementById('segment-2'),
+          part3: document.getElementById('segment-3')
+        }
+      });
+
+      var outValue = document.getElementById('out-value');
+      var outUnmasked = document.getElementById('out-unmasked');
+      var outTyped = document.getElementById('out-typed');
+      var outBoxes = document.getElementById('out-boxes');
+      var complete = document.getElementById('complete');
+      var undoBtn = document.getElementById('undo-btn');
+      var redoBtn = document.getElementById('redo-btn');
+
+      function renderReadout () {
+        outValue.textContent = group.value || '(empty)';
+        outUnmasked.textContent = group.unmaskedValue || '(empty)';
+        outTyped.textContent = String(group.typedValue || '');
+        outBoxes.textContent = group.segments.map(function (s) {
+          return s.id + '=' + JSON.stringify(s.text);
+        }).join('  ');
+        var isComplete = group.masked.isComplete;
+        complete.textContent = isComplete ? 'complete' : 'incomplete';
+        complete.className = isComplete ? '' : 'incomplete';
+        undoBtn.disabled = group.history.currentIndex <= 0;
+        redoBtn.disabled = group.history.currentIndex >= group.history.states.length - 1;
+      }
+
+      // accept/complete are emitted once per whole-group operation.
+      group.on('accept', renderReadout);
+      group.on('complete', function () { renderReadout(); });
+      renderReadout();
+
+      document.getElementById('optional-toggle').addEventListener('change', function (e) {
+        // Dynamic mask switch through the same refresh path; the logical
+        // selection anchor follows tokens instead of raw display indices.
+        group.updateOptions({ mask: e.target.checked ? OPTIONAL_MASK : BASE_MASK });
+        renderReadout();
+      });
+
+      undoBtn.addEventListener('click', function () { group.undo(); renderReadout(); });
+      redoBtn.addEventListener('click', function () { group.redo(); renderReadout(); });
+
+      // Expose the controller for manual inspection / the browser contract page.
+      window.licenseGroup = group;
+    })();
+  </script>
+</body>
+</html>
