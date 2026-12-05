@@ -352,6 +352,10 @@
 			var shape = this.cSld.spTree[j];
 			if (shape.isEmptyPlaceholder()) {
 				this.removeFromSpTreeById(shape.Get_Id());
+			} else if (shape.geometryInheritance && shape.geometryInheritance.enabled) {
+				// Geometry-inheritance placeholders keep object identity, local xfrm and all explicit overrides.
+				// Uncovered groups are re-bound to the new layout/master below instead of being reset here.
+				continue;
 			} else {
 				var oInfo = {};
 				var hierarchy = shape.getHierarchy(undefined, oInfo);
@@ -405,6 +409,14 @@
 						}
 					}
 				}
+			}
+		}
+		// Geometry-inheritance placeholders rebind uncovered groups to the new layout/master chain.
+		// When the new chain has no valid transform the pre-switch effective geometry stays frozen (detached).
+		for (let k = 0; k < this.cSld.spTree.length; ++k) {
+			var oInheritanceShape = this.cSld.spTree[k];
+			if (oInheritanceShape.geometryInheritance && oInheritanceShape.geometryInheritance.enabled) {
+				oInheritanceShape.geometryInheritanceHandleLayoutChange();
 			}
 		}
 		for (let i = 0; i < layout.cSld.spTree.length; ++i) {

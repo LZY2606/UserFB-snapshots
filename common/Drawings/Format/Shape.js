@@ -3330,6 +3330,412 @@
 			}
 		};
 
+		// Optional per-group geometry inheritance for ungrouped CShape placeholders.
+		// Ordinary shapes and placeholders that never enabled the mode keep the legacy behavior.
+		var GEOMETRY_INHERITANCE_GROUPS = ["position", "size", "rotation", "flip"];
+		var GEOMETRY_INHERITANCE_DEFAULT = {
+			x: 0, y: 0, width: 5, height: 5, rotation: 0, flipH: false, flipV: false
+		};
+
+		function CChangesShapeGeometryInheritance(shape, oldState, newState) {
+			this.Type = AscDFH.historyitem_ShapeSetGeometryInheritance;
+			this.Class = shape;
+			this.Old = oldState;
+			this.New = newState;
+		}
+
+		CChangesShapeGeometryInheritance.prototype = Object.create(AscDFH.CChangesBase.prototype);
+		CChangesShapeGeometryInheritance.prototype.constructor = CChangesShapeGeometryInheritance;
+		CChangesShapeGeometryInheritance.prototype.private_Restore = function (state) {
+			var shape = this.Class;
+			shape.geometryInheritance = {
+				enabled: state.enabled,
+				overrides: geometryInheritanceCloneOverrides(state.overrides),
+				frozen: state.frozen ? geometryInheritanceCloneValues(state.frozen) : null
+			};
+			shape.recalculateTransform();
+		};
+		CChangesShapeGeometryInheritance.prototype.Undo = function () {
+			this.private_Restore(this.Old);
+		};
+		CChangesShapeGeometryInheritance.prototype.Redo = function () {
+			this.private_Restore(this.New);
+		};
+		CChangesShapeGeometryInheritance.prototype.GetClass = function () {
+			return this.Class;
+		};
+		CChangesShapeGeometryInheritance.prototype.IsNeedRecalculate = function () {
+			return true;
+		};
+		CChangesShapeGeometryInheritance.prototype.RefreshRecalcData = function () {
+			if (this.Class && this.Class.CheckNeedRecalculate) {
+				this.Class.CheckNeedRecalculate();
+			}
+		};
+		CChangesShapeGeometryInheritance.prototype.WriteToBinary = function (Writer) {
+			Writer.WriteLong(this.Type);
+			Writer.WriteString2(this.Class.Get_Id());
+			Writer.WriteLong(this.New.enabled ? 1 : 0);
+		};
+		window['AscDFH'].CChangesShapeGeometryInheritance = CChangesShapeGeometryInheritance;
+		window['AscDFH'].historyitem_ShapeSetGeometryInheritance = window['AscDFH'].historyitem_type_Shape | 20;
+
+		function geometryInheritanceIsFiniteNumber(value) {
+			return typeof value === "number" && isFinite(value);
+		}
+
+		function geometryInheritanceCloneOverrides(overrides) {
+			var result = {};
+			for (var i = 0; i < GEOMETRY_INHERITANCE_GROUPS.length; ++i) {
+				var group = GEOMETRY_INHERITANCE_GROUPS[i];
+				if (overrides && Object.prototype.hasOwnProperty.call(overrides, group)) {
+					result[group] = geometryInheritanceCloneOverride(group, overrides[group]);
+				}
+			}
+			return result;
+		}
+
+		function geometryInheritanceCloneOverride(group, value) {
+			switch (group) {
+				case "position":
+					return {x: value.x, y: value.y};
+				case "size":
+					return {width: value.width, height: value.height};
+				case "rotation":
+					return value;
+				case "flip":
+					return {horizontal: value.horizontal, vertical: value.vertical};
+			}
+			return undefined;
+		}
+
+		function geometryInheritanceCloneValues(values) {
+			return {
+				x: values.x,
+				y: values.y,
+				width: values.width,
+				height: values.height,
+				rotation: values.rotation,
+				flipH: values.flipH,
+				flipV: values.flipV
+			};
+		}
+
+		function geometryInheritanceValidateGroup(group, value) {
+			if (GEOMETRY_INHERITANCE_GROUPS.indexOf(group) < 0) {
+				throw new Error("Unknown geometry inheritance group: " + group);
+			}
+			switch (group) {
+				case "position":
+					if (!value || typeof value !== "object" ||
+						!geometryInheritanceIsFiniteNumber(value.x) || !geometryInheritanceIsFiniteNumber(value.y)) {
+						throw new Error("Position override requires finite x and y");
+					}
+					break;
+				case "size":
+					if (!value || typeof value !== "object" ||
+						!geometryInheritanceIsFiniteNumber(value.width) || !geometryInheritanceIsFiniteNumber(value.height) ||
+						value.width <= 0 || value.height <= 0) {
+						throw new Error("Size override requires finite positive width and height");
+					}
+					break;
+				case "rotation":
+					if (!geometryInheritanceIsFiniteNumber(value)) {
+						throw new Error("Rotation override requires a finite number");
+					}
+					break;
+				case "flip":
+					if (!value || typeof value !== "object" ||
+						value.horizontal !== true && value.horizontal !== false ||
+						value.vertical !== true && value.vertical !== false) {
+						throw new Error("Flip override requires boolean horizontal and vertical");
+					}
+					break;
+			}
+		}
+
+		CShape.prototype.geometryInheritanceEnsureState = function () {
+			if (!this.geometryInheritance) {
+				this.geometryInheritance = {enabled: false, overrides: {}, frozen: null};
+			}
+			return this.geometryInheritance;
+		};
+
+		CShape.prototype.isGeometryInheritanceSupported = function () {
+			return this instanceof AscFormat.CShape && this.isPlaceholder() && !isRealObject(this.group);
+		};
+
+		CShape.prototype.enableGeometryInheritance = function () {
+			if (!this.isGeometryInheritanceSupported()) {
+				throw new Error("Geometry inheritance is only supported by ungrouped CShape placeholders");
+			}
+			var state = this.geometryInheritanceEnsureState();
+			if (state.enabled) {
+				// Repeated enable must not change the document or the history.
+				return;
+			}
+			var overrides = {};
+			var xfrm = this.spPr && this.spPr.xfrm;
+			if (xfrm && xfrm.isNotNull()) {
+				// A complete local xfrm at enable time makes every group an explicit override.
+				overrides.position = {x: xfrm.offX, y: xfrm.offY};
+				overrides.size = {width: xfrm.extX, height: xfrm.extY};
+				overrides.rotation = AscFormat.isRealNumber(xfrm.rot) ? xfrm.rot : 0;
+				overrides.flip = {horizontal: xfrm.flipH === true, vertical: xfrm.flipV === true};
+			}
+			var oldState = this.geometryInheritanceSnapshot();
+			state.enabled = true;
+			state.overrides = overrides;
+			state.frozen = null;
+			this.geometryInheritanceRefreshFrozen();
+			this.recalculateTransform();
+			var newState = this.geometryInheritanceSnapshot();
+			if (AscCommon.History.CanAddChanges()) {
+				AscCommon.History.Add(new CChangesShapeGeometryInheritance(this, oldState, newState));
+			}
+		};
+
+		CShape.prototype.setGeometryOverride = function (group, value) {
+			if (!this.geometryInheritance || !this.geometryInheritance.enabled) {
+				throw new Error("Geometry inheritance is not enabled");
+			}
+			geometryInheritanceValidateGroup(group, value);
+			var state = this.geometryInheritanceEnsureState();
+			var stored;
+			switch (group) {
+				case "position":
+					stored = {x: value.x, y: value.y};
+					break;
+				case "size":
+					stored = {width: value.width, height: value.height};
+					break;
+				case "rotation":
+					stored = value;
+					break;
+				case "flip":
+					stored = {horizontal: value.horizontal, vertical: value.vertical};
+					break;
+			}
+			var oldState = this.geometryInheritanceSnapshot();
+			state.overrides[group] = stored;
+			this.geometryInheritanceRefreshFrozen();
+			this.recalculateTransform();
+			var newState = this.geometryInheritanceSnapshot();
+			// Same group identity and equal values do not grow the history.
+			if (!geometryInheritanceStatesEqual(oldState, newState)) {
+				if (AscCommon.History.CanAddChanges()) {
+					AscCommon.History.Add(new CChangesShapeGeometryInheritance(this, oldState, newState));
+				}
+			}
+		};
+
+		CShape.prototype.clearGeometryOverride = function (group) {
+			if (!this.geometryInheritance || !this.geometryInheritance.enabled) {
+				throw new Error("Geometry inheritance is not enabled");
+			}
+			if (GEOMETRY_INHERITANCE_GROUPS.indexOf(group) < 0) {
+				throw new Error("Unknown geometry inheritance group: " + group);
+			}
+			var state = this.geometryInheritanceEnsureState();
+			if (!Object.prototype.hasOwnProperty.call(state.overrides, group)) {
+				// Nothing explicit to clear: no state or history change.
+				return;
+			}
+			var oldState = this.geometryInheritanceSnapshot();
+			delete state.overrides[group];
+			this.geometryInheritanceRefreshFrozen();
+			this.recalculateTransform();
+			var newState = this.geometryInheritanceSnapshot();
+			if (!geometryInheritanceStatesEqual(oldState, newState)) {
+				if (AscCommon.History.CanAddChanges()) {
+					AscCommon.History.Add(new CChangesShapeGeometryInheritance(this, oldState, newState));
+				}
+			}
+		};
+
+		CShape.prototype.getGeometryInheritance = function () {
+			var state = this.geometryInheritanceEnsureState();
+			var effective = this.geometryInheritanceComputeEffective();
+			return {
+				enabled: state.enabled,
+				overrides: geometryInheritanceCloneOverrides(state.overrides),
+				effective: {
+					position: {x: effective.x, y: effective.y},
+					size: {width: effective.width, height: effective.height},
+					rotation: effective.rotation,
+					flip: {horizontal: effective.flipH, vertical: effective.flipV}
+				},
+				detached: !!state.frozen
+			};
+		};
+
+		CShape.prototype.geometryInheritanceSnapshot = function () {
+			var state = this.geometryInheritanceEnsureState();
+			return {
+				enabled: state.enabled,
+				overrides: geometryInheritanceCloneOverrides(state.overrides),
+				frozen: state.frozen ? geometryInheritanceCloneValues(state.frozen) : null
+			};
+		};
+
+		CShape.prototype.geometryInheritanceFindParentXfrm = function () {
+			if (!this.isPlaceholder()) {
+				return null;
+			}
+			var hierarchy = this.getHierarchy();
+			for (var i = 0; i < hierarchy.length; ++i) {
+				var hierarchyShape = hierarchy[i];
+				if (isRealObject(hierarchyShape) && hierarchyShape.spPr && hierarchyShape.spPr.xfrm &&
+					hierarchyShape.spPr.xfrm.isNotNull()) {
+					return hierarchyShape.spPr.xfrm;
+				}
+			}
+			return null;
+		};
+
+		CShape.prototype.geometryInheritanceRefreshFrozen = function () {
+			var state = this.geometryInheritanceEnsureState();
+			if (!state.enabled) {
+				state.frozen = null;
+				return;
+			}
+			// Only uncovered groups need a temporary source when the layout/master chain has no valid xfrm.
+			var hasUncoveredGroup = false;
+			for (var i = 0; i < GEOMETRY_INHERITANCE_GROUPS.length; ++i) {
+				if (!Object.prototype.hasOwnProperty.call(state.overrides, GEOMETRY_INHERITANCE_GROUPS[i])) {
+					hasUncoveredGroup = true;
+					break;
+				}
+			}
+			if (!hasUncoveredGroup) {
+				state.frozen = null;
+				return;
+			}
+			if (this.geometryInheritanceFindParentXfrm()) {
+				state.frozen = null;
+				return;
+			}
+			if (!state.frozen) {
+				// First time without any source: keep the pre-change effective geometry (or the built-in default).
+				var current = this.geometryInheritanceCurrentValues();
+				state.frozen = geometryInheritanceCloneValues(current);
+			}
+		};
+
+		CShape.prototype.geometryInheritanceCurrentValues = function () {
+			return {
+				x: geometryInheritanceIsFiniteNumber(this.x) ? this.x : GEOMETRY_INHERITANCE_DEFAULT.x,
+				y: geometryInheritanceIsFiniteNumber(this.y) ? this.y : GEOMETRY_INHERITANCE_DEFAULT.y,
+				width: geometryInheritanceIsFiniteNumber(this.extX) && this.extX > 0 ? this.extX : GEOMETRY_INHERITANCE_DEFAULT.width,
+				height: geometryInheritanceIsFiniteNumber(this.extY) && this.extY > 0 ? this.extY : GEOMETRY_INHERITANCE_DEFAULT.height,
+				rotation: geometryInheritanceIsFiniteNumber(this.rot) ? this.rot : GEOMETRY_INHERITANCE_DEFAULT.rotation,
+				flipH: this.flipH === true,
+				flipV: this.flipV === true
+			};
+		};
+
+		CShape.prototype.geometryInheritanceComputeEffective = function () {
+			var state = this.geometryInheritanceEnsureState();
+			var values;
+			var xfrm = this.geometryInheritanceFindParentXfrm();
+			if (xfrm) {
+				values = {
+					x: xfrm.offX,
+					y: xfrm.offY,
+					width: xfrm.extX,
+					height: xfrm.extY,
+					rotation: AscFormat.isRealNumber(xfrm.rot) ? xfrm.rot : 0,
+					flipH: xfrm.flipH === true,
+					flipV: xfrm.flipV === true
+				};
+			} else if (state.frozen) {
+				values = geometryInheritanceCloneValues(state.frozen);
+			} else {
+				values = geometryInheritanceCloneValues(GEOMETRY_INHERITANCE_DEFAULT);
+			}
+			var overrides = state.overrides;
+			if (Object.prototype.hasOwnProperty.call(overrides, "position")) {
+				values.x = overrides.position.x;
+				values.y = overrides.position.y;
+			}
+			if (Object.prototype.hasOwnProperty.call(overrides, "size")) {
+				values.width = overrides.size.width;
+				values.height = overrides.size.height;
+			}
+			if (Object.prototype.hasOwnProperty.call(overrides, "rotation")) {
+				values.rotation = overrides.rotation;
+			}
+			if (Object.prototype.hasOwnProperty.call(overrides, "flip")) {
+				values.flipH = overrides.flip.horizontal;
+				values.flipV = overrides.flip.vertical;
+			}
+			return values;
+		};
+
+		// Recompute frozen sources after a layout switch; never turns the freeze into explicit overrides.
+		// Any detached/frozen transition is recorded on the current (changeLayout) history point.
+		CShape.prototype.geometryInheritanceHandleLayoutChange = function () {
+			var state = this.geometryInheritanceEnsureState();
+			if (!state.enabled) {
+				return;
+			}
+			var oldState = this.geometryInheritanceSnapshot();
+			this.geometryInheritanceRefreshFrozen();
+			this.recalculateTransform();
+			var newState = this.geometryInheritanceSnapshot();
+			if (!geometryInheritanceStatesEqual(oldState, newState) && AscCommon.History.CanAddChanges()) {
+				AscCommon.History.Add(new CChangesShapeGeometryInheritance(this, oldState, newState));
+			}
+		};
+
+		function geometryInheritanceStatesEqual(a, b) {
+			if (a.enabled !== b.enabled) {
+				return false;
+			}
+			var aGroups = Object.keys(a.overrides);
+			var bGroups = Object.keys(b.overrides);
+			if (aGroups.length !== bGroups.length) {
+				return false;
+			}
+			for (var i = 0; i < aGroups.length; ++i) {
+				var group = aGroups[i];
+				if (!Object.prototype.hasOwnProperty.call(b.overrides, group)) {
+					return false;
+				}
+				var aValue = a.overrides[group];
+				var bValue = b.overrides[group];
+				if (group === "position") {
+					if (aValue.x !== bValue.x || aValue.y !== bValue.y) {
+						return false;
+					}
+				} else if (group === "size") {
+					if (aValue.width !== bValue.width || aValue.height !== bValue.height) {
+						return false;
+					}
+				} else if (group === "rotation") {
+					if (aValue !== bValue) {
+						return false;
+					}
+				} else if (group === "flip") {
+					if (aValue.horizontal !== bValue.horizontal || aValue.vertical !== bValue.vertical) {
+						return false;
+					}
+				}
+			}
+			var aFrozen = a.frozen;
+			var bFrozen = b.frozen;
+			if ((aFrozen === null) !== (bFrozen === null)) {
+				return false;
+			}
+			if (aFrozen && (aFrozen.x !== bFrozen.x || aFrozen.y !== bFrozen.y ||
+				aFrozen.width !== bFrozen.width || aFrozen.height !== bFrozen.height ||
+				aFrozen.rotation !== bFrozen.rotation || aFrozen.flipH !== bFrozen.flipH ||
+				aFrozen.flipV !== bFrozen.flipV)) {
+				return false;
+			}
+			return true;
+		}
+
 		CShape.prototype.recalculateTransform = function () {
 			this.cachedImage = null;
 			this.recalculateLocalTransform(this.transform);
@@ -3359,6 +3765,17 @@
 			AscFormat.ExecuteNoHistory(function () {
 				let oParaDrawing = getParaDrawing(this);
 				if (!isRealObject(this.group)) {
+					if (this.geometryInheritance && this.geometryInheritance.enabled) {
+						// Inheritance mode: explicit overrides win, uncovered groups follow layout/master or the freeze.
+						var oInheritedGeometry = this.geometryInheritanceComputeEffective();
+						this.x = oInheritedGeometry.x;
+						this.y = oInheritedGeometry.y;
+						this.extX = oInheritedGeometry.width;
+						this.extY = oInheritedGeometry.height;
+						this.rot = oInheritedGeometry.rotation;
+						this.flipH = oInheritedGeometry.flipH;
+						this.flipV = oInheritedGeometry.flipV;
+					} else {
 					var bUserShape = false;
 					if (this.parent instanceof AscFormat.CRelSizeAnchor || this.parent instanceof AscFormat.CAbsSizeAnchor) {
 						if (this.parent.parent instanceof AscFormat.CChartSpace) {
@@ -3601,6 +4018,7 @@
 							this.flipV = false;
 						}
 					}
+					} // end legacy ungrouped branch (geometry inheritance disabled)
 				} else {
 					let oOwnXfrm = this.spPr && this.spPr.xfrm;
 					var xfrm;
