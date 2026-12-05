@@ -1,0 +1,15 @@
+{
+  "package": "linkedom",
+  "version": "0.18.12",
+  "license": "ISC",
+  "files": {
+    "linkedom.mjs": {
+      "url": "https://unpkg.com/linkedom@0.18.12/worker.js",
+      "sha256": "196efeb17c260e001979dbc54a3c30e701a881c6e8a3eedaddc5ad83c99ee5ff"
+    },
+    "linkedom-LICENSE": {
+      "url": "https://unpkg.com/linkedom@0.18.12/LICENSE",
+      "sha256": "dc6d4961d8b6ee747231582ae9c53ce1d66bf76bc9f5a28f554c0e97210953bf"
+    }
+  }
+}
