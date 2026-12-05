@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提交图回归定位 · 本地推演台</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>提交图回归定位</h1>
+    <p class="sub">脱敏 DAG · 本地推演 · 不连接任何托管平台</p>
+  </div>
+  <div class="topbar-actions">
+    <span id="connState" class="pill">未载入</span>
+    <button id="btnDemoNormal" class="ghost">示例：正常</button>
+    <button id="btnDemoCounter" class="ghost">示例：多首坏点</button>
+    <button id="btnDemoRecovery" class="ghost">示例：恢复矛盾</button>
+    <button id="btnReset" class="ghost">清空</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>1. 调查输入</h2>
+    <div class="grid">
+      <div class="col">
+        <label for="graphText">提交图（JSON：节点 → 父节点）</label>
+        <textarea id="graphText" spellcheck="false" rows="10" placeholder='{"r":[],"a":["r"],"b":["a"],"z":["b"]}'></textarea>
+        <div class="row">
+          <label for="goodText" class="tiny">已知通过（逗号分隔）</label>
+          <input id="goodText" type="text" placeholder="r">
+        </div>
+        <div class="row">
+          <label for="badText" class="tiny">已知失败（逗号分隔）</label>
+          <input id="badText" type="text" placeholder="z">
+        </div>
+        <div class="row">
+          <label for="skippedText" class="tiny">初始跳过（逗号分隔）</label>
+          <input id="skippedText" type="text" placeholder="（可留空）">
+        </div>
+        <div class="row">
+          <label for="oracleText" class="tiny">可手动释放的结果（JSON：节点 → pass/fail）</label>
+          <input id="oracleText" type="text" placeholder='{"a":"pass","b":"fail"}（可选，释放前不计入事实）'>
+        </div>
+        <div class="row buttons">
+          <button id="btnLoad" class="primary">载入并分析</button>
+          <button id="btnApplyGraph" class="ghost">仅替换图（旧测试进历史）</button>
+        </div>
+        <p class="hint">替换图后旧测试只留在历史里；当前调查从新图重新开始，已知结果需重新录入或打开已保存的调查。</p>
+      </div>
+      <div class="col">
+        <label>已保存的调查</label>
+        <div id="savedList" class="saved-list"><p class="empty">暂无保存</p></div>
+        <div class="row buttons">
+          <input id="saveName" type="text" placeholder="保存名称（可留空）">
+          <button id="btnSave" class="ghost">保存当前调查</button>
+        </div>
+      </div>
+    </div>
+    <p id="inputError" class="error" hidden></p>
+  </section>
+
+  <section class="panel" id="answerPanel" hidden>
+    <h2>2. 当前结论 <span id="graphVersion" class="badge"></span> <span id="consistentBadge" class="badge"></span></h2>
+    <p id="analysisMessage" class="message"></p>
+
+    <div id="releasableBox" class="releasable" hidden>
+      <h3>可手动释放的测试结果</h3>
+      <p class="hint">这些结果尚未计入事实；点击“释放”才把它作为已知结果记录，并进入历史。</p>
+      <div id="releasableList" class="nodes"></div>
+    </div>
+
+    <div id="conflictBox" class="conflict" hidden>
+      <h3>单调假设冲突：证据路径</h3>
+      <p id="conflictNote"></p>
+      <div id="conflictPath" class="path"></div>
+      <p class="hint">已标记失败的祖先之后出现了通过节点，“一次引入后所有后代失败”不成立；不能硬选一个首坏点。</p>
+    </div>
+
+    <div id="normalBox">
+      <div class="cards">
+        <div class="card">
+          <span class="card-label">尚存候选集合</span>
+          <span id="candidateCount" class="card-value">—</span>
+          <span id="candidateList" class="card-nodes"></span>
+        </div>
+        <div class="card">
+          <span class="card-label">已确认首坏点</span>
+          <span id="confirmedCount" class="card-value">—</span>
+          <span id="confirmedList" class="card-nodes"></span>
+        </div>
+        <div class="card">
+          <span class="card-label">调查范围（失败祖先闭包）</span>
+          <span id="scopeCount" class="card-value">—</span>
+          <span id="scopeList" class="card-nodes"></span>
+        </div>
+      </div>
+
+      <div id="recommendBox" class="recommend" hidden>
+        <h3>下一步测试：<code id="recNode"></code></h3>
+        <p id="recWhy"></p>
+        <div class="branches">
+          <div class="branch pass">
+            <div class="branch-head">若通过 <span id="passCount" class="branch-count"></span></div>
+            <p id="passNote"></p>
+            <div id="passNodes" class="nodes"></div>
+            <button id="btnPass" class="primary">记录通过</button>
+          </div>
+          <div class="branch fail">
+            <div class="branch-head">若失败 <span id="failCount" class="branch-count"></span></div>
+            <p id="failNote"></p>
+            <div id="failNodes" class="nodes"></div>
+            <button id="btnFail" class="danger">记录失败</button>
+          </div>
+        </div>
+        <div class="row buttons">
+          <button id="btnSkip" class="ghost">跳过此节点（保持未知）</button>
+          <button id="btnCancel" class="ghost">取消测试（不算跳过）</button>
+        </div>
+      </div>
+
+      <div id="noRecBox" class="no-rec" hidden>
+        <h3>没有可区分的未测试节点</h3>
+        <p id="noRecText"></p>
+        <div id="survivorNodes" class="nodes"></div>
+      </div>
+
+      <div class="options" id="optionsBox" hidden>
+        <h3>所有未测试节点的两种后果</h3>
+        <table class="option-table">
+          <thead><tr><th>节点</th><th>通过后</th><th>失败后</th><th>最坏</th><th>之和</th><th>可区分</th></tr></thead>
+          <tbody id="optionsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="graphPanel" hidden>
+    <h2>3. 提交图</h2>
+    <p class="legend">
+      <span class="swatch pass"></span>通过
+      <span class="swatch fail"></span>失败
+      <span class="swatch cand"></span>候选
+      <span class="swatch confirmed"></span>已确认
+      <span class="swatch skip"></span>跳过
+      <span class="swatch conflict"></span>矛盾路径
+      <span class="swatch unknown"></span>未知
+    </p>
+    <div id="graphWrap" class="graph-wrap"></div>
+    <div id="nodeActions" class="node-actions" hidden>
+      <span>选中节点 <code id="selNode"></code>：</span>
+      <button id="btnNodePass" class="primary">记录通过</button>
+      <button id="btnNodeFail" class="danger">记录失败</button>
+      <button id="btnNodeSkip" class="ghost">跳过</button>
+      <button id="btnNodeUnskip" class="ghost">取消跳过</button>
+    </div>
+  </section>
+
+  <section class="panel" id="historyPanel" hidden>
+    <h2>4. 操作历史</h2>
+    <p class="hint">每次选择都记录了两种推演；图替换处保留当时的完整事实与图快照，旧测试只进历史。</p>
+    <div id="historyList" class="history"></div>
+  </section>
+</main>
+
+<footer><p>所有计算在本机完成，页面不发起外部网络请求。</p></footer>
+<script src="app.js"></script>
+</body>
+</html>
