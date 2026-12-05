@@ -179,6 +179,7 @@ dl_iterate_phdr (int (*callback) (struct dl_phdr_info *,
 #undef SHT_SYMTAB
 #undef SHT_STRTAB
 #undef SHT_DYNSYM
+#undef SHT_NOTE
 #undef SHF_COMPRESSED
 #undef STT_OBJECT
 #undef STT_FUNC
@@ -278,6 +279,7 @@ typedef struct {
 #define SHT_SYMTAB 2
 #define SHT_STRTAB 3
 #define SHT_DYNSYM 11
+#define SHT_NOTE 7
 
 #define SHF_COMPRESSED 0x800
 
@@ -552,6 +554,347 @@ elf_crc32_file (struct backtrace_state *state, int descriptor,
   backtrace_release_view (state, &file_view, error_callback, data);
 
   return ret;
+}
+
+#if BACKTRACE_ELF_SIZE == 32
+#define BACKTRACE_ELFCLASS ELFCLASS32
+#else
+#define BACKTRACE_ELFCLASS ELFCLASS64
+#endif
+
+/* Support for the optional debug source callback.  When
+   state->debug_source_callback is set, external debug files (build
+   ID, debuglink and supplementary debug files) are only read from
+   descriptors the callback explicitly approves, and the library never
+   searches the file system for them.  */
+
+/* The maximum number of approved identities remembered while walking
+   one external reference chain.  */
+
+#define ELF_SRC_CHAIN_MAX 32
+
+/* The maximum number of build ID bytes tracked for duplicate
+   detection.  */
+
+#define ELF_SRC_MAX_BUILDID 64
+
+/* An identity that was approved and verified while walking the
+   current external reference chain.  */
+
+struct elf_src_identity
+{
+  /* Nonzero if this identity is a build ID; otherwise it is a
+     debuglink CRC.  */
+  int is_buildid;
+  /* The debuglink CRC, when IS_BUILDID is zero.  */
+  uint32_t crc;
+  /* The number of valid bytes in BUILDID.  */
+  uint32_t buildid_size;
+  /* The build ID bytes.  */
+  unsigned char buildid[ELF_SRC_MAX_BUILDID];
+};
+
+/* State for one external reference chain: the requests issued while
+   resolving the external debug dependencies of a single trusted
+   image, including the dependencies of approved debug files
+   themselves.  */
+
+struct elf_src_chain
+{
+  /* The number of requests issued so far in this chain; the stable
+     number of the next request is this value plus one.  */
+  unsigned int requests;
+  /* The number of identities recorded in IDS.  */
+  unsigned int count;
+  struct elf_src_identity ids[ELF_SRC_CHAIN_MAX];
+};
+
+/* Verify that the file open at DESCRIPTOR is an ELF object of a
+   compatible class and, if BUILDID_DATA is not NULL, that it carries
+   a .note.gnu.build-id note matching BUILDID_DATA/BUILDID_SIZE.  This
+   reads only from DESCRIPTOR, so the verification and any later use
+   apply to the same opened object.  Returns 1 on match, 0
+   otherwise.  */
+
+static int
+elf_verify_debug_file (struct backtrace_state *state, int descriptor,
+		       const char *buildid_data, uint32_t buildid_size,
+		       backtrace_error_callback error_callback, void *data)
+{
+  struct elf_view ehdr_view;
+  b_elf_ehdr ehdr;
+  off_t shoff;
+  unsigned int shnum;
+  unsigned int shstrndx;
+  struct elf_view shdr_view;
+  int shdr_view_valid;
+  struct elf_view shdrs_view;
+  int shdrs_view_valid;
+  const b_elf_shdr *shdrs;
+  const b_elf_shdr *shstrhdr;
+  size_t shstr_size;
+  struct elf_view names_view;
+  int names_view_valid;
+  const char *names;
+  unsigned int i;
+  int ret;
+
+  shdr_view_valid = 0;
+  shdrs_view_valid = 0;
+  names_view_valid = 0;
+  ret = 0;
+
+  if (!elf_get_view (state, descriptor, NULL, 0, 0, sizeof ehdr,
+		     error_callback, data, &ehdr_view))
+    return 0;
+  memcpy (&ehdr, ehdr_view.view.data, sizeof ehdr);
+  elf_release_view (state, &ehdr_view, error_callback, data);
+
+  if (ehdr.e_ident[EI_MAG0] != ELFMAG0
+      || ehdr.e_ident[EI_MAG1] != ELFMAG1
+      || ehdr.e_ident[EI_MAG2] != ELFMAG2
+      || ehdr.e_ident[EI_MAG3] != ELFMAG3)
+    return 0;
+
+  /* The external file must have the same ELF class as the library.  */
+  if (ehdr.e_ident[EI_CLASS] != BACKTRACE_ELFCLASS)
+    return 0;
+
+  if (buildid_data == NULL)
+    return 1;
+
+  shoff = ehdr.e_shoff;
+  shnum = ehdr.e_shnum;
+  shstrndx = ehdr.e_shstrndx;
+
+  if ((shnum == 0 || shstrndx == SHN_XINDEX) && shoff != 0)
+    {
+      const b_elf_shdr *shdr;
+
+      if (!elf_get_view (state, descriptor, NULL, 0, shoff,
+			 sizeof (b_elf_shdr), error_callback, data,
+			 &shdr_view))
+	return 0;
+      shdr_view_valid = 1;
+      shdr = (const b_elf_shdr *) shdr_view.view.data;
+
+      if (shnum == 0)
+	shnum = shdr->sh_size;
+      if (shstrndx == SHN_XINDEX)
+	shstrndx = shdr->sh_link;
+
+      elf_release_view (state, &shdr_view, error_callback, data);
+      shdr_view_valid = 0;
+    }
+
+  if (shnum == 0 || shstrndx == 0 || shstrndx >= shnum)
+    return 0;
+
+  if (!elf_get_view (state, descriptor, NULL, 0,
+		     shoff + sizeof (b_elf_shdr),
+		     (shnum - 1) * sizeof (b_elf_shdr),
+		     error_callback, data, &shdrs_view))
+    return 0;
+  shdrs_view_valid = 1;
+  shdrs = (const b_elf_shdr *) shdrs_view.view.data;
+
+  shstrhdr = &shdrs[shstrndx - 1];
+  shstr_size = shstrhdr->sh_size;
+
+  if (!elf_get_view (state, descriptor, NULL, 0, shstrhdr->sh_offset,
+		     shstr_size, error_callback, data, &names_view))
+    goto done;
+  names_view_valid = 1;
+  names = (const char *) names_view.view.data;
+
+  for (i = 1; i < shnum; ++i)
+    {
+      const b_elf_shdr *shdr;
+      unsigned int sh_name;
+      const char *name;
+
+      shdr = &shdrs[i - 1];
+      sh_name = shdr->sh_name;
+      if (sh_name >= shstr_size)
+	goto done;
+      name = names + sh_name;
+
+      if (shdr->sh_type == SHT_NOTE
+	  && strcmp (name, ".note.gnu.build-id") == 0)
+	{
+	  struct elf_view note_view;
+	  const b_elf_note *note;
+	  const char *note_buildid;
+
+	  if (shdr->sh_size < sizeof (b_elf_note))
+	    goto done;
+
+	  if (!elf_get_view (state, descriptor, NULL, 0, shdr->sh_offset,
+			     shdr->sh_size, error_callback, data, &note_view))
+	    goto done;
+
+	  note = (const b_elf_note *) note_view.view.data;
+	  note_buildid = NULL;
+	  if (note->type == NT_GNU_BUILD_ID
+	      && note->namesz == 4
+	      && strncmp (note->name, "GNU", 4) == 0
+	      && shdr->sh_size >= 12 + ((note->namesz + 3) & ~3) + note->descsz)
+	    note_buildid = &note->name[0] + ((note->namesz + 3) & ~3);
+
+	  if (note_buildid != NULL
+	      && note->descsz == buildid_size
+	      && memcmp (note_buildid, buildid_data, buildid_size) == 0)
+	    ret = 1;
+
+	  elf_release_view (state, &note_view, error_callback, data);
+	  goto done;
+	}
+    }
+
+ done:
+  if (names_view_valid)
+    elf_release_view (state, &names_view, error_callback, data);
+  if (shdrs_view_valid)
+    elf_release_view (state, &shdrs_view, error_callback, data);
+  if (shdr_view_valid)
+    elf_release_view (state, &shdr_view, error_callback, data);
+  return ret;
+}
+
+/* Record the structured result of an external debug file request.
+   Only the request kind, the request number and the source number are
+   recorded; no file system path is ever included.  */
+
+static void
+elf_record_debug_source (struct backtrace_state *state, int kind,
+			 unsigned int request_number,
+			 unsigned int source_number, int result)
+{
+  if (state->debug_source_result_callback != NULL)
+    state->debug_source_result_callback (state->debug_source_data, kind,
+					 request_number, source_number,
+					 result);
+}
+
+/* Ask the debug source callback for an external debug file.  KIND is
+   one of enum backtrace_debug_source_kind.  For
+   BACKTRACE_DEBUG_SOURCE_BUILD_ID and
+   BACKTRACE_DEBUG_SOURCE_SUPPLEMENTARY, BUILDID_DATA/BUILDID_SIZE is
+   the build ID read from the trusted image; for
+   BACKTRACE_DEBUG_SOURCE_DEBUGLINK, DEBUGLINK_CRC is the CRC read
+   from the trusted image.  Returns an approved and verified open
+   descriptor, which the caller must close, or -1 if no file was
+   approved or the approved file failed verification.  Every outcome
+   is recorded through the result callback.  */
+
+static int
+elf_debug_source_request (struct backtrace_state *state,
+			  struct elf_src_chain *chain, int kind,
+			  const char *buildid_data, uint32_t buildid_size,
+			  uint32_t debuglink_crc,
+			  backtrace_error_callback error_callback, void *data)
+{
+  struct backtrace_debug_source_request request;
+  struct elf_src_identity identity;
+  unsigned int request_number;
+  unsigned int source_number;
+  unsigned int i;
+  int descriptor;
+  int ok;
+
+  request_number = chain->requests + 1;
+  chain->requests = request_number;
+
+  memset (&identity, 0, sizeof identity);
+  if (kind == BACKTRACE_DEBUG_SOURCE_DEBUGLINK)
+    identity.crc = debuglink_crc;
+  else
+    {
+      identity.is_buildid = 1;
+      identity.buildid_size = buildid_size;
+      if (identity.buildid_size > ELF_SRC_MAX_BUILDID)
+	identity.buildid_size = ELF_SRC_MAX_BUILDID;
+      if (identity.buildid_size > 0)
+	memcpy (identity.buildid, buildid_data, identity.buildid_size);
+    }
+
+  /* An identity that already appeared in this chain must not be
+     approved again: one earlier approval must not be taken as a pass
+     for the whole reference graph.  Refuse the request without asking
+     the callback.  */
+  for (i = 0; i < chain->count; ++i)
+    {
+      if (chain->ids[i].is_buildid != identity.is_buildid)
+	continue;
+      if (identity.is_buildid
+	  && chain->ids[i].buildid_size == identity.buildid_size
+	  && memcmp (chain->ids[i].buildid, identity.buildid,
+		     identity.buildid_size) == 0)
+	break;
+      if (!identity.is_buildid && chain->ids[i].crc == identity.crc)
+	break;
+    }
+  if (i < chain->count)
+    {
+      elf_record_debug_source (state, kind, request_number, 0,
+			       BACKTRACE_DEBUG_SOURCE_DUPLICATE);
+      return -1;
+    }
+
+  /* A build ID request without a build ID can never be verified.  */
+  if (kind != BACKTRACE_DEBUG_SOURCE_DEBUGLINK && buildid_size == 0)
+    {
+      elf_record_debug_source (state, kind, request_number, 0,
+			       BACKTRACE_DEBUG_SOURCE_MISMATCH);
+      return -1;
+    }
+
+  memset (&request, 0, sizeof request);
+  request.kind = kind;
+  request.request_number = request_number;
+  request.build_id = (const unsigned char *) buildid_data;
+  request.build_id_size = buildid_size;
+  request.crc32 = debuglink_crc;
+
+  source_number = 0;
+  descriptor = state->debug_source_callback (state->debug_source_data,
+					     &request, &source_number);
+  if (descriptor < 0)
+    {
+      elf_record_debug_source (state, kind, request_number, 0,
+			       BACKTRACE_DEBUG_SOURCE_DENIED);
+      return -1;
+    }
+
+  /* The descriptor now belongs to the library.  Verify the requested
+     identity against the same opened object; the file is never
+     reopened by path.  */
+  if (kind == BACKTRACE_DEBUG_SOURCE_DEBUGLINK)
+    {
+      ok = elf_verify_debug_file (state, descriptor, NULL, 0,
+				  error_callback, data);
+      if (ok && debuglink_crc != 0)
+	ok = (elf_crc32_file (state, descriptor, error_callback, data)
+	      == debuglink_crc);
+    }
+  else
+    ok = elf_verify_debug_file (state, descriptor, buildid_data,
+				buildid_size, error_callback, data);
+
+  if (!ok)
+    {
+      backtrace_close (descriptor, error_callback, data);
+      elf_record_debug_source (state, kind, request_number, source_number,
+			       BACKTRACE_DEBUG_SOURCE_MISMATCH);
+      return -1;
+    }
+
+  if (chain->count < ELF_SRC_CHAIN_MAX)
+    chain->ids[chain->count++] = identity;
+
+  elf_record_debug_source (state, kind, request_number, source_number,
+			   BACKTRACE_DEBUG_SOURCE_APPROVED);
+  return descriptor;
 }
 
 /* A dummy callback function used when we can't find a symbol
@@ -6610,7 +6953,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	 backtrace_error_callback error_callback, void *data,
 	 fileline *fileline_fn, int *found_sym, int *found_dwarf,
 	 struct dwarf_data **fileline_entry, int exe, int debuginfo,
-	 const char *with_buildid_data, uint32_t with_buildid_size)
+	 const char *with_buildid_data, uint32_t with_buildid_size,
+	 struct elf_src_chain *src_chain)
 {
   struct elf_view ehdr_view;
   b_elf_ehdr ehdr;
@@ -6714,12 +7058,6 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
       error_callback (data, "executable file is unrecognized ELF version", 0);
       goto fail;
     }
-
-#if BACKTRACE_ELF_SIZE == 32
-#define BACKTRACE_ELFCLASS ELFCLASS32
-#else
-#define BACKTRACE_ELFCLASS ELFCLASS64
-#endif
 
   if (ehdr.e_ident[EI_CLASS] != BACKTRACE_ELFCLASS)
     {
@@ -7052,8 +7390,14 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
     {
       int d;
 
-      d = elf_open_debugfile_by_buildid (state, buildid_data, buildid_size,
-					 error_callback, data);
+      if (state->debug_source_callback != NULL)
+	d = elf_debug_source_request (state, src_chain,
+				      BACKTRACE_DEBUG_SOURCE_BUILD_ID,
+				      buildid_data, buildid_size, 0,
+				      error_callback, data);
+      else
+	d = elf_open_debugfile_by_buildid (state, buildid_data, buildid_size,
+					   error_callback, data);
       if (d >= 0)
 	{
 	  int ret;
@@ -7065,7 +7409,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  ret = elf_add (state, "", d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 1, NULL, 0);
+			 found_dwarf, NULL, 0, 1, NULL, 0, src_chain);
 	  if (ret < 0)
 	    backtrace_close (d, error_callback, data);
 	  else if (descriptor >= 0)
@@ -7084,9 +7428,15 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
     {
       int d;
 
-      d = elf_open_debugfile_by_debuglink (state, filename, debuglink_name,
-					   debuglink_crc, error_callback,
-					   data);
+      if (state->debug_source_callback != NULL)
+	d = elf_debug_source_request (state, src_chain,
+				      BACKTRACE_DEBUG_SOURCE_DEBUGLINK,
+				      NULL, 0, debuglink_crc,
+				      error_callback, data);
+      else
+	d = elf_open_debugfile_by_debuglink (state, filename, debuglink_name,
+					     debuglink_crc, error_callback,
+					     data);
       if (d >= 0)
 	{
 	  int ret;
@@ -7096,7 +7446,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	    elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  ret = elf_add (state, "", d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 1, NULL, 0);
+			 found_dwarf, NULL, 0, 1, NULL, 0, src_chain);
 	  if (ret < 0)
 	    backtrace_close (d, error_callback, data);
 	  else if (descriptor >= 0)
@@ -7116,8 +7466,15 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
     {
       int d;
 
-      d = elf_open_debugfile_by_debuglink (state, filename, debugaltlink_name,
-					   0, error_callback, data);
+      if (state->debug_source_callback != NULL)
+	d = elf_debug_source_request (state, src_chain,
+				      BACKTRACE_DEBUG_SOURCE_SUPPLEMENTARY,
+				      debugaltlink_buildid_data,
+				      debugaltlink_buildid_size, 0,
+				      error_callback, data);
+      else
+	d = elf_open_debugfile_by_debuglink (state, filename, debugaltlink_name,
+					     0, error_callback, data);
       if (d >= 0)
 	{
 	  int ret;
@@ -7125,7 +7482,8 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	  ret = elf_add (state, filename, d, NULL, 0, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
 			 found_dwarf, &fileline_altlink, 0, 1,
-			 debugaltlink_buildid_data, debugaltlink_buildid_size);
+			 debugaltlink_buildid_data, debugaltlink_buildid_size,
+			 src_chain);
 	  elf_release_view (state, &debugaltlink_view, error_callback, data);
 	  debugaltlink_view_valid = 0;
 	  if (ret < 0)
@@ -7161,7 +7519,7 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
 	  ret = elf_add (state, filename, -1, gnu_debugdata_uncompressed,
 			 gnu_debugdata_uncompressed_size, base_address, opd,
 			 error_callback, data, fileline_fn, found_sym,
-			 found_dwarf, NULL, 0, 0, NULL, 0);
+			 found_dwarf, NULL, 0, 0, NULL, 0, src_chain);
 	  if (ret >= 0 && descriptor >= 0)
 	    backtrace_close(descriptor, error_callback, data);
 	  return ret;
@@ -7459,6 +7817,7 @@ phdr_callback (struct dl_phdr_info *info, size_t size ATTRIBUTE_UNUSED,
   struct libbacktrace_base_address base_address;
   fileline elf_fileline_fn;
   int found_dwarf;
+  struct elf_src_chain src_chain;
 
   /* There is not much we can do if we don't have the module name,
      unless executable is ET_DYN, where we expect the very first
@@ -7487,9 +7846,10 @@ phdr_callback (struct dl_phdr_info *info, size_t size ATTRIBUTE_UNUSED,
     }
 
   base_address.m = info->dlpi_addr;
+  memset (&src_chain, 0, sizeof src_chain);
   if (elf_add (pd->state, filename, descriptor, NULL, 0, base_address, NULL,
 	       pd->error_callback, pd->data, &elf_fileline_fn, pd->found_sym,
-	       &found_dwarf, NULL, 0, 0, NULL, 0))
+	       &found_dwarf, NULL, 0, 0, NULL, 0, &src_chain))
     {
       if (found_dwarf)
 	{
@@ -7522,11 +7882,13 @@ backtrace_initialize (struct backtrace_state *state, const char *filename,
   if (!libbacktrace_using_fdpic ())
     {
       struct libbacktrace_base_address zero_base_address;
+      struct elf_src_chain src_chain;
 
       memset (&zero_base_address, 0, sizeof zero_base_address);
+      memset (&src_chain, 0, sizeof src_chain);
       ret = elf_add (state, filename, descriptor, NULL, 0, zero_base_address,
 		     NULL, error_callback, data, &elf_fileline_fn, &found_sym,
-		     &found_dwarf, NULL, 1, 0, NULL, 0);
+		     &found_dwarf, NULL, 1, 0, NULL, 0, &src_chain);
       if (!ret)
 	return 0;
     }

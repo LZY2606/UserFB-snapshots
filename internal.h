@@ -159,6 +159,14 @@ struct backtrace_state
   void *syminfo_data;
   /* Whether initializing the file/line information failed.  */
   int fileline_initialization_failed;
+  /* The optional callback that approves external debug files, or NULL
+     to search for them in the file system as usual.  */
+  backtrace_debug_source_callback debug_source_callback;
+  /* The optional callback that records the structured result of each
+     external debug file request, or NULL.  */
+  backtrace_debug_source_result_callback debug_source_result_callback;
+  /* The data to pass to the debug source callbacks.  */
+  void *debug_source_data;
   /* The lock for the freelist.  */
   int lock_alloc;
   /* The freelist when using mmap.  */

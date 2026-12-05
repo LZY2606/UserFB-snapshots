@@ -81,3 +81,20 @@ backtrace_create_state (const char *filename, int flags,
 
   return state;
 }
+
+/* Install the optional debug source callback on a state.  When set,
+   external debug files are only read from descriptors the callback
+   approves; when not set, the library searches the file system for
+   them as usual.  */
+
+void
+backtrace_set_debug_source_callback (
+    struct backtrace_state *state,
+    backtrace_debug_source_callback source_callback,
+    backtrace_debug_source_result_callback result_callback,
+    void *data)
+{
+  state->debug_source_callback = source_callback;
+  state->debug_source_result_callback = result_callback;
+  state->debug_source_data = data;
+}

@@ -114,6 +114,119 @@ extern struct backtrace_state *backtrace_create_state (
     const char *filename, int threaded,
     backtrace_error_callback error_callback, void *data);
 
+/* The kinds of external debug file requests the library issues when a
+   debug source callback is in effect.  External debug files are files
+   the library would otherwise locate on its own in system
+   directories: separate debug info files found via a build ID, files
+   named by a .gnu_debuglink section, and supplementary debug files
+   named by a .gnu_debugaltlink section.  */
+
+enum backtrace_debug_source_kind
+{
+  /* A separate debug info file located by the build ID of the image
+     being examined.  */
+  BACKTRACE_DEBUG_SOURCE_BUILD_ID = 1,
+  /* A separate debug info file named by a .gnu_debuglink section.  */
+  BACKTRACE_DEBUG_SOURCE_DEBUGLINK = 2,
+  /* A supplementary debug file named by a .gnu_debugaltlink
+     section.  */
+  BACKTRACE_DEBUG_SOURCE_SUPPLEMENTARY = 3
+};
+
+/* The results recorded for each external debug file request.  */
+
+enum backtrace_debug_source_result
+{
+  /* The callback approved a descriptor and the file passed
+     verification.  */
+  BACKTRACE_DEBUG_SOURCE_APPROVED = 0,
+  /* The callback approved no file for the request.  */
+  BACKTRACE_DEBUG_SOURCE_DENIED = 1,
+  /* The callback handed over a descriptor, but it was not a usable
+     ELF object or it failed the identity verification.  */
+  BACKTRACE_DEBUG_SOURCE_MISMATCH = 2,
+  /* The requested identity already appeared earlier in the current
+     external reference chain, so the request was refused without
+     asking the callback.  */
+  BACKTRACE_DEBUG_SOURCE_DUPLICATE = 3
+};
+
+/* A request for an external debug file, passed to the debug source
+   callback.  All fields are read from the trusted image that is being
+   examined.  */
+
+struct backtrace_debug_source_request
+{
+  /* The kind of request, one of enum backtrace_debug_source_kind.  */
+  int kind;
+  /* A stable number identifying this request within the current
+     external reference chain, starting at 1.  */
+  unsigned int request_number;
+  /* For BACKTRACE_DEBUG_SOURCE_BUILD_ID and
+     BACKTRACE_DEBUG_SOURCE_SUPPLEMENTARY, the build ID that the
+     external file must carry.  NULL otherwise.  This buffer may
+     become invalid after the callback returns.  */
+  const unsigned char *build_id;
+  /* The number of bytes in BUILD_ID, or 0.  */
+  unsigned int build_id_size;
+  /* For BACKTRACE_DEBUG_SOURCE_DEBUGLINK, the CRC recorded in the
+     .gnu_debuglink section.  0 otherwise.  */
+  uint32_t crc32;
+};
+
+/* The type of the optional debug source callback.  This is called
+   when the library needs an external debug file for an image it is
+   examining.  REQUEST describes what is needed.  The callback may
+   either approve one file, by returning an open file descriptor for
+   reading and storing a number identifying the source in
+   *SOURCE_NUMBER, or decline, by returning a negative value.  When
+   the callback returns a descriptor, ownership of the descriptor
+   passes to the library, which will close it.  The library verifies
+   the requested identity against the approved descriptor itself: for
+   BACKTRACE_DEBUG_SOURCE_BUILD_ID and
+   BACKTRACE_DEBUG_SOURCE_SUPPLEMENTARY the file must carry the
+   requested build ID, for BACKTRACE_DEBUG_SOURCE_DEBUGLINK the file
+   contents must match the requested CRC, and in all cases the file
+   must be an ELF object of a compatible class.  The library never
+   reopens an approved file by path.  */
+
+typedef int (*backtrace_debug_source_callback) (
+    void *data, const struct backtrace_debug_source_request *request,
+    unsigned int *source_number);
+
+/* The type of the optional debug source result callback.  This is
+   called once for each external debug file request with the outcome
+   of the request.  KIND is one of enum backtrace_debug_source_kind,
+   REQUEST_NUMBER is the stable number of the request within its
+   external reference chain, SOURCE_NUMBER is the source number
+   provided by the debug source callback (0 if none was provided), and
+   RESULT is one of enum backtrace_debug_source_result.  No file
+   system path is ever included in these results.  */
+
+typedef void (*backtrace_debug_source_result_callback) (
+    void *data, int kind, unsigned int request_number,
+    unsigned int source_number, int result);
+
+/* Install an optional debug source callback on STATE.  This must be
+   called right after backtrace_create_state, before any other
+   backtrace function is called with STATE.  If SOURCE_CALLBACK is not
+   NULL, the library will obtain every external debug file (build ID,
+   debuglink, and supplementary debug files, including those requested
+   by approved debug files themselves) exclusively through
+   SOURCE_CALLBACK, and will not search any file system directory for
+   them, even if a suitable file happens to exist there.  If
+   SOURCE_CALLBACK is NULL the library keeps its default behavior of
+   searching for external debug files in the file system.
+   RESULT_CALLBACK may be NULL; if not NULL it is called with the
+   structured result of each request.  DATA is passed to both
+   callbacks.  */
+
+extern void backtrace_set_debug_source_callback (
+    struct backtrace_state *state,
+    backtrace_debug_source_callback source_callback,
+    backtrace_debug_source_result_callback result_callback,
+    void *data);
+
 /* The type of the callback argument to the backtrace_full function.
    DATA is either the argument passed to backtrace_full (if the MOREDATA
    flag was not set when calling backtrace_create_state) or a pointer to
