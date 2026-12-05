@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "normal",
+      "input": {
+        "text": "{n, plural, one{'{n}' {n}} other{{n}}}",
+        "rename": [
+          "n",
+          "count"
+        ]
+      },
+      "expected": "只改plural参数与两个真引用，字面量'{n}'不动"
+    },
+    {
+      "name": "counterexample",
+      "input": {
+        "text": "{n} {count}",
+        "rename": [
+          "n",
+          "count"
+        ]
+      },
+      "expected": "拒绝合并两个绑定；源文件不变"
+    },
+    {
+      "name": "recovery",
+      "input": {
+        "text": "{n, plural, one{a}}"
+      },
+      "expected": "草稿显示缺少other；预览保持上次有效文案"
+    }
+  ]
+}
