@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>一次性配置区 OTP 写入预演台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-block">
+      <h1>一次性配置区 OTP 写入预演台</h1>
+      <p class="subtitle">仅操作随包模拟 JSON 设备图像，不访问真实芯片。位只能 1 → 0，写入不可撤销。</p>
+    </div>
+    <div class="device-facts">
+      <div><span class="fact-label">图像文件</span><code id="image-path">—</code></div>
+      <div><span class="fact-label">图像摘要</span><code id="digest">—</code></div>
+      <div><span class="fact-label">已发出的写动作</span><strong id="write-actions">0</strong></div>
+      <button id="refresh" class="ghost">刷新实际图像</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="left">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>设备图像（8 个有序 bank）</h2>
+          <div class="legend">
+            <span class="chip bit-1">1 未烧</span>
+            <span class="chip bit-0">0 已烧 / 不可逆</span>
+            <span class="chip chip-active">当前配置</span>
+          </div>
+        </div>
+        <div id="banks" class="banks"></div>
+        <p class="note">commit=0 表示已提交；最高已提交 bank 是当前配置。其后的未提交 bank 才可能成为写入目标。</p>
+      </div>
+
+      <div class="panel" id="active-panel">
+        <h2>旧配置（当前已提交）</h2>
+        <div id="active-config" class="active-config"></div>
+        <div class="parity-explain">
+          <h3>组奇偶计算（当前数据）</h3>
+          <p class="note">parity 第 j 位 = data 第 4j..4j+3 位的异或。</p>
+          <div id="parity-table" class="parity-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="right">
+      <div class="panel">
+        <h2>目标与预演</h2>
+        <form id="target-form" class="target-form">
+          <label>mode（data 低 8 位）
+            <input id="mode" type="number" min="0" max="255" value="1" required>
+          </label>
+          <label>calibration（data 高 8 位）
+            <input id="calibration" type="number" min="0" max="255" value="0" required>
+          </label>
+          <p class="hint" id="cal-hint">修改 mode 必须保留当前 calibration。仅改 calibration 时 mode 保持不变。</p>
+          <button id="preview" type="submit" class="primary">预演计划（不写入）</button>
+        </form>
+        <div id="plan-result" class="plan-result"></div>
+        <p class="note">预演会显示“零写动作证明”：计划前后图像摘要一致、发出的写动作数为 0。无效计划不会产生任何写步骤。</p>
+      </div>
+
+      <div class="panel" id="session-panel" hidden>
+        <div class="panel-head">
+          <h2>写入会话</h2>
+          <span id="session-status" class="status-pill">—</span>
+        </div>
+        <div id="session-summary" class="session-summary"></div>
+        <div id="next-step" class="next-step"></div>
+        <div class="controls">
+          <button id="step" class="primary">执行下一步并暂停（逐步）</button>
+          <button id="abort" class="danger-ghost">终止会话（不撤销零位）</button>
+        </div>
+        <div class="fault-box">
+          <h3>故障点（训练用）</h3>
+          <p class="note">在指定步骤制造中断，观察真实保留的零位。故障不会伪造回滚。</p>
+          <label>步骤
+            <select id="fault-step"></select>
+          </label>
+          <label>模式
+            <select id="fault-mode">
+              <option value="before-step">之前中断（该步骤不写）</option>
+              <option value="partial-step">烧一半位后中断</option>
+              <option value="after-step">完整执行该步骤后中断</option>
+            </select>
+          </label>
+          <button id="arm-fault" class="ghost">设置故障点</button>
+          <span id="fault-armed" class="fault-armed"></span>
+        </div>
+        <div class="recover-box">
+          <h3>中断后重新开始</h3>
+          <p class="note">重新读取当前图像并重新规划；不沿用旧容量判断，不撤销已烧零位。</p>
+          <button id="recover" class="warn">基于当前图像重新规划</button>
+        </div>
+        <h3>操作日志</h3>
+        <ul id="session-log" class="log"></ul>
+      </div>
+
+      <div class="panel" id="actual-panel" hidden>
+        <h2>失败 / 中断后的实际图像</h2>
+        <div id="actual-summary"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>此应用写入的是本地 JSON 模拟图像。真实 OTP 位一旦烧成 0 无法恢复；本工具不会用“数据库回滚”掩盖这一点。需要重置训练环境时，请使用离线文件恢复命令（见 README），并明确它替换的是模拟文件，而非芯片。</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

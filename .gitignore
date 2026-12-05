@@ -1,0 +1,2 @@
+# Runtime artifacts created by `go run ./cmd/server`.
+/var/
