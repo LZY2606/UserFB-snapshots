@@ -94,10 +94,31 @@ struct CODEC2 {
   void (*decode)(struct CODEC2 *c2, short speech[], const unsigned char *bits);
   void (*decode_ber)(struct CODEC2 *c2, short speech[],
                      const unsigned char *bits, float ber_est);
+
+  /* optional read-only observer for the soft 1300 LSP contract tests;
+     inert (NULL) for normal callers */
+  void (*soft1300_obs)(void *ctx, const MODEL model[4],
+                       const float lsps_hz[4][LPC_ORD],
+                       const float endpoint_hz[LPC_ORD],
+                       const float prev_hz[LPC_ORD]);
+  void *soft1300_obs_ctx;
 };
+
+typedef void (*soft1300_observer_fn)(void *ctx, const MODEL model[4],
+                                     const float lsps_hz[4][LPC_ORD],
+                                     const float endpoint_hz[LPC_ORD],
+                                     const float prev_hz[LPC_ORD]);
+void codec2_soft1300_set_observer(struct CODEC2 *c2, soft1300_observer_fn fn,
+                                  void *ctx);
 
 // test and debug
 void analyse_one_frame(struct CODEC2 *c2, MODEL *model, short speech[]);
 void synthesise_one_frame(struct CODEC2 *c2, short speech[], MODEL *model,
                           COMP Aw[], float gain);
+
+/* common 1300 mode interpolation, LPC recovery and synthesis segment,
+   shared by the hard codec2_decode_1300 and soft codec2_decode_soft_1300
+   entry points; also advances the decoder memories exactly once */
+void synthesise_1300_lsps(struct CODEC2 *c2, short speech[], MODEL model[4],
+                          float lsps_end[LPC_ORD], float e_end);
 #endif

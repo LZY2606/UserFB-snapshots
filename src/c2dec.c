@@ -350,7 +350,16 @@ int main(int argc, char *argv[]) {
 
     if (f_ratek != NULL) ret = fread(user_ratek, sizeof(float), K, f_ratek);
 
-    codec2_decode_ber(codec2, buf, bits, ber_est);
+    if (softdec && mode == CODEC2_MODE_1300) {
+      /* 1300 mode: use the real soft line spectrum decoder on the
+         demodulator LLRs; --natural is honoured through the instance */
+      if (codec2_decode_soft_1300(codec2, buf, softdec_bits, nbit, NULL) != 0) {
+        fprintf(stderr, "codec2_decode_soft_1300: invalid soft frame\n");
+        exit(1);
+      }
+    } else {
+      codec2_decode_ber(codec2, buf, bits, ber_est);
+    }
     fwrite(buf, sizeof(short), nsam, fout);
 
     // if this is in a pipeline, we probably don't want the usual

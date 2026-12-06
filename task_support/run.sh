@@ -8,7 +8,7 @@ cmake --build .task-build/upstream --target codec2 c2dec -j2
 cc -std=c99 -I .task-build/upstream -I src task_support/startpoint.c .task-build/upstream/src/libcodec2.a -lm -o .task-build/startpoint
 if [[ $mode == target ]]; then
   cc -std=c99 -I . -I src -I .task-build/upstream task_support/driver.c tests/soft_lsp_contract.c .task-build/upstream/src/libcodec2.a -lm -o .task-build/target
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/task-soft1300.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

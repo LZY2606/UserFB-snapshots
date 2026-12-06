@@ -90,6 +90,16 @@ void codec2_decode(struct CODEC2 *codec2_state, short speech_out[],
                    const unsigned char bytes[]);
 void codec2_decode_ber(struct CODEC2 *codec2_state, short speech_out[],
                        const unsigned char *bytes, float ber_est);
+/*
+  Soft LSP decode for a 1300 mode instance: consumes exactly 52 finite
+  LLRs (positive => bit 0 more likely, negative => bit 1 more likely,
+  zero treated as hard bit 0; each LLR is clipped to [-30, 30]), writes
+  320 speech samples and, when lsp_hz is non-NULL, the 10 synthesised LSP
+  endpoints in Hz.  Returns 0 on success, -1 on any invalid argument
+  without touching decoder state or outputs.
+*/
+int codec2_decode_soft_1300(struct CODEC2 *codec2_state, short speech_out[],
+                            const float llr[], int nbits, float lsp_hz[10]);
 int codec2_samples_per_frame(struct CODEC2 *codec2_state);
 int codec2_bits_per_frame(struct CODEC2 *codec2_state);
 int codec2_bytes_per_frame(struct CODEC2 *codec2_state);

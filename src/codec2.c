@@ -76,6 +76,8 @@ void codec2_decode_1400(struct CODEC2 *c2, short speech[],
 void codec2_encode_1300(struct CODEC2 *c2, unsigned char *bits, short speech[]);
 void codec2_decode_1300(struct CODEC2 *c2, short speech[],
                         const unsigned char *bits, float ber_est);
+int codec2_decode_soft_1300(struct CODEC2 *c2, short speech[], const float *llr,
+                            int nbits, float *lsp_hz);
 void codec2_encode_1200(struct CODEC2 *c2, unsigned char *bits, short speech[]);
 void codec2_decode_1200(struct CODEC2 *c2, short speech[],
                         const unsigned char *bits);
@@ -204,6 +206,8 @@ struct CODEC2 *codec2_create(int mode) {
 
   c2->softdec = NULL;
   c2->gray = 1;
+  c2->soft1300_obs = NULL;
+  c2->soft1300_obs_ctx = NULL;
 
   /* newamp1 initialisation */
 
@@ -1126,65 +1130,37 @@ void codec2_encode_1300(struct CODEC2 *c2, unsigned char *bits,
 
 /*---------------------------------------------------------------------------*\
 
-  FUNCTION....: codec2_decode_1300
+  FUNCTION....: synthesise_1300_lsps
   AUTHOR......: David Rowe
-  DATE CREATED: 11 May 2012
 
-  Decodes frames of 52 bits into 320 samples (40ms) of speech.
+  Common 1300 mode synthesis path.  Takes the frame 4 (40ms endpoint)
+  parameters, runs the three intermediate 10ms sub-frame interpolations,
+  recovers the LPC spectral amplitudes and synthesises 320 samples of
+  speech, then advances the decoder memories (model, energy and LSP
+  history, plus the phase/overlap/random states inside the per-sub-frame
+  synthesis).  Shared unchanged by the hard (codec2_decode_1300) and soft
+  (codec2_decode_soft_1300) entry points.
 
 \*---------------------------------------------------------------------------*/
 
-void codec2_decode_1300(struct CODEC2 *c2, short speech[],
-                        const unsigned char *bits, float ber_est) {
-  MODEL model[4];
-  int lsp_indexes[LPC_ORD];
+void synthesise_1300_lsps(struct CODEC2 *c2, short speech[],
+                          MODEL model[4], float lsps_end[LPC_ORD],
+                          float e_end) {
   float lsps[4][LPC_ORD];
-  int Wo_index, e_index;
   float e[4];
   float snr;
   float ak[4][LPC_ORD + 1];
   int i, j;
-  unsigned int nbit = 0;
   float weight;
   COMP Aw[FFT_ENC];
-
-  assert(c2 != NULL);
 
   /* only need to zero these out due to (unused) snr calculation */
 
   for (i = 0; i < 4; i++)
     for (j = 1; j <= MAX_AMP; j++) model[i].A[j] = 0.0;
 
-  /* unpack bits from channel ------------------------------------*/
-
-  /* this will partially fill the model params for the 4 x 10ms
-     frames */
-
-  model[0].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
-  model[1].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
-  model[2].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
-  model[3].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
-
-  Wo_index = unpack_natural_or_gray(bits, &nbit, WO_BITS, c2->gray);
-  model[3].Wo = decode_Wo(&c2->c2const, Wo_index, WO_BITS);
-  model[3].L = PI / model[3].Wo;
-
-  e_index = unpack_natural_or_gray(bits, &nbit, E_BITS, c2->gray);
-  e[3] = decode_energy(e_index, E_BITS);
-
-  for (i = 0; i < LSP_SCALAR_INDEXES; i++) {
-    lsp_indexes[i] = unpack_natural_or_gray(bits, &nbit, lsp_bits(i), c2->gray);
-  }
-  decode_lsps_scalar(&lsps[3][0], lsp_indexes, LPC_ORD);
-  check_lsp_order(&lsps[3][0], LPC_ORD);
-  bw_expand_lsps(&lsps[3][0], LPC_ORD, 50.0, 100.0);
-
-  if (ber_est > 0.15) {
-    model[0].voiced = model[1].voiced = model[2].voiced = model[3].voiced = 0;
-    e[3] = decode_energy(10, E_BITS);
-    bw_expand_lsps(&lsps[3][0], LPC_ORD, 200.0, 200.0);
-    // fprintf(stderr, "soft mute\n");
-  }
+  for (i = 0; i < LPC_ORD; i++) lsps[3][i] = lsps_end[i];
+  e[3] = e_end;
 
   /* interpolate ------------------------------------------------*/
 
@@ -1221,6 +1197,24 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
     }
   }
 
+  /* optional read-only test observer, after the sub-frame amplitudes are
+     recovered: models, sub-frame LSPs, committed endpoint and the prior
+     actually used, the LSP-derived quantities all in Hz.  It never
+     modifies decoder state or the produced PCM */
+  if (c2->soft1300_obs != NULL) {
+    float lsps_hz[4][LPC_ORD], endpoint_hz[LPC_ORD], prev_hz[LPC_ORD];
+    int x, y;
+    for (x = 0; x < 4; x++)
+      for (y = 0; y < LPC_ORD; y++)
+        lsps_hz[x][y] = lsps[x][y] * (4000.0f / PI);
+    for (y = 0; y < LPC_ORD; y++) {
+      endpoint_hz[y] = lsps[3][y] * (4000.0f / PI);
+      prev_hz[y] = c2->prev_lsps_dec[y] * (4000.0f / PI);
+    }
+    c2->soft1300_obs(c2->soft1300_obs_ctx, model, lsps_hz, endpoint_hz,
+                     prev_hz);
+  }
+
 #ifdef DUMP
   dump_lsp_(&lsps[3][0]);
   dump_ak_(&ak[3][0], LPC_ORD);
@@ -1231,6 +1225,62 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
   c2->prev_model_dec = model[3];
   c2->prev_e_dec = e[3];
   for (i = 0; i < LPC_ORD; i++) c2->prev_lsps_dec[i] = lsps[3][i];
+}
+
+/*---------------------------------------------------------------------------*\
+
+  FUNCTION....: codec2_decode_1300
+  AUTHOR......: David Rowe
+  DATE CREATED: 11 May 2012
+
+  Decodes frames of 52 bits into 320 samples (40ms) of speech.
+
+\*---------------------------------------------------------------------------*/
+
+void codec2_decode_1300(struct CODEC2 *c2, short speech[],
+                        const unsigned char *bits, float ber_est) {
+  MODEL model[4];
+  float lsps[LPC_ORD];
+  int lsp_indexes[LPC_ORD];
+  int Wo_index, e_index;
+  float e3;
+  int i;
+  unsigned int nbit = 0;
+
+  assert(c2 != NULL);
+
+  /* unpack bits from channel ------------------------------------*/
+
+  /* this will partially fill the model params for the 4 x 10ms
+     frames */
+
+  model[0].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[1].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[2].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[3].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+
+  Wo_index = unpack_natural_or_gray(bits, &nbit, WO_BITS, c2->gray);
+  model[3].Wo = decode_Wo(&c2->c2const, Wo_index, WO_BITS);
+  model[3].L = PI / model[3].Wo;
+
+  e_index = unpack_natural_or_gray(bits, &nbit, E_BITS, c2->gray);
+  e3 = decode_energy(e_index, E_BITS);
+
+  for (i = 0; i < LSP_SCALAR_INDEXES; i++) {
+    lsp_indexes[i] = unpack_natural_or_gray(bits, &nbit, lsp_bits(i), c2->gray);
+  }
+  decode_lsps_scalar(lsps, lsp_indexes, LPC_ORD);
+  check_lsp_order(lsps, LPC_ORD);
+  bw_expand_lsps(lsps, LPC_ORD, 50.0, 100.0);
+
+  if (ber_est > 0.15) {
+    model[0].voiced = model[1].voiced = model[2].voiced = model[3].voiced = 0;
+    e3 = decode_energy(10, E_BITS);
+    bw_expand_lsps(lsps, LPC_ORD, 200.0, 200.0);
+    // fprintf(stderr, "soft mute\n");
+  }
+
+  synthesise_1300_lsps(c2, speech, model, lsps, e3);
 }
 
 /*---------------------------------------------------------------------------*\
@@ -1854,6 +1904,15 @@ void codec2_set_natural_or_gray(struct CODEC2 *c2, int gray) {
 void codec2_set_softdec(struct CODEC2 *c2, float *softdec) {
   assert(c2 != NULL);
   c2->softdec = softdec;
+}
+
+/* Install a read-only observer for 1300 LSP synthesis; NULL clears it.
+   The callback never modifies decoder state or output. */
+void codec2_soft1300_set_observer(struct CODEC2 *c2, soft1300_observer_fn fn,
+                                  void *ctx) {
+  assert(c2 != NULL);
+  c2->soft1300_obs = fn;
+  c2->soft1300_obs_ctx = ctx;
 }
 
 void codec2_open_mlfeat(struct CODEC2 *codec2_state, char *feat_fn,

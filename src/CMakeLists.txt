@@ -155,6 +155,7 @@ set(CODEC2_SRCS
     postfilter.c
     sine.c
     codec2.c
+    softlsp1300.c
     codec2_fft.c
     cohpsk.c
     codec2_fifo.c
