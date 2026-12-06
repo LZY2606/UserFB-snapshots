@@ -238,6 +238,14 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
 
     *emu->x86.disasm_ptr = 0;
 
+    /*
+     * Schedulable IRQ accounting and boundary pump.  With the IRQ
+     * capability disabled this is a cheap no-op and the legacy path is
+     * unchanged.  It may park an external IRQ in intr_type; the
+     * handle_interrupt() call below then runs the real IVT delivery.
+     */
+    x86emu_irq_after_insn(emu);
+
     handle_interrupt(emu);
 
 #if WITH_TSC
@@ -290,6 +298,24 @@ Halts the system by setting the halted system flag.
 API_SYM void x86emu_stop(x86emu_t *emu)
 {
   emu->x86.mode |= _MODE_HALTED;
+  /*
+   * Tell the IRQ scheduler this is an explicit caller/error stop
+   * (distinct from the HLT wake/park handling inside irq.c).  When the
+   * IRQ capability is off this is a no-op and legacy behaviour is exact.
+   */
+  x86emu_irq_on_stop(emu);
+}
+
+/****************************************************************************
+REMARKS:
+Deliver a schedulable external IRQ immediately through the same
+generate_int() IVT/push path used by handle_interrupt().  Used by the
+budgeted run entry at resume boundaries where the core loop has not yet
+started its next iteration.
+****************************************************************************/
+void x86emu_irq_deliver_now(x86emu_t *emu, u8 vector, int restart)
+{
+  generate_int(emu, vector, INTR_TYPE_SOFT | (restart ? INTR_MODE_RESTART : 0), 0);
 }
 
 /****************************************************************************

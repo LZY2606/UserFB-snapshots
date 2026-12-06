@@ -45,6 +45,7 @@ extern "C" {            			/* Use "C" linkage when in C++ mode */
 #endif
 
 #include <stdint.h>
+#include <stddef.h>
 
 
 /*---------------------- Macros and type definitions ----------------------*/
@@ -525,6 +526,12 @@ typedef struct x86emu_s {
   x86emu_wrmsr_handler_t wrmsr;
   x86emu_wrmsr_handler_t rdmsr;
   x86emu_mem_t *mem;
+  /*
+   * Schedulable external maskable IRQ replay state.  NULL unless
+   * x86emu_irq_enable() has been called; owned by the emulator and
+   * deep-copied by x86emu_clone().  Opaque to callers.
+   */
+  struct x86emu_irq_state *irq;
   struct {
     unsigned char *map;
     unsigned *stats_i, *stats_o;
@@ -576,6 +583,89 @@ x86emu_intr_handler_t x86emu_set_intr_handler(x86emu_t *emu, x86emu_intr_handler
 x86emu_memio_handler_t x86emu_set_memio_handler(x86emu_t *emu, x86emu_memio_handler_t handler);
 
 void x86emu_intr_raise(x86emu_t *emu, u8 intr_nr, unsigned type, unsigned err);
+
+/*
+ * Schedulable external maskable IRQ replay.
+ *
+ * Events are copied into a per-emulator queue:
+ *
+ *   due    - logical execution count at which the event becomes due,
+ *            counted from 0 in commit units (one ordinary instruction,
+ *            one completed REP element, or one zero-count REP no-op);
+ *   vector - real-mode IVT vector (0..255);
+ *   id     - caller-chosen unique correlation id among queued events.
+ *
+ * Due events are delivered through the real IVT/push/IRET path.  At
+ * equal due, enqueue order decides; every event is delivered at most
+ * once.  Delivery itself does not advance the logical count.
+ */
+typedef struct x86emu_irq_event {
+  u64 due;
+  u8  vector;
+  u64 id;
+} x86emu_irq_event_t;
+
+/* x86emu_irq_enable() / x86emu_irq_add*() return codes. */
+#define X86EMU_IRQ_OK          0
+#define X86EMU_IRQ_E_PARAM    (-1)  /* NULL emulator/event/array or bad argument */
+#define X86EMU_IRQ_E_NOMEM    (-2)  /* queue allocation failure; nothing enqueued */
+#define X86EMU_IRQ_E_MODE     (-3)  /* not supported outside real mode */
+#define X86EMU_IRQ_E_DUP_ID   (-4)  /* duplicate event id in queue/batch */
+#define X86EMU_IRQ_E_DISABLED (-5)  /* IRQ scheduling not enabled on this emulator */
+
+/* x86emu_run_irq() stop reasons (also copied into x86emu_irq_info_t.reason). */
+#define X86EMU_IRQ_R_RUNNING    0  /* internal: run did not reach a terminal state */
+#define X86EMU_IRQ_R_BUDGET      1  /* per-run commit-unit budget exhausted */
+#define X86EMU_IRQ_R_HALT        2  /* HLT with no wakeable event */
+#define X86EMU_IRQ_R_STOP        3  /* explicit x86emu_stop() (or emulator error stop) */
+#define X86EMU_IRQ_R_CHAIN       4  /* consecutive SS load inside an open window */
+#define X86EMU_IRQ_R_MODE        5  /* IRQ scheduling unavailable (protected mode) */
+#define X86EMU_IRQ_R_PARAM       6  /* invalid argument */
+
+typedef struct x86emu_irq_info {
+  unsigned reason;        /* one of X86EMU_IRQ_R_* */
+  u64 count;              /* logical commit count at stop (persists across runs) */
+  u64 units;              /* commit units consumed by the most recent run */
+  u64 delivered;          /* events delivered over the emulator lifetime */
+  u64 delivered_run;       /* events delivered during the most recent run */
+  size_t pending;          /* events still queued */
+  u64 next_due;           /* due of the earliest queued event, or (u64)-1 */
+  u8  last_vector;        /* vector of the last delivered event */
+  u64 last_id;            /* id of the last delivered event */
+} x86emu_irq_info_t;
+
+/*
+ * Enable the schedulable IRQ protocol for an emulator.  Real mode only;
+ * returns X86EMU_IRQ_E_MODE otherwise.  When never enabled (the default),
+ * all existing x86emu_run() behaviour is unchanged.
+ */
+int x86emu_irq_enable(x86emu_t *emu);
+
+/* Copy one event into the emulator queue. */
+int x86emu_irq_add(x86emu_t *emu, const x86emu_irq_event_t *ev);
+
+/*
+ * Copy n events atomically: validation (duplicate ids against the queue
+ * and within the batch) and allocation happen before any event is
+ * appended, so a failure leaves the queue untouched.
+ */
+int x86emu_irq_add_batch(x86emu_t *emu, const x86emu_irq_event_t *evs, size_t n);
+
+/* Number of queued (not yet delivered) events. */
+size_t x86emu_irq_pending(x86emu_t *emu);
+
+/* Current logical commit count. */
+u64 x86emu_irq_count(x86emu_t *emu);
+
+/*
+ * Run the real execution loop until the per-run commit-unit budget is
+ * exhausted or a terminal condition is reached.  budget is the maximum
+ * number of commit units this call may commit (pass (u64)-1 for no
+ * budget limit).  State, queue and logical count persist across calls;
+ * call again with a fresh budget to continue.  On return *info (if
+ * non-NULL) describes the stop reason and scheduler state.
+ */
+unsigned x86emu_run_irq(x86emu_t *emu, u64 budget, x86emu_irq_info_t *info);
 
 unsigned x86emu_read_byte(x86emu_t *emu, unsigned addr);
 unsigned x86emu_read_byte_noperm(x86emu_t *emu, unsigned addr);

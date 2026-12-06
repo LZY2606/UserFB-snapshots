@@ -78,6 +78,8 @@ API_SYM x86emu_t *x86emu_new(unsigned def_mem_perm, unsigned def_io_perm)
 API_SYM x86emu_t *x86emu_done(x86emu_t *emu)
 {
   if(emu) {
+    x86emu_irq_free(emu);
+
     emu_mem_free(emu->mem);
 
     free(emu->log.buf);
@@ -121,6 +123,9 @@ API_SYM x86emu_t *x86emu_clone(x86emu_t *emu)
   new_emu->x86.msr = mem_dup(emu->x86.msr, X86EMU_MSRS * sizeof *emu->x86.msr);
   new_emu->x86.msr_perm = mem_dup(emu->x86.msr_perm, X86EMU_MSRS * sizeof *emu->x86.msr_perm);
 
+  /* The IRQ event queue and scheduler state must be independent copies. */
+  new_emu->irq = x86emu_irq_clone(emu->irq);
+
   return new_emu;
 }
 
@@ -128,6 +133,9 @@ API_SYM x86emu_t *x86emu_clone(x86emu_t *emu)
 API_SYM void x86emu_reset(x86emu_t *emu)
 {
   x86emu_regs_t *x86 = &emu->x86;
+
+  /* Drop the copied IRQ queue and scheduler state entirely. */
+  x86emu_irq_reset(emu);
 
   free(x86->msr);
   free(x86->msr_perm);

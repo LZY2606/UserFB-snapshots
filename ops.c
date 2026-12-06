@@ -508,7 +508,12 @@ Handles opcode 0x17
 static void x86emuOp_pop_SS(x86emu_t *emu, u8 op1)
 {
   OP_DECODE("pop ss");
+  /* Reject a chained SS load while a window is still open, before the
+     stack read and SP update are performed. */
+  if(x86emu_irq_ss_guard(emu)) return;
   x86emu_set_seg_register(emu, emu->x86.R_SS_SEL, MODE_DATA32 ? pop_long(emu) : pop_word(emu));
+  /* A successful POP SS establishes the interrupt window. */
+  x86emu_irq_note_ss(emu);
 }
 
 
@@ -2067,6 +2072,13 @@ static void x86emuOp_mov_word_SR_RM(x86emu_t *emu, u8 op1)
   seg = decode_rm_seg_register(emu, rh);
   OP_DECODE(",");
 
+  /*
+   * MOV SS: while a previous STI/SS window is still open, a chained
+   * SS load is rejected before the operand read and segment side
+   * effect.  ModRM decoding above only fetches instruction bytes.
+   */
+  if(rh == R_SS_INDEX && x86emu_irq_ss_guard(emu)) return;
+
   if(mod == 3) {	/* register */
     val = *decode_rm_word_register(emu, rl);
   }
@@ -2075,6 +2087,9 @@ static void x86emuOp_mov_word_SR_RM(x86emu_t *emu, u8 op1)
   }
 
   x86emu_set_seg_register(emu, seg, val);
+
+  /* A successful MOV SS establishes the interrupt window. */
+  if(rh == R_SS_INDEX) x86emu_irq_note_ss(emu);
 }
 
 
@@ -2583,23 +2598,31 @@ Handles opcode 0xa4
 static void x86emuOp_movs_byte(x86emu_t *emu, u8 op1)
 {
   u8  val;
-  u32 count;
   s32 inc;
 
   inc = ACCESS_FLAG(F_DF) ? -1 : 1;	/* direction */
-
-  count = 1;
 
   if(MODE_ADDR32) {
     if(!MODE_CODE32) OP_DECODE("a32 ");
     OP_DECODE("movsb");
 
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      /* Each element is one logical commit unit; the count register
+         stays live so a mid-REP IRQ restart sees the remainder. */
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);	/* zero-count REP: one no-op unit */
+      }
+      else while(emu->x86.R_ECX) {
+        val = fetch_data_byte(emu, emu->x86.R_ESI);
+        store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        emu->x86.R_ESI += inc;
+        emu->x86.R_EDI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       val = fetch_data_byte(emu, emu->x86.R_ESI);
       store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
       emu->x86.R_ESI += inc;
@@ -2613,11 +2636,20 @@ static void x86emuOp_movs_byte(x86emu_t *emu, u8 op1)
     if(MODE_REP) {
       /* dont care whether REPE or REPNE */
       /* move them until CX is ZERO. */
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);	/* zero-count REP: one no-op unit */
+      }
+      else while(emu->x86.R_CX) {
+        val = fetch_data_byte(emu, emu->x86.R_SI);
+        store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        emu->x86.R_SI += inc;
+        emu->x86.R_DI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       val = fetch_data_byte(emu, emu->x86.R_SI);
       store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
       emu->x86.R_SI += inc;
@@ -2633,7 +2665,7 @@ Handles opcode 0xa5
 ****************************************************************************/
 static void x86emuOp_movs_word(x86emu_t *emu, u8 op1)
 {
-  u32 val, count;
+  u32 val;
   s32 inc;
 
   if((MODE_ADDR32 && !MODE_CODE32) || (!MODE_ADDR32 && MODE_CODE32)) {	/* xor */
@@ -2649,15 +2681,28 @@ static void x86emuOp_movs_word(x86emu_t *emu, u8 op1)
     inc = ACCESS_FLAG(F_DF) ? -2 : 2;
   }
 
-  count = 1;
-
   if(MODE_ADDR32) {
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        if(MODE_DATA32) {
+          val = fetch_data_long(emu, emu->x86.R_ESI);
+          store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        }
+        else {
+          val = fetch_data_word(emu, emu->x86.R_ESI);
+          store_data_word_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        }
+        emu->x86.R_ESI += inc;
+        emu->x86.R_EDI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         val = fetch_data_long(emu, emu->x86.R_ESI);
         store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
@@ -2674,11 +2719,26 @@ static void x86emuOp_movs_word(x86emu_t *emu, u8 op1)
     if(MODE_REP) {
       /* dont care whether REPE or REPNE */
       /* move them until CX is ZERO. */
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        if(MODE_DATA32) {
+          val = fetch_data_long(emu, emu->x86.R_SI);
+          store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        }
+        else {
+          val = fetch_data_word(emu, emu->x86.R_SI);
+          store_data_word_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        }
+        emu->x86.R_SI += inc;
+        emu->x86.R_DI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         val = fetch_data_long(emu, emu->x86.R_SI);
         store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
@@ -2713,14 +2773,21 @@ static void x86emuOp_cmps_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("cmpsb");
 
     if(MODE_REP) {
-      while(emu->x86.R_ECX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        int cond_stop;
         val1 = fetch_data_byte(emu, emu->x86.R_ESI);
         val2 = fetch_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI);
         cmp_byte(emu, val1, val2);
         emu->x86.R_ECX--;
         emu->x86.R_ESI += inc;
         emu->x86.R_EDI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_ECX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -2736,14 +2803,21 @@ static void x86emuOp_cmps_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("cmpsb");
 
     if(MODE_REP) {
-      while(emu->x86.R_CX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        int cond_stop;
         val1 = fetch_data_byte(emu, emu->x86.R_SI);
         val2 = fetch_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI);
         cmp_byte(emu, val1, val2);
         emu->x86.R_CX--;
         emu->x86.R_SI += inc;
         emu->x86.R_DI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_CX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -2784,7 +2858,12 @@ static void x86emuOp_cmps_word(x86emu_t *emu, u8 op1)
 
   if(MODE_ADDR32) {
     if(MODE_REP) {
-      while(emu->x86.R_ECX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        int cond_stop;
         if(MODE_DATA32) {
           val1 = fetch_data_long(emu, emu->x86.R_ESI);
           val2 = fetch_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI);
@@ -2798,7 +2877,9 @@ static void x86emuOp_cmps_word(x86emu_t *emu, u8 op1)
         emu->x86.R_ECX--;
         emu->x86.R_ESI += inc;
         emu->x86.R_EDI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_ECX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -2818,7 +2899,12 @@ static void x86emuOp_cmps_word(x86emu_t *emu, u8 op1)
   }
   else {
     if(MODE_REP) {
-      while(emu->x86.R_CX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        int cond_stop;
         if(MODE_DATA32) {
           val1 = fetch_data_long(emu, emu->x86.R_SI);
           val2 = fetch_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI);
@@ -2832,7 +2918,9 @@ static void x86emuOp_cmps_word(x86emu_t *emu, u8 op1)
         emu->x86.R_CX--;
         emu->x86.R_SI += inc;
         emu->x86.R_DI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_CX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -2898,24 +2986,29 @@ Handles opcode 0xaa
 static void x86emuOp_stos_byte(x86emu_t *emu, u8 op1)
 {
   s32 inc;
-  u32 count;
   u8 val;
 
   inc = ACCESS_FLAG(F_DF) ? -1 : 1;
 
   val = emu->x86.R_AL;
-  count = 1;
 
   if(MODE_ADDR32) {
     if(!MODE_CODE32) OP_DECODE("a32 ");
     OP_DECODE("stosb");
 
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        emu->x86.R_EDI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
       emu->x86.R_EDI += inc;
     }
@@ -2925,11 +3018,18 @@ static void x86emuOp_stos_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("stosb");
 
     if(MODE_REP) {
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        emu->x86.R_DI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       store_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
       emu->x86.R_DI += inc;
     }
@@ -2944,7 +3044,7 @@ Handles opcode 0xab
 static void x86emuOp_stos_word(x86emu_t *emu, u8 op1)
 {
   s32 inc;
-  u32 count, val;
+  u32 val;
 
   if((MODE_ADDR32 && !MODE_CODE32) || (!MODE_ADDR32 && MODE_CODE32)) {	/* xor */
     OP_DECODE("a32 ");
@@ -2960,15 +3060,26 @@ static void x86emuOp_stos_word(x86emu_t *emu, u8 op1)
   }
 
   val = emu->x86.R_EAX;
-  count = 1;
 
   if(MODE_ADDR32) {
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        if(MODE_DATA32) {
+          store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        }
+        else {
+          store_data_word_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
+        }
+        emu->x86.R_EDI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI, val);
       }
@@ -2980,11 +3091,23 @@ static void x86emuOp_stos_word(x86emu_t *emu, u8 op1)
   }
   else {
     if(MODE_REP) {
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        if(MODE_DATA32) {
+          store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        }
+        else {
+          store_data_word_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
+        }
+        emu->x86.R_DI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         store_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI, val);
       }
@@ -3004,22 +3127,26 @@ Handles opcode 0xac
 static void x86emuOp_lods_byte(x86emu_t *emu, u8 op1)
 {
   s32 inc;
-  u32 count;
 
   inc = ACCESS_FLAG(F_DF) ? -1 : 1;
-
-  count = 1;
 
   if(MODE_ADDR32) {
     if(!MODE_CODE32) OP_DECODE("a32 ");
     OP_DECODE("lodsb");
 
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        emu->x86.R_AL = fetch_data_byte(emu, emu->x86.R_ESI);
+        emu->x86.R_ESI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       emu->x86.R_AL = fetch_data_byte(emu, emu->x86.R_ESI);
       emu->x86.R_ESI += inc;
     }
@@ -3029,11 +3156,18 @@ static void x86emuOp_lods_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("lodsb");
 
     if(MODE_REP) {
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        emu->x86.R_AL = fetch_data_byte(emu, emu->x86.R_SI);
+        emu->x86.R_SI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       emu->x86.R_AL = fetch_data_byte(emu, emu->x86.R_SI);
       emu->x86.R_SI += inc;
     }
@@ -3048,7 +3182,6 @@ Handles opcode 0xad
 static void x86emuOp_lods_word(x86emu_t *emu, u8 op1)
 {
   s32 inc;
-  u32 count;
 
   if((MODE_ADDR32 && !MODE_CODE32) || (!MODE_ADDR32 && MODE_CODE32)) {	/* xor */
     OP_DECODE("a32 ");
@@ -3063,15 +3196,25 @@ static void x86emuOp_lods_word(x86emu_t *emu, u8 op1)
     inc = ACCESS_FLAG(F_DF) ? -2 : 2;
   }
 
-  count = 1;
-
   if(MODE_ADDR32) {
     if(MODE_REP) {
-      count = emu->x86.R_ECX;
-      emu->x86.R_ECX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        if(MODE_DATA32) {
+          emu->x86.R_EAX = fetch_data_long(emu, emu->x86.R_ESI);
+        }
+        else {
+          emu->x86.R_AX = fetch_data_word(emu, emu->x86.R_ESI);
+        }
+        emu->x86.R_ESI += inc;
+        emu->x86.R_ECX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_ECX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         emu->x86.R_EAX = fetch_data_long(emu, emu->x86.R_ESI);
       }
@@ -3083,11 +3226,23 @@ static void x86emuOp_lods_word(x86emu_t *emu, u8 op1)
   }
   else {
     if(MODE_REP) {
-      count = emu->x86.R_CX;
-      emu->x86.R_CX = 0;
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        if(MODE_DATA32) {
+          emu->x86.R_EAX = fetch_data_long(emu, emu->x86.R_SI);
+        }
+        else {
+          emu->x86.R_AX = fetch_data_word(emu, emu->x86.R_SI);
+        }
+        emu->x86.R_SI += inc;
+        emu->x86.R_CX--;
+        if(x86emu_irq_rep_tick(emu, emu->x86.R_CX == 0)) break;
+      }
     }
-
-    while(count--) {
+    else {
       if(MODE_DATA32) {
         emu->x86.R_EAX = fetch_data_long(emu, emu->x86.R_SI);
       }
@@ -3119,12 +3274,19 @@ static void x86emuOp_scas_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("scasb");
 
     if(MODE_REP) {
-      while(emu->x86.R_ECX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        int cond_stop;
         val = fetch_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI);
         cmp_byte(emu, emu->x86.R_AL, val);
         emu->x86.R_ECX--;
         emu->x86.R_EDI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_ECX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -3138,12 +3300,19 @@ static void x86emuOp_scas_byte(x86emu_t *emu, u8 op1)
     OP_DECODE("scasb");
 
     if(MODE_REP) {
-      while(emu->x86.R_CX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        int cond_stop;
         val = fetch_data_byte_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI);
         cmp_byte(emu, emu->x86.R_AL, val);
         emu->x86.R_CX--;
         emu->x86.R_DI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_CX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -3182,7 +3351,12 @@ static void x86emuOp_scas_word(x86emu_t *emu, u8 op1)
 
   if(MODE_ADDR32) {
     if(MODE_REP) {
-      while(emu->x86.R_ECX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_ECX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_ECX) {
+        int cond_stop;
         if(MODE_DATA32) {
           val = fetch_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_EDI);
           cmp_long(emu, emu->x86.R_EAX, val);
@@ -3193,7 +3367,9 @@ static void x86emuOp_scas_word(x86emu_t *emu, u8 op1)
         }
         emu->x86.R_ECX--;
         emu->x86.R_EDI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_ECX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -3210,7 +3386,12 @@ static void x86emuOp_scas_word(x86emu_t *emu, u8 op1)
   }
   else {
     if(MODE_REP) {
-      while(emu->x86.R_CX) {
+      x86emu_irq_rep_begin(emu);
+      if(emu->x86.R_CX == 0) {
+        x86emu_irq_rep_tick(emu, 1);
+      }
+      else while(emu->x86.R_CX) {
+        int cond_stop;
         if(MODE_DATA32) {
           val = fetch_data_long_abs(emu, emu->x86.seg + R_ES_INDEX, emu->x86.R_DI);
           cmp_long(emu, emu->x86.R_EAX, val);
@@ -3221,7 +3402,9 @@ static void x86emuOp_scas_word(x86emu_t *emu, u8 op1)
         }
         emu->x86.R_CX--;
         emu->x86.R_DI += inc;
-        if(eval_condition(emu, cond)) break;
+        cond_stop = eval_condition(emu, cond);
+        if(x86emu_irq_rep_tick(emu, cond_stop || emu->x86.R_CX == 0)) break;
+        if(cond_stop) break;
       }
     }
     else {
@@ -4647,6 +4830,12 @@ Handles opcode 0xf4
 static void x86emuOp_hlt(x86emu_t *emu, u8 op1)
 {
   OP_DECODE("hlt");
+  /*
+   * With schedulable IRQ replay enabled the tail hook handles HLT:
+   * advance to a future due event and wake, or return a wait reason.
+   * Without the capability this is the original plain stop.
+   */
+  if(x86emu_irq_note_hlt(emu)) return;
   x86emu_stop(emu);
 }
 
@@ -5063,6 +5252,12 @@ static void x86emuOp_sti(x86emu_t *emu, u8 op1)
 {
   /* enable interrupts. */
   OP_DECODE("sti");
+  /*
+   * Arm the IA-32 one-instruction interrupt window only on an actual
+   * IF 0 -> 1 transition.  Must run before SET_FLAG so the old IF is
+   * visible; the hook is a no-op unless IRQ replay is enabled.
+   */
+  x86emu_irq_note_sti(emu);
   SET_FLAG(F_IF);
 }
 
