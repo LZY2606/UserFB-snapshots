@@ -5,7 +5,7 @@ mode=${1:-baseline}
 if [[ $mode == target ]]; then test -s test/strict_packet_test.c; fi
 bash task_support/build.sh
 if [[ $mode == target ]]; then
-  cc -std=c99 -O1 -I. -Iinclude -Ivendor/ogg/include task_support/driver.c test/strict_packet_test.c .task-build/libcodec.a -lm -o .task-build/target
+  cc -std=c99 -O1 -I. -Iinclude -Ilib -Ivendor/ogg/include task_support/driver.c test/strict_packet_test.c .task-build/libcodec.a -lm -o .task-build/target
 cc -std=c99 -O1 -Iinclude -Ivendor/ogg/include examples/strict_packet.c .task-build/libcodec.a -lm -o .task-build/strict-example
 .task-build/strict-example
   output_log=$(mktemp)

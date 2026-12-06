@@ -27,6 +27,7 @@
 #include "scales.h"
 #include "misc.h"
 #include "os.h"
+#include "strict.h"
 
 #include "misc.h"
 #include <stdio.h>
@@ -161,12 +162,20 @@ static vorbis_look_floor *floor0_look(vorbis_dsp_state *vd,
 static void *floor0_inverse1(vorbis_block *vb,vorbis_look_floor *i){
   vorbis_look_floor0 *look=(vorbis_look_floor0 *)i;
   vorbis_info_floor0 *info=look->vi;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
   int j,k;
 
+  /* strict mode: the amplitude field is required; -1 means EOP */
+  long pos=_vorbis_strict_bitpos(&vb->opb);
   int ampraw=oggpack_read(&vb->opb,info->ampbits);
+  if(st && ampraw<0){
+    _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_FLOOR,st->channel,-1,pos);
+    return(NULL);
+  }
   if(ampraw>0){ /* also handles the -1 out of data case */
     long maxval=(1<<info->ampbits)-1;
     float amp=(float)ampraw/maxval*info->ampdB;
+    pos=_vorbis_strict_bitpos(&vb->opb);
     int booknum=oggpack_read(&vb->opb,ov_ilog(info->numbooks));
 
     if(booknum!=-1 && booknum<info->numbooks){ /* be paranoid */
@@ -179,7 +188,13 @@ static void *floor0_inverse1(vorbis_block *vb,vorbis_look_floor *i){
          vector */
       float *lsp=_vorbis_block_alloc(vb,sizeof(*lsp)*(look->m+b->dim+1));
 
-      if(vorbis_book_decodev_set(b,lsp,&vb->opb,look->m)==-1)goto eop;
+      int ret;
+      if(st){
+        st->stage=VORBIS_PACKET_STAGE_FLOOR;
+        ret=_vorbis_book_decodev_set_strict(vb,b,lsp,&vb->opb,look->m);
+      }else
+        ret=vorbis_book_decodev_set(b,lsp,&vb->opb,look->m);
+      if(ret==-1)goto eop;
       for(j=0;j<look->m;){
         for(k=0;j<look->m && k<b->dim;k++,j++)lsp[j]+=last;
         last=lsp[j-1];
@@ -187,6 +202,9 @@ static void *floor0_inverse1(vorbis_block *vb,vorbis_look_floor *i){
 
       lsp[look->m]=amp;
       return(lsp);
+    }else if(st){
+      /* truncated selector or an out of range book choice */
+      _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_FLOOR,st->channel,-1,pos);
     }
   }
  eop:

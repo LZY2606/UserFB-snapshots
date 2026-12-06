@@ -145,6 +145,27 @@ extern long vorbis_book_decodevv_add(dec_codebook *book, float **a,
                                      long off,int ch,
                                      oggpack_buffer *b,int n);
 
+/* Strict variants.  When the block carries a strict control block they
+   snapshot every codeword's starting position and flag (rather than
+   tolerate) a codeword that cannot be completed; without one they behave
+   exactly like the legacy calls above. */
+struct vorbis_block;
+extern long _vorbis_book_decode_strict(struct vorbis_block *vb,
+                                       dec_codebook *book,oggpack_buffer *b);
+extern long _vorbis_book_decodevs_add_strict(struct vorbis_block *vb,
+                                             dec_codebook *book,float *a,
+                                             oggpack_buffer *b,int n);
+extern long _vorbis_book_decodev_set_strict(struct vorbis_block *vb,
+                                            dec_codebook *book,float *a,
+                                            oggpack_buffer *b,int n);
+extern long _vorbis_book_decodev_add_strict(struct vorbis_block *vb,
+                                            dec_codebook *book,float *a,
+                                            oggpack_buffer *b,int n);
+extern long _vorbis_book_decodevv_add_strict(struct vorbis_block *vb,
+                                             dec_codebook *book,float **a,
+                                             long off,int ch,
+                                             oggpack_buffer *b,int n);
+
 
 
 #endif

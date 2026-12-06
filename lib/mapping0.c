@@ -26,6 +26,7 @@
 #include "registry.h"
 #include "psy.h"
 #include "misc.h"
+#include "strict.h"
 
 /* simplistic, wasteful way of doing this (unique lookup for each
    mode/submapping); there should be a central repository for
@@ -701,6 +702,7 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
   codec_setup_info     *ci=vi->codec_setup;
   private_state        *b=vd->backend_state;
   vorbis_info_mapping0 *info=(vorbis_info_mapping0 *)l;
+  vorbis_block_strict  *st=_vorbis_block_strict(vb);
 
   int                   i,j;
   long                  n=vb->pcmend=ci->blocksizes[vb->W];
@@ -714,8 +716,15 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
   /* recover the spectral envelope; store it in the PCM vector for now */
   for(i=0;i<vi->channels;i++){
     int submap=info->chmuxlist[i];
+    if(st){
+      st->stage=VORBIS_PACKET_STAGE_FLOOR;
+      st->channel=i;
+      st->submap=-1;
+      st->residue2=0;
+    }
     floormemo[i]=_floor_P[ci->floor_type[info->floorsubmap[submap]]]->
       inverse1(vb,b->flr[info->floorsubmap[submap]]);
+    if(st && st->failed)return(OV_EBADPACKET);
     if(floormemo[i])
       nonzero[i]=1;
     else
@@ -741,13 +750,23 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
           zerobundle[ch_in_bundle]=1;
         else
           zerobundle[ch_in_bundle]=0;
-        pcmbundle[ch_in_bundle++]=vb->pcm[j];
+        pcmbundle[ch_in_bundle]=vb->pcm[j];
+        /* remember the original channel behind each bundle slot so
+           the residue backend can report real channel numbers */
+        if(st && st->chmap)st->chmap[ch_in_bundle]=j;
+        ch_in_bundle++;
       }
+    }
+    if(st){
+      st->stage=VORBIS_PACKET_STAGE_RESIDUE;
+      st->submap=i;
+      st->chmap_n=ch_in_bundle;
     }
 
     _residue_P[ci->residue_type[info->residuesubmap[i]]]->
       inverse(vb,b->residue[info->residuesubmap[i]],
               pcmbundle,zerobundle,ch_in_bundle);
+    if(st && st->failed)return(OV_EBADPACKET);
   }
 
   /* channel coupling */

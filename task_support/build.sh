@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 mkdir -p .task-build
-src='mdct smallft block envelope window lsp lpc analysis synthesis psy info floor1 floor0 res0 mapping0 registry codebook sharedbook lookup bitrate vorbisenc'
+src='mdct smallft block envelope window lsp lpc analysis synthesis strict_synthesis psy info floor1 floor0 res0 mapping0 registry codebook sharedbook lookup bitrate vorbisenc'
 objects=()
 for name in $src; do
  cc -std=c99 -O1 -Iinclude -Ilib -Ivendor/ogg/include -c lib/$name.c -o .task-build/$name.o

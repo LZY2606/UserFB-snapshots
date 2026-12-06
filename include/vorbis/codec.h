@@ -207,6 +207,41 @@ extern int      vorbis_synthesis_init(vorbis_dsp_state *v,vorbis_info *vi);
 extern int      vorbis_synthesis_restart(vorbis_dsp_state *v);
 extern int      vorbis_synthesis(vorbis_block *vb,ogg_packet *op);
 extern int      vorbis_synthesis_trackonly(vorbis_block *vb,ogg_packet *op);
+
+/* Strict packet synthesis stages.  HEADER covers the audio packet
+   header (packet type, mode number and window flags), FLOOR the floor
+   backend reads and RESIDUE the residue backend reads. */
+typedef enum {
+  VORBIS_PACKET_STAGE_NONE=0,
+  VORBIS_PACKET_STAGE_HEADER,
+  VORBIS_PACKET_STAGE_FLOOR,
+  VORBIS_PACKET_STAGE_RESIDUE
+} vorbis_packet_stage;
+
+/* Diagnostic record for vorbis_synthesis_strict().  All indices are
+   zero based; channel and submap are -1 when not applicable.  Residue
+   type 2 interleaves its channels, so failures there always report
+   channel == -1.  bit_offset is the position, relative to the start of
+   the packet, of the first read that could not be completed; for a
+   Huffman codeword it is the start of that codeword, not the position
+   of the fast lookup table pre-read. */
+typedef struct vorbis_packet_error {
+  vorbis_packet_stage stage;
+  int                 channel;
+  int                 submap;
+  long                bit_offset;
+} vorbis_packet_error;
+
+/* Like vorbis_synthesis(), but a packet is only accepted when every
+   floor and residue field it declares can actually be decoded.  Truncated
+   fields, unreadable codewords, out of range floor0 book selections and
+   out of range residue partition words are reported as failures instead
+   of being tolerated as they are by the legacy entry point.  A failure
+   never disturbs a block already synthesized in vb but not yet handed to
+   vorbis_synthesis_blockin(), and never advances the dsp state.  error
+   may be NULL; on success it is cleared to NONE and -1. */
+extern int      vorbis_synthesis_strict(vorbis_block *vb,ogg_packet *op,
+                                        vorbis_packet_error *error);
 extern int      vorbis_synthesis_blockin(vorbis_dsp_state *v,vorbis_block *vb);
 extern int      vorbis_synthesis_pcmout(vorbis_dsp_state *v,float ***pcm);
 extern int      vorbis_synthesis_lapout(vorbis_dsp_state *v,float ***pcm);

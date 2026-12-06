@@ -24,6 +24,7 @@
 #include "codebook.h"
 #include "misc.h"
 #include "scales.h"
+#include "strict.h"
 
 #include <stdio.h>
 
@@ -956,16 +957,27 @@ static void *floor1_inverse1(vorbis_block *vb,vorbis_look_floor *in){
   vorbis_look_floor1 *look=(vorbis_look_floor1 *)in;
   vorbis_info_floor1 *info=look->vi;
   codec_setup_info   *ci=vb->vd->vi->codec_setup;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
 
   int i,j,k;
   dec_codebook *books=ci->decbooks;
 
   /* unpack wrapped/predicted values from stream */
-  if(oggpack_read(&vb->opb,1)==1){
+  long pos=_vorbis_strict_bitpos(&vb->opb);
+  int nonzero=oggpack_read(&vb->opb,1);
+  if(st && nonzero<0){
+    _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_FLOOR,st->channel,-1,pos);
+    return(NULL);
+  }
+  if(nonzero==1){
     int *fit_value=_vorbis_block_alloc(vb,(look->posts)*sizeof(*fit_value));
 
+    pos=_vorbis_strict_bitpos(&vb->opb);
     fit_value[0]=oggpack_read(&vb->opb,ov_ilog(look->quant_q-1));
+    if(st && fit_value[0]<0)goto eop_strict;
+    pos=_vorbis_strict_bitpos(&vb->opb);
     fit_value[1]=oggpack_read(&vb->opb,ov_ilog(look->quant_q-1));
+    if(st && fit_value[1]<0)goto eop_strict;
 
     /* partition by partition */
     for(i=0,j=2;i<info->partitions;i++){
@@ -977,7 +989,14 @@ static void *floor1_inverse1(vorbis_block *vb,vorbis_look_floor *in){
 
       /* decode the partition's first stage cascade value */
       if(csubbits){
-        cval=vorbis_book_decode(books+info->class_book[class],&vb->opb);
+        long cval_l;
+        if(st){
+          st->stage=VORBIS_PACKET_STAGE_FLOOR;
+          cval_l=_vorbis_book_decode_strict(vb,books+info->class_book[class],
+                                            &vb->opb);
+        }else
+          cval_l=vorbis_book_decode(books+info->class_book[class],&vb->opb);
+        cval=(int)cval_l;
 
         if(cval==-1)goto eop;
       }
@@ -986,7 +1005,13 @@ static void *floor1_inverse1(vorbis_block *vb,vorbis_look_floor *in){
         int book=info->class_subbook[class][cval&(csub-1)];
         cval>>=csubbits;
         if(book>=0){
-          if((fit_value[j+k]=vorbis_book_decode(books+book,&vb->opb))==-1)
+          long decoded;
+          if(st){
+            st->stage=VORBIS_PACKET_STAGE_FLOOR;
+            decoded=_vorbis_book_decode_strict(vb,books+book,&vb->opb);
+          }else
+            decoded=vorbis_book_decode(books+book,&vb->opb);
+          if((fit_value[j+k]=(int)decoded)==-1)
             goto eop;
         }else{
           fit_value[j+k]=0;
@@ -1034,7 +1059,12 @@ static void *floor1_inverse1(vorbis_block *vb,vorbis_look_floor *in){
 
     return(fit_value);
   }
+  /* nonzero==0 is a legal silent floor and must not read any further
+     data for this channel */
  eop:
+  return(NULL);
+ eop_strict:
+  _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_FLOOR,st->channel,-1,pos);
   return(NULL);
 }
 

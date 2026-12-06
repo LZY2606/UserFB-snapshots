@@ -29,6 +29,7 @@
 #include "codebook.h"
 #include "misc.h"
 #include "os.h"
+#include "strict.h"
 
 #if defined(TRAIN_RES) || defined (TRAIN_RESAUX)
 #include <stdio.h>
@@ -647,7 +648,9 @@ static int _01forward(oggpack_buffer *opb,
   return(0);
 }
 
-/* a truncated packet here just means 'stop working'; it's not an error */
+/* a truncated packet here just means 'stop working'; it's not an error
+   in the legacy tolerant decoder.  In strict mode every required read
+   is checked and the first failure is recorded with its codeword start. */
 static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
                       float **in,int ch,
                       long (*decodepart)(dec_codebook *, float *,
@@ -657,6 +660,7 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
   vorbis_look_residue0 *look=(vorbis_look_residue0 *)vl;
   vorbis_info_residue0 *info=look->info;
   dec_codebook *phrasebook=look->decbooks+look->phrasebook;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
 
   /* move all this setup out later */
   int samples_per_partition=info->grouping;
@@ -681,9 +685,23 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
         if(s==0){
           /* fetch the partition word for each channel */
           for(j=0;j<ch;j++){
-            int temp=vorbis_book_decode(phrasebook,&vb->opb);
+            long pos=_vorbis_strict_bitpos(&vb->opb);
+            int temp;
+            if(st){
+              st->stage=VORBIS_PACKET_STAGE_RESIDUE;
+              st->residue2=0;
+              st->channel=(st->chmap && j<st->chmap_n)?st->chmap[j]:(int)j;
+              temp=(int)_vorbis_book_decode_strict(vb,phrasebook,&vb->opb);
+            }else
+              temp=vorbis_book_decode(phrasebook,&vb->opb);
 
-            if(temp==-1 || temp>=info->partvals)goto eopbreak;
+            if(temp==-1)goto eopbreak;
+            if(temp>=info->partvals){
+              if(st)
+                _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_RESIDUE,
+                                    st->channel,st->submap,pos);
+              goto eopbreak;
+            }
             partword[j][l]=look->decodemap[temp];
             if(partword[j][l]==NULL)goto errout;
           }
@@ -697,8 +715,24 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
               int stagebooknum=look->partbooks[partword[j][l][k]][s];
               if(stagebooknum>=0){
                 dec_codebook *stagebook=look->decbooks+stagebooknum;
-                if(decodepart(stagebook,in[j]+offset,&vb->opb,
-                              samples_per_partition)==-1)goto eopbreak;
+                long ret;
+                if(st){
+                  st->stage=VORBIS_PACKET_STAGE_RESIDUE;
+                  st->residue2=0;
+                  st->channel=(st->chmap && j<st->chmap_n)?
+                              st->chmap[j]:(int)j;
+                  if(decodepart==vorbis_book_decodevs_add)
+                    ret=_vorbis_book_decodevs_add_strict(
+                            vb,stagebook,in[j]+offset,&vb->opb,
+                            samples_per_partition);
+                  else
+                    ret=_vorbis_book_decodev_add_strict(
+                            vb,stagebook,in[j]+offset,&vb->opb,
+                            samples_per_partition);
+                }else
+                  ret=decodepart(stagebook,in[j]+offset,&vb->opb,
+                                 samples_per_partition);
+                if(ret==-1)goto eopbreak;
               }
             }
           }
@@ -713,9 +747,17 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
 int res0_inverse(vorbis_block *vb,vorbis_look_residue *vl,
                  float **in,int *nonzero,int ch){
   int i,used=0;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(st){
+    st->residue2=0;
+    st->chmap_n=0;
+  }
   for(i=0;i<ch;i++)
-    if(nonzero[i])
+    if(nonzero[i]){
+      if(st && st->chmap)st->chmap[st->chmap_n]=i;
+      if(st)st->chmap_n++;
       in[used++]=in[i];
+    }
   if(used)
     return(_01inverse(vb,vl,in,used,vorbis_book_decodevs_add));
   else
@@ -757,9 +799,17 @@ long **res1_class(vorbis_block *vb,vorbis_look_residue *vl,
 int res1_inverse(vorbis_block *vb,vorbis_look_residue *vl,
                  float **in,int *nonzero,int ch){
   int i,used=0;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(st){
+    st->residue2=0;
+    st->chmap_n=0;
+  }
   for(i=0;i<ch;i++)
-    if(nonzero[i])
+    if(nonzero[i]){
+      if(st && st->chmap)st->chmap[st->chmap_n]=i;
+      if(st)st->chmap_n++;
       in[used++]=in[i];
+    }
   if(used)
     return(_01inverse(vb,vl,in,used,vorbis_book_decodev_add));
   else
@@ -815,6 +865,7 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
   vorbis_look_residue0 *look=(vorbis_look_residue0 *)vl;
   vorbis_info_residue0 *info=look->info;
   dec_codebook *phrasebook=look->decbooks+look->phrasebook;
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
 
   /* move all this setup out later */
   int samples_per_partition=info->grouping;
@@ -829,15 +880,34 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
     int **partword=_vorbis_block_alloc(vb,partwords*sizeof(*partword));
 
     for(i=0;i<ch;i++)if(nonzero[i])break;
-    if(i==ch)return(0); /* no nonzero vectors */
+    if(i==ch)return(0); /* no nonzero vectors; strict mode reads nothing */
+
+    if(st){
+      st->stage=VORBIS_PACKET_STAGE_RESIDUE;
+      st->residue2=1;
+      /* type 2 interleaves every channel of the submap: no single
+         channel can be named, so failures report channel == -1 */
+      st->channel=-1;
+    }
 
     for(s=0;s<look->stages;s++){
       for(i=0,l=0;i<partvals;l++){
 
         if(s==0){
           /* fetch the partition word */
-          int temp=vorbis_book_decode(phrasebook,&vb->opb);
-          if(temp==-1 || temp>=info->partvals)goto eopbreak;
+          long pos=_vorbis_strict_bitpos(&vb->opb);
+          int temp;
+          if(st)
+            temp=(int)_vorbis_book_decode_strict(vb,phrasebook,&vb->opb);
+          else
+            temp=vorbis_book_decode(phrasebook,&vb->opb);
+          if(temp==-1)goto eopbreak;
+          if(temp>=info->partvals){
+            if(st)
+              _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_RESIDUE,-1,
+                                  st?st->submap:-1,pos);
+            goto eopbreak;
+          }
           partword[l]=look->decodemap[temp];
           if(partword[l]==NULL)goto errout;
         }
@@ -849,9 +919,17 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
 
             if(stagebooknum>=0){
               dec_codebook *stagebook=look->decbooks+stagebooknum;
-              if(vorbis_book_decodevv_add(stagebook,in,
-                                          i*samples_per_partition+info->begin,ch,
-                                          &vb->opb,samples_per_partition)==-1)
+              long ret;
+              if(st)
+                ret=_vorbis_book_decodevv_add_strict(
+                        vb,stagebook,in,
+                        i*samples_per_partition+info->begin,ch,
+                        &vb->opb,samples_per_partition);
+              else
+                ret=vorbis_book_decodevv_add(stagebook,in,
+                                            i*samples_per_partition+info->begin,ch,
+                                            &vb->opb,samples_per_partition);
+              if(ret==-1)
                 goto eopbreak;
             }
           }
@@ -860,6 +938,7 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
   }
  errout:
  eopbreak:
+  if(st)st->residue2=0;
   return(0);
 }
 

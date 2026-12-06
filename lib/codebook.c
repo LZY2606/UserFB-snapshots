@@ -23,6 +23,7 @@
 #include "scales.h"
 #include "misc.h"
 #include "os.h"
+#include "strict.h"
 
 /* packs the given codebook into the bitstream **************************/
 
@@ -307,10 +308,13 @@ static ogg_uint32_t bitreverse(ogg_uint32_t x){
   return((x>> 1)&0x55555555) | ((x<< 1)&0xaaaaaaaa);
 }
 
-STIN long decode_packed_entry_number(dec_codebook *book, oggpack_buffer *b){
+STIN long decode_packed_entry_number(dec_codebook *book, oggpack_buffer *b,
+                                     long *startbit){
   ogg_uint32_t testword;
   int  read=book->maxlength;
   long lo,hi;
+  /* the codeword starts here, before any fast-table pre-read */
+  if(startbit)*startbit=_vorbis_strict_bitpos(b);
   long lok = oggpack_look(b,book->firsttablen);
 
   if (lok >= 0) {
@@ -388,7 +392,7 @@ STIN long decode_packed_entry_number(dec_codebook *book, oggpack_buffer *b){
 /* returns the [original, not compacted] entry number or -1 on eof *********/
 long vorbis_book_decode(dec_codebook *book, oggpack_buffer *b){
   if(book->codelist){
-    long packed_entry=decode_packed_entry_number(book,b);
+    long packed_entry=decode_packed_entry_number(book,b,NULL);
     if(packed_entry>=0){
       /* if we have an unordered book, look up the original entry number */
       if(book->codelengths)
@@ -413,7 +417,7 @@ long vorbis_book_decodevs_add(dec_codebook *book,float *a,oggpack_buffer *b,
     int i,j,o;
 
     for (i = 0; i < step; i++) {
-      entry[i]=decode_packed_entry_number(book,b);
+      entry[i]=decode_packed_entry_number(book,b,NULL);
       if(entry[i]==-1)return(-1);
       t[i] = book->valuelist+entry[i]*book->dim;
     }
@@ -432,7 +436,7 @@ long vorbis_book_decodev_add(dec_codebook *book,float *a,oggpack_buffer *b,
     float *t;
 
     for(i=0;i<n;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,NULL);
       if(entry==-1)return(-1);
       t     = book->valuelist+entry*book->dim;
       for(j=0;i<n && j<book->dim;)
@@ -452,7 +456,7 @@ long vorbis_book_decodev_set(dec_codebook *book,float *a,oggpack_buffer *b,
     float *t;
 
     for(i=0;i<n;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,NULL);
       if(entry==-1)return(-1);
       t     = book->valuelist+entry*book->dim;
       for (j=0;i<n && j<book->dim;){
@@ -477,11 +481,147 @@ long vorbis_book_decodevv_add(dec_codebook *book,float **a,long offset,int ch,
   if(book->codelist){
     int m=(offset+n)/ch;
     for(i=offset/ch;i<m;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,NULL);
       if(entry==-1)return(-1);
       {
         const float *t = book->valuelist+entry*book->dim;
         for (j=0;i<m && j<book->dim;j++){
+          a[chptr++][i]+=t[j];
+          if(chptr==ch){
+            chptr=0;
+            i++;
+          }
+        }
+      }
+    }
+  }
+  return(0);
+}
+
+/* Strict decode counterparts.  When the block carries a strict control
+   block, every codeword start is snapshotted before the read and a
+   codeword that cannot be completed is marked as a failure; otherwise
+   these are byte-identical calls into the same production paths. */
+
+long _vorbis_book_decode_strict(vorbis_block *vb,dec_codebook *book,
+                                oggpack_buffer *b){
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  long startbit=0,packed_entry;
+  if(!st)return(vorbis_book_decode(book,b));
+  if(!book->codelist){
+    _vorbis_strict_fail(st,st->stage,
+                        st->residue2?-1:st->channel,st->submap,
+                        _vorbis_strict_bitpos(b));
+    return(-1);
+  }
+  packed_entry=decode_packed_entry_number(book,b,&startbit);
+  if(packed_entry<0){
+    _vorbis_strict_fail(st,st->stage,
+                        st->residue2?-1:st->channel,st->submap,startbit);
+    return(-1);
+  }
+  if(book->codelengths)
+    return(book->index[packed_entry]);
+  return(packed_entry);
+}
+
+long _vorbis_book_decodevs_add_strict(vorbis_block *vb,dec_codebook *book,
+                                      float *a,oggpack_buffer *b,int n){
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(!st)return(vorbis_book_decodevs_add(book,a,b,n));
+  if(book->codelist){
+    int step=n/book->dim;
+    long *entry=alloca(sizeof(*entry)*step);
+    float **t=alloca(sizeof(*t)*step);
+    int i,j,o;
+    for(i=0;i<step;i++){
+      long startbit=0;
+      entry[i]=decode_packed_entry_number(book,b,&startbit);
+      if(entry[i]==-1){
+        _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_RESIDUE,
+                            st->residue2?-1:st->channel,st->submap,startbit);
+        return(-1);
+      }
+      t[i]=book->valuelist+entry[i]*book->dim;
+    }
+    for(i=0,o=0;i<book->dim;i++,o+=step)
+      for(j=0;o+j<n && j<step;j++)
+        a[o+j]+=t[j][i];
+  }
+  return(0);
+}
+
+long _vorbis_book_decodev_add_strict(vorbis_block *vb,dec_codebook *book,
+                                     float *a,oggpack_buffer *b,int n){
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(!st)return(vorbis_book_decodev_add(book,a,b,n));
+  if(book->codelist){
+    int i,j,entry;
+    float *t;
+    for(i=0;i<n;){
+      long startbit=0;
+      entry=decode_packed_entry_number(book,b,&startbit);
+      if(entry==-1){
+        _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_RESIDUE,
+                            st->residue2?-1:st->channel,st->submap,startbit);
+        return(-1);
+      }
+      t=book->valuelist+entry*book->dim;
+      for(j=0;i<n && j<book->dim;)
+        a[i++]+=t[j++];
+    }
+  }
+  return(0);
+}
+
+long _vorbis_book_decodev_set_strict(vorbis_block *vb,dec_codebook *book,
+                                     float *a,oggpack_buffer *b,int n){
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(!st)return(vorbis_book_decodev_set(book,a,b,n));
+  if(book->codelist){
+    int i,j,entry;
+    float *t;
+    for(i=0;i<n;){
+      long startbit=0;
+      entry=decode_packed_entry_number(book,b,&startbit);
+      if(entry==-1){
+        _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_FLOOR,
+                            st->channel,-1,startbit);
+        return(-1);
+      }
+      t=book->valuelist+entry*book->dim;
+      for(j=0;i<n && j<book->dim;)
+        a[i++]=t[j++];
+    }
+  }else{
+    int i;
+    for(i=0;i<n;)
+      a[i++]=0.f;
+  }
+  return(0);
+}
+
+long _vorbis_book_decodevv_add_strict(vorbis_block *vb,dec_codebook *book,
+                                      float **a,long offset,int ch,
+                                      oggpack_buffer *b,int n){
+  vorbis_block_strict *st=_vorbis_block_strict(vb);
+  if(!st)return(vorbis_book_decodevv_add(book,a,offset,ch,b,n));
+  if(book->codelist){
+    long i,j,entry;
+    int chptr=0;
+    int m=(offset+n)/ch;
+    for(i=offset/ch;i<m;){
+      long startbit=0;
+      entry=decode_packed_entry_number(book,b,&startbit);
+      if(entry==-1){
+        /* type 2 residue interleaves every channel in the submap */
+        _vorbis_strict_fail(st,VORBIS_PACKET_STAGE_RESIDUE,-1,st->submap,
+                            startbit);
+        return(-1);
+      }
+      {
+        const float *t=book->valuelist+entry*book->dim;
+        for(j=0;i<m && j<book->dim;j++){
           a[chptr++][i]+=t[j];
           if(chptr==ch){
             chptr=0;
