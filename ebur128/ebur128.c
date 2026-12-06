@@ -175,6 +175,15 @@ struct ebur128_block_energy {
   unsigned char dirty;
 };
 
+/** One submitted channel role table and the absolute frame at which it
+ *  becomes effective. */
+struct ebur128_role_event {
+  /** Absolute sample frame at which the table takes effect. */
+  unsigned long long frame;
+  /** Channel roles for that frame, one entry per physical slot. Owned. */
+  int* channel_map;
+};
+
 typedef void (*ebur128_energy_chunk_fn)(ebur128_state* st,
                                         void* context,
                                         size_t position,
@@ -233,6 +242,16 @@ struct ebur128_state_internal {
   struct ebur128_block_energy* block_energy_cache;
   /** Number of 100 ms blocks in audio_data. */
   size_t block_energy_cache_size;
+  /** Nonzero when the per-frame channel role schedule mode is enabled. */
+  unsigned char role_schedule_enabled;
+  /** Number of frames already accepted (absolute programme position). */
+  unsigned long long frames_processed;
+  /** Sorted role table events; event 0 always covers frame 0. */
+  struct ebur128_role_event* role_events;
+  /** Number of entries in role_events. */
+  size_t role_event_count;
+  /** Allocated capacity of role_events. */
+  size_t role_event_capacity;
 };
 
 static const double relative_gate = -10.0;
@@ -654,6 +673,8 @@ static void ebur128_destroy_resampler(ebur128_state* st) {
   st->d->interp = NULL;
 }
 
+static void ebur128_free_role_events(ebur128_state* st);
+
 void ebur128_get_version(int* major, int* minor, int* patch) {
   *major = EBUR128_VERSION_MAJOR;
   *minor = EBUR128_VERSION_MINOR;
@@ -709,6 +730,11 @@ ebur128_init(unsigned int channels, unsigned long samplerate, int mode) {
 
   st->d->use_histogram = mode & EBUR128_MODE_HISTOGRAM ? 1 : 0;
   st->d->history = ULONG_MAX;
+  st->d->role_schedule_enabled = 0;
+  st->d->frames_processed = 0;
+  st->d->role_events = NULL;
+  st->d->role_event_count = 0;
+  st->d->role_event_capacity = 0;
   st->samplerate = samplerate;
   st->d->frames_in_100ms = (st->samplerate + 5) / 10;
   st->mode = mode;
@@ -799,6 +825,7 @@ void ebur128_destroy(ebur128_state** st) {
   free((*st)->d->v);
   free((*st)->d->audio_data);
   free((*st)->d->block_energy_cache);
+  ebur128_free_role_events(*st);
   free((*st)->d->channel_map);
   free((*st)->d->sample_peak);
   free((*st)->d->prev_sample_peak);
@@ -993,7 +1020,11 @@ static EBUR128_FORCE_INLINE void ebur128_filter_impl(ebur128_state* st,
     for (c = 0; c < channels; ++c) {
       double v[5];
 
-      if (st->d->channel_map[c] == EBUR128_UNUSED) {
+      /* In role schedule mode every physical slot keeps advancing its filter
+       * history (also while temporarily UNUSED); its energy is weighted to
+       * zero later. In normal mode UNUSED slots are not filtered at all. */
+      if (!st->d->role_schedule_enabled &&
+          st->d->channel_map[c] == EBUR128_UNUSED) {
         continue;
       }
 
@@ -1078,24 +1109,133 @@ static double ebur128_channel_weight(int channel) {
   return 1.0;
 }
 
+/* Whether a value from the channel enum is a legal role. */
+static int ebur128_role_is_valid(int role, unsigned int channels) {
+  if (role < EBUR128_UNUSED || role > EBUR128_Bm045) {
+    return 0;
+  }
+  if (role == EBUR128_DUAL_MONO && channels != 1) {
+    return 0;
+  }
+  return 1;
+}
+
+/* Find the index of the event effective at absolute programme frame. */
+static size_t ebur128_role_event_at(const ebur128_state* st,
+                                    unsigned long long frame) {
+  size_t lo = 0;
+  size_t hi = st->d->role_event_count;
+
+  /* Invariant: role_events[lo].frame <= frame < role_events[hi].frame
+   * (with a virtual event at infinity for hi == count). */
+  while (hi - lo > 1) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (st->d->role_events[mid].frame <= frame) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/*
+ * Translate a ring-buffer frame position into the absolute sample frame
+ * number of the programme. `frames_processed` is the first frame not yet
+ * written into audio_data. Positions [0, write_index) hold the newest
+ * frames; positions [write_index, ring) hold the oldest ones.
+ */
+static EBUR128_FORCE_INLINE unsigned long long
+ebur128_absolute_frame(const ebur128_state* st, size_t position) {
+  unsigned long long base = st->d->frames_processed;
+  size_t ring = st->d->audio_data_frames;
+  size_t write_index = st->d->audio_data_frame_index;
+
+  if (position < write_index) {
+    return base - (unsigned long long) write_index +
+           (unsigned long long) position;
+  }
+  return base - (unsigned long long) write_index -
+         (unsigned long long) ring + (unsigned long long) position;
+}
+
+/*
+ * Weighted energy over `frames` consecutive filtered samples starting at ring
+ * position `start_frame`. In role schedule mode every sample is weighted with
+ * the role its physical slot has at that absolute sample frame; each sample
+ * is counted exactly once and UNUSED slots contribute zero.
+ */
 static double ebur128_energy_over_frames(const ebur128_state* st,
                                          size_t start_frame,
                                          size_t frames) {
   const size_t channels = st->channels;
   const double* data = st->d->audio_data + start_frame * channels;
+  const size_t ring_frames = st->d->audio_data_frames;
   double sum = 0.0;
   size_t c;
   size_t i;
 
-  for (c = 0; c < channels; ++c) {
-    if (st->d->channel_map[c] != EBUR128_UNUSED) {
-      const double* channel_data = data + c;
-      double channel_sum = 0.0;
-      for (i = 0; i < frames; ++i) {
-        double value = channel_data[i * channels];
-        channel_sum += value * value;
+  if (!st->d->role_schedule_enabled) {
+    for (c = 0; c < channels; ++c) {
+      if (st->d->channel_map[c] != EBUR128_UNUSED) {
+        const double* channel_data = data + c;
+        double channel_sum = 0.0;
+        for (i = 0; i < frames; ++i) {
+          double value = channel_data[i * channels];
+          channel_sum += value * value;
+        }
+        sum += channel_sum * ebur128_channel_weight(st->d->channel_map[c]);
       }
-      sum += channel_sum * ebur128_channel_weight(st->d->channel_map[c]);
+    }
+    return sum;
+  }
+
+  {
+    unsigned long long abs_first = ebur128_absolute_frame(st, start_frame);
+    size_t event_index = ebur128_role_event_at(st, abs_first);
+    size_t segment_start = 0;
+
+    while (segment_start < frames) {
+      unsigned long long segment_abs = abs_first + segment_start;
+      const int* roles;
+      unsigned long long next_event_frame;
+      size_t segment_frames;
+      size_t seg_i;
+
+      while (event_index + 1 < st->d->role_event_count &&
+             st->d->role_events[event_index + 1].frame <= segment_abs) {
+        ++event_index;
+      }
+      roles = st->d->role_events[event_index].channel_map;
+
+      if (event_index + 1 < st->d->role_event_count) {
+        next_event_frame = st->d->role_events[event_index + 1].frame;
+        if (next_event_frame - segment_abs <
+            (unsigned long long) (frames - segment_start)) {
+          segment_frames = (size_t) (next_event_frame - segment_abs);
+        } else {
+          segment_frames = frames - segment_start;
+        }
+      } else {
+        segment_frames = frames - segment_start;
+      }
+
+      for (c = 0; c < channels; ++c) {
+        double weight = ebur128_channel_weight(roles[c]);
+        if (roles[c] == EBUR128_UNUSED) {
+          continue;
+        }
+        for (seg_i = 0; seg_i < segment_frames; ++seg_i) {
+          size_t ring_index =
+              (start_frame + segment_start + seg_i) % ring_frames;
+          double value = st->d->audio_data[ring_index * channels + c];
+          sum += value * value * weight;
+        }
+      }
+      segment_start += segment_frames;
+      if (segment_start < frames) {
+        ++event_index;
+      }
     }
   }
 
@@ -1120,7 +1260,11 @@ static void ebur128_energy_for_interval_chunk(ebur128_state* st,
                                               size_t take) {
   double* sum = (double*) context;
 
-  if (position_in_chunk == 0 && take == st->d->frames_in_100ms) {
+  /* In role schedule mode even a full 100 ms block may straddle a role
+   * change, so cached block energies (one weight table per whole block) can
+   * never be used; every interval is summed per sample frame. */
+  if (!st->d->role_schedule_enabled &&
+      position_in_chunk == 0 && take == st->d->frames_in_100ms) {
     struct ebur128_block_energy* cache = st->d->block_energy_cache;
 
     if (cache[chunk_number].dirty) {
@@ -1193,6 +1337,9 @@ static int ebur128_calc_gating_block(ebur128_state* st,
 int ebur128_set_channel(ebur128_state* st,
                         unsigned int channel_number,
                         int value) {
+  if (st->d->role_schedule_enabled) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
   if (channel_number >= st->channels) {
     return EBUR128_ERROR_INVALID_CHANNEL_INDEX;
   }
@@ -1204,6 +1351,127 @@ int ebur128_set_channel(ebur128_state* st,
   }
   st->d->channel_map[channel_number] = value;
   ebur128_invalidate_all_energy_cache(st);
+  return EBUR128_SUCCESS;
+}
+
+static void ebur128_free_role_events(ebur128_state* st) {
+  size_t i;
+
+  if (!st->d->role_events) {
+    return;
+  }
+  for (i = 0; i < st->d->role_event_count; ++i) {
+    free(st->d->role_events[i].channel_map);
+  }
+  free(st->d->role_events);
+  st->d->role_events = NULL;
+  st->d->role_event_count = 0;
+  st->d->role_event_capacity = 0;
+}
+
+int ebur128_enable_channel_schedule(ebur128_state* st) {
+  int* initial_map;
+  size_t map_bytes;
+
+  if (st->d->role_schedule_enabled) {
+    return EBUR128_SUCCESS;
+  }
+  if (st->d->frames_processed > 0) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+
+  map_bytes = (size_t) st->channels * sizeof(int);
+  initial_map = (int*) malloc(map_bytes);
+  if (!initial_map) {
+    return EBUR128_ERROR_NOMEM;
+  }
+  memcpy(initial_map, st->d->channel_map, map_bytes);
+
+  st->d->role_events =
+      (struct ebur128_role_event*) malloc(sizeof(struct ebur128_role_event));
+  if (!st->d->role_events) {
+    free(initial_map);
+    return EBUR128_ERROR_NOMEM;
+  }
+  st->d->role_events[0].frame = 0;
+  st->d->role_events[0].channel_map = initial_map;
+  st->d->role_event_count = 1;
+  st->d->role_event_capacity = 1;
+  st->d->role_schedule_enabled = 1;
+  return EBUR128_SUCCESS;
+}
+
+int ebur128_set_channel_schedule(ebur128_state* st,
+                                 unsigned long long frame,
+                                 const int* channel_map,
+                                 size_t channels) {
+  struct ebur128_role_event* new_events;
+  int* copied_map;
+  size_t map_bytes;
+  size_t insert_at;
+  size_t i;
+  unsigned int c;
+
+  if (!st->d->role_schedule_enabled) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  if (!channel_map || channels != (size_t) st->channels) {
+    return EBUR128_ERROR_INVALID_CHANNEL_INDEX;
+  }
+  /* Reject the past: the table must take effect at a frame that has not
+   * been measured yet. */
+  if (frame < st->d->frames_processed) {
+    return EBUR128_ERROR_INVALID_MODE;
+  }
+  for (c = 0; c < st->channels; ++c) {
+    if (!ebur128_role_is_valid(channel_map[c], st->channels)) {
+      return EBUR128_ERROR_INVALID_CHANNEL_INDEX;
+    }
+  }
+
+  map_bytes = (size_t) st->channels * sizeof(int);
+  copied_map = (int*) malloc(map_bytes);
+  if (!copied_map) {
+    return EBUR128_ERROR_NOMEM;
+  }
+  memcpy(copied_map, channel_map, map_bytes);
+
+  /* Locate the insertion point; an event with the same frame is replaced in
+   * place (last valid submission wins). */
+  insert_at = st->d->role_event_count;
+  for (i = 0; i < st->d->role_event_count; ++i) {
+    if (st->d->role_events[i].frame >= frame) {
+      insert_at = i;
+      break;
+    }
+  }
+
+  if (insert_at < st->d->role_event_count &&
+      st->d->role_events[insert_at].frame == frame) {
+    free(st->d->role_events[insert_at].channel_map);
+    st->d->role_events[insert_at].channel_map = copied_map;
+    return EBUR128_SUCCESS;
+  }
+
+  if (st->d->role_event_count == st->d->role_event_capacity) {
+    size_t new_capacity = st->d->role_event_capacity * 2;
+    new_events = (struct ebur128_role_event*) realloc(
+        st->d->role_events,
+        new_capacity * sizeof(struct ebur128_role_event));
+    if (!new_events) {
+      free(copied_map);
+      return EBUR128_ERROR_NOMEM;
+    }
+    st->d->role_events = new_events;
+    st->d->role_event_capacity = new_capacity;
+  }
+
+  for (i = st->d->role_event_count; i > insert_at; --i) {
+    st->d->role_events[i] = st->d->role_events[i - 1];
+  }
+  st->d->role_events[insert_at].frame = frame;
+  st->d->role_events[insert_at].channel_map = copied_map;
+  st->d->role_event_count++;
   return EBUR128_SUCCESS;
 }
 
@@ -1229,6 +1497,11 @@ int ebur128_change_parameters(ebur128_state* st,
   free(st->d->block_energy_cache);
   st->d->block_energy_cache = NULL;
   st->d->block_energy_cache_size = 0;
+  /* The programme restarts from frame 0; any role schedule referred to the
+   * old channel layout and must be dropped together with the mode flag. */
+  ebur128_free_role_events(st);
+  st->d->role_schedule_enabled = 0;
+  st->d->frames_processed = 0;
 
   if (channels != st->channels) {
     unsigned int i;
@@ -1307,6 +1580,11 @@ int ebur128_set_max_window(ebur128_state* st, unsigned long window) {
   errcode = ebur128_reinitialize_audio_data(st, window);
   CHECK_ERROR(errcode, errcode, exit)
 
+  /* The audio buffer content was destroyed, so the programme position
+   * restarts at frame 0; any scheduled role events keep their absolute
+   * frame numbers and simply apply again from that position. */
+  st->d->frames_processed = 0;
+
 exit:
   return errcode;
 }
@@ -1366,6 +1644,7 @@ ebur128_add_frames_impl(ebur128_state* st,
 
       src = filter(st, src, frames_to_feed);
       frames -= frames_to_feed;
+      st->d->frames_processed += frames_to_feed;
 
       st->d->audio_data_frame_index += frames_to_feed;
       /* reset audio_data_frame_index when buffer full */
@@ -1420,6 +1699,7 @@ ebur128_add_frames_impl(ebur128_state* st,
       st->d->needed_frames -= frames_to_feed;
       (void) filter(st, src, frames_to_feed);
       frames = 0;
+      st->d->frames_processed += frames_to_feed;
       st->d->audio_data_frame_index += frames_to_feed;
       assert(st->d->audio_data_frame_index != st->d->audio_data_frames);
       if ((st->mode & EBUR128_MODE_LRA) == EBUR128_MODE_LRA) {

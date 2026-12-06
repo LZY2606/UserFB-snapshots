@@ -153,6 +153,66 @@ int ebur128_set_channel(ebur128_state* st,
                         unsigned int channel_number,
                         int value);
 
+/** \brief Enable the per-frame channel role schedule mode.
+ *
+ *  In this mode the role (channel type) of every physical input slot can
+ *  change at absolute sample frame boundaries, as submitted with
+ *  ebur128_set_channel_schedule(). The programme still has a fixed number of
+ *  channels and a fixed sample rate, fed as interleaved PCM.
+ *
+ *  While enabled:
+ *  - ebur128_set_channel() can no longer be used.
+ *  - Every physical slot keeps advancing its K-weighting filter history from
+ *    the first frame on, including slots that are temporarily EBUR128_UNUSED;
+ *    unused slots simply contribute zero weighted energy for those frames.
+ *  - Each filtered sample is weighted exactly once, with the BS.1770 weight
+ *    of the role its slot has at that sample frame.
+ *  - Sample peak and true peak keep being measured per physical slot and are
+ *    unaffected by the scheduled roles.
+ *
+ *  Must be called after ebur128_init() and before the first non-empty
+ *  ebur128_add_frames_*() call. The current channel map is copied and becomes
+ *  the role table effective from frame 0.
+ *
+ *  @param st library state.
+ *  @return
+ *    - EBUR128_SUCCESS on success (also when already enabled).
+ *    - EBUR128_ERROR_INVALID_MODE if audio frames have already been added.
+ *    - EBUR128_ERROR_NOMEM on memory allocation error.
+ */
+int ebur128_enable_channel_schedule(ebur128_state* st);
+
+/** \brief Submit a channel role table taking effect at a sample frame.
+ *
+ *  Only available after ebur128_enable_channel_schedule(). The table applies
+ *  to every frame starting at the absolute sample frame number `frame`
+ *  (counted from the start of the programme) until a later table replaces it.
+ *  A table for a frame that has already been measured is rejected. Several
+ *  tables may be submitted for the same frame; the last valid submission
+ *  wins. The array is copied, so modifying `channel_map` after this call does
+ *  not affect the measurement. A failed call leaves all previously submitted
+ *  tables intact.
+ *
+ *  @param st library state.
+ *  @param frame absolute sample frame at which the table becomes effective.
+ *  @param channel_map array of `channels` channel types from the "channel"
+ *         enum; must not be NULL.
+ *  @param channels number of entries in channel_map; must equal the fixed
+ *         channel count of the instance.
+ *  @return
+ *    - EBUR128_SUCCESS on success.
+ *    - EBUR128_ERROR_INVALID_MODE if the schedule mode is not enabled, or if
+ *      `frame` lies in the past.
+ *    - EBUR128_ERROR_INVALID_CHANNEL_INDEX if `channels` does not match the
+ *      instance, if a channel type is invalid (or EBUR128_DUAL_MONO is used
+ *      with more than one channel), or `channel_map` is NULL.
+ *    - EBUR128_ERROR_NOMEM on memory allocation error.
+ */
+int ebur128_set_channel_schedule(ebur128_state* st,
+                                 unsigned long long frame,
+                                 const int* channel_map,
+                                 size_t channels);
+
 /** \brief Change library parameters.
  *
  *  Note that the channel map will be reset when setting a different number of
