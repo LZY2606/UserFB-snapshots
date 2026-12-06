@@ -1,7 +1,7 @@
 import { h, ComponentChildren } from 'preact';
 import { forwardRef as preactForwardRef } from 'preact/compat';
 import { forwardRef as reactForwardRef } from 'react';
-import { styled, setup, css, glob, keyframes } from '../goober';
+import { styled, setup, css, glob, keyframes, createStyleScope } from '../goober';
 
 // This would be an ambient module declaration in the client's project
 declare module '../goober' {
@@ -136,6 +136,34 @@ const testStyledCss = () => {
     const ReactForwardRefTest = styled('div', reactForwardRef);
 
     const PreactForwardRefTest = styled('div', preactForwardRef);
+};
+
+const testStyleScope = () => {
+    const documentScope = createStyleScope(document);
+    const host = document.createElement('div');
+    const shadowScope = createStyleScope(host.attachShadow({ mode: 'open' }));
+
+    const Button = documentScope.styled('button')`
+        color: ${(props: { active?: boolean }) => (props.active ? 'red' : 'blue')};
+    `;
+
+    const value: number = documentScope.render(() => {
+        const className = documentScope.css`
+            color: red;
+        `;
+        const animation = documentScope.keyframes`
+            from {
+                opacity: 0;
+            }
+        `;
+        const node = Button({ active: true });
+        return className.length + animation.length + (node ? 1 : 0);
+    });
+
+    shadowScope.render(() => shadowScope.css({ color: 'green' }));
+    documentScope.dispose();
+    shadowScope.dispose();
+    return value;
 };
 
 const testGlob = () => {

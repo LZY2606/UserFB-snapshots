@@ -68,6 +68,31 @@ export function keyframes(
     ...props: Array<string | number>
 ): string;
 
+/**
+ * An isolated set of goober rules owned by one render() round at a time and
+ * reference counted across scopes attached to the same Document/ShadowRoot.
+ */
+export interface StyleScope {
+    css: typeof css;
+    keyframes: typeof keyframes;
+    styled: StyledFunction & BabelPluginTransformGooberStyledFunction;
+    /**
+     * Runs `fn` synchronously, collects every rule its css/keyframes/styled
+     * calls generate and atomically replaces this scope's previous round.
+     * The callback's return value is forwarded; thenables reject the round
+     * with a TypeError and no asynchronous rule writes are followed.
+     */
+    render<T>(fn: () => T): T;
+    /** Releases this scope's ownership of every rule; safe to call twice. */
+    dispose(): void;
+}
+
+/**
+ * Creates a style scope whose generated rules live in `target`.
+ * @param target The Document or ShadowRoot that owns the physical style sheet.
+ */
+export function createStyleScope(target: Document | ShadowRoot): StyleScope;
+
 export type StyledVNode<T> = ((props: T, ...args: any[]) => any) & {
     defaultProps?: T;
     displayName?: string;

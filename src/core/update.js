@@ -18,7 +18,10 @@ export let extractCss = (target) => {
  * @param {?String} cssToReplace
  */
 export let update = (css, sheet, append, cssToReplace) =>
-    cssToReplace && sheet.data.includes(cssToReplace)
+    // Scoped sheets opt in via `__gooberSink` to own their commit ordering.
+    sheet.__gooberSink
+        ? sheet.__gooberSink(css, append, cssToReplace)
+        : cssToReplace && sheet.data.includes(cssToReplace)
         ? (sheet.data = sheet.data.replace(cssToReplace, css))
         : sheet.data.includes(css) ||
           (sheet.data = append ? css + sheet.data : sheet.data + css);
